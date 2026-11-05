@@ -1332,6 +1332,21 @@ POSTs a per-stage start/end row plus the run's telemetry, lens
 rows, and findings batch at end-of-run. Artifact uploads
 (BOOP-19) ride the same token and endpoints.
 
+The execution event sender (`lib/run_events.ts`) records stage, expert,
+model-call, and tool-call transitions for the run views. Events carry
+symbolic identifiers, status, timing, and available model usage. They do
+not carry prompts, reasoning text, tool arguments, output, or error bodies.
+Custom expert names are hashed. Delivery is bounded and best-effort; dropped
+batches are reported in the run log and do not fail the review. Older runs
+without events keep their stage and log views.
+
+A model-call or tool-call transition may also carry the identifier of the
+artifact it produced (`artifact_kind` plus `artifact_filename`). The link is
+exact: the runner records the reference only when the artifact was really
+indexed under that name. The reference is an identifier, not a grant; the
+bytes still live behind the artifact surfaces, and the tenant projection
+never carries the reference at all.
+
 **BOOP-373: the durable retry budget.** A stage's retry budget is
 bounded — three attempts by default, with exponential backoff — and the
 count of the attempts it has spent travels with the durable state. A

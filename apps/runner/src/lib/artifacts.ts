@@ -26,6 +26,7 @@
  */
 
 import { setTimeout as sleep } from "node:timers/promises";
+import { randomUUID } from "node:crypto";
 import { serializeExpertFailure } from "./openrouter/sdk.ts";
 import type { Deps, FetchLike, LogFn } from "../types.ts";
 
@@ -137,7 +138,7 @@ export function captureRunnerToolInvocation(
     args: unknown;
     exitCode: number;
     stdout: string;
-    stderr: string;
+    stderr?: string;
   },
   log: LogFn = () => {},
   errlog: LogFn = () => {},
@@ -217,6 +218,8 @@ export interface ArtifactEnvelope {
    * summary rides inline on the /index POST.
    */
   indexPayload?: unknown;
+  /** Require the presigned object key to retain the event's exact filename. */
+  verifyFilename?: boolean;
 }
 
 interface PresignResponse {
@@ -267,10 +270,11 @@ export async function uploadArtifact(
       filename: envelope.filename ?? `${envelope.kind}.json`,
       retention_days: envelope.retentionDays ?? 0,
     });
-    if (!presign.url) {
+    if (!presign.url || !presign.key || (envelope.verifyFilename &&
+        !presign.key.endsWith(`/${envelope.kind}/${envelope.filename}`))) {
       return false;
     }
-    await putBytes(deps, presign.url, envelope.bytes, deps.log);
+    await putBytes(deps, presign.url, envelope.bytes);
     await postJson(deps, `${base}/index`, ctx.dashboardToken, {
       kind: envelope.kind,
       key: presign.key,
@@ -288,14 +292,16 @@ export async function uploadArtifact(
     });
     state.recordSuccess();
     return true;
-  } catch (err) {
+  } catch {
     state.recordFailure();
-    const emit = deps.errlog || deps.log;
-    emit("artifacts", "upload failed", {
-      kind: envelope.kind,
-      err: err instanceof Error ? err.message : String(err),
-      failure_count: state.failureCount(),
-    });
+    try {
+      (deps.errlog || deps.log)("artifacts", "upload failed", {
+        kind: envelope.kind,
+        failure_count: state.failureCount(),
+      });
+    } catch {
+      // Logging is also best-effort.
+    }
     return false;
   }
 }
@@ -401,20 +407,21 @@ export async function recordToolInvocation(
     args: unknown;
     exitCode: number;
     stdout: string;
-    stderr: string;
+    stderr?: string;
   },
   ctx: { jobName: string; dashboardUrl: string; dashboardToken: string },
   deps: ArtifactsDeps,
   state: ArtifactState,
 ): Promise<void> {
   const stdoutTrunc = rec.stdout.length > 65_536;
-  const stderrTrunc = rec.stderr.length > 65_536;
+  const stderr = rec.stderr ?? "";
+  const stderrTrunc = stderr.length > 65_536;
   const payload = {
     tool: rec.tool,
     args: rec.args,
     exit_code: rec.exitCode,
     stdout: stdoutTrunc ? `${rec.stdout.slice(0, 65_536)}\n[truncated]` : rec.stdout,
-    stderr: stderrTrunc ? `${rec.stderr.slice(0, 65_536)}\n[truncated]` : rec.stderr,
+    stderr: stderrTrunc ? `${stderr.slice(0, 65_536)}\n[truncated]` : stderr,
     stdout_truncated: stdoutTrunc,
     stderr_truncated: stderrTrunc,
   };
@@ -437,7 +444,7 @@ async function postJson(
   token: string,
   body: unknown,
 ): Promise<any> {
-  return await withRetry(deps, url, async () => {
+  return await withRetry(deps, async (signal) => {
     const res = await (deps.fetchImpl as FetchLike)(url, {
       method: "POST",
       headers: {
@@ -445,12 +452,10 @@ async function postJson(
         "X-BOOP-Runner-Token": token,
       },
       body: JSON.stringify(body),
+      signal,
     });
-    if (res.status === 401) {
-      throw new Error("auth rejected");
-    }
-    if (res.status >= 500 || res.status === 0) {
-      throw new Error(`server ${res.status}`);
+    if (res.status < 200 || res.status >= 300) {
+      throw new Error("artifact request rejected");
     }
     const text = await res.text();
     if (!text) return {};
@@ -466,61 +471,34 @@ async function putBytes(
   deps: ArtifactsDeps,
   url: string,
   bytes: Uint8Array,
-  log: LogFn,
 ): Promise<void> {
-  let lastErr: unknown = null;
-  for (let attempt = 0; attempt <= ARTIFACT_RETRIES; attempt++) {
-    try {
-      const res = await (deps.fetchImpl as FetchLike)(url, {
-        method: "PUT",
-        body: bytes,
-      });
-      if (res.status >= 200 && res.status < 300) {
-        return;
-      }
-      lastErr = new Error(`PUT ${res.status}`);
-    } catch (err) {
-      lastErr = err;
-    }
-    if (attempt < ARTIFACT_RETRIES) {
-      await sleep(200 * (attempt + 1));
-    }
-  }
-  log("artifacts", "PUT exhausted retries", {
-    url,
-    err: lastErr instanceof Error ? lastErr.message : String(lastErr),
+  await withRetry(deps, async (signal) => {
+    const res = await (deps.fetchImpl as FetchLike)(url, { method: "PUT", body: bytes, signal });
+    if (res.status < 200 || res.status >= 300) throw new Error("artifact PUT rejected");
   });
-  throw lastErr instanceof Error ? lastErr : new Error("PUT failed");
 }
 
-async function withRetry(
-  deps: ArtifactsDeps,
-  url: string,
-  op: () => Promise<any>,
-): Promise<any> {
-  let lastErr: unknown = null;
+async function withRetry<T>(deps: ArtifactsDeps, op: (signal: AbortSignal) => Promise<T>): Promise<T> {
   for (let attempt = 0; attempt <= ARTIFACT_RETRIES; attempt++) {
+    const ac = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const ac = new AbortController();
-      const timer = setTimeout(() => ac.abort(), ARTIFACT_TIMEOUT_MS);
-      try {
-        return await op();
-      } finally {
-        clearTimeout(timer);
-      }
-    } catch (err) {
-      lastErr = err;
-      deps.log("artifacts", "attempt failed", {
-        url,
-        attempt,
-        err: err instanceof Error ? err.message : String(err),
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => { ac.abort(); reject(new Error("artifact request timed out")); }, ARTIFACT_TIMEOUT_MS);
       });
+      return await Promise.race([Promise.resolve().then(() => op(ac.signal)), timeout]);
+    } catch {
+      try {
+        deps.log("artifacts", "attempt failed", { attempt });
+      } catch {
+        // Logging cannot change a retry.
+      }
+    } finally {
+      if (timer) clearTimeout(timer);
     }
-    if (attempt < ARTIFACT_RETRIES) {
-      await sleep(200 * (attempt + 1));
-    }
+    if (attempt < ARTIFACT_RETRIES) await sleep(200 * (attempt + 1));
   }
-  throw lastErr instanceof Error ? lastErr : new Error("retry exhausted");
+  throw new Error("artifact retry exhausted");
 }
 
 /**
@@ -577,6 +555,9 @@ export interface ArtifactIndexEntry {
  * + the circuit-breaker, never a broken review
  * (BOOP-19).
  */
+export type ArtifactReference = { kind: "response" | "tool_invocation"; filename: string };
+type CaptureOptions = { eventReference?: boolean; location?: { stage: string; scope: string } };
+
 export interface ArtifactsRuntime {
   /**
    * Capture prompt + response + usage for one LLM call.
@@ -594,15 +575,15 @@ export interface ArtifactsRuntime {
     tokenUsage: unknown;
     model?: string;
     temperature?: number | null;
-  }): void;
+  }, options?: CaptureOptions): void | Promise<ArtifactReference | undefined>;
   /** Capture one tool invocation as it happens. */
   recordToolInvocation(entry: {
     tool: string;
     args: unknown;
     exitCode: number;
     stdout: string;
-    stderr: string;
-  }): void;
+    stderr?: string;
+  }, options?: CaptureOptions): void | Promise<ArtifactReference | undefined>;
   /**
    * Capture the diff text once per run (222c). A diff
    * exceeding the 50 KB tool cap arrives with
@@ -704,7 +685,9 @@ export function createArtifactsRuntime(
   let currentStage: string | null = null;
   let currentScope = "";
 
-  const recordArtifact = (kind: ArtifactKind, filename: string, bytes: Uint8Array, indexPayload?: unknown): void => {
+  const recordArtifact = (kind: ArtifactKind, filename: string, bytes: Uint8Array, indexPayload?: unknown, verifyFilename = false, location?: CaptureOptions["location"]): Promise<boolean> => {
+    const stage = location?.stage ?? currentStage;
+    const scope = location?.scope ?? currentScope;
     const entry: ArtifactIndexEntry = {
       kind,
       filename,
@@ -713,28 +696,34 @@ export function createArtifactsRuntime(
       recorded_at: new Date().toISOString(),
     };
     index.push(entry);
-    enqueue(
-      (async () => {
-        const ok = await uploadArtifact(
+    const task = (async () => {
+      let ok = false;
+      try {
+        ok = await uploadArtifact(
           {
             kind,
             filename,
             bytes,
             indexPayload,
-            ...(currentStage ? { stage: currentStage, scope: currentScope } : {}),
+            verifyFilename,
+            ...(stage ? { stage, scope } : {}),
           },
           ctx,
           deps,
           state,
         );
-        if (ok) {
-          entry.sha256 = await sha256Hex(bytes);
-        } else {
-          const idx = index.indexOf(entry);
-          if (idx >= 0) index.splice(idx, 1);
-        }
-      })(),
-    );
+        if (ok) entry.sha256 = await sha256Hex(bytes);
+      } catch {
+        ok = false;
+      }
+      if (!ok) {
+        const idx = index.indexOf(entry);
+        if (idx >= 0) index.splice(idx, 1);
+      }
+      return ok;
+    })();
+    enqueue(task.then(() => {}));
+    return task;
   };
 
   // recordArtifactWithPayload is the BOOP-124 spelling the
@@ -745,7 +734,7 @@ export function createArtifactsRuntime(
     filename: string,
     bytes: Uint8Array,
     indexPayload: unknown,
-  ): void => recordArtifact(kind, filename, bytes, indexPayload);
+  ): void => { void recordArtifact(kind, filename, bytes, indexPayload); };
 
   // artifactTimestamp makes repeated calls to the same
   // stage unique: `<jobName>/<kind>/<filename>` is the
@@ -758,7 +747,7 @@ export function createArtifactsRuntime(
   const artifactStamp = (): string => `${Date.now().toString(36)}${(artifactSeq++).toString(36)}`;
 
   return {
-    recordPromptResponse(entry) {
+    recordPromptResponse(entry, options) {
       const payload = {
         stage: entry.stage,
         prompt: entry.prompt,
@@ -770,11 +759,13 @@ export function createArtifactsRuntime(
       };
       const bytes = new TextEncoder().encode(JSON.stringify(payload));
       const stamp = artifactStamp();
-      void recordArtifact("prompt", `${entry.stage}-${stamp}-prompt.json`, bytes);
-      void recordArtifact("response", `${entry.stage}-${stamp}-response.json`, bytes);
+      void recordArtifact("prompt", `${entry.stage}-${stamp}-prompt.json`, bytes, undefined, false, options?.location);
+      const filename = options?.eventReference ? `model-${randomUUID()}-response.json` : `${entry.stage}-${stamp}-response.json`;
+      return recordArtifact("response", filename, bytes, undefined, options?.eventReference, options?.location).then((ok) =>
+        ok ? { kind: "response", filename } : undefined);
     },
-    recordToolInvocation(entry) {
-      const trunc = (s: string): { value: string; truncated: boolean } =>
+    recordToolInvocation(entry, options) {
+      const trunc = (s = ""): { value: string; truncated: boolean } =>
         s.length > 65_536 ? { value: `${s.slice(0, 65_536)}\n[truncated]`, truncated: true } : { value: s, truncated: false };
       const so = trunc(entry.stdout);
       const se = trunc(entry.stderr);
@@ -793,7 +784,9 @@ export function createArtifactsRuntime(
       // Date.now() alone can collide inside one ms and the
       // receiver keys objects by `<jobName>/<kind>/<filename>`,
       // so a collision silently overwrites the first record.
-      void recordArtifact("tool_invocation", `${entry.tool}-${artifactStamp()}.json`, new TextEncoder().encode(JSON.stringify(payload)));
+      const filename = options?.eventReference ? `tool-${randomUUID()}.json` : `${entry.tool}-${artifactStamp()}.json`;
+      return recordArtifact("tool_invocation", filename, new TextEncoder().encode(JSON.stringify(payload)), undefined, options?.eventReference, options?.location)
+        .then((ok) => ok ? { kind: "tool_invocation", filename } : undefined);
     },
     recordDiff(diff, opts) {
       if (diffCaptured || !diff) return;

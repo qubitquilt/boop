@@ -46,12 +46,42 @@ tags:
   - name: auth
     description: Per-tenant GitHub OAuth, session identity (BOOP-24), and the live-membership lookups the switcher uses (BOOP-78).
   - name: tenant
-    description: The /api/tenants/{id}/* surface — tenant-role gated (BOOP-25), config (BOOP-30), runs + feedback + reports + audit + KPIs (BOOP-31), artifacts (BOOP-31), and the on-demand review trigger (BOOP-31).
+    description: >-
+      The /api/tenants/{id}/* surface: tenant-role gated config, runs, safe
+      summaries, feedback, reports, audit, KPIs, and the on-demand review
+      trigger. Raw artifacts are platform-admin only.
   - name: admin
     description: "The /api/admin/* surface — platform-admin gated (BOOP-25): metrics + audit + billing + tenant management (BOOP-32)."
   - name: runner
     description: Per-job token gated runner endpoints.
 paths:
+  /api/runs/{id}/events:
+    post:
+      tags: [runner]
+      operationId: appendRunEvents
+      summary: Append a batch of metadata-only execution events.
+      description: |
+        The body is limited to 64 KiB and 100 events. Event IDs are
+        unique within a run. Exact retries are no-ops; reusing an ID
+        with different metadata returns 409 and rolls back the batch.
+        Artifact identifiers do not grant artifact access.
+      security: [{ runnerToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RunEventsRequest" }
+      responses:
+        "204": { description: Batch recorded or already present. }
+        "400": { description: Invalid metadata or JSON. }
+        "401": { description: Invalid job token. }
+        "404": { description: Run not found. }
+        "409": { description: Event ID reused with different metadata. }
+        "413": { description: Body exceeds 64 KiB. }
+        "500": { description: Store error. }
+        "503": { description: Data layer disabled. }
   /api/runs/{id}/findings:
     post:
       tags: [runner]
@@ -535,6 +565,60 @@ paths:
               schema: { $ref: "#/components/schemas/TenantRunTelemetryResponse" }
         "404": { $ref: "#/components/responses/NotFound" }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/runs/{runID}/events:
+    get:
+      tags: [tenant]
+      operationId: listTenantRunEvents
+      summary: Read a tenant run's execution metadata events without artifact references.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { $ref: "#/components/parameters/RunID" }
+        - { name: after, in: query, schema: { type: integer, format: int64, minimum: 0, default: 0 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+      responses:
+        "200":
+          description: Events after the cursor, in sequence order.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantRunEventPage" }
+        "400": { description: Invalid pagination. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { description: Store error. }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/runs/{runID}/events/{spanID}/detail:
+    get:
+      tags: [tenant]
+      operationId: getTenantRunEventDetail
+      summary: Read curated, screened detail for one execution span (member).
+      description: >-
+        Uses only exact artifact references recorded on this run's span
+        transitions. The artifact must match run, kind, filename, stage and
+        scope, and have completed upload. No filename or timestamp guessing.
+        Response text and reasoning, or tool args and stdout/stderr/exit_code,
+        are allowlisted. Prompts, system messages, raw error envelopes,
+        storage keys and signed URLs are never returned. Suspicious text
+        fields are withheld in full; this is defense in depth, not a
+        guaranteed secret detector. Missing historical content stays absent.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { $ref: "#/components/parameters/RunID" }
+        - { name: spanID, in: path, required: true, schema: { $ref: "#/components/schemas/RunEventIdentifier" } }
+      responses:
+        "200":
+          description: Curated detail or an explicit pending, unavailable or withheld state.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantRunEventDetail" }
+        "400": { description: Invalid span identifier. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: Run or span not found in this tenant. }
+        "500": { description: Store or object-read error; no stored values in the body. }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
   /api/tenants/{id}/runs/{runID}/fix-prompt:
     get:
       tags: [tenant]
@@ -679,61 +763,31 @@ paths:
         "400": { $ref: "#/components/responses/BadParam" }
         "404": { $ref: "#/components/responses/NotFound" }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
-  /api/tenants/{id}/runs/{runID}/artifacts:
+  /api/tenants/{id}/runs/{runID}/summary:
     get:
       tags: [tenant]
-      operationId: listTenantRunArtifacts
-      summary: The run's artifact index (BOOP-31; member).
-      security: [{ boopSession: [] }]
-      parameters:
-        - { $ref: "#/components/parameters/TenantID" }
-        - { $ref: "#/components/parameters/RunID" }
-      responses:
-        "200":
-          description: The artifact list.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/TenantArtifactsResponse" }
-        "404": { $ref: "#/components/responses/NotFound" }
-        "503": { $ref: "#/components/responses/DataLayerDisabled" }
-  /api/tenants/{id}/runs/{runID}/artifacts/{ref}/download:
-    get:
-      tags: [tenant]
-      operationId: presignTenantArtifactDownload
-      summary: Mint a presigned GET URL (5-min TTL; BOOP-31/127).
+      operationId: getTenantRunSummary
+      summary: This run's tenant-safe structured summary (member).
       description: >-
-        One resolver with two behaviors, matching the receiver's single
-        route. A numeric {ref} is an ARTIFACT ID — the download resolves
-        exactly the row named, so two artifacts of the same kind return
-        different bytes; an id that names no artifact in this run (or
-        another run's) is 404. Any other value is a KIND — the original
-        BOOP-31 lookup, which resolves the FIRST artifact matching the
-        kind (kept for the summary tab; prefer the id form, the runner
-        emits many artifacts per kind); a kind with no artifact on the
-        run is 404. A ref that is neither a positive integer nor a
-        whitelisted kind — including 0 and negative numbers — is 400
-        with the reason in a plain-text body.
+        Reads this run's persisted summary, never another review of the PR.
+        Raw artifact lists, downloads, and presign aliases under the tenant
+        run path return unconditional 404. Raw artifacts remain platform-admin
+        only. A missing summary returns 404 so clients can derive the view
+        from findings and telemetry. Store failures and malformed or oversized
+        stored summaries return a generic 500, never an empty success.
       security: [{ boopSession: [] }]
       parameters:
         - { $ref: "#/components/parameters/TenantID" }
         - { $ref: "#/components/parameters/RunID" }
-        - name: ref
-          in: path
-          required: true
-          schema: { type: string }
-          description: >-
-            Artifact id (positive integer) or artifact kind. The kinds
-            are the ArtifactKind enum: prompt, response, diff,
-            tool_invocation, telemetry, summary.
       responses:
         "200":
-          description: Presigned URL + expiry for the resolved artifact's own s3_key.
+          description: A bounded allowlisted summary without storage keys, prompts, or raw error details.
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/ArtifactDownload" }
-        "400":
-          description: The ref is neither an artifact id nor a whitelisted kind; the body is plain text naming the reason.
+              schema: { $ref: "#/components/schemas/TenantRunSummary" }
+        "400": { $ref: "#/components/responses/BadParam" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "500": { description: A store or stored-summary error; the body contains no stored data. }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
   /api/tenants/{id}/runs/{runID}/feedback:
     post:
@@ -2135,6 +2189,28 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/admin/runs/{id}/events:
+    get:
+      tags: [admin]
+      operationId: listAdminRunEvents
+      summary: Read a run's execution metadata events.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: after, in: query, schema: { type: integer, format: int64, minimum: 0, default: 0 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+      responses:
+        "200":
+          description: Events after the cursor, in sequence order.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RunEventPage" }
+        "400": { description: Invalid pagination. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { description: Store error. }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
   /api/admin/runs/{id}/rerun:
     post:
       tags: [admin]
@@ -2502,6 +2578,115 @@ components:
       required: true
       schema: { $ref: "#/components/schemas/TenantConfigField" }
   schemas:
+    RunEventIdentifier:
+      type: string
+      minLength: 1
+      maxLength: 128
+      pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]*$'
+      description: Symbolic identifier; consecutive dots are not allowed.
+    RunEventInput:
+      type: object
+      additionalProperties: false
+      required: [event_id, span_id, kind, status, scope, stage, name]
+      dependentRequired:
+        artifact_kind: [artifact_filename]
+        artifact_filename: [artifact_kind]
+      properties: &runEventProperties
+        event_id: { $ref: "#/components/schemas/RunEventIdentifier" }
+        span_id: { $ref: "#/components/schemas/RunEventIdentifier" }
+        parent_span_id: { $ref: "#/components/schemas/RunEventIdentifier" }
+        kind: { type: string, enum: [stage, expert, model_call, tool_call] }
+        status: { type: string, enum: [running, passed, failed, retrying, unknown] }
+        scope: { type: string, maxLength: 128, pattern: '^([A-Za-z0-9][A-Za-z0-9._:-]*)?$', description: "Empty for macro stages; otherwise a symbolic identifier without consecutive dots." }
+        stage: { $ref: "#/components/schemas/RunEventIdentifier" }
+        name: { $ref: "#/components/schemas/RunEventIdentifier" }
+        model: { type: string, minLength: 1, maxLength: 200, pattern: '^[A-Za-z0-9][A-Za-z0-9._:/+-]*$', description: "Consecutive dots and slashes are not allowed." }
+        input_tokens: { type: integer, format: int64, minimum: 0 }
+        output_tokens: { type: integer, format: int64, minimum: 0 }
+        cost_usd: { type: number, format: double, minimum: 0 }
+        duration_ms: { type: integer, format: int64, minimum: 0 }
+        artifact_kind: { $ref: "#/components/schemas/ArtifactKind" }
+        artifact_filename: { type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]*$', description: "Filename only; consecutive dots are not allowed. This identifier does not grant artifact access." }
+    RunEvent:
+      type: object
+      additionalProperties: false
+      required: [event_id, span_id, kind, status, scope, stage, name, sequence, recorded_at]
+      dependentRequired:
+        artifact_kind: [artifact_filename]
+        artifact_filename: [artifact_kind]
+      properties:
+        <<: *runEventProperties
+        sequence: { type: integer, format: int64, minimum: 1 }
+        recorded_at: { type: string, format: date-time }
+    TenantRunEvent:
+      type: object
+      additionalProperties: false
+      required: [event_id, span_id, kind, status, scope, stage, name, sequence, recorded_at]
+      description: Member-facing metadata, without raw artifact identifiers.
+      properties:
+        event_id: { $ref: "#/components/schemas/RunEventIdentifier" }
+        span_id: { $ref: "#/components/schemas/RunEventIdentifier" }
+        parent_span_id: { $ref: "#/components/schemas/RunEventIdentifier" }
+        kind: { type: string, enum: [stage, expert, model_call, tool_call] }
+        status: { type: string, enum: [running, passed, failed, retrying, unknown] }
+        scope: { type: string, maxLength: 128 }
+        stage: { $ref: "#/components/schemas/RunEventIdentifier" }
+        name: { $ref: "#/components/schemas/RunEventIdentifier" }
+        model: { type: string, maxLength: 200 }
+        input_tokens: { type: integer, format: int64, minimum: 0 }
+        output_tokens: { type: integer, format: int64, minimum: 0 }
+        cost_usd: { type: number, format: double, minimum: 0 }
+        duration_ms: { type: integer, format: int64, minimum: 0 }
+        sequence: { type: integer, format: int64, minimum: 1 }
+        recorded_at: { type: string, format: date-time }
+    TenantRunEventPage:
+      type: object
+      required: [run_id, events, next_cursor, has_more]
+      properties:
+        run_id: { type: string }
+        events: { type: array, items: { $ref: "#/components/schemas/TenantRunEvent" } }
+        next_cursor: { type: integer, format: int64, minimum: 0 }
+        has_more: { type: boolean }
+    TenantRunEventDetail:
+      type: object
+      additionalProperties: false
+      required: [span_id, state, redacted, truncated]
+      description: >-
+        Object reads are capped at 512 KiB and each returned text field at
+        16 KiB (byte limits). Full fields are screened before truncation.
+        Suspicious fields are omitted, not partially scrubbed. State pending
+        means a live span or an explicitly pending upload; unavailable means
+        terminal or historical content is missing. Withheld means content
+        failed screening, format validation or size/association checks.
+      properties:
+        span_id: { $ref: "#/components/schemas/RunEventIdentifier" }
+        state: { type: string, enum: [available, pending, unavailable, withheld] }
+        reasoning: { type: string, maxLength: 16384 }
+        message: { type: string, maxLength: 16384 }
+        input: { type: string, maxLength: 16384 }
+        output: { type: string, maxLength: 16384 }
+        redacted: { type: boolean }
+        truncated: { type: boolean }
+    RunEventsRequest:
+      type: object
+      additionalProperties: false
+      required: [events]
+      properties:
+        events:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items: { $ref: "#/components/schemas/RunEventInput" }
+    RunEventPage:
+      type: object
+      required: [run_id, events, next_cursor, has_more]
+      properties:
+        run_id: { type: string }
+        events:
+          type: array
+          items: { $ref: "#/components/schemas/RunEvent" }
+        next_cursor: { type: integer, format: int64, minimum: 0, description: "Last returned sequence, or the input cursor when the page is empty." }
+        has_more: { type: boolean }
     RunnerFinding:
       type: object
       required: [id]
@@ -3134,50 +3319,59 @@ components:
             SHA deliberately re-reviewed as a lineage re-run), duplicate
             (409 body: the SHA already has a run), or the reset reason
             on 429.
-    ArtifactMeta:
+    TenantRunSummary:
       type: object
-      required: [id, run_id, kind, s3_key, size_bytes, sha256, uploaded, created_at]
+      additionalProperties: false
+      required: [run_id, head_sha, verdict, narrative, lenses, findings_by_severity, coverage_gaps, failed_experts]
       description: >-
-        One artifacts row as the tenant console sees it. BOOP-372: the
-        stage says which stage produced the artifact (empty for a
-        run-level artifact). BOOP-413: the scope is the scope of that
-        stage — the macro stage a sub-stage lives in; empty for a macro
-        stage and for a run-level artifact — so the timeline's
-        (scope, stage) key matches the artifact to exactly one row.
+        Member-facing summary projection, capped at 256 KiB of stored input.
+        Unknown stored fields never reach the response. Diagnostic failure
+        narratives and expert skip reasons are replaced with neutral text.
+        Credential-shaped text is redacted as defense in depth, not a general
+        secret detector. Invalid types and bounds fail closed with 500.
       properties:
-        id: { type: integer }
         run_id: { type: string }
-        kind: { $ref: "#/components/schemas/ArtifactKind" }
-        s3_key: { type: string }
-        size_bytes: { type: integer }
-        sha256: { type: string }
-        uploaded: { type: boolean }
-        created_at: { type: string, format: date-time }
-        stage: { type: string, description: The stage that produced the artifact; empty for a run-level artifact. }
-        scope:
-          type: string
-          description: >-
-            The scope of the stage that produced the artifact — the
-            macro stage a sub-stage lives in; empty for a macro stage
-            and for a run-level artifact.
+        head_sha: { type: string, maxLength: 128 }
+        verdict: { type: string, maxLength: 128 }
+        classification:
+          type: object
+          additionalProperties: false
+          required: [type, confidence]
+          properties:
+            type: { type: string, maxLength: 128 }
+            confidence: { type: string, maxLength: 128 }
+            degraded: { type: boolean }
+        narrative: { type: string, maxLength: 65536 }
+        lenses:
+          type: object
+          additionalProperties: false
+          required: [run, failed, skipped]
+          properties:
+            run: { type: array, maxItems: 128, items: { type: string, maxLength: 128 } }
+            failed: { type: array, maxItems: 128, items: { type: string, maxLength: 128 } }
+            skipped: { type: array, maxItems: 128, items: { type: string, maxLength: 128 } }
+        findings_by_severity:
+          type: object
+          additionalProperties: { type: integer, minimum: 0, maximum: 1000000 }
+          description: Only blocking, follow-up, optional, info and legacy critical, high, medium, low keys are returned.
+        files_touched:
+          type: array
+          maxItems: 2048
+          items: { type: string, maxLength: 512 }
+          description: Absent when review scope is unknown; an empty array means no files changed.
+        coverage_gaps: { type: array, maxItems: 128, items: { type: string, maxLength: 2048 } }
+        failed_experts:
+          type: array
+          maxItems: 128
+          items:
+            type: object
+            additionalProperties: false
+            required: [name]
+            properties:
+              name: { type: string, maxLength: 128 }
     ArtifactKind:
       type: string
       enum: [prompt, response, diff, tool_invocation, telemetry, index, logs, summary, expert_failure]
-    TenantArtifactsResponse:
-      type: object
-      required: [run_id, artifacts]
-      properties:
-        run_id: { type: string }
-        artifacts:
-          type: array
-          items: { $ref: "#/components/schemas/ArtifactMeta" }
-    ArtifactDownload:
-      type: object
-      required: [url, key, expires_at]
-      properties:
-        url: { type: string }
-        key: { type: string }
-        expires_at: { type: string, format: date-time }
     FeedbackRequest:
       type: object
       required: [rating, category]

@@ -17,7 +17,6 @@ import {
 import { SummaryTab } from "./summary-tab";
 import { FindingsTab } from "./findings-tab";
 import { TelemetryTab } from "./telemetry-tab";
-import { ArtifactsTab } from "./artifacts-tab";
 import { FeedbackTab } from "./feedback-tab";
 import { HistoryTab } from "./history-tab";
 import { StagesTab } from "./stages-tab";
@@ -35,9 +34,8 @@ export const metadata = { title: "Run detail" };
  * navigation. BOOP-479: each tab is a server component that
  * fetches its own slice when rendered, so a tab switch costs
  * one upstream read (plus the run itself) instead of the
- * seven the eager fetch used to pay. The artifacts
- * (click-to-presign) and feedback (form) tabs render client
- * components below their server data fetch. History derives
+ * seven the eager fetch used to pay. The timeline and feedback
+ * tabs render client components below their server data fetch. History derives
  * from the runs list (D2) and summary deep-links to GitHub
  * (D3).
  */
@@ -47,7 +45,6 @@ const TABS = [
   "stages",
   "findings",
   "telemetry",
-  "artifacts",
   "feedback",
   "history",
 ] as const;
@@ -81,6 +78,7 @@ export default async function RunDetailPage(props: {
   return (
     <PageContainer gap="gap-4">
       <Surface
+        className="[&>[data-slot=card-header]]:flex-wrap [&>[data-slot=card-header]>div:first-child]:w-full sm:[&>[data-slot=card-header]>div:first-child]:w-auto [&>[data-slot=card-header]>div:last-child]:max-w-full [&>[data-slot=card-header]>div:last-child]:flex-wrap"
         header={
           <SurfaceHeaderTitle
             title={`${run.owner}/${run.repo}#${run.pr_number}`}
@@ -140,7 +138,6 @@ export default async function RunDetailPage(props: {
           <FindingsTab slug={slug} runID={runID} run={run} />
         ) : null}
         {tab === "telemetry" ? <TelemetryTab slug={slug} runID={runID} /> : null}
-        {tab === "artifacts" ? <ArtifactsTab slug={slug} runID={runID} /> : null}
         {tab === "feedback" ? <FeedbackTab slug={slug} runID={runID} /> : null}
         {tab === "history" ? <HistoryTab slug={slug} run={run} /> : null}
       </div>

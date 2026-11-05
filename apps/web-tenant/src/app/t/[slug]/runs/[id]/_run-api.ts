@@ -6,7 +6,7 @@ import type { TenantRun } from "@boop/api-client/tenant";
  * one edit rather than one per tab.
  */
 
-export type RunSlice = "artifacts" | "findings" | "telemetry" | "feedback";
+export type RunSlice = "summary" | "events" | "findings" | "telemetry" | "feedback";
 
 /** The run row itself: the detail page's own read. */
 export function runApiPath(slug: string, runID: string): string {
@@ -20,15 +20,6 @@ export function runSlicePath(
   slice: RunSlice,
 ): string {
   return `${runApiPath(slug, runID)}/${slice}`;
-}
-
-/** The summary artifact's presign under the run. */
-export function runArtifactDownloadPath(
-  slug: string,
-  runID: string,
-  artifactID: number,
-): string {
-  return `${runApiPath(slug, runID)}/artifacts/${artifactID}/download`;
 }
 
 /** The runs list filtered to a PR: the history tab's lineage source. */

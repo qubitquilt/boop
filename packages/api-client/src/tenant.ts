@@ -31,8 +31,7 @@ export type PRTelemetryRollup = components["schemas"]["PRTelemetryRollup"];
 export type TenantRunTelemetry = components["schemas"]["TenantRunTelemetryResponse"];
 export type TenantFinding = components["schemas"]["TenantFinding"];
 export type TenantFindingsResponse = components["schemas"]["TenantFindingsResponse"];
-export type TenantArtifactsResponse = components["schemas"]["TenantArtifactsResponse"];
-export type ArtifactDownload = components["schemas"]["ArtifactDownload"];
+export type TenantRunSummary = components["schemas"]["TenantRunSummary"];
 export type FeedbackListResponse = components["schemas"]["FeedbackListResponse"];
 export type ReviewFeedback = components["schemas"]["ReviewFeedback"];
 export type TenantKpi = components["schemas"]["TenantKpi"];
@@ -153,20 +152,12 @@ export class TenantApiClient extends BoopApiClient {
     )) as ReviewFeedback;
   }
 
-  /** GET .../runs/{runID}/artifacts/{kind}/download — mint a presigned GET (5-min TTL). Deprecated: resolves the FIRST artifact of the kind. */
-  async presignArtifactDownload(id: string, runId: string, kind: string): Promise<ArtifactDownload> {
+  /** The run's curated review summary, without raw artifact access. */
+  async getTenantRunSummary(id: string, runId: string): Promise<TenantRunSummary> {
     return (await this.dispatchJSON(
       "GET",
-      `/api/tenants/${encodeURIComponent(id)}/runs/${encodeURIComponent(runId)}/artifacts/${encodeURIComponent(kind)}/download`,
-    )) as ArtifactDownload;
-  }
-
-  /** GET .../runs/{runID}/artifacts/{artifactID}/download — the id-keyed presign (BOOP-127): resolves exactly the row named. */
-  async presignArtifactDownloadByID(id: string, runId: string, artifactId: number): Promise<ArtifactDownload> {
-    return (await this.dispatchJSON(
-      "GET",
-      `/api/tenants/${encodeURIComponent(id)}/runs/${encodeURIComponent(runId)}/artifacts/${artifactId}/download`,
-    )) as ArtifactDownload;
+      `/api/tenants/${encodeURIComponent(id)}/runs/${encodeURIComponent(runId)}/summary`,
+    )) as TenantRunSummary;
   }
 
   /** POST .../models/test — probe one OpenRouter model id. */

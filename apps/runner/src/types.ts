@@ -459,6 +459,8 @@ export type CustomLens = {
  * first; the conditional fields below are null in tests.
  */
 export type Deps = {
+  // Scoped structured events for this run, stage, or expert.
+  runEvents?: import("./lib/run_events.ts").EventContext;
   // File system + subprocess
   fs: FsLike;
   execFile: ExecFileLike;
@@ -1757,6 +1759,7 @@ export type StreamSink = {
 };
 
 export type CallDeps = {
+  runEvents?: import("./lib/run_events.ts").EventContext;
   model: string;
   env: { OPENROUTER_API_KEY: string } & Record<string, string>;
   // BOOP-19: the per-Job artifact runtime. When present, the

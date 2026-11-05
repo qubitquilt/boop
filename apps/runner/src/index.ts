@@ -80,6 +80,7 @@ import {
   postRunnerArtifactsIfAny,
 } from "./lib/artifacts.ts";
 import { buildSummaryArtifact } from "./lib/summary_artifact.ts";
+import { createRunEventSink } from "./lib/run_events.ts";
 import type { Ctx, Deps, FetchLike, FsLike, OctokitLike, Overrides, State } from "./types.ts";
 
 const execFileAsync = promisify(execFile);
@@ -435,6 +436,8 @@ async function runReview(
     runId: ctx.reviewId,
     ...(env.BOOP_STREAMS_DIR ? { streamsDir: env.BOOP_STREAMS_DIR } : {}),
   };
+  const eventSink = createRunEventSink(ctx, deps.fetchImpl, deps.errlog);
+  if (eventSink) deps.runEvents = { sink: eventSink, scope: "unscoped", stage: "unscoped" };
   // BOOP-19: the per-Job artifact runtime. Built only when
   // the dashboard credentials exist (production K8s always;
   // ad-hoc local runs without a receiver skip it) and
@@ -593,6 +596,7 @@ async function runReview(
   const onSigterm = (): void => {
     void (async () => {
       try {
+        await eventSink?.flush();
         deps.artifacts?.recordExpertFailure(state.failedExperts);
         await deps.artifacts?.flush();
       } catch {
@@ -805,12 +809,16 @@ async function runReview(
   } finally {
     stopHeartbeat();
     process.removeListener("SIGTERM", onSigterm);
+    await eventSink?.flush();
     await cleanup.runAll();
   }
   return state;
 }
 
 async function postRunnerTelemetryIfAny(state: State, ctx: Ctx, deps: Deps): Promise<void> {
+  // Flush execution events before the persisted run log, so dropped-event
+  // counts are captured there as well as in the pod log.
+  await deps.runEvents?.sink.flush();
   // BOOP-19: at end-of-run, settle the pending artifact
   // uploads and post the batched index (the artifact list
   // with byte counts and sha256s). Best-effort: a RustFS

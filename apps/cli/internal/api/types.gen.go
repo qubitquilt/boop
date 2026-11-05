@@ -122,6 +122,40 @@ const (
 	ReviewFeedbackCategoryWrong    ReviewFeedbackCategory = "wrong"
 )
 
+// Defines values for RunEventKind.
+const (
+	RunEventKindExpert    RunEventKind = "expert"
+	RunEventKindModelCall RunEventKind = "model_call"
+	RunEventKindStage     RunEventKind = "stage"
+	RunEventKindToolCall  RunEventKind = "tool_call"
+)
+
+// Defines values for RunEventStatus.
+const (
+	RunEventStatusFailed   RunEventStatus = "failed"
+	RunEventStatusPassed   RunEventStatus = "passed"
+	RunEventStatusRetrying RunEventStatus = "retrying"
+	RunEventStatusRunning  RunEventStatus = "running"
+	RunEventStatusUnknown  RunEventStatus = "unknown"
+)
+
+// Defines values for RunEventInputKind.
+const (
+	RunEventInputKindExpert    RunEventInputKind = "expert"
+	RunEventInputKindModelCall RunEventInputKind = "model_call"
+	RunEventInputKindStage     RunEventInputKind = "stage"
+	RunEventInputKindToolCall  RunEventInputKind = "tool_call"
+)
+
+// Defines values for RunEventInputStatus.
+const (
+	RunEventInputStatusFailed   RunEventInputStatus = "failed"
+	RunEventInputStatusPassed   RunEventInputStatus = "passed"
+	RunEventInputStatusRetrying RunEventInputStatus = "retrying"
+	RunEventInputStatusRunning  RunEventInputStatus = "running"
+	RunEventInputStatusUnknown  RunEventInputStatus = "unknown"
+)
+
 // Defines values for RunStageStatus.
 const (
 	RunStageStatusFailed   RunStageStatus = "failed"
@@ -255,6 +289,31 @@ const (
 	TenantRepoOnboardingStateStale        TenantRepoOnboardingState = "stale"
 )
 
+// Defines values for TenantRunEventKind.
+const (
+	Expert    TenantRunEventKind = "expert"
+	ModelCall TenantRunEventKind = "model_call"
+	Stage     TenantRunEventKind = "stage"
+	ToolCall  TenantRunEventKind = "tool_call"
+)
+
+// Defines values for TenantRunEventStatus.
+const (
+	TenantRunEventStatusFailed   TenantRunEventStatus = "failed"
+	TenantRunEventStatusPassed   TenantRunEventStatus = "passed"
+	TenantRunEventStatusRetrying TenantRunEventStatus = "retrying"
+	TenantRunEventStatusRunning  TenantRunEventStatus = "running"
+	TenantRunEventStatusUnknown  TenantRunEventStatus = "unknown"
+)
+
+// Defines values for TenantRunEventDetailState.
+const (
+	Available   TenantRunEventDetailState = "available"
+	Pending     TenantRunEventDetailState = "pending"
+	Unavailable TenantRunEventDetailState = "unavailable"
+	Withheld    TenantRunEventDetailState = "withheld"
+)
+
 // Defines values for TenantRunFixPromptResponseInclude.
 const (
 	TenantRunFixPromptResponseIncludeActionable TenantRunFixPromptResponseInclude = "actionable"
@@ -272,11 +331,11 @@ const (
 
 // Defines values for TrackedPRReviewStatus.
 const (
-	TrackedPRReviewStatusFailed   TrackedPRReviewStatus = "failed"
-	TrackedPRReviewStatusInFlight TrackedPRReviewStatus = "in_flight"
-	TrackedPRReviewStatusNone     TrackedPRReviewStatus = "none"
-	TrackedPRReviewStatusReviewed TrackedPRReviewStatus = "reviewed"
-	TrackedPRReviewStatusSkipped  TrackedPRReviewStatus = "skipped"
+	Failed   TrackedPRReviewStatus = "failed"
+	InFlight TrackedPRReviewStatus = "in_flight"
+	None     TrackedPRReviewStatus = "none"
+	Reviewed TrackedPRReviewStatus = "reviewed"
+	Skipped  TrackedPRReviewStatus = "skipped"
 )
 
 // Defines values for GetPlatformByTenantParamsSort.
@@ -839,33 +898,8 @@ type Artifact struct {
 	Uploaded bool    `json:"uploaded"`
 }
 
-// ArtifactDownload defines model for ArtifactDownload.
-type ArtifactDownload struct {
-	ExpiresAt time.Time `json:"expires_at"`
-	Key       string    `json:"key"`
-	Url       string    `json:"url"`
-}
-
 // ArtifactKind defines model for ArtifactKind.
 type ArtifactKind string
-
-// ArtifactMeta One artifacts row as the tenant console sees it. BOOP-372: the stage says which stage produced the artifact (empty for a run-level artifact). BOOP-413: the scope is the scope of that stage — the macro stage a sub-stage lives in; empty for a macro stage and for a run-level artifact — so the timeline's (scope, stage) key matches the artifact to exactly one row.
-type ArtifactMeta struct {
-	CreatedAt time.Time    `json:"created_at"`
-	Id        int          `json:"id"`
-	Kind      ArtifactKind `json:"kind"`
-	RunId     string       `json:"run_id"`
-	S3Key     string       `json:"s3_key"`
-
-	// Scope The scope of the stage that produced the artifact — the macro stage a sub-stage lives in; empty for a macro stage and for a run-level artifact.
-	Scope     *string `json:"scope,omitempty"`
-	Sha256    string  `json:"sha256"`
-	SizeBytes int     `json:"size_bytes"`
-
-	// Stage The stage that produced the artifact; empty for a run-level artifact.
-	Stage    *string `json:"stage,omitempty"`
-	Uploaded bool    `json:"uploaded"`
-}
 
 // AuditTargetType The action namespace — the action's first dotted segment.
 type AuditTargetType string
@@ -1347,6 +1381,106 @@ type ReviewFeedback struct {
 // ReviewFeedbackCategory defines model for ReviewFeedback.Category.
 type ReviewFeedbackCategory string
 
+// RunEvent defines model for RunEvent.
+type RunEvent struct {
+	// ArtifactFilename Filename only; consecutive dots are not allowed. This identifier does not grant artifact access.
+	ArtifactFilename *string       `json:"artifact_filename,omitempty"`
+	ArtifactKind     *ArtifactKind `json:"artifact_kind,omitempty"`
+	CostUsd          *float64      `json:"cost_usd,omitempty"`
+	DurationMs       *int64        `json:"duration_ms,omitempty"`
+
+	// EventId Symbolic identifier; consecutive dots are not allowed.
+	EventId     RunEventIdentifier `json:"event_id"`
+	InputTokens *int64             `json:"input_tokens,omitempty"`
+	Kind        RunEventKind       `json:"kind"`
+
+	// Model Consecutive dots and slashes are not allowed.
+	Model *string `json:"model,omitempty"`
+
+	// Name Symbolic identifier; consecutive dots are not allowed.
+	Name         RunEventIdentifier `json:"name"`
+	OutputTokens *int64             `json:"output_tokens,omitempty"`
+
+	// ParentSpanId Symbolic identifier; consecutive dots are not allowed.
+	ParentSpanId *RunEventIdentifier `json:"parent_span_id,omitempty"`
+	RecordedAt   time.Time           `json:"recorded_at"`
+
+	// Scope Empty for macro stages; otherwise a symbolic identifier without consecutive dots.
+	Scope    string `json:"scope"`
+	Sequence int64  `json:"sequence"`
+
+	// SpanId Symbolic identifier; consecutive dots are not allowed.
+	SpanId RunEventIdentifier `json:"span_id"`
+
+	// Stage Symbolic identifier; consecutive dots are not allowed.
+	Stage  RunEventIdentifier `json:"stage"`
+	Status RunEventStatus     `json:"status"`
+}
+
+// RunEventKind defines model for RunEvent.Kind.
+type RunEventKind string
+
+// RunEventStatus defines model for RunEvent.Status.
+type RunEventStatus string
+
+// RunEventIdentifier Symbolic identifier; consecutive dots are not allowed.
+type RunEventIdentifier = string
+
+// RunEventInput defines model for RunEventInput.
+type RunEventInput struct {
+	// ArtifactFilename Filename only; consecutive dots are not allowed. This identifier does not grant artifact access.
+	ArtifactFilename *string       `json:"artifact_filename,omitempty"`
+	ArtifactKind     *ArtifactKind `json:"artifact_kind,omitempty"`
+	CostUsd          *float64      `json:"cost_usd,omitempty"`
+	DurationMs       *int64        `json:"duration_ms,omitempty"`
+
+	// EventId Symbolic identifier; consecutive dots are not allowed.
+	EventId     RunEventIdentifier `json:"event_id"`
+	InputTokens *int64             `json:"input_tokens,omitempty"`
+	Kind        RunEventInputKind  `json:"kind"`
+
+	// Model Consecutive dots and slashes are not allowed.
+	Model *string `json:"model,omitempty"`
+
+	// Name Symbolic identifier; consecutive dots are not allowed.
+	Name         RunEventIdentifier `json:"name"`
+	OutputTokens *int64             `json:"output_tokens,omitempty"`
+
+	// ParentSpanId Symbolic identifier; consecutive dots are not allowed.
+	ParentSpanId *RunEventIdentifier `json:"parent_span_id,omitempty"`
+
+	// Scope Empty for macro stages; otherwise a symbolic identifier without consecutive dots.
+	Scope string `json:"scope"`
+
+	// SpanId Symbolic identifier; consecutive dots are not allowed.
+	SpanId RunEventIdentifier `json:"span_id"`
+
+	// Stage Symbolic identifier; consecutive dots are not allowed.
+	Stage  RunEventIdentifier  `json:"stage"`
+	Status RunEventInputStatus `json:"status"`
+}
+
+// RunEventInputKind defines model for RunEventInput.Kind.
+type RunEventInputKind string
+
+// RunEventInputStatus defines model for RunEventInput.Status.
+type RunEventInputStatus string
+
+// RunEventPage defines model for RunEventPage.
+type RunEventPage struct {
+	Events  []RunEvent `json:"events"`
+	HasMore bool       `json:"has_more"`
+
+	// NextCursor Last returned sequence, or the input cursor when the page is empty.
+	NextCursor int64  `json:"next_cursor"`
+	RunId      string `json:"run_id"`
+}
+
+// RunEventsRequest defines model for RunEventsRequest.
+type RunEventsRequest struct {
+	Events []RunEventInput `json:"events"`
+}
+
 // RunStage One run_stages row. Timestamps are receiver-stamped (one clock for the whole waterfall). BOOP-372: the scope says which macro stage a sub-stage lives in (empty for a macro stage), the status is the stage's outcome, and the attempts is the retry budget it spent.
 type RunStage struct {
 	// Attempts The retry budget the stage has spent.
@@ -1580,12 +1714,6 @@ type SystemHealthWindow struct {
 	DurationP95Ms *float32 `json:"duration_p95_ms,omitempty"`
 	SucceededRuns int      `json:"succeeded_runs"`
 	SuccessRate   float32  `json:"success_rate"`
-}
-
-// TenantArtifactsResponse defines model for TenantArtifactsResponse.
-type TenantArtifactsResponse struct {
-	Artifacts []ArtifactMeta `json:"artifacts"`
-	RunId     string         `json:"run_id"`
 }
 
 // TenantAuditResponse defines model for TenantAuditResponse.
@@ -1891,6 +2019,66 @@ type TenantRun struct {
 	TotalTokens int               `json:"total_tokens"`
 }
 
+// TenantRunEvent Member-facing metadata, without raw artifact identifiers.
+type TenantRunEvent struct {
+	CostUsd    *float64 `json:"cost_usd,omitempty"`
+	DurationMs *int64   `json:"duration_ms,omitempty"`
+
+	// EventId Symbolic identifier; consecutive dots are not allowed.
+	EventId     RunEventIdentifier `json:"event_id"`
+	InputTokens *int64             `json:"input_tokens,omitempty"`
+	Kind        TenantRunEventKind `json:"kind"`
+	Model       *string            `json:"model,omitempty"`
+
+	// Name Symbolic identifier; consecutive dots are not allowed.
+	Name         RunEventIdentifier `json:"name"`
+	OutputTokens *int64             `json:"output_tokens,omitempty"`
+
+	// ParentSpanId Symbolic identifier; consecutive dots are not allowed.
+	ParentSpanId *RunEventIdentifier `json:"parent_span_id,omitempty"`
+	RecordedAt   time.Time           `json:"recorded_at"`
+	Scope        string              `json:"scope"`
+	Sequence     int64               `json:"sequence"`
+
+	// SpanId Symbolic identifier; consecutive dots are not allowed.
+	SpanId RunEventIdentifier `json:"span_id"`
+
+	// Stage Symbolic identifier; consecutive dots are not allowed.
+	Stage  RunEventIdentifier   `json:"stage"`
+	Status TenantRunEventStatus `json:"status"`
+}
+
+// TenantRunEventKind defines model for TenantRunEvent.Kind.
+type TenantRunEventKind string
+
+// TenantRunEventStatus defines model for TenantRunEvent.Status.
+type TenantRunEventStatus string
+
+// TenantRunEventDetail Object reads are capped at 512 KiB and each returned text field at 16 KiB (byte limits). Full fields are screened before truncation. Suspicious fields are omitted, not partially scrubbed. State pending means a live span or an explicitly pending upload; unavailable means terminal or historical content is missing. Withheld means content failed screening, format validation or size/association checks.
+type TenantRunEventDetail struct {
+	Input     *string `json:"input,omitempty"`
+	Message   *string `json:"message,omitempty"`
+	Output    *string `json:"output,omitempty"`
+	Reasoning *string `json:"reasoning,omitempty"`
+	Redacted  bool    `json:"redacted"`
+
+	// SpanId Symbolic identifier; consecutive dots are not allowed.
+	SpanId    RunEventIdentifier        `json:"span_id"`
+	State     TenantRunEventDetailState `json:"state"`
+	Truncated bool                      `json:"truncated"`
+}
+
+// TenantRunEventDetailState defines model for TenantRunEventDetail.State.
+type TenantRunEventDetailState string
+
+// TenantRunEventPage defines model for TenantRunEventPage.
+type TenantRunEventPage struct {
+	Events     []TenantRunEvent `json:"events"`
+	HasMore    bool             `json:"has_more"`
+	NextCursor int64            `json:"next_cursor"`
+	RunId      string           `json:"run_id"`
+}
+
 // TenantRunFixPromptFinding One findings row in the run-scope fix prompt (BOOP-481).
 type TenantRunFixPromptFinding struct {
 	Headline string  `json:"headline"`
@@ -1952,6 +2140,34 @@ type TenantRunStage struct {
 
 	// Status A stage's outcome. "unknown" means the runner has not reported one.
 	Status RunStageStatus `json:"status"`
+}
+
+// TenantRunSummary Member-facing summary projection, capped at 256 KiB of stored input. Unknown stored fields never reach the response. Diagnostic failure narratives and expert skip reasons are replaced with neutral text. Credential-shaped text is redacted as defense in depth, not a general secret detector. Invalid types and bounds fail closed with 500.
+type TenantRunSummary struct {
+	Classification *struct {
+		Confidence string `json:"confidence"`
+		Degraded   *bool  `json:"degraded,omitempty"`
+		Type       string `json:"type"`
+	} `json:"classification,omitempty"`
+	CoverageGaps  []string `json:"coverage_gaps"`
+	FailedExperts []struct {
+		Name string `json:"name"`
+	} `json:"failed_experts"`
+
+	// FilesTouched Absent when review scope is unknown; an empty array means no files changed.
+	FilesTouched *[]string `json:"files_touched,omitempty"`
+
+	// FindingsBySeverity Only blocking, follow-up, optional, info and legacy critical, high, medium, low keys are returned.
+	FindingsBySeverity map[string]int `json:"findings_by_severity"`
+	HeadSha            string         `json:"head_sha"`
+	Lenses             struct {
+		Failed  []string `json:"failed"`
+		Run     []string `json:"run"`
+		Skipped []string `json:"skipped"`
+	} `json:"lenses"`
+	Narrative string `json:"narrative"`
+	RunId     string `json:"run_id"`
+	Verdict   string `json:"verdict"`
 }
 
 // TenantRunTelemetryResponse The run's aggregate telemetry (the telemetry store
@@ -2156,6 +2372,12 @@ type ListAdminRunsParams struct {
 	Limit        *int       `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
+// ListAdminRunEventsParams defines parameters for ListAdminRunEvents.
+type ListAdminRunEventsParams struct {
+	After *int64 `form:"after,omitempty" json:"after,omitempty"`
+	Limit *int   `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
 // DeleteAdminFlagParams defines parameters for DeleteAdminFlag.
 type DeleteAdminFlagParams struct {
 	// RepoFullName owner/name; selects a repo override.
@@ -2305,6 +2527,12 @@ type ListTenantRunsParamsMine string
 // ListTenantRunsParamsTriggeredBy defines parameters for ListTenantRuns.
 type ListTenantRunsParamsTriggeredBy string
 
+// ListTenantRunEventsParams defines parameters for ListTenantRunEvents.
+type ListTenantRunEventsParams struct {
+	After *int64 `form:"after,omitempty" json:"after,omitempty"`
+	Limit *int   `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
 // GetTenantRunFixPromptParams defines parameters for GetTenantRunFixPrompt.
 type GetTenantRunFixPromptParams struct {
 	// Include actionable = the rows that survived the kill filter and the validator, whether or not they were posted inline; posted = only the rows that were posted; all = every row, the rejected ones labeled with their drop reason. An unknown value is a 400.
@@ -2382,6 +2610,9 @@ type OnboardTenantRepoJSONRequestBody = OnboardTenantRepoRequest
 
 // PatchTierJSONRequestBody defines body for PatchTier for application/json ContentType.
 type PatchTierJSONRequestBody PatchTierJSONBody
+
+// AppendRunEventsJSONRequestBody defines body for AppendRunEvents for application/json ContentType.
+type AppendRunEventsJSONRequestBody = RunEventsRequest
 
 // RecordRunnerFindingsJSONRequestBody defines body for RecordRunnerFindings for application/json ContentType.
 type RecordRunnerFindingsJSONRequestBody RecordRunnerFindingsJSONBody

@@ -4,6 +4,29 @@
  */
 
 export interface paths {
+    "/api/runs/{id}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Append a batch of metadata-only execution events.
+         * @description The body is limited to 64 KiB and 100 events. Event IDs are
+         *     unique within a run. Exact retries are no-ops; reusing an ID
+         *     with different metadata returns 409 and rolls back the batch.
+         *     Artifact identifiers do not grant artifact access.
+         */
+        post: operations["appendRunEvents"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/runs/{id}/findings": {
         parameters: {
             query?: never;
@@ -380,6 +403,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tenants/{id}/runs/{runID}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read a tenant run's execution metadata events without artifact references. */
+        get: operations["listTenantRunEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tenants/{id}/runs/{runID}/events/{spanID}/detail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read curated, screened detail for one execution span (member).
+         * @description Uses only exact artifact references recorded on this run's span transitions. The artifact must match run, kind, filename, stage and scope, and have completed upload. No filename or timestamp guessing. Response text and reasoning, or tool args and stdout/stderr/exit_code, are allowlisted. Prompts, system messages, raw error envelopes, storage keys and signed URLs are never returned. Suspicious text fields are withheld in full; this is defense in depth, not a guaranteed secret detector. Missing historical content stays absent.
+         */
+        get: operations["getTenantRunEventDetail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tenants/{id}/runs/{runID}/fix-prompt": {
         parameters: {
             query?: never;
@@ -486,24 +546,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/tenants/{id}/runs/{runID}/artifacts": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The run's artifact index (BOOP-31; member). */
-        get: operations["listTenantRunArtifacts"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/tenants/{id}/runs/{runID}/artifacts/{ref}/download": {
+    "/api/tenants/{id}/runs/{runID}/summary": {
         parameters: {
             query?: never;
             header?: never;
@@ -511,10 +554,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Mint a presigned GET URL (5-min TTL; BOOP-31/127).
-         * @description One resolver with two behaviors, matching the receiver's single route. A numeric {ref} is an ARTIFACT ID — the download resolves exactly the row named, so two artifacts of the same kind return different bytes; an id that names no artifact in this run (or another run's) is 404. Any other value is a KIND — the original BOOP-31 lookup, which resolves the FIRST artifact matching the kind (kept for the summary tab; prefer the id form, the runner emits many artifacts per kind); a kind with no artifact on the run is 404. A ref that is neither a positive integer nor a whitelisted kind — including 0 and negative numbers — is 400 with the reason in a plain-text body.
+         * This run's tenant-safe structured summary (member).
+         * @description Reads this run's persisted summary, never another review of the PR. Raw artifact lists, downloads, and presign aliases under the tenant run path return unconditional 404. Raw artifacts remain platform-admin only. A missing summary returns 404 so clients can derive the view from findings and telemetry. Store failures and malformed or oversized stored summaries return a generic 500, never an empty success.
          */
-        get: operations["presignTenantArtifactDownload"];
+        get: operations["getTenantRunSummary"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1478,6 +1521,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/runs/{id}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read a run's execution metadata events. */
+        get: operations["listAdminRunEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/runs/{id}/rerun": {
         parameters: {
             query?: never;
@@ -1724,6 +1784,122 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description Symbolic identifier; consecutive dots are not allowed. */
+        RunEventIdentifier: string;
+        RunEventInput: {
+            event_id: components["schemas"]["RunEventIdentifier"];
+            span_id: components["schemas"]["RunEventIdentifier"];
+            parent_span_id?: components["schemas"]["RunEventIdentifier"];
+            /** @enum {string} */
+            kind: "stage" | "expert" | "model_call" | "tool_call";
+            /** @enum {string} */
+            status: "running" | "passed" | "failed" | "retrying" | "unknown";
+            /** @description Empty for macro stages; otherwise a symbolic identifier without consecutive dots. */
+            scope: string;
+            stage: components["schemas"]["RunEventIdentifier"];
+            name: components["schemas"]["RunEventIdentifier"];
+            /** @description Consecutive dots and slashes are not allowed. */
+            model?: string;
+            /** Format: int64 */
+            input_tokens?: number;
+            /** Format: int64 */
+            output_tokens?: number;
+            /** Format: double */
+            cost_usd?: number;
+            /** Format: int64 */
+            duration_ms?: number;
+            artifact_kind?: components["schemas"]["ArtifactKind"];
+            /** @description Filename only; consecutive dots are not allowed. This identifier does not grant artifact access. */
+            artifact_filename?: string;
+        };
+        RunEvent: {
+            event_id: components["schemas"]["RunEventIdentifier"];
+            span_id: components["schemas"]["RunEventIdentifier"];
+            parent_span_id?: components["schemas"]["RunEventIdentifier"];
+            /** @enum {string} */
+            kind: "stage" | "expert" | "model_call" | "tool_call";
+            /** @enum {string} */
+            status: "running" | "passed" | "failed" | "retrying" | "unknown";
+            /** @description Empty for macro stages; otherwise a symbolic identifier without consecutive dots. */
+            scope: string;
+            stage: components["schemas"]["RunEventIdentifier"];
+            name: components["schemas"]["RunEventIdentifier"];
+            /** @description Consecutive dots and slashes are not allowed. */
+            model?: string;
+            /** Format: int64 */
+            input_tokens?: number;
+            /** Format: int64 */
+            output_tokens?: number;
+            /** Format: double */
+            cost_usd?: number;
+            /** Format: int64 */
+            duration_ms?: number;
+            artifact_kind?: components["schemas"]["ArtifactKind"];
+            /** @description Filename only; consecutive dots are not allowed. This identifier does not grant artifact access. */
+            artifact_filename?: string;
+            /** Format: int64 */
+            sequence: number;
+            /** Format: date-time */
+            recorded_at: string;
+        };
+        /** @description Member-facing metadata, without raw artifact identifiers. */
+        TenantRunEvent: {
+            event_id: components["schemas"]["RunEventIdentifier"];
+            span_id: components["schemas"]["RunEventIdentifier"];
+            parent_span_id?: components["schemas"]["RunEventIdentifier"];
+            /** @enum {string} */
+            kind: "stage" | "expert" | "model_call" | "tool_call";
+            /** @enum {string} */
+            status: "running" | "passed" | "failed" | "retrying" | "unknown";
+            scope: string;
+            stage: components["schemas"]["RunEventIdentifier"];
+            name: components["schemas"]["RunEventIdentifier"];
+            model?: string;
+            /** Format: int64 */
+            input_tokens?: number;
+            /** Format: int64 */
+            output_tokens?: number;
+            /** Format: double */
+            cost_usd?: number;
+            /** Format: int64 */
+            duration_ms?: number;
+            /** Format: int64 */
+            sequence: number;
+            /** Format: date-time */
+            recorded_at: string;
+        };
+        TenantRunEventPage: {
+            run_id: string;
+            events: components["schemas"]["TenantRunEvent"][];
+            /** Format: int64 */
+            next_cursor: number;
+            has_more: boolean;
+        };
+        /** @description Object reads are capped at 512 KiB and each returned text field at 16 KiB (byte limits). Full fields are screened before truncation. Suspicious fields are omitted, not partially scrubbed. State pending means a live span or an explicitly pending upload; unavailable means terminal or historical content is missing. Withheld means content failed screening, format validation or size/association checks. */
+        TenantRunEventDetail: {
+            span_id: components["schemas"]["RunEventIdentifier"];
+            /** @enum {string} */
+            state: "available" | "pending" | "unavailable" | "withheld";
+            reasoning?: string;
+            message?: string;
+            input?: string;
+            output?: string;
+            redacted: boolean;
+            truncated: boolean;
+        };
+        RunEventsRequest: {
+            events: components["schemas"]["RunEventInput"][];
+        };
+        RunEventPage: {
+            run_id: string;
+            events: components["schemas"]["RunEvent"][];
+            /**
+             * Format: int64
+             * @description Last returned sequence, or the input cursor when the page is empty.
+             */
+            next_cursor: number;
+            has_more: boolean;
+        };
         RunnerFinding: {
             id: string;
             lens?: string;
@@ -2211,34 +2387,35 @@ export interface components {
             /** @description queued (first review accepted), rerun (BOOP-126: a completed SHA deliberately re-reviewed as a lineage re-run), duplicate (409 body: the SHA already has a run), or the reset reason on 429. */
             status?: string;
         };
-        /** @description One artifacts row as the tenant console sees it. BOOP-372: the stage says which stage produced the artifact (empty for a run-level artifact). BOOP-413: the scope is the scope of that stage — the macro stage a sub-stage lives in; empty for a macro stage and for a run-level artifact — so the timeline's (scope, stage) key matches the artifact to exactly one row. */
-        ArtifactMeta: {
-            id: number;
+        /** @description Member-facing summary projection, capped at 256 KiB of stored input. Unknown stored fields never reach the response. Diagnostic failure narratives and expert skip reasons are replaced with neutral text. Credential-shaped text is redacted as defense in depth, not a general secret detector. Invalid types and bounds fail closed with 500. */
+        TenantRunSummary: {
             run_id: string;
-            kind: components["schemas"]["ArtifactKind"];
-            s3_key: string;
-            size_bytes: number;
-            sha256: string;
-            uploaded: boolean;
-            /** Format: date-time */
-            created_at: string;
-            /** @description The stage that produced the artifact; empty for a run-level artifact. */
-            stage?: string;
-            /** @description The scope of the stage that produced the artifact — the macro stage a sub-stage lives in; empty for a macro stage and for a run-level artifact. */
-            scope?: string;
+            head_sha: string;
+            verdict: string;
+            classification?: {
+                type: string;
+                confidence: string;
+                degraded?: boolean;
+            };
+            narrative: string;
+            lenses: {
+                run: string[];
+                failed: string[];
+                skipped: string[];
+            };
+            /** @description Only blocking, follow-up, optional, info and legacy critical, high, medium, low keys are returned. */
+            findings_by_severity: {
+                [key: string]: number;
+            };
+            /** @description Absent when review scope is unknown; an empty array means no files changed. */
+            files_touched?: string[];
+            coverage_gaps: string[];
+            failed_experts: {
+                name: string;
+            }[];
         };
         /** @enum {string} */
         ArtifactKind: "prompt" | "response" | "diff" | "tool_invocation" | "telemetry" | "index" | "logs" | "summary" | "expert_failure";
-        TenantArtifactsResponse: {
-            run_id: string;
-            artifacts: components["schemas"]["ArtifactMeta"][];
-        };
-        ArtifactDownload: {
-            url: string;
-            key: string;
-            /** Format: date-time */
-            expires_at: string;
-        };
         FeedbackRequest: {
             rating: number;
             /** @enum {string} */
@@ -3247,6 +3424,79 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    appendRunEvents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RunEventsRequest"];
+            };
+        };
+        responses: {
+            /** @description Batch recorded or already present. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid metadata or JSON. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid job token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Run not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Event ID reused with different metadata. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Body exceeds 64 KiB. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Store error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Data layer disabled. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     recordRunnerFindings: {
         parameters: {
             query?: never;
@@ -4020,6 +4270,100 @@ export interface operations {
             503: components["responses"]["DataLayerDisabled"];
         };
     };
+    listTenantRunEvents: {
+        parameters: {
+            query?: {
+                after?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+                runID: components["parameters"]["RunID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Events after the cursor, in sequence order. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantRunEventPage"];
+                };
+            };
+            /** @description Invalid pagination. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description Store error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    getTenantRunEventDetail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+                runID: components["parameters"]["RunID"];
+                spanID: components["schemas"]["RunEventIdentifier"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Curated detail or an explicit pending, unavailable or withheld state. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantRunEventDetail"];
+                };
+            };
+            /** @description Invalid span identifier. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            /** @description Run or span not found in this tenant. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Store or object-read error; no stored values in the body. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
     getTenantRunFixPrompt: {
         parameters: {
             query?: {
@@ -4179,7 +4523,7 @@ export interface operations {
             503: components["responses"]["DataLayerDisabled"];
         };
     };
-    listTenantRunArtifacts: {
+    getTenantRunSummary: {
         parameters: {
             query?: never;
             header?: never;
@@ -4192,51 +4536,24 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The artifact list. */
+            /** @description A bounded allowlisted summary without storage keys, prompts, or raw error details. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TenantArtifactsResponse"];
+                    "application/json": components["schemas"]["TenantRunSummary"];
                 };
             };
+            400: components["responses"]["BadParam"];
             404: components["responses"]["NotFound"];
-            503: components["responses"]["DataLayerDisabled"];
-        };
-    };
-    presignTenantArtifactDownload: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The tenant slug. */
-                id: components["parameters"]["TenantID"];
-                runID: components["parameters"]["RunID"];
-                /** @description Artifact id (positive integer) or artifact kind. The kinds are the ArtifactKind enum: prompt, response, diff, tool_invocation, telemetry, summary. */
-                ref: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Presigned URL + expiry for the resolved artifact's own s3_key. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ArtifactDownload"];
-                };
-            };
-            /** @description The ref is neither an artifact id nor a whitelisted kind; the body is plain text naming the reason. */
-            400: {
+            /** @description A store or stored-summary error; the body contains no stored data. */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            404: components["responses"]["NotFound"];
             503: components["responses"]["DataLayerDisabled"];
         };
     };
@@ -5946,6 +6263,49 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    listAdminRunEvents: {
+        parameters: {
+            query?: {
+                after?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Events after the cursor, in sequence order. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunEventPage"];
+                };
+            };
+            /** @description Invalid pagination. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description Store error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             503: components["responses"]["DataLayerDisabled"];
         };
     };

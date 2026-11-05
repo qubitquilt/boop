@@ -1510,6 +1510,7 @@ test("callOpenRouter sends session_id on the wire through the real SDK encoder",
       apiKey: "test-key",
       serverURL: `http://127.0.0.1:${port}`,
     });
+    const runEvents: import("./run_events.ts").RunEvent[] = [];
     await callOpenRouter("p", {
       env: { OPENROUTER_API_KEY: "test-key" },
       model: "minimax/minimax-m3",
@@ -1517,7 +1518,14 @@ test("callOpenRouter sends session_id on the wire through the real SDK encoder",
       errlog: () => {},
       client,
       sessionId: "boop-job-12345",
+      runEvents: { sink: { emit: (event) => runEvents.push(event), flush: async () => {} }, scope: "sniff", stage: "narrate" },
     });
+    const completion = runEvents.find((event) => event.name === "openrouter" && event.status === "passed");
+    assert.equal(completion?.input_tokens, 12);
+    assert.equal(completion?.output_tokens, 34);
+    assert.equal(completion?.cost_usd, undefined);
+    assert.equal(completion?.stage, "narrate");
+    assert.equal(completion?.scope, "sniff");
     assert.notEqual(captured, "", "the agent reached the capture server");
     const wire = JSON.parse(captured);
     assert.equal(wire.session_id, "boop-job-12345");

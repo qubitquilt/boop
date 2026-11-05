@@ -6,6 +6,10 @@ import {
   SpendingBar,
   Surface,
   SurfaceHeaderTitle,
+  Trace,
+  TraceDescription,
+  TraceLine,
+  TraceTitle,
 } from "@boop/ui";
 import type { TenantRunTelemetry } from "@boop/api-client/tenant";
 
@@ -93,43 +97,24 @@ export function TelemetryView({
             />
             <KpiCard label="Steps" value={String(telemetry.step_count)} />
           </div>
-          <div
-            style={{
-              display: "flex",
-              gap: "var(--boop-spacing-lg)",
-              flexWrap: "wrap",
-              marginTop: "var(--boop-spacing-md)",
-              color: "var(--boop-fg-muted)",
-              fontSize: "var(--boop-font-size-2xs)",
-            }}
-          >
-            <span>
-              Input / output:{" "}
-              <span style={{ color: "var(--boop-fg)" }}>
-                {telemetry.input_tokens.toLocaleString()} /{" "}
-                {telemetry.output_tokens.toLocaleString()}
-              </span>
-            </span>
-            <span>
-              Reasoning:{" "}
-              <span style={{ color: "var(--boop-fg)" }}>
-                {telemetry.reasoning_tokens.toLocaleString()}
-              </span>
-            </span>
-            <span>
-              Prompt vs completion:{" "}
-              <span style={{ color: "var(--boop-fg)" }}>
-                ${telemetry.cost_prompt_usd.toFixed(4)} / $
-                {telemetry.cost_completion_usd.toFixed(4)}
-              </span>
-            </span>
-            <span>
-              Key:{" "}
-              <span style={{ color: "var(--boop-fg)" }}>
-                {telemetry.is_byok ? "tenant" : "platform"}
-              </span>
-            </span>
-          </div>
+          <Trace className="mt-3 flex-row flex-wrap gap-x-4 gap-y-2">
+            <TraceLine>
+              <TraceTitle>Input / output:</TraceTitle>
+              <TraceDescription>{telemetry.input_tokens.toLocaleString()} / {telemetry.output_tokens.toLocaleString()}</TraceDescription>
+            </TraceLine>
+            <TraceLine>
+              <TraceTitle>Reasoning:</TraceTitle>
+              <TraceDescription>{telemetry.reasoning_tokens.toLocaleString()}</TraceDescription>
+            </TraceLine>
+            <TraceLine>
+              <TraceTitle>Prompt vs completion:</TraceTitle>
+              <TraceDescription>${telemetry.cost_prompt_usd.toFixed(4)} / ${telemetry.cost_completion_usd.toFixed(4)}</TraceDescription>
+            </TraceLine>
+            <TraceLine>
+              <TraceTitle>Key:</TraceTitle>
+              <TraceDescription>{telemetry.is_byok ? "tenant" : "platform"}</TraceDescription>
+            </TraceLine>
+          </Trace>
           {telemetry.cost_usd > 0 ? (
             <div style={{ marginTop: "var(--boop-spacing-md)" }}>
               <SpendingBar

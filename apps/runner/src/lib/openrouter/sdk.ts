@@ -24,12 +24,9 @@
 //   enabled (deepseek-v4-flash-0731 with reasoning_effort>0,
 //   o1/o3, claude with extended thinking, etc.) emit reasoning
 //   deltas via `getReasoningStream()`. We collect them into
-//   `CallResult.reasoning` so downstream consumers (the
-//   artifact writer) can surface them when BOOP_DEBUG=1. The
-//   stream is consumed concurrently with `getText()` so the
-//   capture does not extend wall time — the SDK already paid
-//   for the network round-trip. Models that do not produce
-//   reasoning produce an empty array.
+//   `CallResult.reasoning` and the protected response artifact.
+//   Capture is bounded and does not request or enable reasoning.
+//   Models that do not expose it leave the reasoning field absent.
 
 import {
   OpenRouter,
@@ -47,6 +44,7 @@ import { extractUsage, extractAggregateUsage, type AggregateUsage } from "./usag
 import { stampErrorContext } from "./telemetry.ts";
 import { estimatePromptTokensWithMeta } from "./tokens.ts";
 import { openStreamSink, type StreamSinkWriter } from "../streams.ts";
+import { instrumentTools, linkArtifact, startEventSpan, type EventSpan } from "../run_events.ts";
 import type { CallDeps, CallResult, ChatResult, Ctx, ModelResult, ProviderPreferences } from "../../types.ts";
 
 // STEP_CAP is the default step cap when ctx doesn't carry
@@ -256,9 +254,34 @@ const resolvedSessionId = broadcastSessionId(sessionId);
     temperature: typeof temperature === "number" ? temperature : null,
   });
   const startedAt = Date.now();
+  const modelSpan = startEventSpan(deps.runEvents, "model_call", "openrouter-agent");
+  let completedCalls = 0;
+  // Response IDs are private, invocation-local correlation keys, never events.
+  const responseSpans = new Map<string, { span: EventSpan; durationMs: number } | null>();
+  let correlationOverflow = false;
 
   const request = {
     model,
+    ...(modelSpan ? {
+      hooks: {
+        PostModelCall: [{ handler: (payload: import("@openrouter/agent").PostModelCallPayload) => {
+          completedCalls++;
+          const call = startEventSpan(modelSpan.context, "model_call", "openrouter");
+          call?.transition("passed", {
+            model: payload.model,
+            input_tokens: payload.usage?.inputTokens,
+            output_tokens: payload.usage?.outputTokens,
+            cost_usd: payload.usage?.cost,
+            duration_ms: Math.round(payload.durationMs),
+          });
+          if (call && typeof payload.responseId === "string" && payload.responseId.length > 0 && payload.responseId.length <= 512) {
+            if (responseSpans.has(payload.responseId)) responseSpans.set(payload.responseId, null);
+            else if (responseSpans.size < 256) responseSpans.set(payload.responseId, { span: call, durationMs: Math.round(payload.durationMs) });
+            else correlationOverflow = true;
+          }
+        } }],
+      },
+    } : {}),
     // BOOP-62: only set `models` when there is more than one
     // entry — a single-entry array is equivalent to `model`
     // and just adds bytes. The fallback chain after the primary.
@@ -304,7 +327,7 @@ const resolvedSessionId = broadcastSessionId(sessionId);
       : {}),
     ...(Array.isArray(tools) && tools.length > 0
       ? {
-          tools,
+          tools: instrumentTools(tools, modelSpan?.context, deps.artifacts),
           // Layered stop conditions (agent SDK built-ins): step
           // cap bounds tool turns; maxCost bounds the call's
           // spend; maxTokensUsed bounds the loop's total token
@@ -500,17 +523,26 @@ const resolvedSessionId = broadcastSessionId(sessionId);
     // the stream here does not block on a separate network call
     // — the events were already buffered by the time `callModel`
     // resolved. We capture into an array so the caller can ship
-    // it to the artifact or the run log without re-iterating.
+    // it to the protected artifact without re-iterating.
     // The getter is typed in the local `ModelResult` (verified in
     // the installed 0.9.0 .d.ts) — no `as unknown as` cast.
     // Named `reasoningChunks` to avoid shadowing the request-side
     // `reasoning` control destructured from deps above.
     const reasoningChunks: string[] = [];
+    const reasoningCap = 262_144;
+    let reasoningChars = 0;
+    let reasoningTruncated = false;
     try {
       if (typeof result.getReasoningStream === "function") {
         for await (const delta of result.getReasoningStream()) {
           if (typeof delta === "string" && delta.length > 0) {
-            reasoningChunks.push(delta);
+            const remaining = reasoningChunks.length < 4096 ? reasoningCap - reasoningChars : 0;
+            if (remaining > 0) {
+              const chunk = delta.slice(0, remaining);
+              reasoningChunks.push(chunk);
+              reasoningChars += chunk.length;
+            }
+            if (delta.length > remaining) reasoningTruncated = true;
           }
         }
       }
@@ -573,9 +605,8 @@ const resolvedSessionId = broadcastSessionId(sessionId);
     // The reasoning stream drained before/during getText(); log a
     // summary line so an operator scanning the run log sees the
     // reasoning count without opening the artifact. The full
-    // content is captured into CallResult.reasoning and shipped
-    // to the artifact under BOOP_DEBUG=1 (the artifact writer
-    // decides whether to materialize it).
+    // content is captured into CallResult.reasoning and the
+    // protected response artifact, never into events or logs.
     if (reasoningChunks.length > 0) {
       log("openrouter", "reasoning captured", {
         chunks: reasoningChunks.length,
@@ -628,18 +659,51 @@ const resolvedSessionId = broadcastSessionId(sessionId);
     // gated on the artifact POST landing.
     if (deps.artifacts) {
       try {
-        deps.artifacts.recordPromptResponse({
+        const ref = deps.artifacts.recordPromptResponse({
           stage: streamSink?.stage ?? "openrouter",
           prompt: system ? { system, user: prompt } : prompt,
-          response: { text, id: typeof response?.id === "string" ? response.id : undefined },
+          response: {
+            text,
+            id: typeof response?.id === "string" ? response.id : undefined,
+            ...(reasoningChunks.length ? {
+              reasoning: reasoningChunks,
+              reasoning_scope: "agent_call",
+              ...(reasoningTruncated ? { reasoning_truncated: true } : {}),
+            } : {}),
+          },
           tokenUsage: usage,
           model: response?.model || model,
           temperature: typeof temperature === "number" ? temperature : null,
+        }, {
+          eventReference: Boolean(modelSpan),
+          ...(modelSpan ? { location: { stage: modelSpan.context.stage, scope: modelSpan.context.scope } } : {}),
         });
+        // The text belongs to the final response, but the reasoning stream
+        // spans every turn. Do not attribute multi-turn reasoning to one turn.
+        // Missing or ambiguous response IDs deliberately have no link.
+        const capturedSpan = !correlationOverflow && typeof response?.id === "string"
+          ? responseSpans.get(response.id) : undefined;
+        const agentReasoning = reasoningChunks.length > 0 &&
+          ((Array.isArray(tools) && tools.length > 0) || completedCalls > 1 || (aggregate?.modelCalls ?? 0) > 1);
+        linkArtifact(capturedSpan ? (agentReasoning ? modelSpan : capturedSpan.span) : undefined,
+          "passed", ref, { duration_ms: agentReasoning ? finishedAt - startedAt : capturedSpan?.durationMs });
       } catch {
         // Artifact capture is observability, not correctness.
       }
     }
+    // Use the SDK's source fields, not the zero-filled compatibility mapper.
+    const actualUsage = response?.usage ? (aggregate ?? response.usage) : undefined;
+    modelSpan?.transition("passed", completedCalls > 0 ? {
+      duration_ms: finishedAt - startedAt,
+    } : {
+      model: response?.model,
+      input_tokens: typeof actualUsage?.inputTokens === "number" ? actualUsage.inputTokens :
+        typeof actualUsage?.promptTokens === "number" ? actualUsage.promptTokens : undefined,
+      output_tokens: typeof actualUsage?.outputTokens === "number" ? actualUsage.outputTokens :
+        typeof actualUsage?.completionTokens === "number" ? actualUsage.completionTokens : undefined,
+      cost_usd: actualUsage?.cost,
+      duration_ms: finishedAt - startedAt,
+    });
     return {
       text,
       usage,
@@ -650,6 +714,9 @@ const resolvedSessionId = broadcastSessionId(sessionId);
       promptTokens: totalPromptTokens,
       ...(reasoningChunks.length > 0 ? { reasoning: reasoningChunks } : {}),
     };
+  } catch (err) {
+    modelSpan?.transition("failed");
+    throw err;
   } finally {
     // BOOP-65: close the sink no matter how the call ended. The
     // drain is awaited first so events still buffered when

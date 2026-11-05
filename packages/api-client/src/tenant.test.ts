@@ -40,15 +40,16 @@ test("getTenantRun hits the detail route", async () => {
   assert.equal(calls[0].method, "GET");
 });
 
-test("presignArtifactDownload hits the download route", async () => {
+test("getTenantRunSummary uses the curated summary route", async () => {
   const { impl, calls } = fakeFetch(() => ({
     status: 200,
-    body: JSON.stringify({ url: "https://rustfs/presigned", key: "k", expires_at: "2026-01-01T00:05:00Z" }),
+    body: JSON.stringify({ run_id: "r1", verdict: "approve" }),
   }));
   const client = new TenantApiClient("http://receiver", impl);
-  const got = await client.presignArtifactDownload("acme", "r1", "response");
-  assert.equal(got.url, "https://rustfs/presigned");
-  assert.equal(calls[0].url, "http://receiver/api/tenants/acme/runs/r1/artifacts/response/download");
+  const got = await client.getTenantRunSummary("acme", "r1");
+  assert.equal(got.verdict, "approve");
+  assert.equal(calls[0].url, "http://receiver/api/tenants/acme/runs/r1/summary");
+  assert.equal(typeof (client as unknown as Record<string, unknown>)["presignArtifactDownload"], "undefined");
 });
 
 test("testTenantModel posts the model body", async () => {

@@ -35,7 +35,6 @@ import {
   ME_TENANTS,
   OTHER_TENANT_SUMMARY,
   RUN_99,
-  RUN_99_ARTIFACTS,
   RUN_99_FEEDBACK,
   RUN_99_FINDINGS,
   RUN_99_FIX_PROMPT,
@@ -58,6 +57,22 @@ import {
   tenantReportFixture,
 } from "./fixtures/tenant.mjs";
 
+function eventPage(runID, events = []) {
+  return (query) => {
+    const after = Number(query.get("after") || 0);
+    const limit = Number(query.get("limit") || 50);
+    const remaining = events.filter((event) => event.sequence > after);
+    const page = remaining.slice(0, limit);
+    return { run_id: runID, events: page, next_cursor: page.at(-1)?.sequence ?? after, has_more: remaining.length > page.length };
+  };
+}
+
+const eventFixture = (scope, stage) => [
+  { sequence: 1, event_id: "expert-start", span_id: "expert", kind: "expert", status: "running", scope, stage, name: "deep", recorded_at: "2026-09-01T12:01:00Z" },
+  { sequence: 2, event_id: "tool-done", span_id: "tool", parent_span_id: "expert", kind: "tool_call", status: "passed", scope, stage, name: "read_file", recorded_at: "2026-09-01T12:01:01Z" },
+  { sequence: 3, event_id: "expert-done", span_id: "expert", kind: "expert", status: "passed", scope, stage, name: "deep", recorded_at: "2026-09-01T12:01:02Z" },
+];
+
 export const ROUTES = new Map([
   // --- Identity and catalogs ---------------------------------------
   ["/api/me/tenants", ME_TENANTS],
@@ -75,7 +90,14 @@ export const ROUTES = new Map([
   ["/api/tenants/acme/runs/run-99", RUN_99],
   ["/api/tenants/acme/runs/run-99/findings", RUN_99_FINDINGS],
   ["/api/tenants/acme/runs/run-99/telemetry", RUN_99_TELEMETRY],
-  ["/api/tenants/acme/runs/run-99/artifacts", RUN_99_ARTIFACTS],
+  ["/api/tenants/acme/runs/run-99/events", eventPage("run-99", [
+    { sequence: 1, event_id: "expert-start", span_id: "expert", kind: "expert", status: "running", scope: "sniff", stage: "narrate", name: "deep", recorded_at: "2026-09-01T12:01:00Z" },
+    { sequence: 2, event_id: "model-done", span_id: "model", parent_span_id: "expert", kind: "model_call", status: "passed", scope: "sniff", stage: "narrate", name: "openrouter", recorded_at: "2026-09-01T12:01:01Z" },
+    { sequence: 3, event_id: "tool-done", span_id: "tool", parent_span_id: "model", kind: "tool_call", status: "passed", scope: "sniff", stage: "narrate", name: "read_file", recorded_at: "2026-09-01T12:01:02Z" },
+    { sequence: 4, event_id: "expert-done", span_id: "expert", kind: "expert", status: "passed", scope: "sniff", stage: "narrate", name: "deep", recorded_at: "2026-09-01T12:01:03Z" },
+  ])],
+  ["/api/tenants/acme/runs/run-99/events/model/detail", { span_id: "model", state: "available", reasoning: "Checked the changed call sites before the review.", message: "The review found a validation issue.", redacted: false, truncated: false }],
+  ["/api/tenants/acme/runs/run-99/events/tool/detail", { span_id: "tool", state: "available", input: "src/example.ts", output: "Read 12 lines.", redacted: false, truncated: false }],
   ["/api/tenants/acme/runs/run-99/feedback", RUN_99_FEEDBACK],
   ["/api/tenants/acme/runs/run-99/fix-prompt", RUN_99_FIX_PROMPT],
   ["/api/tenants/acme/prs", tenantPrsFixture],
@@ -162,5 +184,8 @@ export const ROUTES = new Map([
   ["/api/admin/runs", adminRunsQuery],
   ["/api/admin/runs/run-staged-1", ADMIN_RUN_STAGED],
   ["/api/admin/runs/run-legacy-1", ADMIN_RUN_LEGACY],
+  ...["run-staged-1", "run-legacy-1", "run-live-1", "run-fallback-1"].map((id) => [
+    `/api/admin/runs/${id}/events`, eventPage(id, id === "run-staged-1" ? eventFixture("", "deep") : []),
+  ]),
   ["/api/admin/retro-themes", ADMIN_RETRO_THEMES],
 ]);

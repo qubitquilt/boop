@@ -148,24 +148,12 @@ export const tenantHandlers = [
     },
   },
   {
-    // BOOP-164: the artifact download presign the artifacts tab mints
-    // per click. The URL is served by this same mock, so the browser's
-    // blob fetch resolves.
-    match: ({ pathname, req }) =>
-      req.method === "GET" &&
-      /^\/api\/tenants\/acme\/runs\/run-99\/artifacts\/\d+\/download$/.test(pathname),
-    handle: ({ res }) => {
-      sendJSON(res, 200, {
-        url: "http://localhost:8080/mock-artifacts/run-99/diff.patch",
-      });
-    },
+    match: ({ pathname }) => /^\/api\/tenants\/[^/]+\/runs\/[^/]+\/artifacts(?:\/|$)/.test(pathname),
+    handle: ({ res }) => sendText(res, 404, "not found"),
   },
   {
-    match: ({ pathname, req }) =>
-      req.method === "GET" && pathname === "/mock-artifacts/run-99/diff.patch",
-    handle: ({ res }) => {
-      sendText(res, 200, "diff --git a/src/example.ts b/src/example.ts\n");
-    },
+    match: ({ pathname, req }) => req.method === "GET" && pathname === "/api/tenants/acme/runs/run-99/summary",
+    handle: ({ res }) => sendText(res, 404, "summary not recorded"),
   },
   {
     // BOOP-41: the repos screen's add.

@@ -33,6 +33,9 @@ export * from "./app-shell";
 // BOOP-374 / BOOP-375: the stage timeline. Both consoles render a
 // run's stages with it, so the two surfaces match by construction.
 export * from "./stage-timeline";
+export * from "./stage-timeline/live";
+export * from "./stage-timeline/use-execution-events";
+export * from "./stage-timeline/execution-trace";
 
 // BOOP-419: the theme layer and the class utility.
 //
@@ -69,6 +72,17 @@ export {
   CardContent,
 } from "./components/ui/card";
 export { Checkbox } from "./components/ui/checkbox";
+export { CodeBlock, CodeBlockContent } from "./components/ui/code-block";
+export {
+  Trace,
+  TraceLine,
+  TraceIcon,
+  TraceTitle,
+  TraceDescription,
+  TraceCollapsible,
+  TraceCollapsibleTrigger,
+  TraceCollapsibleContent,
+} from "./components/ui/trace";
 export {
   Dialog,
   DialogClose,

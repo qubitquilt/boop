@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 52
+const currentSchemaVersion = 53
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -1195,6 +1195,13 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 52: %w", err)
 		}
 		v = 52
+	}
+	// v53 stores metadata-only execution events, ordered within each run.
+	if v < 53 {
+		if err := applyBlock(ctx, db, 53, "migrateV53", migrateV53); err != nil {
+			return fmt.Errorf("migration 53: %w", err)
+		}
+		v = 53
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -3253,5 +3260,34 @@ func migrateV52(ctx context.Context, tx *sql.Tx) error {
 	m := newMigration(ctx, tx, "migration v52")
 	m.addColumn("retrospectives", "submit_attempts", "INTEGER NOT NULL DEFAULT 0")
 	m.addColumn("retrospectives", "retry_after", "TIMESTAMPTZ")
+	return m.migrationError()
+}
+
+// migrateV53 adds an append-only execution metadata stream. The composite
+// primary key supports cursor reads; event IDs make retried batches safe.
+func migrateV53(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v53")
+	m.createTable(`CREATE TABLE IF NOT EXISTS run_events (
+		run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+		sequence BIGINT NOT NULL CHECK (sequence > 0),
+		event_id TEXT NOT NULL,
+		span_id TEXT NOT NULL,
+		parent_span_id TEXT,
+		kind TEXT NOT NULL CHECK (kind IN ('stage', 'expert', 'model_call', 'tool_call')),
+		status TEXT NOT NULL CHECK (status IN ('running', 'passed', 'failed', 'retrying', 'unknown')),
+		scope TEXT NOT NULL,
+		stage TEXT NOT NULL,
+		name TEXT NOT NULL,
+		model TEXT,
+		input_tokens BIGINT CHECK (input_tokens >= 0),
+		output_tokens BIGINT CHECK (output_tokens >= 0),
+		cost_usd DOUBLE PRECISION CHECK (cost_usd >= 0 AND cost_usd < 'Infinity'::float8),
+		duration_ms BIGINT CHECK (duration_ms >= 0),
+		artifact_kind TEXT,
+		artifact_filename TEXT,
+		recorded_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+		PRIMARY KEY (run_id, sequence),
+		UNIQUE (run_id, event_id)
+	)`)
 	return m.migrationError()
 }

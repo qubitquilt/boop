@@ -140,16 +140,18 @@ the entity; the run is not a destination of its own. `Prompt agent`
 sits with the header actions and opens the fix-prompt dialog described
 under the PR hub, scoped to this review.
 
-| Tab           | Content                                                                                                                                                                                                       |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Summary**   | The structured summary artifact (verdict, classification, narrative, findings by severity, coverage gaps, failed experts), with a `View on GitHub` link. Pre-artifact runs fall back to the derived findings. |
-| **Stages**    | The stage timeline with per-stage durations and artifacts.                                                                                                                                                    |
-| **Findings**  | Table of every finding: lens, severity, `path:line` (link to the inline comment on GitHub), rationale, posting state (`posted` / `rejected` / `not posted`). Rejected rows show the kill-filter reason.       |
-| **Telemetry** | Per-stage table: stage, model, prompt/completion tokens, cost, cache-hit %. STE polish panel: iterations + final drift count.                                                                                 |
-| **Artifacts** | Table: kind, size, sha256 (mono, truncated), `Download` — mints a 5-minute presigned URL on click.                                                                                                            |
-| **Feedback**  | Existing feedback list (rating, category, comment, finding chips, author, time) + `<FeedbackForm>`. Submit appends without reload.                                                                            |
-| **History**   | Re-run lineage: this run's parent ↑ and superseding runs ↓ as linked rows with SHAs.                                                                                                                          |
+| Tab           | Content                                                                                                                                                                                                               |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Summary**   | The tenant-safe structured summary (verdict, classification, narrative, findings by severity, coverage gaps, failed experts), with a `View on GitHub` link. Runs without a summary fall back to the derived findings. |
+| **Timeline**  | The agent timeline: each stage as a task, and inside it the expert, model, and tool spans the run recorded. Reasoning and tool output come from the curated per-span detail.                                          |
+| **Findings**  | Table of every finding: lens, severity, `path:line` (link to the inline comment on GitHub), rationale, posting state (`posted` / `rejected` / `not posted`). Rejected rows show the kill-filter reason.               |
+| **Telemetry** | Per-stage table: stage, model, prompt/completion tokens, cost, cache-hit %. STE polish panel: iterations + final drift count.                                                                                         |
+| **Feedback**  | Existing feedback list (rating, category, comment, finding chips, author, time) + `<FeedbackForm>`. Submit appends without reload.                                                                                    |
+| **History**   | Re-run lineage: this run's parent ↑ and superseding runs ↓ as linked rows with SHAs.                                                                                                                                  |
 
+- **Artifacts are an operator surface.** The tenant console has no
+  artifact tab and no artifact download. Raw artifacts stay in the
+  admin console; the tenant sees the curated timeline and summary.
 - **Failed run:** the summary tab leads with the error tail in a
   sunken well (`--boop-bg` inside a bordered `--boop-surface`) +
   `Rerun` primary action.

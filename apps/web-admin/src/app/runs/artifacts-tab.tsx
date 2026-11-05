@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
-import { Bleed, EmptyState, Surface, SurfaceHeaderTitle } from "@boop/ui";
+import { Bleed, CodeBlock, CodeBlockContent, EmptyState, Surface, SurfaceHeaderTitle } from "@boop/ui";
 import type { AdminRunWithDiagnostics } from "@boop/api-client/admin";
 
 // The run's artifacts as a file browser: a grouped file list on the
@@ -274,21 +274,11 @@ function renderViewer({
   if (loading) return <p style={viewerMuted}>Loading…</p>;
   if (error) return <p style={{ ...viewerMuted, color: "var(--boop-blocking)" }}>{error}</p>;
   return (
-    <pre
-      data-testid="artifact-viewer"
-      style={{
-        margin: 0,
-        padding: "var(--boop-spacing-md)",
-        fontFamily: "var(--boop-font-mono, monospace)",
-        fontSize: "var(--boop-font-size-2xs)",
-        lineHeight: 1.5,
-        whiteSpace: "pre-wrap",
-        wordBreak: "break-word",
-        color: "var(--boop-fg-soft)",
-      }}
-    >
-      {content}
-    </pre>
+    <CodeBlock size="sm" className="rounded-none border-0">
+      <CodeBlockContent data-testid="artifact-viewer" wrap>
+        {content}
+      </CodeBlockContent>
+    </CodeBlock>
   );
 }
 
