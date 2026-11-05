@@ -11,7 +11,10 @@
       rendered pixels behind the text and must fail at its worst
       pixel, 1.57:1. Case 9 must fail the visible-focus check. Case 10
       must log an off-selector skip.
-      Case 2 must pass. Case 5 needs a separate non-text contrast audit.
+      Case 2 must pass, and so must case 5: the e2e test asserts that
+      neither is reported as a failure, and that the resting state
+      still counts three passing text nodes. Case 5 needs a separate
+      non-text contrast audit.
       Case 7 is disabled and exempt under WCAG 1.4.3.
       e2e-codecept/state-contrast.test.mjs asserts these results, not only
       the exit code. Its expected numbers live here, and the log lines

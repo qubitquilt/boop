@@ -35,6 +35,13 @@ test("contrast negative control reports each failure and off-selector coverage",
     result.stdout,
     /^default MEASURED FAIL #case-4: 1\.57:1 \(need 4\.5\) across \d{3,} rendered pixels \(worst\), 4\.48:1 \(best\)/m,
   );
+  // The fixture header says case 2 (#767676 on #fff, 4.54:1) and case
+  // 5 (an icon, 3:1) must pass. Asserting the failures alone would let
+  // a checker that over-fails stay green, so the passes are asserted
+  // too: no state may report them as a failure, and the resting state
+  // must still count three passing text nodes.
+  assert.doesNotMatch(result.stdout, /FAIL #case-(2|5)\b/);
+  assert.match(result.stdout, /^default: 3 text nodes passed, 4 failed, 1 incomplete$/m);
   assert.match(result.stdout, /^focus\[\d+\] indicator visible button#case-2:/m);
   assert.match(
     result.stdout,

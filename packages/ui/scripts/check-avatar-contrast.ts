@@ -15,11 +15,15 @@
  *    colour, and the lowest ratio in the rectangle is the number that
  *    counts: a reader meets the worst pixel, not the average one.
  *  - The text colour is resolved through the browser's own alpha
- *    compositing, so a translucent token is measured as it paints.
+ *    compositing, so a translucent token is measured as it paints: it
+ *    is composited over the background the initials sit on before the
+ *    ratio is taken.
  *
  * The script reports, for every tone and theme, the ratio of the
  * current colour and of the candidate existing foreground tokens. The
  * caller picks from the measured numbers; the script does not choose.
+ * The colour the component paints today is the one exception: it is
+ * gated against the 4.5:1 that normal text needs.
  *
  * An avatar that cannot be measured is a failure, not a gap: the run
  * exits nonzero so an initials chip that was never read cannot pass
@@ -27,9 +31,10 @@
  * resolve, and for a target with no avatar fallbacks at all.
  *
  * The RESULT line is the same in all three checkers: a failure is
- * something the run found, an unverified case is one that could not
- * be measured at all, and every unverified case is also a failure.
- * Either one fails the run.
+ * something the run measured and found wrong, an unverified case is
+ * one it could not measure at all. Either one fails the run, and the
+ * exit code says which: 1 for a failure, 3 for an unverified case
+ * alone, 2 for a usage error.
  *
  * Run from packages/ui:
  *   bun scripts/build-states-harness.ts
@@ -41,7 +46,7 @@ import { pathToFileURL } from "node:url";
 
 import { chromium } from "playwright";
 
-import { installMath } from "./contrast-math.ts";
+import { AA_TEXT, installMath } from "./contrast-math.ts";
 
 const targets = process.argv.slice(2);
 if (targets.length === 0 || targets.some((target) => !existsSync(target))) {
@@ -76,7 +81,6 @@ try {
     // An empty result is never a success: a target with no avatar
     // fallbacks is a harness that is broken, not a clean page.
     if (!count) {
-      failures += 1;
       unverified += 1;
       console.log(`PAGE ${target}: 0 avatar fallbacks`);
       console.log(`  UNVERIFIED ${target}: no avatar fallbacks to measure`);
@@ -93,7 +97,6 @@ try {
       try {
         await avatar.scrollIntoViewIfNeeded();
       } catch {
-        failures += 1;
         unverified += 1;
         console.log(`  UNVERIFIED: the avatar could not be scrolled into the screenshot`);
         continue;
@@ -116,17 +119,31 @@ try {
       });
 
       // Capture the background behind the initials: the same pixels with
-      // the text colour taken out of the way.
+      // the text colour taken out of the way. The element's own inline
+      // colour is stashed, not the computed one: writing the computed
+      // colour back would freeze the stylesheet rule for every later
+      // state.
       const withText = await page.screenshot();
       await avatar.evaluate((el) => {
-        el.dataset.boopOriginalColor = getComputedStyle(el).color;
-        el.style.color = "transparent";
+        el.dataset.boopOriginalColor = el.style.getPropertyValue("color");
+        el.dataset.boopOriginalPriority = el.style.getPropertyPriority("color");
+        el.style.setProperty("color", "transparent");
       });
-      const withoutText = await page.screenshot();
-      await avatar.evaluate((el) => {
-        el.style.color = el.dataset.boopOriginalColor ?? "";
-        delete el.dataset.boopOriginalColor;
-      });
+      let withoutText: Buffer;
+      try {
+        withoutText = await page.screenshot();
+      } finally {
+        await avatar.evaluate((el) => {
+          const inline = el.dataset.boopOriginalColor ?? "";
+          const priority = el.dataset.boopOriginalPriority ?? "";
+          // A colour that was not inline before is removed again, so
+          // the stylesheet rule applies once more.
+          if (inline) el.style.setProperty("color", inline, priority);
+          else el.style.removeProperty("color");
+          delete el.dataset.boopOriginalColor;
+          delete el.dataset.boopOriginalPriority;
+        });
+      }
 
       const avatarIndex = i;
       const outcome = await page.evaluate(
@@ -137,13 +154,28 @@ try {
           const bare = await math.loadPixels(withoutText);
           if (!painted || !bare) return { ok: false as const, reason: "the screenshot could not be decoded" };
 
-          const resolveToken = (name: string): [number, number, number] | null => {
+          const resolveToken = (name: string): [number, number, number, number] | null => {
             const raw = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
             if (!raw) return null;
             const parsed = math.toRgb(raw);
             if (!parsed || parsed[3] === 0) return null;
-            return [parsed[0], parsed[1], parsed[2]];
+            return parsed;
           };
+
+          // A translucent colour is measured as it paints: composited
+          // over the background it sits on.
+          const over = (
+            fg: [number, number, number],
+            alpha: number,
+            bg: [number, number, number],
+          ): [number, number, number] =>
+            alpha >= 1
+              ? fg
+              : [
+                  Math.round(fg[0] * alpha + bg[0] * (1 - alpha)),
+                  Math.round(fg[1] * alpha + bg[1] * (1 - alpha)),
+                  Math.round(fg[2] * alpha + bg[2] * (1 - alpha)),
+                ];
 
           const samples: { fg: [number, number, number]; bg: [number, number, number] }[] = [];
           let outside = 0;
@@ -195,7 +227,7 @@ try {
             let min = Infinity;
             let max = 0;
             for (const sample of samples) {
-              const r = math.contrast(color, sample.bg);
+              const r = math.contrast(over([color[0], color[1], color[2]], color[3], sample.bg), sample.bg);
               if (r < min) min = r;
               if (r > max) max = r;
             }
@@ -204,11 +236,12 @@ try {
           const actual = paintedColor
             ? ([paintedColor[0], paintedColor[1], paintedColor[2]] as [number, number, number])
             : null;
+          const actualAlpha = paintedColor ? paintedColor[3] : 1;
           let currentMin = Infinity;
           let currentMax = 0;
           if (actual) {
             for (const sample of samples) {
-              const r = math.contrast(actual, sample.bg);
+              const r = math.contrast(over(actual, actualAlpha, sample.bg), sample.bg);
               if (r < currentMin) currentMin = r;
               if (r > currentMax) currentMax = r;
             }
@@ -231,15 +264,22 @@ try {
       );
 
       if (!outcome.ok) {
-        failures += 1;
         unverified += 1;
         console.log(`  UNVERIFIED ${info.initials || "(no initials)"}: ${outcome.reason}`);
         continue;
       }
       for (const name of outcome.unresolved) {
-        failures += 1;
         unverified += 1;
         console.log(`  UNVERIFIED ${info.initials || "(no initials)"}: the candidate token ${name} could not be resolved`);
+      }
+      // The ink the component paints today is the gate. The candidates
+      // are a menu for the caller; the shipped ink has to clear the
+      // bar on its own.
+      if (outcome.current.min < AA_TEXT) {
+        failures += 1;
+        console.log(
+          `  FAIL ${info.initials || "(no initials)"}: the initials paint at ${outcome.current.min.toFixed(2)}:1 (need ${AA_TEXT})`,
+        );
       }
       measured += 1;
       console.log(
@@ -258,4 +298,8 @@ try {
   await browser.close();
 }
 console.log(`RESULT: ${failures} failures, ${unverified} unverified`);
-if (failures || unverified) process.exit(1);
+// 1 is a contrast failure, 3 is a case that could not be measured. A
+// CI consumer can tell a regression from a blind spot without reading
+// the log.
+if (failures) process.exit(1);
+if (unverified) process.exit(3);

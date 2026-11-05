@@ -7,14 +7,17 @@
  *
  * Method
  *
- *  - The control is focused with the keyboard, so `:focus-visible`
- *    matches. A programmatic focus would not.
+ *  - The control is focused programmatically, and the self-check
+ *    proves that :focus-visible matches that way. A keyboard event is
+ *    not involved.
  *  - The indicator is found by geometry. The band of pixels just
  *    outside the border box is the registry ring; the band just inside
  *    is the table-cell ring, whose outer band the table's scroll
  *    container clips. The band whose MEDIAN pixel differs from the
  *    surrounding surface is the indicator, so a single glyph or
- *    anti-aliased edge cannot pass for one.
+ *    anti-aliased edge cannot pass for one. The band is as wide as the
+ *    ring the control paints, so a change in the CSS cannot make the
+ *    checker read the wrong pixels.
  *  - The surface is the nearest ancestor with an opaque background,
  *    resolved through the browser's own alpha compositing, and
  *    cross-checked against a rendered pixel: if no painted pixel
@@ -30,9 +33,10 @@
  * not reproduce those, the script exits nonzero and measures nothing.
  *
  * The RESULT line is the same in all three checkers: a failure is
- * something the run found, an unverified case is one that could not
- * be measured at all, and every unverified case is also a failure.
- * Either one fails the run.
+ * something the run measured and found wrong, an unverified case is
+ * one it could not measure at all. Either one fails the run, and the
+ * exit code says which: 1 for a failure, 3 for an unverified case
+ * alone, 2 for a usage error.
  *
  * Run from packages/ui:
  *   bun scripts/build-states-harness.ts
@@ -42,21 +46,32 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { chromium, type Page } from "playwright";
+import { chromium, type Locator, type Page } from "playwright";
 
-import { installMath, math } from "./contrast-math.ts";
+import { AA_INDICATOR, installMath, math, type Rgb } from "./contrast-math.ts";
 
-const THRESHOLD = 3;
+const THRESHOLD = AA_INDICATOR;
 const SELECTOR =
   'button, a[href], input:not([type="hidden"]), textarea, th[tabindex], [role="tab"], [role="radio"], [role="checkbox"]';
+
+/**
+ * The width of the focus ring the components paint: ring-3, the 3px
+ * the styleguide documents. It is the fallback when the control's own
+ * shadow cannot be read; the band is sized from the ring the control
+ * actually paints, so a change in the CSS cannot make the checker read
+ * the wrong pixels.
+ */
+const RING_WIDTH = 3;
+
+/** Where the reference pixel sits beyond the ring, on each side. */
+const OUTER_REFERENCE_GAP = 4;
+const INNER_REFERENCE_GAP = 3;
 
 const targets = process.argv.slice(2);
 if (targets.length === 0 || targets.some((target) => !existsSync(target))) {
   console.error("usage: bun scripts/check-focus-contrast.ts <harness.html> [...]");
   process.exit(2);
 }
-
-type Rgb = [number, number, number];
 
 /**
  * Which side of the control's border box the indicator sits on. An
@@ -90,21 +105,24 @@ type FocusMeasurement =
 
 /**
  * The control fixture: three rings with ratios that can be checked by
- * hand. It is a page of its own so the same measurement code reads it.
+ * hand, and one focusable control that proves the focus method. It is
+ * a page of its own so the same measurement code reads it.
  */
 const CONTROL_PAGE = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>focus contrast controls</title>
 <style>
   body { background: #ffffff; margin: 0; padding: 24px; display: flex; gap: 24px; }
-  .ring { width: 80px; height: 32px; border-radius: 4px; background: #ffffff; box-shadow: 0 0 0 3px var(--ring); }
+  .ring { width: 80px; height: 32px; border-radius: 4px; background: #ffffff; box-shadow: 0 0 0 ${RING_WIDTH}px var(--ring); }
   #positive { --ring: #000000; }
   #negative { --ring: #eeeeee; }
   #translucent { --ring: rgba(139, 92, 246, 0.5); }
+  #probe { font: 14px system-ui, sans-serif; padding: 8px 12px; }
 </style></head>
 <body>
   <div id="positive" class="ring"></div>
   <div id="negative" class="ring"></div>
   <div id="translucent" class="ring"></div>
+  <button id="probe">Probe</button>
 </body></html>`;
 
 /**
@@ -175,6 +193,37 @@ async function resolveSurfaces(
 }
 
 /**
+ * The width of the ring the control paints, read from its computed
+ * shadow: the widest spread among its layers. Null when the control
+ * paints no shadow at all.
+ */
+async function paintedRingWidth(control: Locator): Promise<number | null> {
+  return control.evaluate((el) => {
+    const shadow = getComputedStyle(el).boxShadow;
+    const layers: string[] = [];
+    let depth = 0;
+    let start = 0;
+    for (let i = 0; i < shadow.length; i++) {
+      if (shadow[i] === "(") depth++;
+      else if (shadow[i] === ")") depth--;
+      else if (shadow[i] === "," && depth === 0) {
+        layers.push(shadow.slice(start, i).trim());
+        start = i + 1;
+      }
+    }
+    layers.push(shadow.slice(start).trim());
+    let width = 0;
+    for (const layer of layers) {
+      const lengths = layer.replace(/(?:rgba?|oklab|oklch|color)\([^)]*\)/gi, "").match(/-?[\d.]+px/g) ?? [];
+      if (lengths.length < 4) continue;
+      const spread = Number.parseFloat(lengths[3] ?? "0");
+      if (spread > width) width = spread;
+    }
+    return width > 0 ? width : null;
+  });
+}
+
+/**
  * The pixel half of the measurement: which band the indicator paints,
  * and whether the surface it is measured against is painted near the
  * control.
@@ -184,12 +233,13 @@ async function readIndicator(
   shot: Buffer,
   box: { x: number; y: number; width: number; height: number },
   surfaces: { behind: Surface; own: Surface },
+  ringWidth: number,
 ): Promise<
   | { ok: true; color: Rgb; surface: Rgb; side: IndicatorSide; surfaceFound: boolean }
   | { ok: false; reason: string }
 > {
   return page.evaluate(
-    async ({ data, box, behind, own }) => {
+    async ({ data, box, behind, own, ringWidth, outerGap, innerGap }) => {
       const math = window.__boopContrastMath;
       if (!math) return { ok: false as const, reason: "the contrast helper was not installed in the page" };
       const pixels = await math.loadPixels(data);
@@ -221,10 +271,10 @@ async function readIndicator(
         }
         return colors;
       };
-      const outer = band(-3, -1);
-      const inner = band(1, 3);
-      const outerRef = at(edge - 7, cy);
-      const innerRef = at(edge + 6, cy);
+      const outer = band(-ringWidth, -1);
+      const inner = band(1, ringWidth);
+      const outerRef = at(edge - ringWidth - outerGap, cy);
+      const innerRef = at(edge + ringWidth + innerGap, cy);
       if (!outer || !inner || !outerRef || !innerRef) {
         return { ok: false as const, reason: "the control sits too close to the edge of the screenshot to read its band" };
       }
@@ -256,7 +306,15 @@ async function readIndicator(
       }
       return { ok: true as const, color: indicator.color, surface, side: indicator.side, surfaceFound };
     },
-    { data: shot.toString("base64"), box, behind: surfaces.behind.color, own: surfaces.own.color },
+    {
+      data: shot.toString("base64"),
+      box,
+      behind: surfaces.behind.color,
+      own: surfaces.own.color,
+      ringWidth,
+      outerGap: OUTER_REFERENCE_GAP,
+      innerGap: INNER_REFERENCE_GAP,
+    },
   );
 }
 
@@ -268,10 +326,11 @@ async function measure(
   page: Page,
   box: { x: number; y: number; width: number; height: number },
   controlIndex: number,
+  ringWidth: number = RING_WIDTH,
 ): Promise<FocusMeasurement> {
   const surfaces = await resolveSurfaces(page, controlIndex);
   const shot = await page.screenshot();
-  const reading = await readIndicator(page, shot, box, surfaces);
+  const reading = await readIndicator(page, shot, box, surfaces, ringWidth);
   if (!reading.ok) {
     return {
       indicator: null,
@@ -290,7 +349,6 @@ async function measure(
 
 const browser = await chromium.launch();
 let failures = 0;
-let measured = 0;
 let unverified = 0;
 let selfCheckOk = true;
 
@@ -333,6 +391,18 @@ try {
         `SELF CHECK ${ok ? "OK" : "FAIL"} ${selector}: ${ratio.toFixed(2)}:1 (expected ${want.range[0]}-${want.range[1]}, ${want.pass ? "pass" : "fail"})`,
       );
     }
+    // The focus method: the harness focuses a control programmatically,
+    // and the fixture proves that :focus-visible matches that way. A
+    // keyboard event is not involved.
+    const probe = page.locator("#probe");
+    await probe.focus();
+    const focusVisible = await probe.evaluate((el) => el.matches(":focus-visible"));
+    if (!focusVisible) {
+      console.log("SELF CHECK FAIL #probe: :focus-visible does not match a programmatic focus");
+      selfCheckOk = false;
+    } else {
+      console.log("SELF CHECK OK #probe: :focus-visible matches a programmatic focus");
+    }
     await page.close();
     if (!selfCheckOk) {
       failures += 1;
@@ -356,9 +426,17 @@ try {
       const controls = page.locator(SELECTOR);
       const count = await controls.count();
       if (!count) throw new Error(`${target}: zero controls`);
+      let measuredHere = 0;
+      let skipped = 0;
       for (let i = 0; i < count; i += 1) {
         const control = controls.nth(i);
-        if (!(await control.isVisible()) || !(await control.isEnabled())) continue;
+        // A control that is hidden or disabled has no focus indicator
+        // to measure. The count is reported, so a target where every
+        // control takes a skip path cannot pass as a clean run.
+        if (!(await control.isVisible()) || !(await control.isEnabled())) {
+          skipped += 1;
+          continue;
+        }
         const label = await control.evaluate(
           (el) =>
             `${el.tagName.toLowerCase()}[${el.getAttribute("data-testid") ?? el.getAttribute("data-slot") ?? ""}] ${(el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 18)}`,
@@ -370,24 +448,38 @@ try {
         try {
           await control.scrollIntoViewIfNeeded();
         } catch {
-          failures += 1;
           unverified += 1;
           console.log(`UNVERIFIED ${target} ${label}: the control could not be scrolled into the screenshot`);
           continue;
         }
         await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur?.());
         await control.focus();
-        if (!(await control.evaluate((el) => el.matches(":focus-visible")))) continue;
+        // A control that does not match :focus-visible paints no focus
+        // indicator, so there is nothing to measure.
+        if (!(await control.evaluate((el) => el.matches(":focus-visible")))) {
+          skipped += 1;
+          continue;
+        }
         const box = await control.boundingBox();
-        if (!box || box.width < 4 || box.height < 4) continue;
-        const result = await measure(page, box, i);
+        if (!box || box.width < 4 || box.height < 4) {
+          skipped += 1;
+          continue;
+        }
+        // The band is sized from the ring the control actually paints,
+        // so a change in the CSS cannot make the checker read the
+        // wrong pixels.
+        const painted = await paintedRingWidth(control);
+        const ringWidth = painted ?? RING_WIDTH;
+        if (painted && painted !== RING_WIDTH) {
+          console.log(`NOTE ${target} ${label}: the indicator paints ${painted}px wide, the documented ring is ${RING_WIDTH}px`);
+        }
+        const result = await measure(page, box, i, ringWidth);
         if (!result.indicator) {
           failures += 1;
           console.log(`FAIL ${target} ${label}: ${result.reason}`);
           continue;
         }
         if (!result.surfaceFound) {
-          failures += 1;
           unverified += 1;
           console.log(`UNVERIFIED ${target} ${label}: the adjacent surface could not be confirmed in the rendered pixels`);
           continue;
@@ -397,7 +489,7 @@ try {
             `NOTE ${target} ${label}: no ancestor paints an opaque background, so the surface was taken as white`,
           );
         }
-        measured += 1;
+        measuredHere += 1;
         const ratio = math.contrast(result.indicator.color, result.indicator.surface);
         const ok = ratio >= THRESHOLD;
         if (!ok) failures += 1;
@@ -405,7 +497,13 @@ try {
           `${ok ? "PASS" : "FAIL"} ${target} ${label}: indicator rgb(${result.indicator.color}) on surface rgb(${result.indicator.surface}) = ${ratio.toFixed(2)}:1 (need ${THRESHOLD}) [${result.indicator.side}]`,
         );
       }
-      console.log(`PAGE ${target}: ${count} controls, ${measured} measured so far`);
+      // An empty result is never a success: a target where no control
+      // was measured is a target that was not audited.
+      if (!measuredHere) {
+        unverified += 1;
+        console.log(`UNVERIFIED ${target}: no control was measured (${skipped} skipped)`);
+      }
+      console.log(`PAGE ${target}: ${count} controls, ${measuredHere} measured, ${skipped} skipped`);
       await page.close();
     }
   }
@@ -413,4 +511,8 @@ try {
   await browser.close();
 }
 console.log(`\nRESULT: ${failures} failures, ${unverified} unverified`);
-if (failures || unverified) process.exit(1);
+// 1 is a contrast failure, 3 is a case that could not be measured. A
+// CI consumer can tell a regression from a blind spot without reading
+// the log.
+if (failures) process.exit(1);
+if (unverified) process.exit(3);

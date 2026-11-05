@@ -12,6 +12,15 @@ import type { Page } from "playwright";
 
 export type Rgb = [number, number, number];
 
+/** WCAG 1.4.3: the contrast ratio normal text needs. */
+export const AA_TEXT = 4.5;
+
+/** WCAG 1.4.3: the contrast ratio large text needs (24px, or 18.66px bold). */
+export const AA_LARGE_TEXT = 3;
+
+/** WCAG 1.4.11: the contrast ratio a non-text indicator needs. */
+export const AA_INDICATOR = 3;
+
 /** The pixels of a decoded screenshot. */
 export interface Pixels {
   data: Uint8ClampedArray;
@@ -91,7 +100,7 @@ function contrastMath() {
 export const math: ContrastMath = contrastMath();
 
 /** The source that installs the helper in a page. */
-export const MATH_SOURCE = `window.__boopContrastMath = (${contrastMath.toString()})();`;
+const MATH_SOURCE = `window.__boopContrastMath = (${contrastMath.toString()})();`;
 
 /**
  * Install the helper in a page. Every page that is measured needs it,

@@ -26,9 +26,10 @@
  * scripts/contrast-negative-control.html.
  *
  * The RESULT line is the same in all three checkers: a failure is
- * something the run found, an unverified case is one that could not
- * be measured at all, and every unverified case is also a failure.
- * Either one fails the run.
+ * something the run measured and found wrong, an unverified case is
+ * one it could not measure at all. Either one fails the run, and the
+ * exit code says which: 1 for a failure, 3 for an unverified case
+ * alone, 2 for a usage error.
  */
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
@@ -36,7 +37,7 @@ import { pathToFileURL } from "node:url";
 import axe from "axe-core";
 import { chromium, type ElementHandle, type Page } from "playwright";
 
-import { installMath } from "./contrast-math.ts";
+import { AA_LARGE_TEXT, AA_TEXT, installMath } from "./contrast-math.ts";
 
 const targets = process.argv.slice(2);
 if (!targets.length || targets.some((target) => !existsSync(target))) {
@@ -93,7 +94,6 @@ async function audit(page: Page, state: string): Promise<void> {
       ? await measureGradientText(page, handle)
       : { measured: null, reason: "the element could not be located" };
     if (!outcome.measured) {
-      failures++;
       unverified++;
       console.log(
         `${state} INCOMPLETE ${node.target}: ${node.detail?.replaceAll("\n", " ")} (not measured: ${outcome.reason})`,
@@ -104,7 +104,7 @@ async function audit(page: Page, state: string): Promise<void> {
     // WCAG 1.4.3: large text is 24px, or 18.66px when it is bold.
     const isLargeText =
       measured.fontSize >= 24 || (measured.fontSize >= 18.66 && measured.weight >= 700);
-    const need = isLargeText ? 3 : 4.5;
+    const need = isLargeText ? AA_LARGE_TEXT : AA_TEXT;
     const ok = measured.min >= need;
     if (!ok) failures++;
     console.log(
@@ -165,19 +165,35 @@ async function measureGradientText(
   }
 
   const withText = await page.screenshot();
+  // The element's own inline colour is stashed, not the computed one:
+  // the computed colour comes from a stylesheet rule, and writing it
+  // back as an inline style would freeze that colour for every later
+  // state, so the hover and focus audits would measure a page that is
+  // no longer the one the components ship.
   await element.evaluate((el) => {
     if (el instanceof HTMLElement) {
-      el.dataset.boopContrastColor = getComputedStyle(el).color;
-      el.style.color = "transparent";
+      el.dataset.boopContrastInlineColor = el.style.getPropertyValue("color");
+      el.dataset.boopContrastColorPriority = el.style.getPropertyPriority("color");
+      el.style.setProperty("color", "transparent");
     }
   });
-  const withoutText = await page.screenshot();
-  await element.evaluate((el) => {
-    if (el instanceof HTMLElement) {
-      el.style.color = el.dataset.boopContrastColor ?? "";
-      delete el.dataset.boopContrastColor;
-    }
-  });
+  let withoutText: Buffer;
+  try {
+    withoutText = await page.screenshot();
+  } finally {
+    await element.evaluate((el) => {
+      if (el instanceof HTMLElement) {
+        const inline = el.dataset.boopContrastInlineColor ?? "";
+        const priority = el.dataset.boopContrastColorPriority ?? "";
+        // A colour that was not inline before is removed again, so the
+        // stylesheet rule applies once more.
+        if (inline) el.style.setProperty("color", inline, priority);
+        else el.style.removeProperty("color");
+        delete el.dataset.boopContrastInlineColor;
+        delete el.dataset.boopContrastColorPriority;
+      }
+    });
+  }
 
   const result = await page.evaluate(
     async ({ withText, withoutText, rects, color, fontSize, weight }) => {
@@ -365,7 +381,6 @@ try {
       try {
         await control.hover({ timeout: 1000 });
       } catch {
-        failures++;
         unverified++;
         console.log(`hover[${i}] INCOMPLETE: could not hover visible enabled control`);
         continue;
@@ -379,4 +394,8 @@ try {
   await browser.close();
 }
 console.log(`RESULT: ${failures} failures, ${unverified} unverified`);
-if (failures || unverified) process.exit(1);
+// 1 is a contrast failure, 3 is a case that could not be measured. A
+// CI consumer can tell a regression from a blind spot without reading
+// the log.
+if (failures) process.exit(1);
+if (unverified) process.exit(3);
