@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - '.github/scripts/**'
+      - 'apps/k8s/base/rustfs/bootstrap-bucket-job.yaml'
+      - 'apps/k8s/base/rustfs/tests/**'
       # BOOP-378: watch this workflow itself. Without it, a change to
       # this file (a runner move, a shellcheck version bump) never ran
       # the job it edits — every other workflow here watches its own
@@ -12,8 +14,35 @@ on:
     branches: [main]
     paths:
       - '.github/scripts/**'
+      - 'apps/k8s/base/rustfs/bootstrap-bucket-job.yaml'
+      - 'apps/k8s/base/rustfs/tests/**'
       - '.github/workflows/script-check.yaml'
+permissions:
+  contents: read
+
 jobs:
+  rustfs-bootstrap:
+    # Match the existing remote-build jobs: do not expose the builder to forks.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false
+    runs-on: boop-runner-set
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The pod runner has no Docker daemon. Reuse BOOP-151's remote
+      # builder, without registry login, secrets, or cache exports.
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver: remote
+          endpoint: tcp://buildkit.buildx-builder.svc:1234
+          name: boop-persistent
+      - name: Run RustFS bootstrap contracts with the real AWS CLI
+        run: |
+          docker buildx build --platform linux/arm64 --progress plain \
+            --no-cache-filter test --target test --output type=cacheonly \
+            --file apps/k8s/base/rustfs/tests/Dockerfile apps/k8s/base/rustfs
+
   check:
     # BOOP-378: the pod runner ships no shellcheck, but it has
     # passwordless sudo and apt — the same install api-drift.yaml and

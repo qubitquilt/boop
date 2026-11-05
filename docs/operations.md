@@ -473,6 +473,115 @@ main.go:323-331) shows the state without firing a webhook.
 Populate the Secret and restart; the endpoints recover
 without any other action.
 
+### RustFS bucket bootstrap (BOOP-399)
+
+The `bootstrap-bucket` Job uses the AWS CLI with the `rustfs-admin`
+credentials. It creates the configured bucket with Object Lock only
+when `HeadBucket` returns 404 and the admin's bucket list omits it.
+Other lookup failures stop the Job.
+It sets Compliance retention for a new bucket, then reads the policy
+back. An existing bucket is read-only: the Job fails if Object Lock,
+Compliance mode, or the configured number of days does not match.
+The configured default is 90 days. A retention change requires a
+maintainer-approved maintenance window. Stop admitting new reviews and
+let all active review Jobs finish, including their final artifact uploads,
+before blocking uploads. Artifact uploads are best-effort; three
+consecutive failures open a per-run circuit breaker. Blocking uploads
+while reviews continue can lose artifacts, not defer them. Confirm
+RustFS is healthy and that the drained runs' final artifact indexes were
+recorded and their expected objects are readable before blocking uploads.
+Job completion alone does not prove upload success. If RustFS failed or
+a circuit breaker opened during the drain, preserve the logs and stop
+the change for maintainer review: draining cannot recover lost artifacts.
+
+Plan the drain from each active Job's actual `status.startTime` and
+`spec.activeDeadlineSeconds`, allowing for pod termination grace. Defaults
+are 30 minutes for first reviews and 45 minutes for re-reviews, but tenant
+overrides can change them. Use the latest remaining deadline as the
+planning bound, not a guarantee of successful uploads. If Jobs remain
+active beyond that bound and termination grace, stop and investigate;
+do not force-delete them to satisfy the maintenance window.
+
+After draining reviews, stop issuing presigned PUT URLs to every client.
+Wait for all previously issued URLs to expire before changing retention.
+The receiver currently gives PUT URLs a 15-minute lifetime; measure the
+wait from the last URL issued and account for clock skew. Verify the
+effective lifetime if that setting changes. New URLs do not invalidate
+old URLs, which retain their original explicit retain-until date.
+Keep review admission and presign issuance paused during the change.
+Update the existing bucket policy separately and verify it. Set
+`BOOP_RUSTFS_BUCKET_RETENTION_DAYS` in both the `rustfs` namespace's
+`rustfs-config` and the receiver namespace's separate `rustfs-config`
+(`dev-tools` in pugquilt). The receiver maps the latter to
+`RUSTFS_BUCKET_RETENTION_DAYS` and reads it at startup. The receiver does
+not enforce the bootstrap Job's 1..3650 range. Before restarting it,
+validate both namespace values as integers within that range and confirm
+they match the verified bucket default. An operator must restart the
+receiver through the approved deployment process. Empty or unparseable
+receiver values use 90 days at startup (parse errors log a warning).
+Nonpositive configured values fall back to 90 when presigning; positive
+values have no upper bound. After restart, check the new receiver's
+`rustfs` startup log: its `retention_days` must be positive, within the
+approved range, and equal to the verified bucket policy. Do not resume
+on a fallback or mismatched value.
+Issue a controlled test presign and verify that its upload carries the
+intended retain-until date before resuming presigns and review admission.
+Before resuming, require evidence that callers supplying per-artifact
+`retention_days` overrides enforce the approved retention range and
+minimum. The receiver currently accepts any positive override without
+comparing it to the bucket default or enforcing an upper bound. A value
+of 1 can give a new version only one day of Compliance retention, even
+when the bucket default is longer. An excessive value can impose a lock
+that cannot be shortened before expiry. If caller bounds cannot be
+verified, keep issuance paused and obtain a separate receiver-validation
+decision. Updating the bucket default does not override explicit upload
+retention or extend already-written versions.
+The Job does not update existing policies or existing object versions.
+
+The Job pod template is immutable, and its TTL can retain a completed
+Job for 24 hours. For this rollout, a maintainer should pause the sync,
+inspect the old Job and save its logs. Confirm no bootstrap Job is
+running, then approve removal of `job/bootstrap-bucket` in the `rustfs`
+namespace. After removal, sync the ArgoCD application to recreate the
+Job from the new manifest. Check the new Job result and lock policy.
+Do not delete the bucket or run concurrent creators.
+
+A failed policy write after bucket creation leaves a bucket without
+verified default retention. A retry will not change that bucket. Check
+Job logs and the existing lock configuration, then have an operator
+resolve the policy before retrying. Do not delete or recreate the bucket
+to clear the error. A longer existing retention also fails verification;
+the Job never shortens it automatically. `HeadBucket` can return 404
+when a caller lacks access. If the bucket list contains the name or a
+create fails, inspect permissions and bucket ownership. The absence
+check and create are not atomic; do not run concurrent bucket creators.
+
+Run the offline contract tests with
+`python3 -m unittest discover -s apps/k8s/base/rustfs/tests -v`.
+The AWS CLI is required for the wire tests. The `script-check` workflow
+runs the suite on the existing remote BuildKit builder using
+`tests/Dockerfile` and the same pinned AWS CLI image as the Job. It uses
+`--no-cache-filter test` so every gate executes the tests, with no network
+access beyond loopback in the test step. Fork PRs do not access the
+remote builder; their wire coverage requires a maintainer-controlled
+trusted-branch run. Locally, with a Buildx builder available, run:
+
+```sh
+docker buildx build --platform linux/arm64 --progress plain \
+  --no-cache-filter test --target test --output type=cacheonly \
+  --file apps/k8s/base/rustfs/tests/Dockerfile apps/k8s/base/rustfs
+```
+
+This non-root build stage does not reproduce `docker run --read-only`.
+It proves CLI behavior against stubs, not production security parity.
+The production Job still uses `readOnlyRootFilesystem: true` and writable
+scratch space at `/tmp`. When changing the pinned CLI
+image, run those tests with the new image: the create test checks that
+its HeadBucket 404 wording reaches the creation branch.
+After an approved deployment, check the Job result and use
+`aws s3api get-object-lock-configuration` against RustFS to verify the
+live policy. These local tests do not prove live storage health.
+
 ### Per-Job token rotation
 
 Runner POSTs authenticate with a per-Job HMAC token minted
