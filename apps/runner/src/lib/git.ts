@@ -31,6 +31,7 @@ export function createCleanupRegistry(opts: { errlog: (stage: string, msg: strin
       while (running || actions.length > 0) {
         if (!running) {
           const pending = actions.splice(0);
+          // Clear the batch before awaiting callers check for newly registered hooks.
           running = Promise.allSettled(
             pending.map((fn) => Promise.resolve().then(async () => {
               try {
@@ -49,8 +50,8 @@ export function createCleanupRegistry(opts: { errlog: (stage: string, msg: strin
   };
 }
 
-// Resolve existing ancestors even when the checkout has not been created yet.
-async function resolveCheckoutPath(checkoutDir: string): Promise<string> {
+// Resolve existing ancestors; any missing checkout suffix remains literal.
+export async function resolveExistingCheckoutAncestors(checkoutDir: string): Promise<string> {
   try {
     return await realpath(checkoutDir);
   } catch (err) {
@@ -82,7 +83,7 @@ export async function createCredentialPaths(cleanup: CleanupRegistry, repoDir: s
   const dir = await mkdtemp(join(tmpdir(), "boop-credentials-"));
   try {
     // Resolve symlinks on both sides, including existing checkout ancestors.
-    const checkout = await resolveCheckoutPath(repoDir);
+    const checkout = await resolveExistingCheckoutAncestors(repoDir);
     if (isInsideCheckout(checkout, await realpath(dir))) {
       throw new Error("system temp directory must be outside the repository checkout; set TMPDIR to a directory outside it");
     }
@@ -133,9 +134,13 @@ export async function writeCredentialFile(
 
 // Gitconfig recognizes only these escapes; other control characters stay literal.
 function quoteGitconfigValue(value: string): string {
-  const escaped = value.replace(/[\\"\n\t\b]/g, (char) => ({
-    "\\": "\\\\", '"': '\\"', "\n": "\\n", "\t": "\\t", "\b": "\\b",
-  })[char]!);
+  const escaped = value.replace(/[\\"\n\t\b]/g, (char) => {
+    const replacement = ({
+      "\\": "\\\\", '"': '\\"', "\n": "\\n", "\t": "\\t", "\b": "\\b",
+    } as Record<string, string>)[char];
+    if (replacement === undefined) throw new Error("unsupported gitconfig escape");
+    return replacement;
+  });
   return `"${escaped}"`;
 }
 

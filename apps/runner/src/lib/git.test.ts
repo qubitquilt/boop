@@ -10,6 +10,7 @@ import { promisify } from "node:util";
 import {
   createCleanupRegistry,
   createCredentialPaths,
+  resolveExistingCheckoutAncestors,
   writeCredentialFile,
   writeGitconfig,
   cloneRepo,
@@ -115,6 +116,29 @@ test("concurrent cleanup callers wait for in-flight removals", async () => {
   assert.equal(finished, true);
 });
 
+test("cleanup drains hooks registered while a batch is in flight", async () => {
+  const cleanup = createCleanupRegistry({ errlog: () => {} });
+  let release: () => void = () => {};
+  let entered: () => void = () => {};
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const started = new Promise<void>((resolve) => { entered = resolve; });
+  const events: string[] = [];
+  cleanup.register(async () => {
+    entered();
+    await gate;
+    cleanup.register(() => { events.push("late"); });
+    events.push("first");
+  });
+  const first = cleanup.runAll();
+  await started;
+  const second = cleanup.runAll();
+  release();
+  await first;
+  assert.deepEqual(events, ["first", "late"]);
+  await second;
+  assert.deepEqual(events, ["first", "late"]);
+});
+
 test("cleanup runs actions registered immediately after an empty drain", async () => {
   const cleanup = createCleanupRegistry({ errlog: () => {} });
   const first = cleanup.runAll();
@@ -169,9 +193,8 @@ test("credential paths support a missing checkout beneath a symlinked ancestor",
   try {
     process.env.TMPDIR = temp;
     const checkout = join(root, "alias", "new", "repo");
+    assert.equal(await resolveExistingCheckoutAncestors(checkout), join(await fsPromises.realpath(work), "new", "repo"));
     const paths = await createCredentialPaths(cleanup, checkout);
-    await fsPromises.mkdir(checkout, { recursive: true });
-    await fsPromises.rm(checkout, { recursive: true, force: true });
     await writeCredentialFile("test-token", fsPromises, cleanup, paths);
     assert.ok(await fsPromises.stat(paths.netrc));
   } finally {
