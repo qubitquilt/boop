@@ -20,7 +20,10 @@ test("contrast negative control reports each failure and off-selector coverage",
   for (const id of [1, 3, 6, 8]) {
     assert.match(result.stdout, new RegExp(`^default FAIL #case-${id}\\b`, "m"));
   }
-  assert.match(result.stdout, /^default INCOMPLETE #case-4\b/m);
+  assert.match(
+    result.stdout,
+    /^default MEASURED FAIL #case-4: 4\.48:1 \(need 4\.5\) across \d+ rendered pixels/m,
+  );
   assert.match(result.stdout, /^focus\[\d+\] indicator visible button#case-2:/m);
   assert.match(
     result.stdout,

@@ -581,9 +581,12 @@ what the product renders rather than what it once planned.
   `--accent-foreground`; pressed uses the same pair at a stronger step;
   focus paints `--ring`; error paints `--destructive`. A state no caller
   can reach is not shipped.
-- Focus rings: a visible ring in `--ring`, never removed. The registry
-  controls use shadcn's 3px ring at 50%; the domain controls match it,
-  so there is one focus signature.
+- Focus rings: a 3px ring in `--ring` at full opacity, never removed and
+  never a translucent one. One focus signature for every control: the
+  registry components, the domain primitives and the app chrome all
+  paint it the same way. A table header draws it inside the cell,
+  because the table scrolls inside its own container and an outer ring
+  is clipped at the table's edge.
 - Form-field boundaries clear 3:1 (WCAG 1.4.11) — `--input`.
 - All interactive targets ≥ 28×28 (apps) / 44×44 (marketing).
 - `prefers-reduced-motion`: kill the pulse on running badges; no

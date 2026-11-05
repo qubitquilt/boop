@@ -517,7 +517,7 @@ function StatesPage() {
         </div>
       </Section>
 
-      <Section title="Surface, Bleed, Avatar, Skeleton, ThemeToggle" note="layout and identity; the toggle is live.">
+      <Section title="Surface, Bleed, Avatar, Skeleton, ThemeToggle" note="layout and identity; the toggle is live. Every avatar tone is here, so the initials contrast is measured in both themes.">
         <div className="w-full min-w-0">
         <Surface header={<SurfaceHeaderTitle title="Surface" />}>
           <p className="text-[length:var(--boop-font-size-sm)] text-muted-foreground">
@@ -526,6 +526,10 @@ function StatesPage() {
         </Surface>
         </div>
         <Avatar initials="MR" />
+        <Avatar initials="WA" tone="warm" />
+        <Avatar initials="CO" tone="cool" />
+        <Avatar initials="PU" tone="purple" />
+        <Avatar initials="NE" tone="neutral" />
         <Skeleton className="h-8 w-32" />
         <NextThemesProvider attribute="class" forcedTheme={THEME} enableSystem={false}>
           <ThemeToggle />

@@ -119,17 +119,20 @@ const navItem: CSSProperties = {
 
 const navItemActive: CSSProperties = {
   ...navItem,
-  boxShadow: "inset 0 0 0 1px var(--boop-border-strong)",
 };
 
 // The nav item's colour lives in a class, not in `navItem`: an inline
 // `color` and `background` beat `hover:` and the hover, focus and
 // pressed states never painted (BOOP-495).
 const navItemState =
-  "transition-colors focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none";
+  "transition-colors focus-visible:ring-3 focus-visible:ring-ring focus-visible:outline-none";
 const navItemIdle =
   "text-muted-foreground hover:bg-accent hover:text-accent-foreground active:bg-accent/70";
-const navItemCurrent = "bg-popover text-foreground";
+// The current item carries its own 1px frame. It is a ring, not an
+// inline box-shadow: an inline box-shadow replaces the focus ring's
+// shadow entirely, so the active nav item had no visible focus
+// indicator at all (BOOP-495).
+const navItemCurrent = "bg-popover text-foreground ring-1 ring-input";
 
 const navLabel: CSSProperties = {
   color: "var(--boop-fg-faint)",
@@ -165,7 +168,7 @@ function WorkspaceSwitcher({
         fontFamily: "inherit",
         width: "100%",
       }}
-      className="bg-transparent text-inherit transition-colors hover:bg-accent active:bg-accent/70 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+      className="bg-transparent text-inherit transition-colors hover:bg-accent active:bg-accent/70 focus-visible:ring-3 focus-visible:ring-ring focus-visible:outline-none"
     >
       <span
         style={{
@@ -366,7 +369,7 @@ function UsageCard({
         <button
           type="button"
           onClick={onClick}
-          className="inline-flex cursor-pointer items-center gap-1 rounded-sm border-0 bg-transparent p-0 text-[length:var(--boop-font-size-2xs)] text-accent-foreground transition-colors hover:underline focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+          className="inline-flex cursor-pointer items-center gap-1 rounded-sm border-0 bg-transparent p-0 text-[length:var(--boop-font-size-2xs)] text-accent-foreground transition-colors hover:underline focus-visible:ring-3 focus-visible:ring-ring focus-visible:outline-none"
           style={{ fontFamily: "inherit" }}
         >
           View usage

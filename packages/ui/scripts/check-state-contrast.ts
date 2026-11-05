@@ -22,7 +22,7 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import axe from "axe-core";
-import { chromium, type Page } from "playwright";
+import { chromium, type ElementHandle, type Page } from "playwright";
 
 const targets = process.argv.slice(2);
 if (!targets.length || targets.some((target) => !existsSync(target))) {
@@ -48,13 +48,150 @@ async function audit(page: Page, state: string): Promise<void> {
       passes: report.passes.reduce((count, rule) => count + rule.nodes.length, 0),
     };
   });
-  for (const [kind, nodes] of [["FAIL", result.violations], ["INCOMPLETE", result.incomplete]] as const) {
-    for (const node of nodes) {
+  for (const node of result.violations) {
+    failures++;
+    console.log(`${state} FAIL ${node.target}: ${node.detail?.replaceAll("\n", " ")}`);
+  }
+  for (const node of result.incomplete) {
+    // A gradient background is not a pass and not a failure until it is
+    // measured. The element is measured here, from the pixels that are
+    // actually behind its text.
+    const handle = await page
+      .locator(node.target)
+      .first()
+      .elementHandle()
+      .catch(() => null);
+    const measured = handle ? await measureGradientText(page, handle) : null;
+    if (!measured) {
       failures++;
-      console.log(`${state} ${kind} ${node.target}: ${node.detail?.replaceAll("\n", " ")}`);
+      console.log(`${state} INCOMPLETE ${node.target}: ${node.detail?.replaceAll("\n", " ")} (not measured)`);
+      continue;
     }
+    const need = measured.fontSize >= 24 || (measured.fontSize >= 18.66 && measured.weight >= 700) ? 3 : 4.5;
+    const ok = measured.min >= need;
+    if (!ok) failures++;
+    console.log(
+      `${state} ${ok ? "MEASURED PASS" : "MEASURED FAIL"} ${node.target}: ${measured.min.toFixed(2)}:1 (need ${need}) across ${measured.samples} rendered pixels (worst), ${measured.max.toFixed(2)}:1 (best)`,
+    );
   }
   console.log(`${state}: ${result.passes} text nodes passed, ${result.violations.length} failed, ${result.incomplete.length} incomplete`);
+}
+
+
+/**
+ * Measure the text contrast of an element whose background axe cannot
+ * resolve, because it is a gradient.
+ *
+ * The element is captured twice: once as painted, and once with its
+ * text colour made transparent, which leaves the gradient alone. Every
+ * pixel inside the text rectangle is then compared against the
+ * resolved text colour, and the lowest ratio in the rectangle is the
+ * number that counts.
+ *
+ * Returns null when the text cannot be located, so the caller keeps
+ * the case incomplete rather than passing it.
+ */
+async function measureGradientText(page: Page, element: ElementHandle) {
+  // The screenshot covers the viewport, so the element has to be in it
+  // before the pixels are read, and the rects are read after that.
+  await element.scrollIntoViewIfNeeded().catch(() => {});
+  await page.waitForTimeout(60);
+  const info = await element.evaluate((el) => {
+      if (!(el instanceof HTMLElement)) return null;
+      const range = document.createRange();
+      const node = [...el.childNodes].find((n) => n.nodeType === 3 && (n.textContent ?? "").trim());
+      if (!node) return null;
+      range.selectNodeContents(node);
+      return {
+        rects: [...range.getClientRects()].map((r) => ({ x: r.x, y: r.y, width: r.width, height: r.height })),
+        color: getComputedStyle(el).color,
+        fontSize: Number.parseFloat(getComputedStyle(el).fontSize) || 14,
+        weight: Number.parseInt(getComputedStyle(el).fontWeight, 10) || 400,
+      };
+  });
+  if (!info || info.rects.length === 0) return null;
+
+  const withText = await page.screenshot();
+  await element.evaluate((el) => {
+    if (el instanceof HTMLElement) {
+      el.dataset.boopContrastColor = getComputedStyle(el).color;
+      el.style.color = "transparent";
+    }
+  });
+  const withoutText = await page.screenshot();
+  await element.evaluate((el) => {
+    if (el instanceof HTMLElement) {
+      el.style.color = el.dataset.boopContrastColor ?? "";
+      delete el.dataset.boopContrastColor;
+    }
+  });
+
+  return page.evaluate(
+    async ({ withText, withoutText, rects, color, fontSize, weight }) => {
+      const load = async (data: string) => {
+        const img = new Image();
+        img.src = "data:image/png;base64," + data;
+        await img.decode();
+        const canvas = document.createElement("canvas");
+        canvas.width = img.width;
+        canvas.height = img.height;
+        const ctx = canvas.getContext("2d", { willReadFrequently: true });
+        if (!ctx) return null;
+        ctx.drawImage(img, 0, 0);
+        return { data: ctx.getImageData(0, 0, canvas.width, canvas.height).data, width: canvas.width };
+      };
+      const painted = await load(withText);
+      const bare = await load(withoutText);
+      if (!painted || !bare) return null;
+      const at = (
+        buffer: { data: Uint8ClampedArray; width: number },
+        x: number,
+        y: number,
+      ): [number, number, number] => {
+        const i = (y * buffer.width + x) * 4;
+        return [buffer.data[i] ?? 0, buffer.data[i + 1] ?? 0, buffer.data[i + 2] ?? 0];
+      };
+      const lin = (c: number) => {
+        const v = c / 255;
+        return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+      };
+      const lum = (c: [number, number, number]) =>
+        0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2]);
+      const ratio = (a: [number, number, number], b: [number, number, number]) => {
+        const l1 = lum(a);
+        const l2 = lum(b);
+        return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+      };
+      const canvas = document.createElement("canvas");
+      canvas.width = 1;
+      canvas.height = 1;
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      if (!ctx) return null;
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.fillStyle = "#000000";
+      ctx.fillStyle = color;
+      ctx.fillRect(0, 0, 1, 1);
+      const text = ctx.getImageData(0, 0, 1, 1).data;
+      const fg = [text[0] ?? 0, text[1] ?? 0, text[2] ?? 0] as [number, number, number];
+
+      let min = Infinity;
+      let max = 0;
+      let samples = 0;
+      for (const rect of rects) {
+        for (let x = Math.ceil(rect.x); x < rect.x + rect.width; x += 1) {
+          for (let y = Math.ceil(rect.y); y < rect.y + rect.height; y += 1) {
+            const r = ratio(fg, at(bare, x, y));
+            if (r < min) min = r;
+            if (r > max) max = r;
+            samples += 1;
+          }
+        }
+      }
+      if (!samples) return null;
+      return { min, max, samples, fontSize, weight };
+    },
+    { withText: withText.toString("base64"), withoutText: withoutText.toString("base64"), ...info },
+  );
 }
 
 try {
