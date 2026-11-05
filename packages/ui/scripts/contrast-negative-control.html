@@ -14,7 +14,9 @@
       Case 2 must pass. Case 5 needs a separate non-text contrast audit.
       Case 7 is disabled and exempt under WCAG 1.4.3.
       e2e-codecept/state-contrast.test.mjs asserts these results, not only
-      the exit code.
+      the exit code. Its expected numbers live here, and the log lines
+      it matches are the output contract of
+      scripts/check-state-contrast.ts.
 
         1. #777777 on #ffffff        = 4.48:1  (needs 4.5)  FAIL
         2. #767676 on #ffffff        = 4.54:1  (needs 4.5)  PASS
@@ -23,7 +25,9 @@
            (measured from the rendered pixels, not left unresolved.
            The white band gives 4.48:1 and the grey band 1.57:1, so
            the worst pixel is the grey band: a measurement that took
-           the first pixel, or the average, would read 4.48:1)
+           the first pixel, or the average, would read 4.48:1. The
+           number of sampled pixels follows the fixture's font size,
+           so the test asserts a floor and not an exact count)
         5. icon-only #777777 on #fff = 4.48:1  (needs 3)    PASS
            (currentColor, the way every icon in this package paints)
         6. opacity:0.5, #000 on #fff = #808080 = 3.95:1     FAIL

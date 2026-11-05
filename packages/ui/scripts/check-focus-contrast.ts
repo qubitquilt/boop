@@ -29,6 +29,11 @@
  * first must pass and the other two must fail; if the self-check does
  * not reproduce those, the script exits nonzero and measures nothing.
  *
+ * The RESULT line is the same in all three checkers: a failure is
+ * something the run found, an unverified case is one that could not
+ * be measured at all, and every unverified case is also a failure.
+ * Either one fails the run.
+ *
  * Run from packages/ui:
  *   bun scripts/build-states-harness.ts
  *   bun scripts/check-focus-contrast.ts harness/states-light.html harness/states-dark.html
@@ -38,6 +43,8 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { chromium, type Page } from "playwright";
+
+import { installMath, math } from "./contrast-math.ts";
 
 const THRESHOLD = 3;
 const SELECTOR =
@@ -52,34 +59,34 @@ if (targets.length === 0 || targets.some((target) => !existsSync(target))) {
 type Rgb = [number, number, number];
 
 /**
- * Which side of the control's border box the indicator band sits on.
- * An outer ring is drawn on the surface behind the control, an inner
- * ring on the control's own background.
+ * Which side of the control's border box the indicator sits on. An
+ * outer ring is drawn on the surface behind the control, an inner ring
+ * on the control's own background.
  */
-type IndicatorBand = "outside" | "inside";
+type IndicatorSide = "outside" | "inside";
 
 /**
- * What the pixel measurement found. The band and the surface it was
- * measured against travel together, so the two cannot drift apart, and
- * a measurement that could not be taken carries the reason it failed.
+ * A surface the indicator can be measured against, and whether it had
+ * to be assumed white because no ancestor painted one.
+ */
+type Surface = { color: Rgb; defaulted: boolean };
+
+/**
+ * What the pixel measurement found. The indicator and the surface it
+ * was measured against travel together, so the two cannot drift apart,
+ * and a measurement that could not be taken carries the reason it
+ * failed.
  */
 type FocusMeasurement =
-  | { indicator: { band: Rgb; surface: Rgb; where: IndicatorBand }; verified: boolean; reason: null }
-  | { indicator: null; verified: false; reason: string };
-
-const lin = (c: number): number => {
-  const v = c / 255;
-  return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
-};
-
-const luminance = ([r, g, b]: Rgb): number =>
-  0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
-
-const contrast = (a: Rgb, b: Rgb): number => {
-  const l1 = luminance(a);
-  const l2 = luminance(b);
-  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
-};
+  | {
+      indicator: { color: Rgb; surface: Rgb; side: IndicatorSide };
+      /** Whether the surface colour was found in the rendered pixels. */
+      surfaceFound: boolean;
+      /** Whether the surface had to be assumed white. */
+      surfaceDefaulted: boolean;
+      reason: null;
+    }
+  | { indicator: null; surfaceFound: false; surfaceDefaulted: boolean; reason: string };
 
 /**
  * The control fixture: three rings with ratios that can be checked by
@@ -100,26 +107,22 @@ const CONTROL_PAGE = `<!doctype html>
   <div id="translucent" class="ring"></div>
 </body></html>`;
 
-async function measure(
+/**
+ * The surface half of the measurement: the background behind the
+ * control and the control's own background, read from the DOM.
+ *
+ * The chain is walked outwards from the control and blended through
+ * the browser's own alpha compositing. A chain that paints nothing
+ * opaque falls back to white, and says so.
+ */
+async function resolveSurfaces(
   page: Page,
-  box: { x: number; y: number; width: number; height: number },
   controlIndex: number,
-): Promise<FocusMeasurement> {
-  const surfaces = await page.evaluate(
-    async ({ controlIndex, selector }): Promise<{ behind: Rgb; own: Rgb }> => {
-      const canvas = document.createElement("canvas");
-      canvas.width = 1;
-      canvas.height = 1;
-      const ctx = canvas.getContext("2d", { willReadFrequently: true });
-      const toRgb = (css: string): [number, number, number, number] | null => {
-        if (!ctx) return null;
-        ctx.clearRect(0, 0, 1, 1);
-        ctx.fillStyle = "#000000";
-        ctx.fillStyle = css;
-        ctx.fillRect(0, 0, 1, 1);
-        const data = ctx.getImageData(0, 0, 1, 1).data;
-        return [data[0] ?? 0, data[1] ?? 0, data[2] ?? 0, (data[3] ?? 0) / 255];
-      };
+): Promise<{ behind: Surface; own: Surface }> {
+  return page.evaluate(
+    async ({ controlIndex, selector }): Promise<{ behind: Surface; own: Surface }> => {
+      const math = window.__boopContrastMath;
+      if (!math) throw new Error("the contrast helper was not installed in the page");
       const blend = (
         top: [number, number, number, number],
         bottom: [number, number, number, number],
@@ -132,27 +135,32 @@ async function measure(
 
       // The nearest ancestor with an opaque background, blended through
       // the browser's own alpha compositing.
-      const surfaceChain = (start: Element | null): [number, number, number] => {
+      const surfaceChain = (start: Element | null): Surface => {
         const chain: [number, number, number, number][] = [];
         let node: Element | null = start;
         while (node) {
-          const parsed = toRgb(getComputedStyle(node).backgroundColor);
+          const parsed = math.toRgb(getComputedStyle(node).backgroundColor);
           if (parsed && parsed[3] > 0) {
             chain.push(parsed);
             if (parsed[3] === 1) break;
           }
           node = node.parentElement;
         }
-        if (chain.length === 0) return [255, 255, 255];
+        // Nothing painted an opaque background: the page canvas shows
+        // through, and it is white.
+        if (chain.length === 0) return { color: [255, 255, 255], defaulted: true };
         let result = chain[chain.length - 1] as [number, number, number, number];
         for (let i = chain.length - 2; i >= 0; i -= 1) {
           result = blend(chain[i] as [number, number, number, number], result);
         }
-        return [result[0], result[1], result[2]];
+        return { color: [result[0], result[1], result[2]], defaulted: false };
       };
 
       const control = document.querySelectorAll(selector)[controlIndex];
-      if (!control) return { behind: [255, 255, 255], own: [255, 255, 255] };
+      if (!control) {
+        const assumed: Surface = { color: [255, 255, 255], defaulted: true };
+        return { behind: assumed, own: assumed };
+      }
       return {
         // What an outer ring is drawn against: the surface behind the
         // control.
@@ -164,35 +172,39 @@ async function measure(
     },
     { controlIndex, selector: SELECTOR },
   );
-  const { behind, own } = surfaces;
-  const shot = await page.screenshot();
-  const pixels = await page.evaluate(
+}
+
+/**
+ * The pixel half of the measurement: which band the indicator paints,
+ * and whether the surface it is measured against is painted near the
+ * control.
+ */
+async function readIndicator(
+  page: Page,
+  shot: Buffer,
+  box: { x: number; y: number; width: number; height: number },
+  surfaces: { behind: Surface; own: Surface },
+): Promise<
+  | { ok: true; color: Rgb; surface: Rgb; side: IndicatorSide; surfaceFound: boolean }
+  | { ok: false; reason: string }
+> {
+  return page.evaluate(
     async ({ data, box, behind, own }) => {
-      const img = new Image();
-      img.src = "data:image/png;base64," + data;
-      await img.decode();
-      const c = document.createElement("canvas");
-      c.width = img.width;
-      c.height = img.height;
-      const ctx = c.getContext("2d", { willReadFrequently: true });
-      if (!ctx) return { ok: false as const, reason: "the screenshot could not be decoded" };
-      ctx.drawImage(img, 0, 0);
-      const pixels = ctx.getImageData(0, 0, c.width, c.height).data;
+      const math = window.__boopContrastMath;
+      if (!math) return { ok: false as const, reason: "the contrast helper was not installed in the page" };
+      const pixels = await math.loadPixels(data);
+      if (!pixels) return { ok: false as const, reason: "the screenshot could not be decoded" };
       const at = (x: number, y: number): [number, number, number] | null => {
         const px = Math.round(x);
         const py = Math.round(y);
         // A pixel outside the screenshot was never painted. It is not
         // a black pixel, and it is not a measurement either.
-        if (px < 0 || py < 0 || px >= c.width || py >= c.height) return null;
-        const i = (py * c.width + px) * 4;
-        return [pixels[i] ?? 0, pixels[i + 1] ?? 0, pixels[i + 2] ?? 0];
+        if (px < 0 || py < 0 || px >= pixels.width || py >= pixels.height) return null;
+        const i = (py * pixels.width + px) * 4;
+        return [pixels.data[i] ?? 0, pixels.data[i + 1] ?? 0, pixels.data[i + 2] ?? 0];
       };
-      const lum = (rgb: [number, number, number]) =>
-        0.2126 * (rgb[0] / 255 <= 0.03928 ? rgb[0] / 255 / 12.92 : ((rgb[0] / 255 + 0.055) / 1.055) ** 2.4) +
-        0.7152 * (rgb[1] / 255 <= 0.03928 ? rgb[1] / 255 / 12.92 : ((rgb[1] / 255 + 0.055) / 1.055) ** 2.4) +
-        0.0722 * (rgb[2] / 255 <= 0.03928 ? rgb[2] / 255 / 12.92 : ((rgb[2] / 255 + 0.055) / 1.055) ** 2.4);
       const median = (colors: [number, number, number][]) => {
-        const sorted = [...colors].sort((a, b) => lum(a) - lum(b));
+        const sorted = [...colors].sort((a, b) => math.luminance(a) - math.luminance(b));
         return sorted[Math.floor(sorted.length / 2)] as [number, number, number];
       };
       const near = (a: [number, number, number], b: [number, number, number], tolerance: number) =>
@@ -221,34 +233,57 @@ async function measure(
       const outerDiffers = !near(outerMedian, outerRef, 8);
       const innerDiffers = !near(innerMedian, innerRef, 8);
 
-      // One decision, so the band and the side it sits on cannot drift
-      // apart: the surface travels with the band it was measured on.
+      // One decision, so the indicator and the side it sits on cannot
+      // drift apart: the surface travels with the band it was measured
+      // on.
       const indicator = outerDiffers
-        ? { band: outerMedian, surface: behind, where: "outside" as const }
+        ? { color: outerMedian, surface: behind, side: "outside" as const }
         : innerDiffers
-          ? { band: innerMedian, surface: own, where: "inside" as const }
+          ? { color: innerMedian, surface: own, side: "inside" as const }
           : null;
       if (!indicator) return { ok: false as const, reason: "no visible indicator band was found around the control" };
       const surface = indicator.surface;
       // The surface must be painted somewhere near the control, or the
       // measurement is unverified rather than a pass.
-      let painted = false;
+      let surfaceFound = false;
       for (let x = edge - 40; x <= edge + 40; x += 1) {
         const color = at(x, cy);
         if (!color) continue;
         if (near(color, surface as [number, number, number], 4)) {
-          painted = true;
+          surfaceFound = true;
           break;
         }
       }
-      return { ok: true as const, band: indicator.band, surface, where: indicator.where, painted };
+      return { ok: true as const, color: indicator.color, surface, side: indicator.side, surfaceFound };
     },
-    { data: shot.toString("base64"), box, behind, own },
+    { data: shot.toString("base64"), box, behind: surfaces.behind.color, own: surfaces.own.color },
   );
-  if (!pixels.ok) return { indicator: null, verified: false, reason: pixels.reason };
+}
+
+/**
+ * The whole measurement: the surfaces from the DOM, the indicator from
+ * the rendered pixels, and the ratio between them.
+ */
+async function measure(
+  page: Page,
+  box: { x: number; y: number; width: number; height: number },
+  controlIndex: number,
+): Promise<FocusMeasurement> {
+  const surfaces = await resolveSurfaces(page, controlIndex);
+  const shot = await page.screenshot();
+  const reading = await readIndicator(page, shot, box, surfaces);
+  if (!reading.ok) {
+    return {
+      indicator: null,
+      surfaceFound: false,
+      surfaceDefaulted: surfaces.behind.defaulted || surfaces.own.defaulted,
+      reason: reading.reason,
+    };
+  }
   return {
-    indicator: { band: pixels.band, surface: pixels.surface, where: pixels.where },
-    verified: pixels.painted,
+    indicator: { color: reading.color, surface: reading.surface, side: reading.side },
+    surfaceFound: reading.surfaceFound,
+    surfaceDefaulted: reading.side === "inside" ? surfaces.own.defaulted : surfaces.behind.defaulted,
     reason: null,
   };
 }
@@ -257,6 +292,7 @@ const browser = await chromium.launch();
 let failures = 0;
 let measured = 0;
 let unverified = 0;
+let selfCheckOk = true;
 
 try {
   /**
@@ -268,12 +304,12 @@ try {
   {
     const page = await browser.newPage({ viewport: { width: 400, height: 200 } });
     await page.setContent(CONTROL_PAGE);
+    await installMath(page);
     const expected: Record<string, { pass: boolean; range: [number, number] }> = {
       "#positive": { pass: true, range: [15, 25] },
       "#negative": { pass: false, range: [1, 1.5] },
       "#translucent": { pass: false, range: [1.5, 2.5] },
     };
-    let selfCheckOk = true;
     for (const [selector, want] of Object.entries(expected)) {
       const locator = page.locator(selector);
       const box = await locator.boundingBox();
@@ -288,7 +324,7 @@ try {
         selfCheckOk = false;
         continue;
       }
-      const ratio = contrast(result.indicator.band, result.indicator.surface);
+      const ratio = math.contrast(result.indicator.color, result.indicator.surface);
       const inRange = ratio >= want.range[0] && ratio <= want.range[1];
       const passes = ratio >= THRESHOLD;
       const ok = inRange && passes === want.pass;
@@ -306,62 +342,75 @@ try {
     }
   }
 
-  for (const target of targets) {
-    const page = await browser.newPage({ viewport: { width: 1000, height: 900 } });
-    await page.goto(pathToFileURL(resolve(target)).href, { waitUntil: "load" });
-    if (await page.locator("#root").count()) await page.waitForSelector("#root > *", { timeout: 20000 });
-    await page.addStyleTag({ content: "*,*::before,*::after{transition-duration:0s!important;animation-duration:0s!important}" });
-    const controls = page.locator(SELECTOR);
-    const count = await controls.count();
-    if (!count) throw new Error(`${target}: zero controls`);
-    for (let i = 0; i < count; i += 1) {
-      const control = controls.nth(i);
-      if (!(await control.isVisible()) || !(await control.isEnabled())) continue;
-      const label = await control.evaluate(
-        (el) =>
-          `${el.tagName.toLowerCase()}[${el.getAttribute("data-testid") ?? el.getAttribute("data-slot") ?? ""}] ${(el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 18)}`,
-      );
-      // The screenshot only covers the viewport, so the control has to
-      // be in it before its pixels are read. A scroll that fails is a
-      // failure, not something to swallow: the band would be read from
-      // outside the screenshot.
-      try {
-        await control.scrollIntoViewIfNeeded();
-      } catch {
-        failures += 1;
-        console.log(`FAIL ${target} ${label}: the control could not be scrolled into the screenshot`);
-        continue;
+  // A self-check that failed declared the measurement unreliable, so
+  // no target is measured with it.
+  if (!selfCheckOk) {
+    console.log("no target was measured");
+  } else {
+    for (const target of targets) {
+      const page = await browser.newPage({ viewport: { width: 1000, height: 900 } });
+      await page.goto(pathToFileURL(resolve(target)).href, { waitUntil: "load" });
+      if (await page.locator("#root").count()) await page.waitForSelector("#root > *", { timeout: 20000 });
+      await page.addStyleTag({ content: "*,*::before,*::after{transition-duration:0s!important;animation-duration:0s!important}" });
+      await installMath(page);
+      const controls = page.locator(SELECTOR);
+      const count = await controls.count();
+      if (!count) throw new Error(`${target}: zero controls`);
+      for (let i = 0; i < count; i += 1) {
+        const control = controls.nth(i);
+        if (!(await control.isVisible()) || !(await control.isEnabled())) continue;
+        const label = await control.evaluate(
+          (el) =>
+            `${el.tagName.toLowerCase()}[${el.getAttribute("data-testid") ?? el.getAttribute("data-slot") ?? ""}] ${(el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 18)}`,
+        );
+        // The screenshot only covers the viewport, so the control has to
+        // be in it before its pixels are read. A scroll that fails is
+        // not something to swallow: the band would be read from outside
+        // the screenshot.
+        try {
+          await control.scrollIntoViewIfNeeded();
+        } catch {
+          failures += 1;
+          unverified += 1;
+          console.log(`UNVERIFIED ${target} ${label}: the control could not be scrolled into the screenshot`);
+          continue;
+        }
+        await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur?.());
+        await control.focus();
+        if (!(await control.evaluate((el) => el.matches(":focus-visible")))) continue;
+        const box = await control.boundingBox();
+        if (!box || box.width < 4 || box.height < 4) continue;
+        const result = await measure(page, box, i);
+        if (!result.indicator) {
+          failures += 1;
+          console.log(`FAIL ${target} ${label}: ${result.reason}`);
+          continue;
+        }
+        if (!result.surfaceFound) {
+          failures += 1;
+          unverified += 1;
+          console.log(`UNVERIFIED ${target} ${label}: the adjacent surface could not be confirmed in the rendered pixels`);
+          continue;
+        }
+        if (result.surfaceDefaulted) {
+          console.log(
+            `NOTE ${target} ${label}: no ancestor paints an opaque background, so the surface was taken as white`,
+          );
+        }
+        measured += 1;
+        const ratio = math.contrast(result.indicator.color, result.indicator.surface);
+        const ok = ratio >= THRESHOLD;
+        if (!ok) failures += 1;
+        console.log(
+          `${ok ? "PASS" : "FAIL"} ${target} ${label}: indicator rgb(${result.indicator.color}) on surface rgb(${result.indicator.surface}) = ${ratio.toFixed(2)}:1 (need ${THRESHOLD}) [${result.indicator.side}]`,
+        );
       }
-      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur?.());
-      await control.focus();
-      if (!(await control.evaluate((el) => el.matches(":focus-visible")))) continue;
-      const box = await control.boundingBox();
-      if (!box || box.width < 4 || box.height < 4) continue;
-      const result = await measure(page, box, i);
-      if (!result.indicator) {
-        failures += 1;
-        console.log(`FAIL ${target} ${label}: ${result.reason}`);
-        continue;
-      }
-      if (!result.verified) {
-        unverified += 1;
-        failures += 1;
-        console.log(`FAIL ${target} ${label}: the adjacent surface could not be confirmed in the rendered pixels`);
-        continue;
-      }
-      measured += 1;
-      const ratio = contrast(result.indicator.band, result.indicator.surface);
-      const ok = ratio >= THRESHOLD;
-      if (!ok) failures += 1;
-      console.log(
-        `${ok ? "PASS" : "FAIL"} ${target} ${label}: indicator rgb(${result.indicator.band}) on surface rgb(${result.indicator.surface}) = ${ratio.toFixed(2)}:1 (need ${THRESHOLD}) [${result.indicator.where}]`,
-      );
+      console.log(`PAGE ${target}: ${count} controls, ${measured} measured so far`);
+      await page.close();
     }
-    console.log(`PAGE ${target}: ${count} controls, ${measured} measured so far`);
-    await page.close();
   }
 } finally {
   await browser.close();
 }
-console.log(`\nRESULT: ${measured} focus indicators measured, ${failures} failures, ${unverified} unverified`);
-if (failures) process.exit(1);
+console.log(`\nRESULT: ${failures} failures, ${unverified} unverified`);
+if (failures || unverified) process.exit(1);

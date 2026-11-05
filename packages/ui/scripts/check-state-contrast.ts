@@ -17,12 +17,26 @@
  * The negative control must exit nonzero. Its per-case expectations,
  * including the missing focus indicator on #case-9 and off-selector
  * Tab stop on #case-10, are asserted by e2e-codecept/state-contrast.test.mjs.
+ *
+ * The output lines are a contract. That test asserts the exact shape
+ * of the FAIL, MEASURED PASS, MEASURED FAIL and INCOMPLETE lines and
+ * of the focus lines, so rewording one of them fails the test on
+ * purpose: these lines are what a reviewer reads when a gate fails.
+ * The expected numbers of the negative control live in
+ * scripts/contrast-negative-control.html.
+ *
+ * The RESULT line is the same in all three checkers: a failure is
+ * something the run found, an unverified case is one that could not
+ * be measured at all, and every unverified case is also a failure.
+ * Either one fails the run.
  */
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import axe from "axe-core";
 import { chromium, type ElementHandle, type Page } from "playwright";
+
+import { installMath } from "./contrast-math.ts";
 
 const targets = process.argv.slice(2);
 if (!targets.length || targets.some((target) => !existsSync(target))) {
@@ -45,6 +59,7 @@ type GradientMeasurement = {
 
 const browser = await chromium.launch();
 let failures = 0;
+let unverified = 0;
 
 async function audit(page: Page, state: string): Promise<void> {
   const result = await page.evaluate(async () => {
@@ -79,6 +94,7 @@ async function audit(page: Page, state: string): Promise<void> {
       : { measured: null, reason: "the element could not be located" };
     if (!outcome.measured) {
       failures++;
+      unverified++;
       console.log(
         `${state} INCOMPLETE ${node.target}: ${node.detail?.replaceAll("\n", " ")} (not measured: ${outcome.reason})`,
       );
@@ -165,20 +181,10 @@ async function measureGradientText(
 
   const result = await page.evaluate(
     async ({ withText, withoutText, rects, color, fontSize, weight }) => {
-      const load = async (data: string) => {
-        const img = new Image();
-        img.src = "data:image/png;base64," + data;
-        await img.decode();
-        const canvas = document.createElement("canvas");
-        canvas.width = img.width;
-        canvas.height = img.height;
-        const ctx = canvas.getContext("2d", { willReadFrequently: true });
-        if (!ctx) return null;
-        ctx.drawImage(img, 0, 0);
-        return { data: ctx.getImageData(0, 0, canvas.width, canvas.height).data, width: canvas.width, height: canvas.height };
-      };
-      const painted = await load(withText);
-      const bare = await load(withoutText);
+      const math = window.__boopContrastMath;
+      if (!math) return { ok: false as const, reason: "the contrast helper was not installed in the page" };
+      const painted = await math.loadPixels(withText);
+      const bare = await math.loadPixels(withoutText);
       if (!painted || !bare) return { ok: false as const, reason: "the screenshot could not be decoded" };
       const at = (
         buffer: { data: Uint8ClampedArray; width: number; height: number },
@@ -191,28 +197,9 @@ async function measureGradientText(
         const i = (y * buffer.width + x) * 4;
         return [buffer.data[i] ?? 0, buffer.data[i + 1] ?? 0, buffer.data[i + 2] ?? 0];
       };
-      const lin = (c: number) => {
-        const v = c / 255;
-        return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
-      };
-      const lum = (c: [number, number, number]) =>
-        0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2]);
-      const ratio = (a: [number, number, number], b: [number, number, number]) => {
-        const l1 = lum(a);
-        const l2 = lum(b);
-        return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
-      };
-      const canvas = document.createElement("canvas");
-      canvas.width = 1;
-      canvas.height = 1;
-      const ctx = canvas.getContext("2d", { willReadFrequently: true });
-      if (!ctx) return { ok: false as const, reason: "the browser could not resolve the text colour" };
-      ctx.clearRect(0, 0, 1, 1);
-      ctx.fillStyle = "#000000";
-      ctx.fillStyle = color;
-      ctx.fillRect(0, 0, 1, 1);
-      const text = ctx.getImageData(0, 0, 1, 1).data;
-      const fg = [text[0] ?? 0, text[1] ?? 0, text[2] ?? 0] as [number, number, number];
+      const resolved = math.toRgb(color);
+      if (!resolved) return { ok: false as const, reason: "the browser could not resolve the text colour" };
+      const fg = [resolved[0], resolved[1], resolved[2]] as [number, number, number];
 
       let min = Infinity;
       let max = 0;
@@ -226,7 +213,7 @@ async function measureGradientText(
               outside += 1;
               continue;
             }
-            const r = ratio(fg, background);
+            const r = math.contrast(fg, background);
             if (r < min) min = r;
             if (r > max) max = r;
             samples += 1;
@@ -257,6 +244,9 @@ try {
     }
     await page.addStyleTag({ content: "*,*::before,*::after { transition-duration: 0s !important; animation-duration: 0s !important; }" });
     await page.addScriptTag({ content: axe.source });
+    // The contrast math is one helper, installed in the page so Node
+    // and the page read the same rule.
+    await installMath(page);
     const controls = page.locator(selector);
     const count = await controls.count();
     if (!count) throw new Error(`${target}: zero controls; no measurement`);
@@ -376,6 +366,7 @@ try {
         await control.hover({ timeout: 1000 });
       } catch {
         failures++;
+        unverified++;
         console.log(`hover[${i}] INCOMPLETE: could not hover visible enabled control`);
         continue;
       }
@@ -387,5 +378,5 @@ try {
 } finally {
   await browser.close();
 }
-console.log(`RESULT: ${failures} failures or incomplete measurements`);
-if (failures) process.exit(1);
+console.log(`RESULT: ${failures} failures, ${unverified} unverified`);
+if (failures || unverified) process.exit(1);
