@@ -18,7 +18,7 @@ var tenantSensitiveTextPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)\b(?:api[_-]?key|access[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|token|secret|password|passwd|private[_-]?key)["']?\s*[=:]`),
 	regexp.MustCompile(`\b[A-Z][A-Z0-9_]*(?:_TOKEN|_SECRET|_PASSWORD|_PASSWD|_API_KEY|_ACCESS_KEY|_PRIVATE_KEY)\b`),
 	regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s/]+@`),
-	regexp.MustCompile(`(?i)[?&](?:amp;)?(?:key|api[_-]?key|token|access[_-]?token|auth|signature|sig|password|secret|x-amz-[a-]+)=`),
+	regexp.MustCompile(`(?i)[?&](?:amp;)?(?:key|api[_-]?key|token|access[_-]?token|auth|signature|sig|password|secret|x-amz-[a-z-]+)=`),
 	// BOOP-496 safety net: a 40+ character base64-looking run is almost
 	// always a leaked secret in user-generated prose (Narrative,
 	// CoverageGaps, lens/classification labels). The path-sensitive set
@@ -45,7 +45,7 @@ var tenantPathSensitiveTextPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)\b(?:api[_-]?key|access[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|token|secret|password|passwd|private[_-]?key)["']?\s*[=:]`),
 	regexp.MustCompile(`\b[A-Z][A-Z0-9_]*(?:_TOKEN|_SECRET|_PASSWORD|_PASSWD|_API_KEY|_ACCESS_KEY|_PRIVATE_KEY)\b`),
 	regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s/]+@`),
-	regexp.MustCompile(`(?i)[?&](?:amp;)?(?:key|api[_-]?key|token|access[_-]?token|auth|signature|sig|password|secret|x-amz-[a-]+)=`),
+	regexp.MustCompile(`(?i)[?&](?:amp;)?(?:key|api[_-]?key|token|access[_-]?token|auth|signature|sig|password|secret|x-amz-[a-z-]+)=`),
 	// Deliberately omitted: `[A-Za-z0-9_+/=-]{40,}`.
 	regexp.MustCompile(`(?i)\\u[0-9a-f]{4}`),
 	// A path column should not normally contain a JSON block. A literal
