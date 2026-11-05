@@ -221,7 +221,8 @@ function AdminsInner() {
   );
 }
 
-// Local toast placeholder — the package Toast needs an icon prop.
+// Local toast placeholder. The admin surface has no shared toast
+// primitive; a single-save confirmation is all this page needs.
 function ToastHack({ text, onDismiss }: { text: string; onDismiss: () => void }) {
   return (
     <div

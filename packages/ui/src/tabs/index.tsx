@@ -82,9 +82,10 @@ export function Tabs({ tabs, activeKey, onChange }: TabsProps): ReactNode {
             onKeyDown={(e) => onKeyDown(e, i)}
             data-testid={`boop-tab-${t.key}`}
             className={cn(
-              "relative inline-flex cursor-pointer items-center gap-1.5 bg-transparent p-0",
+              "relative inline-flex cursor-pointer items-center gap-1.5 rounded-sm bg-transparent p-0",
               "text-[length:var(--boop-font-size-sm)] font-medium",
-              active ? "text-foreground" : "text-muted-foreground",
+              "transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring",
+              active ? "text-foreground" : "text-muted-foreground hover:text-foreground",
             )}
           >
             {t.label}

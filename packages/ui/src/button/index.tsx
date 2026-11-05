@@ -1,4 +1,5 @@
 import type { MouseEvent, ReactNode } from "react";
+import { LoaderCircleIcon } from "lucide-react";
 
 import { cn } from "../lib/utils";
 import { buttonVariants } from "../components/ui/button";
@@ -22,6 +23,11 @@ import { buttonVariants } from "../components/ui/button";
  * submit-adjacent button that must not submit. `aria-label` and
  * `title` pass through for icon-only / tooltip use.
  *
+ * `loading` is the async state (BOOP-495). It disables the button and
+ * sets `aria-busy`, preventing repeat clicks. The caller's icon and
+ * label stay beside an added spinner, so the action remains named.
+ * The spinner stops under `prefers-reduced-motion`.
+ *
  * There is no "use client" here, so the button renders inside a Server
  * Component. A caller that needs `onClick` lives in a client component
  * already — the same rule the old inline-styled button had.
@@ -29,10 +35,13 @@ import { buttonVariants } from "../components/ui/button";
 export type ButtonProps = {
   variant?: "primary" | "secondary" | "danger" | "ghost";
   size?: "sm" | "md";
+  /** Kept beside the spinner while `loading` is true. */
   icon?: ReactNode;
   children: ReactNode;
   onClick?: (event: MouseEvent<HTMLButtonElement>) => void;
   disabled?: boolean;
+  /** The async state: disables the button and announces the wait. */
+  loading?: boolean;
   type?: "button" | "submit" | "reset";
   fullWidth?: boolean;
   title?: string;
@@ -57,6 +66,7 @@ export function Button({
   children,
   onClick,
   disabled = false,
+  loading = false,
   type = "button",
   fullWidth = false,
   title,
@@ -68,7 +78,8 @@ export function Button({
     <button
       type={type}
       onClick={onClick}
-      disabled={disabled}
+      disabled={disabled || loading}
+      aria-busy={loading || undefined}
       data-testid={testId ?? `boop-button-${variant}`}
       title={title}
       aria-label={ariaLabel}
@@ -78,10 +89,17 @@ export function Button({
           size: size === "sm" ? "sm" : "default",
         }),
         fullWidth && "w-full",
+        loading && "cursor-progress",
         className,
       )}
     >
       {icon}
+      {loading ? (
+        <LoaderCircleIcon
+          aria-hidden
+          className="size-4 animate-spin motion-reduce:animate-none"
+        />
+      ) : null}
       {children}
     </button>
   );

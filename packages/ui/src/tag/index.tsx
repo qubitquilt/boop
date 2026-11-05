@@ -38,7 +38,7 @@ export function Tag({ value, selected, count, onClick }: TagProps): ReactNode {
       className={cn(
         "inline-flex cursor-pointer items-center gap-1.5 rounded-sm border px-2.5 py-0.5",
         "text-[length:var(--boop-font-size-2xs)] font-medium whitespace-nowrap",
-        "transition-colors focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50",
+        "transition-colors focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring",
         "disabled:cursor-default disabled:opacity-100",
         active
           ? "border-accent-foreground/30 bg-accent text-foreground"

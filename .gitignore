@@ -76,3 +76,7 @@ apps/cli/*.test
 *.dump
 .worktrees/
 .openchamber/
+
+# BOOP-495: the generated state harness (build with
+# `cd packages/ui && bun scripts/build-states-harness.ts`)
+packages/ui/harness/

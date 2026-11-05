@@ -3,6 +3,8 @@
 import { useTheme } from "next-themes";
 import { useEffect, useState } from "react";
 
+import { cn } from "./lib/utils";
+
 /**
  * The theme toggle.
  *
@@ -36,7 +38,10 @@ export function ThemeToggle({ className }: { className?: string }) {
     return (
       <span
         aria-hidden
-        className={className}
+        className={cn(
+          "transition-colors focus-visible:ring-3 focus-visible:ring-ring focus-visible:outline-none",
+          className,
+        )}
         style={{ width: 34, height: 22, display: "inline-block" }}
       />
     );
@@ -46,10 +51,16 @@ export function ThemeToggle({ className }: { className?: string }) {
     <button
       type="button"
       data-testid="boop-theme-toggle"
-      className={className}
       onClick={() => setTheme(isDark ? "light" : "dark")}
       aria-label={isDark ? "Switch to the light theme" : "Switch to the dark theme"}
       title={isDark ? "Light mode" : "Dark mode"}
+      // The shared focus signature: a 3px ring in the ring token
+      // (BOOP-495). The toggle used inline styles only and had no focus
+      // indicator at all.
+      className={cn(
+        "transition-colors focus-visible:ring-3 focus-visible:ring-ring focus-visible:outline-none",
+        className,
+      )}
       style={{
         display: "inline-flex",
         alignItems: "center",
