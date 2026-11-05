@@ -23,12 +23,10 @@ import { buttonVariants } from "../components/ui/button";
  * submit-adjacent button that must not submit. `aria-label` and
  * `title` pass through for icon-only / tooltip use.
  *
- * `loading` is the async state (BOOP-495): the button disables, marks
- * itself `aria-busy`, keeps the caller's icon, and adds a spinner next
- * to it while keeping the label, so a screen reader still reads what
- * is in flight and a reader
- * who clicked twice cannot. The spinner stops under
- * `prefers-reduced-motion`.
+ * `loading` is the async state (BOOP-495). It disables the button and
+ * sets `aria-busy`, preventing repeat clicks. The caller's icon and
+ * label stay beside an added spinner, so the action remains named.
+ * The spinner stops under `prefers-reduced-motion`.
  *
  * There is no "use client" here, so the button renders inside a Server
  * Component. A caller that needs `onClick` lives in a client component

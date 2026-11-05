@@ -222,6 +222,7 @@ Scenario("the findings status filter is keyboard operable", async ({ I }) => {
     }
     if (!entered) throw new Error("Tab never reached an option in the findings filter");
     const focusEvents = await page.evaluate(() => window.__groupFocusEvents ?? []);
+    console.log(`Findings filter Tab focus events: ${JSON.stringify(focusEvents)}`);
     if (!focusEvents.includes("toggle-group") || !focusEvents.includes("toggle-group-item")) {
       throw new Error(`Tab focus did not pass through the group root to its active option: ${JSON.stringify(focusEvents)}`);
     }

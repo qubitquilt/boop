@@ -30,6 +30,13 @@ timeline, the cost table — and they are built on the registry.
 across a restyle.** The e2e suite asserts on those ids as if they were
 API. A visual change is not allowed to move a test id.
 
+## Compatibility note: BOOP-495
+
+`Button` now keeps the caller's `icon` beside the spinner when `loading`
+is true. Previously, the spinner replaced that icon. Callers that pass
+both props now render both icons, so allow space for the added spinner.
+The prop types are unchanged.
+
 ## The theme layer
 
 Three files, one direction of travel:

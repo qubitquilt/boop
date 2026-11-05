@@ -8,9 +8,11 @@
 
       Text contrast cases have hand-computable ratios. Cases 1, 3, 6
       and 8 must fail; case 4 must report incomplete. Case 9 must fail
-      the visible-focus check. Case 2 must pass. Case 5 needs a separate
-      non-text contrast audit. Case 7 is disabled and exempt under
-      WCAG 1.4.3.
+      the visible-focus check. Case 10 must log an off-selector skip.
+      Case 2 must pass. Case 5 needs a separate non-text contrast audit.
+      Case 7 is disabled and exempt under WCAG 1.4.3.
+      e2e-codecept/state-contrast.test.mjs asserts these results, not only
+      the exit code.
 
         1. #777777 on #ffffff        = 4.48:1  (needs 4.5)  FAIL
         2. #767676 on #ffffff        = 4.54:1  (needs 4.5)  PASS
@@ -22,6 +24,7 @@
         7. disabled, #999 on #fff    exempt                 not measured
         8. descendant #777 on #fff   = 4.48:1 (needs 4.5)    FAIL
         9. :focus-visible with outline and shadow disabled        FAIL
+       10. focusable div outside the audit selector               SKIPPED
     -->
     <style>
       body {
@@ -74,10 +77,11 @@
       Case 7 disabled exempt
     </button>
     <button id="case-8" style="background: #ffffff; color: #000000">
-      <span style="color: #777777">Case 8 descendant text</span>
+      <span id="case-8-text" style="color: #777777">Case 8 descendant text</span>
     </button>
     <button id="case-9" style="background: #ffffff; color: #000000">
       Case 9 has no visible focus indicator
     </button>
+    <div id="case-10" tabindex="0">Case 10 is outside the audit selector</div>
   </body>
 </html>

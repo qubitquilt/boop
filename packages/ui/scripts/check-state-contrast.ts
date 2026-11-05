@@ -14,8 +14,9 @@
  *   bun scripts/check-state-contrast.ts harness/states-light.html
  *   bun scripts/check-state-contrast.ts scripts/contrast-negative-control.html
  *
- * The negative control must exit nonzero: #case-1, #case-3 and #case-6
- * fail, while #case-4 is incomplete because its background is a gradient.
+ * The negative control must exit nonzero. Its per-case expectations,
+ * including the missing focus indicator on #case-9 and off-selector
+ * Tab stop on #case-10, are asserted by e2e-codecept/state-contrast.test.mjs.
  */
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
@@ -86,14 +87,28 @@ try {
     // root can forward the same Tab stop to a child; its items beyond that
     // stop are exercised separately by the keyboard regression.
     const seen = new Set<string>();
+    const unmatched = new Set<number>();
     for (let i = 0; i < count * 3 + 20; i++) {
       await page.keyboard.press("Tab");
-      const key = await page.evaluate((sel) => {
+      const stop = await page.evaluate((sel) => {
         const active = document.activeElement;
-        const index = [...document.querySelectorAll(sel)].indexOf(active as Element);
-        return index < 0 ? null : `${index}`;
+        // The document boundary between Tab cycles is not a control.
+        if (!active || active === document.body || active === document.documentElement) return null;
+        return {
+          index: [...document.querySelectorAll(sel)].indexOf(active),
+          domIndex: [...document.querySelectorAll("*")].indexOf(active),
+          label: `${active.tagName.toLowerCase()}${active.id ? `#${active.id}` : ""}`,
+        };
       }, selector);
-      if (key === null) continue;
+      if (stop === null) continue;
+      if (stop.index < 0) {
+        if (!unmatched.has(stop.domIndex)) {
+          unmatched.add(stop.domIndex);
+          console.log(`focus[unmatched] SKIPPED: ${stop.label} (outside audit selector)`);
+        }
+        continue;
+      }
+      const key = `${stop.index}`;
       if (seen.has(key)) break;
       seen.add(key);
       const focusState = await page.evaluate(
@@ -153,9 +168,9 @@ try {
       );
       if (!focusState.focusVisible || !focusState.visible) {
         failures++;
-        console.log(`focus[${key}] FAIL: no visible focus style changed from rest (${JSON.stringify(focusState)})`);
+        console.log(`focus[${key}] FAIL ${stop.label}: no visible focus style changed from rest (${JSON.stringify(focusState)})`);
       } else {
-        console.log(`focus[${key}] indicator visible: ${focusState.outline}; ${focusState.boxShadow}`);
+        console.log(`focus[${key}] indicator visible ${stop.label}: ${focusState.outline}; ${focusState.boxShadow}`);
       }
       await audit(page, `focus[${key}]`);
     }
@@ -175,7 +190,7 @@ try {
       }
       await audit(page, `hover[${i}]`);
     }
-    console.log(`PAGE SUMMARY ${target}: ${seen.size} distinct keyboard stops, ${count} controls`);
+    console.log(`PAGE SUMMARY ${target}: ${seen.size} distinct keyboard stops, ${count} controls, ${unmatched.size} off-selector keyboard stops skipped`);
     await page.close();
   }
 } finally {
