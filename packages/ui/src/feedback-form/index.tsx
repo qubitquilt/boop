@@ -190,7 +190,7 @@ export function FeedbackForm({
             // pointer a real target; the 18px glyph alone sits under
             // the app's 28px minimum for interactive elements.
             // Interaction raises contrast instead of dimming the dot.
-            className={`inline-flex size-7 cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent p-0 transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60 ${
+            className={`inline-flex size-7 cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent p-0 transition-colors focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60 ${
               n <= rating
                 ? "text-primary hover:text-primary/90"
                 : "text-text-disabled hover:text-muted-foreground active:text-foreground"
@@ -268,7 +268,7 @@ export function FeedbackForm({
           placeholder="What could be better?"
           style={{ ...inputBase, minHeight: 80, resize: "vertical" }}
           disabled={disabled}
-          className="focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+          className="focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50"
         />
       </label>
 
@@ -313,7 +313,7 @@ export function FeedbackForm({
                   disabled={disabled}
                   onChange={() => togglePick(f.pk)}
                   style={{ accentColor: "var(--boop-accent)" }}
-                  className="size-3.5 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+                  className="size-3.5 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50"
                 />
                 <span style={{ flex: 1 }}>{label}</span>
               </label>

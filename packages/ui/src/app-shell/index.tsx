@@ -126,7 +126,7 @@ const navItemActive: CSSProperties = {
 // `color` and `background` beat `hover:` and the hover, focus and
 // pressed states never painted (BOOP-495).
 const navItemState =
-  "transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none";
+  "transition-colors focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none";
 const navItemIdle =
   "text-muted-foreground hover:bg-accent hover:text-accent-foreground active:bg-accent/70";
 const navItemCurrent = "bg-popover text-foreground";
@@ -165,7 +165,7 @@ function WorkspaceSwitcher({
         fontFamily: "inherit",
         width: "100%",
       }}
-      className="bg-transparent text-inherit transition-colors hover:bg-accent active:bg-accent/70 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+      className="bg-transparent text-inherit transition-colors hover:bg-accent active:bg-accent/70 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
     >
       <span
         style={{
@@ -366,7 +366,7 @@ function UsageCard({
         <button
           type="button"
           onClick={onClick}
-          className="inline-flex cursor-pointer items-center gap-1 rounded-sm border-0 bg-transparent p-0 text-[length:var(--boop-font-size-2xs)] text-accent-foreground transition-colors hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+          className="inline-flex cursor-pointer items-center gap-1 rounded-sm border-0 bg-transparent p-0 text-[length:var(--boop-font-size-2xs)] text-accent-foreground transition-colors hover:underline focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
           style={{ fontFamily: "inherit" }}
         >
           View usage

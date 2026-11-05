@@ -2,10 +2,12 @@
  * Rendered text contrast audit for the BOOP-495 harness.
  *
  * Runs axe-core on the actual rendered DOM in the resting state, after
- * each reachable Tab stop, and after hovering each visible control.
- * Axe reports gradients and other uncertain backgrounds as incomplete;
- * those are failures here, not passes. Disabled controls are exempt.
- * This does not measure SVG contrast or focus indicator contrast.
+ * each reachable Tab stop (including sortable table headers), and after
+ * hovering each visible control. A keyboard stop must have a visible
+ * outline or ring that changes from its resting style. Axe reports
+ * gradients and other uncertain backgrounds as incomplete; those are
+ * failures here, not passes. Disabled controls are exempt. This does not
+ * measure SVG or focus-indicator contrast.
  *
  * Run from packages/ui:
  *   bun scripts/build-states-harness.ts
@@ -26,7 +28,7 @@ if (!targets.length || targets.some((target) => !existsSync(target))) {
   console.error("usage: bun scripts/check-state-contrast.ts <existing-page.html> [...]");
   process.exit(2);
 }
-const selector = 'button, a[href], input:not([type="hidden"]), textarea, [role="button"], [role="tab"], [role="radio"], [role="checkbox"]';
+const selector = 'button, a[href], input:not([type="hidden"]), textarea, th[tabindex], [role="button"], [role="tab"], [role="radio"], [role="checkbox"]';
 const browser = await chromium.launch();
 let failures = 0;
 
@@ -66,11 +68,23 @@ try {
     const controls = page.locator(selector);
     const count = await controls.count();
     if (!count) throw new Error(`${target}: zero controls; no measurement`);
-    console.log(`PAGE ${target}: ${count} controls; disabled controls exempt; SVG and focus indicator contrast not measured`);
+    const restingStyles = await controls.evaluateAll((elements) =>
+      elements.map((element) => {
+        const style = getComputedStyle(element);
+        return {
+          outlineStyle: style.outlineStyle,
+          outlineWidth: style.outlineWidth,
+          outlineColor: style.outlineColor,
+          boxShadow: style.boxShadow,
+        };
+      }),
+    );
+    console.log(`PAGE ${target}: ${count} controls; disabled controls exempt; focus indicator visibility checked, SVG and focus indicator contrast not measured`);
     await audit(page, "default");
 
     // Observe actual Tab focus, not programmatic focus. A roving widget's
-    // items beyond the tab stop are exercised separately by the keyboard test.
+    // root can forward the same Tab stop to a child; its items beyond that
+    // stop are exercised separately by the keyboard regression.
     const seen = new Set<string>();
     for (let i = 0; i < count * 3 + 20; i++) {
       await page.keyboard.press("Tab");
@@ -82,6 +96,67 @@ try {
       if (key === null) continue;
       if (seen.has(key)) break;
       seen.add(key);
+      const focusState = await page.evaluate(
+        ({ sel, index, resting }) => {
+          const element = document.querySelectorAll(sel)[index];
+          if (!(element instanceof HTMLElement)) return { visible: false, focusVisible: false };
+          const style = getComputedStyle(element);
+          const before = resting[index];
+          const canvas = document.createElement("canvas");
+          const context = canvas.getContext("2d");
+          const colorVisible = (color: string): boolean => {
+            if (!context) return false;
+            context.clearRect(0, 0, 1, 1);
+            context.fillStyle = color;
+            context.fillRect(0, 0, 1, 1);
+            return context.getImageData(0, 0, 1, 1).data[3] > 0;
+          };
+          const shadowLayers = (shadow: string): string[] => {
+            const layers: string[] = [];
+            let depth = 0;
+            let start = 0;
+            for (let i = 0; i < shadow.length; i++) {
+              if (shadow[i] === "(") depth++;
+              else if (shadow[i] === ")") depth--;
+              else if (shadow[i] === "," && depth === 0) {
+                layers.push(shadow.slice(start, i).trim());
+                start = i + 1;
+              }
+            }
+            layers.push(shadow.slice(start).trim());
+            return layers;
+          };
+          const previousLayers = shadowLayers(before?.boxShadow ?? "none");
+          const shadowChanged = shadowLayers(style.boxShadow).some((layer) => {
+            if (previousLayers.includes(layer)) return false;
+            const color = layer.match(/(?:rgba?|oklab|oklch|color)\([^)]*\)/i)?.[0];
+            if (!color || !colorVisible(color)) return false;
+            const lengths = layer.replace(color, "").match(/-?[\d.]+px/g) ?? [];
+            return lengths.some((length) => Number.parseFloat(length) !== 0);
+          });
+          const outlineChanged =
+            style.outlineStyle !== "none" &&
+            Number.parseFloat(style.outlineWidth) > 0 &&
+            colorVisible(style.outlineColor) &&
+            (style.outlineStyle !== before?.outlineStyle ||
+              style.outlineWidth !== before?.outlineWidth ||
+              style.outlineColor !== before?.outlineColor);
+          return {
+            visible: outlineChanged || shadowChanged,
+            focusVisible: element.matches(":focus-visible"),
+            outline: `${style.outlineStyle} ${style.outlineWidth} ${style.outlineColor}`,
+            boxShadow: style.boxShadow,
+          };
+        },
+        { sel: selector, index: Number(key), resting: restingStyles },
+
+      );
+      if (!focusState.focusVisible || !focusState.visible) {
+        failures++;
+        console.log(`focus[${key}] FAIL: no visible focus style changed from rest (${JSON.stringify(focusState)})`);
+      } else {
+        console.log(`focus[${key}] indicator visible: ${focusState.outline}; ${focusState.boxShadow}`);
+      }
       await audit(page, `focus[${key}]`);
     }
     if (seen.size === 0) throw new Error(`${target}: no keyboard focus states measured`);

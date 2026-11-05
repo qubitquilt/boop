@@ -163,14 +163,12 @@ export function CostTable({
   // inline `color` beats `hover:text-foreground`, so the hover and
   // focus states would never paint (BOOP-495).
   const headCell: React.CSSProperties = {
-    padding: "10px 14px",
     textAlign: "right",
     background: "var(--boop-bg)",
     fontWeight: 500,
     fontSize: "var(--boop-font-size-2xs)",
     textTransform: "uppercase",
     letterSpacing: "0.07em",
-    borderBottom: "1px solid var(--boop-border)",
   };
 
   return (
@@ -185,7 +183,7 @@ export function CostTable({
         <button
           type="button"
           onClick={() => (onExportCsv ? onExportCsv(rows) : downloadCsv(rows))}
-          className="cursor-pointer rounded-sm border border-input bg-transparent px-2.5 py-1 text-[length:var(--boop-font-size-xs)] text-text-soft hover:bg-accent hover:text-accent-foreground active:bg-accent/70 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+          className="cursor-pointer rounded-sm border border-input bg-transparent px-2.5 py-1 text-[length:var(--boop-font-size-xs)] text-text-soft hover:bg-accent hover:text-accent-foreground active:bg-accent/70 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
         >
           Export CSV
         </button>
@@ -228,7 +226,7 @@ export function CostTable({
                   }
                   style={index === 0 ? { ...headCell, textAlign: "left" } : headCell}
                   title={`Sort by ${c.header}`}
-                  className="cursor-pointer select-none text-muted-foreground transition-colors hover:text-foreground active:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+                  className="cursor-pointer select-none border-b border-border px-3.5 py-2.5 text-muted-foreground transition-colors hover:text-foreground active:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
                 >
                   <span className="inline-flex items-center gap-1">
                     {c.header}
@@ -293,7 +291,7 @@ export function CostTable({
             type="button"
             disabled={current === 0}
             onClick={() => setPage(current - 1)}
-            className="cursor-pointer rounded-sm border border-input bg-transparent px-2.5 py-0.5 text-[length:var(--boop-font-size-xs)] text-text-soft hover:bg-accent hover:text-accent-foreground active:bg-accent/70 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none disabled:cursor-default disabled:opacity-40"
+            className="cursor-pointer rounded-sm border border-input bg-transparent px-2.5 py-0.5 text-[length:var(--boop-font-size-xs)] text-text-soft hover:bg-accent hover:text-accent-foreground active:bg-accent/70 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:cursor-default disabled:opacity-40"
           >
             Prev
           </button>
@@ -304,7 +302,7 @@ export function CostTable({
             type="button"
             disabled={current >= pages - 1}
             onClick={() => setPage(current + 1)}
-            className="cursor-pointer rounded-sm border border-input bg-transparent px-2.5 py-0.5 text-[length:var(--boop-font-size-xs)] text-text-soft hover:bg-accent hover:text-accent-foreground active:bg-accent/70 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none disabled:cursor-default disabled:opacity-40"
+            className="cursor-pointer rounded-sm border border-input bg-transparent px-2.5 py-0.5 text-[length:var(--boop-font-size-xs)] text-text-soft hover:bg-accent hover:text-accent-foreground active:bg-accent/70 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:cursor-default disabled:opacity-40"
           >
             Next
           </button>

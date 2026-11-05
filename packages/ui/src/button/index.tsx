@@ -24,8 +24,9 @@ import { buttonVariants } from "../components/ui/button";
  * `title` pass through for icon-only / tooltip use.
  *
  * `loading` is the async state (BOOP-495): the button disables, marks
- * itself `aria-busy`, swaps the icon for a spinner, and keeps its
- * label, so a screen reader still reads what is in flight and a reader
+ * itself `aria-busy`, keeps the caller's icon, and adds a spinner next
+ * to it while keeping the label, so a screen reader still reads what
+ * is in flight and a reader
  * who clicked twice cannot. The spinner stops under
  * `prefers-reduced-motion`.
  *
@@ -36,7 +37,7 @@ import { buttonVariants } from "../components/ui/button";
 export type ButtonProps = {
   variant?: "primary" | "secondary" | "danger" | "ghost";
   size?: "sm" | "md";
-  /** Replaced by the spinner while `loading` is true. */
+  /** Kept beside the spinner while `loading` is true. */
   icon?: ReactNode;
   children: ReactNode;
   onClick?: (event: MouseEvent<HTMLButtonElement>) => void;
@@ -94,14 +95,13 @@ export function Button({
         className,
       )}
     >
+      {icon}
       {loading ? (
         <LoaderCircleIcon
           aria-hidden
           className="size-4 animate-spin motion-reduce:animate-none"
         />
-      ) : (
-        icon
-      )}
+      ) : null}
       {children}
     </button>
   );

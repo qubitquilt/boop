@@ -195,19 +195,35 @@ Scenario("the findings status filter is keyboard operable", async ({ I }) => {
     const items = group.locator('[data-slot="toggle-group-item"]');
     if ((await items.count()) < 2) throw new Error("expected at least two status options");
 
-    // Enter the group the way a keyboard reader does: the root takes the
-    // tab stop and forwards focus to the active option on the same press.
-    await group.focus();
-    await page.waitForFunction(
-      () => document.activeElement?.getAttribute("data-slot") === "toggle-group-item",
-      undefined,
-      { timeout: 5000 },
-    );
-    const entered = await page.evaluate(
-      () => document.activeElement?.getAttribute("data-slot") ?? "",
-    );
-    if (entered !== "toggle-group-item") {
-      throw new Error(`focus did not reach an option, it landed on: ${entered}`);
+    // Start before the document's tab sequence, then drive real Tab
+    // presses until the radiogroup is reached. Radix forwards the same
+    // Tab focus from the group root to its active radio, so record both
+    // focusin events. No locator.focus() call is used in this scenario.
+    await page.evaluate(() => {
+      const group = document.querySelector('[data-slot="toggle-group"]');
+      if (!group) throw new Error("toggle group is missing");
+      window.__groupFocusEvents = [];
+      document.addEventListener("focusin", (event) => {
+        const target = event.target;
+        if (target === group || group.contains(target)) {
+          const slot = target.getAttribute("data-slot") ?? "group-root";
+          window.__groupFocusEvents.push(slot);
+        }
+      }, true);
+      document.body.focus();
+    });
+    let entered = false;
+    for (let i = 0; i < 150; i++) {
+      await page.keyboard.press("Tab");
+      entered = await page.evaluate(
+        () => document.activeElement?.getAttribute("data-slot") === "toggle-group-item",
+      );
+      if (entered) break;
+    }
+    if (!entered) throw new Error("Tab never reached an option in the findings filter");
+    const focusEvents = await page.evaluate(() => window.__groupFocusEvents ?? []);
+    if (!focusEvents.includes("toggle-group") || !focusEvents.includes("toggle-group-item")) {
+      throw new Error(`Tab focus did not pass through the group root to its active option: ${JSON.stringify(focusEvents)}`);
     }
 
     const before = await page.evaluate(() =>

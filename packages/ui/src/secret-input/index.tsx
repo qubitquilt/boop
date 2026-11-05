@@ -29,14 +29,14 @@ const box: CSSProperties = {
 // never paint.
 const field =
   "flex-1 rounded-sm border border-input bg-muted px-2 py-1 text-[length:var(--boop-font-size-sm)] text-foreground " +
-  "focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none " +
+  "focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none " +
   "disabled:cursor-not-allowed disabled:opacity-50";
 
 const replaceButton =
   "inline-flex cursor-pointer items-center gap-1.5 rounded-sm border border-input bg-transparent px-3 py-1 " +
   "text-[length:var(--boop-font-size-xs)] text-foreground transition-colors " +
   "hover:bg-accent hover:text-accent-foreground active:bg-accent/70 " +
-  "focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none " +
+  "focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none " +
   "disabled:cursor-not-allowed disabled:opacity-50";
 
 /** Write-only secret field: blur clears the input, typing enables replace (278e). */

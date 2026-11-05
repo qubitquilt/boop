@@ -6,11 +6,11 @@
     <!--
       Negative control for scripts/check-state-contrast.ts (BOOP-495).
 
-      Every case below has a ratio that can be computed by hand, so the
-      gate can be checked against arithmetic instead of against itself.
-      Cases 1, 3, 6 and 8 must fail; case 4 must report incomplete.
-      Case 2 must pass. Case 5 is an icon and needs a separate non-text
-      contrast audit. Case 7 is disabled and exempt under WCAG 1.4.3.
+      Text contrast cases have hand-computable ratios. Cases 1, 3, 6
+      and 8 must fail; case 4 must report incomplete. Case 9 must fail
+      the visible-focus check. Case 2 must pass. Case 5 needs a separate
+      non-text contrast audit. Case 7 is disabled and exempt under
+      WCAG 1.4.3.
 
         1. #777777 on #ffffff        = 4.48:1  (needs 4.5)  FAIL
         2. #767676 on #ffffff        = 4.54:1  (needs 4.5)  PASS
@@ -20,6 +20,8 @@
            (currentColor, the way every icon in this package paints)
         6. opacity:0.5, #000 on #fff = #808080 = 3.95:1     FAIL
         7. disabled, #999 on #fff    exempt                 not measured
+        8. descendant #777 on #fff   = 4.48:1 (needs 4.5)    FAIL
+        9. :focus-visible with outline and shadow disabled        FAIL
     -->
     <style>
       body {
@@ -37,6 +39,10 @@
         padding: 8px 12px;
         font-size: 14px;
         font-weight: 400;
+      }
+      #case-9:focus-visible {
+        outline: none !important;
+        box-shadow: none !important;
       }
     </style>
   </head>
@@ -69,6 +75,9 @@
     </button>
     <button id="case-8" style="background: #ffffff; color: #000000">
       <span style="color: #777777">Case 8 descendant text</span>
+    </button>
+    <button id="case-9" style="background: #ffffff; color: #000000">
+      Case 9 has no visible focus indicator
     </button>
   </body>
 </html>

@@ -32,17 +32,17 @@ const chip =
   "cursor-pointer rounded-sm border border-input bg-card px-2.5 py-1 text-[length:var(--boop-font-size-xs)] font-medium " +
   "text-muted-foreground transition-colors " +
   "hover:bg-accent hover:text-accent-foreground active:bg-accent/70 " +
-  "focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none";
+  "focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none";
 
 const chipActive =
   "cursor-pointer rounded-sm border border-primary bg-accent px-2.5 py-1 text-[length:var(--boop-font-size-xs)] font-medium " +
   "text-accent-foreground transition-colors " +
   "hover:bg-accent/80 active:bg-accent/70 " +
-  "focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none";
+  "focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none";
 
 const dateField =
   "rounded-sm border border-input bg-muted px-2 py-0.5 text-[length:var(--boop-font-size-xs)] text-foreground " +
-  "focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none";
+  "focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none";
 
 /** Preset range buttons + custom mode with two datetime-local inputs. Emits ISO strings (278f). */
 export function TimeRangePicker({
