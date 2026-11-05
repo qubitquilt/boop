@@ -137,6 +137,7 @@ import {
 } from "./budget.ts";
 import { RUNNER_CALL_TIMEOUT_MS } from "./config.ts";
 import { stageKey, writeDurableStageState } from "./workflow_state.ts";
+import { startEventSpan, withEventContext, type EventSpan } from "./run_events.ts";
 import type {
   Ctx,
   Deps,
@@ -873,7 +874,7 @@ type WalkStagesConfig = {
     ok: boolean,
     err?: unknown,
   ) => void | Promise<void>;
-  onPass?: (stage: Stage) => void | Promise<void>;
+  onPass?: (stage: Stage, stageDeps: Deps) => void | Promise<void>;
   // BOOP-373: the scope the attempt count is keyed by. It has three
   // values: the empty string for a macro stage, the macro stage's id
   // for a sub-stage, and `UNSCOPED` for a sub-workflow that ran
@@ -1048,6 +1049,11 @@ async function walkStages(
     // clock instead of dying to the kubelet mid-call.
     tightenCallCeiling(state, ctx, deps);
     await onStart(stage);
+    const stageSpan = startEventSpan(deps.runEvents, "stage", stage.id, {
+      scope: attemptScope,
+      stage: stage.id,
+    });
+    const stageDeps = withEventContext(deps, stageSpan?.context);
     // The run's parseFailed flag is sticky: it stays set for the rest
     // of the run. The stage's own outcome is whether THIS stage
     // failed, so the flag is sampled before and after the stage.
@@ -1055,7 +1061,7 @@ async function walkStages(
     let stageOk = true;
     let stageErr: unknown;
     try {
-      await withRetry(stage, ctx, deps, overrides, state, attemptScope);
+      await withRetry(stage, ctx, stageDeps, overrides, state, attemptScope, stageSpan);
     } catch (err) {
       stageOk = false;
       stageErr = err;
@@ -1064,10 +1070,11 @@ async function walkStages(
       // "This stage turned the flag on" — not a snapshot of the
       // flag, which stays on for the rest of the run.
       const newlyFailed = state.parseFailed === true && !failedBefore;
+      stageSpan?.transition(stageOk && !newlyFailed ? "passed" : "failed");
       await onEnd(stage, stageOk && !newlyFailed, stageErr);
     }
     if (state.parseFailed) return { parseFailed: true };
-    await onPass(stage);
+    await onPass(stage, stageDeps);
   }
   return { ok: true };
 }
@@ -1224,14 +1231,14 @@ export async function runStages(
         attempts: state.stageAttempts?.[stageKey(stageScope, stage.id)] ?? 0,
       });
     },
-    onPass: async (stage) => {
+    onPass: async (stage, stageDeps) => {
       state.passed = state.passed || [];
       if (!state.passed.includes(stage.id)) state.passed.push(stage.id);
       // BOOP-371: the stage's completion is a verdict. The gate's
       // answer is the default; the decisions API can record a
       // different one when the switch is on. With the switch off no
       // request is issued and nothing changes.
-      await recordStageVerdict(stage, ctx, deps, state, null);
+      await recordStageVerdict(stage, ctx, stageDeps, state, null);
       // Fire-and-forget checklist update — the status comment's
       // task list moves as stages pass (see checklistUpdatesForStage).
       updateChecklistForStage(ctx, deps, state, stage.id);
@@ -1344,7 +1351,7 @@ export async function runSubWorkflow(
       });
       return { aborted: false };
     },
-    onPass: async (stage) => {
+    onPass: async (stage, stageDeps) => {
       if (macroId) {
         state.sub = state.sub || {};
         state.sub[macroId] = state.sub[macroId] || [];
@@ -1354,7 +1361,7 @@ export async function runSubWorkflow(
       }
       // BOOP-371: the stage's completion is a verdict, for the
       // sub-stages too.
-      await recordStageVerdict(stage, ctx, deps, state, macroId ?? null);
+      await recordStageVerdict(stage, ctx, stageDeps, state, macroId ?? null);
       // Fire-and-forget checklist update for the sniff
       // sub-workflow stages (dispatch, kill-filter, narrate, …).
       updateChecklistForStage(ctx, deps, state, stage.id);
@@ -1480,6 +1487,7 @@ async function withRetry(
   // — the run logs that, because the next pod looks under the host's
   // key.
   attemptScope: string,
+  eventSpan?: EventSpan,
 ): Promise<void> {
   const policy = retryPolicy(stage, deps, state, attemptScope);
   // BOOP-373: the retry budget is durable. The count of the attempts
@@ -1495,6 +1503,7 @@ async function withRetry(
   for (let attempt = policy.spent + 1; attempt <= policy.attempts; attempt++) {
     const pre = await stage.gate(state, ctx, deps);
     if (!pre.ok) {
+      if (attempt < policy.attempts) eventSpan?.transition("retrying");
       const retry = await handleGateRejection(
         stage,
         pre.reason,
@@ -1512,6 +1521,7 @@ async function withRetry(
       await stage.run(ctx, deps, overrides, state);
       return;
     } catch (err) {
+      if (attempt < policy.attempts && !isNonRetryable(err)) eventSpan?.transition("retrying");
       await handleRunRejection(stage, err, attempt, ctx, deps, state, policy);
     }
   }

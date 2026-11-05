@@ -47,6 +47,7 @@ import { FLAG_AUTO_FIX, FLAG_VERIFICATION, isEnabled } from "./flags.ts";
 import { renderReviewDeltaBlock } from "./openrouter/prompt.ts";
 import { buildAgentTools, toolsAvailable } from "./tools.ts";
 import { withStreamSink } from "./streams.ts";
+import { expertEventName, startEventSpan, withEventContext } from "./run_events.ts";
 import {
   pickExpertModel,
   pickExpertTemperature,
@@ -1099,12 +1100,20 @@ export async function runExperts(
       continue;
     }
     deps.log?.("expert", "starting", { expert: name, snapshotCompleted: snapshot.completed.length });
+    const expertSpan = startEventSpan(
+      deps.runEvents,
+      "expert",
+      expertEventName(name, Boolean(SKILLS[name]) && !deps.expertOverrides?.[name]),
+    );
+    let expertFinished = false;
     try {
       // BOOP-65: each expert streams to its own
       // streams/<runId>/<expert-name>/ dir. Appended across
       // workflow retries and meta-review refine re-passes so the
       // earlier attempt's partial stream survives.
-      const result = await fn(ctx, withStreamSink(deps, name), shared);
+      const result = await fn(ctx, withEventContext(withStreamSink(deps, name), expertSpan?.context), shared);
+      expertFinished = true;
+      expertSpan?.transition("passed");
       results.push({ name, ok: true, result });
       // Collect findings + telemetry from this expert's
       // result, then snapshot. Doing the snapshot after
@@ -1165,6 +1174,7 @@ export async function runExperts(
         remaining: names.length - completedSet.size,
       });
     } catch (err) {
+      if (!expertFinished) expertSpan?.transition("failed");
       results.push({ name, ok: false, err });
       failed.push({ name, err });
       // Snapshot the failure too. A retry sees this name in

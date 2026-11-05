@@ -42,6 +42,7 @@
 
 import type { Deps, FetchLike, LensTelemetry } from "../../types.ts";
 import { buildAppIdentity, broadcastSessionId } from "../openrouter/sdk.ts";
+import { startEventSpan, type EventContext } from "../run_events.ts";
 import { DECISION_POLICY, type DecisionName } from "./policy.ts";
 import type {
   DecisionAnswer,
@@ -393,6 +394,7 @@ export function parseDecisionsResponse(
 }
 
 export type CallDecisionsDeps = {
+  runEvents?: EventContext;
   fetch?: FetchLike;
   env: Record<string, string | undefined>;
   model?: string;
@@ -515,6 +517,7 @@ export async function callDecisions(
     // malformed body — lands in `outcome` with a retry decision
     // already made, so there is exactly one place that decides
     // whether to try again.
+    const eventSpan = startEventSpan(deps.runEvents, "model_call", "decisions");
     const outcome = await attemptOnce(
       fetchImpl,
       headers,
@@ -523,6 +526,12 @@ export async function callDecisions(
       remaining > 0 ? remaining : timeoutMs,
     );
     if (outcome.ok) {
+      eventSpan?.transition("passed", {
+        model: outcome.response.model,
+        input_tokens: outcome.eventUsage?.input_tokens,
+        output_tokens: outcome.eventUsage?.output_tokens,
+        cost_usd: outcome.eventUsage?.cost,
+      });
       recordSuccess(deps.decisionName);
       // Stamp the id that actually went out. A response names the
       // served snapshot; when it names none, the lens row falls back
@@ -533,6 +542,7 @@ export async function callDecisions(
       return { ...outcome.response, requestedModel: model };
     }
 
+    eventSpan?.transition("failed");
     lastError = outcome.error;
     const delay = Math.max(backoffDelay(attempt), outcome.retryAfterMs ?? 0);
     // The clock is read AFTER the attempt, not before it. The
@@ -559,7 +569,7 @@ export async function callDecisions(
 }
 
 type AttemptOutcome =
-  | { ok: true; response: DecisionsResponse }
+  | { ok: true; response: DecisionsResponse; eventUsage?: { input_tokens?: number; output_tokens?: number; cost?: number } }
   | { ok: false; error: DecisionCallError; retryable: boolean; status?: number; retryAfterMs?: number };
 
 function errorMessage(err: unknown): string {
@@ -596,9 +606,17 @@ async function attemptOnce(
       };
     }
     try {
+      const response = parseDecisionsResponse(raw, body.questions);
+      const usage = raw && typeof raw === "object" && "usage" in raw && raw.usage && typeof raw.usage === "object"
+        ? raw.usage as Record<string, unknown> : undefined;
       return {
         ok: true,
-        response: parseDecisionsResponse(raw, body.questions),
+        response,
+        ...(usage ? { eventUsage: {
+          input_tokens: typeof usage.input_tokens === "number" ? usage.input_tokens : undefined,
+          output_tokens: typeof usage.output_tokens === "number" ? usage.output_tokens : undefined,
+          cost: typeof usage.cost === "number" ? usage.cost : undefined,
+        } } : {}),
       };
     } catch (err) {
       return {
@@ -745,7 +763,7 @@ export type DeciderConfig = {
  * not pulled into a run that never makes a decision.
  */
 export async function resolveDecider(
-  deps: Pick<Deps, "decide">,
+  deps: Pick<Deps, "decide" | "runEvents">,
   config: DeciderConfig,
   fetchImpl?: FetchLike,
 ): Promise<(
@@ -768,6 +786,7 @@ export async function resolveDecider(
   return (req, callDeps = {}) =>
     callDecisions(req, {
       ...callDeps,
+      runEvents: deps.runEvents,
       fetch: callDeps.fetch ?? fetchForCall,
       env: callDeps.env ?? envForCall,
       // `||`, not `??`, so an empty-string model is treated as unset

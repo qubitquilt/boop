@@ -89,6 +89,11 @@ func newTenantAPIFixture(t *testing.T) (*httptest.Server, *store.Store) {
 	mux.HandleFunc("GET /api/tenants/{id}", authH.RequireSession(authH.RequireTenantRole(store.RoleMember, wh.TenantSummary)))
 	mux.HandleFunc("GET /api/tenants/{id}/runs", authH.RequireSession(authH.RequireTenantRole(store.RoleMember, wh.TenantRuns)))
 	mux.HandleFunc("GET /api/admin/metrics", authH.RequireSession(authH.RequirePlatformAdmin(wh.AdminMetricsKpi)))
+	mux.HandleFunc("GET /api/admin/runs/{id}/events", authH.RequireSession(authH.RequirePlatformAdmin(wh.AdminRunEvents)))
+	mux.HandleFunc("GET /api/tenants/{id}/runs/{runID}/events", authH.RequireSession(authH.RequireTenantRole(store.RoleMember, wh.TenantRunEvents)))
+	mux.HandleFunc("GET /api/tenants/{id}/runs/{runID}/summary", authH.RequireSession(authH.RequireTenantRole(store.RoleMember, wh.TenantRunSummary)))
+	mux.HandleFunc("GET /api/tenants/{id}/runs/{runID}/events/{spanID}/detail", authH.RequireSession(authH.RequireTenantRole(store.RoleMember, wh.TenantRunEventDetail)))
+	mux.HandleFunc("POST /api/runs/{id}/events", wh.RecordRunEvents)
 	mux.HandleFunc("GET /api/me", authH.RequireSession(authH.Me))
 
 	srv := httptest.NewServer(mux)

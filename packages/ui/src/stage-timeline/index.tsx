@@ -1,6 +1,18 @@
 import type { ReactNode } from "react";
+import { CircleAlertIcon, CircleCheckIcon, CircleHelpIcon, LoaderCircleIcon } from "lucide-react";
 
+import { CodeBlock, CodeBlockContent } from "../components/ui/code-block";
+import {
+  Trace,
+  TraceCollapsible,
+  TraceCollapsibleContent,
+  TraceCollapsibleTrigger,
+  TraceIcon,
+  TraceLine,
+  TraceTitle,
+} from "../components/ui/trace";
 import { fmtDuration } from "../lib/duration";
+import { ExecutionTrace, type ExecutionEvent } from "./execution-trace";
 
 /**
  * The stage timeline: the one rendering of a run's stages that both
@@ -16,7 +28,7 @@ import { fmtDuration } from "../lib/duration";
  * The rows sit on one shared time axis, so the chart and the list are
  * the same thing: one stage, one bar, one row. The admin console
  * used to draw the waterfall and then draw the same stages again
- * below it — the same seven stages, twice, on one screen.
+ * below it - the same seven stages, twice, on one screen.
  *
  * The component takes plain data, not the generated API types, so the
  * admin projection (AdminRunWithDiagnostics) and the tenant
@@ -42,7 +54,7 @@ export type StageStatus =
 export type StageTimelineStage = {
   /**
    * The store's row id. The member-facing projection does not carry
-   * it, so it is absent there — the key falls back to the stage's own
+   * it, so it is absent there - the key falls back to the stage's own
    * (scope, name) pair.
    */
   id?: number;
@@ -62,6 +74,8 @@ export type StageTimelineArtifact = {
   id: number;
   kind: string;
   size_bytes: number;
+  s3_key?: string;
+  uploaded?: boolean;
   /** The stage that produced it; empty for a run-level artifact. */
   stage?: string;
   /** The macro stage the stage lives in; empty for a macro stage. */
@@ -82,10 +96,16 @@ export type StageTimelineProps = {
   stages: StageTimelineStage[];
   artifacts?: StageTimelineArtifact[];
   telemetry?: StageTimelineTelemetry[];
+  /** Metadata-only execution transitions, when the runner reported them. */
+  events?: ExecutionEvent[];
   /** The run's start, for the timeline's scale. */
   startedAt: string;
   /** The run's end, when it has one. */
   endedAt?: string;
+  /** A clock value supplied by a live client to keep server rendering stable. */
+  now?: number;
+  /** Whether the run can still report completion events. */
+  runActive?: boolean;
   /** Show the artifacts each stage produced. */
   showArtifacts?: boolean;
   /** Show the telemetry each stage spent. */
@@ -93,9 +113,6 @@ export type StageTimelineProps = {
   /** Show the metadata each stage recorded. */
   showMeta?: boolean;
 };
-
-const LABEL_W = 150;
-const STATUS_W = 96;
 
 function stageMs(stage: StageTimelineStage): number | null {
   if (typeof stage.duration_ms === "number") return stage.duration_ms;
@@ -125,7 +142,7 @@ export function stageStatusLabel(stage: StageTimelineStage): StageStatus {
   }
 }
 
-/** True when the stage has a terminal outcome — the bar is solid, not hatched. */
+/** True when the stage has a terminal outcome - the bar is solid, not hatched. */
 function isTerminalStage(stage: StageTimelineStage): boolean {
   return stage.status === "passed" || stage.status === "failed";
 }
@@ -198,7 +215,7 @@ function telemetryFor(
 /**
  * The stage's metadata, pretty-printed. The runner writes it as
  * opaque JSON, so it is passed through as JSON and never parsed into
- * meaning — the pretty-printing is a reading convenience, not an
+ * meaning - the pretty-printing is a reading convenience, not an
  * interpretation. A blob that is not JSON is shown as it arrived.
  */
 function prettyMeta(meta: string): string {
@@ -213,19 +230,29 @@ export function StageTimeline({
   stages,
   artifacts = [],
   telemetry = [],
+  events = [],
   startedAt,
   endedAt,
+  now,
+  runActive,
   showArtifacts = true,
   showTelemetry = true,
   showMeta = false,
 }: StageTimelineProps): ReactNode {
   if (stages.length === 0) {
-    return <p data-testid="stage-timeline-empty">No stage rows recorded for this run.</p>;
+    return (
+      <div>
+        <p data-testid="stage-timeline-empty">No stage rows recorded for this run.</p>
+        <ExecutionTrace events={events} artifacts={showArtifacts ? artifacts : []} runActive={runActive} includeStages />
+      </div>
+    );
   }
+  const stageKeys = new Set(stages.map((stage) => JSON.stringify([stage.scope ?? "", stage.stage])));
+  const unmatchedEvents = events.filter((event) => !stageKeys.has(JSON.stringify([event.scope ?? "", event.stage])));
   const runStart = Date.parse(startedAt);
   // A run that has not ended is scaled to now, so the stage in
   // flight has a bar instead of an empty column.
-  const runEnd = endedAt ? Date.parse(endedAt) : Date.now();
+  const runEnd = endedAt ? Date.parse(endedAt) : now ?? Date.now();
 
   // The scale. The axis spans the run *and* every stage, so a stage
   // that starts outside the run's own stamps still has a bar, and the
@@ -250,22 +277,18 @@ export function StageTimeline({
   }));
 
   return (
-    <div data-testid="stage-timeline" style={{ display: "flex", flexDirection: "column" }}>
+    <Trace data-testid="stage-timeline" className="gap-0">
       <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: `${LABEL_W}px 1fr ${STATUS_W}px`,
-          gap: 8,
-          alignItems: "end",
-          height: 18,
-          marginBottom: 4,
-        }}
+        className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_calc(var(--boop-spacing-2xl)*2)] gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,4fr)_calc(var(--boop-spacing-2xl)*3)]"
+        style={{ alignItems: "end", height: 18, marginBottom: 4 }}
       >
         <div />
         <div style={{ position: "relative" }}>
           {ticks.map((t) => (
             <span
               key={t.f}
+              data-testid="stage-axis-tick"
+              className={t.f > 0 && t.f < 1 ? "hidden sm:inline" : undefined}
               style={{
                 position: "absolute",
                 left: `${t.f * 100}%`,
@@ -311,7 +334,7 @@ export function StageTimeline({
         // that ended; the elapsed time is the truth for one that has
         // not. A terminal stage with no known end has no duration.
         const duration = ms ?? (terminal ? null : elapsed);
-        // Derived state the row and the bar both read — derived once so
+        // Derived state the row and the bar both read - derived once so
         // a status-vocabulary change threads through one place.
         const stageDerived = { terminal, stageEnd, elapsed, width, duration };
         // The tooltip reads the same state the bar does, so a closed
@@ -320,6 +343,7 @@ export function StageTimeline({
           state === "open" ? "open" : stageDerived.duration !== null ? fmtDuration(stageDerived.duration) : status;
         const stageArtifacts = artifactsFor(stage, artifacts);
         const stageTelemetry = telemetryFor(stage, telemetry);
+        const stageEvents = events.filter((event) => event.stage === stage.stage && (event.scope ?? "") === (stage.scope ?? ""));
         const cost = stageTelemetry.reduce((sum, row) => sum + (row.cost_usd || 0), 0);
         const tokens = stageTelemetry.reduce(
           (sum, row) => sum + (row.input_tokens || 0) + (row.output_tokens || 0),
@@ -330,25 +354,31 @@ export function StageTimeline({
             key={stage.id ?? `${stage.scope ?? ""}/${stage.stage}`}
             data-testid={`stage-row-${stage.stage}`}
             data-stage-status={status}
+            className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_calc(var(--boop-spacing-2xl)*2)] gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,4fr)_calc(var(--boop-spacing-2xl)*3)]"
             style={{
-              display: "grid",
-              gridTemplateColumns: `${LABEL_W}px 1fr ${STATUS_W}px`,
-              gap: 8,
               alignItems: "center",
-              padding: "6px 0",
+              padding: "calc(var(--boop-spacing-sm) * 0.75) 0",
               borderBottom: "1px solid var(--boop-border-soft)",
             }}
           >
-            <div
-              style={{
-                fontSize: 12,
-                color: "var(--boop-fg-faint)",
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-                whiteSpace: "nowrap",
-              }}
-            >
-              {stage.scope ? `${stage.scope} · ${stage.stage}` : stage.stage}
+            <div style={{ minWidth: 0 }}>
+              <TraceLine
+                status={status === "failed" ? "error" : status === "running" || status === "retrying" ? "running" : undefined}
+                className="w-full text-xs"
+              >
+                <TraceIcon style={{ color: statusColor(status) }}>
+                  {status === "passed" ? (
+                    <CircleCheckIcon />
+                  ) : status === "failed" ? (
+                    <CircleAlertIcon />
+                  ) : status === "running" || status === "retrying" ? (
+                    <LoaderCircleIcon className="motion-safe:animate-spin" />
+                  ) : (
+                    <CircleHelpIcon />
+                  )}
+                </TraceIcon>
+                <TraceTitle className="whitespace-normal break-words sm:truncate">{stage.scope ? `${stage.scope} · ${stage.stage}` : stage.stage}</TraceTitle>
+              </TraceLine>
             </div>
             <div style={{ position: "relative", height: 14, background: "var(--boop-border-soft)" }}>
               {/* Quarter gridlines behind the bars. */}
@@ -379,7 +409,7 @@ export function StageTimeline({
                   // that hatch is the stuck signal.
                   background:
                     state === "open"
-                      ? "repeating-linear-gradient(45deg, var(--boop-border), var(--boop-border) 4px, transparent 4px, transparent 8px)"
+                      ? "repeating-linear-gradient(45deg, var(--boop-border), var(--boop-border) var(--boop-spacing-xs), transparent var(--boop-spacing-xs), transparent var(--boop-spacing-sm))"
                       : statusColor(status),
                   // A closed bar fades with its share of the run, so
                   // the dominant stage reads at a glance.
@@ -410,38 +440,38 @@ export function StageTimeline({
                 {stageTelemetry.length} lens rows · {tokens} tokens · ${cost.toFixed(4)}
               </div>
             ) : null}
+            {stageEvents.some((event) => event.kind !== "stage") ? (
+              <div className="col-span-full ms-4 pb-2">
+                <ExecutionTrace events={stageEvents} artifacts={showArtifacts ? stageArtifacts : []} runActive={runActive} />
+              </div>
+            ) : null}
             {showMeta && stage.meta ? (
               <div data-testid={`stage-meta-${stage.stage}`} style={{ gridColumn: "2 / 4" }}>
-                <details>
-                  <summary
-                    style={{
-                      fontSize: "var(--boop-font-size-2xs)",
-                      color: "var(--boop-fg-muted)",
-                      cursor: "pointer",
-                    }}
-                  >
-                    {stage.stage} meta
-                  </summary>
-                  <pre
-                    style={{
-                      fontSize: "var(--boop-font-size-2xs)",
-                      background: "var(--boop-surface-2, var(--boop-surface))",
-                      border: "1px solid var(--boop-border)",
-                      borderRadius: "var(--boop-radius-sm)",
-                      padding: 8,
-                      overflowX: "auto",
-                      maxHeight: 240,
-                      whiteSpace: "pre-wrap",
-                    }}
-                  >
-                    {prettyMeta(stage.meta)}
-                  </pre>
-                </details>
+                <TraceCollapsible>
+                  <TraceCollapsibleTrigger>
+                    <TraceLine className="text-xs">
+                      <TraceTitle>{stage.stage} meta</TraceTitle>
+                    </TraceLine>
+                  </TraceCollapsibleTrigger>
+                  <TraceCollapsibleContent>
+                    <CodeBlock size="sm">
+                      <CodeBlockContent wrap className="max-h-60">
+                        {prettyMeta(stage.meta)}
+                      </CodeBlockContent>
+                    </CodeBlock>
+                  </TraceCollapsibleContent>
+                </TraceCollapsible>
               </div>
             ) : null}
           </div>
         );
       })}
-    </div>
+      {unmatchedEvents.length > 0 ? (
+        <div className="mt-3 flex flex-col gap-2">
+          <p className="m-0 text-xs text-muted-foreground">Other recorded activity</p>
+          <ExecutionTrace events={unmatchedEvents} artifacts={showArtifacts ? artifacts : []} runActive={runActive} includeStages />
+        </div>
+      ) : null}
+    </Trace>
   );
 }

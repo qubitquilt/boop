@@ -179,10 +179,6 @@ export class BoopApiClient {
     return (await this.get(`/api/tenants/${encodeURIComponent(id)}/prs${query ? `?${query}` : ""}`)) as components["schemas"]["PRsResponse"];
   }
 
-  async tenantRunArtifacts(id: string, runId: string): Promise<components["schemas"]["TenantArtifactsResponse"]> {
-    return (await this.get(`/api/tenants/${encodeURIComponent(id)}/runs/${encodeURIComponent(runId)}/artifacts`)) as components["schemas"]["TenantArtifactsResponse"];
-  }
-
   async tenantRunFeedback(id: string, runId: string): Promise<components["schemas"]["FeedbackListResponse"]> {
     return (await this.get(`/api/tenants/${encodeURIComponent(id)}/runs/${encodeURIComponent(runId)}/feedback`)) as components["schemas"]["FeedbackListResponse"];
   }

@@ -574,17 +574,13 @@ func main() {
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantPRDetail))))
 	mux.HandleFunc("POST /api/tenants/{id}/prs/{owner}/{repo}/{number}/review",
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantOnDemandReview)))
-	mux.HandleFunc("GET /api/tenants/{id}/runs/{runID}/artifacts", enforceJSONAccept(
-		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantArtifacts))))
-	// The artifact download. One mux pattern serves two resolvers
-	// (BOOP-127): a numeric segment is an artifact id (the
-	// id-keyed download — two artifacts of the same kind download
-	// different bytes), anything else is a kind (the original
-	// route, kept for the summary tab). The dispatch is
-	// unambiguous because no whitelisted kind is numeric and ids
-	// are positive integers.
-	mux.HandleFunc("GET /api/tenants/{id}/runs/{runID}/artifacts/{ref}/download",
-		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantArtifactsDownload)))
+	// Raw artifacts are platform-admin only. Deny the former list and every
+	// descendant, including the kind/id download and presign aliases, without
+	// consulting membership, the store, or object storage.
+	mux.HandleFunc("/api/tenants/{id}/runs/{runID}/artifacts", h.TenantArtifacts)
+	mux.HandleFunc("/api/tenants/{id}/runs/{runID}/artifacts/{rest...}", h.TenantArtifacts)
+	mux.HandleFunc("GET /api/tenants/{id}/runs/{runID}/summary", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantRunSummary))))
 	mux.HandleFunc("POST /api/tenants/{id}/runs/{runID}/feedback",
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantFeedback)))
 	mux.HandleFunc("GET /api/tenants/{id}/runs/{runID}/feedback", enforceJSONAccept(
@@ -614,6 +610,10 @@ func main() {
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantRunFindings))))
 	mux.HandleFunc("GET /api/tenants/{id}/runs/{runID}/telemetry", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantRunTelemetry))))
+	mux.HandleFunc("GET /api/tenants/{id}/runs/{runID}/events", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantRunEvents))))
+	mux.HandleFunc("GET /api/tenants/{id}/runs/{runID}/events/{spanID}/detail", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantRunEventDetail))))
 	// BOOP-481: the agent fix prompts. Member role; the run
 	// scopes the run to the tenant via assertRunInTenant and the
 	// PR scopes via GetPR's tenant-keyed lookup — cross-tenant
@@ -797,6 +797,8 @@ func main() {
 		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminRunsList))))
 	mux.HandleFunc("GET /api/admin/runs/{id}", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminRunGet))))
+	mux.HandleFunc("GET /api/admin/runs/{id}/events", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminRunEvents))))
 	mux.HandleFunc("GET /api/admin/runs/{id}/logs", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminRunLogs))))
 	// The same-origin byte reads: the persisted log and one
@@ -840,6 +842,7 @@ func main() {
 	mux.HandleFunc("GET /api/stats", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.Stats))))
 	mux.HandleFunc("POST /api/runs/{id}/telemetry", h.RecordTelemetry)
+	mux.HandleFunc("POST /api/runs/{id}/events", h.RecordRunEvents)
 	mux.HandleFunc("POST /api/runs/{id}/status", h.RecordStatus)
 	// BOOP-134: the end-of-run analysis-conditions POST
 	// (repo size, diff shape, codegraph index shape) —

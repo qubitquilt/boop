@@ -9,11 +9,9 @@ import { Tabs } from "@boop/ui";
 
 const TABS = [
   { key: "summary", label: "Summary" },
-  // BOOP-375: the stage list, the same one the admin console draws.
-  { key: "stages", label: "Stages" },
+  { key: "stages", label: "Timeline" },
   { key: "findings", label: "Findings" },
   { key: "telemetry", label: "Telemetry" },
-  { key: "artifacts", label: "Artifacts" },
   { key: "feedback", label: "Feedback" },
   { key: "history", label: "History" },
 ] as const;
@@ -22,7 +20,7 @@ export function RunTabsNav() {
   const router = useRouter();
   const pathname = usePathname() ?? "";
   const params = useSearchParams();
-  const active = params.get("tab") ?? "summary";
+  const active = TABS.find((tab) => tab.key === params.get("tab"))?.key ?? "summary";
   return (
     <Tabs
       tabs={TABS.map((t) => ({ key: t.key, label: t.label }))}

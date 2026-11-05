@@ -1,46 +1,29 @@
-import { serverGet } from "@/lib/server-api";
+import { serverGet, ServerApiError } from "@/lib/server-api";
 import type {
-  TenantArtifactsResponse,
   TenantFindingsResponse,
   TenantRun,
+  TenantRunSummary,
   TenantRunTelemetry,
 } from "@boop/api-client/tenant";
 import { fmtUSD } from "@/lib/client-api";
 import { githubPullURL } from "@/lib/github";
 import { filesTouchedLine } from "@/lib/summary-files";
 import { Surface, SurfaceHeaderTitle } from "@boop/ui";
-import { runArtifactDownloadPath, runSlicePath } from "./_run-api";
+import { runSlicePath } from "./_run-api";
 
 /**
- * BOOP-38 D3, reshaped by BOOP-131: the summary tab renders the
- * BOOP-124 structured summary artifact: verdict, lenses
- * run/failed/skipped, findings by severity, files touched,
- * coverage gaps, failed experts, and falls back to derived data
- * (the existing findings + telemetry responses) when the run has
- * no summary artifact, which is the case for every run predating
- * BOOP-124. The GitHub thread stays the canonical copy: a plain
- * link, not the primary content.
- *
- * BOOP-479: the tab fetches the three reads it needs when it
- * renders, then the summary artifact's presign; the presign +
- * artifact fetch stays server-side.
+ * The summary uses the tenant-safe per-run projection, plus findings
+ * and telemetry. Older runs without a summary use the derived fallback.
+ * The GitHub thread remains the canonical review.
  */
 
-type SummaryArtifact = {
-  head_sha?: string;
-  verdict?: string;
-  classification?: { type: string; confidence: string } | null;
-  narrative?: string;
-  lenses?: { run: string[]; failed: string[]; skipped: string[] };
-  findings_by_severity?: Record<string, number>;
-  files_touched?: string[];
-  coverage_gaps?: string[];
-  failed_experts?: Array<{ name: string; err: string }>;
-};
-
-function filenameOf(s3Key: string): string {
-  const i = s3Key.lastIndexOf("/");
-  return i >= 0 ? s3Key.slice(i + 1) : s3Key;
+async function readSummary(slug: string, runID: string): Promise<TenantRunSummary | null> {
+  try {
+    return await serverGet<TenantRunSummary>(runSlicePath(slug, runID, "summary"));
+  } catch (err) {
+    if (err instanceof ServerApiError && err.status === 404) return null;
+    throw err;
+  }
 }
 
 export async function SummaryTab({
@@ -52,31 +35,12 @@ export async function SummaryTab({
   runID: string;
   run: TenantRun;
 }) {
-  const [artifacts, findingsRes, telemetry] = await Promise.all([
-    serverGet<TenantArtifactsResponse>(runSlicePath(slug, runID, "artifacts")),
+  const [summary, findingsRes, telemetry] = await Promise.all([
+    readSummary(slug, runID),
     serverGet<TenantFindingsResponse>(runSlicePath(slug, runID, "findings")),
     serverGet<TenantRunTelemetry>(runSlicePath(slug, runID, "telemetry")),
   ]);
   const findings = findingsRes.findings;
-
-  const summaryArtifact = artifacts.artifacts.find(
-    (a) => a.kind === "summary" && a.uploaded,
-  );
-
-  let summary: SummaryArtifact | null = null;
-  if (summaryArtifact) {
-    try {
-      const presigned = await serverGet<{ url: string }>(
-        runArtifactDownloadPath(slug, runID, summaryArtifact.id),
-      );
-      const res = await fetch(presigned.url, { cache: "no-store" });
-      if (res.ok) {
-        summary = (await res.json()) as SummaryArtifact;
-      }
-    } catch {
-      summary = null; // the derived fallback answers instead
-    }
-  }
 
   const severityCounts: Record<string, number> = {};
   for (const f of findings) {
@@ -110,7 +74,7 @@ export async function SummaryTab({
             title="Review summary"
             subtitle={
               summary
-                ? "From this run's structured summary artifact"
+                ? "From this run's review summary"
                 : "Derived from this run's findings: no structured summary was recorded"
             }
           />
@@ -226,24 +190,11 @@ export async function SummaryTab({
             <li>
               Failed experts:{" "}
               {(summary?.failed_experts || [])
-                .map((e) => `${e.name} (${e.err})`)
+                .map((e) => e.name)
                 .join("; ")}
             </li>
           ) : null}
         </ul>
-        {summaryArtifact ? (
-          <span
-            style={{
-              color: "var(--boop-fg-faint)",
-              fontSize: "var(--boop-font-size-2xs)",
-              marginTop: "var(--boop-spacing-sm)",
-              fontFamily: "var(--boop-font-mono, ui-monospace, monospace)",
-            }}
-          >
-            {filenameOf(summaryArtifact.s3_key)} ·{" "}
-            {(summaryArtifact.size_bytes / 1024).toFixed(1)} KiB
-          </span>
-        ) : null}
       </Surface>
     </div>
   );

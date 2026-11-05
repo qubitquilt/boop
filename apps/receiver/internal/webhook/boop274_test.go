@@ -493,17 +493,16 @@ func TestBOOP274_TenantArtifacts(t *testing.T) {
 	sessions, _ := auth.NewSessionManager("test-session-jwt-secret")
 	member := tokenFor(t, sessions, "acme", 777, store.RoleMember)
 
-	t.Run("empty list is an empty array, not null", func(t *testing.T) {
+	// Raw artifacts are platform-admin only. Every tenant request for the
+	// list answers 404, so the route cannot confirm a run id exists.
+	t.Run("member cannot list raw artifacts", func(t *testing.T) {
 		code, body := issueGet(t, srv, member, "/api/tenants/acme/runs/boop-acme-boop-1-aaaaaaa/artifacts")
-		if code != http.StatusOK {
-			t.Fatalf("status = %d, want 200; body=%s", code, body)
-		}
-		if !strings.Contains(body, `"artifacts":[]`) {
-			t.Errorf("body should carry empty array; got %s", body)
+		if code != http.StatusNotFound {
+			t.Fatalf("status = %d, want 404; body=%s", code, body)
 		}
 	})
 
-	t.Run("cross-tenant run id returns 404", func(t *testing.T) {
+	t.Run("another tenant's slug answers 404 too", func(t *testing.T) {
 		other := tokenFor(t, sessions, "other", 888, store.RoleAdmin)
 		code, _ := issueGet(t, srv, other, "/api/tenants/other/runs/boop-acme-boop-1-aaaaaaa/artifacts")
 		if code != http.StatusNotFound {

@@ -59,7 +59,20 @@ import { FLAG_CODE_HISTORY, isEnabled } from "./flags.ts";
 import { buildReadLearningsTool } from "./learnings_tools.ts";
 import { markAllRead, markPathOpened, markPathRead } from "./reading_coverage.ts";
 import { deniedFixPathReason } from "./autofix_select.ts";
+import { isWrappedToolExecution } from "./tool_capture_context.ts";
+import type { ArtifactsRuntime } from "./artifacts.ts";
 import type { Ctx, Deps, ExecFileLike, FsLike } from "../types.ts";
+
+function recordToolArtifact(deps: { artifacts?: unknown }, entry: Parameters<ArtifactsRuntime["recordToolInvocation"]>[0]): void {
+  if (isWrappedToolExecution()) return;
+  try {
+    const runtime = deps.artifacts as Pick<ArtifactsRuntime, "recordToolInvocation"> | undefined;
+    const pending = runtime?.recordToolInvocation?.(entry);
+    if (pending) void Promise.resolve(pending).catch(() => {});
+  } catch {
+    // Neither missing optional streams nor a broken artifact sink may fail a tool.
+  }
+}
 
 export const RUN_COMMAND_TIMEOUT_MS = 60_000;
 export const RUN_COMMAND_OUTPUT_CAP_BYTES = 20_000;
@@ -723,10 +736,7 @@ function codeGraphTool(
       // BOOP-19: capture like run_command does. Fire-and-forget;
       // observability, not correctness. The stdout we record is the
       // post-cap text, which is what the model actually saw.
-      const rt = deps.artifacts as
-        | { recordToolInvocation?: (i: { tool: string; args: Record<string, unknown>; exitCode: number; stdout: string }) => void }
-        | undefined;
-      rt?.recordToolInvocation?.({
+      recordToolArtifact(deps, {
         tool: "code_graph",
         args: { symbol, limit: limit ?? null },
         exitCode: rel ? 0 : 1,
@@ -787,10 +797,7 @@ function editFileTool(
         );
       }
       await fs.writeFile(resolved, content);
-      const rt = deps.artifacts as
-        | { recordToolInvocation?: (i: { tool: string; args: Record<string, unknown>; exitCode: number; stdout: string }) => void }
-        | undefined;
-      rt?.recordToolInvocation?.({
+      recordToolArtifact(deps, {
         tool: "edit_file",
         args: { path: p },
         exitCode: 0,
@@ -877,7 +884,7 @@ export function buildAgentTools(
         // each inside the runtime's record (truncated flag
         // included). Fire-and-forget; observability, not
         // correctness.
-        deps.artifacts?.recordToolInvocation({
+        recordToolArtifact(deps, {
           tool: "run_command",
           args: { command },
           exitCode: result.exitCode,
@@ -1128,10 +1135,7 @@ function gitLogTool(
         truncated: stdout.length >= caps.outputCapBytes,
         error,
       };
-      const rt = deps.artifacts as
-        | { recordToolInvocation?: (i: { tool: string; args: Record<string, unknown>; exitCode: number; stdout: string }) => void }
-        | undefined;
-      rt?.recordToolInvocation?.({
+      recordToolArtifact(deps, {
         tool: "git_log",
         args: { path: p, count: n, patch: patch === true },
         exitCode,

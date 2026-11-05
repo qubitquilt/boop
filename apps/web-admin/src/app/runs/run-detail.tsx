@@ -3,9 +3,13 @@
 import {
   CostTable,
   RunStatusBadge,
-  StageTimeline,
+  LiveStageTimeline,
   Surface,
   SurfaceHeaderTitle,
+  Trace,
+  TraceDescription,
+  TraceLine,
+  TraceTitle,
 } from "@boop/ui";
 import type { AdminRunWithDiagnostics, components } from "@boop/api-client/admin";
 import { useRouter } from "next/navigation";
@@ -238,7 +242,9 @@ export function StagesPanel({ run }: { run: AdminRunWithDiagnostics }) {
         <SurfaceHeaderTitle title="Stage waterfall" subtitle="Receiver-stamped; one clock for the whole run" />
       }
     >
-      <StageTimeline
+      <LiveStageTimeline
+        eventsUrl={`/api/admin/runs/${encodeURIComponent(run.id)}/events`}
+        running={run.status === "running" || run.status === "pending"}
         stages={run.stages}
         artifacts={run.artifacts}
         telemetry={run.lens_telemetry}
@@ -261,21 +267,10 @@ function lensCostRows(lens: LensTelemetryRow[]): CostRow[] {
 
 function TokenCell({ label, value }: { label: string; value: number | null | undefined }) {
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-      <span
-        style={{
-          fontSize: "var(--boop-font-size-2xs)",
-          color: "var(--boop-fg-muted)",
-          textTransform: "uppercase",
-          letterSpacing: "0.06em",
-        }}
-      >
-        {label}
-      </span>
-      <span style={{ fontSize: "var(--boop-font-size-sm)", fontWeight: 550 }}>
-        {value != null ? value.toLocaleString() : "—"}
-      </span>
-    </div>
+    <TraceLine>
+      <TraceTitle>{label}</TraceTitle>
+      <TraceDescription>{value != null ? value.toLocaleString() : "-"}</TraceDescription>
+    </TraceLine>
   );
 }
 
@@ -295,30 +290,18 @@ export function TelemetryPanel({ run }: { run: AdminRunWithDiagnostics }) {
     >
       {run.telemetry ? (
         <div style={{ display: "flex", flexDirection: "column", gap: "var(--boop-spacing-lg)" }}>
-          <div style={{ display: "flex", gap: "var(--boop-spacing-xl)", flexWrap: "wrap" }}>
+          <Trace className="flex-row flex-wrap gap-x-6 gap-y-2">
             <TokenCell label="Input tokens" value={run.telemetry.input_tokens} />
             <TokenCell label="Output tokens" value={run.telemetry.output_tokens} />
             <TokenCell label="Reasoning" value={run.telemetry.reasoning_tokens} />
             <TokenCell label="Cache read" value={run.telemetry.cache_read_tokens} />
             <TokenCell label="Cache write" value={run.telemetry.cache_write_tokens} />
             <TokenCell label="Steps" value={run.telemetry.step_count} />
-            <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-              <span
-                style={{
-                  fontSize: "var(--boop-font-size-2xs)",
-                  color: "var(--boop-fg-muted)",
-                  textTransform: "uppercase",
-                  letterSpacing: "0.06em",
-                }}
-              >
-                Cost
-              </span>
-              <span style={{ fontSize: "var(--boop-font-size-sm)", fontWeight: 550 }}>
-                ${run.telemetry.cost_usd.toFixed(4)}
-                {run.telemetry.is_byok ? " (BYOK)" : ""}
-              </span>
-            </div>
-          </div>
+            <TraceLine>
+              <TraceTitle>Cost</TraceTitle>
+              <TraceDescription>${run.telemetry.cost_usd.toFixed(4)}{run.telemetry.is_byok ? " (BYOK)" : ""}</TraceDescription>
+            </TraceLine>
+          </Trace>
           {run.lens_telemetry.length > 0 && (
             <div>
               <div

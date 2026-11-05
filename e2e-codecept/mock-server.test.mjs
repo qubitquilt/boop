@@ -153,16 +153,13 @@ test("the admin raw reads serve log and artifact bytes on the same origin", asyn
   assert.equal(noLogs.status, 404);
 });
 
-test("the artifact presign resolves to fetchable bytes", async () => {
-  const presign = await fetch(
-    `${base}/api/tenants/acme/runs/run-99/artifacts/11/download`,
-  );
-  assert.equal(presign.status, 200);
-  const { url } = await presign.json();
-  const bytes = await fetch(url.replace("http://localhost:8080", base));
-  assert.equal(bytes.status, 200);
-  assert.match(await bytes.text(), /^diff --git/);
-  assert.equal(bytes.headers.get("access-control-allow-origin"), "*");
+test("tenant raw artifact routes are unavailable", async () => {
+  for (const path of ["artifacts", "artifacts/11/download", "artifacts/response/download", "artifacts/unknown/raw"]) {
+    for (const method of ["GET", "POST"]) {
+      const response = await fetch(`${base}/api/tenants/acme/runs/run-99/${path}`, { method });
+      assert.equal(response.status, 404);
+    }
+  }
 });
 
 test("the mock port parser fails closed", () => {
@@ -377,8 +374,7 @@ test("every handler-served read path refuses a write", async () => {
     ["/api/admin/runs/run-fallback-1/logs/stream", {}],
     ["/api/admin/runs/run-fallback-1", {}],
     ["/api/tenants/acme/config", { "x-boop-fail-config": "1" }],
-    ["/api/tenants/acme/runs/run-99/artifacts/11/download", {}],
-    ["/mock-artifacts/run-99/diff.patch", {}],
+    ["/api/tenants/acme/runs/run-99/summary", {}],
     ["/api/signup/status", {}],
   ];
   for (const [path, headers] of paths) {

@@ -307,9 +307,12 @@ Review timeline
 
 ### Run detail (operator)
 
-No IA change. Keep seven tabs; make the Summary tab's language
-tenant-facing, and add a "Back to PR" affordance beside the header
-(the PR link already exists).
+The Artifacts tab is gone: raw artifacts are an operator surface, and
+the tenant console has neither the tab nor the download path. The
+Stages tab becomes the Timeline, an agent trace of the stages, expert
+runs, model calls, and tool calls. Keep the remaining tabs; make the
+Summary tab's language tenant-facing, and add a "Back to PR"
+affordance beside the header (the PR link already exists).
 
 ### Shell
 

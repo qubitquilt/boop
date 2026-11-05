@@ -185,6 +185,9 @@ Scenario("a row click previews the run, and the inspector opens the detail", asy
   });
   I.seeElement('[data-testid="stage-artifacts-clone"]');
   I.seeElement('[data-testid="stage-telemetry-deep"]');
+  I.waitForText("Expert deep: passed", 15);
+  I.click({ role: "button", name: "Expert deep: passed", exact: true });
+  I.see("Tool read_file: passed");
   await clickUntilSelected(I, '[data-testid="boop-tab-telemetry"]');
   await seeTextLoose(I, "Per-skill spend");
 });
@@ -249,7 +252,10 @@ Scenario("a terminal run renders parsed artifact lines with filters", async ({ I
   I.see("expert deep failed");
   I.see("panic: goroutine stack overflow");
 
-  I.selectOption('[data-testid="log-stage-filter"]', "auth");
+  await I.usePlaywrightTo("filter the log by stage", async ({ page }) => {
+    await page.getByTestId("log-stage-filter").click();
+    await page.getByRole("option", { name: "auth", exact: true }).click();
+  });
   await I.usePlaywrightTo("wait for the filtered log", async ({ page }) => {
     await page.locator('[data-testid="log-lines"]').getByText("minted installation token").first().waitFor();
     const still = await page.locator('[data-testid="log-lines"]').getByText("expert deep failed").count();

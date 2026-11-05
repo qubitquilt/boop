@@ -339,39 +339,28 @@ Scenario("the summary tab names the PR and links to the GitHub thread", async ({
   I.seeNoConsoleErrors();
 });
 
-Scenario("the stages tab lists the run's stages with their outcome", async ({ I }) => {
-  // BOOP-375: the tenant console draws the stage list with the same
-  // component the admin console uses, so the two surfaces match.
+Scenario("the tenant timeline shows tasks, reasoning, and tool details without artifacts", async ({ I }) => {
   await openTenant(I, { path: "/runs/run-99?tab=stages" });
-  I.waitForElement('[data-testid="stage-timeline"]', 20);
-  I.seeElement('[data-testid="stage-row-handshake"]');
-  I.seeElement('[data-testid="stage-row-fetch"]');
-  I.seeElement('[data-testid="stage-row-sniff"]');
-  // A sub-stage carries the macro stage it lives in.
-  I.seeElement('[data-testid="stage-row-narrate"]');
-  await seeTextLoose(I, "sniff · narrate");
-  // BOOP-413: the scoped sub-stage lists its own artifacts, read from
-  // the artifact fixture the tab fetches — the narrate response under
-  // the sub-stage row, the fetch diff under its macro row, and the
-  // macro sniff row claims neither.
-  I.seeElement('[data-testid="stage-artifacts-narrate"]');
-  I.see("response", '[data-testid="stage-artifacts-narrate"]');
-  I.seeElement('[data-testid="stage-artifacts-fetch"]');
-  I.see("diff", '[data-testid="stage-artifacts-fetch"]');
-  I.dontSeeElement('[data-testid="stage-artifacts-sniff"]');
+  I.waitForElement('[data-testid="tenant-timeline"]', 20);
+  I.dontSeeElement('[data-testid="boop-tab-artifacts"]');
+  I.dontSeeElement('[data-testid^="stage-artifacts-"]');
+  await I.usePlaywrightTo("expand the recorded agent activity", async ({ page }) => {
+    await page.getByTestId("stage-row-narrate").getByRole("button").first().click();
+    await page.getByRole("button", { name: "Expert deep: passed", exact: true }).click();
+    await page.getByRole("button", { name: "Model call openrouter: passed", exact: true }).click();
+    await page.getByRole("button", { name: "Thought", exact: true }).click();
+    await page.getByText("Checked the changed call sites before the review.", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "Tool read_file: passed", exact: true }).click();
+    await page.getByText("Read 12 lines.", { exact: true }).waitFor();
+  });
   I.seeNoConsoleErrors();
 });
 
-Scenario("the artifacts tab lists the upload from the run", async ({ I }) => {
+Scenario("an old artifact-tab link falls back to the tenant summary", async ({ I }) => {
   await openTenant(I, { path: "/runs/run-99?tab=artifacts" });
-  await seeTextLoose(I, "Downloads mint a presigned URL at click time");
-  I.waitForText("diff.patch", 20);
-  I.see("2.0 KiB");
-  I.seeElement({ role: "button", name: "Download", exact: true });
-  // The click path mints a presign, fetches the bytes, and saves a blob.
-  // Its mechanics are pinned by presign-download.test.ts and the mock's
-  // presign route is pinned by mock-server.test.mjs; triggering a real
-  // download here leaves a pending download artifact across test files.
+  await seeTextLoose(I, "Review summary");
+  I.dontSeeElement('[data-testid="boop-tab-artifacts"]');
+  I.seeElement('[data-testid="boop-tab-summary"][aria-selected="true"]');
   I.seeNoConsoleErrors();
 });
 
@@ -457,11 +446,11 @@ Scenario("each tab switch fetches only that tab's upstream reads", async ({ I })
     label: "the run open",
     expect: [
       runBase,
-      `${runBase}/artifacts`,
+      `${runBase}/summary`,
       `${runBase}/findings`,
       `${runBase}/telemetry`,
     ],
-    forbid: [`${runBase}/feedback`],
+    forbid: [`${runBase}/feedback`, `${runBase}/artifacts`],
   });
 
   // The switches below start from a clean log.
