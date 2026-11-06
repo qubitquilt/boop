@@ -20,13 +20,13 @@ make test
 ```
 
 `make test` runs the full suite — **about 1 m 20 s** wall clock
-locally after BOOP-497; the CI `build-receiver` test job measured
-**9 m 48 s** on 2026-11-05 before the fix (store ~6 min,
-webhook ~9 min, auth ~2 min, everything else seconds — packages run
-in parallel). The old cost was structural: every store-backed test
-opened its own per-test Postgres schema and re-ran the whole
-migration chain (v1..`currentSchemaVersion`), so the suite got
-slower with every landed migration.
+locally after BOOP-497 (8 m 16 s before it); the CI
+`build-receiver` test job measured **2 m39 s** on 2026-11-05, of
+which 96 s is `go test` (9 m48 s before the fix). The old cost was
+structural: every store-backed test opened its own per-test
+Postgres schema and re-ran the whole migration chain
+(v1..`currentSchemaVersion`), so the suite got slower with every
+landed migration.
 
 Each test now gets its own database cloned from a template that is
 migrated once per test process (`internal/store/pgtest`), dropped on
