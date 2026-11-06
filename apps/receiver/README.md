@@ -21,7 +21,7 @@ make test
 
 `make test` runs the full suite — **about 1 m 20 s** wall clock
 locally after BOOP-497 (8 m 16 s before it); the CI
-`build-receiver` test job measured **2 m 10 s–2 m 39 s** over three
+`build-receiver` test job measured **2 m 10 s–2 m 39 s** over repeated
 runs on 2026-11-05, with `go test` itself a stable 93–96 s
 (9 m48 s before the fix). The old cost was structural: every
 store-backed test opened its own per-test Postgres schema and
