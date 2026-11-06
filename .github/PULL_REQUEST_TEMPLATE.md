@@ -42,7 +42,7 @@ Ran:
 Not covered:
 
 <!-- What you deliberately did not run and why — cluster
-     verification, e2e, the 10-minute receiver suite. Say it rather
+     verification, e2e, the full receiver suite. Say it rather
      than implying coverage; a reviewer must not reconstruct it. -->
 
 ## Notes for review
