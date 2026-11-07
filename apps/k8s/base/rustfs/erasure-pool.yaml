@@ -1,0 +1,136 @@
+---
+# BOOP-397: a fresh four-drive pool. Never point these pods at the
+# legacy data-rustfs-* claims; BOOP-398 owns migration and cutover.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: rustfs-ec
+  namespace: rustfs
+  labels:
+    app: rustfs-ec
+spec:
+  serviceName: rustfs-ec-headless
+  replicas: 4
+  # All peers must start before storage can become ready.
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      app: rustfs-ec
+  template:
+    metadata:
+      labels:
+        app: rustfs-ec
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: rustfs
+          image: rustfs/rustfs:1.0.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: api
+              containerPort: 9000
+          env:
+            - name: RUSTFS_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: rustfs-admin
+                  key: RUSTFS_ACCESS_KEY
+            - name: RUSTFS_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: rustfs-admin
+                  key: RUSTFS_SECRET_KEY
+            # One expansion group is one pool, with one drive per pod.
+            - name: RUSTFS_VOLUMES
+              value: "http://rustfs-ec-{0...3}.rustfs-ec-headless.rustfs.svc.cluster.local:9000/data"
+            - name: RUSTFS_STORAGE_CLASS_STANDARD
+              value: "EC:2"
+            # The image defaults to /logs, which is not writable with
+            # the existing non-root, read-only security context.
+            - name: RUSTFS_OBS_LOG_DIRECTORY
+              value: ""
+          # Do not pass /data: a positional volume overrides the pool env.
+          args:
+            - server
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
+          resources:
+            requests:
+              cpu: "2"
+              memory: "4Gi"
+            limits:
+              cpu: "4"
+              memory: "8Gi"
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: api
+            initialDelaySeconds: 30
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: api
+            initialDelaySeconds: 10
+            periodSeconds: 5
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 500Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rustfs-ec-headless
+  namespace: rustfs
+  labels:
+    app: rustfs-ec
+spec:
+  type: ClusterIP
+  clusterIP: None
+  # Peer DNS must exist before the pool reaches readiness.
+  publishNotReadyAddresses: true
+  selector:
+    app: rustfs-ec
+  ports:
+    - name: api
+      port: 9000
+      targetPort: api
+---
+# Pool-only client endpoint for bootstrap and pre-cutover verification.
+# The live rustfs Service continues to select only legacy pods.
+apiVersion: v1
+kind: Service
+metadata:
+  name: rustfs-ec
+  namespace: rustfs
+  labels:
+    app: rustfs-ec
+spec:
+  type: ClusterIP
+  selector:
+    app: rustfs-ec
+  ports:
+    - name: api
+      port: 9000
+      targetPort: api

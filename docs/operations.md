@@ -582,6 +582,108 @@ After an approved deployment, check the Job result and use
 `aws s3api get-object-lock-configuration` against RustFS to verify the
 live policy. These local tests do not prove live storage health.
 
+### RustFS erasure-pool verification (BOOP-397)
+
+**Maintainer-only, after approved ArgoCD deployment.** These live checks
+were not executed by the implementation agent. A manifest render does not
+prove pool layout, readability, bootstrap success, or bucket retention.
+BOOP-397 stays open until the maintainer records this evidence.
+Do not migrate objects or switch the live `rustfs` Service here: BOOP-398
+owns cutover.
+
+1. Deploy through `pugquilt-dev-tools-boop-rustfs`, which owns
+   `apps/k8s/base/rustfs` directly. The bootstrap Job now targets
+   `http://rustfs-ec.rustfs.svc.cluster.local:9000`, not the legacy endpoint.
+   If the old Job still exists, follow the immutable-Job replacement
+   procedure above: save its logs, confirm no creator is running, and
+   approve removal before ArgoCD recreates it. Never run concurrent bucket
+   creators: the absence check and creation are not atomic.
+2. Confirm four ready pool pods, four fresh claims, and unchanged legacy
+   Service selection:
+
+   ```sh
+   kubectl -n rustfs get pods -l app=rustfs-ec -o wide
+   kubectl -n rustfs get pvc data-rustfs-ec-0 data-rustfs-ec-1 data-rustfs-ec-2 data-rustfs-ec-3
+   kubectl -n rustfs get svc rustfs -o jsonpath='{.spec.selector}'
+   kubectl -n rustfs get endpointslice -l kubernetes.io/service-name=rustfs -o wide
+   kubectl -n rustfs exec rustfs-ec-0 -- rustfs info build
+   kubectl -n rustfs logs -l app=rustfs-ec --all-containers=true --prefix --tail=-1
+   ```
+
+   The legacy selector must remain `app=rustfs`, with no new pool pod IPs
+   in its endpoints. Confirm the expected `1.0.0` build. Require no
+   `storage_class_zero_redundancy` warning on any new pod. Do not confuse
+   legacy single-drive warnings with the new pool's logs.
+   `rustfs info` reports local build/configuration information, not the
+   live erasure layout. Use the official RustFS client with an already
+   configured, privately stored alias `boop-ec` for the new ClusterIP:
+
+   ```sh
+   rc admin info cluster boop-ec --json
+   ```
+
+   Require one pool, one erasure set, four online drives (one per new
+   pod), and STANDARD parity 2. The admin response, not pod count or
+   `rustfs info` alone, is the live layout evidence. See the
+   [official status reference](https://docs.rustfs.com/en/operations/status-check).
+
+3. Confirm bootstrap completion and save the logs:
+
+   ```sh
+   kubectl -n rustfs wait --for=condition=complete job/bootstrap-bucket --timeout=300s
+   kubectl -n rustfs logs job/bootstrap-bucket
+   ```
+
+   Require the final required-object-lock-configuration success message.
+   A failure leaves the live legacy path unchanged. Inspect the new pool
+   and policy rather than deleting a bucket, claims, or `format.json`.
+
+4. From an approved client inside `rustfs`, with AWS CLI and private admin
+   credentials already available in its environment, verify the policy.
+   Do not print credentials or put them in command arguments. Set
+   `AWS_DEFAULT_REGION=us-east-1` and disable shell tracing.
+
+   ```sh
+   endpoint=http://rustfs-ec.rustfs.svc.cluster.local:9000
+   aws --no-cli-pager --endpoint-url "$endpoint" s3api get-object-lock-configuration --bucket boop-artifacts
+   ```
+
+   Require Object Lock `Enabled`, default mode `COMPLIANCE`, `Days: 90`,
+   and no `Years` field. Do not accept Job completion as a substitute for
+   reading the live policy. An unexpected policy requires maintainer
+   review, not an automatic overwrite.
+
+5. Record each new pod's IP from step 2. On the same in-namespace client,
+   write one unique test object through the new ClusterIP, then read the
+   exact returned version through each pod IP. Replace the four positional
+   values below with those recorded IPs before running:
+
+   ```sh
+   set -eu
+   key="boop-397-verification/$(date -u +%Y%m%dT%H%M%SZ)-$$"
+   printf 'BOOP-397 pool readability\n' > /tmp/boop-397-source
+   version=$(aws --no-cli-pager --endpoint-url "$endpoint" s3api put-object \
+     --bucket boop-artifacts --key "$key" --body /tmp/boop-397-source \
+     --query VersionId --output text)
+   test -n "$version" && test "$version" != None
+   set -- POD_IP_0 POD_IP_1 POD_IP_2 POD_IP_3
+   for ip in "$@"; do
+     aws --no-cli-pager --endpoint-url "http://$ip:9000" s3api get-object \
+       --bucket boop-artifacts --key "$key" --version-id "$version" /tmp/boop-397-read
+     cmp /tmp/boop-397-source /tmp/boop-397-read
+   done
+   ```
+
+   Require every GET and byte comparison to succeed. Save the object key,
+   version, four IPs, and results without credentials. The test version has
+   90-day Compliance retention: leave it to expire, do not try to bypass
+   its lock. This controlled write tests the new pool only.
+
+If any gate fails, stop before BOOP-398. Preserve both sets of claims and
+legacy routing. Reverting these manifests does not authorize deleting the
+new pool's PVCs or locked objects. Restore only the reviewed configuration
+through ArgoCD; investigate partial bootstrap using the preceding runbook.
+
 ### Per-Job token rotation
 
 Runner POSTs authenticate with a per-Job HMAC token minted
