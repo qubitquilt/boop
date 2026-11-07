@@ -3106,10 +3106,28 @@ BOOP-18 receiver endpoints; the flow per artifact is:
 3. `POST /api/runs/<jobName>/artifacts/index` → metadata (kind,
    key, size, sha256)
 
+The `prompt` JSON carries the prompt and, when supplied, the system
+prompt. The `response` JSON carries the completion, not the prompt.
+Both carry the stage, token usage, timestamp, and any model and
+numeric temperature supplied by the caller. A response object can be
+read without its prompt object. The `diff` JSON carries the captured
+diff and truncation flag. `tool_invocation` carries the tool inputs,
+output, exit code, and truncation flags. `summary` carries the structured
+review summary; `expert_failure` carries serialized expert errors;
+`logs` carries the run log. `telemetry` carries the artifact ledger.
+
+At flush, the runner first waits for pending uploads. Failed uploads
+are removed from the ledger. It then attempts to upload
+`telemetry/artifact-index.json`, even when the ledger is empty. The
+ledger lists each captured entry's kind, filename, byte count, digest,
+and timestamp. Its own index POST carries `index_entry_count`, including
+zero. The ledger does not include itself or the later run log.
+
 Auth is the per-Job HMAC token (`BOOP_DASHBOARD_TOKEN`, BOOP-13)
-on the `X-BOOP-Runner-Token` header. Best-effort: a failed upload
-never blocks the review; a per-run circuit breaker opens after
-three consecutive presign failures and skips the rest.
+on the `X-BOOP-Runner-Token` header. Uploads are best-effort: failure
+never fails the review, and a failed upload does not enter the ledger.
+A per-run circuit breaker opens after three consecutive upload-chain
+failures and skips later attempts, including the ledger.
 
 ## ReviewBench bench mode (BOOP-384)
 

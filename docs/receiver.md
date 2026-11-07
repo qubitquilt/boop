@@ -970,6 +970,22 @@ Backed by RustFS (`RUSTFS_*` env, bootstrap-bucket Job in
 the endpoints, never a panic. All per-Job token gated. Tenant session
 cookies do not authorize these runner endpoints.
 
+For the normal runner path, an `artifacts` row records metadata after a
+successful object PUT and index POST. The receiver trusts the runner's
+size and digest; it does not verify the PUT or read the object during
+indexing. A row does not guarantee that the object can be downloaded.
+The 2026-10-20 BOOP-168 board comment pinned the current storage issue
+to three independent stores behind one service. BOOP-397, BOOP-398,
+and BOOP-401 track the storage-side work; object readability remains
+unverified until that work lands and is observed.
+
+The end-of-run ledger is a `telemetry` artifact. Its index POST carries
+`index_entry_count`, the number of entries in the ledger, including
+zero. When the field is present, the receiver logs the run id and count
+at INFO after recording the row. Older runners omit the field and produce
+no count log. A failed ledger upload or an open circuit breaker also
+produces no count log.
+
 ### Tenant summary and raw artifact boundary
 
 Raw artifact reads are platform-admin only. The former tenant artifact

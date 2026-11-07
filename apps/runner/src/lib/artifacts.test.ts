@@ -6,6 +6,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import {
   ArtifactState,
   uploadArtifact,
@@ -27,7 +28,7 @@ function makeDeps() {
     calls.push({
       url,
       method: init?.method ?? "GET",
-      body: init?.body ? (typeof init.body === "string" ? init.body : "<bytes>") : undefined,
+      body: init?.body ? (typeof init.body === "string" ? init.body : new TextDecoder().decode(init.body)) : undefined,
       token: init?.headers?.["X-BOOP-Runner-Token"],
     });
     if (url.includes("/presign")) {
@@ -100,6 +101,9 @@ test("recordPromptResponse captures both prompt and response", async () => {
       prompt: { system: "you are" },
       response: { content: "hi" },
       tokenUsage: { input: 1, output: 2 },
+      system: "system instructions",
+      model: "test-model",
+      temperature: 0.5,
     },
     {
       jobName: "boop-acme-1",
@@ -112,6 +116,20 @@ test("recordPromptResponse captures both prompt and response", async () => {
   );
   // 2 calls × 3 ops = 6
   assert.equal(calls.length, 6);
+  const prompt = JSON.parse(calls[1].body || "{}");
+  const response = JSON.parse(calls[4].body || "{}");
+  assert.deepEqual(prompt.prompt, { system: "you are" });
+  assert.equal(prompt.system, "system instructions");
+  assert.ok(!("response" in prompt));
+  assert.deepEqual(response.response, { content: "hi" });
+  assert.ok(!("prompt" in response));
+  assert.ok(!("system" in response));
+  assert.deepEqual(response.token_usage, { input: 1, output: 2 });
+  assert.equal(response.model, "test-model");
+  assert.equal(response.temperature, 0.5);
+  assert.equal(response.stage, "walkthrough");
+  assert.equal(response.recorded_at, prompt.recorded_at);
+  assert.notEqual(JSON.parse(calls[2].body || "{}").sha256, JSON.parse(calls[5].body || "{}").sha256);
 });
 
 test("uploadArtifact skips when circuit-breaker open", async () => {
@@ -187,6 +205,44 @@ test("runtime recordPromptResponse enqueues two artifacts and flush posts the in
   assert.ok(batch.artifacts[0].sha256.length === 64);
   assert.equal(batch.artifacts[0].model, undefined);
   assert.equal(upload[2].url.includes("/artifacts/index"), true);
+  const posts = calls.filter((c) => c.url.includes("/artifacts/index"));
+  const promptPost = JSON.parse(posts.find((c) => JSON.parse(c.body || "{}").kind === "prompt")?.body || "{}");
+  const responsePost = JSON.parse(posts.find((c) => JSON.parse(c.body || "{}").kind === "response")?.body || "{}");
+  const ledgerPost = JSON.parse(upload[2].body || "{}");
+  assert.ok(!("index_entry_count" in promptPost));
+  assert.ok(!("index_entry_count" in responsePost));
+  assert.equal(ledgerPost.index_entry_count, 2);
+  assert.ok(!("summary" in ledgerPost));
+  const bodies = calls.filter((c) => c.method === "PUT").map((c) => c.body || "");
+  const promptBytes = bodies.find((body) => JSON.parse(body).prompt === "you are");
+  const responseBytes = bodies.find((body) => JSON.parse(body).response === "hi");
+  assert.ok(promptBytes);
+  assert.ok(responseBytes);
+  const prompt = JSON.parse(promptBytes);
+  const response = JSON.parse(responseBytes);
+  assert.ok(!("response" in prompt));
+  assert.ok(!("prompt" in response));
+  assert.equal(response.stage, "walkthrough");
+  assert.equal(response.model, "claude-x");
+  assert.equal(response.temperature, 0.5);
+  assert.deepEqual(response.token_usage, { input: 1 });
+  assert.equal(response.recorded_at, prompt.recorded_at);
+  assert.equal(promptPost.sha256, createHash("sha256").update(promptBytes).digest("hex"));
+  assert.equal(responsePost.sha256, createHash("sha256").update(responseBytes).digest("hex"));
+  assert.notEqual(promptPost.sha256, responsePost.sha256);
+});
+
+test("flush uploads an empty ledger with a zero count", async () => {
+  const { calls, deps } = mockRuntimeFetch();
+  const rt = createArtifactsRuntime(RT_CTX, deps);
+  await rt.flush();
+  assert.equal(calls.length, 3);
+  assert.deepEqual(JSON.parse(calls[0].body || "{}").kind, "telemetry");
+  assert.equal(JSON.parse(calls[0].body || "{}").filename, "artifact-index.json");
+  assert.deepEqual(JSON.parse(calls[1].body || "{}").artifacts, []);
+  const post = JSON.parse(calls[2].body || "{}");
+  assert.equal(post.index_entry_count, 0);
+  assert.ok(!("summary" in post));
 });
 
 test("runtime recordDiff records truncated diffs with the flag", async () => {
@@ -229,6 +285,30 @@ test("uploadArtifact failure drops the entry from the ledger", async () => {
   // The upload failed on presign; the ledger must NOT
   // advertise the artifact.
   assert.equal(rt.indexEntries().length, 0);
+});
+
+test("flush counts only uploads that reached the receiver", async () => {
+  const calls: Call[] = [];
+  const fetchImpl: any = async (url: string, init: any) => {
+    const body = typeof init.body === "string" ? init.body : new TextDecoder().decode(init.body);
+    calls.push({ url, method: init.method, body });
+    if (url.includes("/presign")) {
+      const kind = JSON.parse(body).kind;
+      if (kind === "prompt") return { status: 500, text: async () => "" };
+      return { status: 200, text: async () => JSON.stringify({ url: `https://rustfs.example/${kind}`, key: `key/${kind}` }) };
+    }
+    return { status: 200, text: async () => "" };
+  };
+  const rt = createArtifactsRuntime(RT_CTX, { fetchImpl, log: () => {}, errlog: () => {} });
+  rt.recordPromptResponse({ stage: "walkthrough", prompt: "p", response: "r", tokenUsage: {} });
+  await rt.flush();
+  const ledger = calls.find((call) => call.method === "PUT" && call.url.endsWith("/telemetry"));
+  assert.ok(ledger);
+  const entries = JSON.parse(ledger.body || "{}").artifacts;
+  assert.deepEqual(entries.map((entry: { kind: string }) => entry.kind), ["response"]);
+  const ledgerPost = calls.map((call) => call.url.includes("/artifacts/index") ? JSON.parse(call.body || "{}") : null)
+    .find((body) => body?.kind === "telemetry");
+  assert.equal(ledgerPost.index_entry_count, 1);
 });
 
 test("prompt/response filenames are unique per call", async () => {

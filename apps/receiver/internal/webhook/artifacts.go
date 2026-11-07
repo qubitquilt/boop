@@ -41,17 +41,15 @@ import (
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
 
-// artifactKind whitelists the artifact kinds BOOP-18
-// defines (BOOP-19 added `index` for the end-of-run
-// artifact-index bundle the runner flushes; BOOP-124 added
-// `summary` for the end-of-run structured summary whose
-// parsed payload upserts pr_summaries; BOOP-136 added `logs`
-// for the persisted run.jsonl; BOOP-433 added
-// `expert_failure` for the failure-time expert-failure
-// bundle the runner uploads from its failure paths and its
-// SIGTERM handler). Anything else is rejected at
-// handler time so a future BOOP-X adding another kind is a
-// one-line edit here and a one-line edit in the runner.
+// artifactKind whitelists the artifact kinds BOOP-18 defines. The
+// runner uploads the end-of-run artifact-index bundle as `telemetry`;
+// `index` also remains accepted. BOOP-124 added `summary` for the
+// structured summary whose parsed payload upserts pr_summaries;
+// BOOP-136 added `logs` for the persisted run.jsonl; BOOP-433 added
+// `expert_failure` for the failure-time expert-failure bundle the
+// runner uploads from its failure paths and its SIGTERM handler.
+// Anything else is rejected at handler time so a future BOOP-X adding
+// another kind is a one-line edit here and a one-line edit in the runner.
 var artifactKinds = map[string]bool{
 	"prompt":          true,
 	"response":        true,
@@ -147,6 +145,9 @@ type artifactsIndexRequest struct {
 	SizeBytes int64           `json:"size_bytes"`
 	SHA256    string          `json:"sha256"`
 	Summary   json.RawMessage `json:"summary,omitempty"`
+	// BOOP-168: the optional size of the end-of-run artifact ledger.
+	// A pointer keeps zero distinct from an absent count.
+	IndexEntryCount *int `json:"index_entry_count,omitempty"`
 	// BOOP-372: the stage the artifact belongs to. The scope is
 	// empty for a macro stage and names the macro stage for a
 	// sub-stage. An artifact with no stage is a run-level artifact
@@ -307,6 +308,9 @@ func (h *Handler) IndexArtifact(w http.ResponseWriter, r *http.Request) {
 	}); err != nil {
 		http.Error(w, "record: "+err.Error(), http.StatusInternalServerError)
 		return
+	}
+	if req.IndexEntryCount != nil {
+		h.logger.Info("artifact index: ledger recorded", "run", jobName, "index_entry_count", *req.IndexEntryCount)
 	}
 	// BOOP-124: a summary artifact persists its parsed payload
 	// into pr_summaries in the same request. Best-effort: the
