@@ -304,6 +304,18 @@ jobs:
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
 
+      # BOOP-498: the Packages API describes the package record, not
+      # the bytes the registry serves. A pin written from that record
+      # alone can name a version GHCR has deleted or stopped serving,
+      # and every pod then fails with `not found`. Log in and verify
+      # each resolved digest against the registry before it is written
+      # to a manifest.
+      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Resolve current receiver + runner digests
         id: digests
         env:
@@ -339,6 +351,10 @@ jobs:
               echo "::error::No digest returned for ${IMAGE_NAME} version ${VERSION_ID}"
               exit 1
             fi
+            # BOOP-498: the Packages API record is not proof the
+            # registry serves the digest. Fail before this run can
+            # write a pin nobody can pull.
+            .github/scripts/verify-image-digest.sh "ghcr.io/qubitquilt/${IMAGE_NAME}" "${DIGEST}"
             echo "${IMAGE_NAME}=${DIGEST}" >> "${GITHUB_OUTPUT}"
           done
 
@@ -357,6 +373,11 @@ jobs:
                 gh_with_retry gh api "/orgs/qubitquilt/packages/container/${IMAGE_NAME}/versions/${VERSION_ID}" \
                   --jq '.name'
               )"
+              if [ -z "${DIGEST}" ]; then
+                echo "::error::No digest returned for ${IMAGE_NAME} version ${VERSION_ID}"
+                exit 1
+              fi
+              .github/scripts/verify-image-digest.sh "ghcr.io/qubitquilt/${IMAGE_NAME}" "${DIGEST}"
               echo "${IMAGE_NAME}=${DIGEST}" >> "${GITHUB_OUTPUT}"
             else
               echo "::warning::No :stable version found for ${IMAGE_NAME} yet; skipping its digest pin."

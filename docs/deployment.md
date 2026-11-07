@@ -279,7 +279,8 @@ wait entirely (`if: github.event_name == 'workflow_run'`).
    sibling's subtree (QUB-125); it proceeds straight to the
    digest query.
 4. `sync-image-digests` calls the GitHub packages API for the
-   current `:stable` digest of each image, rewrites the digest in
+   current `:stable` digest of each image and verifies that GHCR
+   serves that digest, rewrites the digest in
    `apps/k8s/overlays/pugquilt/kustomization.yaml` (receiver) and in
    the `JOB_IMAGE` field of `apps/k8s/base/config.yaml` (runner).
 5. The workflow opens a PR with the `skip-review` label and tries
@@ -478,10 +479,27 @@ images:
 
 The `sync-image-digests` workflow (`.github/workflows/sync-image-digests.yaml`)
 runs after every successful `build-receiver` or `build-runner` run, queries
-GHCR for the current `:stable` digest of each image, and updates the
-overlay. This is what makes the K8s Deployment roll on a registry-only
-image change: ArgoCD tracks the git manifest, the manifest changes, K8s
-sees a diff in the pod template, the Deployment rolls.
+the GitHub Packages API for the current `:stable` digest of each image,
+and updates the overlay. This is what makes the K8s Deployment roll on a
+registry-only image change: ArgoCD tracks the git manifest, the manifest
+changes, K8s sees a diff in the pod template, the Deployment rolls.
+
+The Packages API record is not the registry. A version can exist in that
+record while GHCR answers `manifest unknown` for its digest, so the sync
+logs in to `ghcr.io` and runs
+[`.github/scripts/verify-image-digest.sh`](../.github/scripts/verify-image-digest.sh)
+before it writes a pin. The script reads the manifest with
+`docker buildx imagetools inspect`, which needs no Docker daemon, and for
+an image index also reads its `linux/arm64` child. A digest that is
+missing, unreadable, not JSON, or missing its arm64 manifest fails the
+run and leaves the previous pin in place.
+
+That check proves GHCR serves the digest to the workflow identity. It
+does not prove the cluster's `ghcr-pull` imagePullSecret can read it, so
+a rollout still fails if that credential lacks `read:packages` or the
+package's visibility changed. Before BOOP-498 the sync wrote pins with
+no registry read at all, which is how two unpullable digests landed on
+`main`.
 
 To pin a specific tag (e.g. for a hotfix rollback or a multi-cluster
 pin to a known-good build), edit the overlay by hand:
