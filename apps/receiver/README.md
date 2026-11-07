@@ -19,17 +19,22 @@ make build
 make test
 ```
 
-`make test` runs the full suite — **12–15 minutes** wall clock
-locally; the CI `build-receiver` test job measured **12 m17 s–14 m41 s**
-on 2026-10-16 (store ~4 min, webhook ~4–5 min, auth ~1.5 min,
-everything else seconds). The cost is structural: every store-backed
-test opens its own per-test Postgres schema and re-runs the whole
-migration chain (v1..`currentSchemaVersion`), so the suite gets
-slower with
-every landed migration and is the slowest check in the repo. It
-requires a Postgres at `BOOP_TEST_DATABASE_URL` — tests fail fast
-without it (CI provides a `postgres:16-alpine` service container;
-locally a disposable container on a non-dev port works):
+`make test` runs the full suite — **about 1 m 20 s** wall clock
+locally after BOOP-497 (8 m 16 s before it); the CI
+`build-receiver` test job measured **2 m 10 s–2 m 39 s** over repeated
+runs on 2026-11-05, with `go test` itself a stable 93–96 s
+(9 m48 s before the fix). The old cost was structural: every
+store-backed test opened its own per-test Postgres schema and
+re-ran the whole migration chain (v1..`currentSchemaVersion`), so
+the suite got slower with every landed migration.
+
+Each test now gets its own database cloned from a template that is
+migrated once per test process (`internal/store/pgtest`), dropped on
+cleanup. The chain runs once per package, not once per test. It
+requires a Postgres at `BOOP_TEST_DATABASE_URL` whose role can
+`CREATEDB` — tests fail fast without it (CI provides a
+`postgres:16-alpine` service container; locally a disposable
+container on a non-dev port works):
 
 ```
 docker run -d --name boop-testdb -e POSTGRES_USER=boop \
@@ -60,11 +65,12 @@ go test ./internal/store/ ./internal/webhook/ -count=1  # the packages touched: 
 Serialize **all database-backed receiver test commands** that use the
 same Postgres instance, across sessions and worktrees. This includes
 focused `go test -run` commands, package tests, and full `make test`
-runs. Per-test schemas isolate data, not Postgres capacity. Separate
-worktrees, schemas, or database names on that instance do not remove
-this rule. It does not change Go's package or test parallelism inside
-one command. `go vet` and checks that do not use Postgres can run
-alongside it.
+runs. Per-test clones isolate data, not Postgres capacity: each test
+creates and drops a database and opens its own connection pool.
+Separate worktrees, clones, or database names on that instance do not
+remove this rule. It does not change Go's package or test parallelism
+inside one command. `go vet` and checks that do not use Postgres can
+run alongside it.
 
 The queue records scheduled commands; the OS lock grants exclusive
 execution. Queue wait measures time waiting to acquire that lock.

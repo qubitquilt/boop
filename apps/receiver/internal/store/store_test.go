@@ -10,14 +10,13 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/michaelruelas/boop-receiver/internal/store/pgtest"
 )
 
-// testSchemaName is the in-package variant of
-// storetest.schemaName (the store package cannot import the
-// test helper without a cycle).
-// EnvTestDatabaseURL is the per-test-schema database
-// (BOOP-47). The storetest helper package (for other
-// packages' tests) carries the same name.
+// EnvTestDatabaseURL is the database instance the per-test
+// clones are created in (BOOP-47). The storetest helper
+// package (for other packages' tests) carries the same name.
 const EnvTestDatabaseURL = "BOOP_TEST_DATABASE_URL"
 
 // dsnWithSchema appends the schema's search_path to the DSN,
@@ -31,6 +30,10 @@ func dsnWithSchema(base, schema string) string {
 	return base + sep + "search_path=" + schema
 }
 
+// testSchemaName names the scratch schema the upgrade-path
+// migration tests build by hand. Those tests deliberately
+// replay migrations against a rewound schema, so they cannot
+// use the clone helper (BOOP-497); everything else does.
 func testSchemaName(t *testing.T) string {
 	b := make([]byte, 3)
 	if _, err := rand.Read(b); err != nil {
@@ -47,41 +50,29 @@ func testSchemaName(t *testing.T) string {
 	return "test_" + hex.EncodeToString(b) + "_" + strings.ToLower(san)
 }
 
-// newTestStore opens a store bound to a fresh per-test
-// Postgres schema (BOOP-47): the schema is created inside
-// BOOP_TEST_DATABASE_URL and dropped on t.Cleanup. The
-// migration runner applies the full schema inside it, so
-// every test starts from currentSchemaVersion.
+// newTestStore opens a store bound to a fresh database,
+// cloned from the process template (pgtest) and dropped on
+// t.Cleanup. The template already holds the full migration
+// chain, so a test never replays it.
 func newTestStore(t *testing.T) *Store {
 	t.Helper()
-	base := os.Getenv(EnvTestDatabaseURL)
-	if base == "" {
-		t.Fatalf("%s is required (per-test schema database; see storetest package)", EnvTestDatabaseURL)
-	}
-	ctx := context.Background()
-	schema := testSchemaName(t)
-	admin, err := OpenAdmin(ctx, base)
+	dsn := pgtest.Fresh(t, migrateTemplate)
+	s, err := Open(context.Background(), dsn)
 	if err != nil {
-		t.Fatalf("admin open: %v", err)
+		t.Fatalf("open clone: %v", err)
 	}
-	defer admin.Close()
-	if _, err := admin.ExecContext(ctx, `CREATE SCHEMA IF NOT EXISTS `+schema); err != nil {
-		t.Fatalf("create schema: %v", err)
-	}
-	s, err := Open(ctx, dsnWithSchema(base, schema))
-	if err != nil {
-		t.Fatalf("open %s: %v", schema, err)
-	}
-	t.Cleanup(func() {
-		_ = s.Close()
-		admin2, err := OpenAdmin(context.Background(), base)
-		if err != nil {
-			return
-		}
-		defer admin2.Close()
-		_, _ = admin2.ExecContext(context.Background(), `DROP SCHEMA IF EXISTS `+schema+` CASCADE`)
-	})
+	t.Cleanup(func() { _ = s.Close() })
 	return s
+}
+
+// migrateTemplate applies the schema to the template
+// database. pgtest calls it once per test process.
+func migrateTemplate(ctx context.Context, dsn string) error {
+	s, err := Open(ctx, dsn)
+	if err != nil {
+		return err
+	}
+	return s.Close()
 }
 
 // sampleRun builds a Run with sensible defaults so each test

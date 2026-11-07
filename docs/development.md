@@ -345,9 +345,10 @@ make vet            # go vet ./...
 
 The store is Postgres. `docker compose up -d db` (repo-root
 compose file) starts Postgres 16 with the dev credentials
-`boop`/`boop`, database `boop`. Every test gets a per-test schema
-inside `BOOP_TEST_DATABASE_URL`, created and dropped by the
-`storetest` helper:
+`boop`/`boop`, database `boop`. Every test gets a database of its own,
+cloned from a template that the `storetest` helper migrates once per
+test process (BOOP-497); the clone is dropped when the test finishes.
+The role needs `CREATEDB`, which the compose credentials have:
 
 ```
 make dev-db   # docker compose up -d db (waits for healthy)

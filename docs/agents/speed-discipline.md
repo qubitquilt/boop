@@ -16,18 +16,18 @@ executing; **run time** is created → updated and includes queueing
 on the shared `boop-runner-set`. Budgets are set from job time;
 queue is tracked separately below.
 
-| Check                                         | Measured job time                                                                                 | Budget (flag past) |
-| --------------------------------------------- | ------------------------------------------------------------------------------------------------- | ------------------ |
-| `pinact` / `sync-image-digests`               | 28–70 s                                                                                           | 2 min              |
-| `api-drift` (spec drift + redocly lint)       | 49–91 s (1.8 min median)                                                                          | 3 min              |
-| `build-cli` / `build-runner` test             | 48 s–1 m43 s                                                                                      | 5 min              |
-| `build-web-*` checks + image                  | 33–58 s per job                                                                                   | 5 min              |
-| `docs-format`                                 | seconds (new)                                                                                     | 2 min              |
-| `ci-runner-guard`                             | seconds (new, BOOP-378)                                                                           | 2 min              |
-| `e2e` CodeceptJS (79 scenarios)               | 2 m44 s (job, 2026-10-17)                                                                         | 10 min             |
-| `build-receiver` / `build-runner` image build | 1 m02 s / 2 m53 s                                                                                 | 10 min             |
-| `make -C apps/receiver test` (the test job)   | 6 m55 s (2026-10-17, `boop-pg-runner-set`); 12 m17 s–14 m41 s on hosted runners                   | 10 min             |
-| `sonarqube` (coverage jobs + scan)            | not yet measured (added 2026-10-29; receiver suite ~7 min is the long pole, jobs run in parallel) | 15 min             |
+| Check                                         | Measured job time                                                                                                                                                                                                                                   | Budget (flag past) |
+| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ |
+| `pinact` / `sync-image-digests`               | 28–70 s                                                                                                                                                                                                                                             | 2 min              |
+| `api-drift` (spec drift + redocly lint)       | 49–91 s (1.8 min median)                                                                                                                                                                                                                            | 3 min              |
+| `build-cli` / `build-runner` test             | 48 s–1 m43 s                                                                                                                                                                                                                                        | 5 min              |
+| `build-web-*` checks + image                  | 33–58 s per job                                                                                                                                                                                                                                     | 5 min              |
+| `docs-format`                                 | seconds (new)                                                                                                                                                                                                                                       | 2 min              |
+| `ci-runner-guard`                             | seconds (new, BOOP-378)                                                                                                                                                                                                                             | 2 min              |
+| `e2e` CodeceptJS (79 scenarios)               | 2 m44 s (job, 2026-10-17)                                                                                                                                                                                                                           | 10 min             |
+| `build-receiver` / `build-runner` image build | 1 m02 s / 2 m53 s                                                                                                                                                                                                                                   | 10 min             |
+| `make -C apps/receiver test` (the test job)   | 2 m10 s–2 m39 s over repeated runs (2026-11-05, `boop-pg-runner-set`, BOOP-497); the `go test` step is a stable 93–96 s of that, the rest checkout + toolchain restore. Before it: 9 m48 s same day, 6 m55 s (2026-10-17), 12 m17 s–14 m41 s hosted | 10 min             |
+| `sonarqube` (coverage jobs + scan)            | not yet measured (added 2026-10-29; the receiver suite was its long pole at ~7 min, ~1 m 20 s locally after BOOP-497; jobs run in parallel)                                                                                                         | 15 min             |
 
 Run-level wall clock (what a pusher waits for): e2e run median
 **10 min** against a ~3 min job, worst **57 min**; api-drift
@@ -37,7 +37,8 @@ worst 21 min against a ~1 min job. The gap is queue time —
 Local checks, from the owning READMEs and docs (not CI-timed):
 targeted `go test -run` seconds; a runner Node package suite
 minutes; `pnpm typecheck` / `pnpm lint` tens of seconds; the
-receiver suite locally ~10–15 min against Postgres.
+receiver suite locally ~1 m 20 s against Postgres since BOOP-497
+(8 m 16 s before it).
 
 Budgets are orders of magnitude with a recorded baseline. The rule
 is the trend: re-measure when adding work to a check, and flag
@@ -68,6 +69,20 @@ in compliance. A silent slow spot is not.
 
 Flagged violations (ticket + mitigation): none open.
 
+- **The receiver test job regrew past its old baseline (BOOP-497).**
+  Measured 9 m48 s on 2026-11-05, 2 m53 s over the 6 m55 s recorded
+  on 2026-10-17 (BOOP-376). The cause was structural: every
+  store-backed test replayed the whole migration chain in a new
+  schema, and the migrations' advisory lock is database-wide, so
+  store, webhook, and auth migrations serialized against each other.
+  The fix is a template database cloned per test: locally the suite
+  went 8 m16 s → 1 m18 s, and the CI job 9 m48 s → 2 m10 s–2 m39 s
+  over repeated runs, with the `go test` step a stable 93–96 s each time.
+  What remains against the 2 m31 s parity figure with `build-runner`
+  is checkout and toolchain restore, which every job pays; the
+  remaining lever is a broader `t.Parallel()` pass over the webhook
+  tests (its 90 s is the critical path), and that is its own change
+  with its own measurement.
 - **The receiver suite cleared its budget on 2026-10-17 (BOOP-376).**
   `build-receiver`'s test job moved off GitHub-hosted runners onto
   `boop-pg-runner-set` and measured 6 m55 s on PR #551, against
