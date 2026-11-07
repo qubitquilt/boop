@@ -58,6 +58,8 @@ jobs:
         run: bash .github/scripts/test-gh-with-retry.sh
       - name: ci-workflow-guard contract test
         run: bash .github/scripts/test-ci-workflow-guard.sh
+      - name: verify-image-digest contract test
+        run: bash .github/scripts/test-verify-image-digest.sh
       - name: stranded-stack-guard contract test
         run: bash .github/scripts/test-ci-stranded-stack-guard.sh
       - name: sonarqube-config contract test
@@ -71,6 +73,7 @@ jobs:
           sudo apt-get update && sudo apt-get install -y shellcheck
           shellcheck .github/scripts/gh-with-retry.sh .github/scripts/test-gh-with-retry.sh
           shellcheck .github/scripts/ci-workflow-guard.sh .github/scripts/test-ci-workflow-guard.sh
+          shellcheck .github/scripts/verify-image-digest.sh .github/scripts/test-verify-image-digest.sh
           shellcheck .github/scripts/ci-stranded-stack-guard.sh .github/scripts/test-ci-stranded-stack-guard.sh
           shellcheck .github/scripts/sonarqube-config.sh .github/scripts/test-sonarqube-config.sh
           shellcheck .github/scripts/sonarqube-prereqs.sh .github/scripts/test-sonarqube-prereqs.sh
