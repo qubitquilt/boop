@@ -293,16 +293,17 @@ describe("the token reads", () => {
   });
 
   test("ScanRoot stays a closed union", () => {
-    // A compile-time guard, not a runtime assertion: if the inventory's
-    // `dir` fields widen to `string`, ScanRoot collapses to `string` and
-    // the assignment below stops compiling.
+    // This assignment is a compile-time guard, not a runtime check. The
+    // workspace CI runs `pnpm typecheck`, which includes this file through
+    // packages/ui/tsconfig.json. If the inventory's `dir` fields widen to
+    // `string`, ScanRoot collapses to `string` and this assignment fails.
     type ScanRootIsClosed = [ScanRoot] extends [string]
       ? [string] extends [ScanRoot]
         ? false
         : true
       : false;
-    const isClosed: ScanRootIsClosed = true;
-    expect(isClosed).toBe(true);
+    const scanRootClosedAtCompileTime: ScanRootIsClosed = true;
+    expect(scanRootClosedAtCompileTime).toBe(true);
   });
 });
 
