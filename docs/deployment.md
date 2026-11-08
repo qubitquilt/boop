@@ -113,6 +113,7 @@ stage of the chain.
 | `sync-image-digests`     | `workflow_dispatch`                                                                                                                        | n/a           | manual re-run from the Actions tab                                                                                                                                 |
 | `pinact`                 | `push`/`pull_request` scoped to `.github/workflows/**`                                                                                     | n/a           | CI guard: fails when any `uses:` line is not pinned to a commit SHA                                                                                                |
 | `ci-runner-guard`        | `push`/`pull_request` scoped to `.github/workflows/**` and `.github/scripts/**`                                                            | n/a           | CI guard: fails when a workflow introduces a GitHub-hosted `runs-on` (BOOP-378), and when a `pull_request` trigger carries a `branches:` filter (BOOP-388)         |
+| `image-pin-check`        | `schedule` (daily 02:00 UTC), `workflow_dispatch`, `push` to `main` and `pull_request` scoped to its files                                 | n/a           | periodic guard: verifies every committed image pin against GHCR and fails naming the reference, digest and file (BOOP-500)                                         |
 
 `prune-action-cache` (BOOP-247) was retired with BOOP-351: the setup
 caches moved to the CI cache server (BOOP-347, see
@@ -435,6 +436,36 @@ Manual triggers:
   bytes; the digest sync will fire from `workflow_run` and will
   correctly pin whatever is on `:stable` once both upstreams
   complete on the same SHA).
+
+### Periodic image pin re-check (BOOP-500)
+
+`image-pin-check` (`.github/workflows/image-pin-check.yaml`) runs on a
+daily schedule at 02:00 UTC, on `workflow_dispatch`, and when its own
+script or workflow changes. It reads the committed pins from
+`apps/k8s/base/config.yaml` (`JOB_IMAGE`) and
+`apps/k8s/overlays/pugquilt/kustomization.yaml` (`images:` entries) and
+runs the existing `verify-image-digest.sh` against GHCR for each. That
+script reads the registry index and, for an index, its `linux/arm64`
+child, so one call covers both layers.
+
+A clean run is silent. A pin the registry no longer serves fails the
+run with an annotation naming the image reference, the digest, and the
+file that carries the pin. A missing or malformed pin is also a
+failure, never a skip.
+
+**Limits.** The check proves GHCR serves the digest to the workflow
+identity. It does not prove the cluster's `ghcr-pull` imagePullSecret
+can read it; that remains the sibling ticket's coverage. It runs at
+most once a day, so a pin written and deleted between runs is only
+named on the next run window. No new secret is used: the workflow's
+`GITHUB_TOKEN` read path is the same one the sync workflow uses.
+
+**Runbook.** If this check fails, the highlighted annotation names the
+offending pin. Confirm the package still exists and is visible to the
+workflow. A re-run of `sync-image-digests` only helps after a new build
+publishes a servable `:stable`; if the package was deleted or hidden,
+`:stable` can still point at the unservable digest and the sync fails
+closed. In that case update the pin by hand from a known-good digest.
 
 ## Image publishing
 
