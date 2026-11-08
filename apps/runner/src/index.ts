@@ -97,7 +97,9 @@ type RunOverrides = Overrides & Partial<Pick<Deps,
   runInitMode?: typeof runInitMode;
   // BOOP-169: the logger's stdout writer. Production leaves this unset,
   // so makeLogger writes each line synchronously to fd 1. Tests pass a
-  // capture function to assert the delivered waterfall.
+  // capture function to assert the delivered waterfall. It reaches the
+  // review, init, and retro loggers; the fatal path after run() rejects
+  // has no overrides to thread and keeps the default writer.
   logWrite?: LogWriter;
 };
 
@@ -203,7 +205,7 @@ export async function run(
   // the init path along with the review path.
   if (env.BOOP_INIT_MODE === "1") {
     const initCtx = loadConfig(env);
-    const log = makeLogger(initCtx);
+    const log = makeLogger(initCtx, overrides.logWrite);
     const cleanup = createCleanupRegistry({ errlog: log.errlog });
     const initFs = (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike);
     let installToken = env.BOOP_INSTALLATION_TOKEN || env.BOOP_LOCAL_INSTALLATION_TOKEN || "";
@@ -267,7 +269,7 @@ export async function run(
   // the review path byte-identical.
   if (env.BOOP_RETRO_MODE === "1") {
     const retroCtx = loadConfig(env);
-    const retroLog = makeLogger(retroLoggerCtx(env));
+    const retroLog = makeLogger(retroLoggerCtx(env), overrides.logWrite);
     const retroCleanup = createCleanupRegistry({ errlog: retroLog.errlog });
     // A throw on failure is load-bearing, exactly as init mode does: K8s
     // surfaces the failed Job, and there is no runs row to update.

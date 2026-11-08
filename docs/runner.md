@@ -3354,12 +3354,14 @@ async `process.stdout` pipe. If the container's log reader stalls, the
 writer waits at most one second for the line, then drops it. A partial
 record is terminated with a newline that follows the same budget rule as
 the line (a full budget normally, one attempt inside the suppression
-window), and lines written during the next second get a single attempt,
-so a stalled reader cannot stack a wait onto every line of a burst; once
-that second has passed a line gets a fresh budget again. The writer
-reports the first drop and, when the reader recovers, the number of lines
-lost and how many records were left unterminated. The stderr notes are
-best effort. The first line of every review Job is
+window), so a partial record can spend two budgets before it is
+abandoned. The suppression window is armed after the terminator, which
+gives lines written during the next second a single attempt; once that
+second has passed a line gets a fresh budget again. The writer reports
+the first drop and, when the reader recovers, the number of lines lost
+and how many records were left unterminated. The stderr notes are
+asynchronous and best effort, so a stalled stderr cannot block the run.
+The first line of every review Job is
 `{"stage":"start","msg":"boop runner starting",…}`; if it is missing,
 the image is not the fixed build.
 Common stages: `start`, `auth`, `clone`, `lfs`, `setup`, `rtk`,

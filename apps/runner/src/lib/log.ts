@@ -18,16 +18,17 @@
 //
 // A pipe can also refuse a write (EAGAIN) while the container's log
 // reader is behind, so the writer loops over short writes and waits for
-// EAGAIN for at most one second per line. After a line times out, lines
-// written during the next second get a single attempt, so a stalled
-// reader cannot stack a second of stall onto every line of a burst;
-// once that second has passed a line gets a fresh budget again. A line
-// that is abandoned after a partial write gets a newline so the next
-// record still parses; the newline follows the same budget rule as the
-// line (a full budget normally, one attempt inside the suppression
-// window). A dropped line is not thrown; logging must never fail a
-// review. The first drop and the number of lines lost when the reader
-// recovers go to stderr, best effort.
+// EAGAIN for at most one second for the line. A line abandoned after a
+// partial write spends its terminator's budget too, and the suppression
+// window is armed after the record is abandoned, so later lines get a
+// single attempt for the next second rather than stacking a wait of
+// their own. Once that second has passed a line gets a fresh budget
+// again. The terminator follows the line's budget rule (a full budget
+// normally, one attempt inside the window). A dropped line is not
+// thrown; logging must never fail a review. The first drop and the
+// number of lines lost when the reader recovers go to stderr through an
+// asynchronous, best-effort write, so a stalled stderr cannot block the
+// review.
 //
 // `makeLogger(ctx)` returns a bound logger; this is the only thing the
 // pipeline needs to import. The writer is a parameter (default: the
@@ -68,16 +69,33 @@ interface FdWriterOptions {
   now?: () => number;
   sleep?: (ms: number) => void;
   /**
-   * An extra hook called for every dropped line. The stderr notes still
-   * run; a throw from the hook is swallowed.
+   * An extra hook called for every dropped line. It receives whether the
+   * record was partial and whether its terminator landed. The stderr
+   * notes still run; a throw from the hook is caught and noted.
    */
-  onDrop?: () => void;
+  onDrop?: (result: { partial: boolean; terminated: boolean }) => void;
+  /**
+   * How the stderr notes are delivered. Defaults to an asynchronous
+   * process.stderr.write, so a stalled stderr cannot block the run.
+   */
+  note?: (text: string) => void;
 }
 
 type WriteOutcome =
   | { kind: "complete" }
   | { kind: "deadline"; partial: boolean }
   | { kind: "error"; partial: boolean };
+
+// Notes are best effort and must not block. process.stderr.write queues
+// on a pipe instead of waiting for the reader like a synchronous write
+// would, so a stalled stderr cannot hold the review.
+function defaultNote(text: string): void {
+  try {
+    process.stderr.write(text);
+  } catch {
+    // stderr is gone; there is nowhere left to report it.
+  }
+}
 
 function createFdWriter(options: FdWriterOptions = {}): LogWriter {
   const write = options.write ?? writeSync;
@@ -86,22 +104,13 @@ function createFdWriter(options: FdWriterOptions = {}): LogWriter {
   const sleep =
     options.sleep ?? ((ms: number) => Atomics.wait(WRITE_RETRY_CELL, 0, 0, ms));
   const onDrop = options.onDrop;
+  const note = options.note ?? defaultNote;
   // Blocking is allowed again once this time has passed after a stall.
   let stallUntil = 0;
   // Lines dropped since the last whole line, and how many of those could
   // not be terminated. The recovery note reports both.
   let dropped = 0;
   let unterminated = 0;
-
-  const note = (text: string): void => {
-    // Best effort: stderr can be a non-blocking pipe too, and a note
-    // must never delay or fail the run.
-    try {
-      write(2, Buffer.from(text), 0, Buffer.byteLength(text));
-    } catch {
-      // stderr is gone too; there is nowhere left to report it.
-    }
-  };
 
   const writeBytes = (fd: number, bytes: Uint8Array, budget: number): WriteOutcome => {
     let offset = 0;
@@ -142,9 +151,10 @@ function createFdWriter(options: FdWriterOptions = {}): LogWriter {
     }
     if (onDrop) {
       try {
-        onDrop();
+        onDrop({ partial: outcome.partial, terminated });
       } catch {
-        // A monitoring hook cannot fail the review.
+        // A monitoring hook cannot fail the review; say that it broke.
+        note("boop-runner: the onDrop hook threw; the drop was still counted\n");
       }
     }
     dropped++;
@@ -174,10 +184,14 @@ function createFdWriter(options: FdWriterOptions = {}): LogWriter {
     }
     // A closed pipe is not a stall: it ends the writer's usefulness, but
     // it must not put later lines into one-attempt mode. Only a line that
-    // spent a full budget arms the suppression window; a suppressed drop
-    // leaves the window's end alone so it cannot slide forever.
-    if (outcome.kind === "deadline" && !suppressed) stallUntil = now() + retryMs;
-    return drop(outcome, budget);
+    // spent a full budget arms the suppression window.
+    const arm = outcome.kind === "deadline" && !suppressed;
+    const result = drop(outcome, budget);
+    // Arm after the terminator: a partial record spends up to two budgets
+    // (its line and its terminator), and the window must cover the lines
+    // written after that, or every partial line would cost two seconds.
+    if (arm) stallUntil = now() + retryMs;
+    return result;
   };
 }
 
@@ -209,8 +223,10 @@ function emit({ level, ctx, stage, msg, extra }: EmitFields, write: LogWriter) {
     line = JSON.stringify({ ...base, ...(extra || {}) }) + "\n";
   } catch {
     // A circular or BigInt extra must not escape as a throw from a log
-    // call. Keep the coordinates and the message; lose only the extras.
+    // call. Keep the coordinates and the message; lose only the extras,
+    // and say so on stderr so the loss is visible.
     line = JSON.stringify(base) + "\n";
+    defaultNote("boop-runner: a log line's extra fields were not serializable; the line kept its coordinates\n");
   }
   write(line);
 }

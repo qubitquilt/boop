@@ -110,17 +110,34 @@ test("makeLogger: an unserializable extra does not throw out of the logger", () 
   const circular: Record<string, unknown> = {};
   circular.self = circular;
 
-  assert.doesNotThrow(() => log("start", "circular", { circular }));
-  assert.doesNotThrow(() => log("start", "bigint", { n: 1n }));
+  const realWrite = process.stderr.write;
+  const notes: string[] = [];
+  process.stderr.write = ((chunk: string | Uint8Array) => {
+    notes.push(String(chunk));
+    return true;
+  }) as typeof process.stderr.write;
+  try {
+    assert.doesNotThrow(() => log("start", "circular", { circular }));
+    assert.doesNotThrow(() => log("start", "bigint", { n: 1n }));
+  } finally {
+    process.stderr.write = realWrite;
+  }
 
   assert.equal(lines.length, 2);
   for (const line of lines) {
     const obj = JSON.parse(line);
     assert.equal(obj.stage, "start");
     assert.equal(obj.msg === "circular" || obj.msg === "bigint", true);
+    assert.equal(obj.pr, "qubitquilt/boop#42", "the fallback keeps the coordinates");
+    assert.equal(obj.sha, ctx.prHeadSha, "the fallback keeps the sha");
     assert.equal(obj.circular, undefined);
     assert.equal(obj.n, undefined);
   }
+  assert.equal(
+    notes.filter((note) => /extra fields were not serializable/.test(note)).length,
+    2,
+    "the fallback says the extras were lost",
+  );
 });
 
 // --- the default writer's retry loop (BOOP-169 review B1/B2/F1-F5) ----------
@@ -164,6 +181,14 @@ function eagain(): Error {
   return Object.assign(new Error("resource temporarily unavailable"), { code: "EAGAIN" });
 }
 
+// Route the writer's stderr notes into the fake, so a test can assert
+// them without touching the real process.stderr.
+function notesTo(fake: FakeWrite): (text: string) => void {
+  return (text) => {
+    fake.write(2, Buffer.from(text), 0, Buffer.byteLength(text));
+  };
+}
+
 // A fake clock: each sleep advances it, so the retry budget is
 // deterministic and the test never waits in real time. `advance` moves it
 // for the stall-window tests.
@@ -182,6 +207,7 @@ function clockedWriter(fake: FakeWrite, retryMs: number) {
     onDrop: () => {
       drops++;
     },
+    note: () => {},
   });
   return {
     writer,
@@ -287,8 +313,33 @@ test("createFdWriter calls onDrop for every dropped line", () => {
   assert.equal(drops(), 2, "onDrop is not a first-drop-only hook");
 });
 
-test("createFdWriter swallows a throw from onDrop", () => {
+test("createFdWriter passes the drop outcome to onDrop", () => {
+  const seen: Array<{ partial: boolean; terminated: boolean }> = [];
+  const run = (feed: Array<number | Error>, line: string) => {
+    const fake = fakeStdout(feed);
+    const writer = createFdWriterForTest({
+      write: fake.write,
+      retryMs: 0,
+      now: () => 0,
+      sleep: () => {},
+      onDrop: (result) => seen.push(result),
+      note: () => {},
+    });
+    assert.equal(writer(line), false);
+  };
+  run([eagain()], "clean\n");                 // no partial write
+  run([3, eagain(), 1], "abcdef\n");          // partial, terminator lands
+  run([3, eagain(), eagain()], "abcdef\n");   // partial, terminator fails
+  assert.deepEqual(seen, [
+    { partial: false, terminated: true },
+    { partial: true, terminated: true },
+    { partial: true, terminated: false },
+  ]);
+});
+
+test("createFdWriter swallows a throw from onDrop and notes it", () => {
   const fake = fakeStdout([eagain()]);
+  const notes: string[] = [];
   const writer = createFdWriterForTest({
     write: fake.write,
     retryMs: 0,
@@ -297,8 +348,34 @@ test("createFdWriter swallows a throw from onDrop", () => {
     onDrop: () => {
       throw new Error("metric backend down");
     },
+    note: (text) => notes.push(text),
   });
   assert.doesNotThrow(() => writer("x\n"));
+  assert.match(notes.join(""), /the onDrop hook threw/);
+});
+
+test("createFdWriter keeps the stderr notes when a custom onDrop is supplied", () => {
+  let clock = 0;
+  const fake = fakeStdout([eagain(), eagain(), 4]);
+  const notes: string[] = [];
+  let drops = 0;
+  const writer = createFdWriterForTest({
+    write: fake.write,
+    retryMs: 1,
+    now: () => clock,
+    sleep: (ms) => {
+      clock += ms;
+    },
+    onDrop: () => {
+      drops++;
+    },
+    note: (text) => notes.push(text),
+  });
+  assert.equal(writer("one\n"), false);
+  assert.equal(writer("two\n"), true);
+  assert.equal(drops, 1);
+  assert.match(notes.join(""), /a log line was dropped/);
+  assert.match(notes.join(""), /1 log line\(s\) dropped while the log reader stalled/);
 });
 
 test("createFdWriter restores a full budget after the stall window", () => {
@@ -375,6 +452,22 @@ test("createFdWriter does not slide the window on a suppressed partial line", ()
   );
 });
 
+test("createFdWriter arms the window after a partial record's terminator", () => {
+  // A non-suppressed partial line spends its line budget and its
+  // terminator budget. The window must start after the terminator, or the
+  // next line gets a full budget again and each partial line costs 2s.
+  const fake = fakeStdout([
+    3, eagain(), eagain(), eagain(),
+    eagain(), eagain(), eagain(),
+    eagain(),
+  ]);
+  const { writer, sleeps } = clockedWriter(fake, 2);
+  assert.equal(writer("abcdef\n"), false);
+  assert.equal(sleeps(), 4, "the line and its terminator each spent their budget");
+  assert.equal(writer("next\n"), false, "the next line is inside the window");
+  assert.equal(sleeps(), 4, "the next line did not add a wait");
+});
+
 test("createFdWriter drops a fatal line that lands inside the stall window", () => {
   // The documented trade-off: a line written in the second after a stall
   // gets one attempt. A fatal record written there is dropped with the
@@ -401,6 +494,7 @@ test("createFdWriter reports the first drop and the total on recovery", () => {
     sleep: (ms) => {
       clock += ms;
     },
+    note: notesTo(fake),
   });
   assert.equal(writer("one\n"), false);
   assert.match(fake.stderr(), /a log line was dropped/);
@@ -419,6 +513,7 @@ test("createFdWriter reports an unterminated record on recovery", () => {
     sleep: (ms) => {
       clock += ms;
     },
+    note: notesTo(fake),
   });
   assert.equal(writer("one\n"), false);
   assert.equal(writer("two\n"), false);
