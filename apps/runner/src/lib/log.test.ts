@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 
-import { createFdWriter, makeLogger, type FdWrite } from "./log.ts";
+import { createFdWriter, makeLogger } from "./log.ts";
 
 const ctx = {
   prOwner: "qubitquilt",
@@ -104,10 +104,10 @@ test("makeLogger: the writer receives the line before the call returns", () => {
   assert.equal(seen, true);
 });
 
-// --- the default writer's retry loop (BOOP-169 review F1/F2/F3) -------------
+// --- the default writer's retry loop (BOOP-169 review B1/B2/F1-F3) ----------
 
 type FakeWrite = {
-  write: FdWrite;
+  write: (fd: number, bytes: Uint8Array, offset: number, length: number) => number;
   out: () => string;
   calls: () => number;
 };
@@ -141,11 +141,13 @@ function eagain(): Error {
   return Object.assign(new Error("resource temporarily unavailable"), { code: "EAGAIN" });
 }
 
-// A fake clock: each sleep advances it, so the retry budget is deterministic
-// and the test never waits in real time.
-function clockedWriter(fake: FakeWrite, retryMs: number, onDrop = () => {}) {
+// A fake clock: each sleep advances it, so the retry budget is
+// deterministic and the test never waits in real time. `advance` moves it
+// for the time-based re-arm test.
+function clockedWriter(fake: FakeWrite, retryMs: number) {
   let clock = 0;
   let sleeps = 0;
+  let drops = 0;
   const writer = createFdWriter({
     write: fake.write,
     retryMs,
@@ -154,9 +156,19 @@ function clockedWriter(fake: FakeWrite, retryMs: number, onDrop = () => {}) {
       clock += ms;
       sleeps++;
     },
-    onDrop,
+    onDrop: () => {
+      drops++;
+    },
   });
-  return { writer, clock: () => clock, sleeps: () => sleeps };
+  return {
+    writer,
+    clock: () => clock,
+    sleeps: () => sleeps,
+    drops: () => drops,
+    advance: (ms: number) => {
+      clock += ms;
+    },
+  };
 }
 
 test("createFdWriter retries EAGAIN and delivers the whole line", () => {
@@ -179,33 +191,43 @@ test("createFdWriter loops over short writes", () => {
 
 test("createFdWriter stops at the deadline and reports one drop", () => {
   const fake = fakeStdout([eagain(), eagain(), eagain(), eagain(), eagain(), eagain()]);
-  let drops = 0;
-  const { writer, clock } = clockedWriter(fake, 5, () => {
-    drops++;
-  });
+  const { writer, clock, drops } = clockedWriter(fake, 5);
   assert.equal(writer("x\n"), false);
-  assert.equal(drops, 1);
+  assert.equal(drops(), 1);
   assert.equal(fake.calls(), 6);
   assert.ok(clock() >= 5);
 });
 
-test("createFdWriter terminates a partial record before dropping it", () => {
-  const fake = fakeStdout([3, eagain(), eagain(), eagain(), eagain(), 1]);
-  const { writer } = clockedWriter(fake, 3);
+test("createFdWriter retries the terminator when the reader is still stalled", () => {
+  // line: 3 bytes, then four EAGAINs to the deadline (t=3). The
+  // terminator gets its own budget and succeeds on its fourth attempt.
+  const fake = fakeStdout([3, eagain(), eagain(), eagain(), eagain(), eagain(), eagain(), eagain(), 1]);
+  const { writer, drops } = clockedWriter(fake, 3);
   assert.equal(writer("abcdef\n"), false);
-  assert.equal(fake.out(), "abc\n", "the partial record gets a newline terminator");
+  assert.equal(fake.out(), "abc\n", "the terminator lands despite the stall");
+  assert.equal(drops(), 1);
+  assert.equal(fake.calls(), 9);
 });
 
-test("createFdWriter returns on a non-EAGAIN error", () => {
+test("createFdWriter terminates a partial record after a non-EAGAIN error", () => {
+  const fake = fakeStdout([
+    3,
+    Object.assign(new Error("broken pipe"), { code: "EPIPE" }),
+    1,
+  ]);
+  const { writer, drops } = clockedWriter(fake, 1000);
+  assert.equal(writer("abcdef\n"), false);
+  assert.equal(fake.out(), "abc\n", "the partial record gets a newline terminator");
+  assert.equal(drops(), 1);
+});
+
+test("createFdWriter returns on a non-EAGAIN error at offset zero", () => {
   const fake = fakeStdout([
     Object.assign(new Error("broken pipe"), { code: "EPIPE" }),
   ]);
-  let drops = 0;
-  const { writer, sleeps } = clockedWriter(fake, 1000, () => {
-    drops++;
-  });
+  const { writer, sleeps, drops } = clockedWriter(fake, 1000);
   assert.equal(writer("x\n"), false);
-  assert.equal(drops, 1);
+  assert.equal(drops(), 1);
   assert.equal(fake.calls(), 1);
   assert.equal(sleeps(), 0, "EPIPE does not wait out the budget");
 });
@@ -214,33 +236,80 @@ test("createFdWriter does not spin on a zero-byte return", () => {
   const fake = fakeStdout([0, 0, 0, 0, 0, 0]);
   const { writer, clock } = clockedWriter(fake, 5);
   assert.equal(writer("x\n"), false);
+  assert.equal(fake.calls(), 6, "one call per millisecond of budget, not an infinite loop");
   assert.ok(clock() >= 5, "the deadline is checked on a zero-byte return");
 });
 
-test("createFdWriter does not stack a wait after a stalled line", () => {
-  const fake = fakeStdout([eagain(), eagain(), eagain(), eagain(), eagain(), eagain()]);
-  const { writer, sleeps } = clockedWriter(fake, 3);
+test("createFdWriter calls onDrop for every dropped line", () => {
+  const fake = fakeStdout([eagain(), eagain(), eagain(), eagain()]);
+  const { writer, drops } = clockedWriter(fake, 1);
   assert.equal(writer("one\n"), false);
-  const afterFirst = sleeps();
-  assert.ok(afterFirst > 0);
   assert.equal(writer("two\n"), false);
-  assert.equal(sleeps(), afterFirst, "the stalled flag turns the next line into one attempt");
+  assert.equal(drops(), 2, "onDrop is not a first-drop-only hook");
 });
 
-test("createFdWriter clears the stalled flag when a later line lands", () => {
-  // line one: three EAGAINs at t=0,1,2 then drop at t=3 (retry 3)
-  // line two: one write at t=3 succeeds and recovers the writer
-  // line three: three EAGAINs at t=3,4,5 then drop at t=6
+test("createFdWriter restores a full budget after the stall window", () => {
+  // line one stalls at t=2 (retry 2) and blocks retries until t=4.
+  // line two at t=2 gets one attempt. Advancing to t=4 gives line three
+  // a fresh budget, so it retries again.
+  const fake = fakeStdout([
+    eagain(), eagain(), eagain(),
+    eagain(),
+    eagain(), eagain(), eagain(),
+  ]);
+  const { writer, sleeps, drops, advance } = clockedWriter(fake, 2);
+  assert.equal(writer("one\n"), false);
+  assert.equal(writer("two\n"), false, "inside the stall window: one attempt");
+  assert.equal(sleeps(), 2, "the suppressed line does not sleep");
+  advance(2);
+  assert.equal(writer("three\n"), false);
+  assert.equal(sleeps(), 4, "after the window the line retries again");
+  assert.equal(drops(), 3);
+});
+
+test("createFdWriter clears the stall after a recovered line", () => {
+  // line one stalls at t=2 (retry 2); line two lands at t=2 and clears
+  // the stall; line three must then get a full budget again.
   const fake = fakeStdout([
     eagain(), eagain(), eagain(),
     4,
     eagain(), eagain(), eagain(),
   ]);
-  const { writer } = clockedWriter(fake, 2);
+  const { writer, sleeps } = clockedWriter(fake, 2);
   assert.equal(writer("one\n"), false);
+  const sleepsAfterOne = sleeps();
   assert.equal(writer("two\n"), true, "a clean write recovers the writer");
   assert.equal(fake.out(), "two\n");
+  const callsAfterTwo = fake.calls();
   assert.equal(writer("three\n"), false);
+  assert.equal(
+    fake.calls() - callsAfterTwo,
+    3,
+    "the post-recovery line made three attempts, not one",
+  );
+  assert.equal(
+    sleeps() - sleepsAfterOne,
+    2,
+    "the post-recovery line spent its own budget",
+  );
+});
+
+test("createFdWriter reports the first drop and the total on recovery", () => {
+  // No custom onDrop, so the default stderr notes run through the fake.
+  let clock = 0;
+  const fake = fakeStdout([eagain(), eagain(), 4]);
+  const writer = createFdWriter({
+    write: fake.write,
+    retryMs: 1,
+    now: () => clock,
+    sleep: (ms) => {
+      clock += ms;
+    },
+  });
+  assert.equal(writer("one\n"), false);
+  assert.match(fake.out(), /a log line was dropped/);
+  assert.equal(writer("two\n"), true);
+  assert.match(fake.out(), /1 log line\(s\) dropped while the log reader stalled/);
 });
 
 test("makeLogger swallows a writer's false return", () => {
