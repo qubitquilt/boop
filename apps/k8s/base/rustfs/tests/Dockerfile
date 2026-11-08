@@ -2,7 +2,8 @@
 # This BuildKit stage is non-root but does not reproduce --read-only.
 FROM public.ecr.aws/aws-cli/aws-cli:2.39.3@sha256:d557b3524475d70dd3104cf44d96568ee3188897b73a6ece2b37aa50e1af362f AS test
 WORKDIR /work
-COPY bootstrap-bucket-job.yaml ./
+# Manifest contracts use the same source files as the standalone build.
+COPY *.yaml ./
 COPY tests/test_*.py tests/Dockerfile ./tests/
 ENV HOME=/tmp \
     PYTHONDONTWRITEBYTECODE=1 \

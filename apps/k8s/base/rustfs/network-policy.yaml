@@ -56,8 +56,12 @@ metadata:
   namespace: rustfs
 spec:
   podSelector:
-    matchLabels:
-      app: rustfs
+    matchExpressions:
+      - key: app
+        operator: In
+        values:
+          - rustfs
+          - rustfs-ec
   policyTypes:
     - Ingress
     - Egress

@@ -3,7 +3,8 @@
 # artifacts stack. Lives under apps/k8s/base/rustfs/ so
 # the receiver's kustomization (apps/k8s/base/
 # kustomization.yaml) does not need to know about it; the
-# overlay pulls both via a top-level `resources:` list.
+# dedicated pugquilt-dev-tools-boop-rustfs ArgoCD Application
+# deploys this directory directly.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
@@ -12,6 +13,7 @@ resources:
   - configmap.yaml
   - externalsecret.yaml
   - statefulset.yaml
+  - erasure-pool.yaml
   - network-policy.yaml
   - bootstrap-bucket-job.yaml
 

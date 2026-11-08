@@ -121,6 +121,44 @@ in the tenants table (documented risk in [secrets.md](./secrets.md)).
   GitHub App identity is present (`workflow.ts` force-nulls
   `streamsDir`) — production K8s runs write no streams.
 
+## RustFS pool staging (BOOP-397)
+
+The standalone `apps/k8s/base/rustfs` build now declares two storage
+identities. The dedicated `pugquilt-dev-tools-boop-rustfs` ArgoCD
+Application deploys that directory, not the receiver's parent base.
+
+- `rustfs` remains the legacy three-pod store. Its StatefulSet, claims,
+  ClusterIP Service selector, and configured live endpoint are unchanged.
+- `rustfs-ec` is a new four-replica StatefulSet with fresh
+  `data-rustfs-ec-{0,1,2,3}` claims, each requesting 500Gi RWO.
+  One `RUSTFS_VOLUMES` expression names all four pods through
+  `rustfs-ec-headless.rustfs.svc.cluster.local:9000/data`.
+  `RUSTFS_STORAGE_CLASS_STANDARD=EC:2` specifies two data and two parity
+  shards in one four-drive erasure set. This costs twice the object size
+  and allows reads with two unavailable drives; write quorum still needs
+  three drives. Separate claims do not prove independent physical failure
+  domains, especially with a shared storage backend.
+- The headless Service publishes peer DNS before readiness; parallel pod
+  creation avoids waiting for the first pod to form a pool alone.
+  The separate `rustfs-ec` ClusterIP selects only new pool pods.
+- `allow-rustfs` covers both identities, preserving namespace-local TCP
+  9000 ingress/egress and existing dev-tools and tunnel ingress. The
+  bootstrap Job targets the new ClusterIP explicitly. The live ConfigMap
+  endpoint still points at the legacy Service.
+
+The image remains `rustfs/rustfs:1.0.0`. Configuration was checked against
+[official volume syntax](https://docs.rustfs.com/en/reference/cli), the
+[1.0.0 pool-layout guide](https://github.com/rustfs/rustfs/blob/1.0.0/docs/testing/pool-layout-compatibility.md),
+and the release's
+[parity configuration](https://github.com/rustfs/rustfs/blob/1.0.0/crates/ecstore/src/config/storageclass.rs).
+The non-root and read-only security contexts remain unchanged. New pods
+send logs to stdout instead of the image's unwritable `/logs` default.
+
+This is pool staging, not migration or cutover. BOOP-398 owns moving
+legacy objects and switching the live path. The maintainer must complete
+[pool verification](./operations.md#rustfs-erasure-pool-verification-boop-397)
+after deployment before BOOP-397 can close.
+
 ## Network posture (NetworkPolicy, `dev-tools`)
 
 1. `default-deny-all` — no ingress, no egress for any pod.
