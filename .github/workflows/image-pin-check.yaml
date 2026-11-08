@@ -1,0 +1,67 @@
+name: image-pin-check
+
+# BOOP-500: a scheduled re-check proves the committed image pins are still
+# servable.
+#
+# Reads the pins committed on main (runner JOB_IMAGE, receiver and the web
+# image pins) and verifies each against GHCR with the existing
+# `verify-image-digest.sh`, on both the registry index and its linux/arm64
+# child. A clean run is silent. A pin the registry will no longer serve fails
+# the workflow and names the reference, digest and the pin's file location.
+# Missing or malformed pins fail as findings, never skips.
+#
+# This guard does not touch `sync-image-digests.yaml`; it is an independent
+# periodic proof of the pins already written there. The extractor and check
+# live in `.github/scripts/check-image-pins.sh` and have a contract test.
+#
+# Schedule: daily at 02:00 UTC, off-peak for the `boop-runner-set`. Also
+# fires when the check or the pinned files change so the guard is exercised
+# on the PR. The failure path and limits are documented in docs/deployment.md.
+
+on:
+  schedule:
+    # 02:00 UTC daily. Cron in UTC; the Actions UI converts to local time.
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/image-pin-check.yaml'
+      - '.github/scripts/check-image-pins.sh'
+      - '.github/scripts/verify-image-digest.sh'
+      - 'apps/k8s/base/config.yaml'
+      - 'apps/k8s/overlays/pugquilt/kustomization.yaml'
+  pull_request:
+    paths:
+      - '.github/workflows/image-pin-check.yaml'
+      - '.github/scripts/check-image-pins.sh'
+      - '.github/scripts/verify-image-digest.sh'
+      - 'apps/k8s/base/config.yaml'
+      - 'apps/k8s/overlays/pugquilt/kustomization.yaml'
+
+concurrency:
+  group: image-pin-check-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  check:
+    name: image pins still servable
+    runs-on: boop-runner-set
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # A scheduled run has no build context: log in with the workflow token,
+      # the same read path sync-image-digests uses. No new secret is needed.
+      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Verify every committed pin against GHCR
+        run: bash .github/scripts/check-image-pins.sh

@@ -60,6 +60,8 @@ jobs:
         run: bash .github/scripts/test-ci-workflow-guard.sh
       - name: verify-image-digest contract test
         run: bash .github/scripts/test-verify-image-digest.sh
+      - name: check-image-pins contract test
+        run: bash .github/scripts/test-check-image-pins.sh
       - name: stranded-stack-guard contract test
         run: bash .github/scripts/test-ci-stranded-stack-guard.sh
       - name: sonarqube-config contract test
