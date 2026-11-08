@@ -21,6 +21,7 @@ import { fmtDateTime, fmtDuration, fmtUSD, runDurationMs } from "@/lib/client-ap
 import { githubPullURL } from "@/lib/github";
 import { cn } from "@boop/ui/lib/utils";
 import { PromptAgentDialog } from "@/app/_components/prompt-agent-dialog";
+import { SortableFeedList } from "@/app/_components/sortable-feed-list";
 
 const mono: React.CSSProperties = {
   fontFamily: "var(--boop-font-mono, ui-monospace, monospace)",
@@ -209,7 +210,7 @@ export function PRDetailTables({
             description="The first review will appear here with its commit, cost, and duration."
           />
         ) : (
-          <DataTable
+          <SortableFeedList
             columns={[
               {
                 key: "started_at",
@@ -266,6 +267,7 @@ export function PRDetailTables({
             defaultSortKey="started_at"
             defaultSortDir="desc"
             pageSize={100}
+            titleKey="review_number"
             onRowClick={(r) =>
               router.push(`/t/${encodeURIComponent(slug)}/runs/${encodeURIComponent(r.id)}`)
             }

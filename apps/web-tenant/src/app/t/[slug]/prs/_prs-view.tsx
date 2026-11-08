@@ -1,18 +1,11 @@
 "use client";
 
-import { useState } from "react";
 import Link from "next/link";
 import {
   Alert,
   AlertDescription,
   Badge,
-  Bleed,
   Button,
-  Card,
-  CardContent,
-  CardFooter,
-  CardHeader,
-  CardTitle,
   Checkbox,
   EmptyState,
   Input,
@@ -29,12 +22,6 @@ import {
   Skeleton,
   Surface,
   SurfaceHeaderTitle,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
 } from "@boop/ui";
 import type {
   PRsResponse,
@@ -48,7 +35,8 @@ import { tenantApi } from "@/lib/client-api";
 import { LocalTime } from "@/app/_components/local-time";
 import { tenantActionError } from "@/lib/action-error";
 import { PR_STATE_LABELS } from "@/lib/pr-state";
-import { usePagedList } from "@/lib/use-paged-list";
+import { useCursorFeed } from "@/lib/use-cursor-feed";
+import { FeedList } from "@/app/_components/feed-list";
 
 /**
  * The PR feed's client view: the toolbar, the two responsive row
@@ -64,6 +52,29 @@ const STATUS_OPTIONS: { value: TrackedPRReviewStatus; label: string }[] = (
   Object.keys(PR_STATUS_LABELS) as TrackedPRReviewStatus[]
 ).map((value) => ({ value, label: PR_STATUS_LABELS[value] }));
 
+type PrQuery = {
+  repo: string;
+  status: TrackedPRReviewStatus | "";
+  mine: boolean;
+  triggeredByMe: boolean;
+};
+
+const initialQuery: PrQuery = {
+  repo: "",
+  status: "",
+  mine: false,
+  triggeredByMe: false,
+};
+
+function queryToKey(query: PrQuery): string {
+  const params = new URLSearchParams();
+  if (query.repo) params.set("repo", query.repo);
+  if (query.status) params.set("status", query.status);
+  if (query.mine) params.set("mine", "true");
+  if (query.triggeredByMe) params.set("triggered_by", "true");
+  return params.toString();
+}
+
 export function PrsView({
   slug,
   initialPrs,
@@ -75,35 +86,27 @@ export function PrsView({
   initialCursor: string | null;
   initialError: string | null;
 }) {
-  const [repo, setRepo] = useState("");
-  const [status, setStatus] = useState<TrackedPRReviewStatus | "">("");
-  const [mine, setMine] = useState(false);
-  const [triggeredByMe, setTriggeredByMe] = useState(false);
-
   const { pendingKey, notice, trigger } = useReviewTrigger(slug);
 
-  const hasFilters = Boolean(repo || status || mine || triggeredByMe);
-
-  const query = new URLSearchParams();
-  if (repo) query.set("repo", repo);
-  if (status) query.set("status", status);
-  if (mine) query.set("mine", "true");
-  if (triggeredByMe) query.set("triggered_by", "true");
-
   const {
+    query,
+    setQuery,
+    clear: clearFilters,
     items: prs,
     cursor,
     error,
     loading,
     reload,
     loadMore,
-  } = usePagedList<PRsResponse["prs"][number]>({
+  } = useCursorFeed<PRsResponse["prs"][number], PrQuery>({
     initialItems: initialPrs,
     initialCursor,
     initialError,
-    queryKey: query.toString(),
-    fetchPage: async (nextCursor) => {
-      const q = new URLSearchParams(query);
+    initialQuery,
+    identity: slug,
+    queryToKey,
+    fetchPage: async (snapshot, nextCursor) => {
+      const q = new URLSearchParams(queryToKey(snapshot));
       q.set("limit", "25");
       if (nextCursor) q.set("cursor", nextCursor);
       const body = await tenantApi().tenantPRs(slug, q.toString());
@@ -111,13 +114,8 @@ export function PrsView({
     },
     errorFor: (e) => tenantActionError(e, "load pull requests"),
   });
-
-  function clearFilters() {
-    setRepo("");
-    setStatus("");
-    setMine(false);
-    setTriggeredByMe(false);
-  }
+  const { repo, status, mine, triggeredByMe } = query;
+  const hasFilters = Boolean(repo || status || mine || triggeredByMe);
 
   async function reviewNow(pr: PRsResponse["prs"][number]) {
     const ok = await trigger(pr.owner, pr.repo, pr.pr_number);
@@ -131,11 +129,7 @@ export function PrsView({
         <Alert variant="destructive">
           <AlertDescription className="flex flex-wrap items-center gap-2">
             {error}
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={reload}
-            >
+            <Button variant="secondary" size="sm" onClick={reload}>
               Try again
             </Button>
           </AlertDescription>
@@ -165,14 +159,20 @@ export function PrsView({
           <Input
             placeholder="Filter by repo"
             value={repo}
-            onChange={(e) => setRepo(e.target.value)}
+            onChange={(e) => {
+              const value = e.target.value;
+              setQuery((q) => ({ ...q, repo: value }));
+            }}
             aria-label="Filter by repo"
             className="w-full sm:w-[220px]"
           />
           <Select
             value={status || "all"}
             onValueChange={(v) =>
-              setStatus(v === "all" ? "" : (v as TrackedPRReviewStatus))
+              setQuery((q) => ({
+                ...q,
+                status: v === "all" ? "" : (v as TrackedPRReviewStatus),
+              }))
             }
           >
             <SelectTrigger
@@ -196,7 +196,9 @@ export function PrsView({
             <Checkbox
               id="pr-filter-mine"
               checked={mine}
-              onCheckedChange={(v) => setMine(v === true)}
+              onCheckedChange={(v) =>
+                setQuery((q) => ({ ...q, mine: v === true }))
+              }
             />
             <Label htmlFor="pr-filter-mine" className="text-sm font-normal">
               My PRs
@@ -206,7 +208,9 @@ export function PrsView({
             <Checkbox
               id="pr-filter-triggered"
               checked={triggeredByMe}
-              onCheckedChange={(v) => setTriggeredByMe(v === true)}
+              onCheckedChange={(v) =>
+                setQuery((q) => ({ ...q, triggeredByMe: v === true }))
+              }
             />
             <Label
               htmlFor="pr-filter-triggered"
@@ -242,157 +246,98 @@ export function PrsView({
             }
           />
         ) : (
-          <>
-            {/* Mobile: the title is the first line. A 6-column grid
-                squeezed into 330px drops the title track to zero, which
-                is exactly the bug this layout replaces. */}
-            <div className="flex flex-col gap-2 min-[900px]:hidden">
-              {prs.map((pr, i) => {
-                const key = `${pr.owner}/${pr.repo}#${pr.pr_number}`;
-                return (
-                  <Card key={key}>
-                    <CardHeader>
-                      <CardTitle className="text-sm leading-snug">
-                        <Link
-                          href={`/t/${encodeURIComponent(slug)}/prs/${encodeURIComponent(pr.owner)}/${encodeURIComponent(pr.repo)}/${pr.pr_number}`}
-                          className="hover:underline"
-                        >
-                          {pr.title || key}
-                        </Link>
-                      </CardTitle>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <PrStatusBadge status={pr.review_status} />
+          <FeedList
+            rows={prs}
+            rowKey={(pr) => `${pr.owner}/${pr.repo}#${pr.pr_number}`}
+            tableClassName="min-w-[760px]"
+            columns={[
+              {
+                key: "pr",
+                header: "PR",
+                className: "min-w-[260px]",
+                render: (pr, _index, layout) => {
+                  const key = `${pr.owner}/${pr.repo}#${pr.pr_number}`;
+                  return (
+                    <>
+                      <Link
+                        href={`/t/${encodeURIComponent(slug)}/prs/${encodeURIComponent(pr.owner)}/${encodeURIComponent(pr.repo)}/${pr.pr_number}`}
+                        className={
+                          layout === "desktop"
+                            ? "block max-w-[420px] truncate font-medium text-foreground hover:underline"
+                            : "hover:underline"
+                        }
+                      >
+                        {pr.title || key}
+                      </Link>
+                      <span className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono text-[length:var(--boop-font-size-2xs)] text-muted-foreground">
+                        {key}
                         <Badge variant="outline" title="GitHub state">
                           {PR_STATE_LABELS[pr.state]}
                         </Badge>
-                      </div>
-                    </CardHeader>
-                    <CardContent className="flex flex-col gap-1 text-sm">
-                      <span className="font-mono text-xs text-muted-foreground">
-                        {pr.owner}/{pr.repo}#{pr.pr_number}
                       </span>
-                      <span className="text-muted-foreground">
-                        {pr.author_login
-                          ? `@${pr.author_login}`
-                          : "Unknown author"}
-                        {" · "}
-                        Last seen <LocalTime iso={pr.last_seen_at} />
-                      </span>
-                      {pr.triggered_by_login ? (
-                        <span className="text-muted-foreground">
-                          Triggered by @{pr.triggered_by_login}
+                    </>
+                  );
+                },
+              },
+              {
+                key: "author",
+                header: "Author",
+                render: (pr) => (pr.author_login ? `@${pr.author_login}` : "-"),
+              },
+              {
+                key: "review",
+                header: "Review",
+                render: (pr) => <PrStatusBadge status={pr.review_status} />,
+              },
+              {
+                key: "last-seen",
+                header: "Last seen",
+                className:
+                  "text-[length:var(--boop-font-size-xs)] text-muted-foreground",
+                render: (pr) => <LocalTime iso={pr.last_seen_at} />,
+              },
+              {
+                key: "triggered-by",
+                header: "Triggered by",
+                render: (pr) =>
+                  pr.triggered_by_login ? `@${pr.triggered_by_login}` : "-",
+              },
+              {
+                key: "action",
+                header: "Action",
+                className: "text-right",
+                headerClassName: "text-right",
+                render: (pr, index, layout) => {
+                  const key = `${pr.owner}/${pr.repo}#${pr.pr_number}`;
+                  const reasonId = `review-now-reason-${layout === "mobile" ? "card" : "row"}-${index}`;
+                  return (
+                    <div
+                      className={`flex flex-col gap-1 ${layout === "mobile" ? "items-start" : "items-end"}`}
+                    >
+                      <Button
+                        size="sm"
+                        disabled={pendingKey !== null || pr.state !== "open"}
+                        aria-describedby={
+                          pr.state !== "open" ? reasonId : undefined
+                        }
+                        onClick={() => void reviewNow(pr)}
+                      >
+                        {pendingKey === key ? "Queuing…" : "Review now"}
+                      </Button>
+                      {pr.state !== "open" ? (
+                        <span
+                          id={reasonId}
+                          className="text-xs text-muted-foreground"
+                        >
+                          Only open pull requests can be reviewed.
                         </span>
                       ) : null}
-                    </CardContent>
-                    <CardFooter>
-                      <div className="flex flex-col items-start gap-1">
-                        <Button
-                          size="sm"
-                          disabled={pendingKey !== null || pr.state !== "open"}
-                          aria-describedby={
-                            pr.state !== "open"
-                              ? `review-now-reason-card-${i}`
-                              : undefined
-                          }
-                          onClick={() => void reviewNow(pr)}
-                        >
-                          {pendingKey === key ? "Queuing…" : "Review now"}
-                        </Button>
-                        {pr.state !== "open" ? (
-                          <span
-                            id={`review-now-reason-card-${i}`}
-                            className="text-xs text-muted-foreground"
-                          >
-                            Only open pull requests can be reviewed.
-                          </span>
-                        ) : null}
-                      </div>
-                    </CardFooter>
-                  </Card>
-                );
-              })}
-            </div>
-
-            <div className="hidden min-[900px]:block">
-              <Bleed>
-                <Table className="min-w-[760px]">
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>PR</TableHead>
-                      <TableHead>Author</TableHead>
-                      <TableHead>Review</TableHead>
-                      <TableHead>Last seen</TableHead>
-                      <TableHead>Triggered by</TableHead>
-                      <TableHead className="text-right">Action</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {prs.map((pr, i) => {
-                      const key = `${pr.owner}/${pr.repo}#${pr.pr_number}`;
-                      return (
-                        <TableRow key={key}>
-                          <TableCell className="min-w-[260px]">
-                            <Link
-                              href={`/t/${encodeURIComponent(slug)}/prs/${encodeURIComponent(pr.owner)}/${encodeURIComponent(pr.repo)}/${pr.pr_number}`}
-                              className="block max-w-[420px] truncate font-medium text-foreground hover:underline"
-                            >
-                              {pr.title || key}
-                            </Link>
-                            <span className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono text-[length:var(--boop-font-size-2xs)] text-muted-foreground">
-                              {pr.owner}/{pr.repo}#{pr.pr_number}
-                              <Badge variant="outline" title="GitHub state">
-                                {PR_STATE_LABELS[pr.state]}
-                              </Badge>
-                            </span>
-                          </TableCell>
-                          <TableCell>
-                            {pr.author_login ? `@${pr.author_login}` : "-"}
-                          </TableCell>
-                          <TableCell>
-                            <PrStatusBadge status={pr.review_status} />
-                          </TableCell>
-                          <TableCell className="text-[length:var(--boop-font-size-xs)] text-muted-foreground">
-                            <LocalTime iso={pr.last_seen_at} />
-                          </TableCell>
-                          <TableCell>
-                            {pr.triggered_by_login
-                              ? `@${pr.triggered_by_login}`
-                              : "-"}
-                          </TableCell>
-                          <TableCell className="text-right">
-                            <div className="flex flex-col items-end gap-1">
-                              <Button
-                                size="sm"
-                                disabled={
-                                  pendingKey !== null || pr.state !== "open"
-                                }
-                                aria-describedby={
-                                  pr.state !== "open"
-                                    ? `review-now-reason-row-${i}`
-                                    : undefined
-                                }
-                                onClick={() => void reviewNow(pr)}
-                              >
-                                {pendingKey === key ? "Queuing…" : "Review now"}
-                              </Button>
-                              {pr.state !== "open" ? (
-                                <span
-                                  id={`review-now-reason-row-${i}`}
-                                  className="text-right text-xs text-muted-foreground"
-                                >
-                                  Only open pull requests can be reviewed.
-                                </span>
-                              ) : null}
-                            </div>
-                          </TableCell>
-                        </TableRow>
-                      );
-                    })}
-                  </TableBody>
-                </Table>
-              </Bleed>
-            </div>
-          </>
+                    </div>
+                  );
+                },
+              },
+            ]}
+          />
         )}
       </Surface>
 

@@ -5,7 +5,6 @@ import {
   Alert,
   AlertDescription,
   Button,
-  DataTable,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -22,8 +21,33 @@ import type { TenantAuditResponse } from "@boop/api-client/tenant";
 import { auditToCsv, type AuditEvent } from "@/lib/audit-csv";
 import { tenantApi } from "@/lib/client-api";
 import { LocalTime } from "@/app/_components/local-time";
+import { SortableFeedList } from "@/app/_components/sortable-feed-list";
 import { tenantActionError } from "@/lib/action-error";
-import { usePagedList } from "@/lib/use-paged-list";
+import { useCursorFeed } from "@/lib/use-cursor-feed";
+
+type AuditQuery = {
+  actor: string;
+  action: string;
+  targetID: string;
+  range: { from: string; to: string };
+};
+
+const initialQuery: AuditQuery = {
+  actor: "",
+  action: "",
+  targetID: "",
+  range: { from: "", to: "" },
+};
+
+function auditQueryKey({ actor, action, targetID, range }: AuditQuery): string {
+  const query = new URLSearchParams();
+  if (actor) query.set("actor", actor);
+  if (action) query.set("action", action);
+  if (targetID) query.set("target_id", targetID);
+  if (range.from) query.set("from", new Date(range.from).toISOString());
+  if (range.to) query.set("to", new Date(range.to).toISOString());
+  return query.toString();
+}
 
 /** downloadAuditCsv writes the filtered rows to a file in the browser. */
 function downloadAuditCsv(events: AuditEvent[], filename: string): void {
@@ -55,70 +79,45 @@ export function AuditView({
   initialCursor: string | null;
   initialError: string | null;
 }) {
-  const [actor, setActor] = useState("");
-  const [action, setAction] = useState("");
-  const [targetID, setTargetID] = useState("");
-  const [range, setRange] = useState<{ from: string; to: string }>({
-    from: "",
-    to: "",
-  });
   const [selected, setSelected] = useState<AuditEvent | null>(null);
 
-  const query = new URLSearchParams();
-  if (actor) query.set("actor", actor);
-  if (action) query.set("action", action);
-  if (targetID) query.set("target_id", targetID);
-  if (range.from) query.set("from", new Date(range.from).toISOString());
-  if (range.to) query.set("to", new Date(range.to).toISOString());
-
   const {
+    query,
+    setQuery,
+    clear,
     items: events,
     cursor,
     error,
     loading,
     reload,
     loadMore,
-  } = usePagedList<AuditEvent>({
+  } = useCursorFeed<AuditEvent, AuditQuery>({
     initialItems: initialEvents,
     initialCursor,
     initialError,
-    queryKey: query.toString(),
-    fetchPage: async (nextCursor) => {
-      const q = new URLSearchParams(query);
+    initialQuery,
+    identity: slug,
+    queryToKey: auditQueryKey,
+    fetchPage: async (filters, nextCursor) => {
+      const q = new URLSearchParams(auditQueryKey(filters));
       q.set("limit", "50");
       if (nextCursor) q.set("cursor", nextCursor);
-      const body = (await tenantApi().tenantAudit(
-        slug,
-        q.toString(),
-      )) as TenantAuditResponse;
+      const body = (await tenantApi().tenantAudit(slug, q.toString())) as TenantAuditResponse;
       return { items: body.events ?? [], nextCursor: body.next_cursor ?? null };
     },
     errorFor: (e) => tenantActionError(e, "load audit events"),
   });
 
-  const hasFilters = Boolean(
-    actor || action || targetID || range.from || range.to,
-  );
-
-  function clearFilters() {
-    setActor("");
-    setAction("");
-    setTargetID("");
-    setRange({ from: "", to: "" });
-  }
+  const { actor, action, targetID, range } = query;
+  const hasFilters = Boolean(actor || action || targetID || range.from || range.to);
 
   return (
     <PageContainer gap="gap-4">
       <Surface
-        header={
-          <SurfaceHeaderTitle
-            title="Filter events"
-            subtitle="Narrow the tenant activity history"
-          />
-        }
+        header={<SurfaceHeaderTitle title="Filter events" subtitle="Narrow the tenant activity history" />}
         actions={
           hasFilters ? (
-            <Button variant="ghost" size="sm" onClick={clearFilters}>
+            <Button variant="ghost" size="sm" onClick={clear}>
               Clear filters
             </Button>
           ) : undefined
@@ -128,14 +127,20 @@ export function AuditView({
           <Input
             placeholder="actor (contains)"
             value={actor}
-            onChange={(e) => setActor(e.target.value)}
+            onChange={(e) => {
+              const actor = e.target.value;
+              setQuery((prev) => ({ ...prev, actor }));
+            }}
             aria-label="Filter by actor (contains)"
             className="w-full sm:w-[200px]"
           />
           <Input
             placeholder="action (exact, e.g. repo.add)"
             value={action}
-            onChange={(e) => setAction(e.target.value)}
+            onChange={(e) => {
+              const action = e.target.value;
+              setQuery((prev) => ({ ...prev, action }));
+            }}
             aria-label="Filter by action (exact)"
             title="Exact match, e.g. repo.add"
             className="w-full sm:w-[240px]"
@@ -143,12 +148,15 @@ export function AuditView({
           <Input
             placeholder="target id"
             value={targetID}
-            onChange={(e) => setTargetID(e.target.value)}
+            onChange={(e) => {
+              const targetID = e.target.value;
+              setQuery((prev) => ({ ...prev, targetID }));
+            }}
             aria-label="Filter by target id"
             className="w-full sm:w-[200px]"
           />
           <div className="sm:ml-auto">
-            <TimeRangePicker value={range} onChange={setRange} />
+            <TimeRangePicker value={range} onChange={(range) => setQuery((prev) => ({ ...prev, range }))} />
           </div>
         </div>
       </Surface>
@@ -157,11 +165,7 @@ export function AuditView({
         <Alert variant="destructive">
           <AlertDescription className="flex flex-wrap items-center gap-2">
             {error}
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={reload}
-            >
+            <Button variant="secondary" size="sm" onClick={reload}>
               Try again
             </Button>
           </AlertDescription>
@@ -172,11 +176,7 @@ export function AuditView({
         header={
           <SurfaceHeaderTitle
             title="Events"
-            subtitle={
-              loading && events.length === 0
-                ? "Loading…"
-                : `${events.length} ${cursor ? "+ more" : "total"}`
-            }
+            subtitle={loading && events.length === 0 ? "Loading…" : `${events.length} ${cursor ? "+ more" : "total"}`}
           />
         }
       >
@@ -187,42 +187,35 @@ export function AuditView({
             ))}
           </div>
         ) : (
-          <DataTable
+          <SortableFeedList
             columns={[
               {
                 key: "when",
                 header: "When",
                 value: (ev) => ev.OccurredAt,
-                render: (ev) => (
-                  <span className="whitespace-nowrap">
-                    <LocalTime iso={ev.OccurredAt} />
-                  </span>
-                ),
+                render: (ev) => <LocalTime iso={ev.OccurredAt} />,
               },
               {
                 key: "action",
                 header: "Action",
-                render: (ev) => (
-                  <code className="font-mono text-foreground">{ev.Action}</code>
-                ),
+                value: (ev) => ev.Action,
+                render: (ev) => <code className="font-mono text-foreground">{ev.Action}</code>,
               },
-              { key: "actor", header: "Actor", render: (ev) => ev.Actor },
+              { key: "actor", header: "Actor", value: (ev) => ev.Actor },
               {
                 key: "target",
                 header: "Target",
-                render: (ev) =>
-                  ev.TargetID || (
-                    <span className="text-muted-foreground">-</span>
-                  ),
+                value: (ev) => ev.TargetID,
+                render: (ev) => ev.TargetID || <span className="text-muted-foreground">-</span>,
               },
             ]}
+            titleKey="action"
             rows={events}
             rowKey={(ev) => String(ev.ID)}
+            defaultSortKey="when"
             pageSize={50}
             onRowClick={(ev) => setSelected(ev)}
-            onExportCsv={(rows) =>
-              downloadAuditCsv(rows, `boop-${slug}-audit.csv`)
-            }
+            onExportCsv={(rows) => downloadAuditCsv(rows, `boop-${slug}-audit.csv`)}
             emptyLabel="No audit rows match the filters."
             csvFilename={`boop-${slug}-audit.csv`}
           />
@@ -239,18 +232,11 @@ export function AuditView({
         ) : null}
       </div>
 
-      <Dialog
-        open={selected !== null}
-        onOpenChange={(open) => !open && setSelected(null)}
-      >
+      <Dialog open={selected !== null} onOpenChange={(open) => !open && setSelected(null)}>
         <DialogContent aria-label="Audit event detail">
           <DialogHeader>
-            <DialogTitle className="font-mono text-sm">
-              {selected?.Action}
-            </DialogTitle>
-            <DialogDescription>
-              The full event record, as stored in the tenant audit log.
-            </DialogDescription>
+            <DialogTitle className="font-mono text-sm">{selected?.Action}</DialogTitle>
+            <DialogDescription>The full event record, as stored in the tenant audit log.</DialogDescription>
           </DialogHeader>
           {selected ? (
             <div className="flex flex-col gap-2 text-sm text-muted-foreground">
