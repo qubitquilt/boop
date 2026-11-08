@@ -292,11 +292,13 @@ describe("the token reads", () => {
     }
   });
 
-  test("ScanRoot stays a closed union", () => {
-    // This assignment is a compile-time guard, not a runtime check. The
-    // workspace CI runs `pnpm typecheck`, which includes this file through
-    // packages/ui/tsconfig.json. If the inventory's `dir` fields widen to
-    // `string`, ScanRoot collapses to `string` and this assignment fails.
+  test("typecheck enforces ScanRoot remains a closed union", () => {
+    // This assignment is a compile-time guard, not a runtime check. CI's
+    // web checks run `pnpm typecheck`; Turbo includes @boop/ui through the
+    // dependent apps and runs its `tsc --noEmit` task. The package tsconfig
+    // includes this file. `bun test` alone does not enforce this guard.
+    // If the inventory's `dir` fields widen to `string`, this assignment
+    // fails during typecheck.
     type ScanRootIsClosed = [ScanRoot] extends [string]
       ? [string] extends [ScanRoot]
         ? false
