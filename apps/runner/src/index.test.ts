@@ -2250,6 +2250,31 @@ test("run: state.runLog captures every log line as JSON-encoded JSONL", async ()
   );
 });
 
+// BOOP-169: the pod log must open with the boot line, not the
+// post-summary tail. The capture writer stands in for the container's
+// stdout: the first delivered line is `start`, and the later stage lines
+// still arrive. Before the fix, the early lines were queued on the async
+// stdout stream and only the tail survived.
+test("run: the delivered log begins with start and keeps the stage waterfall (BOOP-169)", async () => {
+  const lines: string[] = [];
+  const octokit = fakeOctokit();
+  const overrides = standardOverrides({
+    makeOctokit: () => octokit,
+    logWrite: (line: string) => lines.push(line),
+  });
+  await run(env, overrides);
+
+  const parsed = lines.map((line) => JSON.parse(line));
+  assert.equal(parsed[0]?.stage, "start", "the first delivered line is the start stage");
+  assert.equal(parsed[0]?.msg, "boop runner starting");
+  const stages = parsed.map((row) => row.stage);
+  assert.ok(stages.includes("done"), "the summary/done tail still reaches stdout");
+  assert.ok(
+    stages.indexOf("start") < stages.indexOf("done"),
+    "start precedes the post-summary tail",
+  );
+});
+
 test("run: state.stageTiming has one row per macro stage", async () => {
   const octokit = fakeOctokit();
   const overrides = standardOverrides({ makeOctokit: () => octokit });

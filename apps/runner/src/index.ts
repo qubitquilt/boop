@@ -95,6 +95,10 @@ type RunOverrides = Overrides & Partial<Pick<Deps,
   | "decide" | "decideLensTelemetry"
 >> & {
   runInitMode?: typeof runInitMode;
+  // BOOP-169: the logger's stdout writer. Production leaves this unset,
+  // so makeLogger writes each line synchronously to fd 1. Tests pass a
+  // capture function to assert the delivered waterfall.
+  logWrite?: (line: string) => void;
 };
 
 function makeDeps(
@@ -290,7 +294,7 @@ export async function run(
   // run (a re-review gets its own -r{N} name). A plain UUID is the
   // last resort for a caller with neither env var.
   ctx.reviewId = env.BOOP_REVIEW_ID || env.BOOP_JOB_NAME || randomUUID();
-  const log = makeLogger(ctx);
+  const log = makeLogger(ctx, overrides.logWrite);
   const cleanup = createCleanupRegistry({ errlog: log.errlog });
   const credentialPaths = await createCredentialPaths(cleanup, ctx.repoDir);
   try {
@@ -308,6 +312,18 @@ async function runReview(
   cleanup: ReturnType<typeof createCleanupRegistry>,
   credentialPaths: { netrc: string; gitconfig: string },
 ): Promise<State> {
+  // BOOP-169: the first line of the pod log. It is emitted before every
+  // other boot line so `kubectl logs` opens with the run's coordinates
+  // even when a later stage never returns.
+  log.log("start", "boop runner starting", {
+    status_comment_id: ctx.statusCommentId,
+    reaction_comment_id: ctx.reactionCommentId,
+    review_number: ctx.reviewNumber,
+    previous_head_sha: ctx.previousHeadSha,
+    bot_login: ctx.botLogin,
+    review_id: ctx.reviewId,
+  });
+
   // BOOP-49: bind the receiver's resolved skill set. The
   // dispatch ceiling and the dispatchable menu become
   // DB-driven for this run; absent env keeps the static
@@ -571,15 +587,6 @@ async function runReview(
   if (ctx.previousHeadSha) {
     assertSafeSha("PR_PREVIOUS_HEAD_SHA", ctx.previousHeadSha);
   }
-
-  log.log("start", "boop runner starting", {
-    status_comment_id: ctx.statusCommentId,
-    reaction_comment_id: ctx.reactionCommentId,
-    review_number: ctx.reviewNumber,
-    previous_head_sha: ctx.previousHeadSha,
-    bot_login: ctx.botLogin,
-    review_id: ctx.reviewId,
-  });
 
   const state: State = { passed: [], sub: {} };
 
