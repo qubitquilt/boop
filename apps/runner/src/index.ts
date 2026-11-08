@@ -28,7 +28,7 @@ import { configureResolvedSkills } from "./lib/experts/registry.ts";
 import { configurePRTypeExperts } from "./lib/experts/pr_type_pools.ts";
 
 import { loadConfig } from "./lib/config.ts";
-import { makeLogger } from "./lib/log.ts";
+import { makeLogger, type LogWriter } from "./lib/log.ts";
 import { OctokitSlot, StatusCommentSlot } from "./lib/slots.ts";
 import { assertSafeRef, assertSafeSha, readSecretFile } from "./lib/security.ts";
 import { createCleanupRegistry, createCredentialPaths, cloneRepo } from "./lib/git.ts";
@@ -95,6 +95,12 @@ type RunOverrides = Overrides & Partial<Pick<Deps,
   | "decide" | "decideLensTelemetry"
 >> & {
   runInitMode?: typeof runInitMode;
+  // BOOP-169: the logger's stdout writer. Production leaves this unset,
+  // so makeLogger writes each line synchronously to fd 1. Tests pass a
+  // capture function to assert the delivered waterfall. It reaches the
+  // review, init, and retro loggers; the fatal path after run() rejects
+  // has no overrides to thread and keeps the default writer.
+  logWriter?: LogWriter;
 };
 
 function makeDeps(
@@ -199,7 +205,7 @@ export async function run(
   // the init path along with the review path.
   if (env.BOOP_INIT_MODE === "1") {
     const initCtx = loadConfig(env);
-    const log = makeLogger(initCtx);
+    const log = makeLogger(initCtx, overrides.logWriter);
     const cleanup = createCleanupRegistry({ errlog: log.errlog });
     const initFs = (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike);
     let installToken = env.BOOP_INSTALLATION_TOKEN || env.BOOP_LOCAL_INSTALLATION_TOKEN || "";
@@ -263,7 +269,7 @@ export async function run(
   // the review path byte-identical.
   if (env.BOOP_RETRO_MODE === "1") {
     const retroCtx = loadConfig(env);
-    const retroLog = makeLogger(retroLoggerCtx(env));
+    const retroLog = makeLogger(retroLoggerCtx(env), overrides.logWriter);
     const retroCleanup = createCleanupRegistry({ errlog: retroLog.errlog });
     // A throw on failure is load-bearing, exactly as init mode does: K8s
     // surfaces the failed Job, and there is no runs row to update.
@@ -290,7 +296,7 @@ export async function run(
   // run (a re-review gets its own -r{N} name). A plain UUID is the
   // last resort for a caller with neither env var.
   ctx.reviewId = env.BOOP_REVIEW_ID || env.BOOP_JOB_NAME || randomUUID();
-  const log = makeLogger(ctx);
+  const log = makeLogger(ctx, overrides.logWriter);
   const cleanup = createCleanupRegistry({ errlog: log.errlog });
   const credentialPaths = await createCredentialPaths(cleanup, ctx.repoDir);
   try {
@@ -308,6 +314,18 @@ async function runReview(
   cleanup: ReturnType<typeof createCleanupRegistry>,
   credentialPaths: { netrc: string; gitconfig: string },
 ): Promise<State> {
+  // BOOP-169: the first line of the pod log. It is emitted before every
+  // other boot line so `kubectl logs` opens with the run's coordinates
+  // even when a later stage never returns.
+  log.log("start", "boop runner starting", {
+    status_comment_id: ctx.statusCommentId,
+    reaction_comment_id: ctx.reactionCommentId,
+    review_number: ctx.reviewNumber,
+    previous_head_sha: ctx.previousHeadSha,
+    bot_login: ctx.botLogin,
+    review_id: ctx.reviewId,
+  });
+
   // BOOP-49: bind the receiver's resolved skill set. The
   // dispatch ceiling and the dispatchable menu become
   // DB-driven for this run; absent env keeps the static
@@ -571,15 +589,6 @@ async function runReview(
   if (ctx.previousHeadSha) {
     assertSafeSha("PR_PREVIOUS_HEAD_SHA", ctx.previousHeadSha);
   }
-
-  log.log("start", "boop runner starting", {
-    status_comment_id: ctx.statusCommentId,
-    reaction_comment_id: ctx.reactionCommentId,
-    review_number: ctx.reviewNumber,
-    previous_head_sha: ctx.previousHeadSha,
-    bot_login: ctx.botLogin,
-    review_id: ctx.reviewId,
-  });
 
   const state: State = { passed: [], sub: {} };
 

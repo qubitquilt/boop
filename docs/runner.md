@@ -3348,7 +3348,25 @@ kubectl logs -n dev-tools -l app=boop,pr-number=<N> --tail=200
 kubectl describe job -n dev-tools boop-<owner>-<repo>-<N>-<sha7>
 ```
 
-The runner logs JSON to stdout with a `stage` field per line.
+The runner logs JSON to stdout with a `stage` field per line. Each
+line is written synchronously to fd 1 (`lib/log.ts`), not queued on the
+async `process.stdout` pipe. The writer makes stdout non-blocking so a
+full pipe reports EAGAIN instead of blocking inside the write. If the
+container's log reader stalls, the writer waits at most one second for
+the line, then drops it. A partial record is terminated with a newline
+that follows the same budget rule as the line (a full budget normally,
+one attempt inside the suppression window), so a partial record can
+spend two budgets before it is abandoned. The suppression window is
+armed after the terminator, gives lines written during the next second a
+single attempt, and expires on its own clock rather than on the first
+successful write, so a slowly draining reader cannot alternate between a
+full wait and a free line. Once the window has passed a line gets a
+fresh budget again. The writer reports the first drop and, when the
+reader recovers, the number of lines lost and how many records were left
+unterminated. The stderr notes are asynchronous and best effort, so a
+stalled stderr cannot block the run. The first line of every review Job
+is `{"stage":"start","msg":"boop runner starting",…}`; if it is
+missing, the image is not the fixed build.
 Common stages: `start`, `auth`, `clone`, `lfs`, `setup`, `rtk`,
 `runner-budget`, `agents_config`, `skills`, `state`, `resume`,
 `abort`, `retry`, `gate`, `walkthrough`, `pr-narrative`,
