@@ -3,34 +3,17 @@ import { notFound } from "next/navigation";
 import {
   Alert,
   AlertDescription,
-  Bleed,
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
   EmptyState,
   KpiCard,
   PageContainer,
   PrStatusBadge,
-  RunStatusBadge,
   Surface,
   SurfaceHeaderTitle,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
   budgetUsage,
 } from "@boop/ui";
 import { serverGet, ServerApiError } from "@/lib/server-api";
 import { budgetAlertThreshold } from "@/lib/budget";
-import {
-  fmtDateTime,
-  fmtDuration,
-  fmtUSD,
-  runDurationMs,
-} from "@/lib/client-api";
+import { fmtUSD } from "@/lib/client-api";
 import { prTitleMap } from "@/lib/pr-titles";
 import type {
   PRsResponse,
@@ -40,6 +23,7 @@ import type {
   TenantSummary,
 } from "@boop/api-client/tenant";
 import { decodeUrlSegment } from "@boop/ui/lib/url";
+import { HomeRecentRuns } from "@/app/_components/home-recent-runs";
 
 export const metadata = { title: "Overview" };
 
@@ -275,88 +259,11 @@ export default async function TenantHome(props: {
                 }
               />
             ) : (
-              <>
-                <div className="flex flex-col gap-2 min-[900px]:hidden">
-                  {runs.runs.map((run) => {
-                    const key = `${run.owner}/${run.repo}#${run.pr_number}`;
-                    const ms = runDurationMs(run);
-                    return (
-                      <Card key={run.id}>
-                        <CardHeader>
-                          <CardTitle className="text-sm leading-snug">
-                            <Link
-                              href={`/t/${encodeURIComponent(slug)}/runs/${encodeURIComponent(run.id)}`}
-                              className="hover:underline"
-                            >
-                              {prTitles[key] || key}
-                            </Link>
-                          </CardTitle>
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <RunStatusBadge status={run.status} />
-                            <span className="font-mono text-[length:var(--boop-font-size-2xs)] text-muted-foreground">
-                              {key}
-                            </span>
-                          </div>
-                        </CardHeader>
-                        <CardContent className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
-                          <span>{fmtUSD(run.cost_usd)}</span>
-                          <span>{ms != null ? fmtDuration(ms) : "-"}</span>
-                          <span>{fmtDateTime(run.started_at)}</span>
-                        </CardContent>
-                      </Card>
-                    );
-                  })}
-                </div>
-
-                <div className="hidden min-[900px]:block">
-                  <Bleed>
-                    <Table>
-                      <TableHeader>
-                        <TableRow>
-                          <TableHead>PR</TableHead>
-                          <TableHead>Status</TableHead>
-                          <TableHead className="text-right">Cost</TableHead>
-                          <TableHead className="text-right">Duration</TableHead>
-                          <TableHead>Started</TableHead>
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        {runs.runs.map((run) => {
-                          const key = `${run.owner}/${run.repo}#${run.pr_number}`;
-                          const ms = runDurationMs(run);
-                          return (
-                            <TableRow key={run.id}>
-                              <TableCell className="min-w-[260px]">
-                                <Link
-                                  href={`/t/${encodeURIComponent(slug)}/runs/${encodeURIComponent(run.id)}`}
-                                  className="block max-w-[420px] truncate font-medium text-foreground hover:underline"
-                                >
-                                  {prTitles[key] || key}
-                                </Link>
-                                <span className="font-mono text-[length:var(--boop-font-size-2xs)] text-muted-foreground">
-                                  {key}
-                                </span>
-                              </TableCell>
-                              <TableCell>
-                                <RunStatusBadge status={run.status} />
-                              </TableCell>
-                              <TableCell className="text-right font-mono">
-                                {fmtUSD(run.cost_usd)}
-                              </TableCell>
-                              <TableCell className="text-right font-mono">
-                                {ms != null ? fmtDuration(ms) : "-"}
-                              </TableCell>
-                              <TableCell className="whitespace-nowrap">
-                                {fmtDateTime(run.started_at)}
-                              </TableCell>
-                            </TableRow>
-                          );
-                        })}
-                      </TableBody>
-                    </Table>
-                  </Bleed>
-                </div>
-              </>
+              <HomeRecentRuns
+                slug={slug}
+                runs={runs.runs}
+                prTitles={prTitles}
+              />
             )}
           </div>
         </Surface>

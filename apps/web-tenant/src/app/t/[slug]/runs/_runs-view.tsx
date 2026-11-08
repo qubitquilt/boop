@@ -6,14 +6,7 @@ import { useRouter } from "next/navigation";
 import {
   Alert,
   AlertDescription,
-  Badge,
-  Bleed,
   Button,
-  Card,
-  CardContent,
-  CardFooter,
-  CardHeader,
-  CardTitle,
   Checkbox,
   EmptyState,
   Input,
@@ -30,27 +23,26 @@ import {
   Skeleton,
   Surface,
   SurfaceHeaderTitle,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
 } from "@boop/ui";
 import type { RunStatus, TenantRunsResponse } from "@boop/api-client/tenant";
-import { rowActivationProps } from "@boop/ui/lib/row-activation";
-import { fmtDuration, fmtUSD, runDurationMs, tenantApi } from "@/lib/client-api";
+import {
+  fmtDuration,
+  fmtUSD,
+  runDurationMs,
+  tenantApi,
+} from "@/lib/client-api";
 import { LocalTime } from "@/app/_components/local-time";
 import { tenantActionError } from "@/lib/action-error";
 import { prTitleMap } from "@/lib/pr-titles";
-import { usePagedList } from "@/lib/use-paged-list";
+import { useCursorFeed } from "@/lib/use-cursor-feed";
+import { FeedList } from "@/app/_components/feed-list";
 
 /**
- * The runs feed's client view: the toolbar, the two responsive row
- * layouts, and cursor pagination. BOOP-479: the first page arrives
- * rendered by the server page with the default filters, so this
- * component mounts with rows on screen; it fetches only when a
- * filter changes (debounced) or the reader pages forward.
+ * The runs feed's client view: the toolbar, the responsive row list,
+ * and cursor pagination. BOOP-479: the first page arrives rendered by
+ * the server page with the default filters, so this component mounts
+ * with rows on screen; it fetches only when a filter changes
+ * (debounced) or the reader pages forward.
  */
 
 // Derived from the badge labels (including Canceled), so the filter
@@ -58,6 +50,29 @@ import { usePagedList } from "@/lib/use-paged-list";
 const STATUS_OPTIONS: { value: RunStatus; label: string }[] = (
   Object.keys(RUN_STATUS_LABELS) as RunStatus[]
 ).map((value) => ({ value, label: RUN_STATUS_LABELS[value] }));
+
+type RunQuery = {
+  repo: string;
+  status: RunStatus | "";
+  mine: boolean;
+  triggeredByMe: boolean;
+};
+
+const initialQuery: RunQuery = {
+  repo: "",
+  status: "",
+  mine: false,
+  triggeredByMe: false,
+};
+
+function queryToKey(query: RunQuery): string {
+  const params = new URLSearchParams();
+  if (query.repo) params.set("repo", query.repo);
+  if (query.status) params.set("status", query.status);
+  if (query.mine) params.set("mine", "true");
+  if (query.triggeredByMe) params.set("triggered_by", "true");
+  return params.toString();
+}
 
 export function RunsView({
   slug,
@@ -70,11 +85,6 @@ export function RunsView({
   initialCursor: string | null;
   initialError: string | null;
 }) {
-  const [repo, setRepo] = useState("");
-  const [status, setStatus] = useState<RunStatus | "">("");
-  const [mine, setMine] = useState(false);
-  const [triggeredByMe, setTriggeredByMe] = useState(false);
-
   // BOOP-130: PR titles joined from the PRs feed, keyed
   // owner/repo#N. Best-effort: a failed or paginated-away feed
   // leaves the map thin and the cell falls back to the bare key.
@@ -95,28 +105,25 @@ export function RunsView({
   }, [slug]);
   const router = useRouter();
 
-  const hasFilters = Boolean(repo || status || mine || triggeredByMe);
-
-  const query = new URLSearchParams();
-  if (repo) query.set("repo", repo);
-  if (status) query.set("status", status);
-  if (mine) query.set("mine", "true");
-  if (triggeredByMe) query.set("triggered_by", "true");
-
   const {
+    query,
+    setQuery,
+    clear: clearFilters,
     items: runs,
     cursor,
     error,
     loading,
     reload,
     loadMore,
-  } = usePagedList<TenantRunsResponse["runs"][number]>({
+  } = useCursorFeed<TenantRunsResponse["runs"][number], RunQuery>({
     initialItems: initialRuns,
     initialCursor,
     initialError,
-    queryKey: query.toString(),
-    fetchPage: async (nextCursor) => {
-      const q = new URLSearchParams(query);
+    initialQuery,
+    identity: slug,
+    queryToKey,
+    fetchPage: async (snapshot, nextCursor) => {
+      const q = new URLSearchParams(queryToKey(snapshot));
       q.set("limit", "25");
       if (nextCursor) q.set("cursor", nextCursor);
       const body = (await tenantApi().tenantRuns(
@@ -127,13 +134,8 @@ export function RunsView({
     },
     errorFor: (err) => tenantActionError(err, "load runs"),
   });
-
-  function clearFilters() {
-    setRepo("");
-    setStatus("");
-    setMine(false);
-    setTriggeredByMe(false);
-  }
+  const { repo, status, mine, triggeredByMe } = query;
+  const hasFilters = Boolean(repo || status || mine || triggeredByMe);
 
   function openRun(id: string) {
     router.push(
@@ -141,17 +143,16 @@ export function RunsView({
     );
   }
 
+  const runKey = (run: TenantRunsResponse["runs"][number]) =>
+    `${run.owner}/${run.repo}#${run.pr_number}`;
+
   return (
     <PageContainer gap="gap-4">
       {error ? (
         <Alert variant="destructive">
           <AlertDescription className="flex flex-wrap items-center gap-2">
             {error}
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={reload}
-            >
+            <Button variant="secondary" size="sm" onClick={reload}>
               Try again
             </Button>
           </AlertDescription>
@@ -181,14 +182,20 @@ export function RunsView({
           <Input
             placeholder="Filter by repo"
             value={repo}
-            onChange={(e) => setRepo(e.target.value)}
+            onChange={(e) => {
+              const repo = e.target.value;
+              setQuery((q) => ({ ...q, repo }));
+            }}
             aria-label="Filter by repo"
             className="w-full sm:w-[220px]"
           />
           <Select
             value={status || "all"}
             onValueChange={(v) =>
-              setStatus(v === "all" ? "" : (v as RunStatus))
+              setQuery((q) => ({
+                ...q,
+                status: v === "all" ? "" : (v as RunStatus),
+              }))
             }
           >
             <SelectTrigger
@@ -212,7 +219,9 @@ export function RunsView({
             <Checkbox
               id="run-filter-mine"
               checked={mine}
-              onCheckedChange={(v) => setMine(v === true)}
+              onCheckedChange={(v) =>
+                setQuery((q) => ({ ...q, mine: v === true }))
+              }
             />
             <Label htmlFor="run-filter-mine" className="text-sm font-normal">
               My PRs
@@ -222,7 +231,9 @@ export function RunsView({
             <Checkbox
               id="run-filter-triggered"
               checked={triggeredByMe}
-              onCheckedChange={(v) => setTriggeredByMe(v === true)}
+              onCheckedChange={(v) =>
+                setQuery((q) => ({ ...q, triggeredByMe: v === true }))
+              }
             />
             <Label
               htmlFor="run-filter-triggered"
@@ -258,111 +269,81 @@ export function RunsView({
             }
           />
         ) : (
-          <>
-            <div className="flex flex-col gap-2 min-[900px]:hidden">
-              {runs.map((run) => {
-                const key = `${run.owner}/${run.repo}#${run.pr_number}`;
-                const title = prTitles[key] || key;
-                const ms = runDurationMs(run);
-                return (
-                  <Card
-                    key={run.id}
-                    className="cursor-pointer"
-                    role="link"
-                    onClick={() => openRun(run.id)}
-                    tabIndex={0}
-                    {...rowActivationProps(() => openRun(run.id), {
-                      space: false,
-                    })}
-                  >
-                    <CardHeader>
-                      <CardTitle className="text-sm leading-snug">
-                        {title}
-                      </CardTitle>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <RunStatusBadge status={run.status} />
-                        <span className="font-mono text-[length:var(--boop-font-size-2xs)] text-muted-foreground">
-                          {key}
-                        </span>
-                      </div>
-                    </CardHeader>
-                    <CardContent className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
-                      <span>{fmtUSD(run.cost_usd)}</span>
-                      <span>{ms != null ? fmtDuration(ms) : "-"}</span>
-                      <span>
-                        <LocalTime iso={run.started_at} />
+          <FeedList
+            rows={runs}
+            rowKey={(run) => run.id}
+            tableClassName="min-w-[760px]"
+            cardRole="link"
+            clickableDesktop={false}
+            onRowClick={(run) => openRun(run.id)}
+            columns={[
+              {
+                key: "pr",
+                header: "PR",
+                className: "min-w-[260px]",
+                render: (run, _index, layout) => {
+                  const key = runKey(run);
+                  const title = prTitles[key] || key;
+                  return (
+                    <>
+                      {/* The row stays a row: a role="link" on a <tr>
+                          overrides the implicit row role and drops the
+                          cell/column association. The title carries the
+                          real link; the mobile card is a div and keeps
+                          its role. */}
+                      {layout === "desktop" ? (
+                        <Link
+                          href={`/t/${encodeURIComponent(slug)}/runs/${encodeURIComponent(run.id)}`}
+                          className="block max-w-[420px] truncate font-medium text-foreground hover:underline"
+                        >
+                          {title}
+                        </Link>
+                      ) : (
+                        title
+                      )}
+                      <span className="block font-mono text-[length:var(--boop-font-size-2xs)] text-muted-foreground">
+                        {key}
                       </span>
-                    </CardContent>
-                    <CardFooter>
-                      <Badge variant="outline" className="font-mono">
-                        {run.model || "no model"}
-                      </Badge>
-                    </CardFooter>
-                  </Card>
-                );
-              })}
-            </div>
-
-            <div className="hidden min-[900px]:block">
-              <Bleed>
-                <Table className="min-w-[760px]">
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>PR</TableHead>
-                      <TableHead>Status</TableHead>
-                      <TableHead>Model</TableHead>
-                      <TableHead className="text-right">Cost</TableHead>
-                      <TableHead className="text-right">Duration</TableHead>
-                      <TableHead>Started</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {runs.map((run) => {
-                      const key = `${run.owner}/${run.repo}#${run.pr_number}`;
-                      const title = prTitles[key] || key;
-                      const ms = runDurationMs(run);
-                      return (
-                        <TableRow key={run.id}>
-                          <TableCell className="min-w-[260px]">
-                            {/* The row stays a row: a role="link" on a
-                                <tr> overrides the implicit row role and
-                                drops the cell/column association. The
-                                title carries the real link, as on the
-                                home table; the mobile card below is a
-                                div and keeps its role. */}
-                            <Link
-                              href={`/t/${encodeURIComponent(slug)}/runs/${encodeURIComponent(run.id)}`}
-                              className="block max-w-[420px] truncate font-medium text-foreground hover:underline"
-                            >
-                              {title}
-                            </Link>
-                            <span className="font-mono text-[length:var(--boop-font-size-2xs)] text-muted-foreground">
-                              {key}
-                            </span>
-                          </TableCell>
-                          <TableCell>
-                            <RunStatusBadge status={run.status} />
-                          </TableCell>
-                          <TableCell className="font-mono text-[length:var(--boop-font-size-2xs)]">
-                            {run.model || "-"}
-                          </TableCell>
-                          <TableCell className="text-right font-mono">
-                            {fmtUSD(run.cost_usd)}
-                          </TableCell>
-                          <TableCell className="text-right font-mono">
-                            {ms != null ? fmtDuration(ms) : "-"}
-                          </TableCell>
-                          <TableCell className="whitespace-nowrap">
-                            <LocalTime iso={run.started_at} />
-                          </TableCell>
-                        </TableRow>
-                      );
-                    })}
-                  </TableBody>
-                </Table>
-              </Bleed>
-            </div>
-          </>
+                    </>
+                  );
+                },
+              },
+              {
+                key: "status",
+                header: "Status",
+                render: (run) => <RunStatusBadge status={run.status} />,
+              },
+              {
+                key: "model",
+                header: "Model",
+                className: "font-mono text-[length:var(--boop-font-size-2xs)]",
+                render: (run) => run.model || "-",
+              },
+              {
+                key: "cost",
+                header: "Cost",
+                className: "text-right font-mono",
+                headerClassName: "text-right",
+                render: (run) => fmtUSD(run.cost_usd),
+              },
+              {
+                key: "duration",
+                header: "Duration",
+                className: "text-right font-mono",
+                headerClassName: "text-right",
+                render: (run) => {
+                  const ms = runDurationMs(run);
+                  return ms != null ? fmtDuration(ms) : "-";
+                },
+              },
+              {
+                key: "started",
+                header: "Started",
+                className: "whitespace-nowrap",
+                render: (run) => <LocalTime iso={run.started_at} />,
+              },
+            ]}
+          />
         )}
       </Surface>
 
