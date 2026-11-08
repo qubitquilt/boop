@@ -3352,13 +3352,16 @@ The runner logs JSON to stdout with a `stage` field per line. Each
 line is written synchronously to fd 1 (`lib/log.ts`), not queued on the
 async `process.stdout` pipe. If the container's log reader stalls, the
 writer waits at most one second for the line, then drops it. A partial
-record is terminated with a newline that gets its own budget, and lines
-written during the next second get a single attempt, so a stalled reader
-cannot stack a wait onto every line of a burst; once that second has
-passed a line gets a fresh budget again. The writer reports the first
-drop and the number of lines lost when the reader recovers. The first
-line of every review Job is `{"stage":"start","msg":"boop runner starting",…}`;
-if it is missing, the image is not the fixed build.
+record is terminated with a newline that follows the same budget rule as
+the line (a full budget normally, one attempt inside the suppression
+window), and lines written during the next second get a single attempt,
+so a stalled reader cannot stack a wait onto every line of a burst; once
+that second has passed a line gets a fresh budget again. The writer
+reports the first drop and, when the reader recovers, the number of lines
+lost and how many records were left unterminated. The stderr notes are
+best effort. The first line of every review Job is
+`{"stage":"start","msg":"boop runner starting",…}`; if it is missing,
+the image is not the fixed build.
 Common stages: `start`, `auth`, `clone`, `lfs`, `setup`, `rtk`,
 `runner-budget`, `agents_config`, `skills`, `state`, `resume`,
 `abort`, `retry`, `gate`, `walkthrough`, `pr-narrative`,

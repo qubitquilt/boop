@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 
-import { createFdWriter, makeLogger } from "./log.ts";
+import { createFdWriterForTest, makeLogger } from "./log.ts";
 
 const ctx = {
   prOwner: "qubitquilt",
@@ -104,24 +104,45 @@ test("makeLogger: the writer receives the line before the call returns", () => {
   assert.equal(seen, true);
 });
 
-// --- the default writer's retry loop (BOOP-169 review B1/B2/F1-F3) ----------
+test("makeLogger: an unserializable extra does not throw out of the logger", () => {
+  const { lines, write } = capture();
+  const { log } = makeLogger(ctx, write);
+  const circular: Record<string, unknown> = {};
+  circular.self = circular;
+
+  assert.doesNotThrow(() => log("start", "circular", { circular }));
+  assert.doesNotThrow(() => log("start", "bigint", { n: 1n }));
+
+  assert.equal(lines.length, 2);
+  for (const line of lines) {
+    const obj = JSON.parse(line);
+    assert.equal(obj.stage, "start");
+    assert.equal(obj.msg === "circular" || obj.msg === "bigint", true);
+    assert.equal(obj.circular, undefined);
+    assert.equal(obj.n, undefined);
+  }
+});
+
+// --- the default writer's retry loop (BOOP-169 review B1/B2/F1-F5) ----------
 
 type FakeWrite = {
   write: (fd: number, bytes: Uint8Array, offset: number, length: number) => number;
-  out: () => string;
+  stdout: () => string;
+  stderr: () => string;
   calls: () => number;
 };
 
 // feed: one item per fd-1 call, in order. A number is the byte count the
-// call reports; an Error is thrown. fd 2 (a drop note) is always accepted.
+// call reports; an Error is thrown. fd 2 (a note) is always accepted.
 function fakeStdout(feed: Array<number | Error>): FakeWrite {
-  const chunks: Buffer[] = [];
+  const out: Buffer[] = [];
+  const err: Buffer[] = [];
   let calls = 0;
   return {
     write: (fd, bytes, offset, length) => {
       const chunk = Buffer.from(bytes).subarray(offset, offset + length);
       if (fd !== 1) {
-        chunks.push(chunk);
+        err.push(chunk);
         return length;
       }
       const step = feed[calls];
@@ -129,10 +150,12 @@ function fakeStdout(feed: Array<number | Error>): FakeWrite {
       if (step === undefined) throw new Error("unexpected extra write");
       if (step instanceof Error) throw step;
       if (step <= 0) return step;
-      chunks.push(chunk.subarray(0, Math.min(step, chunk.length)));
-      return Math.min(step, chunk.length);
+      const taken = chunk.subarray(0, Math.min(step, chunk.length));
+      out.push(taken);
+      return taken.length;
     },
-    out: () => Buffer.concat(chunks).toString("utf8"),
+    stdout: () => Buffer.concat(out).toString("utf8"),
+    stderr: () => Buffer.concat(err).toString("utf8"),
     calls: () => calls,
   };
 }
@@ -143,12 +166,12 @@ function eagain(): Error {
 
 // A fake clock: each sleep advances it, so the retry budget is
 // deterministic and the test never waits in real time. `advance` moves it
-// for the time-based re-arm test.
+// for the stall-window tests.
 function clockedWriter(fake: FakeWrite, retryMs: number) {
   let clock = 0;
   let sleeps = 0;
   let drops = 0;
-  const writer = createFdWriter({
+  const writer = createFdWriterForTest({
     write: fake.write,
     retryMs,
     now: () => clock,
@@ -175,7 +198,7 @@ test("createFdWriter retries EAGAIN and delivers the whole line", () => {
   const fake = fakeStdout([eagain(), eagain(), 6]);
   const { writer, sleeps } = clockedWriter(fake, 1000);
   assert.equal(writer("hello\n"), true);
-  assert.equal(fake.out(), "hello\n");
+  assert.equal(fake.stdout(), "hello\n");
   assert.equal(fake.calls(), 3);
   assert.equal(sleeps(), 2);
 });
@@ -184,7 +207,7 @@ test("createFdWriter loops over short writes", () => {
   const fake = fakeStdout([3, 3, 3]);
   const { writer, sleeps } = clockedWriter(fake, 1000);
   assert.equal(writer("abcdef\n"), true);
-  assert.equal(fake.out(), "abcdef\n");
+  assert.equal(fake.stdout(), "abcdef\n");
   assert.equal(fake.calls(), 3);
   assert.equal(sleeps(), 0);
 });
@@ -204,7 +227,7 @@ test("createFdWriter retries the terminator when the reader is still stalled", (
   const fake = fakeStdout([3, eagain(), eagain(), eagain(), eagain(), eagain(), eagain(), eagain(), 1]);
   const { writer, drops } = clockedWriter(fake, 3);
   assert.equal(writer("abcdef\n"), false);
-  assert.equal(fake.out(), "abc\n", "the terminator lands despite the stall");
+  assert.equal(fake.stdout(), "abc\n", "the terminator lands despite the stall");
   assert.equal(drops(), 1);
   assert.equal(fake.calls(), 9);
 });
@@ -217,7 +240,7 @@ test("createFdWriter terminates a partial record after a non-EAGAIN error", () =
   ]);
   const { writer, drops } = clockedWriter(fake, 1000);
   assert.equal(writer("abcdef\n"), false);
-  assert.equal(fake.out(), "abc\n", "the partial record gets a newline terminator");
+  assert.equal(fake.stdout(), "abc\n", "the partial record gets a newline terminator");
   assert.equal(drops(), 1);
 });
 
@@ -232,11 +255,27 @@ test("createFdWriter returns on a non-EAGAIN error at offset zero", () => {
   assert.equal(sleeps(), 0, "EPIPE does not wait out the budget");
 });
 
+test("createFdWriter does not arm the stall window on a closed pipe", () => {
+  // EPIPE on line one, then a second line that needs two retries. If the
+  // closed pipe armed the window, the second line would get one attempt.
+  const fake = fakeStdout([
+    Object.assign(new Error("broken pipe"), { code: "EPIPE" }),
+    eagain(), eagain(), 4,
+  ]);
+  const { writer, sleeps } = clockedWriter(fake, 2);
+  assert.equal(writer("one\n"), false);
+  assert.equal(writer("two\n"), true, "the second line still gets a full budget");
+  assert.equal(fake.calls(), 4);
+  assert.equal(sleeps(), 2);
+});
+
 test("createFdWriter does not spin on a zero-byte return", () => {
+  // The fake throws once its feed is exhausted, so a missing deadline
+  // check shows up as a call-count mismatch, not a hang.
   const fake = fakeStdout([0, 0, 0, 0, 0, 0]);
   const { writer, clock } = clockedWriter(fake, 5);
   assert.equal(writer("x\n"), false);
-  assert.equal(fake.calls(), 6, "one call per millisecond of budget, not an infinite loop");
+  assert.equal(fake.calls(), 6, "one call per millisecond of budget");
   assert.ok(clock() >= 5, "the deadline is checked on a zero-byte return");
 });
 
@@ -246,6 +285,20 @@ test("createFdWriter calls onDrop for every dropped line", () => {
   assert.equal(writer("one\n"), false);
   assert.equal(writer("two\n"), false);
   assert.equal(drops(), 2, "onDrop is not a first-drop-only hook");
+});
+
+test("createFdWriter swallows a throw from onDrop", () => {
+  const fake = fakeStdout([eagain()]);
+  const writer = createFdWriterForTest({
+    write: fake.write,
+    retryMs: 0,
+    now: () => 0,
+    sleep: () => {},
+    onDrop: () => {
+      throw new Error("metric backend down");
+    },
+  });
+  assert.doesNotThrow(() => writer("x\n"));
 });
 
 test("createFdWriter restores a full budget after the stall window", () => {
@@ -279,7 +332,7 @@ test("createFdWriter clears the stall after a recovered line", () => {
   assert.equal(writer("one\n"), false);
   const sleepsAfterOne = sleeps();
   assert.equal(writer("two\n"), true, "a clean write recovers the writer");
-  assert.equal(fake.out(), "two\n");
+  assert.equal(fake.stdout(), "two\n");
   const callsAfterTwo = fake.calls();
   assert.equal(writer("three\n"), false);
   assert.equal(
@@ -294,11 +347,54 @@ test("createFdWriter clears the stall after a recovered line", () => {
   );
 });
 
+test("createFdWriter does not slide the window on a suppressed partial line", () => {
+  // line one stalls at t=2 (retry 2, window ends at t=4). At t=3 a
+  // suppressed line writes 3 bytes then drops; its terminator gets one
+  // attempt, not a fresh second, and the drop must not move the window.
+  const fake = fakeStdout([
+    eagain(), eagain(), eagain(),
+    3, eagain(), eagain(),
+    eagain(), eagain(), eagain(),
+  ]);
+  const { writer, sleeps, advance } = clockedWriter(fake, 2);
+  assert.equal(writer("one\n"), false);
+  assert.equal(sleeps(), 2);
+  advance(1);
+  assert.equal(writer("two\n"), false);
+  assert.equal(
+    sleeps(),
+    2,
+    "the suppressed terminator did not wait out a fresh second",
+  );
+  advance(1);
+  assert.equal(writer("three\n"), false);
+  assert.equal(
+    sleeps(),
+    4,
+    "the window still ends at t=4, so line three retries",
+  );
+});
+
+test("createFdWriter drops a fatal line that lands inside the stall window", () => {
+  // The documented trade-off: a line written in the second after a stall
+  // gets one attempt. A fatal record written there is dropped with the
+  // rest of the burst; this test pins that consequence.
+  const fake = fakeStdout([eagain(), eagain(), eagain(), eagain()]);
+  const { writer } = clockedWriter(fake, 2);
+  assert.equal(writer("one\n"), false);
+  assert.equal(
+    writer(JSON.stringify({ level: "ERROR", stage: "fatal", msg: "runner failed" }) + "\n"),
+    false,
+    "the fatal line is dropped inside the window",
+  );
+  assert.doesNotMatch(fake.stdout(), /fatal/);
+});
+
 test("createFdWriter reports the first drop and the total on recovery", () => {
   // No custom onDrop, so the default stderr notes run through the fake.
   let clock = 0;
   const fake = fakeStdout([eagain(), eagain(), 4]);
-  const writer = createFdWriter({
+  const writer = createFdWriterForTest({
     write: fake.write,
     retryMs: 1,
     now: () => clock,
@@ -307,9 +403,30 @@ test("createFdWriter reports the first drop and the total on recovery", () => {
     },
   });
   assert.equal(writer("one\n"), false);
-  assert.match(fake.out(), /a log line was dropped/);
+  assert.match(fake.stderr(), /a log line was dropped/);
   assert.equal(writer("two\n"), true);
-  assert.match(fake.out(), /1 log line\(s\) dropped while the log reader stalled/);
+  assert.match(fake.stderr(), /1 log line\(s\) dropped while the log reader stalled/);
+  assert.equal(fake.stdout(), "two\n");
+});
+
+test("createFdWriter reports an unterminated record on recovery", () => {
+  let clock = 0;
+  const fake = fakeStdout([eagain(), eagain(), 3, eagain(), eagain(), 6]);
+  const writer = createFdWriterForTest({
+    write: fake.write,
+    retryMs: 1,
+    now: () => clock,
+    sleep: (ms) => {
+      clock += ms;
+    },
+  });
+  assert.equal(writer("one\n"), false);
+  assert.equal(writer("two\n"), false);
+  assert.equal(writer("three\n"), true);
+  assert.match(
+    fake.stderr(),
+    /2 log line\(s\) dropped while the log reader stalled; 1 left unterminated/,
+  );
 });
 
 test("makeLogger swallows a writer's false return", () => {
@@ -322,11 +439,10 @@ test("makeLogger swallows a writer's false return", () => {
   assert.equal(lines.length, 1);
 });
 
-// BOOP-169, end to end through a real pipe. A child process writes a
-// whole waterfall and then exits immediately, the way the runner's fatal
-// and SIGTERM paths do. Every line has to survive the pipe, and the first
-// one has to be `start`.
-test("makeLogger: the container pipe receives every line before process.exit", () => {
+// BOOP-169, end to end through a real pipe. This covers ordering and
+// no loss when the parent drains the pipe as the child writes; the
+// stalled-reader branches are covered by the fake-fd tests above.
+test("makeLogger: a full waterfall survives a draining pipe before process.exit", () => {
   const moduleUrl = new URL("./log.ts", import.meta.url).href;
   const script = `
     const { makeLogger } = await import(${JSON.stringify(moduleUrl)});
