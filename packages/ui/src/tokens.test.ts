@@ -7,7 +7,9 @@ import { fileURLToPath } from "node:url";
 import { contrastRatio } from "./lib/color.ts";
 import { aliases, colors, tokens } from "./tokens.source.ts";
 import { buildTokensCss, THEME_COLORS } from "../scripts/theme-build.ts";
+import { APPS } from "../scripts/inventory.ts";
 import { scanTokens } from "../scripts/token-scan.ts";
+import type { ScanRoot } from "../scripts/token-scan.ts";
 
 /** The repo root, from this file. */
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -280,15 +282,26 @@ describe("the token reads", () => {
       if (partial.complete) {
         throw new Error("an empty root scanned complete");
       }
-      expect([...partial.missingRoots].sort()).toEqual([
-        "apps/web-admin",
-        "apps/web-site",
-        "apps/web-tenant",
-        "packages/ui/src",
-      ]);
+      expect([...partial.missingRoots].sort()).toEqual(
+        ["packages/ui/src", ...APPS.map((app) => app.dir)].sort(),
+      );
     } finally {
       rmSync(empty, { recursive: true, force: true });
     }
+  });
+
+  test("ScanRoot remains a closed union (compile-time guard)", () => {
+    // This assignment is a compile-time guard, not a runtime check.
+    // packages/ui/tsconfig.json includes src/**/*.ts, so the package's
+    // `tsc --noEmit` typecheck covers it. `bun test` alone does not
+    // enforce this; if `dir` widens to `string`, the assignment fails.
+    type ScanRootIsClosed = [ScanRoot] extends [string]
+      ? [string] extends [ScanRoot]
+        ? false
+        : true
+      : false;
+    const scanRootClosedAtCompileTime: ScanRootIsClosed = true;
+    expect(scanRootClosedAtCompileTime).toBe(true);
   });
 });
 

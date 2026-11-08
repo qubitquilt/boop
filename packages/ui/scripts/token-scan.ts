@@ -20,13 +20,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
 import { aliases, tokens } from "../src/tokens.source.ts";
-
-/** The three web apps, and the directory each one lives in. */
-export const APPS = [
-  { name: "web-admin", dir: "apps/web-admin" },
-  { name: "web-tenant", dir: "apps/web-tenant" },
-  { name: "web-site", dir: "apps/web-site" },
-] as const;
+import { APPS } from "./inventory.ts";
 
 /**
  * The roots the scan reads: the shared package and the three apps.
