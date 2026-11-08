@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 
 import { createFdWriterForTest, makeLogger } from "./log.ts";
 
@@ -59,11 +59,8 @@ test("makeLogger works with partial ctx (no prHeadSha)", () => {
   assert.equal(obj.sha, "");
 });
 
-// BOOP-169: the regression this ticket exists for. A run's stdout must
-// begin with the boot line, not with the post-summary tail. The writer
-// below stands in for the container's stdout: it is called once per line,
-// synchronously, and the assertion pins the first line of a full staged
-// waterfall to `start`.
+// Stage order through a capture sink. This pins the order the pipeline
+// emits; the fd-writer path is covered below and by the pipe tests.
 test("makeLogger: a staged waterfall writes start first and every stage in order", () => {
   const { lines, write } = capture();
   const { log } = makeLogger(ctx, write);
@@ -89,7 +86,48 @@ test("makeLogger: a staged waterfall writes start first and every stage in order
     "openrouter",
     "done",
   ]);
-  assert.equal(stages[0], "start", "the first line kubectl logs shows is the boot line");
+  assert.equal(stages[0], "start");
+});
+
+// The BOOP-169 regression through the production writer: a staged
+// waterfall that meets EAGAIN still starts with `start` and keeps every
+// stage. This is the path the capture sink above cannot exercise.
+test("the fd writer delivers a staged waterfall through EAGAIN, start first", () => {
+  const chunks: Buffer[] = [];
+  let calls = 0;
+  let sleeps = 0;
+  const writer = createFdWriterForTest({
+    fdWrite: (_fd, bytes, offset, length) => {
+      if (calls++ < 2) throw eagain();
+      const chunk = Buffer.from(bytes).subarray(offset, offset + length);
+      chunks.push(chunk);
+      return length;
+    },
+    retryMs: 10,
+    now: () => 0,
+    sleep: () => {
+      sleeps++;
+    },
+    note: () => {},
+    onDrop: () => {},
+  });
+  const { log } = makeLogger(ctx, writer);
+
+  log("start", "boop runner starting");
+  log("rtk", "adapter initialised");
+  log("classify", "classified PR");
+  log("dispatch", "picked experts");
+  log("expert", "starting");
+  log("openrouter", "sending completion");
+  log("done", "summary comment posted");
+
+  const lines = Buffer.concat(chunks).toString("utf8").trim().split("\n");
+  assert.equal(sleeps, 2, "the first line waited out two EAGAINs");
+  assert.equal(JSON.parse(lines[0]!).stage, "start", "the first delivered line is start");
+  assert.deepEqual(
+    lines.map((line) => JSON.parse(line).stage),
+    ["start", "rtk", "classify", "dispatch", "expert", "openrouter", "done"],
+  );
 });
 
 // The write itself is synchronous: the line is in the sink before the
@@ -106,22 +144,13 @@ test("makeLogger: the writer receives the line before the call returns", () => {
 
 test("makeLogger: an unserializable extra does not throw out of the logger", () => {
   const { lines, write } = capture();
-  const { log } = makeLogger(ctx, write);
+  const notes: string[] = [];
+  const { log } = makeLogger(ctx, write, (text) => notes.push(text));
   const circular: Record<string, unknown> = {};
   circular.self = circular;
 
-  const realWrite = process.stderr.write;
-  const notes: string[] = [];
-  process.stderr.write = ((chunk: string | Uint8Array) => {
-    notes.push(String(chunk));
-    return true;
-  }) as typeof process.stderr.write;
-  try {
-    assert.doesNotThrow(() => log("start", "circular", { circular }));
-    assert.doesNotThrow(() => log("start", "bigint", { n: 1n }));
-  } finally {
-    process.stderr.write = realWrite;
-  }
+  assert.doesNotThrow(() => log("start", "circular", { circular }));
+  assert.doesNotThrow(() => log("start", "bigint", { n: 1n }));
 
   assert.equal(lines.length, 2);
   for (const line of lines) {
@@ -140,7 +169,7 @@ test("makeLogger: an unserializable extra does not throw out of the logger", () 
   );
 });
 
-// --- the default writer's retry loop (BOOP-169 review B1/B2/F1-F5) ----------
+// --- the default writer's retry loop ----------------------------------------
 
 type FakeWrite = {
   write: (fd: number, bytes: Uint8Array, offset: number, length: number) => number;
@@ -197,7 +226,7 @@ function clockedWriter(fake: FakeWrite, retryMs: number) {
   let sleeps = 0;
   let drops = 0;
   const writer = createFdWriterForTest({
-    write: fake.write,
+    fdWrite: fake.write,
     retryMs,
     now: () => clock,
     sleep: (ms) => {
@@ -314,11 +343,11 @@ test("createFdWriter calls onDrop for every dropped line", () => {
 });
 
 test("createFdWriter passes the drop outcome to onDrop", () => {
-  const seen: Array<{ partial: boolean; terminated: boolean }> = [];
+  const seen: Array<{ partial: boolean; termination: string }> = [];
   const run = (feed: Array<number | Error>, line: string) => {
     const fake = fakeStdout(feed);
     const writer = createFdWriterForTest({
-      write: fake.write,
+      fdWrite: fake.write,
       retryMs: 0,
       now: () => 0,
       sleep: () => {},
@@ -331,9 +360,9 @@ test("createFdWriter passes the drop outcome to onDrop", () => {
   run([3, eagain(), 1], "abcdef\n");          // partial, terminator lands
   run([3, eagain(), eagain()], "abcdef\n");   // partial, terminator fails
   assert.deepEqual(seen, [
-    { partial: false, terminated: true },
-    { partial: true, terminated: true },
-    { partial: true, terminated: false },
+    { partial: false, termination: "not-needed" },
+    { partial: true, termination: "landed" },
+    { partial: true, termination: "failed" },
   ]);
 });
 
@@ -341,7 +370,7 @@ test("createFdWriter swallows a throw from onDrop and notes it", () => {
   const fake = fakeStdout([eagain()]);
   const notes: string[] = [];
   const writer = createFdWriterForTest({
-    write: fake.write,
+    fdWrite: fake.write,
     retryMs: 0,
     now: () => 0,
     sleep: () => {},
@@ -354,13 +383,27 @@ test("createFdWriter swallows a throw from onDrop and notes it", () => {
   assert.match(notes.join(""), /the onDrop hook threw/);
 });
 
+test("createFdWriter swallows a throw from an injected note sink", () => {
+  const fake = fakeStdout([eagain()]);
+  const writer = createFdWriterForTest({
+    fdWrite: fake.write,
+    retryMs: 0,
+    now: () => 0,
+    sleep: () => {},
+    note: () => {
+      throw new Error("note sink down");
+    },
+  });
+  assert.doesNotThrow(() => writer("x\n"));
+});
+
 test("createFdWriter keeps the stderr notes when a custom onDrop is supplied", () => {
   let clock = 0;
   const fake = fakeStdout([eagain(), eagain(), 4]);
   const notes: string[] = [];
   let drops = 0;
   const writer = createFdWriterForTest({
-    write: fake.write,
+    fdWrite: fake.write,
     retryMs: 1,
     now: () => clock,
     sleep: (ms) => {
@@ -397,31 +440,25 @@ test("createFdWriter restores a full budget after the stall window", () => {
   assert.equal(drops(), 3);
 });
 
-test("createFdWriter clears the stall after a recovered line", () => {
-  // line one stalls at t=2 (retry 2); line two lands at t=2 and clears
-  // the stall; line three must then get a full budget again.
+test("createFdWriter keeps the throttle until the window expires", () => {
+  // A successful line inside the window does not end it early; the next
+  // line is still throttled, and only a line after stallUntil retries.
   const fake = fakeStdout([
     eagain(), eagain(), eagain(),
     4,
+    eagain(),
     eagain(), eagain(), eagain(),
   ]);
-  const { writer, sleeps } = clockedWriter(fake, 2);
+  const { writer, sleeps, advance } = clockedWriter(fake, 2);
   assert.equal(writer("one\n"), false);
-  const sleepsAfterOne = sleeps();
-  assert.equal(writer("two\n"), true, "a clean write recovers the writer");
-  assert.equal(fake.stdout(), "two\n");
-  const callsAfterTwo = fake.calls();
-  assert.equal(writer("three\n"), false);
-  assert.equal(
-    fake.calls() - callsAfterTwo,
-    3,
-    "the post-recovery line made three attempts, not one",
-  );
-  assert.equal(
-    sleeps() - sleepsAfterOne,
-    2,
-    "the post-recovery line spent its own budget",
-  );
+  assert.equal(sleeps(), 2);
+  assert.equal(writer("two\n"), true, "a clean line inside the window");
+  assert.equal(sleeps(), 2, "the window did not clear on the clean line");
+  assert.equal(writer("three\n"), false, "the next line is still one attempt");
+  assert.equal(sleeps(), 2);
+  advance(2);
+  assert.equal(writer("four\n"), false);
+  assert.equal(sleeps(), 4, "after the window a line retries again");
 });
 
 test("createFdWriter does not slide the window on a suppressed partial line", () => {
@@ -480,6 +517,7 @@ test("createFdWriter drops a fatal line that lands inside the stall window", () 
     false,
     "the fatal line is dropped inside the window",
   );
+  assert.equal(fake.calls(), 4, "the fatal line got one attempt, not a retry budget");
   assert.doesNotMatch(fake.stdout(), /fatal/);
 });
 
@@ -488,7 +526,7 @@ test("createFdWriter reports the first drop and the total on recovery", () => {
   let clock = 0;
   const fake = fakeStdout([eagain(), eagain(), 4]);
   const writer = createFdWriterForTest({
-    write: fake.write,
+    fdWrite: fake.write,
     retryMs: 1,
     now: () => clock,
     sleep: (ms) => {
@@ -507,7 +545,7 @@ test("createFdWriter reports an unterminated record on recovery", () => {
   let clock = 0;
   const fake = fakeStdout([eagain(), eagain(), 3, eagain(), eagain(), 6]);
   const writer = createFdWriterForTest({
-    write: fake.write,
+    fdWrite: fake.write,
     retryMs: 1,
     now: () => clock,
     sleep: (ms) => {
@@ -524,6 +562,10 @@ test("createFdWriter reports an unterminated record on recovery", () => {
   );
 });
 
+test("the logger installs a stderr error listener", () => {
+  assert.ok(process.stderr.listenerCount("error") >= 1);
+});
+
 test("makeLogger swallows a writer's false return", () => {
   const { lines } = capture();
   const { log } = makeLogger(ctx, (line) => {
@@ -534,9 +576,9 @@ test("makeLogger swallows a writer's false return", () => {
   assert.equal(lines.length, 1);
 });
 
-// BOOP-169, end to end through a real pipe. This covers ordering and
-// no loss when the parent drains the pipe as the child writes; the
-// stalled-reader branches are covered by the fake-fd tests above.
+// BOOP-169, end to end through a real pipe. This covers ordering and no
+// loss when the parent drains the pipe as the child writes; the stalled
+// path is covered by the fake-fd tests and the stalled-pipe test below.
 test("makeLogger: a full waterfall survives a draining pipe before process.exit", () => {
   const moduleUrl = new URL("./log.ts", import.meta.url).href;
   const script = `
@@ -559,4 +601,55 @@ test("makeLogger: a full waterfall survives a draining pipe before process.exit"
   assert.equal(lines.length, 302, "start + 300 stages + done all reach the pipe");
   assert.equal(JSON.parse(lines[0]!).stage, "start", "the pipe's first line is the boot line");
   assert.equal(JSON.parse(lines[lines.length - 1]!).stage, "done");
+});
+
+// BOOP-169 on a real stalled pipe: the child's fd 1 is a pipe whose
+// reader is paused past the line budget, so the default writer sees
+// EAGAIN, drops the huge line after the bounded wait, and still delivers
+// the later line once the reader resumes.
+test("makeLogger: a real stalled pipe drops the burst and recovers", () => {
+  const moduleUrl = new URL("./log.ts", import.meta.url).href;
+  const script = `
+    const { makeLogger } = await import(${JSON.stringify(moduleUrl)});
+    const ctx = { prOwner: "o", prRepo: "r", prNumber: "1", prHeadSha: "abc" };
+    const { log } = makeLogger(ctx);
+    log("start", "boop runner starting");
+    log("stage", "huge", { filler: "x".repeat(1_000_000) });
+    setTimeout(() => {
+      log("done", "summary comment posted");
+      process.exit(0);
+    }, 3000);
+  `;
+  const child = spawn(process.execPath, [
+    "--experimental-strip-types",
+    "--no-warnings",
+    "--input-type=module",
+    "-e",
+    script,
+  ], { stdio: ["ignore", "pipe", "pipe"] });
+  let stdout = "";
+  let stderr = "";
+  const out = child.stdout!;
+  out.pause();
+  const resume = setTimeout(() => {
+    out.on("data", (chunk: Buffer) => {
+      stdout += chunk.toString();
+    });
+    out.resume();
+  }, 1500);
+  const killer = setTimeout(() => child.kill("SIGKILL"), 8000);
+  child.stderr!.on("data", (chunk: Buffer) => {
+    stderr += chunk.toString();
+  });
+  const exit = new Promise<number | null>((resolve) => {
+    child.on("exit", (code) => resolve(code));
+  });
+  return exit.then((code) => {
+    clearTimeout(resume);
+    clearTimeout(killer);
+    assert.equal(code, 0);
+    assert.match(stderr, /a log line was dropped/, "the drop is reported");
+    assert.match(stdout, /"stage":"start"/, "the boot line landed");
+    assert.match(stdout, /"stage":"done"/, "the line after the window landed");
+  });
 });

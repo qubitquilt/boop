@@ -100,7 +100,7 @@ type RunOverrides = Overrides & Partial<Pick<Deps,
   // capture function to assert the delivered waterfall. It reaches the
   // review, init, and retro loggers; the fatal path after run() rejects
   // has no overrides to thread and keeps the default writer.
-  logWrite?: LogWriter;
+  logWriter?: LogWriter;
 };
 
 function makeDeps(
@@ -205,7 +205,7 @@ export async function run(
   // the init path along with the review path.
   if (env.BOOP_INIT_MODE === "1") {
     const initCtx = loadConfig(env);
-    const log = makeLogger(initCtx, overrides.logWrite);
+    const log = makeLogger(initCtx, overrides.logWriter);
     const cleanup = createCleanupRegistry({ errlog: log.errlog });
     const initFs = (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike);
     let installToken = env.BOOP_INSTALLATION_TOKEN || env.BOOP_LOCAL_INSTALLATION_TOKEN || "";
@@ -269,7 +269,7 @@ export async function run(
   // the review path byte-identical.
   if (env.BOOP_RETRO_MODE === "1") {
     const retroCtx = loadConfig(env);
-    const retroLog = makeLogger(retroLoggerCtx(env), overrides.logWrite);
+    const retroLog = makeLogger(retroLoggerCtx(env), overrides.logWriter);
     const retroCleanup = createCleanupRegistry({ errlog: retroLog.errlog });
     // A throw on failure is load-bearing, exactly as init mode does: K8s
     // surfaces the failed Job, and there is no runs row to update.
@@ -296,7 +296,7 @@ export async function run(
   // run (a re-review gets its own -r{N} name). A plain UUID is the
   // last resort for a caller with neither env var.
   ctx.reviewId = env.BOOP_REVIEW_ID || env.BOOP_JOB_NAME || randomUUID();
-  const log = makeLogger(ctx, overrides.logWrite);
+  const log = makeLogger(ctx, overrides.logWriter);
   const cleanup = createCleanupRegistry({ errlog: log.errlog });
   const credentialPaths = await createCredentialPaths(cleanup, ctx.repoDir);
   try {

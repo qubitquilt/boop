@@ -2260,7 +2260,7 @@ test("run: the delivered log begins with start and keeps the stage waterfall (BO
   const octokit = fakeOctokit();
   const overrides = standardOverrides({
     makeOctokit: () => octokit,
-    logWrite: (line: string) => {
+    logWriter: (line: string) => {
       lines.push(line);
       return true;
     },
