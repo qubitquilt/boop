@@ -36,14 +36,29 @@ type LogExtra = Record<string, unknown> | undefined;
 // writes it to fd 1 synchronously.
 export type LogWriter = (line: string) => void;
 
-// `writeSync` on a pipe that a reader has closed (a pod whose log stream
-// is gone) throws EPIPE. A log line must never fail a review, so the
-// failure is swallowed: there is nowhere left to report it.
+// Node puts a piped stdout into non-blocking mode, so writeSync can
+// report EAGAIN while the container's log reader catches up. Retry in
+// place for a short, bounded window rather than dropping the line; a
+// closed pipe (EPIPE) and a reader that never drains both end the wait.
+const WRITE_RETRY_MS = 1_000;
+const WRITE_RETRY_CELL = new Int32Array(new SharedArrayBuffer(4));
+
 function defaultWriter(line: string): void {
-  try {
-    writeSync(1, line);
-  } catch {
-    // See above.
+  const bytes = Buffer.from(line);
+  let offset = 0;
+  const deadline = Date.now() + WRITE_RETRY_MS;
+  while (offset < bytes.length) {
+    try {
+      offset += writeSync(1, bytes, offset, bytes.length - offset);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "EAGAIN" && Date.now() < deadline) {
+        Atomics.wait(WRITE_RETRY_CELL, 0, 0, 1);
+        continue;
+      }
+      // A log line must never fail a review, and there is nowhere left
+      // to report a write that could not land.
+      return;
+    }
   }
 }
 
