@@ -3350,10 +3350,12 @@ kubectl describe job -n dev-tools boop-<owner>-<repo>-<N>-<sha7>
 
 The runner logs JSON to stdout with a `stage` field per line. Each
 line is written synchronously to fd 1 (`lib/log.ts`), not queued on the
-async `process.stdout` pipe: the first line of every review Job is
-`{"stage":"start","msg":"boop runner starting",…}`, and the stage
-waterfall reaches `kubectl logs` before the process can exit. If the
-first line is missing, the image is not the fixed build.
+async `process.stdout` pipe. If the container's log reader stalls, the
+writer waits at most one second for the line, then drops it (terminating
+a partial record with a newline so the next line still parses) and stops
+waiting on later lines until one lands whole. The first line of every
+review Job is `{"stage":"start","msg":"boop runner starting",…}`; if it
+is missing, the image is not the fixed build.
 Common stages: `start`, `auth`, `clone`, `lfs`, `setup`, `rtk`,
 `runner-budget`, `agents_config`, `skills`, `state`, `resume`,
 `abort`, `retry`, `gate`, `walkthrough`, `pr-narrative`,

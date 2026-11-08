@@ -28,7 +28,7 @@ import { configureResolvedSkills } from "./lib/experts/registry.ts";
 import { configurePRTypeExperts } from "./lib/experts/pr_type_pools.ts";
 
 import { loadConfig } from "./lib/config.ts";
-import { makeLogger } from "./lib/log.ts";
+import { makeLogger, type LogWriter } from "./lib/log.ts";
 import { OctokitSlot, StatusCommentSlot } from "./lib/slots.ts";
 import { assertSafeRef, assertSafeSha, readSecretFile } from "./lib/security.ts";
 import { createCleanupRegistry, createCredentialPaths, cloneRepo } from "./lib/git.ts";
@@ -98,7 +98,7 @@ type RunOverrides = Overrides & Partial<Pick<Deps,
   // BOOP-169: the logger's stdout writer. Production leaves this unset,
   // so makeLogger writes each line synchronously to fd 1. Tests pass a
   // capture function to assert the delivered waterfall.
-  logWrite?: (line: string) => void;
+  logWrite?: LogWriter;
 };
 
 function makeDeps(
