@@ -71,29 +71,33 @@ make_root "${root}" "$(config_with "${DIGEST_A}")" \
   "images:
   - name: ghcr.io/qubitquilt/boop-web-site
     newTag: latest"
+log="${work}/missing.log"
 rc=0
-out="$(VERIFY_LOG="${work}/missing.log" VERIFY_EXIT=0 bash "${CHECK}" "${root}" 2>&1)" || rc=$?
+out="$(VERIFY_LOG="${log}" VERIFY_EXIT=0 bash "${CHECK}" "${root}" 2>&1)" || rc=$?
 [ "${rc}" -eq 1 ] || fail "missing pin should exit 1, got ${rc}: ${out}"
 printf '%s\n' "${out}" | grep -qF "missing digest pin for ghcr.io/qubitquilt/boop-web-site" \
   || fail "missing pin was not named: ${out}"
 printf '%s\n' "${out}" | grep -qF "apps/k8s/overlays/pugquilt/kustomization.yaml" \
   || fail "missing pin did not name its file: ${out}"
-echo "ok: a tag-only entry fails as a missing pin"
+grep -qxF "ghcr.io/qubitquilt/boop-runner ${DIGEST_A}" "${log}" \
+  || fail "valid runner pin was not verified: $(cat "${log}")"
+[ "$(wc -l < "${log}" | tr -d ' ')" -eq 1 ] \
+  || fail "tag-only web pin reached the verifier: $(cat "${log}")"
+echo "ok: a tag-only entry fails as a missing pin without reaching the verifier"
 
 # --- 3. a malformed digest fails as a finding -----------------------------
 root="${work}/malformed"
-make_root "${root}" "$(config_with 'sha256:short')" \
-  "images:
-  - name: ghcr.io/qubitquilt/boop-web-site
-    digest: ${DIGEST_C}"
+make_root "${root}" "$(config_with 'sha256:short')" "images:"
+log="${work}/malformed.log"
 rc=0
-out="$(VERIFY_LOG="${work}/malformed.log" VERIFY_EXIT=0 bash "${CHECK}" "${root}" 2>&1)" || rc=$?
+out="$(VERIFY_LOG="${log}" VERIFY_EXIT=0 bash "${CHECK}" "${root}" 2>&1)" || rc=$?
 [ "${rc}" -eq 1 ] || fail "malformed digest should exit 1, got ${rc}: ${out}"
 printf '%s\n' "${out}" | grep -qF "malformed digest 'sha256:short'" \
   || fail "malformed digest was not named: ${out}"
 printf '%s\n' "${out}" | grep -qF "apps/k8s/base/config.yaml" \
   || fail "malformed digest did not name its file: ${out}"
-echo "ok: a malformed digest fails as a finding"
+[ ! -s "${log}" ] || fail "malformed digest reached the verifier: $(cat "${log}")"
+echo "ok: a malformed digest fails without reaching the verifier"
 
 # --- 4. a digest the verifier rejects names ref, digest and file ----------
 root="${work}/unserved"
@@ -145,7 +149,47 @@ if grep -qxF "ghcr.io/qubitquilt/boop-receiver ${DIGEST_B}" "${log}"; then
 fi
 echo "ok: newName is used as the effective repository"
 
-# --- 7. missing JOB_IMAGE -> exit 1, not a skip --------------------------
+# --- 7. column-zero image list items stay inside the images block ---------
+root="${work}/column-zero"
+make_root "${root}" "$(config_with "${DIGEST_A}")" \
+  "images:
+- name: ghcr.io/qubitquilt/boop-receiver
+  digest: ${DIGEST_B}
+- name: ghcr.io/qubitquilt/boop-web-site
+  newTag: latest
+labels:
+  cluster: fixture"
+log="${work}/column-zero.log"
+rc=0
+out="$(VERIFY_LOG="${log}" VERIFY_EXIT=0 bash "${CHECK}" "${root}" 2>&1)" || rc=$?
+[ "${rc}" -eq 1 ] || fail "column-zero tag-only entry should exit 1, got ${rc}: ${out}"
+printf '%s\n' "${out}" | grep -qF "missing digest pin for ghcr.io/qubitquilt/boop-web-site" \
+  || fail "column-zero tag-only item was dropped: ${out}"
+grep -qxF "ghcr.io/qubitquilt/boop-receiver ${DIGEST_B}" "${log}" \
+  || fail "column-zero receiver pin was not verified: $(cat "${log}")"
+[ "$(wc -l < "${log}" | tr -d ' ')" -eq 2 ] \
+  || fail "column-zero tag-only web pin reached the verifier: $(cat "${log}")"
+echo "ok: column-zero list items are extracted and later missing pins fail"
+
+# --- 8. an overlay digest without any image name is a finding -------------
+root="${work}/nameless"
+make_root "${root}" "$(config_with "${DIGEST_A}")" \
+  "images:
+  - digest: ${DIGEST_B}"
+log="${work}/nameless.log"
+rc=0
+out="$(VERIFY_LOG="${log}" VERIFY_EXIT=0 bash "${CHECK}" "${root}" 2>&1)" || rc=$?
+[ "${rc}" -eq 1 ] || fail "nameless pin should exit 1, got ${rc}: ${out}"
+printf '%s\n' "${out}" | grep -qF "missing image name for digest pin '${DIGEST_B}'" \
+  || fail "nameless pin finding did not name its digest: ${out}"
+if printf '%s\n' "${out}" | grep -qF "<unknown>"; then
+  fail "nameless pin reported a fake repository: ${out}"
+fi
+[ "$(wc -l < "${log}" | tr -d ' ')" -eq 1 ] \
+  || fail "nameless pin reached the verifier: $(cat "${log}")"
+echo "ok: a nameless digest fails with a specific finding and is not verified"
+
+# --- 9. missing JOB_IMAGE -> exit 1, not a skip --------------------------
 root="${work}/no-job-image"
 make_root "${root}" "apiVersion: v1
 kind: ConfigMap

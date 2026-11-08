@@ -66,11 +66,11 @@ extract_pins() {
     }
     function flush() {
       if (!open) return
-      printf "%s\t%s\t%s\n", (effective() != "" ? effective() : "<unknown>"), (digest != "" ? digest : "MISSING"), file
+      printf "%s\t%s\t%s\n", (effective() != "" ? effective() : "MISSING"), (digest != "" ? digest : "MISSING"), file
       open = 0; name = ""; newname = ""; digest = ""
     }
     /^images:/ { in_images = 1; next }
-    in_images && /^[^[:space:]]/ { flush(); in_images = 0; next }
+    in_images && /^[A-Za-z_][A-Za-z0-9_-]*:/ { flush(); in_images = 0; next }
     in_images {
       line = $0
       if (line ~ /^[[:space:]]*-[[:space:]]*/) {
@@ -105,6 +105,12 @@ fi
 status=0
 while IFS=$'\t' read -r image digest file; do
   [ -z "${image}" ] && continue
+
+  if [ "${image}" = "MISSING" ]; then
+    echo "::error file=${file}::missing image name for digest pin '${digest}'"
+    status=1
+    continue
+  fi
 
   if [ "${digest}" = "MISSING" ] || [ -z "${digest}" ]; then
     echo "::error file=${file}::missing digest pin for ${image}"
