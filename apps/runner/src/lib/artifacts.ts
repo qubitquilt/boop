@@ -218,6 +218,8 @@ export interface ArtifactEnvelope {
    * summary rides inline on the /index POST.
    */
   indexPayload?: unknown;
+  /** Number of entries in the end-of-run artifact ledger. */
+  indexEntryCount?: number;
   /** Require the presigned object key to retain the event's exact filename. */
   verifyFilename?: boolean;
 }
@@ -289,6 +291,7 @@ export async function uploadArtifact(
       // bytes out of object storage. Absent for every other
       // kind — the JSON key is omitted, not null.
       ...(envelope.indexPayload !== undefined ? { summary: envelope.indexPayload } : {}),
+      ...(envelope.indexEntryCount !== undefined ? { index_entry_count: envelope.indexEntryCount } : {}),
     });
     state.recordSuccess();
     return true;
@@ -338,13 +341,34 @@ export class ArtifactState {
   }
 }
 
+type PromptResponseEntry = {
+  stage: string;
+  prompt: unknown;
+  response: unknown;
+  tokenUsage: unknown;
+  model?: string;
+  temperature?: number | null;
+  system?: string;
+};
+
+function encodePromptResponse(entry: PromptResponseEntry): { prompt: Uint8Array; response: Uint8Array } {
+  const metadata = {
+    stage: entry.stage,
+    token_usage: entry.tokenUsage,
+    ...(entry.model !== undefined ? { model: entry.model } : {}),
+    ...(typeof entry.temperature === "number" ? { temperature: entry.temperature } : {}),
+    recorded_at: new Date().toISOString(),
+  };
+  const encoder = new TextEncoder();
+  return {
+    prompt: encoder.encode(JSON.stringify({ ...metadata, ...(entry.system !== undefined ? { system: entry.system } : {}), prompt: entry.prompt })),
+    response: encoder.encode(JSON.stringify({ ...metadata, response: entry.response })),
+  };
+}
+
 /**
- * Record a complete prompt + response + token usage
- * payload as JSON artifacts (one `prompt` upload + one
- * `response` upload, same envelope bytes). BOOP-19
- * calls this from the SDK wrapper after every LLM call
- * returns; `model` + `temperature` ride the payload so
- * the bundle is replayable.
+ * Record separate prompt and response JSON artifacts. Both carry call
+ * metadata; the prompt alone carries the system and prompt content.
  */
 export async function recordPromptResponse(
   envelope: {
@@ -364,25 +388,13 @@ export async function recordPromptResponse(
   state: ArtifactState,
   log: LogFn,
 ): Promise<void> {
-  const payload = {
-    stage: envelope.stage,
-    ...(envelope.system !== undefined ? { system: envelope.system } : {}),
-    prompt: envelope.prompt,
-    response: envelope.response,
-    token_usage: envelope.tokenUsage,
-    ...(envelope.model !== undefined ? { model: envelope.model } : {}),
-    ...(typeof envelope.temperature === "number"
-      ? { temperature: envelope.temperature }
-      : {}),
-    recorded_at: new Date().toISOString(),
-  };
-  const bytes = new TextEncoder().encode(JSON.stringify(payload));
-  log("artifacts", "capture prompt/response", { stage: envelope.stage, bytes: bytes.byteLength });
+  const bytes = encodePromptResponse(envelope);
+  log("artifacts", "capture prompt/response", { stage: envelope.stage, bytes: bytes.prompt.byteLength });
   await uploadArtifact(
     {
       kind: "prompt",
       filename: `${envelope.stage}-prompt.json`,
-      bytes,
+      bytes: bytes.prompt,
     },
     ctx,
     deps,
@@ -392,7 +404,7 @@ export async function recordPromptResponse(
     {
       kind: "response",
       filename: `${envelope.stage}-response.json`,
-      bytes,
+      bytes: bytes.response,
     },
     ctx,
     deps,
@@ -614,8 +626,7 @@ export interface ArtifactsRuntime {
   /**
    * Await every pending upload, then post the batched
    * end-of-run index artifact (kind `telemetry`, the
-   * catch-all upload kind). A no-op when nothing was
-   * captured.
+   * catch-all upload kind), even when nothing was captured.
    */
   flush(): Promise<void>;
   /**
@@ -748,20 +759,11 @@ export function createArtifactsRuntime(
 
   return {
     recordPromptResponse(entry, options) {
-      const payload = {
-        stage: entry.stage,
-        prompt: entry.prompt,
-        response: entry.response,
-        token_usage: entry.tokenUsage,
-        ...(entry.model ? { model: entry.model } : {}),
-        ...(typeof entry.temperature === "number" ? { temperature: entry.temperature } : {}),
-        recorded_at: new Date().toISOString(),
-      };
-      const bytes = new TextEncoder().encode(JSON.stringify(payload));
+      const bytes = encodePromptResponse(entry);
       const stamp = artifactStamp();
-      void recordArtifact("prompt", `${entry.stage}-${stamp}-prompt.json`, bytes, undefined, false, options?.location);
+      void recordArtifact("prompt", `${entry.stage}-${stamp}-prompt.json`, bytes.prompt, undefined, false, options?.location);
       const filename = options?.eventReference ? `model-${randomUUID()}-response.json` : `${entry.stage}-${stamp}-response.json`;
-      return recordArtifact("response", filename, bytes, undefined, options?.eventReference, options?.location).then((ok) =>
+      return recordArtifact("response", filename, bytes.response, undefined, options?.eventReference, options?.location).then((ok) =>
         ok ? { kind: "response", filename } : undefined);
     },
     recordToolInvocation(entry, options) {
@@ -814,14 +816,18 @@ export function createArtifactsRuntime(
       // through uploadArtifact; the batch here is the
       // 222e end-of-run ledger with byte counts + digest.
       await Promise.all(pending);
-      if (index.length === 0) return;
       const batch = {
         job_name: ctx.jobName,
         artifacts: index,
         recorded_at: new Date().toISOString(),
       };
       await uploadArtifact(
-        { kind: "telemetry", filename: "artifact-index.json", bytes: new TextEncoder().encode(JSON.stringify(batch)) },
+        {
+          kind: "telemetry",
+          filename: "artifact-index.json",
+          bytes: new TextEncoder().encode(JSON.stringify(batch)),
+          indexEntryCount: batch.artifacts.length,
+        },
         ctx,
         deps,
         state,
