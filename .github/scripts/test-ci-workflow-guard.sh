@@ -358,7 +358,9 @@ on:
   workflow_dispatch:
 jobs:
   build:
-    runs-on: boop-bench-amd64
+    runs-on:
+      group: boop-bench-amd64
+      labels: boop-bench-amd64
     steps:
       - run: echo trusted
 YAML
@@ -374,7 +376,9 @@ on:
     branches: [main]
 jobs:
   build:
-    runs-on: boop-bench-amd64
+    runs-on:
+      group: boop-bench-amd64
+      labels: boop-bench-amd64
     steps:
       - run: echo trusted
 YAML

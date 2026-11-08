@@ -184,10 +184,11 @@ point; the four amd64 toolchain pins are ARG defaults in the
 Dockerfile.
 
 BOOP-460 builds this image on the dedicated native x86-64
-`boop-bench-amd64` runner, without QEMU emulation. The
-`build-runner-bench` workflow publishes on trusted main-branch and
-manual runs and records the immutable registry digest. Its smoke
-invocation confirms the image starts and rejects missing benchmark
+`boop-bench-amd64` runner, without QEMU emulation. The workflow is
+manual-only on `main`. GitHub's organization runner group restricts it
+to this repository and workflow; the repository guard also rejects
+accidental label reuse and pull-request triggers. Its smoke records the
+image digest and confirms the image starts and rejects missing benchmark
 inputs before any model requests. The Harbor job remains separate and
 is gated by its checker and approved model credentials.
 
@@ -200,20 +201,22 @@ runbook — see the BOOP-402 slices. Nothing here yet writes into
 
 ## Native AMD64 image build (BOOP-460)
 
-The `build-runner-bench` workflow runs only on `boop-bench-amd64`, a
-single ephemeral ARC runner pinned to node 7. Its Docker-in-Docker daemon
-uses a pod-local Unix socket and ephemeral storage; it does not install a
-second Docker runtime on the K3s host or expose a Docker TCP endpoint. The
-scale set tolerates only node 7's onboarding taint. This workflow has no
-`pull_request` trigger, because its runner sidecar is privileged.
+The `build-runner-bench` workflow runs in the GitHub `boop-bench-amd64`
+runner group and requests its matching label. The group is restricted to
+this repository and this workflow on `main`. Its single ephemeral ARC
+runner is pinned to node 7. Its Docker-in-Docker daemon uses a pod-local
+Unix socket and ephemeral storage; it does not install a second Docker
+runtime on the K3s host or expose a Docker TCP endpoint. The scale set
+tolerates only node 7's onboarding taint. The workflow is manual-only
+because its runner sidecar is privileged.
 
-On a push to `main`, or a manual dispatch against `main`, the workflow
-builds the native `linux/amd64` bench target, pushes a commit-tagged image
-to GHCR, records the returned immutable digest, and starts that digest with
-no benchmark inputs. The smoke must fail with the adapter's `missing
-RB_HEAD` contract error, not an architecture or runtime error. It makes no
-review or judge requests. Review the digest in the workflow summary before
-using it in the Harbor agent configuration.
+A manual dispatch against `main` builds the native `linux/amd64` bench
+target, pushes a commit-tagged image to GHCR, records the returned
+immutable digest, and starts that digest with no benchmark inputs. The
+smoke must fail with the adapter's `missing RB_HEAD` contract error, not
+an architecture or runtime error. It makes no review or judge requests.
+Review the digest in the workflow summary before using it in the Harbor
+agent configuration.
 
 The `build-runner-bench` job is an image-build path, not the benchmark
 ladder. A model run still requires the BOOP-461 Harbor adapter, the

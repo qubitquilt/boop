@@ -10,7 +10,7 @@
 #      pull request based on a topic branch — every stacked pull
 #      request — never queued the workflow at all.
 #   3. Only build-runner-bench.yaml can request the privileged AMD64
-#      runner, and that workflow must never run on pull_request events.
+#      runner group. Only its dedicated manual workflow may target that group.
 #
 # The scans are textual: the runner pod ships no YAML library, and
 # `grep` over fixed patterns is enough. The privileged AMD64 runner is
@@ -195,13 +195,13 @@ scan_bench_runner_isolation() {
     file="${line%%:*}"
     text="${line#*:}"
     text="${text#*:}"
-    if [ "${file}" != "${allowed}" ] || ! [[ "${text}" =~ ^[[:space:]]*runs-on:[[:space:]]*boop-bench-amd64[[:space:]]*$ ]]; then
+    if [ "${file}" != "${allowed}" ] || ! [[ "${text}" =~ ^[[:space:]]*(group|labels):[[:space:]]*boop-bench-amd64[[:space:]]*$ ]]; then
       bad+="${line}"$'\n'
     fi
   done <<< "${hits}"
 
   if [ -f "${allowed}" ]; then
-    local pr_hits pr_status=0
+    local pr_hits pr_status=0 runs_on_status=0 group_status=0 labels_status=0
     pr_hits="$(grep -nE '^[[:space:]]*pull_request(_target)?:' "${allowed}")" || pr_status=$?
     if [ "${pr_status}" -gt 1 ]; then
       echo "the benchmark-runner scan failed (grep exit ${pr_status})" >&2
@@ -209,6 +209,16 @@ scan_bench_runner_isolation() {
     fi
     if [ -n "${pr_hits}" ]; then
       bad+="${allowed}: ${pr_hits}"$'\n'
+    fi
+    grep -qE '^[[:space:]]*runs-on:[[:space:]]*$' "${allowed}" || runs_on_status=$?
+    grep -qE '^[[:space:]]*group:[[:space:]]*boop-bench-amd64[[:space:]]*$' "${allowed}" || group_status=$?
+    grep -qE '^[[:space:]]*labels:[[:space:]]*boop-bench-amd64[[:space:]]*$' "${allowed}" || labels_status=$?
+    if [ "${runs_on_status}" -gt 1 ] || [ "${group_status}" -gt 1 ] || [ "${labels_status}" -gt 1 ]; then
+      echo "the benchmark-runner scan failed while validating the approved runner group" >&2
+      return 2
+    fi
+    if [ "${runs_on_status}" -ne 0 ] || [ "${group_status}" -ne 0 ] || [ "${labels_status}" -ne 0 ]; then
+      bad+="${allowed}: runs-on must map group and labels to boop-bench-amd64"$'\n'
     fi
   fi
 

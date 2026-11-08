@@ -2,16 +2,9 @@ name: build-runner-bench
 
 # BOOP-460: this target contains x86-64 bun/toolchains that fault under
 # QEMU on the ARM-only BuildKit pool. Run only on the dedicated native
-# AMD64 runner. It is trusted-code-only: never add pull_request or
-# pull_request_target triggers. The repo-scoped runner label trusts anyone
-# with write access; ci-runner-guard detects unsafe usage after dispatch.
+# AMD64 runner. GitHub restricts its runner group to this workflow on main;
+# the CI guard also rejects accidental reuse or pull_request triggers.
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'apps/runner/**'
-      - 'apps/k8s/base/runner-config/skills/**'
-      - '.github/workflows/build-runner-bench.yaml'
   workflow_dispatch:
 
 concurrency:
@@ -24,7 +17,9 @@ permissions:
 jobs:
   build:
     if: github.ref == 'refs/heads/main'
-    runs-on: boop-bench-amd64
+    runs-on:
+      group: boop-bench-amd64
+      labels: boop-bench-amd64
     timeout-minutes: 45
     permissions:
       contents: read
