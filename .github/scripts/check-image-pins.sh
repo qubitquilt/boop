@@ -16,7 +16,7 @@
 # Exit codes:
 #   0  every committed pin is served by GHCR
 #   1  at least one pin is missing, malformed, or not served
-#   2  the check could not run (missing tool or unreadable file)
+#   2  the check could not run (unreadable input or extractor failure)
 
 set -euo pipefail
 
@@ -52,44 +52,43 @@ extract_pins() {
     printf 'ghcr.io/qubitquilt/boop-runner\tMISSING\t%s\n' "${CONFIG}"
   else
     image="$(printf '%s\n' "${line}" | sed -E 's/.*"(ghcr\.io\/[^"@]+).*/\1/')"
-    digest="$(printf '%s\n' "${line}" | sed -E 's/.*@([^"]+)".*/\1/')"
-    printf '%s\t%s\t%s\n' "${image:-ghcr.io/qubitquilt/boop-runner}" "${digest:-MISSING}" "${CONFIG}"
+    digest="$(printf '%s\n' "${line}" | sed -nE 's/.*@([^"]+)".*/\1/p')"
+    [ -n "${digest}" ] || digest=MISSING
+    printf '%s\t%s\t%s\n' "${image:-ghcr.io/qubitquilt/boop-runner}" "${digest}" "${CONFIG}"
   fi
 
-  # Overlay pins: pair each - name: with the digest: below it. A newTag or a
-  # blank entry is a missing pin.
+  # Overlay pins: one record per images: list item. Track name, newName and
+  # digest independently so key order does not matter. The effective
+  # repository is newName when present, matching what Kustomize deploys.
   awk -v file="${OVERLAY}" '
-    function flush_missing() {
-      if (pending != "" && digest == "") {
-        printf "%s\tMISSING\t%s\n", pending, file
-        pending = ""
-      }
+    function effective() {
+      return newname != "" ? newname : name
+    }
+    function flush() {
+      if (!open) return
+      printf "%s\t%s\t%s\n", (effective() != "" ? effective() : "<unknown>"), (digest != "" ? digest : "MISSING"), file
+      open = 0; name = ""; newname = ""; digest = ""
     }
     /^images:/ { in_images = 1; next }
-    in_images && /^[^[:space:]]/ { flush_missing(); in_images = 0 }
-    in_images && /^[[:space:]]*-[[:space:]]*name:/ {
-      flush_missing()
-      name = $0
-      sub(/^[[:space:]]*-[[:space:]]*name:[[:space:]]*/, "", name)
-      gsub(/["'\'']/, "", name)
-      pending = name
-      digest = ""
-      next
+    in_images && /^[^[:space:]]/ { flush(); in_images = 0; next }
+    in_images {
+      line = $0
+      if (line ~ /^[[:space:]]*-[[:space:]]*/) {
+        flush()
+        open = 1
+        sub(/^[[:space:]]*-[[:space:]]*/, "", line)
+      }
+      if (!open) next
+      sub(/^[[:space:]]+/, "", line)
+      if (line ~ /^name:/) {
+        name = line; sub(/^name:[[:space:]]*/, "", name); gsub(/["'\'']/, "", name)
+      } else if (line ~ /^newName:/) {
+        newname = line; sub(/^newName:[[:space:]]*/, "", newname); gsub(/["'\'']/, "", newname)
+      } else if (line ~ /^digest:/) {
+        digest = line; sub(/^digest:[[:space:]]*/, "", digest); gsub(/["'\'' ]/, "", digest)
+      }
     }
-    in_images && /^[[:space:]]+digest:/ {
-      digest = $0
-      sub(/^[[:space:]]+digest:[[:space:]]*/, "", digest)
-      gsub(/["'\'' ]/, "", digest)
-      printf "%s\t%s\t%s\n", pending, digest, file
-      pending = ""
-      next
-    }
-    in_images && /^[[:space:]]+newTag:/ {
-      # A tag-only entry is not a digest pin; report it as missing.
-      flush_missing()
-      next
-    }
-    END { flush_missing() }
+    END { flush() }
   ' "${OVERLAY}"
 }
 

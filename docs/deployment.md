@@ -462,9 +462,10 @@ named on the next run window. No new secret is used: the workflow's
 
 **Runbook.** If this check fails, the highlighted annotation names the
 offending pin. Confirm the package still exists and is visible to the
-workflow, then re-run `sync-image-digests` (or dispatch it) to move the
-pin to a servable digest. If the package was intentionally deleted,
-update the pin by hand from a known-good digest.
+workflow. A re-run of `sync-image-digests` only helps after a new build
+publishes a servable `:stable`; if the package was deleted or hidden,
+`:stable` can still point at the unservable digest and the sync fails
+closed. In that case update the pin by hand from a known-good digest.
 
 ## Image publishing
 
