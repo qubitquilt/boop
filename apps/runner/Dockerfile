@@ -56,10 +56,8 @@
 # below exist for the same reason: the contract's platform is
 # amd64, so the toolchains stage now selects per-arch tarballs
 # instead of exiting 1. The production image stays arm64-only
-# (build-runner.yaml pins `platforms: linux/arm64`); building the
-# amd64 image is BOOP-410 (no build host yet), and until then the
-# pins are verified values waiting for a builder that can run bun
-# under amd64 emulation. The bench image is built only by
+# (build-runner.yaml pins `platforms: linux/arm64`); BOOP-460 builds
+# the separate bench target on native amd64 hardware. The bench image is built only by
 # `scripts/build-bench-image.sh`, which stages the skill catalog
 # into the build context (it lives under apps/k8s/, outside the
 # default context).
@@ -154,9 +152,7 @@ ARG PYTHON_SHA256_ARM64=70162d3fa61a7bf52a9f098ad6f46046f9813ab50e0d2b3cfeb81ee1
 #   Rust   — static.rust-lang.org dist/rust-1.81.0-x86_64-unknown-linux-gnu.tar.gz.sha256
 # The extraction was verified by re-reading the same sources for
 # the arm64 values: all four arm64 pins above matched. The amd64
-# image itself is not built yet — no build host (BOOP-410) — so
-# the pins are checked values waiting for a builder that can run
-# bun under amd64 emulation.
+# image is built on the BOOP-460 native x86-64 runner, not under QEMU.
 ARG PYTHON_SHA256_AMD64=cbdd2f0cf02f941bc5c81e546f377275e322733abffe805ac29d2b7e8a58f7e3
 ARG GO_VERSION=1.23.4
 ARG GO_SHA256_ARM64=16e5017863a7f6071363782b1b8042eb12c6ca4f4cd71528b2123f0a1275b13e
@@ -699,9 +695,8 @@ RUN codegraph --version \
 #
 # The contract's platform is linux/amd64 only — build it through
 # scripts/build-bench-image.sh, which pins --platform; the amd64
-# toolchain pins are ARG defaults in this file. The amd64 build needs
-# a build host that can run bun under amd64 emulation (BOOP-410);
-# until then this target cannot be built end to end.
+# toolchain pins are ARG defaults in this file. BOOP-460 builds this
+# target on the dedicated native x86-64 runner.
 FROM runtime-base AS bench
 COPY --chown=ubuntu:ubuntu .bench-skills/ /home/runner/.config/runner/skills/
 ENV BOOP_CONFIG_SRC=/home/runner/.config/runner

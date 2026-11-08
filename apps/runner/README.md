@@ -85,8 +85,9 @@ per-repo lock).
 
 The runbook — the local loop, the image build, and judging — lives in
 [../../benchmark/README.md](../../benchmark/README.md); the contract
-mapping is in [../../docs/runner.md](../../docs/runner.md). The amd64
-image itself is not buildable yet (no build host — BOOP-410).
+mapping is in [../../docs/runner.md](../../docs/runner.md). BOOP-460
+builds the amd64 image on a dedicated native x86-64 runner; no QEMU
+emulation is used.
 
 ## Build
 

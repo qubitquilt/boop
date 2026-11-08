@@ -1,0 +1,5 @@
+self-hosted-runner:
+  labels:
+    - boop-runner-set
+    - boop-pg-runner-set
+    - boop-bench-amd64
