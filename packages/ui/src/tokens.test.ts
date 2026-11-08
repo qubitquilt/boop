@@ -8,6 +8,7 @@ import { contrastRatio } from "./lib/color.ts";
 import { aliases, colors, tokens } from "./tokens.source.ts";
 import { buildTokensCss, THEME_COLORS } from "../scripts/theme-build.ts";
 import { scanTokens } from "../scripts/token-scan.ts";
+import type { ScanRoot } from "../scripts/token-scan.ts";
 
 /** The repo root, from this file. */
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -289,6 +290,19 @@ describe("the token reads", () => {
     } finally {
       rmSync(empty, { recursive: true, force: true });
     }
+  });
+
+  test("ScanRoot stays a closed union", () => {
+    // A compile-time guard, not a runtime assertion: if the inventory's
+    // `dir` fields widen to `string`, ScanRoot collapses to `string` and
+    // the assignment below stops compiling.
+    type ScanRootIsClosed = [ScanRoot] extends [string]
+      ? [string] extends [ScanRoot]
+        ? false
+        : true
+      : false;
+    const isClosed: ScanRootIsClosed = true;
+    expect(isClosed).toBe(true);
   });
 });
 

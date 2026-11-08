@@ -29,7 +29,7 @@ import postcss from "postcss";
 import tailwindPostcss from "@tailwindcss/postcss";
 
 import { aliases } from "../src/tokens.source.ts";
-import { APPS } from "./inventory";
+import { APPS } from "./inventory.ts";
 import { scanTokens } from "./token-scan.ts";
 import {
   buildPaletteTs,

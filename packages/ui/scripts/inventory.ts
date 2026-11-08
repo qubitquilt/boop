@@ -11,8 +11,11 @@ export interface App {
   dir: string;
 }
 
-export const APPS: ReadonlyArray<App> = [
+// The literal `dir` values are load-bearing: `ScanRoot` in
+// `token-scan.ts` derives from them and stays a closed union only while
+// they are not widened to `string`.
+export const APPS = [
   { name: "web-admin", dir: "apps/web-admin" },
   { name: "web-tenant", dir: "apps/web-tenant" },
   { name: "web-site", dir: "apps/web-site" },
-];
+] as const satisfies ReadonlyArray<App>;

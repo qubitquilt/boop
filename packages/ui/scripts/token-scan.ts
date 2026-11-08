@@ -20,9 +20,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
 import { aliases, tokens } from "../src/tokens.source.ts";
-import { APPS } from "./inventory";
-
-/** The three web apps, and the directory each one lives in. */
+import { APPS } from "./inventory.ts";
 
 /**
  * The roots the scan reads: the shared package and the three apps.
