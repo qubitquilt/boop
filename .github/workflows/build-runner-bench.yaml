@@ -1,0 +1,98 @@
+name: build-runner-bench
+
+# BOOP-460: this target contains x86-64 bun/toolchains that fault under
+# QEMU on the ARM-only BuildKit pool. Run only on the dedicated native
+# AMD64 runner. It is trusted-code-only: never add pull_request or
+# pull_request_target triggers. The repo-scoped runner label trusts anyone
+# with write access; ci-runner-guard detects unsafe usage after dispatch.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'apps/runner/**'
+      - 'apps/k8s/base/runner-config/skills/**'
+      - '.github/workflows/build-runner-bench.yaml'
+  workflow_dispatch:
+
+concurrency:
+  group: build-runner-bench-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: boop-bench-amd64
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Confirm native AMD64 runner and Docker daemon
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          docker info --format 'server={{.ServerVersion}} arch={{.Architecture}}'
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and publish the amd64 ReviewBench image
+        id: image
+        working-directory: apps/runner
+        shell: bash
+        env:
+          IMAGE: ghcr.io/qubitquilt/boop-bench:sha-${{ github.sha }}
+          METADATA: ${{ runner.temp }}/boop-bench-metadata.json
+        run: |
+          set -euo pipefail
+          scripts/build-bench-image.sh \
+            --tag "$IMAGE" \
+            --push \
+            --metadata-file "$METADATA"
+          digest="$(jq -er '."containerimage.digest" | select(test("^sha256:[0-9a-f]{64}$"))' "$METADATA")"
+          image_ref="ghcr.io/qubitquilt/boop-bench@${digest}"
+          echo "image_ref=$image_ref" >> "$GITHUB_OUTPUT"
+          printf '%s\n' "$image_ref" > "$RUNNER_TEMP/boop-bench-image.txt"
+          {
+            echo '### ReviewBench image'
+            echo
+            echo "Published image: $image_ref"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: boop-bench-image-${{ github.sha }}
+          path: ${{ runner.temp }}/boop-bench-image.txt
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Verify the published image starts on native AMD64
+        shell: bash
+        env:
+          IMAGE: ${{ steps.image.outputs.image_ref }}
+        run: |
+          set -euo pipefail
+          docker pull --platform linux/amd64 "$IMAGE"
+          set +e
+          docker run --rm --network none --platform linux/amd64 "$IMAGE" >"$RUNNER_TEMP/bench-startup.log" 2>&1
+          status=$?
+          set -e
+          cat "$RUNNER_TEMP/bench-startup.log"
+          if [ "$status" -ne 1 ] || ! grep -Fq 'missing RB_HEAD' "$RUNNER_TEMP/bench-startup.log"; then
+            echo "Expected the native image to start and reject missing RB_HEAD (exit 1); got ${status}." >&2
+            exit 1
+          fi
+          echo "Native AMD64 image starts and enforces the required ReviewBench input contract."

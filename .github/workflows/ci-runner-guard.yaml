@@ -15,6 +15,10 @@ name: ci-runner-guard
 # comments in those files say why the filter is gone; this guard is
 # what stops it coming back silently.
 #
+# BOOP-460: the bench runner has a privileged Docker-in-Docker sidecar.
+# Only the dedicated main/manual workflow may select that runner, and it
+# must not gain a pull_request trigger.
+#
 # Path-filtered to `.github/workflows/**` because a job can only
 # acquire a hosted runner by editing a workflow file, and a trigger
 # can only be changed by editing one; there is no other surface to
@@ -23,9 +27,9 @@ name: ci-runner-guard
 # The scans live in `.github/scripts/ci-workflow-guard.sh` rather than
 # inline here, so the contract test can drive them against fixtures
 # and prove they catch a violation rather than only that they run.
-# Both are textual, not a YAML parse: the runner pod ships no YAML
-# library, and `grep` over a fixed, anchored pattern is enough. The
-# known blind spots are documented beside each scan in the script.
+# The scans are textual, not a YAML parse: the runner pod ships no YAML
+# library, and `grep` over fixed, anchored patterns is enough. The known
+# blind spots are documented beside each scan in the script.
 
 on:
   pull_request:
@@ -66,5 +70,5 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Fail on a hosted runner, a pull_request branch filter, or a scan that could not run
+      - name: Fail on hosted runners, unsafe PR triggers, or a scan that could not run
         run: bash .github/scripts/ci-workflow-guard.sh .github/workflows

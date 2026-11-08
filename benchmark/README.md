@@ -183,10 +183,13 @@ production runtime plus the catalog and the adapter as its entry
 point; the four amd64 toolchain pins are ARG defaults in the
 Dockerfile.
 
-**The image is not buildable yet.** The contract's platform is
-amd64 and every builder this repo runs is arm64 — bun's x86_64
-binary SIGILLs under QEMU emulation. The build host is BOOP-410;
-until it exists, measure with the local loop, which needs no image.
+BOOP-460 builds this image on the dedicated native x86-64
+`boop-bench-amd64` runner, without QEMU emulation. The
+`build-runner-bench` workflow publishes on trusted main-branch and
+manual runs and records the immutable registry digest. Its smoke
+invocation confirms the image starts and rejects missing benchmark
+inputs before any model requests. The Harbor job remains separate and
+is gated by its checker and approved model credentials.
 
 ## Later slices
 
@@ -194,3 +197,25 @@ The result envelope (`boop-benchmark/v1`), the coverage and leakage
 gates, the scheduled run, and the second standard extend this
 runbook — see the BOOP-402 slices. Nothing here yet writes into
 `benchmark/results/`.
+
+## Native AMD64 image build (BOOP-460)
+
+The `build-runner-bench` workflow runs only on `boop-bench-amd64`, a
+single ephemeral ARC runner pinned to node 7. Its Docker-in-Docker daemon
+uses a pod-local Unix socket and ephemeral storage; it does not install a
+second Docker runtime on the K3s host or expose a Docker TCP endpoint. The
+scale set tolerates only node 7's onboarding taint. This workflow has no
+`pull_request` trigger, because its runner sidecar is privileged.
+
+On a push to `main`, or a manual dispatch against `main`, the workflow
+builds the native `linux/amd64` bench target, pushes a commit-tagged image
+to GHCR, records the returned immutable digest, and starts that digest with
+no benchmark inputs. The smoke must fail with the adapter's `missing
+RB_HEAD` contract error, not an architecture or runtime error. It makes no
+review or judge requests. Review the digest in the workflow summary before
+using it in the Harbor agent configuration.
+
+The `build-runner-bench` job is an image-build path, not the benchmark
+ladder. A model run still requires the BOOP-461 Harbor adapter, the
+BOOP-462 kernel check, separate reviewer and judge credentials, and a
+checker-gated budgeted smoke run before the 50-PR or 219-PR ladder.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The two CI guards over .github/workflows/**.
+# The three CI guards over .github/workflows/**.
 #
 #   1. No GitHub-hosted `runs-on:` (BOOP-378). GitHub bills hosted
 #      minutes and does not bill self-hosted minutes, so every hosted
@@ -9,10 +9,13 @@
 #      request's BASE branch, so a filter of `[main]` meant that a
 #      pull request based on a topic branch — every stacked pull
 #      request — never queued the workflow at all.
+#   3. Only build-runner-bench.yaml can request the privileged AMD64
+#      runner, and that workflow must never run on pull_request events.
 #
-# Both scans are textual: the runner pod ships no YAML library, and
-# `grep` over a fixed pattern is enough. The known blind spots are
-# documented beside each scan.
+# The scans are textual: the runner pod ships no YAML library, and
+# `grep` over fixed patterns is enough. The privileged AMD64 runner is
+# exclusive to its trusted, manual/main-branch workflow. The known
+# blind spots are documented beside each scan.
 #
 # Usage: ci-workflow-guard.sh [workflow-dir]
 #
@@ -165,6 +168,57 @@ scan_pull_request_branch_filter() {
   return 0
 }
 
+# A privileged DinD runner is registered for this repository. Only its
+# dedicated main-branch/manual image workflow may select it; PR workflows
+# must never run on the privileged runner, including pull_request_target.
+#
+# This is intentionally strict and textual. `runs-on` must be the exact
+# scalar label in the allowed workflow; arrays, expressions, and aliases
+# fail closed rather than broadening the trust boundary silently.
+scan_bench_runner_isolation() {
+  local dir="$1"
+  local hits grep_status=0 allowed bad="" line file text
+  if ! guard_dir_is_readable "${dir}"; then
+    echo "the benchmark-runner scan failed (${dir} is not a readable directory)" >&2
+    return 2
+  fi
+
+  allowed="${dir%/}/build-runner-bench.yaml"
+  hits="$(grep -rIn --include='*.y*ml' -F 'boop-bench-amd64' "${dir}")" || grep_status=$?
+  if [ "${grep_status}" -gt 1 ]; then
+    echo "the benchmark-runner scan failed (grep exit ${grep_status})" >&2
+    return 2
+  fi
+
+  while IFS= read -r line; do
+    [ -n "${line}" ] || continue
+    file="${line%%:*}"
+    text="${line#*:}"
+    text="${text#*:}"
+    if [ "${file}" != "${allowed}" ] || ! [[ "${text}" =~ ^[[:space:]]*runs-on:[[:space:]]*boop-bench-amd64[[:space:]]*$ ]]; then
+      bad+="${line}"$'\n'
+    fi
+  done <<< "${hits}"
+
+  if [ -f "${allowed}" ]; then
+    local pr_hits pr_status=0
+    pr_hits="$(grep -nE '^[[:space:]]*pull_request(_target)?:' "${allowed}")" || pr_status=$?
+    if [ "${pr_status}" -gt 1 ]; then
+      echo "the benchmark-runner scan failed (grep exit ${pr_status})" >&2
+      return 2
+    fi
+    if [ -n "${pr_hits}" ]; then
+      bad+="${allowed}: ${pr_hits}"$'\n'
+    fi
+  fi
+
+  if [ -n "${bad}" ]; then
+    printf '%s' "${bad}"
+    return 1
+  fi
+  return 0
+}
+
 # Map a scan's exit status onto the guard's overall status. 0 is
 # "nothing to say", 1 is "a violation", and anything else is "the
 # scan could not run". A status the guard does not know is a failure
@@ -179,7 +233,7 @@ guard_overall_rc() {
 
 # --- main ---------------------------------------------------------------
 #
-# The two scans are independent, so each one reports its own failure
+# The scans are independent, so each one reports its own failure
 # mode. A scan that could not run is exit 2, which outranks a
 # violation: the tree is not vouched for either way, and the reason
 # is worth the more specific one.
@@ -208,8 +262,18 @@ main() {
   fi
   if [ "${scan_overall}" -gt "${overall}" ]; then overall="${scan_overall}"; fi
 
+  rc=0
+  hits="$(scan_bench_runner_isolation "${dir}")" || rc=$?
+  scan_overall="$(guard_overall_rc "${rc}")"
+  if [ "${rc}" -eq 1 ]; then
+    annotate_hits "the privileged AMD64 runner is exclusive to build-runner-bench.yaml with no PR trigger" "${hits}"
+  elif [ "${rc}" -ne 0 ]; then
+    echo "::error::the privileged-runner scan could not run (exit ${rc}); the guard cannot vouch for the workflows"
+  fi
+  if [ "${scan_overall}" -gt "${overall}" ]; then overall="${scan_overall}"; fi
+
   if [ "${overall}" -eq 0 ]; then
-    echo "No GitHub-hosted runners, and no branch filter under any pull_request trigger."
+    echo "No hosted runners, branch-filtered PR triggers, or unsafe privileged-runner uses."
   fi
   exit "${overall}"
 }

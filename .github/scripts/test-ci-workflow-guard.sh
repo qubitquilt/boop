@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 # Contract test for ci-workflow-guard.sh.
 #
-# The guard is the only thing standing between a `branches:` filter
-# under `pull_request:` and a stacked pull request that never runs
-# CI, so the scans have to be proven to catch a violation — not just
-# to run. Each fixture is a small workflow tree, and each assertion
+# The guard protects runner billing, PR trigger reachability, and the
+# privileged AMD64 runner's trust boundary. The scans must be proven to
+# catch violations, not just run. Each fixture is a workflow tree, and each assertion
 # is about the exit code and what the guard says.
 set -euo pipefail
 GUARD=".github/scripts/ci-workflow-guard.sh"
@@ -120,9 +119,9 @@ echo "${out}" | grep -q "could not run" || fail "the broken scan was not reporte
 echo "ok: a scan that cannot run is reported, not passed"
 
 # --- 7. Each scan fails closed on its own -----------------------------
-# The two scans are independent, and the case above only reaches the
-# first scan's fail-closed path — the second never ran. Driving each
-# one directly is what pins the second one's fail-closed path.
+# The scans are independent, and the case above only reaches the first
+# scan's fail-closed path. Driving each directly pins every fail-closed
+# path, including the privileged-runner scan.
 #
 # The script is sourced, so the harness's shell options are in
 # effect. The scans capture every exit status themselves, so their
@@ -132,7 +131,7 @@ echo "ok: a scan that cannot run is reported, not passed"
 #
 # shellcheck source=.github/scripts/ci-workflow-guard.sh
 source "$GUARD"
-for scan in scan_hosted_runners scan_pull_request_branch_filter; do
+for scan in scan_hosted_runners scan_pull_request_branch_filter scan_bench_runner_isolation; do
   rc=0
   "${scan}" "${work}/no-such-directory" >/dev/null 2>&1 || rc=$?
   [ "$rc" -eq 2 ] || fail "${scan} should exit 2 on a missing directory, got ${rc}"
@@ -143,7 +142,7 @@ echo "ok: each scan fails closed on its own"
 # The scans take a directory. A path that is a file, or a directory
 # that cannot be read, is not a tree the guard can vouch for.
 printf 'not a directory\n' > "${work}/a-file"
-for scan in scan_hosted_runners scan_pull_request_branch_filter; do
+for scan in scan_hosted_runners scan_pull_request_branch_filter scan_bench_runner_isolation; do
   rc=0
   "${scan}" "${work}/a-file" >/dev/null 2>&1 || rc=$?
   [ "$rc" -eq 2 ] || fail "${scan} should exit 2 on a non-directory, got ${rc}"
@@ -348,5 +347,50 @@ rc=0
 out="$(bash "$GUARD" "${work}/comment/.github/workflows" 2>&1)" || rc=$?
 [ "$rc" -eq 1 ] || fail "a filter under a commented key should exit 1, got ${rc}: ${out}"
 echo "ok: a trailing comment on the key does not hide the block"
+
+# --- 18. The privileged AMD64 runner is exclusive to the trusted workflow ---
+mkdir -p "${work}/bench-safe/.github/workflows"
+cat > "${work}/bench-safe/.github/workflows/build-runner-bench.yaml" <<'YAML'
+name: build-runner-bench
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: boop-bench-amd64
+    steps:
+      - run: echo trusted
+YAML
+rc=0
+out="$(bash "$GUARD" "${work}/bench-safe/.github/workflows" 2>&1)" || rc=$?
+[ "$rc" -eq 0 ] || fail "the dedicated AMD64 workflow should pass, got ${rc}: ${out}"
+echo "ok: the dedicated AMD64 workflow is allowed"
+
+cat > "${work}/bench-safe/.github/workflows/rogue.yaml" <<'YAML'
+name: rogue
+on:
+  push:
+    branches: [main]
+jobs:
+  build:
+    runs-on: boop-bench-amd64
+    steps:
+      - run: echo trusted
+YAML
+rc=0
+out="$(bash "$GUARD" "${work}/bench-safe/.github/workflows" 2>&1)" || rc=$?
+[ "$rc" -eq 1 ] || fail "another workflow must not use the privileged AMD64 runner, got ${rc}: ${out}"
+echo "${out}" | grep -q "privileged AMD64 runner" || fail "the runner escape was not named: ${out}"
+rm "${work}/bench-safe/.github/workflows/rogue.yaml"
+
+sed -i.bak 's|^  workflow_dispatch:$|  pull_request:\n    paths: ["apps/runner/**"]\n  workflow_dispatch:|' \
+  "${work}/bench-safe/.github/workflows/build-runner-bench.yaml"
+rm -f "${work}/bench-safe/.github/workflows/build-runner-bench.yaml.bak"
+rc=0
+out="$(bash "$GUARD" "${work}/bench-safe/.github/workflows" 2>&1)" || rc=$?
+[ "$rc" -eq 1 ] || fail "the privileged workflow must not run for PRs, got ${rc}: ${out}"
+echo "${out}" | grep -q "privileged AMD64 runner" || fail "the PR trigger was not named: ${out}"
+echo "ok: other workflows and PR triggers cannot use the privileged AMD64 runner"
 
 echo "all ci-workflow-guard tests passed"
