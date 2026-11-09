@@ -20,6 +20,28 @@ Per the pinned upstream ref (`benchmark/harbor/install.sh`, ReviewBench PR #51
 The PR ref is a temporary pre-release source, not an immutable release;
 `install.sh` prints the resolved SHAs so every run's evidence can record them.
 
+**Freshness check (2026-11-09).** The pins above are still current:
+`review-bench/reviewbench-public@v1` is the only published dataset version
+(`v2` and `v1.1` are not found), and its `source_commit` predates the last
+corpus/golden changes, so the published packages match current `main`'s data.
+The runtime's `scripts/harbor` last changed at the PR-51 merge itself
+(2026-10-17) — the only release tag, `harbor-runtime-v0.1.0rc1`, points one
+commit _earlier_ than the PR-head pin we install, so the PR ref is the newer
+state (as `docs/HARBOR.md` instructs). Two upstream moves to watch, neither
+requiring action now:
+
+- upstream Harbor released **0.25.0** (2026-10-25), but the plugin asserts
+  `harbor == 0.24.0` and the fork's native upload-metric projection
+  (`harbor/upload/metrics.py`) is still absent upstream, so the fork pin
+  stands until ReviewBench republishes the runtime;
+- a pending upstream PR removes duplicate same-file golden findings, which
+  would change the golden set and therefore require a new dataset version —
+  any result recorded against `v1` stays a distinct series from a future `v2`.
+
+The leaderboard judge is still Claude Sonnet 5 (`docs/METHODOLOGY.md` §5.3)
+while the Harbor package judges with Claude Opus 5, so the two judge series
+below are upstream's current state, not a local artifact.
+
 ## The allowlist verdict: covered, no upstream ask needed
 
 Every frozen `task.toml` (all 219, machine-checked) declares:
