@@ -6,7 +6,7 @@
       "name": "boop-runner",
       "dependencies": {
         "@octokit/rest": "22.0.1",
-        "@openrouter/agent": "0.11.0",
+        "@openrouter/agent": "1.0.1",
         "gpt-tokenizer": "^4.1.0",
         "jsonwebtoken": "9.0.3",
         "zod": "4.6.7",
@@ -43,7 +43,7 @@
 
     "@octokit/types": ["@octokit/types@16.0.0", "", { "dependencies": { "@octokit/openapi-types": "^27.0.0" } }, ""],
 
-    "@openrouter/agent": ["@openrouter/agent@0.11.0", "", { "dependencies": { "@openrouter/sdk": "^0.13.7", "zod": "^4.0.0" }, "peerDependencies": { "@modelcontextprotocol/client": "^2.0.0" }, "optionalPeers": ["@modelcontextprotocol/client"] }, "sha512-8idTYNZ4MjQyNJ2HKMTSmocVgQYajB43xG3rqa7ronK8Xfqx6XnIKvfhtqmAeJTPkhYppVuuQ+DKkMXlVEA+SA=="],
+    "@openrouter/agent": ["@openrouter/agent@1.0.1", "", { "dependencies": { "@openrouter/sdk": "^0.13.7", "zod": "^4.0.0" }, "peerDependencies": { "@modelcontextprotocol/client": "^2.0.0" }, "optionalPeers": ["@modelcontextprotocol/client"] }, "sha512-y/gNTFfjx9k6ix064/FfQWFX1rcm1IdJ3ghnE1Q0bX/kZ18KwV/hkSwB9jKYxWYiYBaLZDyjlrzXiw4KCGrjRQ=="],
 
     "@openrouter/sdk": ["@openrouter/sdk@0.13.67", "", { "dependencies": { "zod": "^3.25.0 || ^4.0.0" } }, ""],
 
