@@ -3232,9 +3232,13 @@ runs, so setup output cannot land in the index. It is gated by the
   read as a flag is prefixed with `./` rather than dropped.
 - **`code_search` tool.** Registered only when the index was built for this
   run. It returns the definitions and callers of one symbol, with the caller
-  total. It does not report callees: the index has no callee answer, so the
-  field is absent rather than an empty list that would read as "calls
-  nothing".
+  total, and one `status` for the outcome (`ok`, `not-found`, `invalid`,
+  `failed`). It does not report callees: the index has no callee answer, so
+  the field is absent rather than an empty list that would read as "calls
+  nothing". When the name has several definitions, or the CLI reports no
+  caller data, the caller list is empty and `callersStatus` says
+  `ambiguous` or `not-reported`; one definition's callers are never presented
+  as another's.
 - **Reads are not compressed.** File reads, including the skill and persona
   files, are plain `fs.readFile`. The RTK read adapter is gone. A compressed
   read changes the text the reviewer is told: Tokenade's `read` was checked

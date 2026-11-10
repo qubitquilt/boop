@@ -9,7 +9,7 @@ import path from "node:path";
 import type { FsLike } from "../types.ts";
 import { runTokenade, TOKENADE_QUERY_TIMEOUT_MS } from "./tokenade_cli.ts";
 import { asRecord, parseJson, stringArrayStrict } from "./tokenade_json.ts";
-import { cliPath, isTestPath, normalizeRepoPath } from "./tokenade_paths.ts";
+import { flagSafePath, isTestPath, normalizeRepoPath } from "./tokenade_paths.ts";
 import type { ExecFileLike } from "../types.ts";
 
 /** Changed files passed to one `impact` call. Keeps argv well inside ARG_MAX. */
@@ -25,13 +25,15 @@ export interface TokenadeAffectedTests {
   status: "ok" | "failed";
 }
 
+type Presence = "present" | "absent" | "error";
+
 /**
  * Whether a changed path is still on disk. `error` is distinct from
  * `absent`: a permission or I/O failure must not turn into "the PR
  * deleted it", which would silently drop its tests from the answer.
  * A seam with no stat cannot tell, so it keeps the path.
  */
-async function filePresence(fs: FsLike, p: string): Promise<"present" | "absent" | "error"> {
+async function filePresence(fs: FsLike, p: string): Promise<Presence> {
   if (!fs.stat) return "present";
   try {
     await fs.stat(p);
@@ -40,6 +42,23 @@ async function filePresence(fs: FsLike, p: string): Promise<"present" | "absent"
     const code = (err as { code?: string })?.code;
     return code === "ENOENT" ? "absent" : "error";
   }
+}
+
+/**
+ * Presence for every path the lookup will consider. Returns null when
+ * any stat failed: the affected-test answer is then incomplete, and the
+ * caller reports a failure instead of the rest as complete.
+ */
+async function probePresence(
+  fs: FsLike,
+  repoDir: string,
+  paths: string[],
+): Promise<Map<string, Presence> | null> {
+  const presence = new Map<string, Presence>();
+  for (const f of paths) {
+    presence.set(f, await filePresence(fs, path.join(repoDir, f)));
+  }
+  return [...presence.values()].includes("error") ? null : presence;
 }
 
 /**
@@ -111,25 +130,22 @@ export async function tokenadeAffectedTests(
   // Changed test files get a presence check even when they sit past the
   // query cap, because they are part of the answer on their own.
   const toCheck = [...new Set([...queryFiles, ...changedTestFiles])];
-  const presence = new Map<string, "present" | "absent" | "error">();
-  for (const f of toCheck) {
-    presence.set(f, await filePresence(fs, path.join(repoDir, f)));
-  }
-  if ([...presence.values()].includes("error")) {
+  const presence = await probePresence(fs, repoDir, toCheck);
+  if (presence === null) {
     // A changed file we could not stat is not a deleted file. Reporting
     // the rest as complete would hide its tests.
     return { tests: [], inputCapped, status: "failed" };
   }
-  const isPresent = (f: string) => presence.get(f) !== "absent";
-  const presentQueryFiles = queryFiles.filter(isPresent);
-  const changedTests = changedTestFiles.filter(isPresent);
+  const presentOnDisk = (f: string) => presence.get(f) === "present";
+  const presentQueryFiles = queryFiles.filter(presentOnDisk);
+  const changedTests = changedTestFiles.filter(presentOnDisk);
   if (presentQueryFiles.length === 0) {
     return { tests: changedTests, inputCapped, status: "ok" };
   }
   const stdout = await runTokenade(
     execFile,
     repoDir,
-    ["impact", ...presentQueryFiles.map(cliPath), "--json"],
+    ["impact", ...presentQueryFiles.map(flagSafePath), "--json"],
     TOKENADE_QUERY_TIMEOUT_MS,
   );
   if (stdout === null) return { tests: [], inputCapped, status: "failed" };

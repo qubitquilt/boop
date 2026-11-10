@@ -717,29 +717,22 @@ function codeSearchTool(
     execute: async ({ symbol }: { symbol: string }) => {
       const lookup = await tokenadeLookup(execFile, repoDir, symbol, caps.timeoutMs);
       const rel = lookup.status === "ok" ? lookup.relation : null;
-      const result = rel
-        ? {
-            symbol: rel.symbol,
-            definitions: rel.targets,
-            callers: rel.callers,
-            callersKnown: rel.callersKnown,
-            callersTotal: rel.callersTotal,
-            outputTruncated: rel.outputTruncated,
-            failed: false,
-            notFound: false,
-            invalid: false,
-          }
-        : {
-            symbol,
-            definitions: [],
-            callers: [],
-            callersKnown: false,
-            callersTotal: 0,
-            outputTruncated: false,
-            failed: lookup.status === "failed",
-            notFound: lookup.status === "not-found",
-            invalid: lookup.status === "invalid",
-          };
+      // A name with several definitions has callers the CLI cannot
+      // attribute to one declaration. The briefing hides them; this
+      // tool must too, or a model sees another definition's callers.
+      const ambiguous = rel !== null && rel.targets.length > 1;
+      const callersStatus =
+        rel === null ? "not-reported" : ambiguous ? "ambiguous" : rel.callersKnown ? "reported" : "not-reported";
+      const result = {
+        symbol: rel?.symbol ?? symbol,
+        definitions: rel?.targets ?? [],
+        callers: rel && !ambiguous ? rel.callers : [],
+        callersStatus,
+        callersTotal: rel && !ambiguous ? rel.callersTotal : 0,
+        outputTruncated: rel?.outputTruncated ?? false,
+        // One status, not three booleans: the outcomes are exclusive.
+        status: lookup.status,
+      };
       // BOOP-19: capture like run_command does. Fire-and-forget;
       // observability, not correctness. The stdout we record is the
       // post-cap text, which is what the model actually saw.

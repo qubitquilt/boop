@@ -23,8 +23,9 @@ export function normalizeRepoPath(p: string): string {
 
 /**
  * A path the CLI would read as a flag is prefixed with `./`. The CLI
- * accepts no `--` separator for `impact`.
+ * accepts no `--` separator for `impact`. Named for the guard, not for
+ * general path conversion.
  */
-export function cliPath(p: string): string {
+export function flagSafePath(p: string): string {
   return p.startsWith("-") ? `./${p}` : p;
 }
