@@ -567,16 +567,24 @@ export const RUN_99_FIX_PROMPT = {
   ],
   counts: { total: 1, included: 1, excluded: 0 },
   prompt: [
-    "# Fix the Boop review findings on qubitquilt/boop#357",
+    "# Fix findings on qubitquilt/boop#357",
     "",
-    "- Scope: run run-99 (the findings from this one review)",
-    "- Filter: include=actionable",
-    "Coverage: 1 of 1 findings shown",
+    "Scope: run run-99",
+    "Filter: include=actionable",
+    "Coverage: 1 of 1 findings",
     "",
-    "# Findings (most severe first)",
+    "## Findings",
     "",
-    "## Finding f-1 (pk 1, not posted)",
-    "headline: Vague phrasing",
+    "### Finding f-1 (pk 1, not posted)",
+    "info | clarity-patterns | src/example.ts:9",
+    "Vague phrasing",
+    "",
+    "## Instructions",
+    "",
+    "For each finding in the Findings list, verify it against the code; fix it if valid, otherwise skip with a reason.",
+    "Keep changes focused: do not refactor or reformat unrelated code. Run the tests and linters.",
+    "Report every finding in the Findings list as fixed (change) or skipped (reason). A silent skip is a defect.",
+    "Run feedback uses pk: `boop feedback post run-99 --finding <pk>`.",
   ].join("\n"),
   generated_at: "2026-10-12T09:00:00Z",
 };
@@ -589,7 +597,10 @@ export function tenantPrFixPrompt(searchParams) {
   const total = TENANT_PR_357.findings.length;
   const included = matching.length;
   const findingBlocks = matching.map(
-    (finding) => `## Finding ${finding.fingerprint}\nheadline: ${finding.headline}`,
+    (finding) =>
+      `### Finding ${finding.fingerprint} (${finding.state})\n` +
+      `${finding.severity} | ${finding.lens} | ${finding.path}:${finding.line}\n` +
+      `${finding.headline}\n\nRationale: ${finding.rationale}`,
   );
   return {
     owner: "qubitquilt",
@@ -613,15 +624,23 @@ export function tenantPrFixPrompt(searchParams) {
     counts: { total, included, excluded: total - included },
     truncated: false,
     prompt: [
-      "# Fix the Boop review findings on qubitquilt/boop#357",
+      "# Fix findings on qubitquilt/boop#357",
       "",
-      "- Scope: the whole PR (findings across every review)",
-      `- Filter: state=${state}`,
-      `Coverage: ${included} of ${total} findings shown`,
+      "Scope: PR (all reviews)",
+      "Head: 27a1e98ecbdef56",
+      `Filter: state=${state}, severity=blocking,follow-up,optional,info`,
+      `Coverage: ${included} of ${total} findings${total > included ? ` (${total - included} filtered)` : ""}`,
       "",
-      "# Findings (most severe first)",
+      "## Findings",
       "",
       ...findingBlocks,
+      "",
+      "## Instructions",
+      "",
+      "For each finding in the Findings list, verify it against the code; fix it if valid, otherwise skip with a reason.",
+      "Keep changes focused: do not refactor or reformat unrelated code. Run the tests and linters.",
+      "Report every finding in the Findings list as fixed (change) or skipped (reason). A silent skip is a defect.",
+      "PR finding IDs are stable across reviews.",
     ].join("\n"),
     generated_at: "2026-10-12T09:00:00Z",
   };
