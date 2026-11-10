@@ -3,7 +3,7 @@ package webhook
 // BOOP-39: the two settings-screen read helpers the
 // config screens need over the API:
 //
-//   - GET /api/skills — the 28-skill review catalog
+//   - GET /api/skills — the 30-skill review catalog
 //     (session gated, no tenant scope). The ids come from
 //     the same generated slice the Job builder mounts into
 //     the runner ConfigMap (skillvolumes_gen.go), so the

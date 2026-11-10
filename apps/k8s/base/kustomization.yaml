@@ -85,6 +85,7 @@ configMapGenerator:
       - skill-boop-review-module-cohesion=runner-config/skills/boop/review/module-cohesion.md
       - skill-boop-review-naming-clarity=runner-config/skills/boop/review/naming-clarity.md
       - skill-boop-review-naming-consistency=runner-config/skills/boop/review/naming-consistency.md
+      - skill-boop-review-performance-lens=runner-config/skills/boop/review/performance-lens.md
       - skill-boop-review-recovery-resilience=runner-config/skills/boop/review/recovery-resilience.md
       - skill-boop-review-regex-literals=runner-config/skills/boop/review/regex-literals.md
       - skill-boop-review-scenario-walk=runner-config/skills/boop/review/scenario-walk.md

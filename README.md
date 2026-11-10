@@ -15,7 +15,7 @@ The internal project here is `boop`. The GitHub App on the wire is
 ## What Boop does
 
 - **Multi-expert review** — one LLM walkthrough + the top-3
-  matching experts from a 28-skill catalog (sequential calls,
+  matching experts from a 30-skill catalog (sequential calls,
   partial-failure tolerant), then a narrator that synthesizes
   them. A mechanical kill-filter drops rule-violating findings
   and a validator loop challenges the survivors (challenge →
@@ -62,7 +62,7 @@ Full documentation lives in [`docs/`](./docs/README.md):
 - [docs/webhook-contract.md](./docs/webhook-contract.md) — events, dedup, status thread, output format.
 - [docs/receiver.md](./docs/receiver.md) — Go webhook receiver (scoped).
 - [docs/runner.md](./docs/runner.md) — Node PR-review worker (scoped).
-- [docs/skills.md](./docs/skills.md) — the boop review skill + 28-skill catalog.
+- [docs/skills.md](./docs/skills.md) — the boop review skill + 30-skill catalog.
 - [docs/workflow-engine.md](./docs/workflow-engine.md) — engine choice for the staged review (QUB-87).
 - [docs/pricing.md](./docs/pricing.md) — the four-tier ladder (Solo → Enterprise).
 - [docs/deployment.md](./docs/deployment.md) — K8s overlays, CI, image tags, ArgoCD, release lifecycle.

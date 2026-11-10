@@ -155,7 +155,7 @@ posts the result. Each tenant onboards its own GitHub App.
 - **Execution**: a sandboxed Kubernetes Job per PR, Lease-serialized
   per (tenant, repo), with a per-tenant PriorityClass, a 1-hour TTL,
   and per-language toolchain caches.
-- **Review**: one walkthrough call → a classifier that ranks a 28-skill
+- **Review**: one walkthrough call → a classifier that ranks a 30-skill
   catalog → the top 3 skills run sequentially → a mechanical
   kill-filter → a prior-findings triage → a bounded challenge/refine
   meta-review → a narrator → a mechanical STE lint → an LLM STE
@@ -205,7 +205,7 @@ pages and are marked where a claim is unverified.
 | Multi-tenancy         | Single account/org                 | Single user                 | Single installation           | Single deployment                                  | Per-tenant GitHub App + RBAC + billing                                |
 | Triggers              | Events + mention                   | Diffs / scan / CI           | Comment / Action / webhook    | Label / mention / API                              | PR opened + `@BoopPr review` (+ auto-fix trailer)                     |
 | Review shape          | Single agent per event             | Multi-round + plan          | Chunked + self-reflection     | 3 lens agents → N reviewers → verifier → adversary | Walkthrough → classify → 3 skills → filter → validate → narrate → STE |
-| Skill / rule system   | Repo `AGENTS.md` + skills + MCP    | 54 per-language rule docs   | Conditional prompt sections   | Runtime-authored dimensions                        | 28-skill catalog + shared contract                                    |
+| Skill / rule system   | Repo `AGENTS.md` + skills + MCP    | 54 per-language rule docs   | Conditional prompt sections   | Runtime-authored dimensions                        | 30-skill catalog + shared contract                                    |
 | Cross-PR memory       | Repo + cross-repo learnings (text) | Roadmap H1 2027             | None (OSS)                    | None                                               | CodeGraph + ledger + summaries                                        |
 | Finding identity      | Thread nodes                       | `path\|category\|snippet`   | `path\|normalized-body` hash  | title string                                       | Fingerprints in `pr_findings`                                         |
 | Re-review scope       | `range-diff` synthetic commits     | Fail-closed checkpoint gate | Incremental (Azure)           | Full re-run                                        | Delta via `boop-head-sha` marker                                      |
@@ -473,7 +473,7 @@ tokens versus a general-purpose agent on the same base model, with
 | O2  | Snippet-anchored inline comments with a whitespace-insensitive matcher     | Kills position drift                                                 |
 | O3  | Fail-closed re-review checkpoint with a config fingerprint                 | Hardens the current `boop-head-sha` marker                           |
 | O4  | Location-independent finding key (`path\|category\|snippet`)               | Refines `pr_findings` fingerprints                                   |
-| O5  | Per-language embedded rule layer + a `rules check` debug command           | Complements the 28-skill catalog                                     |
+| O5  | Per-language embedded rule layer + a `rules check` debug command           | Complements the 30-skill catalog                                     |
 | O6  | Conservative review-filter framing (forced binary choice, asymmetric cost) | Sharpens the `validate.ts` challenge prompt                          |
 | O7  | Coverage footer naming skipped/excluded files                              | Extends "Non-Issues (verified)" into "what was not reviewed and why" |
 | O8  | Soft/hard context-compression thresholds                                   | Relevant once learnings + codegraph grow the prompt                  |
@@ -852,7 +852,7 @@ unattended branch writes from Qodo's infrastructure.
 
 | Capability                                              | BoopPr                                                             | Closest competitor                                   |
 | ------------------------------------------------------- | ------------------------------------------------------------------ | ---------------------------------------------------- |
-| Staged multi-expert review + challenge/refine validator | 12-sub-stage pipeline, 28 skills, kill-filter, bounded meta-review | OCR multi-round; Qodo judge agent                    |
+| Staged multi-expert review + challenge/refine validator | 12-sub-stage pipeline, 30 skills, kill-filter, bounded meta-review | OCR multi-round; Qodo judge agent                    |
 | Cross-PR persistence                                    | codegraph + `pr_summaries` + `pr_findings` fingerprints            | Greptile graph + learning system; Qodo history index |
 | Tenant isolation, RBAC, billing                         | per-tenant GitHub App, session JWT, plan ladder                    | none at this granularity (all org-scoped)            |
 | Sandboxed per-PR execution                              | k8s Job, Lease, PriorityClass, TTL                                 | Greptile/CodeRabbit vendor cloud sandboxes           |

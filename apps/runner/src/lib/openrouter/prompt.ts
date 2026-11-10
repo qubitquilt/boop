@@ -8,7 +8,7 @@
 //   - multi-skill (walkthrough or findings present): inlines the
 //     DISPATCHED skills only (ctx.dispatchedSkills, set by the
 //     narrate sub-stage from state.lensTelemetry) plus the
-//     walkthrough + findings. A 28-skill catalog inlined
+//     walkthrough + findings. A 30-skill catalog inlined
 //     wholesale would balloon the prompt by ~40KB of checklists
 //     that never ran (2026-09-08 local run: 7 lens files for a
 //     2-skill panel, 51k tokens_in against a 22.8k estimate —

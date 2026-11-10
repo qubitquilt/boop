@@ -79,7 +79,7 @@ export const DEFAULT_WALKTHROUGH_TIMEOUT_MS = 10 * 60 * 1000;
 // The narrator no longer inlines a fixed lens list. In
 // multi-skill mode it loads ONLY the dispatched skills'
 // markdown (via ctx.dispatchedSkills, set by the narrate
-// sub-stage from state.lensTelemetry) — a 28-skill catalog
+// sub-stage from state.lensTelemetry) — a 30-skill catalog
 // inlined wholesale would balloon the narrator prompt by
 // ~40KB of checklists that never ran (the 2026-09-08 local
 // run: 7 lens files for a 2-skill panel, 51k tokens_in against
@@ -106,7 +106,7 @@ export const LEARNINGS_DEFAULT_FILE = "/work/.boop/learnings.md";
 // runner-config ConfigMap mount (BOOP-104 wires the mount) — and used as the
 // system prompt for all three retro passes. Not a review skill and not
 // dispatchable, exactly like the polisher: it must not reach
-// skill_index.gen.ts or the 28-skill catalog.
+// skill_index.gen.ts or the 30-skill catalog.
 export const RETRO_RUBRIC_FILE = "agents/retro.md" as const;
 
 // BOOP-160: the auto-fixer agent. Same loading shape as the polisher

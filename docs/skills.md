@@ -16,7 +16,7 @@ boop/                                  (orchestrator)
 ├── SKILL.md                           voice, output spec, ID scheme, walkthrough/narrator role
 ├── agents/
 │   └── ste-polisher.md                dedicated agent: rewrites STE drift in the narrator's draft
-├── review/                            the skill catalog (28 skills, one file each)
+├── review/                            the skill catalog (30 skills, one file each)
 │   ├── _contract.md                   shared contract every skill's system prompt inherits
 │   ├── silent-fallbacks.md            correctness
 │   ├── scenario-walk.md               correctness
@@ -293,6 +293,7 @@ safety / surface area review" row):
 | `assertion-intent`         | 2      | "Would this test still pass if the fix were reverted?"                  |
 | `test-gap-taxonomy`        | 2      | Missing / Mis-shaped / Weak-boundary coverage gaps                      |
 | `composition-tests`        | 2      | Pipeline + invariant tests the unit tests cannot cover                  |
+| `performance-lens`         | 2      | N+1, unbounded growth, blocking calls, repeated work                    |
 | `regex-literals`           | 1      | Greedy/lazy mistakes, missing flags, unbalanced groups                  |
 | `error-categorization`     | 1      | Wrong status codes for known conditions                                 |
 | `error-info-hygiene`       | 1      | Stack traces / internals leaked; actionable messages                    |
@@ -452,14 +453,20 @@ To add a new skill:
    cd apps/runner && bun scripts/gen-skill-index.ts
    ```
    This rewrites `src/lib/experts/skill_index.gen.ts`, the
-   kustomization `files` block, and the receiver's
-   `skillvolumes_gen.go` in one pass. A test fails CI if the index
-   drifts from the directory.
-3. Commit + push. ArgoCD syncs the ConfigMap; the next PR review
+   kustomization `files` block, the receiver's `skillvolumes_gen.go`,
+   and the receiver's `skill_seed.json` + `pr_type_experts_seed.json`
+   in one pass. A test fails CI if the index drifts from the directory.
+3. Add the skill's name to `review/_catalog-pin.json` by hand, in
+   sorted order. The generator does not write this file — it is the one
+   deliberate manual edit point for catalog names, read by
+   `TestTenantSkillsCatalog` (Go) and the runner preflight test
+   (`apps/runner/scripts/status.test.ts`). A skill missing from the pin
+   fails both suites.
+4. Commit + push. ArgoCD syncs the ConfigMap; the next PR review
    uses the new skill. The classifier picks it up from the menu
    automatically — no dispatcher change needed.
 
-If you only edited an existing skill's body, step 2 is skipped; the
+If you only edited an existing skill's body, steps 2-3 are skipped; the
 file contents are repacked into the ConfigMap on the next sync.
 
 To add a new resource (e.g. a new curated phrasing pool):

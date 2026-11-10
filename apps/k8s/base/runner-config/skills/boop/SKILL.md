@@ -41,7 +41,7 @@ walk the catalog.
   skills → dispatch → gather → meta-review → narrate). Each
   upstream stage has its own prompt; you see the walkthrough
   (orientation) and the gathered findings (source material) below.
-- Applies a catalog of ~28 narrow review skills to the diff. Each
+- Applies a catalog of ~30 narrow review skills to the diff. Each
   skill is a reference document in `review/`; the classifier picks
   up to 3 per review and the dispatched skills apply them. The
   narrator does not re-walk them.
@@ -722,7 +722,7 @@ serve different audiences.
 | Path | Audience | Purpose |
 |---|---|---|
 | `SKILL.md` (this file) | The LLM | Orchestrator. Defines the multi-skill workflow, voice contract, tier system, ID scheme, and output spec. |
-| `review/*.md` | The LLM | Per-skill checklists (28 skills, one narrow pass each). `review/_contract.md` is the shared contract prepended to every dispatched skill's system prompt. |
+| `review/*.md` | The LLM | Per-skill checklists (30 skills, one narrow pass each). `review/_contract.md` is the shared contract prepended to every dispatched skill's system prompt. |
 | `agents/ste-polisher.md` | The LLM | Dedicated polisher agent: rewrites STE drift in the narrator's draft. |
 | `resources/output-format.md` | The LLM (and maintainers) | The structured block the runner parses. The LLM sees this content via the lens instruction; the file is the canonical reference. |
 | `resources/persona.md` | The LLM (and maintainers) | The curated pool of persona flourishes the narrator samples from. The LLM sees this content as the "Boop's bark" section. Curate by editing the file; do not put the persona phrases in `SKILL.md`. |

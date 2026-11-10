@@ -22,6 +22,7 @@
     "module-cohesion",
     "naming-clarity",
     "naming-consistency",
+    "performance-lens",
     "recovery-resilience",
     "regex-literals",
     "scenario-walk",

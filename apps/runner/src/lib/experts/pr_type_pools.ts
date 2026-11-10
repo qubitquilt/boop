@@ -23,12 +23,17 @@ export const PR_TYPE_DEFAULT_POOLS: Record<string, string[]> = {
   // via a fallback, does the end-to-end scenario work, and does
   // a test actually protect the regression.
   "bug-fix": ["silent-fallbacks", "scenario-walk", "test-gap-taxonomy"],
-  // A new capability: consumer-facing surface, failure paths,
-  // and the tests protecting it.
-  "feature": ["api-surface", "unhandled-failures", "test-gap-taxonomy"],
+  // A new capability: consumer-facing surface, failure paths, and
+  // algorithmic cost on the data it introduces (BOOP-469). The
+  // performance lens replaces test-gap-taxonomy here; the test lens
+  // stays in the catalog and reachable through the bug-fix and
+  // test-only pools.
+  "feature": ["api-surface", "unhandled-failures", "performance-lens"],
   // A non-functional restructuring: responsibilities, size and
-  // branching, and how the next reader experiences the code.
-  "refactor": ["mixed-responsibilities", "complexity-hotspots", "naming-clarity"],
+  // branching, and the algorithmic cost the restructure can amplify
+  // (BOOP-469). naming-clarity drops from the refactor default and
+  // stays reachable through the docs and unknown pools.
+  "refactor": ["mixed-responsibilities", "complexity-hotspots", "performance-lens"],
   // Prose changes: docs-vs-code accuracy first, then the light passes.
   // A pool holds exactly three entries — the pickExperts cap — and
   // classify.test.ts's pool-integrity test asserts the length, so
@@ -40,9 +45,12 @@ export const PR_TYPE_DEFAULT_POOLS: Record<string, string[]> = {
   // categorised, do skips hide unverified paths.
   "test-only": ["assertion-intent", "test-gap-taxonomy", "conditional-test-absence"],
   // Build / CI / deploy / dependency changes: resilience of the
-  // touched wiring, dispatch change cost, and how testable the
-  // new wiring is.
-  "infra": ["recovery-resilience", "conditional-dispatch", "dependency-testability"],
+  // touched wiring, how testable the new wiring is, and the
+  // algorithmic cost of what it runs (BOOP-469).
+  // conditional-dispatch drops from the infra default (the most
+  // code-shape-specific of the three) and stays classifier-reachable
+  // from the full menu.
+  "infra": ["recovery-resilience", "dependency-testability", "performance-lens"],
   // Conservative default when the type is unknown.
   "unknown": ["mixed-responsibilities", "silent-fallbacks", "naming-clarity"],
 };

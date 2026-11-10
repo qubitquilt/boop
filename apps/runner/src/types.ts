@@ -380,7 +380,7 @@ export type Ctx = {
   availableTests?: string;
   // The skills the dispatch stage ran this review (lens names
   // from state.lensTelemetry). The narrator prompt inlines ONLY
-  // these skills' markdown — a 28-skill catalog inlined
+  // these skills' markdown — a 30-skill catalog inlined
   // wholesale would balloon the prompt with checklists that
   // never ran.
   dispatchedSkills?: string[];

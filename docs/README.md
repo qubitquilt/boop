@@ -3,7 +3,7 @@
 > Internal project: `boop`. GitHub App on the wire: **BoopPr**. Same pug, different name tag.
 
 A multi-tenant GitHub App that reviews pull requests: multi-expert
-review from a 28-skill catalog, line-specific inline comments, one
+review from a 30-skill catalog, line-specific inline comments, one
 summary per PR, friendly status updates while the review is in flight.
 Each tenant onboards its own GitHub App and gets session + RBAC gated
 APIs and a pricing tier.
@@ -50,7 +50,7 @@ checklist shows completion or the failure block.
 4. **[webhook-contract.md](./webhook-contract.md)** — accepted events, dedup, status thread semantics.
 5. **[receiver.md](./receiver.md)** — Go webhook receiver.
 6. **[runner.md](./runner.md)** — Node PR-review worker.
-7. **[skills.md](./skills.md)** — Boop review skill (orchestrator + the 28-skill catalog).
+7. **[skills.md](./skills.md)** — Boop review skill (orchestrator + the 30-skill catalog).
 8. **[deployment.md](./deployment.md)** — K8s overlays, CI, image tags, ArgoCD, release lifecycle.
 9. **[secrets.md](./secrets.md)** — GitHub App credentials, OpenBao secret store.
 10. **[operations.md](./operations.md)** — Lease runbook, retention/backup, operator procedures.
@@ -92,7 +92,7 @@ separate evidence bundles: each lives in `bench-eval-<run-stamp>/` beside
   runner's instrumentation POSTs.
 - **Multi-expert review.** One walkthrough call generates a
   human-readable PR summary; a classifier tags the PR type and
-  picks the day's top-3 experts from the 28-skill catalog
+  picks the day's top-3 experts from the 30-skill catalog
   (sequential calls, partial-failure tolerant). A mechanical
   kill-filter drops rule-violating findings; the prior-findings
   stage seeds the ledger's earlier adjudications. A validator
@@ -188,7 +188,7 @@ separate evidence bundles: each lives in `bench-eval-<run-stamp>/` beside
 │       ├── base/              # cluster-agnostic manifests (incl. rustfs/,
 │       │   │                  #   priority-class.yaml, network-policy.yaml)
 │       │   └── runner-config/ # skill files mounted into the runner pod (ConfigMap)
-│       │       #   skills/boop/{SKILL.md, agents/*.md (28-skill catalog), resources/*.md}
+│       │       #   skills/boop/{SKILL.md, agents/*.md (30-skill catalog), resources/*.md}
 │       └── overlays/
 │           └── pugquilt/      # home cluster overlay
 ├── packages/
