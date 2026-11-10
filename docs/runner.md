@@ -119,7 +119,7 @@ Three pieces shape the multi-expert dispatch:
   skills, e.g. `{"type": "bug-fix", "ranked": ["silent-fallbacks",
 "scenario-walk", "test-gap-taxonomy"]}`. The menu it ranks from
   is the tenant's **resolved tier menu** when one is bound
-  (`BOOP_SKILLS_JSON`), else the full catalog of ~28 narrow skills
+  (`BOOP_SKILLS_JSON`), else the full catalog of ~30 narrow skills
   (one markdown file each under `skills/boop/review/`, frontmatter
   metadata: name, description, effort, bucket). The dispatcher runs
   the top `dispatchCeiling()` skills sequentially (the tier quota
@@ -1821,7 +1821,7 @@ Two shapes in the API docs are load-bearing and easy to get wrong:
   three questions per finding and pay for one round trip.
 
 **Where it is used.** `classify.ts` (BOOP-91) asks `pr_type` over
-the seven `PR_TYPES` and `skills` over the 28 registry names, and
+the seven `PR_TYPES` and `skills` over the 30 registry names, and
 takes the top three by returned probability. `validate.ts`
 (BOOP-92) asks `v_<i>` / `s_<i>` / `e_<i>` per finding; the third
 question — "is there enough evidence to judge this?" — is the point.
@@ -3463,7 +3463,7 @@ onboarding path and `artifacts` when artifact uploads run).
 
 ## See also
 
-- [skills.md](./skills.md) — the boop skill and its 28-skill review catalog.
+- [skills.md](./skills.md) — the boop skill and its 30-skill review catalog.
 - [webhook-contract.md](./webhook-contract.md#output-format) — the
   `=== SUMMARY ===` / `=== INLINE COMMENTS ===` / `=== END ===` block
   the runner parses.

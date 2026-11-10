@@ -272,7 +272,7 @@ resets the whole table (confirm modal).
 
 ### Skills
 
-The 28-skill catalog as toggle cards: skill name, one-line
+The 30-skill catalog as toggle cards: skill name, one-line
 description, tier floor, enable switch. Rows come from `/api/skills`
 — the same source the runner's ConfigMap renders from — and toggling
 PATCHes `default_skill_set`. Custom lenses (BOOP-341) are

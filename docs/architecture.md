@@ -123,7 +123,7 @@ The runner's `lib/workflow.ts` walks six macro stages:
    to reading the diff directly.)
 3. **classify** — one LLM call tags the PR type
    (`bug fix | feature | refactor | docs | test-only | infra`) and
-   picks the day's experts from the 28-skill catalog (default
+   picks the day's experts from the 30-skill catalog (default
    top-3, sequential).
 4. **dispatch** — the picked experts run **sequentially** (one
    agent call each, partial-failure tolerant, in-flight snapshot
@@ -175,7 +175,7 @@ See [runner.md](./runner.md).
 ### File reads: rtk adapter (QUB-85)
 
 Every file read the runner does — the orchestrator
-(`SKILL.md`), the 28-skill catalog (`agents/*.md`), and the
+(`SKILL.md`), the 30-skill catalog (`agents/*.md`), and the
 persona resource (`resources/persona.md`) — routes through
 `lib/rtk.ts`. The adapter shells out to `rtk read` for
 compression; when rtk is missing or `BOOP_RTK_DISABLED=1` is
@@ -201,7 +201,7 @@ ConfigMap. Contents:
 | Key pattern                     | Path                                   | Purpose                                                                     |
 | ------------------------------- | -------------------------------------- | --------------------------------------------------------------------------- |
 | `skill-boop`                    | `…/skills/boop/SKILL.md`               | orchestrator                                                                |
-| `skill-boop-agent-*` (28)       | `…/skills/boop/agents/*.md`            | the 28-skill review catalog                                                 |
+| `skill-boop-agent-*` (30)       | `…/skills/boop/agents/*.md`            | the 30-skill review catalog                                                 |
 | `skill-boop-agent-ste-polisher` | `…/skills/boop/agents/ste-polisher.md` | dedicated STE polisher agent (system prompt for the runner's adaptive loop) |
 | `skill-boop-resource-*`         | `…/skills/boop/resources/*.md`         | persona pool (QUB-114) and other resources                                  |
 

@@ -2,20 +2,22 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { REVIEW_SUB_STAGES, runSubWorkflow } from "./workflow.ts";
+import { SKILL_NAMES } from "./experts/registry.ts";
 import { parseReviewOutput } from "./openrouter.ts";
 import { recordingDeps, fakeCtx } from "./workflow_test_helpers.ts";
 
 // BOOP-469: the performance lens reaches the dispatch panel for the PR
 // types the pools name, and a seeded cost defect — a per-item query
 // inside a loop over the query's own result, the N+1 shape — survives
-// the pipeline into the posted review.
+// the real pipeline into the review.
 //
-// The fixture diff is the PR under review. `pickExperts` is
-// deliberately NOT overridden: the real per-type fallback must put
-// performance-lens on the panel, which is the wiring this ticket adds.
-// The scripted expert reply stands in for the lens's finding, so the
-// assertion covers dispatch + gather + verification + narration, not
-// the model call itself.
+// Only model calls are scripted, the same seam every workflow test
+// uses: the classifier answer, every expert's reply (only
+// performance-lens returns the cost finding), the validator's verdicts,
+// and the narrator's draft. Everything between them — the real
+// pickExperts pool lookup, runExperts dispatch, gather, kill-filter,
+// the meta-review loop, the narrator's input preparation, anchoring and
+// reconciliation — runs for real.
 
 const N_PLUS_ONE_DIFF = [
   "diff --git a/src/billing.ts b/src/billing.ts",
@@ -52,7 +54,7 @@ const NARRATOR_BLOCK = [
   "",
   "| ID | Tier | File : Line | Summary |",
   "|----|------|-------------|---------|",
-  "| B1 | Blocking | `src/billing.ts:" + COST_DEFECT_LINE + "` | Per-item query in a loop (N+1) |",
+  `| B1 | Blocking | \`src/billing.ts:${COST_DEFECT_LINE}\` | Per-item query in a loop (N+1) |`,
   "",
   "=== INLINE COMMENTS ===",
   '{"id":"B1","path":"src/billing.ts","existing_code":"const items = await db.invoiceItem.findMany({ where: { invoiceId: invoice.id } });","body":"This query runs once per invoice. Fetch the items in one query keyed on the collected invoice ids."}',
@@ -75,8 +77,17 @@ const COST_FINDING = {
   line: COST_DEFECT_LINE,
 };
 
-test("BOOP-469: a feature PR with a per-item query in a loop dispatches performance-lens and flags the cost defect", async () => {
-  let panel: string[] = [];
+// Every expert gets a scripted reply; only performance-lens returns a
+// finding, so the panel's other members stay silent.
+function scriptExpertReplies(): Record<string, () => Promise<{ findings: unknown[] }>> {
+  const replies = Object.fromEntries(
+    SKILL_NAMES.map((name) => [name, async () => ({ findings: [] })]),
+  );
+  replies["performance-lens"] = async () => ({ findings: [COST_FINDING] });
+  return replies;
+}
+
+test("BOOP-469: a feature PR with a per-item query in a loop dispatches performance-lens and the cost defect reaches the review", async () => {
   const deps = recordingDeps({
     execFile: async (cmd: string, args: string[]) =>
       cmd === "git" && args[0] === "diff"
@@ -86,19 +97,22 @@ test("BOOP-469: a feature PR with a per-item query in a loop dispatches performa
       readFile: async () =>
         'import { db } from "./db";\n\nexport async function invoiceSummaries(orgId: string) {\n',
     },
+    expertOverrides: scriptExpertReplies(),
   });
+  // The finding list the real prepareNarrateReview hands to the
+  // narrator. If any real stage between dispatch and narration dropped
+  // it, this stays empty and the assertion below fails.
+  const narrated: Array<{ path?: string; line?: number }> = [];
   const overrides = {
     classify: async () => ({ type: "feature", confidence: "high" }),
-    // No pickExperts override: the real feature pool runs. When this
-    // test fails with a panel missing performance-lens, the pool wiring
-    // (pr_type_pools.ts) regressed, not the test.
-    runExperts: async (names: string[]) => {
-      panel = names;
-      return [COST_FINDING];
+    // Confirm the finding so the real meta-review loop keeps it.
+    validateFindings: async () => [
+      { id: COST_FINDING.id, verdict: "confirmed" as const, reason: "stands" },
+    ],
+    narrate: async (findings: Array<{ path?: string; line?: number }>) => {
+      narrated.push(...findings);
+      return parseReviewOutput(NARRATOR_BLOCK);
     },
-    gather: (findings: unknown[]) => findings,
-    metaReview: async () => ({ reDispatch: [] }),
-    runNarrator: async () => parseReviewOutput(NARRATOR_BLOCK),
   };
   const state: Record<string, unknown> = { openrouterApiKey: "fake" };
   await runSubWorkflow(
@@ -109,29 +123,38 @@ test("BOOP-469: a feature PR with a per-item query in a loop dispatches performa
     state as never,
   );
 
-  // Reachability: the feature fallback panel carries the new lens.
+  // Reachability: the real feature fallback panel carries the new lens.
+  const panel = state.dispatchedExperts as string[];
   assert.ok(
     panel.includes("performance-lens"),
     `feature panel must include performance-lens; got [${panel.join(", ")}]`,
   );
-  assert.deepEqual(state.dispatchedExperts, panel);
 
-  // The seeded cost defect survives gather/verification anchored to
-  // the per-item query, not folded or dropped.
+  // The cost defect survives the real gather, kill-filter and
+  // meta-review anchored to the per-item query.
   const findings = state.findings as Array<{ path?: string; line?: number }>;
   assert.ok(
     findings.some(
       (f) => f.path === "src/billing.ts" && f.line === COST_DEFECT_LINE,
     ),
-    `the cost finding must survive anchored at src/billing.ts:${COST_DEFECT_LINE}; got ${JSON.stringify(findings)}`,
+    `the cost finding must survive verification at src/billing.ts:${COST_DEFECT_LINE}; got ${JSON.stringify(findings)}`,
   );
 
-  // And it reaches the review Boop posts.
+  // The real narrator preparation routed it into the draft input.
+  assert.ok(
+    narrated.some(
+      (f) => f.path === "src/billing.ts" && f.line === COST_DEFECT_LINE,
+    ),
+    `the narrator must receive the cost finding; got ${JSON.stringify(narrated)}`,
+  );
+
+  // And the posted review carries it: the row survives reconciliation
+  // and the inline anchors at the per-item query.
   const review = state.review as {
     summary: string;
     inlineComments: Array<{ path: string; line: number }>;
   };
-  assert.ok(review, "state.review must be set");
+  assert.ok(review, "state.review must be set by the narrate stage");
   assert.match(review.summary, /src\/billing\.ts:7/, "the N+1 row must post");
   assert.ok(
     review.inlineComments.some(
