@@ -746,7 +746,7 @@ function realAdapterOutput() {
       JSON.stringify({ ...MANIFEST_RECORD, repo: `${MANIFEST_RECORD.repo}.git` }),
     );
     const env: NodeJS.ProcessEnv = {
-      RB_NWO: "PierreJanineh/TechDebtMCP",
+      RB_NWO: "pierrejanineh/techdebtmcp",
       RB_PR_NUMBER: String(MANIFEST_RECORD.pr_number),
       RB_BASE: MANIFEST_RECORD.base,
       RB_HEAD: MANIFEST_RECORD.head,
@@ -775,6 +775,8 @@ function realAdapterOutput() {
           { id: "R-1", expert: "regression-hunter", severity: "blocking", title: "t", body: "expert body", path: "src/pool.ts", line: 42 },
           // Anchored where the narrator never inlined — merged from the pool.
           { id: "R-2", expert: "regression-hunter", severity: "follow-up", title: "t", body: "The lock is released twice on the error path.", path: "src/other.ts", line: 30 },
+          // Beyond EOF in the staged checkout; the adapter must drop it.
+          { id: "R-3", expert: "regression-hunter", severity: "follow-up", title: "t", body: "This line does not exist at RB_HEAD.", path: "src/other.ts", line: 500 },
         ],
       }),
     });
@@ -785,14 +787,15 @@ function realAdapterOutput() {
 }
 
 /**
- * containerPathViolations mirrors the benchmark's container-path
- * acceptance check (review-bench/ReviewBench scripts/try-agent.sh):
- * pr.head, pr.pr_number, findings as an array, each finding's field
- * types, and no path starting with ./ or /. It deliberately never
- * inspects pr.repo or pr.base — that gap is exactly what the stricter
- * JUDGING_INPUT.md rules add, and the divergence test below pins it.
+ * mirroredContainerPathViolations is a test-local mirror of the
+ * container-path acceptance subset described by
+ * review-bench/ReviewBench's scripts/try-agent.sh (BOOP-406 source,
+ * 2026-10-19). It does NOT execute or import that external script.
+ * Keep this mirror and its named tests in sync when that upstream
+ * acceptance check changes; the judge's strict validator is tested
+ * independently above.
  */
-function containerPathViolations(value: unknown): string[] {
+function mirroredContainerPathViolations(value: unknown): string[] {
   const violations: string[] = [];
   const file = value as BenchFindingsFile;
   if (typeof file?.pr?.head !== "string" || !/^[0-9a-f]{40}$/.test(file.pr.head)) {
@@ -849,23 +852,30 @@ test("JUDGING_INPUT file: every written path is repository-relative, forward-sla
 });
 
 test("JUDGING_INPUT lines: start_line and end_line are positive integers at pr.head with end >= start", async () => {
-  const { written } = await realAdapterOutput();
+  const { written, result } = await realAdapterOutput();
   for (const row of written.findings) {
     assert.ok(Number.isInteger(row.start_line) && row.start_line >= 1, `${row.file}: start_line`);
     assert.ok(Number.isInteger(row.end_line) && row.end_line >= 1, `${row.file}: end_line`);
     assert.ok(row.end_line >= row.start_line, `${row.file}: end >= start`);
-    // "at pr.head": the adapter probed the checkout at RB_HEAD — the
-    // line must fall inside the file it probed (60 lines here).
-    assert.ok(row.start_line <= 60 && row.end_line <= 60, `${row.file}: line exists at pr.head`);
   }
-  // The multi-line snippet window survived the write, and the pool row
-  // is the expert's single line.
+  // The staged checkout has 60 lines in each file. A kept pool finding
+  // at line 500 on src/other.ts must fail the adapter's real EOF probe
+  // and never reach the written findings. This assertion fails if the
+  // probe is removed or stops filtering beyond-EOF anchors.
+  assert.equal(
+    written.findings.some((row) => row.file === "src/other.ts" && row.start_line === 500),
+    false,
+    "line 500 is beyond EOF at RB_HEAD and must not be serialized",
+  );
+  assert.equal(result.keptWithAnchor, 2, "the line-500 finding must not count as anchored at RB_HEAD");
+  // The multi-line snippet window survives the write; valid pool and
+  // inline findings retain their expected line ranges.
   assert.deepEqual(
-    written.findings.map((row) => [row.start_line, row.end_line]),
+    written.findings.map((row) => [row.file, row.start_line, row.end_line]),
     [
-      [42, 45],
-      [7, 7],
-      [30, 30],
+      ["src/pool.ts", 42, 45],
+      ["src/other.ts", 7, 7],
+      ["src/other.ts", 30, 30],
     ],
   );
 });
@@ -893,13 +903,13 @@ test("JUDGING_INPUT usage: the optional block carries only the judge's non-negat
   }
 });
 
-test("JUDGING_INPUT findings: an empty review writes [] and both contracts accept it", async () => {
+test("JUDGING_INPUT findings: an empty review writes [] accepted by the judge and the mirrored container rules", async () => {
   const dir = await mkdtemp(join(tmpdir(), "boop406empty-"));
   try {
     const repo = join(dir, "repo");
     await mkdir(repo, { recursive: true });
     const env: NodeJS.ProcessEnv = {
-      RB_NWO: "PierreJanineh/TechDebtMCP",
+      RB_NWO: "pierrejanineh/techdebtmcp",
       RB_PR_NUMBER: String(MANIFEST_RECORD.pr_number),
       RB_BASE: MANIFEST_RECORD.base,
       RB_HEAD: MANIFEST_RECORD.head,
@@ -918,26 +928,30 @@ test("JUDGING_INPUT findings: an empty review writes [] and both contracts accep
     const written = JSON.parse(await readFile(env.RB_OUT as string, "utf8")) as BenchFindingsFile;
     assert.deepEqual(written.findings, []);
     assert.deepEqual(validateBenchFindingsFile(written), []);
-    assert.deepEqual(containerPathViolations(written), []);
+    assert.deepEqual(mirroredContainerPathViolations(written), []);
     assert.equal(written.pr.head, MANIFEST_RECORD.head);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
 });
 
-test("try-agent.sh (container path): the written file passes the benchmark's weaker acceptance check", async () => {
+test("mirrored try-agent.sh container rules: the written file passes the local acceptance-rule mirror", async () => {
   const { written } = await realAdapterOutput();
-  assert.deepEqual(containerPathViolations(written), []);
+  assert.deepEqual(mirroredContainerPathViolations(written), []);
 });
 
-test("the two contracts differ: a file can pass the container check and still fail the judge — the runner enforces the stricter one", async () => {
+test("documented BOOP-406 gap: the local container-rule mirror omits repo/base while strict validation rejects them", async () => {
   const { written } = await realAdapterOutput();
   const corrupted = structuredClone(written);
-  corrupted.pr.repo = "PierreJanineh/TechDebtMCP"; // bare nwo — try-agent.sh never checks pr.repo
-  corrupted.pr.base = MANIFEST_RECORD.head.slice(0, 7); // short SHA — try-agent.sh never checks pr.base
-  // The container path would accept this file.
-  assert.deepEqual(containerPathViolations(corrupted), []);
-  // The judge's strict validation — the runner's own gate — rejects it.
+  corrupted.pr.repo = "PierreJanineh/TechDebtMCP"; // bare nwo — absent from the mirrored container subset
+  corrupted.pr.base = MANIFEST_RECORD.head.slice(0, 7); // short SHA — absent from the mirrored container subset
+  // This documents the gap stated by the ReviewBench
+  // scripts/try-agent.sh acceptance check (BOOP-406 source,
+  // 2026-10-19); it does not execute that upstream script. If the
+  // external check adds repo/base validation, update this mirror and
+  // assertion in the same change.
+  assert.deepEqual(mirroredContainerPathViolations(corrupted), []);
+  // The runner's judge-strict contract continues to reject both defects.
   assert.deepEqual(
     validateBenchFindingsFile(corrupted).filter((v) => v.includes("pr.repo") || v.includes("pr.base")),
     ["pr.repo is not an upstream GitHub repository URL", "pr.base is not a 40-character hex SHA"],

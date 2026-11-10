@@ -584,7 +584,7 @@ test("the written file carries exactly the contract's keys, with pr equal to the
       }),
     );
     const env = baseEnv({
-      RB_NWO: "PierreJanineh/TechDebtMCP",
+      RB_NWO: "pierrejanineh/techdebtmcp",
       RB_PR_NUMBER: "135",
       RB_REPO: repo,
       RB_PR_JSON: prJsonPath,
