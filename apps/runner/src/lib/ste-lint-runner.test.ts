@@ -10,7 +10,7 @@ import {
   stePolisherAttemptMs,
 } from "./ste-lint-runner.ts";
 import { parseReviewOutput } from "./openrouter/parser.ts";
-import { lintReview, summarize } from "./ste-lint.ts";
+import { countDrift, lintReview } from "./ste-lint.ts";
 import { STE_POLISHER_TIMEOUT_MS } from "./config.ts";
 import { DECISION_RETRY_BUDGET_MS } from "./decisions/client.ts";
 
@@ -18,7 +18,7 @@ import { DECISION_RETRY_BUDGET_MS } from "./decisions/client.ts";
 // runner computes it (the mechanical linter flattened to one
 // number) so drift assertions stay honest when the review text
 // changes.
-const countDriftOfInput = summarize(lintReview(
+const countDriftOfInput = countDrift(lintReview(
   parseReviewOutput(
     "=== SUMMARY ===\n" +
       "## Summary\n\n" +
@@ -32,7 +32,7 @@ const countDriftOfInput = summarize(lintReview(
       "high\n" +
       "=== END ===",
   ),
-)).length;
+));
 
 // Tests for the STE polisher adaptive loop.
 //
@@ -155,6 +155,21 @@ const DIRTY_REVIEW = parseReviewOutput(
     "=== END ===",
 );
 
+// An advisory-only draft: "linked to" is §14 (weak alone). It has no
+// hard violation, so the loop must skip and report zero drift.
+const ADVISORY_ONLY = parseReviewOutput(
+  "=== SUMMARY ===\n" +
+    "## Summary\n\n" +
+    "The outage was linked to the DNS change. The rollback removed the " +
+    "bad row before the queue drained. The retry loop kept running until " +
+    "the backlog cleared, and the dashboard showed the queue depth " +
+    "returning to zero.\n" +
+    "=== INLINE COMMENTS ===\n" +
+    "=== CONFIDENCE ===\n" +
+    "high\n" +
+    "=== END ===",
+);
+
 function callOpenRouterReturning(replies: string[]) {
   let i = 0;
   return async () => ({
@@ -201,6 +216,20 @@ test("runSteLint skips the loop entirely when drift is already under the thresho
   // CLEAN_REVIEW has 0 drift; threshold 5; loop must skip.
   const result = await runSteLint(CLEAN_REVIEW, ctx, deps);
   assert.equal(called, false, "loop must skip when under threshold");
+  assert.equal(result.iterations, 0);
+  assert.equal(result.finalDrift, 0);
+});
+
+test("runSteLint skips a draft whose only violation is advisory", async () => {
+  const ctx = fakeCtx();
+  const deps = fakeDeps();
+  let called = false;
+  deps.callOpenRouter = async () => {
+    called = true;
+    return { text: "", usage: {}, model: "test", durationMs: 0, stepCount: 1 };
+  };
+  const result = await runSteLint(ADVISORY_ONLY, ctx, deps);
+  assert.equal(called, false, "an advisory-only draft must not spend an iteration");
   assert.equal(result.iterations, 0);
   assert.equal(result.finalDrift, 0);
 });

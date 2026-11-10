@@ -104,25 +104,25 @@ human-in-the-loop edit. The voice contract enforces:
   clear bug.
 - **The pug voice.** Warmth in openings, in positives, in "I think"
   instead of "this is wrong." Not in the technical content.
-- **STE-flavored prose rules.** ASD-STE100-inspired:
-  - One idea per sentence, ≤22 words for instructions / ≤27 words
-    for descriptive prose. Hard caps, enforced by the mechanical
-    STE linter (`apps/runner/src/lib/ste-lint.ts`); the narrator's
-    job is to stay under the cap and the runner's polisher loop
-    perfects any drift.
-  - Active voice.
-  - Plain verbs: "start" (not "begin"), "use" (not "utilize"), "make
-    sure" (not "ensure"), "before" (not "prior to"), "get" (not
-    "obtain"), "show" (not "demonstrate").
-  - No marketing adjectives: seamless, robust, powerful, cutting-edge,
-    effortless, world-class, next-generation, revolutionary — all cut.
-  - No semicolons (two sentences instead).
-  - No stacked auxiliaries ("it is important to note that …").
-  - **No contractions in posted comments.** "do not", "is not", "it is"
-    — not "don't", "isn't", "it's".
+- **STE80 prose rules.** ASD-STE100-inspired, applied in two passes
+  (the full list is in `SKILL.md`; the linter is
+  `apps/runner/src/lib/ste-lint.ts`).
+  - **Pass 1, AI tells:** no not-X-but-Y, dramatic closers, run-ups,
+    deep-sounding sayings, stacked hedges, `-ing` riders, inflated
+    significance, borrowed authority, chatbot residue, or
+    knowledge-limit hedges. No em dashes, en dashes, or spaced double
+    hyphens as glue; code, paths, and URLs are exempt.
+  - **Pass 2, structure:** one idea per sentence, ≤22 words for
+    instructions / ≤27 for descriptions; six sentences per paragraph;
+    no semicolons; no contractions in posted comments; active voice
+    and simple tenses.
+  - Plain verbs: "start" (not "begin"), "use" (not "utilize"),
+    "before" (not "prior to").
+  - No AI words: seamless, robust, powerful, leverage, cutting-edge,
+    effortless, world-class, pivotal, groundbreaking, serves as,
+    boasts.
   - American spelling.
   - One name per thing in a review.
-  - Em dashes: a single one for a parenthetical is fine; chains are noise.
   - Articles stay.
 - **No emoji anywhere.** Tier, verdict, and confidence render as badge
   images; finding bodies stay plain prose.
@@ -138,15 +138,16 @@ vocabulary, sample_lines}`) replaces the mounted persona.md in the
 
 ### Polish (delegated to the runner's STE polisher)
 
-The mechanical STE rules above (contractions, semicolons, marketing
-adjectives, sentence length) are enforced by the runner's dedicated
-STE polisher agent
+The two-pass STE80 rules above (AI tells, then sentence and
+paragraph structure) are enforced by the runner's dedicated STE
+polisher agent
 (`apps/k8s/base/runner-config/skills/boop/agents/ste-polisher.md`).
-The narrator focuses on the analytic voice; the polisher drives
-the prose to clean in an adaptive loop. The narrator does not run a
-self-lint pass before emitting — the runner's polisher loop is the
-surface that drives drift to zero (default threshold; configurable
-via `BOOP_STE_MAX_DRIFT`).
+Hard rules count toward the threshold; advisory "weak alone" rules
+do not. The narrator focuses on the analytic voice; the polisher
+drives the prose to clean in an adaptive loop. The narrator does not
+run a self-lint pass before emitting — the runner's polisher loop is
+the surface that drives drift to zero (default threshold;
+configurable via `BOOP_STE_MAX_DRIFT`).
 
 ### Tier definitions
 

@@ -165,24 +165,35 @@ exhausted. The polisher rewrites only the offending spans. The
 LLM is the source of truth; the linter surfaces drift and the
 polisher perfects it.
 
-The mechanical rules the runner enforces:
+The linter follows the two-pass STE80 method. Pass 1 removes AI
+tells (`§n`); Pass 2 fixes the sentence that is left (`Sn`).
 
-- **No contractions** — `it's`, `don't`, `can't`, etc.
-  The narrator writes `it is`, `do not`, `cannot`.
-- **No semicolons** — two sentences instead.
-- **No marketing adjectives** — `seamless`, `robust`,
-  `powerful`, `cutting-edge`, `effortless`, `world-class`,
-  `next-generation`, `revolutionary`.
-- **Sentence length** — instructions under 22 words,
-  descriptive prose under 27. The mechanical linter is the source
-  of truth for these caps; the narrator writes prose under them
-  and the polisher loop perfects any drift.
+Pass 1, hard unless noted:
 
-Active voice, plain verbs, and one-name-per-thing are
-not auto-checked (they need a semantic parser the runner
-does not have). The Voice Contract in `SKILL.md` is the
-authoritative source for those rules; the polisher is the
-guard rail for the mechanical ones.
+- **§1** not-X-but-Y; **§2** dramatic closers; **§3** deep-sounding
+  sayings; **§4** run-ups; **§5** arguing with no one.
+- **§8** dashes used as glue. No em dashes, en dashes, or spaced
+  double hyphens in prose. Code, paths, and URLs are exempt.
+- **§9** stacked hedges; **§13** inflated significance; **§15**
+  shallow `-ing` riders; **§17** vague authority; **§21** curly
+  quotes; **§22** chatbot residue; **§23** knowledge-limit hedges.
+- **§12** AI words: `seamless`, `robust`, `powerful`, `leverage`,
+  `cutting-edge`, `world-class`, `pivotal`, `serves as`, `boasts`.
+- **§14** vague association is advisory. It is listed for the
+  polisher but never counts toward the threshold.
+
+Pass 2:
+
+- **S2** sentence length. Instructions under 22 words, descriptive
+  prose under 27.
+- **S13** paragraph length. Six sentences at most.
+- **S15** no semicolons; no contractions (`it's` becomes `it is`).
+
+Active voice, simple tenses, plain verbs, and one-name-per-thing are
+checked by the Voice Contract in `SKILL.md`, not mechanically: they
+need a semantic parser the runner does not have. The linter is the
+guard rail for the rules above, and the polisher rewrites what it
+flags.
 
 ---
 
