@@ -58,7 +58,9 @@ The SUMMARY is the single PR comment posted under the
   positive observations. Genuine praise, not filler.
 
 Close with a single line: `Approving` | `Changes
-requested` | `Commented`. One token. The merge signal.
+requested` | `Commented`. One token. The runner strips it and derives
+the posted verdict from the findings and coverage, so write the token
+that matches the findings.
 
 ---
 
@@ -94,20 +96,18 @@ the section empty. Do not pad it.
 
 # The CONFIDENCE line
 
-One of `high`, `medium`, or `low`. The runner surfaces
-this as a small badge above the review body so the
-author can scan the merge signal before reading the
-prose.
+One of `high`, `medium`, or `low`. The runner records this value for
+comparison and posts a badge derived from the findings and coverage.
+The badge is the merge signal: is the change safe to merge against its
+intended behavior?
 
 | Value | Meaning |
 |---|---|
-| `high` | Boop walked every lens, found nothing that would survive an honest "I disagree," or only Optional findings. Ready to merge. |
-| `medium` | Boop found Follow-ups worth addressing but no Blocking findings. Mergeable; the author should look at the Follow-ups before the next change. |
-| `low` | Boop found at least one Blocking finding, or multiple lenses flagged the same concern, or the audit could not cover a meaningful slice of the diff (missing fixtures, no test runner reachable). Not safe to merge without changes. |
+| `high` | The run covered the change and no Blocking finding is open. Follow-ups and Optional findings are listed and do not lower it. |
+| `medium` | No Blocking finding is open, but coverage was partial (an expert or chunk failed, or classification degraded). |
+| `low` | A Blocking finding is open, or the audit did not run. Not safe to merge without changes. |
 
-A missing or unrecognized CONFIDENCE value defaults to
-`medium` so older or non-conforming model output still
-posts. The runner surfaces whatever value lands.
+A missing or unrecognized CONFIDENCE value does not block a review.
 
 ---
 

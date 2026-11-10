@@ -134,7 +134,8 @@ Three pieces shape the multi-expert dispatch:
   partial-failure narrative at confidence `low` (BOOP-342). A
   degraded classification is surfaced to the author: the narrate
   stage adds a coverage gap, appends a visible footer naming the
-  tier default skill set, and caps review confidence at `medium`.
+  tier default skill set, and records partial coverage, so the merge
+  signal is at most `medium` (see "The merge signal" below).
 
 - **Per-skill brief** — each dispatched skill gets a
   deterministic, facet-specific handoff (zero extra LLM
@@ -488,7 +489,7 @@ small one: when the shape is missing too, the summary says the
 change set's size was never measured rather than that it did not
 need to be. The dispatch carries on either way — the experts still
 run; only the coverage statement is skipped, and the review's
-confidence is capped, because the change set did not get the
+coverage is partial, because the change set did not get the
 coverage a chunked review would have had. The model routing
 (BOOP-309) and the review depth (BOOP-329) still have a size to
 work from.
@@ -539,14 +540,51 @@ files of a failed chunk, the chunks the time budget did not reach,
 and the files the chunk budget never covered are three different
 facts.
 
-The confidence follows the gaps. A chunk that failed entirely caps
-the review's confidence at "medium" — a review with a hole in it does
-not claim "high". When **no** chunk ran, the review is the
-partial-failure case: confidence "low", the same contract the QUB-1
-placeholder uses for a panel that failed outright. The experts of a
-chunk that threw are recorded as failed, so the narrator takes the
-partial-failure path rather than the clean "no findings means
-approval" one.
+The coverage follows the gaps. A chunk that failed entirely, or a file
+the chunk budget never reached, makes coverage partial — a review with
+a hole in it does not claim "high". When **no** chunk ran, coverage is
+failed, the same contract the QUB-1 placeholder uses for a panel that
+failed outright. The experts of a chunk that threw are recorded as
+failed, so the narrator takes the partial-failure path rather than the
+clean "no findings means approval" one.
+
+### The merge signal (confidence and verdict)
+
+The confidence badge and the verdict are one signal, and the runner
+derives both from the same inputs. The narrator's CONFIDENCE line and
+its closing token are recorded, never posted.
+
+- `lib/summary_format.ts` owns the signal. `deriveReviewCoverage(state)`
+  reads what the run recorded (`narrateFailed`, `chunkCoverage`,
+  `failedExperts`, `classifierDegraded`, `selectionDegradedReason`) and
+  returns `complete`, `partial`, or `failed`. `signalBlockers(state)`
+  returns the ids the pre-existing gate demoted and the carried
+  blockers that are not on a demoted path. `openBlockingCount` counts
+  the open Blocking findings: non-issues are excluded, a pre-existing
+  note is excluded, and a carried blocker counts unless a current
+  Blocking finding is already on the same path. `computeReviewConfidence`
+  maps the two to `high`, `medium`, or `low`; `computeReviewVerdict`
+  maps the confidence to `approved`, `commented`, or
+  `changes-requested`.
+- Confidence is `low` when coverage failed or a Blocking finding is
+  open. It is `medium` when coverage is partial. Otherwise it is `high`.
+  A low confidence is never an approval (QUB-1), and a medium one
+  comments rather than approves.
+- A finding the pre-existing gate stamped (BOOP-471) does not hold the
+  verdict. The gate already moved it to the labeled note and withheld
+  its inline; counting it would undo that demotion. The note stays in
+  the body, because the gate's own contract says the PR may still
+  worsen unchanged code.
+- `applyMergeSignal` writes the signal at the end of the narrate stage,
+  so the checklist's write row (landed at ste-lint) shows the posted
+  value. The summary stage derives it again from the same inputs.
+- Carried blockers come from `state.priorFindings`: prior findings that
+  are `still-open` and `blocking`. A `fixed` finding is terminal. A
+  `not-verifiable` finding never blocks; it is carried as a note.
+- The summary states what moved since the last review
+  (`renderConvergenceBlock`, from `state.priorFindingsSummary`) and
+  names each carried blocker, because the findings table does not
+  render carried findings.
 
 The chunks run in series and each one runs the whole panel, so the
 dispatch has a **time budget**: `BOOP_CHUNK_TIME_BUDGET_MS` (default

@@ -111,10 +111,27 @@ merge-readiness signal.]
 </details>
 ```
 
-The confidence and verdict render as shieldcn badge images. The
-verdict comes from the findings: any Blocking → **Changes requested**,
-otherwise any Follow-up → **Commented**, otherwise **Approved**; a
-low-confidence run is never an approval. The findings render as a
+The confidence and verdict render as shieldcn badge images. Both answer
+one question, whether the change is safe to merge against its intended
+behavior, and both derive from the same facts:
+
+- **Open blocking findings.** Any open Blocking finding → confidence
+  **Low** and verdict **Changes requested**. A passed check (a
+  non-issue) never counts, whatever severity it carries. A Blocking
+  finding from a previous review still counts while the current head
+  leaves it open. A finding the pre-existing gate labeled as a note
+  does not count; the note stays visible in the body.
+- **Coverage.** The run covered the change → **High** and **Approved**
+  (when nothing is blocking). The run covered it in part (an expert or
+  chunk failed, classification degraded) → **Medium** and
+  **Commented**. The audit did not run → **Low** and **Changes
+  requested**.
+
+Follow-ups and Optional findings are listed for the author and do not
+hold the verdict back. A not-verifiable prior finding is carried as a
+note, not re-raised as new. The summary states what changed since the
+last review, and it names any carried blocker, so a blocker that holds
+the verdict is always visible in the body. The findings render as a
 two-column table: the finding ID and tier as one joined badge image,
 then the finding with the file:line as a sub line under it. The
 unanchorable findings render as the same table, with the file as the

@@ -30,7 +30,12 @@ import {
   type ReviewArtifacts,
 } from "./github.ts";
 import { readSecretFile, reviewRange } from "./security.ts";
-import { formatReviewAndVerdict } from "./summary_format.ts";
+import {
+  deriveReviewCoverage,
+  formatReviewAndVerdict,
+  renderConvergenceBlock,
+  signalBlockers,
+} from "./summary_format.ts";
 import {
   CI_ARTIFACT_GAP_MARKER,
   renderCiArtifactGapNote,
@@ -464,34 +469,12 @@ function applyChunkCoverage(state: State): void {
   // selection footer: the two answer different questions (which
   // files the selector skipped vs which files the chunking did
   // not reach).
+  // The block states the coverage. Its effect on the merge signal is
+  // derived in deriveReviewCoverage, not here, so the badge is set in
+  // one place.
   const chunkBlock = renderChunkCoverage(state.chunkCoverage);
   if (chunkBlock && !hasChunkCoverage(state.review.summary)) {
     appendSummaryBlock(state, chunkBlock);
-  }
-  const review = state.review;
-  if ("skipped" in state.chunkCoverage) {
-    // The change set was not chunked, so the review did not
-    // get the coverage a chunked review would have had. It
-    // must not claim the highest confidence.
-    if (review.confidence === "high") {
-      state.review = { ...review, confidence: "medium" };
-    }
-    return;
-  }
-  // A chunk that failed entirely means part of the change set
-  // was never reviewed. The review must not claim the highest
-  // confidence with a hole in it — and when no chunk ran at
-  // all, the review is the partial-failure case: confidence
-  // low, the same contract the QUB-1 placeholder uses for a
-  // panel that failed outright.
-  if (state.chunkCoverage.chunksRun === 0) {
-    if (review.confidence !== "low") {
-      state.review = { ...review, confidence: "low" };
-    }
-    return;
-  }
-  if (state.chunkCoverage.chunksFailed > 0 && review.confidence === "high") {
-    state.review = { ...review, confidence: "medium" };
   }
 }
 
@@ -586,18 +569,22 @@ function applyCoverageFooter(deps: Deps, state: State): void {
 function applyPresentedSummary(state: State): ReturnType<typeof formatReviewAndVerdict> {
   // BOOP-<badges>: format the presented summary AFTER every upstream
   // reader (reconciler, attribution check, STE polish) has run on
-  // the table form, and derive the merge-signal verdict from the
-  // final findings. The table becomes the badge list here, the
-  // verdict token is stripped (the badge replaces it), and emoji is
-  // scrubbed.
+  // the table form. The merge signal (confidence and verdict) is
+  // derived here from the final findings, the carried blockers, and
+  // the coverage the run recorded. The table becomes the badge list,
+  // the verdict token is stripped (the badge replaces it), and emoji
+  // is scrubbed.
+  const { excludeIds, carried } = signalBlockers(state);
   const presented = formatReviewAndVerdict(
     state.review!.summary,
     state.findings || [],
-    state.review!.confidence,
+    { coverage: deriveReviewCoverage(state), carried, excludeIds },
   );
-  if (presented.summary !== state.review!.summary) {
-    state.review = { ...state.review!, summary: presented.summary };
-  }
+  state.review = {
+    ...state.review!,
+    summary: presented.summary,
+    confidence: presented.confidence,
+  };
   return presented;
 }
 
@@ -651,8 +638,25 @@ export async function summaryStage(ctx: Ctx, deps: Deps, _overrides: Overrides, 
     findings: state.findings,
   });
   applyPreExistingDemotion(state);
+  // The narrator's CONFIDENCE line is recorded for comparison only;
+  // the posted badge and verdict come from the derived merge signal.
+  const narratorConfidence = state.review.confidence;
+  // What moved since the last review, and the blockers it carries.
+  // Appended before the coverage footer so the footer stays last.
+  const convergence = renderConvergenceBlock(
+    state.priorFindingsSummary,
+    signalBlockers(state).carried,
+  );
+  if (convergence) appendSummaryBlock(state, convergence);
   applyCoverageFooter(deps, state);
   const presented = applyPresentedSummary(state);
+  deps.log("summary", "merge signal derived", {
+    confidence: state.review.confidence,
+    verdict: presented.verdict,
+    narrator_confidence: narratorConfidence,
+    open_blocking: presented.openBlocking,
+    coverage: deriveReviewCoverage(state),
+  });
   // Compute the inline keys here so postReview can enforce
   // "summary may only reference inline findings" before
   // the inlines stage actually posts. The keys come from

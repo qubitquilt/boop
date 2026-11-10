@@ -169,8 +169,8 @@ test("BOOP-342: a degraded classification adds a visible footer to the summary",
     /Classification was unavailable for this run/,
     "the posted summary must state that routing was unavailable",
   );
-  // The clean placeholder's "high" is capped to "medium" on a
-  // degraded run.
+  // A degraded routing is partial coverage, so the derived signal is
+  // "medium" rather than the placeholder's "high".
   assert.equal(state.review.confidence, "medium");
 });
 
