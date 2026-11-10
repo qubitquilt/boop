@@ -33,6 +33,7 @@ var boopReviewSkillItems = []corev1.KeyToPath{
 		{Key: "skill-boop-review-module-cohesion", Path: "skills/boop/review/module-cohesion.md"},
 		{Key: "skill-boop-review-naming-clarity", Path: "skills/boop/review/naming-clarity.md"},
 		{Key: "skill-boop-review-naming-consistency", Path: "skills/boop/review/naming-consistency.md"},
+		{Key: "skill-boop-review-performance-lens", Path: "skills/boop/review/performance-lens.md"},
 		{Key: "skill-boop-review-recovery-resilience", Path: "skills/boop/review/recovery-resilience.md"},
 		{Key: "skill-boop-review-regex-literals", Path: "skills/boop/review/regex-literals.md"},
 		{Key: "skill-boop-review-scenario-walk", Path: "skills/boop/review/scenario-walk.md"},

@@ -13,7 +13,7 @@
       "skill_names": [
         "api-surface",
         "unhandled-failures",
-        "test-gap-taxonomy"
+        "performance-lens"
       ]
     },
     {
@@ -21,7 +21,7 @@
       "skill_names": [
         "mixed-responsibilities",
         "complexity-hotspots",
-        "naming-clarity"
+        "performance-lens"
       ]
     },
     {
@@ -44,8 +44,8 @@
       "pr_type": "infra",
       "skill_names": [
         "recovery-resilience",
-        "conditional-dispatch",
-        "dependency-testability"
+        "dependency-testability",
+        "performance-lens"
       ]
     },
     {

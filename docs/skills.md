@@ -16,7 +16,7 @@ boop/                                  (orchestrator)
 ├── SKILL.md                           voice, output spec, ID scheme, walkthrough/narrator role
 ├── agents/
 │   └── ste-polisher.md                dedicated agent: rewrites STE drift in the narrator's draft
-├── review/                            the skill catalog (28 skills, one file each)
+├── review/                            the skill catalog (30 skills, one file each)
 │   ├── _contract.md                   shared contract every skill's system prompt inherits
 │   ├── silent-fallbacks.md            correctness
 │   ├── scenario-walk.md               correctness
@@ -293,6 +293,7 @@ safety / surface area review" row):
 | `assertion-intent`         | 2      | "Would this test still pass if the fix were reverted?"                  |
 | `test-gap-taxonomy`        | 2      | Missing / Mis-shaped / Weak-boundary coverage gaps                      |
 | `composition-tests`        | 2      | Pipeline + invariant tests the unit tests cannot cover                  |
+| `performance-lens`         | 2      | N+1, unbounded growth, blocking calls, repeated work                    |
 | `regex-literals`           | 1      | Greedy/lazy mistakes, missing flags, unbalanced groups                  |
 | `error-categorization`     | 1      | Wrong status codes for known conditions                                 |
 | `error-info-hygiene`       | 1      | Stack traces / internals leaked; actionable messages                    |

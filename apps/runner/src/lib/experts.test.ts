@@ -258,7 +258,7 @@ test("pickExperts resolves every default-pool name to a registry skill", async (
   }
   assert.deepEqual(
     pickExperts({ type: "feature" }),
-    ["api-surface", "unhandled-failures", "test-gap-taxonomy"],
+    ["api-surface", "unhandled-failures", "performance-lens"],
   );
 });
 

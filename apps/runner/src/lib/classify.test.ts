@@ -603,6 +603,53 @@ test("BOOP-468: the static docs default pool lists doc-accuracy first", () => {
   );
 });
 
+test("BOOP-469: the static feature/refactor/infra pools dispatch performance-lens", () => {
+  // The 20261102-150555 bench run emitted zero performance findings
+  // while the golden set carries 12 (RETRO 4.3): no performance lens
+  // existed. The lens now takes the third slot in the three pools whose
+  // diffs size the data. Each dropped lens stays reachable:
+  // test-gap-taxonomy through the bug-fix and test-only pools,
+  // naming-clarity through the docs and unknown pools, and
+  // conditional-dispatch from the full classifier menu.
+  assert.deepEqual(
+    PR_TYPE_DEFAULT_POOLS["feature"],
+    ["api-surface", "unhandled-failures", "performance-lens"],
+  );
+  assert.deepEqual(
+    PR_TYPE_DEFAULT_POOLS["refactor"],
+    ["mixed-responsibilities", "complexity-hotspots", "performance-lens"],
+  );
+  assert.deepEqual(
+    PR_TYPE_DEFAULT_POOLS["infra"],
+    ["recovery-resilience", "dependency-testability", "performance-lens"],
+  );
+});
+
+test("BOOP-469: the feature, refactor and infra pools carry the performance lens", () => {
+  // RETRO 4.3: the performance category held 12 golden findings and no
+  // lens at all. The performance lens joins the three PR types whose
+  // diffs size the data they process. Each pool keeps exactly three
+  // entries, so one lens drops per pool and stays reachable elsewhere:
+  // test-gap-taxonomy through bug-fix/test-only, naming-clarity through
+  // docs/unknown, and conditional-dispatch through the classifier's
+  // full-menu ranking.
+  assert.deepEqual(PR_TYPE_DEFAULT_POOLS["feature"], [
+    "api-surface",
+    "unhandled-failures",
+    "performance-lens",
+  ]);
+  assert.deepEqual(PR_TYPE_DEFAULT_POOLS["refactor"], [
+    "mixed-responsibilities",
+    "complexity-hotspots",
+    "performance-lens",
+  ]);
+  assert.deepEqual(PR_TYPE_DEFAULT_POOLS["infra"], [
+    "recovery-resilience",
+    "dependency-testability",
+    "performance-lens",
+  ]);
+});
+
 test("parseClassifyReply extracts type + ranked skills from a JSON reply", () => {
   // BOOP-91 replaced the JSON-reply path with typed choice
   // answers. The shape this test pinned — a ranked list of

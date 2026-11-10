@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 53
+const currentSchemaVersion = 54
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -1202,6 +1202,19 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 53: %w", err)
 		}
 		v = 53
+	}
+	// BOOP-469: the performance lens joins the feature, refactor and
+	// infra pools. The seed is insert-only (`ON CONFLICT (pr_type) DO
+	// NOTHING`), so a database seeded before the lens keeps the old
+	// pools and those types' fallback panels stay on the old lenses.
+	// This migration rewrites the three rows only while they still
+	// byte-match the old seed, so an operator-patched pool is left
+	// alone.
+	if v < 54 {
+		if err := applyBlock(ctx, db, 54, "migrateV54", migrateV54); err != nil {
+			return fmt.Errorf("migration 54: %w", err)
+		}
+		v = 54
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -3289,5 +3302,66 @@ func migrateV53(ctx context.Context, tx *sql.Tx) error {
 		PRIMARY KEY (run_id, sequence),
 		UNIQUE (run_id, event_id)
 	)`)
+	return m.migrationError()
+}
+
+// performanceLensPoolRebindsV54 lists the PR-type pools BOOP-469
+// re-binds to the performance lens, with the exact value each row holds
+// on a database seeded before the lens landed and the value it takes
+// after.
+//
+// The old value is the seed at the moment BOOP-469 was written; the
+// guard in migrateV54 rewrites a row only while it still matches it, so
+// a pool an operator PATCHed by hand keeps its edit (SeedPRTypeExperts'
+// deliberate no-clobber guarantee, pinned by the store test).
+var performanceLensPoolRebindsV54 = []struct {
+	prType  string
+	oldSeed string
+	newSeed string
+}{
+	{
+		prType:  "feature",
+		oldSeed: `["api-surface","unhandled-failures","test-gap-taxonomy"]`,
+		newSeed: `["api-surface","unhandled-failures","performance-lens"]`,
+	},
+	{
+		prType:  "refactor",
+		oldSeed: `["mixed-responsibilities","complexity-hotspots","naming-clarity"]`,
+		newSeed: `["mixed-responsibilities","complexity-hotspots","performance-lens"]`,
+	},
+	{
+		prType:  "infra",
+		oldSeed: `["recovery-resilience","conditional-dispatch","dependency-testability"]`,
+		newSeed: `["recovery-resilience","dependency-testability","performance-lens"]`,
+	},
+}
+
+// migrateV54 (BOOP-469) re-binds the seeded feature, refactor and infra
+// PR-type pools to the performance lens on databases that predate it.
+//
+// The runtime source of truth for per-type dispatch is the table row:
+// PRTypeExpertsJSON threads it to the Job as
+// BOOP_PR_TYPE_EXPERTS_JSON, and the runner prefers it over the static
+// map. Because SeedPRTypeExperts re-seeds with
+// `ON CONFLICT (pr_type) DO NOTHING`, a row seeded before this PR is
+// never refreshed — it keeps the pre-lens pool, and those PR types
+// never bias the fallback panel toward cost findings. That is the
+// BOOP-469 symptom surviving in production while the catalog tests
+// read green.
+//
+// Each UPDATE is scoped to the exact old seed, so a row an operator
+// edited no longer matches and is left alone; a re-run finds no match
+// at all.
+func migrateV54(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v54")
+	for _, rebound := range performanceLensPoolRebindsV54 {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE pr_type_experts
+			SET skill_names = $3::jsonb, updated_at = now()
+			WHERE pr_type = $1 AND skill_names = $2::jsonb
+		`, rebound.prType, rebound.oldSeed, rebound.newSeed); err != nil {
+			return fmt.Errorf("migration v54: re-bind the %s pool: %w", rebound.prType, err)
+		}
+	}
 	return m.migrationError()
 }
