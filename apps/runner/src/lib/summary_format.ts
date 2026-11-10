@@ -235,13 +235,18 @@ export function signalBlockers(state: State): {
   carried: Array<Pick<Finding, "path" | "title">>;
 } {
   const excludeIds = preExistingStampedIds(state.findings);
-  const stampedPaths = new Set(
+  // Match a carried blocker to a stamped finding by path AND line, not
+  // by path alone. A path-level match would let an unrelated stamped
+  // finding anywhere in the same file erase an open blocker from the
+  // verdict. Exact coordinates are the conservative direction: a
+  // blocker whose line moved stays open rather than silently clearing.
+  const stampedKeys = new Set(
     (state.findings || [])
       .filter((f) => excludeIds.has(f.id))
-      .map((f) => f.path ?? ""),
+      .map((f) => `${f.path ?? ""}:${f.line ?? ""}`),
   );
   const carried = carriedBlockingFindings(state.priorFindings).filter(
-    (c) => !stampedPaths.has(c.path ?? ""),
+    (c) => !stampedKeys.has(`${c.path ?? ""}:${c.line ?? ""}`),
   );
   return { excludeIds, carried };
 }
@@ -264,12 +269,13 @@ export function carriedBlockingFindings<
 // the narrator's CONFIDENCE line: that line is a model guess, and the
 // badge has to reflect what the run actually covered.
 //
-//   failed   the narrator fell back, no chunk ran, or every expert
-//            failed with nothing substantive to show (the QUB-1
-//            contract: an audit that did not run is never an approval)
-//   partial  an expert failed, a chunk failed or was never reached, the
-//            change set was not chunked, or classification/selection
-//            degraded
+//   failed   the narrator fell back, no chunk ran, or an expert failed
+//            and nothing substantive came back (the QUB-1 contract: an
+//            audit with no findings and a hole in it is never an
+//            approval)
+//   partial  an expert failed but substantive findings came back, a
+//            chunk failed or was never reached, the change set was not
+//            chunked, or classification/selection degraded
 //   complete none of the above
 export function deriveReviewCoverage(state: State): ReviewCoverage {
   if (state.narrateFailed) return "failed";

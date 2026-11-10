@@ -123,9 +123,10 @@ behavior, and both derive from the same facts:
   does not count; the note stays visible in the body.
 - **Coverage.** The run covered the change → **High** and **Approved**
   (when nothing is blocking). The run covered it in part (an expert or
-  chunk failed, classification degraded) → **Medium** and
-  **Commented**. The audit did not run → **Low** and **Changes
-  requested**.
+  chunk failed but substantive findings came back, classification
+  degraded) → **Medium** and **Commented**. The audit did not run
+  (narrator failed, no chunk ran, or a failed expert left no
+  substantive findings) → **Low** and **Changes requested**.
 
 Follow-ups and Optional findings are listed for the author and do not
 hold the verdict back. A not-verifiable prior finding is carried as a

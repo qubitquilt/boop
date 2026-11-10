@@ -621,8 +621,8 @@ it answers the question on the same evidence the verdict uses:
 | Value | Meaning |
 |-------|---------|
 | `high` | The run covered the change and no Blocking finding is open. Follow-ups and Optional findings are listed for the author and do not lower it. |
-| `medium` | No Blocking finding is open, but the run covered the change only in part: an expert or a chunk failed, the change set was not fully reached, or classification degraded. |
-| `low` | A Blocking finding is open, or the audit did not run (narrator fell back, no chunk ran, or every expert failed). Not safe to merge without changes. |
+| `medium` | No Blocking finding is open, but the run covered the change only in part: an expert or a chunk failed and findings still came back, the change set was not fully reached, or classification degraded. |
+| `low` | A Blocking finding is open, or the audit did not run (narrator fell back, no chunk ran, or a failed expert left no substantive findings). Not safe to merge without changes. |
 
 A Blocking finding that a previous review raised and that is still open
 on the current head counts as open too. A not-verifiable prior finding

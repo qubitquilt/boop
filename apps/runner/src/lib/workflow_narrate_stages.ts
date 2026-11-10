@@ -773,7 +773,14 @@ export async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides
   const plan = await prepareNarrateReview(ctx, deps, state);
   await produceNarrateReview(ctx, deps, state, plan, overrides);
   const anchoredReview = await anchorNarrateReview(ctx, deps, state);
-  if (!anchoredReview) return;
+  if (!anchoredReview) {
+    // The anchor failure path still ends the narrate stage. Derive the
+    // signal before leaving so the checklist's write row never reports
+    // a stale narrator value. The summary stage re-derives it from the
+    // final state and remains the authority for the posted badge.
+    applyMergeSignal(state);
+    return;
+  }
   const reconciliation = await reconcileNarrateSummary(ctx, deps, state);
   const partition = partitionUnanchored(ctx, state, anchoredReview, reconciliation);
   await applyUnanchoredFolding(deps, state, anchoredReview, partition);
@@ -781,6 +788,8 @@ export async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides
   applyDegradedReviewPresentation(state, ctx);
   // The merge signal lands here, so the checklist's write row (set at
   // ste-lint) and the posted badge read the same derived confidence.
+  // The summary stage derives it again from the final state; this
+  // write is the checklist's value, not the posted one.
   applyMergeSignal(state);
   const telemetry = state.review?.telemetry ?? null;
   deps.log("narrate", "narrator returned", {

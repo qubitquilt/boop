@@ -559,7 +559,8 @@ its closing token are recorded, never posted.
   `failedExperts`, `classifierDegraded`, `selectionDegradedReason`) and
   returns `complete`, `partial`, or `failed`. `signalBlockers(state)`
   returns the ids the pre-existing gate demoted and the carried
-  blockers that are not on a demoted path. `openBlockingCount` counts
+  blockers that are not on a demoted coordinate (path and line).
+  `openBlockingCount` counts
   the open Blocking findings: non-issues are excluded, a pre-existing
   note is excluded, and a carried blocker counts unless a current
   Blocking finding is already on the same path. `computeReviewConfidence`
@@ -568,8 +569,10 @@ its closing token are recorded, never posted.
   `changes-requested`.
 - Confidence is `low` when coverage failed or a Blocking finding is
   open. It is `medium` when coverage is partial. Otherwise it is `high`.
-  A low confidence is never an approval (QUB-1), and a medium one
-  comments rather than approves.
+  A failed expert or chunk with substantive findings is partial. A
+  failed expert with no substantive findings is failed, because the
+  audit did not run. A low confidence is never an approval (QUB-1), and
+  a medium one comments rather than approves.
 - A finding the pre-existing gate stamped (BOOP-471) does not hold the
   verdict. The gate already moved it to the labeled note and withheld
   its inline; counting it would undo that demotion. The note stays in
