@@ -18,14 +18,15 @@
 // imperfect review beats no review.
 //
 // BOOP-92: the challenge is now one Decisions request carrying
-// three questions per surviving finding — `v_<id>` (the verdict),
+// four questions per surviving finding — `v_<id>` (the verdict),
 // `s_<id>` (the severity, applied only when the verdict is
-// `revised`), and `e_<id>` (is there enough evidence to judge it
-// at all?). Every question in a request is evaluated
-// independently against the same state, which is what makes N
-// findings cost one round trip.
+// `revised`), `e_<id>` (is there enough evidence to judge it at
+// all?), and `x_<id>` (is it an external-fact claim, and is that
+// claim cited in-repo or marked as an assumption?). Every question
+// in a request is evaluated independently against the same state,
+// which is what makes N findings cost one round trip.
 //
-// The third question is the point. The old prompt had no way to
+// The evidence question is the point. The old prompt had no way to
 // say "I have no useful signal", so a rubber-stamping model had
 // to fake a `confirmed` to express it; the 2026-09-09
 // higharc/canon#1 run spent 378 events confirming 10/10 findings
@@ -206,7 +207,11 @@ export const VERDICT_CRITERIA: Record<string, string> = {
 // uncited external claims (a Codex skill-discovery path and a Codex
 // config format), so the challenge pass asks this per finding and an
 // `uncited` answer rejects the finding.
-export const EXTERNAL_CLAIM_CRITERIA: Record<string, string> = {
+//
+// The choice set is the single source of truth for the gate below:
+// `EXTERNAL_CLAIM_UNCITED` is typed from these keys, so renaming the
+// `uncited` key is a compile error instead of a silent no-op.
+const EXTERNAL_CLAIM_CRITERIA = {
   no_external_claim:
     "The finding asserts no behavior of an external tool, service, protocol, or file format; it is grounded entirely in this diff or repository.",
   cited:
@@ -215,12 +220,28 @@ export const EXTERNAL_CLAIM_CRITERIA: Record<string, string> = {
     "The finding asserts external behavior AND explicitly marks the claim as an assumption (`Assumption: <claim> — not verified in this repo`) rather than verified fact.",
   uncited:
     "The finding asserts external behavior with NO in-repo citation and NO assumption label — an unmarked, uncited external claim.",
-};
+} as const satisfies Record<string, string>;
 
-// The rejection reason stamped on a finding the external-fact question
-// failed. A distinct string so a retrospective can count external-claim
-// rejections separately from the generic challenge rejections.
-export const EXTERNAL_CLAIM_REJECT_REASON = "uncited external-fact claim";
+type ExternalClaimChoice = keyof typeof EXTERNAL_CLAIM_CRITERIA;
+const EXTERNAL_CLAIM_UNCITED: ExternalClaimChoice = "uncited";
+
+// The canonical rule sentence shared with the narrator prompt
+// (`openrouter/prompt.ts`) and the review contract
+// (`review/_contract.md`). The x question renders it verbatim and the
+// tests assert all three still agree.
+const EXTERNAL_FACT_RULE_SENTENCE =
+  "asserts how an external tool, service, protocol, or file format behaves " +
+  "must cite in-repo evidence (config, docs, lockfile, vendored source, or " +
+  "the diff itself) or be marked as an assumption";
+
+// The un-prefixed reason text handed to the verdict fold. `applyVerdicts`
+// stamps `validator: ` on the finding, so this is NOT the value a
+// consumer sees on `rejected_reason`.
+export const EXTERNAL_CLAIM_REASON_TEXT = "uncited external-fact claim";
+
+// The value that lands on a rejected finding's `rejected_reason`.
+// Derived from the text so the two cannot drift.
+export const EXTERNAL_CLAIM_REJECT_REASON = `validator: ${EXTERNAL_CLAIM_REASON_TEXT}`;
 
 // The four severities, as an ordered-ish choice. Applied only
 // when the verdict is `revised`, matching the existing contract.
@@ -341,13 +362,11 @@ function buildValidateQuestions(
     questions[`x_${index}`] = {
       type: "choice",
       instructions:
-        `For the finding at ${ref}: does it assert how an external tool, ` +
-        "service, protocol, or file format behaves — something NOT defined " +
-        "in this diff? If so, does the finding cite the in-repo evidence " +
-        "(config, docs, lockfile, vendored source, or the diff itself) for " +
-        "that claim, or mark the claim as an assumption " +
-        "(`Assumption: <claim> — not verified in this repo`)? An unmarked, " +
-        "uncited external claim fails validation.",
+        `For the finding at ${ref}: a finding that ${EXTERNAL_FACT_RULE_SENTENCE} ` +
+        "(`Assumption: <claim> — not verified in this repo`). Does this " +
+        "finding assert an external fact, and if so does it cite that " +
+        "evidence or carry the assumption marker? An unmarked, uncited " +
+        "external claim fails validation.",
       criteria: EXTERNAL_CLAIM_CRITERIA,
     };
   });
@@ -436,15 +455,17 @@ async function llmPass(
     // grounding gate on purpose: the external claim is exactly the case
     // where the in-repo evidence is absent, the explicit `uncited`
     // answer stands on its own, and a missing verdict answer must not
-    // discard it. The choice must clear the evidence threshold, though —
-    // a 5%-sure answer must not silently delete a finding (the same
-    // "no usable signal" rule the grounding gate applies). Absent or
-    // non-`uncited` answers change nothing (fail-forward).
+    // discard it. The choice must clear the `external_claim` row's own
+    // threshold, though — a 5%-sure answer must not silently delete a
+    // finding. That row is separate from `evidence` because `x_<i>` is a
+    // four-way choice whose confidence means concentration, not the
+    // probability of yes. Absent or non-`uncited` answers change nothing
+    // (fail-forward).
     const externalAnswer = response.answers[`x_${index}`];
     if (
       externalAnswer?.type === "choice" &&
-      externalAnswer.choice === "uncited" &&
-      clearsThreshold(externalAnswer, "evidence", env)
+      externalAnswer.choice === EXTERNAL_CLAIM_UNCITED &&
+      clearsThreshold(externalAnswer, "external_claim", env)
     ) {
       deps.log?.("validate", "finding asserts an uncited external fact; rejected", {
         id: finding.id,
@@ -452,7 +473,7 @@ async function llmPass(
       verdicts.push({
         id: finding.id,
         verdict: "rejected",
-        reason: EXTERNAL_CLAIM_REJECT_REASON,
+        reason: EXTERNAL_CLAIM_REASON_TEXT,
       });
       return;
     }

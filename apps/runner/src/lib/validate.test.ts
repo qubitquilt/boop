@@ -5,6 +5,7 @@ import {
   defaultValidateFindings,
   applyVerdicts,
   VALIDATOR_FALLBACK_REASON,
+  EXTERNAL_CLAIM_REASON_TEXT,
   EXTERNAL_CLAIM_REJECT_REASON,
 } from "./validate.ts";
 import type { Finding, FindingVerdict } from "../types.ts";
@@ -333,7 +334,7 @@ test("an uncited external-fact claim is rejected at validation (BOOP-472)", asyn
   const verdicts = await defaultValidateFindings(findings, baseCtx(), deps);
   assert.equal(verdicts.length, 1);
   assert.equal(verdicts[0].verdict, "rejected");
-  assert.equal(verdicts[0].reason, EXTERNAL_CLAIM_REJECT_REASON);
+  assert.equal(verdicts[0].reason, EXTERNAL_CLAIM_REASON_TEXT);
 });
 
 test("an uncited external claim is rejected even when in-repo evidence is thin (BOOP-472)", async () => {
@@ -349,13 +350,12 @@ test("an uncited external claim is rejected even when in-repo evidence is thin (
   };
   const verdicts = await defaultValidateFindings(findings, baseCtx(), deps);
   assert.equal(verdicts[0].verdict, "rejected");
-  assert.equal(verdicts[0].reason, EXTERNAL_CLAIM_REJECT_REASON);
+  assert.equal(verdicts[0].reason, EXTERNAL_CLAIM_REASON_TEXT);
 });
 
 test("a low-confidence uncited answer keeps the finding (BOOP-472)", async () => {
-  // The x rejection requires the choice to clear the evidence threshold,
-  // matching the grounding gate: a 5%-sure answer must not silently
-  // delete a finding.
+  // The x rejection requires the choice to clear the external_claim row's
+  // threshold: a 5%-sure answer must not silently delete a finding.
   const findings = [codexStyleFinding()];
   const deps = {
     log: () => {},
@@ -387,12 +387,13 @@ test("an explicit uncited answer rejects even when the verdict answer is missing
   };
   const verdicts = await defaultValidateFindings(findings, baseCtx(), deps);
   assert.equal(verdicts[0].verdict, "rejected");
-  assert.equal(verdicts[0].reason, EXTERNAL_CLAIM_REJECT_REASON);
+  assert.equal(verdicts[0].reason, EXTERNAL_CLAIM_REASON_TEXT);
 });
 
-test("the Codex skill-discovery claim is rejected when uncited (BOOP-472)", async () => {
+test("the x gate rejects the Codex skill-discovery shape when the validator answers uncited (BOOP-472)", async () => {
   // The retro's other novel false positive: an invented third-party path
-  // asserted as fact with no in-repo support.
+  // asserted as fact with no in-repo support. The mock fixes the answer,
+  // so this pins the gate on that shape, not the model's classification.
   const findings = [
     finding({
       id: "X6",
@@ -408,7 +409,7 @@ test("the Codex skill-discovery claim is rejected when uncited (BOOP-472)", asyn
   };
   const verdicts = await defaultValidateFindings(findings, baseCtx(), deps);
   assert.equal(verdicts[0].verdict, "rejected");
-  assert.equal(verdicts[0].reason, EXTERNAL_CLAIM_REJECT_REASON);
+  assert.equal(verdicts[0].reason, EXTERNAL_CLAIM_REASON_TEXT);
 });
 
 test("an uncited external claim is moved to rejected findings with the validator prefix", async () => {
@@ -423,7 +424,7 @@ test("an uncited external claim is moved to rejected findings with the validator
   assert.equal(out.kept.length, 0, "the uncited claim must not reach the narrator");
   assert.equal(out.rejected.length, 1);
   assert.equal(out.rejected[0].reject_stage, "validator.rejected");
-  assert.match(out.rejected[0].rejected_reason ?? "", /uncited external-fact claim/);
+  assert.equal(out.rejected[0].rejected_reason, EXTERNAL_CLAIM_REJECT_REASON);
 });
 
 test("an external claim with a repo citation survives (BOOP-472)", async () => {
@@ -477,7 +478,10 @@ test("a finding with no external claim keeps its verdict (BOOP-472)", async () =
 });
 
 test("the external-fact question rides the request with its criteria", async () => {
-  let questions: Record<string, { type: string; criteria?: Record<string, string> }> = {};
+  let questions: Record<
+    string,
+    { type: string; instructions?: string; criteria?: Record<string, string> }
+  > = {};
   const deps = {
     log: () => {},
     errlog: () => {},
@@ -502,6 +506,12 @@ test("the external-fact question rides the request with its criteria", async () 
   assert.match(
     x.criteria?.assumption ?? "",
     /`Assumption: <claim> — not verified in this repo`/,
+  );
+  // The question renders the canonical sentence the prompt and contract
+  // share, so the three surfaces cannot drift apart silently.
+  assert.match(
+    x.instructions ?? "",
+    /asserts how an external tool, service, protocol, or file format behaves must cite in-repo evidence/,
   );
 });
 

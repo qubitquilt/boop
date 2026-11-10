@@ -43,6 +43,12 @@ export type DecisionName =
   // BOOP-92 — validator.
   | "verdict"
   | "evidence"
+  // BOOP-472 — the validator's external-fact citation question. It rides
+  // the verdict request (no second call) but gets its own row: `x_<i>` is
+  // a four-way choice whose confidence means concentration, while
+  // `evidence` is a noul whose number is the probability of yes. Tuning
+  // one must not move the other.
+  | "external_claim"
   // BOOP-317 — the independent adversary pass.
   | "adversary"
   // BOOP-93 — decisions behind prose stages.
@@ -105,6 +111,12 @@ export const DECISION_POLICY: Record<DecisionName, DecisionPolicy> = {
   pr_type: { enabled: true, minConfidence: 0.5 },
   verdict: { enabled: true, minConfidence: 0.5 },
   evidence: { enabled: true, minConfidence: 0.6 },
+  // BOOP-472: the deletion gate, so the bar is conservative. It starts at
+  // the evidence row's value to preserve the behavior of the first
+  // landing; tune it from the `x_<i>` answers on the verdict lens row,
+  // not from `evidence`. (A dedicated lens row would double-count the
+  // request's cost; the answers ride the verdict row.)
+  external_claim: { enabled: true, minConfidence: 0.6 },
   // BOOP-317: default-on like the validator; the asymmetry of a wrong
   // drop means a high bar. An AI-generated PR lowers it in code (not
   // here) because a hallucinated finding is the likelier failure.
