@@ -224,3 +224,92 @@ test("severity claims: a summary with no TL;DR is untouched", () => {
   });
   assert.equal(out.summary, summary);
 });
+test("severity claims: a count scoped to one file is not rewritten as the review total", () => {
+  const summary = [
+    "## TL;DR",
+    "",
+    "One blocking bug in `internal/compile/compile.go:88` and another in `internal/api/stats.go:42`.",
+    "",
+  ].join("\n");
+  const other = finding({
+    id: "second-blocker",
+    severity: "blocking",
+    title: "A second blocker",
+    path: "internal/api/stats.go",
+    line: 42,
+  });
+  const out = reconcileSeverityClaims(summary, [supersede, other], {
+    canonicalBlocking: 2,
+    tagByFinding: new Map([
+      [supersede, "B1"],
+      [other, "B2"],
+    ]),
+    represented: new Set([supersede, other]),
+    adjacent: new Set<Finding>(),
+  });
+  assert.equal(out.summary, summary);
+  assert.equal(out.report.countRewritten, 0);
+});
+
+test("severity claims: a safe clause's path is not a blocking reference", () => {
+  const summary = [
+    "## TL;DR",
+    "",
+    "One blocking bug in `internal/compile/compile.go:88`; the changes in `internal/api/stats.go` are safe.",
+    "",
+  ].join("\n");
+  const out = reconcileSeverityClaims(summary, [supersede], {
+    canonicalBlocking: 1,
+    tagByFinding: new Map([[supersede, "B1"]]),
+    represented: new Set([supersede]),
+    adjacent: new Set<Finding>(),
+  });
+  assert.equal(out.summary, summary);
+  assert.deepEqual(out.report.gaps, []);
+});
+
+test("severity claims: an explicit blocking follow-up id is resolved and reported", () => {
+  const summary = [
+    "## TL;DR",
+    "",
+    "F1 is blocking.",
+    "",
+  ].join("\n");
+  const out = reconcileSeverityClaims(summary, [supersede, stats], {
+    canonicalBlocking: 1,
+    tagByFinding: new Map([
+      [supersede, "B1"],
+      [stats, "F1"],
+    ]),
+    represented: new Set<Finding>(),
+    adjacent: new Set<Finding>(),
+  });
+  assert.deepEqual(out.report.appendedIds, ["scenario-walk-2"]);
+  assert.match(
+    out.report.gaps.join("\n"),
+    /prose names F1 as blocking, but findings\.json records it as follow-up/,
+  );
+});
+
+test("severity claims: confidence repair removes the full asserted clause", () => {
+  const summary = [
+    "🚨 **Confidence: high** — blockers remain.",
+    "",
+    "## TL;DR",
+    "",
+    "No blocking bugs found.",
+    "",
+  ].join("\n");
+  const out = reconcileSeverityClaims(summary, [stats], {
+    canonicalBlocking: 0,
+    tagByFinding: new Map([[stats, "F1"]]),
+    represented: new Set([stats]),
+    adjacent: new Set<Finding>(),
+  });
+  assert.equal(
+    out.summary.includes("blockers remain"),
+    false,
+    "the contradicted assertion must not survive",
+  );
+  assert.match(out.summary, /\*\*Confidence: high\*\* — no Blocking finding present\./);
+});

@@ -79,6 +79,19 @@ const BLOCKING_ASSERTION_RE =
 
 const READY_ASSERTION_RE = /ready to merge|safe to merge|no blocking|without blocking/i;
 
+// A count claim followed immediately by a file scope ("One blocking bug
+// in `src/a.ts`") describes that scope, not the review-wide total. The
+// rewrite only owns review-wide totals, so a scoped claim is left
+// alone even when the global count differs.
+const SCOPED_CLAIM_RE =
+  /^\s+(?:in|on|at|within|inside)\s+(?:the\s+)?`?([A-Za-z0-9_@./-]+)`?/i;
+
+// A clause boundary is a semicolon or an explicit contrast. The
+// sentence's blocking claim does not reach into "the changes in
+// src/b.ts are safe": scanning that clause for paths would invent a
+// mismatch the prose never made.
+const CLAUSE_BOUNDARY_RE = /;\s*|,\s*(?:but|while|whereas|although|though)\s+/i;
+
 // A blocking sentence is the only place a finding reference earns a
 // row. The word has to appear in the sentence itself; a TL;DR that
 // merely mentions a finding while discussing coverage is prose, not a
@@ -88,6 +101,10 @@ const BLOCKING_WORD_RE = /\bblocking\b|\bblockers?\b/i;
 // Narrator id references. The canonical table writes `B1`; the
 // normalized `B-1` and lowercase `b1` resolve through the same key.
 const NARRATOR_ID_RE = /\b([A-Za-z]+)-?(\d+)\b/g;
+
+// The prefixes the narrator mints. A random `A1` in prose is not a
+// finding reference.
+const ID_PREFIXES = new Set(["B", "F", "O", "I", "Q"]);
 
 // A repo path or a backticked token. The backticked branch accepts a
 // code span and the resolver decides whether it looks like a path.
@@ -170,6 +187,56 @@ function singularize(word: string): string {
 
 function pluralize(word: string): string {
   return word.endsWith("s") ? word : `${word}s`;
+}
+
+// isScopedCountClaim reports whether the count claim is immediately
+// scoped to a file ("One blocking bug in `src/a.ts`"). Such a claim is
+// a per-file statement; comparing it with the review-wide total would
+// turn an accurate sentence into a wrong one.
+function isScopedCountClaim(restOfLine: string): boolean {
+  const match = SCOPED_CLAIM_RE.exec(restOfLine);
+  if (!match?.[1]) return false;
+  return match[1].includes("/") || PATH_EXTENSION_RE.test(match[1]);
+}
+
+// blockingClauses narrows the reference scan to the clauses that carry
+// a blocking word. "One blocking bug in src/a.ts; the changes in
+// src/b.ts are safe" must not treat src/b.ts as a blocker reference.
+function blockingClauses(sentence: string): string[] {
+  const clauses = sentence.split(CLAUSE_BOUNDARY_RE);
+  return clauses.filter((clause) => BLOCKING_WORD_RE.test(clause));
+}
+
+// idIsCalledBlocking reports an explicit blocking predicate on an id:
+// "F1 is blocking", "F1 remains blocking", "blocking finding F1". A
+// plain "F1 is a follow-up" in a blocking sentence is not a claim that
+// F1 blocks.
+function idIsCalledBlocking(sentence: string, token: string): boolean {
+  const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const after = new RegExp(
+    `\\b${escaped}\\b[^.!?;]{0,30}\\b(?:is|are|remains?|still)\\s+(?:not\\s+)?blocking\\b`,
+    "i",
+  ).exec(sentence);
+  if (after) return !/\bnot\s+blocking\b/i.test(after[0]);
+  const before = new RegExp(
+    `\\bblocking\\b[^.!?;]{0,30}\\b${escaped}\\b`,
+    "i",
+  ).exec(sentence);
+  if (!before) return false;
+  return !/\bnot\s+blocking\b/i.test(before[0]);
+}
+
+// stripBlockingAssertion removes every clause that asserts blocking
+// presence, not just the exact "Blocking finding(s) present" wording.
+// The old cleanup left "blockers remain" stranded after the corrected
+// claim; the assertion is the whole clause, whatever its phrasing.
+function stripBlockingAssertion(rest: string): string {
+  const parts = rest
+    .split(/\s*[—–]\s*|\s*;\s*|\s*,\s*|\s*\.\s*/)
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .filter((part) => !BLOCKING_ASSERTION_RE.test(part));
+  return parts.join(" ").trim();
 }
 
 // rewriteCountClaim fixes the number and the noun's number in one
@@ -292,11 +359,7 @@ function repairConfidenceHeader(
   }
 
   if (!assertsBlocking) return { line, changed: false };
-  const cleaned = rest
-    .replace(/blocking\s+finding(?:\(s\)|s)?\s+(?:is|are)?\s*present\s*[,;—–-]?\s*/gi, "")
-    .replace(/not safe to merge\s*\.?/gi, "")
-    .replace(/^[\s—–,;-]+/, "")
-    .trim();
+  const cleaned = stripBlockingAssertion(rest);
   const nextRest = cleaned
     ? ` — no Blocking finding present. ${cleaned}`
     : " — no Blocking finding present.";
@@ -368,15 +431,19 @@ export function reconcileSeverityClaims(
       line = header.line;
       report.headerRewritten += 1;
     }
-    line = line.replace(COUNT_CLAIM_RE, (match) => {
-      const numberToken = new RegExp(`^(${NUMBER_PATTERN})`, "i").exec(match)?.[1];
-      const value = numberToken ? numberValue(numberToken) : null;
-      if (value === null) return match;
-      report.claims.push(value);
-      if (value === input.canonicalBlocking) return match;
-      report.countRewritten += 1;
-      return rewriteCountClaim(match, input.canonicalBlocking);
-    });
+    line = line.replace(
+      COUNT_CLAIM_RE,
+      (match: string, _number: string, offset: number, whole: string) => {
+        const numberToken = new RegExp(`^(${NUMBER_PATTERN})`, "i").exec(match)?.[1];
+        const value = numberToken ? numberValue(numberToken) : null;
+        if (value === null) return match;
+        report.claims.push(value);
+        if (value === input.canonicalBlocking) return match;
+        if (isScopedCountClaim(whole.slice(offset + match.length))) return match;
+        report.countRewritten += 1;
+        return rewriteCountClaim(match, input.canonicalBlocking);
+      },
+    );
     lines[index] = line;
   }
 
@@ -387,51 +454,61 @@ export function reconcileSeverityClaims(
   const tagToFinding = new Map<string, Finding>();
   for (const [finding, tag] of input.tagByFinding) tagToFinding.set(tag, finding);
 
-  // 2. Findings the prose names as blocking.
+  // 2. Findings the prose names as blocking. The scan is clause-local:
+  // a blocking claim in one clause does not vouch for a path or id in
+  // the next one.
   const named = new Set<Finding>();
   for (const sentence of splitSentences(claimText)) {
     if (!BLOCKING_WORD_RE.test(sentence)) continue;
-
-    // Narrator ids. The B-prefix is the blocking-tier signal. Other
-    // prefixes name findings, but cannot call them blocking; reporting
-    // them here would turn ordinary F1 prose into false degradation.
-    NARRATOR_ID_RE.lastIndex = 0;
-    let idMatch: RegExpExecArray | null;
-    while ((idMatch = NARRATOR_ID_RE.exec(sentence))) {
-      const prefix = (idMatch[1] ?? "").toUpperCase();
-      const num = idMatch[2] ?? "";
-      if (prefix !== "B") continue;
-      const key = `${prefix}${num}`;
-      const finding = tagToFinding.get(key);
-      if (!finding) {
-        report.gaps.push(
-          `summary severity claims: prose names blocking finding "${idMatch[0]}", which findings.json does not record`,
-        );
-        continue;
+    for (const clause of blockingClauses(sentence)) {
+      // Narrator ids. B ids are blocking by construction; another
+      // prefix counts only when the clause itself calls it blocking
+      // ("F1 is blocking"). "F1 is a follow-up" stays clean prose.
+      NARRATOR_ID_RE.lastIndex = 0;
+      let idMatch: RegExpExecArray | null;
+      while ((idMatch = NARRATOR_ID_RE.exec(clause))) {
+        const prefix = (idMatch[1] ?? "").toUpperCase();
+        const num = idMatch[2] ?? "";
+        if (!ID_PREFIXES.has(prefix)) continue;
+        const key = `${prefix}${num}`;
+        const finding = tagToFinding.get(key);
+        const explicit = prefix === "B" || idIsCalledBlocking(clause, idMatch[0]);
+        if (!explicit) continue;
+        if (!finding) {
+          report.gaps.push(
+            `summary severity claims: prose names blocking finding "${idMatch[0]}", which findings.json does not record`,
+          );
+          continue;
+        }
+        named.add(finding);
+        if (finding.severity !== "blocking") {
+          report.gaps.push(
+            `summary severity claims: prose names ${key} as blocking, but findings.json records it as ${finding.severity}`,
+          );
+        }
       }
-      named.add(finding);
-    }
 
-    // Path references, including backticked path:line spans.
-    PATH_REFERENCE_RE.lastIndex = 0;
-    let pathMatch: RegExpExecArray | null;
-    while ((pathMatch = PATH_REFERENCE_RE.exec(sentence))) {
-      const raw = pathMatch[1] ?? pathMatch[2] ?? "";
-      const ref = parsePathReference(raw);
-      if (!ref) continue;
-      const matches = (findings || []).filter((f) => referencesPath(f, ref));
-      if (matches.length === 0) {
-        report.gaps.push(
-          `summary severity claims: prose names blocking path "${raw}", which findings.json does not record`,
-        );
-        continue;
+      // Path references, including backticked path:line spans.
+      PATH_REFERENCE_RE.lastIndex = 0;
+      let pathMatch: RegExpExecArray | null;
+      while ((pathMatch = PATH_REFERENCE_RE.exec(clause))) {
+        const raw = pathMatch[1] ?? pathMatch[2] ?? "";
+        const ref = parsePathReference(raw);
+        if (!ref) continue;
+        const matches = (findings || []).filter((f) => referencesPath(f, ref));
+        if (matches.length === 0) {
+          report.gaps.push(
+            `summary severity claims: prose names blocking path "${raw}", which findings.json does not record`,
+          );
+          continue;
+        }
+        for (const finding of matches) named.add(finding);
       }
-      for (const finding of matches) named.add(finding);
-    }
 
-    // Quoted titles (or a distinctive window of one).
-    for (const finding of findings || []) {
-      if (finding && namedByTitle(sentence, finding)) named.add(finding);
+      // Quoted titles (or a distinctive window of one).
+      for (const finding of findings || []) {
+        if (finding && namedByTitle(clause, finding)) named.add(finding);
+      }
     }
   }
 

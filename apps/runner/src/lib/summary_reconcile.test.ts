@@ -2482,3 +2482,47 @@ test("reconcileSummary: an empty ledger still refuses a blocking claim the ledge
   assert.match(out, /^No blocking bugs survive the pass/m);
   assert.deepEqual(report.severityClaims.gaps, []);
 });
+
+test("reconcileSummary: a TL;DR-named blocker outside the changed set routes to Adjacent (BOOP-80/BOOP-361)", () => {
+  const inScope: Finding = {
+    id: "in-scope-1",
+    expert: "correctness",
+    severity: "blocking",
+    title: "Compile supersede drops the earlier declaration",
+    body: "The earlier declaration is dropped.",
+    path: "internal/compile/compile.go",
+    line: 88,
+  };
+  const outOfScope: Finding = {
+    id: "out-of-scope-1",
+    expert: "correctness",
+    severity: "blocking",
+    title: "An unchanged-file concern",
+    body: "The unchanged file has a concern.",
+    path: "internal/unchanged.go",
+    line: 10,
+  };
+  const summary = [
+    "## TL;DR",
+    "",
+    "Two blocking bugs: `internal/compile/compile.go:88` and `internal/unchanged.go:10`.",
+    "",
+  ].join("\n");
+  const { summary: out, report } = reconcileSummary(
+    summary,
+    [inScope, outOfScope],
+    undefined,
+    ["internal/compile/compile.go"],
+  );
+  // The out-of-scope finding is not a blocker for this PR, so it does
+  // not count toward the total and does not become a Findings row.
+  assert.match(out, /^One blocking bug:/m);
+  assert.match(out, /## Findings/);
+  assert.match(out, /\| B1 \| 🔴 Blocking \| `internal\/compile\/compile\.go:88` \|/);
+  assert.equal(out.includes("| B2 |"), false);
+  assert.match(out, /## Adjacent observations/);
+  assert.match(out, /`internal\/unchanged\.go` — The unchanged file has a concern\./);
+  assert.equal(report.rowsAdjacent, 1);
+  assert.deepEqual(report.appendedRows, [{ path: "internal/compile/compile.go", line: 88 }]);
+  assert.equal(report.severityClaims.rowsAppended, 1);
+});

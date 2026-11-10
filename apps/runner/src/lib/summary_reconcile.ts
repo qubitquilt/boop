@@ -1562,6 +1562,7 @@ function severityClaimPass(
   findings: Finding[],
   index: Record<Severity, Finding[]>,
   ledger: ReconcileLedger | null,
+  scope: ReadonlySet<string> | null = null,
 ): {
   summary: string;
   report: SeverityClaimReport;
@@ -1569,7 +1570,11 @@ function severityClaimPass(
   appendedRows: Array<{ path: string; line: number }>;
 } {
   const result = reconcileSeverityClaims(summary, findings, {
-    canonicalBlocking: index.blocking.filter((f) => f.preExisting !== true).length,
+    canonicalBlocking: index.blocking.filter(
+      (f) =>
+        f.preExisting !== true &&
+        (!scope || (typeof f.path === "string" && scope.has(f.path))),
+    ).length,
     tagByFinding: narratorTagIndex(findings),
     represented: ledger?.keptCanonicalFindings ?? new Set<Finding>(),
     adjacent: ledger?.adjacentFindings ?? new Set<Finding>(),
@@ -1906,19 +1911,66 @@ export function reconcileSummary(
   // stage, which mirrors it into coverage.gaps and the run log. The
   // appended rows go through recordKept, so computeCanonicalFolded and
   // the BOOP-82 overflow section see them exactly like any kept row.
-  const claims = severityClaimPass(out.join("\n"), findings, index, ledger);
+  const claims = severityClaimPass(
+    out.join("\n"),
+    findings,
+    index,
+    ledger,
+    scopeSet,
+  );
   if (claims.summary !== out.join("\n")) {
     out = claims.summary.split("\n");
   }
-  if (claims.append.length > 0) {
+  // BOOP-361 applies to the TL;DR gate too: a named finding whose
+  // canonical path sits outside the changed-file set cannot carry a PR
+  // tier. It routes to Adjacent observations instead of the Findings
+  // table, the same treatment the table walk gives an out-of-scope row.
+  const tableEntries = claims.append.filter(
+    (entry) => !scopeSet || scopeSet.has(entry.finding.path as string),
+  );
+  const adjacentEntries = claims.append.filter(
+    (entry) => scopeSet && !scopeSet.has(entry.finding.path as string),
+  );
+  if (tableEntries.length > 0) {
     appendClaimRows(
       out,
-      claims.append.map((entry) => appendedFindingsRow(entry.narratorId, entry.finding)),
+      tableEntries.map((entry) => appendedFindingsRow(entry.narratorId, entry.finding)),
     );
-    for (const entry of claims.append) {
+    for (const entry of tableEntries) {
       recordKept(ledger, entry.narratorId, entry.finding);
     }
   }
+  if (adjacentEntries.length > 0) {
+    for (const entry of adjacentEntries) {
+      ledger.adjacentFindings.add(entry.finding);
+      adjacentRows.push({
+        narratorId: entry.narratorId,
+        path: entry.finding.path as string,
+      });
+      adjacent.push({
+        path: entry.finding.path as string,
+        body: (entry.finding.body || "").trim(),
+      });
+    }
+    placeAdjacentSection(
+      out,
+      adjacentEntries.map((entry) => ({
+        path: entry.finding.path as string,
+        body: (entry.finding.body || "").trim(),
+      })),
+      null,
+    );
+  }
+  // The gate's report counts the rows that reached the Findings table.
+  // An out-of-scope finding is rendered as an Adjacent bullet, not a
+  // tiered row, so it must not inflate rowsAppended or the summary
+  // stage's placement-check key set.
+  claims.report.rowsAppended = tableEntries.length;
+  claims.report.appendedIds = tableEntries.map((entry) => entry.finding.id);
+  claims.report.appendedRows = tableEntries.map((entry) => ({
+    path: entry.finding.path as string,
+    line: entry.finding.line as number,
+  }));
 
   // Canonical findings the summary folded away — see computeCanonicalFolded.
   const canonicalFolded = computeCanonicalFolded(findings, ledger);
@@ -1938,7 +1990,7 @@ export function reconcileSummary(
       nonIssuesRendered: nonIssues.length,
       canonicalFolded,
       severityClaims: claims.report,
-      appendedRows: claims.appendedRows,
+      appendedRows: claims.report.appendedRows,
     },
   };
 }
