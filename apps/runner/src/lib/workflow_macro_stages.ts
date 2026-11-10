@@ -2,7 +2,7 @@ import path from "node:path";
 import { stat as fsStat } from "node:fs/promises";
 import { prepareToolchainCaches, type CacheFs } from "./cache-prep.ts";
 import { runAutoFixStage } from "./autofix.ts";
-import { codeGraphIndexPresent } from "./codegraph.ts";
+import { buildTokenadeIndex, tokenadeIndexDbSize, type TokenadeIndexStats } from "./tokenade_index.ts";
 import { collectRepoShape, collectDiffShape } from "./run-stats.ts";
 import {
   FLAG_AUTO_FIX,
@@ -205,35 +205,86 @@ export async function handshakeStage(ctx: Ctx, deps: Deps, overrides: Overrides,
   await deps.postStatus("auth");
 }
 
+// buildRunStructuralIndex builds the Tokenade index for this run and
+// logs the outcome. It never throws: a failed build is recorded on the
+// run stats and the review continues without structural context.
+async function buildRunStructuralIndex(deps: Deps): Promise<StructuralIndexOutcome> {
+  const built = await buildTokenadeIndex(deps.execFile, deps.paths.repoDir);
+  if (!built.built) {
+    deps.log("clone", "structural index unavailable; reviews will run without it", {
+      dir: deps.paths.repoDir,
+      elapsed_ms: built.elapsedMs,
+      err: built.error,
+    });
+    return { built: false, error: built.error };
+  }
+  const dbSizeBytes = await tokenadeIndexDbSize(deps.fs, process.env.TOKENADE_INDEX_DB);
+  deps.log("clone", "structural index built", {
+    dir: deps.paths.repoDir,
+    files: built.filesIndexed,
+    symbols: built.symbolCount,
+    elapsed_ms: built.elapsedMs,
+    db_bytes: dbSizeBytes,
+  });
+  return {
+    built: true,
+    error: null,
+    stats: {
+      fileCount: built.filesIndexed,
+      symbolCount: built.symbolCount,
+      dbSizeBytes,
+      indexMs: built.elapsedMs,
+    },
+  };
+}
+
+type StructuralIndexOutcome =
+  | { built: true; error: null; stats: TokenadeIndexStats }
+  | { built: false; error: string | null };
+
+// recordStructuralIndex hands the build outcome to the run stats: the
+// index shape when it built, the failure reason when it did not. A
+// flag-off run has no outcome and records nothing.
+function recordStructuralIndex(state: State, outcome: StructuralIndexOutcome | null): void {
+  if (!outcome) return;
+  if (outcome.built) {
+    state.tokenadeIndexStats = outcome.stats;
+    return;
+  }
+  state.runStatsDraft = {
+    ...(state.runStatsDraft ?? {}),
+    tokenadeIndexError: outcome.error ?? "tokenade index unavailable",
+  };
+}
+
 export async function fetchStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: State): Promise<void> {
   await deps.cloneRepo(state.installationToken as string, ctx, deps);
   deps.log("clone", "repo cloned", {
     dir: deps.paths.repoDir,
     sha: ctx.prHeadSha,
   });
+  // The structural index (Tokenade, replacing CodeGraph) is built per
+  // run, right after the checkout and before the setup manifest can
+  // write build output into the tree. Flag off = no subprocess at all.
+  const structural = isEnabled(ctx.featureFlags ?? {}, FLAG_CODE_GRAPH)
+    ? await buildRunStructuralIndex(deps)
+    : null;
   await runSetupManifest(state, deps);
   await prepareToolchains(deps);
-  // BOOP-109: resolve whether this repo has a code graph, once,
-  // right after the checkout. Only the runner can answer it —
-  // the receiver cannot know whether this particular repo was
-  // onboarded after BOOP-107 — and buildAgentTools is sync, so
-  // the answer has to be a value rather than a probe.
-  //
-  // The flag gate is applied here too, so the tool stays off for
-  // a tenant outside the rollout even if an index exists. Absent
-  // flag = absent index = the three tools from before.
-  deps.codeGraphAvailable =
-    isEnabled(ctx.featureFlags ?? {}, FLAG_CODE_GRAPH) &&
-    (await codeGraphIndexPresent(deps.fs, deps.paths.repoDir));
+  // BOOP-109: buildAgentTools is sync, so whether the code_search tool
+  // is registered is a value resolved here, not a probe. The index
+  // exists for this run only when the build reached the store.
+  deps.tokenadeIndexAvailable = structural?.built === true;
   // BOOP-111: mirror the flags onto deps so the prompt builder can
   // describe `git_log` under `code_history` without re-deriving
   // them from ctx. One source, two readers.
   deps.featureFlags = ctx.featureFlags ?? {};
-  if (deps.codeGraphAvailable) {
-    deps.log("clone", "code graph available; code_graph tool enabled", {
+  if (structural?.built) {
+    deps.log("clone", "structural index available; code_search tool enabled", {
       dir: deps.paths.repoDir,
     });
   }
+  recordStructuralIndex(state, structural);
   await collectRunShapes(ctx, deps, state);
   // BOOP-309: pick the model for this run from the size of the
   // diff. It happens here, in the fetch stage, for two reasons:

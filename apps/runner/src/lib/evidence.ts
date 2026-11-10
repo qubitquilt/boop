@@ -134,7 +134,7 @@ async function evidenceForFinding(
   const line = f.line as number;
   // The evidence pack is served to the validator, so it must honour the
   // same read denylist the LLM's read_file tool does (setup manifest,
-  // CodeGraph internals). A denied finding gets no code window, and the
+  // structural index state). A denied finding gets no code window, and the
   // grep sections filter denied files out too: a hit prints the matched
   // line's text, which would otherwise carry the denied content.
   const denied = isSetupManifestPath(path.resolve(repoDir, filePath), repoDir);

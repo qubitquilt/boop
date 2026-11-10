@@ -1630,7 +1630,7 @@ test("writeArtifact's coverage.json carries the walkthrough sha + excerpt, not t
       fixtureMeta(outDir),
       makeArtifactRecorder(),
       walkthrough,
-      ["rtk disabled"],
+      ["expert api-design skipped: no lens file mapped"],
       [],
       [],
       null,
@@ -1644,7 +1644,7 @@ test("writeArtifact's coverage.json carries the walkthrough sha + excerpt, not t
     const coverage = JSON.parse(
       await fs.readFile(path.join(outDir, "coverage.json"), "utf8"),
     );
-    assert.deepEqual(coverage.gaps, ["rtk disabled"]);
+    assert.deepEqual(coverage.gaps, ["expert api-design skipped: no lens file mapped"]);
     assert.equal(
       coverage.walkthrough_sha256,
       createHash("sha256").update(walkthrough).digest("hex"),

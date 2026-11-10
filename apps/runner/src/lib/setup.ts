@@ -54,7 +54,8 @@
 // be able to edit the manifest mid-review.
 
 import path from "node:path";
-import { CODEGRAPH_DIR } from "./codegraph.ts";
+import { AFFECTED_FILES_CAP } from "./tokenade_affected_tests.ts";
+import { INDEX_STATE_DIRS } from "./tokenade_index.ts";
 import type { Ctx, ExecFileLike, FsLike } from "../types.ts";
 
 // parseSetupYaml is a small YAML subset parser scoped to the
@@ -761,34 +762,65 @@ export function availableTestsMessage(manifest: SetupManifest): string {
 export const AFFECTED_TESTS_CAP = 10;
 
 /**
- * BOOP-110: graph-derived affected tests, appended to the
+ * BOOP-110: structural-index affected tests, appended to the
  * manifest's `<available-tests>` block as a second, distinctly
  * labelled section.
  *
  * Both sections are kept by the caller. The manifest list is what
- * the repo *supports*; the graph list is what this change
+ * the repo *supports*; the index list is what this change
  * *needs*. Neither replaces the other — dropping the manifest list
- * would hide tests the repo can run, and dropping the graph list
+ * would hide tests the repo can run, and dropping the index list
  * would put every declared test back on equal footing, which is
  * the status quo this ticket exists to fix.
+ *
+ * `truncated` says the changed set exceeded the lookup cap, so the
+ * list is a partial answer. The block then says which part was not
+ * analyzed; a partial answer must never read as the whole one.
+ * `omitted` counts changed source files the PR deleted, which the
+ * impact lookup cannot name; their dependents are absent from the list.
  *
  * This function owns the cap rather than trusting the caller to
  * slice, so the truncation notice can never disagree with the
  * list it is annotating.
  *
- * Returns "" in every non-useful case (no results, empty input),
- * so the block stays byte-identical to today when there is
- * nothing to say.
+ * Returns "" when there is nothing to say: no results and no
+ * truncation.
  */
-export function affectedTestsMessage(affected: string[]): string {
-  if (affected.length === 0) return "";
+export function affectedTestsMessage(
+  affected: string[],
+  opts: { truncated?: boolean; failed?: boolean; omitted?: number } = {},
+): string {
+  const truncated = opts.truncated === true;
+  const failed = opts.failed === true;
+  const omitted = Math.max(0, opts.omitted ?? 0);
+  if (affected.length === 0 && !truncated && !failed && omitted === 0) return "";
   const shown = affected.slice(0, AFFECTED_TESTS_CAP);
   const lines: string[] = ["<affected-tests>"];
+  if (failed) {
+    lines.push(
+      "The affected-test lookup failed for this run, so no test list derived from the changed files is available.",
+      "Use the declared list above and the changed paths instead; do not read this as a complete answer.",
+    );
+    lines.push("</affected-tests>");
+    return lines.join("\n");
+  }
   lines.push(
-    "Tests the code graph says this PR touches. Prefer these over the",
+    "Tests the structural index says this PR touches. Prefer these over the",
     "declared list above when choosing what to run: that list is what",
-    "the repo supports, this one is what the change actually reaches.",
+    "the repo supports, this one is what the analyzed part of the change reaches.",
   );
+  if (truncated) {
+    lines.push(
+      `NOTE: the changed set exceeded the ${AFFECTED_FILES_CAP}-file lookup cap. ` +
+        "Files past the cap were not analyzed, so tests that depend on them are absent from this list.",
+    );
+  }
+  if (omitted > 0) {
+    lines.push(
+      `NOTE: ${omitted} changed source file(s) were deleted by this PR. ` +
+        "A missing path cannot be passed to the impact lookup, so tests that depended on them are absent from this list.",
+    );
+  }
   for (const t of shown) {
     lines.push(`- ${t}`);
   }
@@ -804,19 +836,14 @@ export function affectedTestsMessage(affected: string[]): string {
 // edited by a prompt-injected PR (the runner reads it once at
 // boot; subsequent reads via the LLM tool surface are blocked).
 export function isSetupManifestPath(resolved: string, repoDir: string): boolean {
-  // BOOP-109: the CodeGraph index directory is on the same
-  // denylist. `.codegraph/codegraph.db` is a SQLite file the
-  // model has no business reading, and `explore`/`callers`
-  // already return the useful view of it. Keeping it out of
-  // `read_file` closes the "read the index as text" path.
-  //
-  // Any path under `.codegraph/` is denied, not just the db:
-  // the directory also holds a writer lock (`writer.pid`) and
-  // the sqlite `-wal` / `-shm` sidecars.
-  const relToCodeGraph = path.relative(repoDir, resolved);
+  // BOOP-109 (now Tokenade): the structural index state directories
+  // are on the same denylist. `.tokenade/` is the CLI's scratch
+  // directory and `.codegraph/` a legacy one a clone may still
+  // carry. Any path under either is denied, not just a database:
+  // the directories also hold lock files and SQLite sidecars.
+  const relToIndexState = path.relative(repoDir, resolved);
   if (
-    relToCodeGraph === CODEGRAPH_DIR ||
-    relToCodeGraph.startsWith(CODEGRAPH_DIR + path.sep)
+    INDEX_STATE_DIRS.some((dir) => relToIndexState === dir || relToIndexState.startsWith(dir + path.sep))
   ) {
     return true;
   }

@@ -14,7 +14,7 @@ import { pickModel } from "./agents_config.ts";
 import { makeArtifactRecorder } from "../../scripts/artifact-octokit.ts";
 import { writeArtifact } from "../../scripts/artifact-writer.ts";
 import type { Finding } from "../types.ts";
-import { recordingDeps, fakeOctokit, fakeCtx, fakeReview, runCodeGraph, LEARNINGS_DOC, runLearnings, retriggerStage, runFraming, ANCHOR_DIFF, DELETION_ONLY_DIFF, anchorBlock, reviewAfterNarrate, runNarrateStage, chunkSelection, ROUTING_BANDS, overflowFixtureState, LONG_TLDR, type AnchorFinding } from "./workflow_test_helpers.ts";
+import { recordingDeps, fakeOctokit, fakeCtx, fakeReview, runStructuralContext, LEARNINGS_DOC, runLearnings, retriggerStage, runFraming, ANCHOR_DIFF, DELETION_ONLY_DIFF, anchorBlock, reviewAfterNarrate, runNarrateStage, chunkSelection, ROUTING_BANDS, overflowFixtureState, LONG_TLDR, type AnchorFinding } from "./workflow_test_helpers.ts";
 
 
 // --- BOOP-356 (PR #719 F2): the composition seam -------------------------
@@ -233,24 +233,21 @@ test("the code-graph briefing log's byte count is bytes, not UTF-16 units (BOOP-
   // multibyte changed file is what puts the distinction in the
   // rendered block: a four-byte character is 2 UTF-16 code units.
   const multibyte = "src/lib/見出し.ts\n";
-  const { deps, state } = await runCodeGraph(
+  const { deps, state } = await runStructuralContext(
     { featureFlags: { code_graph: true } },
     {},
     {
-      "callers:見出し": {
-        symbol: "見出し",
-        targets: [{ name: "見出し", kind: "function", filePath: "src/lib/見出し.ts", startLine: 1 }],
-        callers: [{ name: "cloneRepo", filePath: "src/lib/workflow.ts", startLine: 10 }],
-      },
-      "callees:見出し": {
-        symbol: "見出し",
-        targets: [{ name: "見出し", kind: "function", filePath: "src/lib/見出し.ts", startLine: 1 }],
-        callees: [{ name: "execFile", filePath: "src/lib/git.ts", startLine: 130 }],
+      "query:見出し": {
+        count: 1,
+        hits: [{ kind: "fn", name: "見出し", file: "src/lib/見出し.ts", line: 1 }],
+        callers: [{ name: "cloneRepo", file: "src/lib/workflow.ts", line: 10 }],
+        callers_total: 1,
+        truncated: false,
       },
     },
     multibyte,
   );
-  const text = state.codeGraphBriefing?.text ?? "";
+  const text = state.tokenadeIndexBriefing?.text ?? "";
   assert.ok(text, "expected a rendered briefing");
   assert.ok(text.includes("見出し"), "the fixture must put multibyte characters in the block");
   const expected = Buffer.byteLength(text);

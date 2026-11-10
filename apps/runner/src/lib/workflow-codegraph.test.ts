@@ -12,14 +12,14 @@ import { affectedTestsMessage } from "./setup.ts";
 import { buildAgentTools } from "./tools.ts";
 import { selectRuleBindings } from "./rules/rules.ts";
 import type { Ctx } from "../types.ts";
-import { recordingDeps, fakeOctokit, fakeCtx, fakeReview, scopeOf, rulesDeps, toolName, promptAdvertises, codeGraphDeps, GIT_SYMBOLS, runCodeGraph, productionRunnerCtx, LEARNINGS_DOC, runLearnings, runReflectionStage, runMinedRulesMinerStage } from "./workflow_test_helpers.ts";
+import { recordingDeps, fakeOctokit, fakeCtx, fakeReview, scopeOf, rulesDeps, toolName, promptAdvertises, tokenadeIndexDeps, GIT_SYMBOLS, runStructuralContext, productionRunnerCtx, LEARNINGS_DOC, runLearnings, runReflectionStage, runMinedRulesMinerStage } from "./workflow_test_helpers.ts";
 
 
 test("code-graph sub-stage gates open even when it cannot run", async () => {
   // A gate failure short-circuits the run, so an optional stage
   // must never report one.
   const stage = REVIEW_SUB_STAGES.find((s) => s.id === "code-graph");
-  const deps = codeGraphDeps({ present: false });
+  const deps = tokenadeIndexDeps({ present: false });
   const gate = await stage.gate({}, { ...fakeCtx, featureFlags: {} }, deps);
   assert.equal(gate.ok, true, "gate must not fail on an optional stage");
 });
@@ -412,21 +412,20 @@ test("reflection sub-stage gates open even when it cannot run", async () => {
   assert.equal(gate.ok, true, "gate must not fail on an optional stage");
 });
 
-test("code-graph sets ctx.codeGraphBlock and state.codeGraphBriefing", async () => {
-  const { ctx, state } = await runCodeGraph({ featureFlags: { code_graph: true } });
-  assert.ok(ctx.codeGraphBlock, "expected a rendered block");
-  assert.match(ctx.codeGraphBlock, /src\/lib\/git\.ts/);
-  assert.equal(state.codeGraphBriefing.symbolCount, 1);
-  assert.equal(state.codeGraphBriefing.text, ctx.codeGraphBlock);
+test("code-graph sets ctx.tokenadeIndexBlock and state.tokenadeIndexBriefing", async () => {
+  const { ctx, state } = await runStructuralContext({ featureFlags: { code_graph: true } });
+  assert.ok(ctx.tokenadeIndexBlock, "expected a rendered block");
+  assert.match(ctx.tokenadeIndexBlock, /src\/lib\/git\.ts/);
+  assert.equal(state.tokenadeIndexBriefing.symbolCount, 1);
+  assert.equal(state.tokenadeIndexBriefing.text, ctx.tokenadeIndexBlock);
 });
 
 test("code-graph runs with a production-shaped config (BOOP-396)", async () => {
-  const deps = codeGraphDeps({
+  const deps = tokenadeIndexDeps({
     symbols: {
       ...GIT_SYMBOLS,
-      "affected:src/lib/git.ts": {
-        changedFiles: ["src/lib/git.ts"],
-        affectedTests: ["src/lib/git.test.ts"],
+      "impact:src/lib/git.ts": {
+        dependents: ["src/lib/git.test.ts", "src/lib/workflow.ts"],
       },
     },
   });
@@ -437,8 +436,8 @@ test("code-graph runs with a production-shaped config (BOOP-396)", async () => {
   await stage.run(ctx, deps, {}, state);
 
   assert.equal(ctx.scope?.range, `main...${ctx.prHeadSha}`);
-  assert.ok(ctx.codeGraphBlock, "the structural briefing must render without ctx.paths or ctx.diffRange");
-  assert.match(ctx.codeGraphBlock, /src\/lib\/git\.ts/);
+  assert.ok(ctx.tokenadeIndexBlock, "the structural briefing must render without ctx.paths or ctx.diffRange");
+  assert.match(ctx.tokenadeIndexBlock, /src\/lib\/git\.ts/);
   assert.deepEqual(state.affectedTests, ["src/lib/git.test.ts"]);
   assert.ok(
     deps.calls.log.some((line) => line.stage === "code-graph" && line.msg === "briefing rendered"),
@@ -447,28 +446,28 @@ test("code-graph runs with a production-shaped config (BOOP-396)", async () => {
 });
 
 test("code-graph no-ops silently when the flag is off", async () => {
-  const { ctx, state } = await runCodeGraph({ featureFlags: {} });
-  assert.equal(ctx.codeGraphBlock, undefined);
-  assert.equal(state.codeGraphBriefing, undefined);
+  const { ctx, state } = await runStructuralContext({ featureFlags: {} });
+  assert.equal(ctx.tokenadeIndexBlock, undefined);
+  assert.equal(state.tokenadeIndexBriefing, undefined);
 });
 
 test("code-graph no-ops silently when ctx has no flags at all", async () => {
-  const { ctx } = await runCodeGraph({});
-  assert.equal(ctx.codeGraphBlock, undefined);
+  const { ctx } = await runStructuralContext({});
+  assert.equal(ctx.tokenadeIndexBlock, undefined);
 });
 
 test("code-graph logs its no-index skip with a production-shaped config (BOOP-396)", async () => {
-  const deps = codeGraphDeps({ present: false });
+  const deps = tokenadeIndexDeps({ present: false });
   const ctx = productionRunnerCtx();
   const state = {};
   const stage = REVIEW_SUB_STAGES.find((s) => s.id === "code-graph")!;
 
   await stage.run(ctx, deps, {}, state);
 
-  assert.equal(ctx.codeGraphBlock, undefined);
+  assert.equal(ctx.tokenadeIndexBlock, undefined);
   assert.equal(state.affectedTests, undefined);
   const skip = deps.calls.log.find(
-    (line) => line.stage === "code-graph" && line.msg === "no index; skipping graph queries",
+    (line) => line.stage === "code-graph" && line.msg === "no index; skipping structural queries",
   );
   assert.ok(skip, "a repo without an index must log its skip visibly");
   assert.equal(skip.extra.dir, "/work/repo");
@@ -486,7 +485,7 @@ test("the code-graph repoDir lookup prefers deps.paths, then ctx.repoDir", async
   const stage = REVIEW_SUB_STAGES.find((s) => s.id === "code-graph")!;
 
   // deps.paths wins even when the context carries a different directory.
-  const depsA = codeGraphDeps({ present: false });
+  const depsA = tokenadeIndexDeps({ present: false });
   depsA.paths = { repoDir: "/from/deps", configSrc: "", netrc: "", gitconfig: "" };
   const stateA = {};
   await stage.run(
@@ -496,14 +495,14 @@ test("the code-graph repoDir lookup prefers deps.paths, then ctx.repoDir", async
     stateA,
   );
   const skipA = depsA.calls.log.find(
-    (line) => line.stage === "code-graph" && line.msg === "no index; skipping graph queries",
+    (line) => line.stage === "code-graph" && line.msg === "no index; skipping structural queries",
   );
   assert.ok(skipA, "the no-index skip must fire so the resolved directory is observable");
   assert.equal(skipA.extra.dir, "/from/deps");
 
   // No deps.paths → ctx.repoDir is the last resort (a hand-built
   // context without the orchestrator's wiring).
-  const depsB = codeGraphDeps({ present: false }) as typeof depsA;
+  const depsB = tokenadeIndexDeps({ present: false }) as typeof depsA;
   delete (depsB as { paths?: unknown }).paths;
   const stateB = {};
   await stage.run(
@@ -513,7 +512,7 @@ test("the code-graph repoDir lookup prefers deps.paths, then ctx.repoDir", async
     stateB,
   );
   const skipB = depsB.calls.log.find(
-    (line) => line.stage === "code-graph" && line.msg === "no index; skipping graph queries",
+    (line) => line.stage === "code-graph" && line.msg === "no index; skipping structural queries",
   );
   assert.ok(skipB, "the no-index skip must fire so the resolved directory is observable");
   assert.equal(skipB.extra.dir, "/from/ctx");
@@ -523,7 +522,7 @@ test("the code-graph repoDir lookup prefers deps.paths, then ctx.repoDir", async
   // absent, ctx.paths present and disagreeing with ctx.repoDir: the
   // middle arm must win, which is the only observation that pins the
   // ordering between arms 2 and 3.
-  const depsC = codeGraphDeps({ present: false }) as typeof depsA;
+  const depsC = tokenadeIndexDeps({ present: false }) as typeof depsA;
   delete (depsC as { paths?: unknown }).paths;
   const stateC = {};
   await stage.run(
@@ -533,7 +532,7 @@ test("the code-graph repoDir lookup prefers deps.paths, then ctx.repoDir", async
     stateC,
   );
   const skipC = depsC.calls.log.find(
-    (line) => line.stage === "code-graph" && line.msg === "no index; skipping graph queries",
+    (line) => line.stage === "code-graph" && line.msg === "no index; skipping structural queries",
   );
   assert.ok(skipC, "the no-index skip must fire so the resolved directory is observable");
   assert.equal(skipC.extra.dir, "/from/ctx-paths");
@@ -546,7 +545,7 @@ test("the code-graph stage logs its no-repoDir skip instead of returning quietly
   // reachable from any arm, the stage must say why and stop — no
   // scope fetch, no index stat, no briefing, no state.
   const stage = REVIEW_SUB_STAGES.find((s) => s.id === "code-graph")!;
-  const deps = codeGraphDeps({ present: false });
+  const deps = tokenadeIndexDeps({ present: false });
   delete (deps as { paths?: unknown }).paths;
   const state = {};
   await stage.run(
@@ -556,7 +555,7 @@ test("the code-graph stage logs its no-repoDir skip instead of returning quietly
     state,
   );
   const skip = deps.calls.log.find(
-    (line) => line.stage === "code-graph" && line.msg === "no repo directory; skipping graph queries",
+    (line) => line.stage === "code-graph" && line.msg === "no repo directory; skipping structural queries",
   );
   assert.ok(skip, "the no-repoDir skip must be logged — a silent exit reads as a clean one");
   assert.deepEqual(state, {}, "the skipped stage must leave no state behind");
@@ -566,11 +565,11 @@ test("code-graph no-ops when neither the scope nor the coordinates yield a range
   // BOOP-358: the range comes from the review scope, and from the
   // coordinates when there is no scope. With neither there is nothing
   // to read, and the stage no-ops.
-  const { ctx } = await runCodeGraph({
+  const { ctx } = await runStructuralContext({
     featureFlags: { code_graph: true },
     diffRange: undefined,
     prBaseRef: "",
     prHeadSha: "",
   });
-  assert.equal(ctx.codeGraphBlock, undefined);
+  assert.equal(ctx.tokenadeIndexBlock, undefined);
 });

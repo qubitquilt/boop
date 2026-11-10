@@ -213,54 +213,67 @@ export async function promptAdvertises(toolName: string, deps: Record<string, un
   return prompt.includes("`" + toolName + "`");
 }
 
-/** Deps whose execFile/fs answer the briefing's calls. */
-export function codeGraphDeps({ present = true, symbols = {}, changed = "src/lib/git.ts\n" } = {}) {
+/**
+ * Deps whose execFile answers `tokenade` and `git`.
+ *
+ * `present` is the fetch stage's outcome — whether `tokenade index`
+ * reached the store — which is what the sub-stage reads, so the value
+ * is set directly rather than probed. `symbols` maps `query:<name>`
+ * and `impact:<file>` to the CLI's JSON payload.
+ */
+export function tokenadeIndexDeps({ present = true, symbols = {}, changed = "src/lib/git.ts\n" } = {}) {
   const deps = recordingDeps();
+  deps.tokenadeIndexAvailable = present;
   deps.fs = {
     readFile: async () => "fake",
-    stat: async () => {
-      if (!present) throw new Error("ENOENT");
-      return { size: 4096, mtimeMs: 0 };
-    },
+    stat: async () => ({ size: 4096, mtimeMs: 0 }),
   };
   deps.execFile = async (cmd: string, args: string[]) => {
     if (cmd === "git") {
       return { stdout: changed, exitCode: 0 };
     }
-    const rest = args[0] === "-p" ? args.slice(2) : args;
-    if (rest[0] === "sync") return { stdout: "", exitCode: 0 };
-    if (rest[0] === "status") {
-      return { stdout: JSON.stringify({ initialized: true, fileCount: 495 }), exitCode: 0 };
+    if (cmd !== "tokenade") {
+      return { stdout: "", exitCode: 1 };
     }
-    const payload = symbols[rest[0] + ":" + rest[1]];
-    return payload
-      ? { stdout: JSON.stringify(payload), exitCode: 0 }
-      : { stdout: JSON.stringify({ targets: [] }), exitCode: 0 };
+    const [sub, ...rest] = args;
+    if (sub === "index") {
+      return {
+        stdout: JSON.stringify({ stored: true, files_indexed: 495, symbols: 8497, mode: "full" }),
+        exitCode: 0,
+      };
+    }
+    if (sub === "query") {
+      const payload = symbols[`query:${rest[0]}`] ?? { count: 0, hits: [], callers: [], callers_total: 0 };
+      return { stdout: JSON.stringify(payload), exitCode: 0 };
+    }
+    if (sub === "impact") {
+      const files = rest.filter((a) => !a.startsWith("--")).join(",");
+      const payload = symbols[`impact:${files}`] ?? { dependents: [] };
+      return { stdout: JSON.stringify(payload), exitCode: 0 };
+    }
+    return { stdout: "", exitCode: 1 };
   };
   return deps;
 }
 
 export const GIT_SYMBOLS = {
-  "callers:git": {
-    symbol: "git",
-    targets: [{ name: "git", kind: "function", filePath: "src/lib/git.ts", startLine: 117 }],
-    callers: [{ name: "cloneRepo", filePath: "src/lib/workflow.ts", startLine: 10 }],
-  },
-  "callees:git": {
-    symbol: "git",
-    targets: [{ name: "git", kind: "function", filePath: "src/lib/git.ts", startLine: 117 }],
-    callees: [{ name: "execFile", filePath: "src/lib/git.ts", startLine: 130 }],
+  "query:git": {
+    count: 1,
+    hits: [{ kind: "fn", name: "git", file: "src/lib/git.ts", line: 117 }],
+    callers: [{ name: "cloneRepo", file: "src/lib/workflow.ts", line: 10 }],
+    callers_total: 1,
+    truncated: false,
   },
 };
 
-/** Run only the code-graph sub-stage. */
-export async function runCodeGraph(
+/** Run only the structural sub-stage. */
+export async function runStructuralContext(
   ctxOverrides = {},
   depsOverrides = {},
   symbols = GIT_SYMBOLS,
   changed = "src/lib/git.ts\n",
 ) {
-  const deps = codeGraphDeps({ symbols, changed });
+  const deps = tokenadeIndexDeps({ symbols, changed });
   Object.assign(deps, depsOverrides);
   const ctx = {
     ...fakeCtx,

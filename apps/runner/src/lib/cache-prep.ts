@@ -19,7 +19,7 @@
 //     instead of hoping the tool does.
 //   - prune each dir to its cap, oldest file first. A Solo PVC is
 //     1 GiB shared with the working tree, the LFS cache and the
-//     CodeGraph index, so unbounded caches are not ours to risk.
+//     structural index, so unbounded caches are not ours to risk.
 //
 // Plain fs work, no exec — a stat walk, not a scan. Fails soft per
 // directory: a cache that cannot be prepared logs and continues,
@@ -35,7 +35,7 @@ import type { LogFn } from "../types.ts";
 
 /**
  * Default per-directory cap. Tuned so working tree + LFS cache +
- * CodeGraph index + the caches a repo actually uses fit a 1 GiB Solo
+ * structural index + the caches a repo actually uses fit a 1 GiB Solo
  * PVC (`storageQuotaGi`, onboarding.go). A repo rarely touches more
  * than two toolchains, so the worst realistic case is ~512 MB of
  * caches against the 1 GiB budget.

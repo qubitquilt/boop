@@ -549,8 +549,7 @@ test("defaultExpert forwards deps.env.OPENROUTER_API_KEY to callOpenRouter (QUB-
 // and that the fallback fires when deps.paths.configSrc is absent.
 test("defaultExpert reads lens path from deps.paths.configSrc (QUB-132)", async () => {
   // Capture the path the expert tried to read. fs.readFile is the
-  // ground-truth source the expert uses (the rtk adapter falls
-  // back to fs when its CLI call fails).
+  // only source the expert reads from.
   const reads = [];
   const baseDeps = (configSrc) => ({
     callOpenRouter: async () => ({

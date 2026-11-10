@@ -144,7 +144,6 @@ function makeCtx(overrides: Partial<Ctx> = {}): Ctx {
     debug: false,
     home: "/home/runner",
     cwd: "/app",
-    rtkDisabled: false,
     dashboardUrl: null,
     dashboardToken: null,
     runUrl: null,

@@ -9,10 +9,25 @@ import {
   checkpointSubStage,
 } from "./workflow.ts";
 import { affectedTestsMessage } from "./setup.ts";
+import { AFFECTED_FILES_CAP } from "./tokenade_affected_tests.ts";
 import { buildAgentTools } from "./tools.ts";
 import { selectRuleBindings } from "./rules/rules.ts";
 import type { Ctx } from "../types.ts";
-import { recordingDeps, fakeOctokit, fakeCtx, fakeReview, scopeOf, rulesDeps, toolName, promptAdvertises, codeGraphDeps, GIT_SYMBOLS, runCodeGraph, productionRunnerCtx, LEARNINGS_DOC, runLearnings, runReflectionStage, runMinedRulesMinerStage } from "./workflow_test_helpers.ts";
+import { recordingDeps, fakeOctokit, fakeCtx, fakeReview, scopeOf, rulesDeps, toolName, promptAdvertises, tokenadeIndexDeps, GIT_SYMBOLS, runStructuralContext, productionRunnerCtx, LEARNINGS_DOC, runLearnings, runReflectionStage, runMinedRulesMinerStage } from "./workflow_test_helpers.ts";
+
+// Answers `tokenade index --json` the way the CLI does: stored when the
+// index should be present, a failed build otherwise. Everything else is
+// a silent success, as the fetch stage's other calls expect.
+function indexStub(present: boolean) {
+  return async (cmd: string, args: string[]) => {
+    if (cmd === "tokenade" && args[0] === "index") {
+      return present
+        ? { stdout: JSON.stringify({ stored: true, files_indexed: 3, symbols: 9 }), exitCode: 0 }
+        : { stdout: "", exitCode: 1 };
+    }
+    return { stdout: "", exitCode: 0 };
+  };
+}
 
 
 test("the fetch stage pins one flag source that the tool registry and prompt agree on", async () => {
@@ -28,7 +43,7 @@ test("the fetch stage pins one flag source that the tool registry and prompt agr
   // the drift a reader has to catch manually otherwise.
   const deps = recordingDeps();
   deps.fs = { readFile: async () => "fake", stat: async () => ({ size: 4096, mtimeMs: 0 }) };
-  deps.execFile = async () => ({ stdout: "", exitCode: 0 });
+  deps.execFile = indexStub(true);
   deps.setupManifestLoader = undefined;
   const fetchStage = STAGES.find((s) => s.id === "fetch");
 
@@ -43,21 +58,21 @@ test("the fetch stage pins one flag source that the tool registry and prompt agr
 
   // The single source is populated...
   assert.deepEqual(deps.featureFlags, { code_graph: true, code_history: true });
-  assert.equal(deps.codeGraphAvailable, true);
+  assert.equal(deps.tokenadeIndexAvailable, true);
 
   // ...and the registered tool set matches what the prompt claims.
   const registered = buildAgentTools(ctx, deps).map(toolName).sort();
-  assert.deepEqual(registered, ["code_graph", "git_diff", "git_log", "read_file", "run_command"]);
-  assert.ok(await promptAdvertises("code_graph", deps), "prompt must advertise code_graph");
+  assert.deepEqual(registered, ["code_search", "git_diff", "git_log", "read_file", "run_command"]);
+  assert.ok(await promptAdvertises("code_search", deps), "prompt must advertise code_search");
   assert.ok(await promptAdvertises("git_log", deps), "prompt must advertise git_log");
 
   // Flag off -> neither is registered, and the prompt says neither.
-  const offDeps = { ...deps, featureFlags: { code_graph: false }, codeGraphAvailable: false };
+  const offDeps = { ...deps, featureFlags: { code_graph: false }, tokenadeIndexAvailable: false };
   const offCtx = { ...ctx, featureFlags: { code_graph: false } };
   const offRegistered = buildAgentTools(offCtx, offDeps).map(toolName).sort();
   assert.deepEqual(offRegistered, ["git_diff", "read_file", "run_command"]);
   assert.equal(await promptAdvertises("git_log", offDeps), false);
-  assert.equal(await promptAdvertises("code_graph", offDeps), false);
+  assert.equal(await promptAdvertises("code_search", offDeps), false);
 });
 
 test("checklistUpdatesForStage: the graph stage owns no row of its own", async () => {
@@ -69,7 +84,7 @@ test("checklistUpdatesForStage: the graph stage owns no row of its own", async (
   assert.equal(stage?.id, "code-graph");
   assert.deepEqual(checklistUpdatesForStage(fakeCtx, {}, "code-graph"), {});
   const withBriefing = {
-    codeGraphBriefing: { text: "<code-graph/>", symbolCount: 3, unresolved: 1 },
+    tokenadeIndexBriefing: { text: "<code-graph/>", symbolCount: 3, unresolved: 1 },
   };
   assert.deepEqual(checklistUpdatesForStage(fakeCtx, withBriefing, "code-graph"), {});
 });
@@ -79,24 +94,11 @@ test("affectedTests is computed even when the briefing cannot resolve (F1)", asy
   // file or a manifest has no resolvable SYMBOL but a perfectly
   // good affected-test answer; putting the affected call below the
   // briefing's early return silently dropped it.
-  const symbols = {
-    affected: { changedFiles: ["src/index.ts"], affectedTests: ["src/index.test.ts"] },
-    // No `callers:*` / `callees:*` entries -> briefing is null.
-  };
-  const deps = recordingDeps();
-  deps.fs = { readFile: async () => "fake", stat: async () => ({ size: 4096, mtimeMs: 0 }) };
-  deps.execFile = async (cmd, args) => {
-    if (cmd === "git") return { stdout: "src/index.ts\n", exitCode: 0 };
-    const rest = args[0] === "-p" ? args.slice(2) : args;
-    if (rest[0] === "sync") return { stdout: "", exitCode: 0 };
-    if (rest[0] === "status") {
-      return { stdout: JSON.stringify({ initialized: true, fileCount: 495 }), exitCode: 0 };
-    }
-    const payload = rest[0] === "affected" ? symbols.affected : symbols[rest[0] + ":" + rest[1]];
-    return payload
-      ? { stdout: JSON.stringify(payload), exitCode: 0 }
-      : { stdout: JSON.stringify({ targets: [] }), exitCode: 0 };
-  };
+  const deps = tokenadeIndexDeps({
+    changed: "src/index.ts\n",
+    // No `query:*` entries -> the briefing has nothing to resolve.
+    symbols: { "impact:src/index.ts": { dependents: ["src/index.test.ts"] } },
+  });
   const stage = REVIEW_SUB_STAGES.find((s) => s.id === "code-graph");
   const ctx = {
     ...fakeCtx,
@@ -108,8 +110,8 @@ test("affectedTests is computed even when the briefing cannot resolve (F1)", asy
   await stage.run(ctx, deps, {}, state);
 
   // No briefing...
-  assert.equal(state.codeGraphBriefing, undefined);
-  assert.equal(ctx.codeGraphBlock, undefined);
+  assert.equal(state.tokenadeIndexBriefing, undefined);
+  assert.equal(ctx.tokenadeIndexBlock, undefined);
   // ...but the affected tests are still there.
   assert.deepEqual(state.affectedTests, ["src/index.test.ts"]);
 });
@@ -117,27 +119,16 @@ test("affectedTests is computed even when the briefing cannot resolve (F1)", asy
 test("the code-graph stage populates affectedTests from the diff (BOOP-110)", async () => {
   const symbols = {
     ...GIT_SYMBOLS,
-    affected: {
-      changedFiles: ["src/lib/git.ts"],
-      affectedTests: ["src/lib/git.test.ts", "src/lib/workflow.test.ts"],
+    "impact:src/lib/git.ts": {
+      dependents: ["src/lib/git.test.ts", "src/lib/workflow.test.ts", "src/lib/workflow.ts"],
     },
   };
-  const deps = codeGraphDeps({ symbols });
-  const execCalls = [];
-  deps.execFile = async (cmd, args) => {
-    execCalls.push({ cmd, args });
-    if (cmd === "git") return { stdout: "src/lib/git.ts\n", exitCode: 0 };
-    const rest = args[0] === "-p" ? args.slice(2) : args;
-    if (rest[0] === "sync") return { stdout: "", exitCode: 0 };
-    if (rest[0] === "status") {
-      return { stdout: JSON.stringify({ initialized: true, fileCount: 495 }), exitCode: 0 };
-    }
-    // `affected` is keyed by subcommand alone (it takes --stdin,
-    // not a symbol name).
-    const payload = rest[0] === "affected" ? symbols.affected : symbols[rest[0] + ":" + rest[1]];
-    return payload
-      ? { stdout: JSON.stringify(payload), exitCode: 0 }
-      : { stdout: JSON.stringify({ targets: [] }), exitCode: 0 };
+  const deps = tokenadeIndexDeps({ symbols });
+  const calls = [];
+  const inner = deps.execFile;
+  deps.execFile = async (cmd, args, opts) => {
+    calls.push({ cmd, args });
+    return inner(cmd, args, opts);
   };
   const stage = REVIEW_SUB_STAGES.find((s) => s.id === "code-graph");
   const ctx = {
@@ -148,51 +139,54 @@ test("the code-graph stage populates affectedTests from the diff (BOOP-110)", as
   };
   const state = {};
   await stage.run(ctx, deps, {}, state);
+  // Only the dependents that look like tests survive.
   assert.deepEqual(state.affectedTests, ["src/lib/git.test.ts", "src/lib/workflow.test.ts"]);
-  // It must be the `--stdin` form so the graph traces the diff's
-  // own file list.
-  // Files go in as argv, not `--stdin`: node's execFile has no
-  // `input` option, so a `--stdin` call would read EOF and return
-  // nothing. Verified against v1.6.2 — argv form returns the same
-  // payload the piped form does.
-  const affectedCall = execCalls.find((c) => c.args.includes("affected"));
-  assert.ok(affectedCall);
-  assert.equal(affectedCall.args.includes("--stdin"), false, "--stdin is unusable through execFile");
-  assert.ok(affectedCall.args.includes("src/lib/git.ts"), "the changed file must be passed as an arg");
+
+  // The changed file goes in as argv, with --json. Node's execFile has
+  // no `input` option, so a stdin form would read EOF.
+  const impactCall = calls.find((c) => c.cmd === "tokenade" && c.args[0] === "impact");
+  assert.ok(impactCall, "expected an impact call");
+  assert.ok(impactCall.args.includes("src/lib/git.ts"), "the changed file must be passed as an arg");
+  assert.ok(impactCall.args.includes("--json"));
 });
 
-test("the graph is synced before either query runs (O1)", async () => {
-  // The index is built from the BASE ref at onboarding, so before
-  // the sync anything the PR adds is not in the graph. Measured
-  // against v1.6.2: `affected` on a newly added `src/added.ts`
-  // returns `[]` pre-sync and `["src/added.test.ts"]` post-sync.
-  //
-  // Honest scope note: `affected` also echoes any input file that
-  // is itself a test file, so when a PR adds a module AND its
-  // sibling test the pre-sync answer is already right. The sync
-  // makes the query correct in general rather than by coincidence.
-  // What this test pins is the ordering itself, so the decision
-  // cannot silently invert.
-  const execCalls = [];
-  const deps = recordingDeps();
-  deps.fs = { readFile: async () => "fake", stat: async () => ({ size: 4096, mtimeMs: 0 }) };
-  deps.execFile = async (cmd, args) => {
-    execCalls.push({ cmd, args });
-    if (cmd === "git") return { stdout: "src/added.ts\n", exitCode: 0 };
-    const rest = args[0] === "-p" ? args.slice(2) : args;
-    if (rest[0] === "sync") return { stdout: "", exitCode: 0 };
-    if (rest[0] === "status") {
-      return { stdout: JSON.stringify({ initialized: true, fileCount: 495 }), exitCode: 0 };
-    }
-    if (rest[0] === "affected") {
-      return {
-        stdout: JSON.stringify({ affectedTests: ["src/added.test.ts"] }),
-        exitCode: 0,
-      };
-    }
-    return { stdout: JSON.stringify({ targets: [] }), exitCode: 0 };
+test("no index means no tokenade subprocesses at all (F2)", async () => {
+  // The stage never builds an index and never queries one that the
+  // fetch stage did not build. A repo without an index must not pay
+  // for failing queries before the briefing rejects the run.
+  const deps = tokenadeIndexDeps({ present: false });
+  const calls = [];
+  const inner = deps.execFile;
+  deps.execFile = async (cmd, args, opts) => {
+    calls.push({ cmd, args });
+    return inner(cmd, args, opts);
   };
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "code-graph");
+  const ctx = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    diffRange: "main...abc",
+    featureFlags: { code_graph: true },
+  };
+  const state = {};
+  await stage.run(ctx, deps, {}, state);
 
+  const tokenadeCalls = calls.filter((c) => c.cmd === "tokenade");
+  assert.equal(tokenadeCalls.length, 0, `expected zero tokenade calls, got ${JSON.stringify(tokenadeCalls)}`);
+  assert.equal(state.affectedTests, undefined);
+  assert.equal(state.tokenadeIndexBriefing, undefined);
+});
+
+test("the code-graph sub-stage never builds the index; the fetch stage does (O1)", async () => {
+  // The build happens once per run, before setup steps can write into
+  // the tree. The sub-stage only reads what was built.
+  const deps = tokenadeIndexDeps({ symbols: GIT_SYMBOLS });
+  const calls = [];
+  const inner = deps.execFile;
+  deps.execFile = async (cmd, args, opts) => {
+    calls.push({ cmd, args });
+    return inner(cmd, args, opts);
+  };
   const stage = REVIEW_SUB_STAGES.find((s) => s.id === "code-graph");
   await stage.run(
     {
@@ -205,107 +199,16 @@ test("the graph is synced before either query runs (O1)", async () => {
     {},
     {},
   );
-
-  const syncIdx = execCalls.findIndex((c) => c.args.includes("sync"));
-  const affectedIdx = execCalls.findIndex((c) => c.args.includes("affected"));
-  const callersIdx = execCalls.findIndex((c) => c.args.includes("callers"));
-  assert.ok(syncIdx >= 0, "expected a sync call");
-  assert.ok(affectedIdx > syncIdx, "affected must run AFTER the sync");
-  assert.ok(
-    callersIdx === -1 || callersIdx > syncIdx,
-    "briefing queries must run after the sync too",
-  );
-  // Exactly one sync: the briefing is told the graph is already
-  // current rather than paying for a second one.
-  assert.equal(execCalls.filter((c) => c.args.includes("sync")).length, 1);
-});
-
-test("no index means no graph subprocesses at all (F2)", async () => {
-  // The stage promises a repo onboarded before BOOP-107 never gets
-  // an index built mid-review. Verified against v1.6.2 that
-  // `codegraph sync` refuses on an uninitialized repo and does not
-  // create `.codegraph/` — so the promise holds today. This pins
-  // it structurally, so a CLI that starts auto-initializing cannot
-  // quietly break the invariant.
-  //
-  // It also pins the cost claim: an index-less repo should not pay
-  // for a failing sync and a failing affected query.
-  const calls = [];
-  const deps = recordingDeps();
-  deps.fs = { readFile: async () => "fake", stat: async () => { throw new Error("ENOENT"); } };
-  deps.execFile = async (cmd, args) => {
-    calls.push({ cmd, args });
-    if (cmd === "git") return { stdout: "src/lib/git.ts\n", exitCode: 0 };
-    return { stdout: "", exitCode: 0 };
-  };
-  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "code-graph");
-  const ctx = {
-    ...fakeCtx,
-    paths: { repoDir: "/work/repo" },
-    diffRange: "main...abc",
-    featureFlags: { code_graph: true },
-  };
-  const state = {};
-  await stage.run(ctx, deps, {}, state);
-
-  const graphCalls = calls.filter((c) => c.cmd === "codegraph");
-  assert.equal(graphCalls.length, 0, `expected zero codegraph calls, got ${JSON.stringify(graphCalls)}`);
-  assert.equal(state.affectedTests, undefined);
-  assert.equal(state.codeGraphBriefing, undefined);
-});
-
-test("a failed sync is not reported as synced (F1)", async () => {
-  // F1: `synced: true` was passed unconditionally, so a failed sync
-  // left both queries reading the base graph with no signal — the
-  // exact staleness this stage exists to prevent. The result is
-  // now threaded through.
-  const calls = [];
-  const deps = recordingDeps();
-  deps.fs = { readFile: async () => "fake", stat: async () => ({ size: 4096, mtimeMs: 0 }) };
-  deps.execFile = async (cmd, args) => {
-    calls.push({ cmd, args });
-    if (cmd === "git") return { stdout: "src/lib/git.ts\n", exitCode: 0 };
-    const rest = args[0] === "-p" ? args.slice(2) : args;
-    // First sync fails (e.g. lock held), the briefing's retry works.
-    if (rest[0] === "sync") {
-      return calls.filter((c) => c.args.includes("sync")).length === 1
-        ? { stdout: "", exitCode: 1 }
-        : { stdout: "", exitCode: 0 };
-    }
-    if (rest[0] === "status") {
-      return { stdout: JSON.stringify({ initialized: true, fileCount: 495 }), exitCode: 0 };
-    }
-    if (rest[0] === "affected") {
-      return { stdout: JSON.stringify({ affectedTests: ["a.test.ts"] }), exitCode: 0 };
-    }
-    return { stdout: JSON.stringify({ targets: [] }), exitCode: 0 };
-  };
-  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "code-graph");
-  const ctx = {
-    ...fakeCtx,
-    paths: { repoDir: "/work/repo" },
-    diffRange: "main...abc",
-    featureFlags: { code_graph: true },
-  };
-  await stage.run(ctx, deps, {}, {});
-
-  // The stage's sync failed, so it must not claim success — the
-  // briefing then performs its own rather than trusting the flag.
   assert.equal(
-    calls.filter((c) => c.args.includes("sync")).length,
-    2,
-    "a failed sync must be retried by the briefing, not swallowed",
-  );
-  // And the failure is visible in the log rather than silent.
-  assert.ok(
-    deps.calls.log.some((l) => /sync failed/.test(l.msg)),
-    "a failed sync must be logged",
+    calls.filter((c) => c.cmd === "tokenade" && c.args[0] === "index").length,
+    0,
+    "the sub-stage must not build the index",
   );
 });
 
 test("the graph block survives dispatch into the expert prompts (O1)", async () => {
   // The chain test pins both ends — the stage writes
-  // ctx.codeGraphBlock, the narrate stage reads it — but nothing
+  // ctx.tokenadeIndexBlock, the narrate stage reads it — but nothing
   // drove the leg between them. A change that rebuilds ctx inside
   // dispatch would drop the block from every expert prompt while
   // both ends stayed green.
@@ -315,21 +218,9 @@ test("the graph block survives dispatch into the expert prompts (O1)", async () 
   // expert is handed, and asserts the block survives the trip.
   const symbols = {
     ...GIT_SYMBOLS,
-    affected: { changedFiles: ["src/lib/git.ts"], affectedTests: ["src/lib/git.test.ts"] },
+    "impact:src/lib/git.ts": { dependents: ["src/lib/git.test.ts"] },
   };
-  const deps = codeGraphDeps({ symbols });
-  deps.execFile = async (cmd, args) => {
-    if (cmd === "git") return { stdout: "src/lib/git.ts\n", exitCode: 0 };
-    const rest = args[0] === "-p" ? args.slice(2) : args;
-    if (rest[0] === "sync") return { stdout: "", exitCode: 0 };
-    if (rest[0] === "status") {
-      return { stdout: JSON.stringify({ initialized: true, fileCount: 495 }), exitCode: 0 };
-    }
-    const payload = rest[0] === "affected" ? symbols.affected : symbols[rest[0] + ":" + rest[1]];
-    return payload
-      ? { stdout: JSON.stringify(payload), exitCode: 0 }
-      : { stdout: JSON.stringify({ targets: [] }), exitCode: 0 };
-  };
+  const deps = tokenadeIndexDeps({ symbols });
 
   const ctx = {
     ...fakeCtx,
@@ -340,7 +231,7 @@ test("the graph block survives dispatch into the expert prompts (O1)", async () 
   const state = { passed: [], sub: {}, _subWorkflowOf: "sniff", openrouterApiKey: "fake" };
 
   await REVIEW_SUB_STAGES.find((s) => s.id === "code-graph").run(ctx, deps, {}, state);
-  assert.ok(ctx.codeGraphBlock, "precondition: the stage set the block");
+  assert.ok(ctx.tokenadeIndexBlock, "precondition: the stage set the block");
 
   // Dispatch, with an expert override that records the ctx it saw.
   const expertCtxs = [];
@@ -360,8 +251,8 @@ test("the graph block survives dispatch into the expert prompts (O1)", async () 
   assert.ok(expertCtxs.length > 0, "expected at least one expert to run");
   for (const expertCtx of expertCtxs) {
     assert.equal(
-      expertCtx.codeGraphBlock,
-      ctx.codeGraphBlock,
+      expertCtx.tokenadeIndexBlock,
+      ctx.tokenadeIndexBlock,
       "the briefing must survive dispatch unchanged",
     );
   }
@@ -377,12 +268,9 @@ test("the fetch stage turns the graph off when the flag is off (F3)", async () =
     const deps = recordingDeps();
     deps.fs = {
       readFile: async () => "fake",
-      stat: async () => {
-        if (!indexPresent) throw new Error("ENOENT");
-        return { size: 4096, mtimeMs: 0 };
-      },
+      stat: async () => ({ size: 4096, mtimeMs: 0 }),
     };
-    deps.execFile = async () => ({ stdout: "", exitCode: 0 });
+    deps.execFile = indexStub(indexPresent);
     await STAGES.find((s) => s.id === "fetch").run(
       { ...fakeCtx, paths: { repoDir: "/work/repo" }, diffRange: "main...abc", featureFlags },
       deps,
@@ -394,10 +282,10 @@ test("the fetch stage turns the graph off when the flag is off (F3)", async () =
 
   // Flag on + index -> on. Flag OFF + index -> off (the half that
   // was uncovered). Flag on + no index -> off.
-  assert.equal((await runFetch({ code_graph: true }, true)).codeGraphAvailable, true);
-  assert.equal((await runFetch({ code_graph: false }, true)).codeGraphAvailable, false);
-  assert.equal((await runFetch({ code_graph: true }, false)).codeGraphAvailable, false);
-  assert.equal((await runFetch({}, true)).codeGraphAvailable, false);
+  assert.equal((await runFetch({ code_graph: true }, true)).tokenadeIndexAvailable, true);
+  assert.equal((await runFetch({ code_graph: false }, true)).tokenadeIndexAvailable, false);
+  assert.equal((await runFetch({ code_graph: true }, false)).tokenadeIndexAvailable, false);
+  assert.equal((await runFetch({}, true)).tokenadeIndexAvailable, false);
 });
 
 test("the narrate stage renders the graph's affected tests (F2)", async () => {
@@ -411,24 +299,11 @@ test("the narrate stage renders the graph's affected tests (F2)", async () => {
   // actually receives.
   const symbols = {
     ...GIT_SYMBOLS,
-    affected: {
-      changedFiles: ["src/lib/git.ts"],
-      affectedTests: ["src/lib/git.test.ts", "src/lib/workflow.test.ts"],
+    "impact:src/lib/git.ts": {
+      dependents: ["src/lib/git.test.ts", "src/lib/workflow.test.ts"],
     },
   };
-  const deps = codeGraphDeps({ symbols });
-  deps.execFile = async (cmd, args) => {
-    if (cmd === "git") return { stdout: "src/lib/git.ts\n", exitCode: 0 };
-    const rest = args[0] === "-p" ? args.slice(2) : args;
-    if (rest[0] === "sync") return { stdout: "", exitCode: 0 };
-    if (rest[0] === "status") {
-      return { stdout: JSON.stringify({ initialized: true, fileCount: 495 }), exitCode: 0 };
-    }
-    const payload = rest[0] === "affected" ? symbols.affected : symbols[rest[0] + ":" + rest[1]];
-    return payload
-      ? { stdout: JSON.stringify(payload), exitCode: 0 }
-      : { stdout: JSON.stringify({ targets: [] }), exitCode: 0 };
-  };
+  const deps = tokenadeIndexDeps({ symbols });
 
   const ctx = {
     ...fakeCtx,
@@ -451,7 +326,7 @@ test("the narrate stage renders the graph's affected tests (F2)", async () => {
   };
 
   // Stage 1: the real fetch stage — which is what actually sets
-  // `deps.codeGraphAvailable` from the flag and the index probe.
+  // `deps.tokenadeIndexAvailable` from the flag and the index probe.
   // Hand-feeding it (as this test's first cut did) left the drift
   // the test exists to catch still able to pass green, because the
   // fetch stage was never exercised on this path.
@@ -464,7 +339,7 @@ test("the narrate stage renders the graph's affected tests (F2)", async () => {
     {},
     { passed: [], sub: {}, installationToken: "ghs_x" },
   );
-  assert.equal(fetchDeps.codeGraphAvailable, true, "fetch stage must resolve the flag + index probe");
+  assert.equal(fetchDeps.tokenadeIndexAvailable, true, "fetch stage must resolve the flag + index probe");
 
   // Stage 2: the real code-graph sub-stage, on the same deps.
   const graphStage = REVIEW_SUB_STAGES.find((s) => s.id === "code-graph");
@@ -493,7 +368,7 @@ test("the narrate stage renders the graph's affected tests (F2)", async () => {
   assert.match(narrateCtx.availableTests, /<affected-tests>/, "graph section present");
   assert.match(narrateCtx.availableTests, /src\/lib\/git\.test\.ts/);
   // The briefing rides along in the same spread.
-  assert.ok(narrateCtx.codeGraphBlock, "briefing reaches the narrator ctx");
+  assert.ok(narrateCtx.tokenadeIndexBlock, "briefing reaches the narrator ctx");
 });
 
 test("affectedTestsMessage keeps both sections distinct and caps the list", () => {
@@ -520,6 +395,179 @@ test("affectedTestsMessage keeps both sections distinct and caps the list", () =
   // Empty input renders nothing at all, so the prompt stays
   // byte-identical when there is nothing to add.
   assert.equal(affectedTestsMessage([]), "");
+});
+
+test("affectedTestsMessage marks a truncated lookup as partial", () => {
+  const msg = affectedTestsMessage(["a.test.ts"], { truncated: true });
+  assert.match(msg, /exceeded the 500-file lookup cap/);
+  assert.match(msg, /not analyzed/);
+  assert.match(msg, /analyzed part of the change/);
+  // A truncated answer with no resolved tests still renders the caveat,
+  // so an empty partial answer is not silent.
+  const empty = affectedTestsMessage([], { truncated: true });
+  assert.match(empty, /<affected-tests>/);
+  assert.match(empty, /not analyzed/);
+  // A failed lookup is a failure notice, never the cap caveat.
+  const failed = affectedTestsMessage([], { failed: true });
+  assert.match(failed, /affected-test lookup failed/);
+  assert.doesNotMatch(failed, /exceeded the 500-file lookup cap/);
+});
+
+test("affectedTestsMessage notes source files deleted by the PR", () => {
+  const msg = affectedTestsMessage([], { omitted: 2 });
+  assert.match(msg, /<affected-tests>/);
+  assert.match(msg, /2 changed source file\(s\) were deleted/);
+  assert.match(msg, /tests that depended on them are absent/);
+});
+
+test("narrate renders a truncated affected-test answer as partial", async () => {
+  const deps = recordingDeps();
+  deps.tokenadeIndexAvailable = true;
+  deps.expertResults = [];
+  const ctx = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    featureFlags: { code_graph: true },
+  };
+  const state = {
+    passed: [],
+    sub: {},
+    _subWorkflowOf: "sniff",
+    openrouterApiKey: "fake",
+    setupManifest: {
+      test: [{ name: "unit", run: "bun test", timeoutMs: 60000 }],
+      setup: [],
+      cacheKeyFiles: [],
+    },
+    affectedTests: [],
+    affectedTestsTruncated: true,
+  };
+  let narrateCtx = null;
+  await REVIEW_SUB_STAGES.find((s) => s.id === "narrate").run(
+    ctx,
+    deps,
+    {
+      narrate: async (_findings, narrateCtxArg) => {
+        narrateCtx = narrateCtxArg;
+        return fakeReview();
+      },
+    },
+    state,
+  );
+  assert.ok(narrateCtx, "expected the narrator override to receive a ctx");
+  assert.match(narrateCtx.availableTests, /exceeded the 500-file lookup cap/);
+  assert.match(narrateCtx.availableTests, /not analyzed/);
+});
+
+test("the structural stage marks a capped change set, and the narrator receives it", async () => {
+  // This drives the real sub-stage: reverting
+  // `state.affectedTestsTruncated = affected.inputCapped` must fail here.
+  const changed = Array.from({ length: AFFECTED_FILES_CAP + 1 }, (_, i) => `src/f${i}.ts`);
+  const deps = tokenadeIndexDeps({ present: true });
+  deps.execFile = (async (cmd: string, args: string[]) => {
+    if (cmd === "git") return { stdout: "", exitCode: 0 };
+    if (cmd === "tokenade" && args[0] === "impact") {
+      const files = changed
+        .slice(0, AFFECTED_FILES_CAP)
+        .map((file) => ({ file, dependents: [] }));
+      return { stdout: JSON.stringify({ files }), exitCode: 0 };
+    }
+    if (cmd === "tokenade" && args[0] === "query") {
+      return {
+        stdout: JSON.stringify({ count: 0, hits: [], callers: [], callers_total: 0 }),
+        exitCode: 0,
+      };
+    }
+    return { stdout: "", exitCode: 0 };
+  }) as typeof deps.execFile;
+  const ctx = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    featureFlags: { code_graph: true },
+    scope: scopeOf("main...abc", changed),
+  };
+  const state = {
+    passed: [],
+    sub: {},
+    _subWorkflowOf: "sniff",
+    openrouterApiKey: "fake",
+    setupManifest: {
+      test: [{ name: "unit", run: "bun test", timeoutMs: 60000 }],
+      setup: [],
+      cacheKeyFiles: [],
+    },
+  };
+  await REVIEW_SUB_STAGES.find((s) => s.id === "code-graph")!.run(ctx, deps, {}, state);
+  assert.equal(state.affectedTestsTruncated, true, "the stage must carry the cap to the narrator");
+  assert.equal(state.affectedTestsFailed, false);
+
+  let narrateCtx = null;
+  deps.expertResults = [];
+  await REVIEW_SUB_STAGES.find((s) => s.id === "narrate")!.run(
+    ctx,
+    deps,
+    {
+      narrate: async (_findings, narrateCtxArg) => {
+        narrateCtx = narrateCtxArg;
+        return fakeReview();
+      },
+    },
+    state,
+  );
+  assert.ok(narrateCtx, "expected the narrator override to receive a ctx");
+  assert.match(narrateCtx.availableTests, /exceeded the 500-file lookup cap/);
+});
+
+test("a failed affected-test lookup is a failure notice, not a cap caveat", async () => {
+  const deps = tokenadeIndexDeps({ present: true });
+  deps.execFile = (async (cmd: string, args: string[]) => {
+    if (cmd === "git") return { stdout: "", exitCode: 0 };
+    if (cmd === "tokenade" && args[0] === "impact") return { stdout: "", exitCode: 2 };
+    if (cmd === "tokenade" && args[0] === "query") {
+      return {
+        stdout: JSON.stringify({ count: 0, hits: [], callers: [], callers_total: 0 }),
+        exitCode: 0,
+      };
+    }
+    return { stdout: "", exitCode: 0 };
+  }) as typeof deps.execFile;
+  const ctx = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    featureFlags: { code_graph: true },
+    scope: scopeOf("main...abc", ["src/a.test.ts"]),
+  };
+  const state = {
+    passed: [],
+    sub: {},
+    _subWorkflowOf: "sniff",
+    openrouterApiKey: "fake",
+    setupManifest: {
+      test: [{ name: "unit", run: "bun test", timeoutMs: 60000 }],
+      setup: [],
+      cacheKeyFiles: [],
+    },
+  };
+  await REVIEW_SUB_STAGES.find((s) => s.id === "code-graph")!.run(ctx, deps, {}, state);
+  assert.equal(state.affectedTestsFailed, true);
+  assert.equal(state.affectedTestsTruncated, false, "a failure is not a partial success");
+
+  let narrateCtx = null;
+  deps.expertResults = [];
+  await REVIEW_SUB_STAGES.find((s) => s.id === "narrate")!.run(
+    ctx,
+    deps,
+    {
+      narrate: async (_findings, narrateCtxArg) => {
+        narrateCtx = narrateCtxArg;
+        return fakeReview();
+      },
+    },
+    state,
+  );
+  assert.ok(narrateCtx, "expected the narrator override to receive a ctx");
+  assert.match(narrateCtx.availableTests, /affected-test lookup failed/);
+  assert.doesNotMatch(narrateCtx.availableTests, /exceeded the 500-file lookup cap/);
 });
 
 test("each sub-stage has the same contract as a macro stage", () => {

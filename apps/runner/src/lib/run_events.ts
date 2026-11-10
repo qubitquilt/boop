@@ -257,7 +257,7 @@ export function createRunEventSink(ctx: Ctx, fetchImpl: FetchLike, log?: LogFn):
   };
 }
 
-const KNOWN_TOOLS = new Set(["run_command", "read_file", "git_diff", "code_graph", "git_log", "edit_file", "read_learnings", "edit_learnings"]);
+const KNOWN_TOOLS = new Set(["run_command", "read_file", "git_diff", "code_search", "git_log", "edit_file", "read_learnings", "edit_learnings"]);
 
 const TOOL_CAPTURE_CHARS = 65_536;
 

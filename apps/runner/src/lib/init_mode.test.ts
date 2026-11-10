@@ -74,32 +74,13 @@ const SHA = "0123456789abcdef0123456789abcdef01234567";
 //
 //   0 git clone              4 git lfs fetch --all
 //   1 git lfs install        5 git lfs checkout
-//   2 git fetch              6 codegraph init -y
-//   3 git checkout           7 codegraph status --json
-//                            8 git rev-parse HEAD  -> SHA
+//   2 git fetch              6 git rev-parse HEAD  -> SHA
+//   3 git checkout
 //
-// BOOP-107 added indices 6 and 7. Index 7 returns a real status
-// payload so the happy path logs a built index; the tests that
-// care about the no-graph path override this.
+// The init Job builds no structural index: each review builds its
+// own from its checkout, so the init path makes no tokenade calls.
 function standardStdout(): string[] {
-  return [
-    "",
-    "",
-    "",
-    "",
-    "",
-    "",
-    "indexed",
-    JSON.stringify({
-      initialized: true,
-      fileCount: 495,
-      nodeCount: 8497,
-      edgeCount: 22869,
-      dbSizeBytes: 33067008,
-      walSizeBytes: 0,
-    }),
-    SHA + "\n",
-  ];
+  return ["", "", "", "", "", "", SHA + "\n"];
 }
 
 test("runInitMode throws when tenantId is empty", async () => {
@@ -147,10 +128,9 @@ test("runInitMode writes credential + gitconfig before any git calls", async () 
   assert.deepEqual(fs.calls.filter((c) => c[0] === "unlink").map((c) => c[1][0]).sort(),
     [opts.paths.gitconfig, opts.paths.netrc].sort());
 
-  // 9 execFile calls: clone, lfs install, fetch, checkout,
-  // lfs fetch, lfs checkout, codegraph init, codegraph status,
-  // rev-parse.
-  assert.equal(exec.calls.length, 9);
+  // 7 execFile calls: clone, lfs install, fetch, checkout,
+  // lfs fetch, lfs checkout, rev-parse.
+  assert.equal(exec.calls.length, 7);
   const op = (i: number) => exec.calls[i].args;
   assert.ok(op(0).includes("clone"));
   assert.ok(op(0).includes("--no-checkout"));
@@ -163,9 +143,13 @@ test("runInitMode writes credential + gitconfig before any git calls", async () 
   assert.ok(op(4).includes("fetch"));
   assert.ok(op(5).includes("lfs"));
   assert.ok(op(5).includes("checkout"));
-  assert.ok(op(6).includes("init"));
-  assert.ok(op(7).includes("status"));
-  assert.ok(op(8).includes("rev-parse"));
+  assert.ok(op(6).includes("rev-parse"));
+  // No structural index call anywhere in the init path.
+  assert.equal(
+    exec.calls.filter((c) => c.bin === "tokenade" || c.bin === "codegraph").length,
+    0,
+    "the init job must not build an index",
+  );
 
   // The complete POST lands last.
   assert.equal(fetchCalls, 1);
@@ -194,22 +178,10 @@ test("runInitMode uses cwd locked to repoDir for the cwd-bound git calls", async
   }
   const exec = opts.execFile as ReturnType<typeof makeMockExecFile> & { calls: ExecCall[] };
   // lfs install (1), fetch (2), checkout (3), lfs fetch (4),
-  // lfs checkout (5), rev-parse (8) all run with
+  // lfs checkout (5), rev-parse (6) all run with
   // cwd = repoDir.
-  for (const i of [1, 2, 3, 4, 5, 8]) {
+  for (const i of [1, 2, 3, 4, 5, 6]) {
     assert.equal(exec.calls[i].opts?.cwd, "/work/repo", `call ${i} cwd`);
-  }
-  // The codegraph calls (6, 7) deliberately do NOT set cwd: the
-  // project directory travels in argv (as a trailing positional
-  // for `init`, via `-p` for `status`), so a call cannot be
-  // misdirected by whatever cwd a future caller leaves behind.
-  for (const i of [6, 7]) {
-    assert.equal(exec.calls[i].bin, "codegraph", `call ${i} binary`);
-    assert.ok(
-      exec.calls[i].args.includes("/work/repo"),
-      `call ${i} must name the project in argv`,
-    );
-    assert.equal(exec.calls[i].opts?.cwd, undefined, `call ${i} must not rely on cwd`);
   }
 });
 
@@ -247,18 +219,14 @@ test("runInitMode falls back to no-LFS when git lfs install fails", async () => 
   assert.ok(fallback, "expected fallback log line; got: " + JSON.stringify(logs));
 });
 
-test("runInitMode still completes when the codegraph index fails", async () => {
-  // BOOP-107's load-bearing property. A repo with no graph
-  // reviews fine, so a graph failure must never be the reason a
-  // tenant cannot be onboarded: the failure is logged and the
-  // complete POST still fires.
+test("runInitMode builds no structural index; reviews build their own (no init-job index)", async () => {
+  // The index describes a review's own checkout, in a volume only that
+  // review Job can see. Building it here would be a cost no review
+  // reads. The init path must never touch the CLI.
   const opts = makeInitOpts();
   const calls: ExecCall[] = [];
   const execFile = ((bin: string, args: string[], opts2?: { cwd?: string; timeout?: number; env?: NodeJS.ProcessEnv }) => {
     calls.push({ bin, args, opts: opts2 });
-    if (bin === "codegraph") {
-      return Promise.reject(new Error("spawn codegraph ENOENT"));
-    }
     if (args[0] === "rev-parse") {
       return Promise.resolve({ stdout: SHA + "\n", stderr: "" });
     }
@@ -267,10 +235,6 @@ test("runInitMode still completes when the codegraph index fails", async () => {
   execFile.calls = calls;
   opts.execFile = execFile;
 
-  const logs: Array<{ stage: string; msg: string; extra?: Record<string, unknown> }> = [];
-  opts.log = (stage: string, msg: string, extra?: Record<string, unknown>) => {
-    logs.push({ stage, msg, extra });
-  };
   let posts = 0;
   const realFetch = globalThis.fetch;
   globalThis.fetch = async () => {
@@ -283,36 +247,8 @@ test("runInitMode still completes when the codegraph index fails", async () => {
     globalThis.fetch = realFetch;
   }
 
-  const failure = logs.find((l) => /codegraph index unavailable/.test(l.msg));
-  assert.ok(failure, "expected a codegraph failure log; got: " + JSON.stringify(logs));
-  assert.ok(calls.some((c) => c.bin === "codegraph"), "expected the index to be attempted");
-  assert.equal(posts, 1, "the complete POST must still fire without a graph");
-});
-
-test("runInitMode logs index stats when the graph builds", async () => {
-  // The measurement BOOP-106 (WAL valve) and BOOP-111 (PVC
-  // budget) are sized against. If it stops being logged, they
-  // are guessing again.
-  const opts = makeInitOpts();
-  opts.execFile = makeMockExecFile(standardStdout());
-  const logs: Array<{ stage: string; msg: string; extra?: Record<string, unknown> }> = [];
-  opts.log = (stage: string, msg: string, extra?: Record<string, unknown>) => {
-    logs.push({ stage, msg, extra });
-  };
-  const realFetch = globalThis.fetch;
-  globalThis.fetch = async () => new Response(null, { status: 204 });
-  try {
-    await runInitMode(opts);
-  } finally {
-    globalThis.fetch = realFetch;
-  }
-
-  const built = logs.find((l) => /codegraph index built/.test(l.msg));
-  assert.ok(built, "expected a built log line; got: " + JSON.stringify(logs));
-  assert.equal(built.extra?.files, 495);
-  assert.equal(built.extra?.symbols, 8497);
-  assert.equal(built.extra?.db_bytes, 33067008);
-  assert.equal(typeof built.extra?.elapsed_ms, "number");
+  assert.equal(calls.filter((c) => c.bin === "tokenade" || c.bin === "codegraph").length, 0);
+  assert.equal(posts, 1, "the complete POST must still fire");
 });
 
 test("runInitMode POSTs the receiver's internal complete route with the per-Job token", async () => {

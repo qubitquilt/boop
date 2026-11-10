@@ -319,11 +319,9 @@ mutation.
 - Bun (for the runner's install/typecheck/build loop — `bun --version`).
   The runner tests run under Node 26, the production runtime. See
   [QUB-10](https://linear.app/qubit-quilt/issue/QUB-10/convert-runner-to-using-bun).
-- [`rtk`](https://github.com/rtk-ai/rtk) on `PATH` (QUB-85). The
-  runner's file reads go through the [rtk adapter](./runner.md#rtk-adapter-qub-85)
-  when the binary is present; a missing binary falls back to raw
-  `fs.readFile` automatically. `brew install rtk` on macOS, `apt
-install rtk` (or download from the GitHub release) on Linux.
+- [`tokenade`](https://github.com/pi-infected/tokenade) on `PATH` for the
+  runner's structural index. Optional: without it a run has no structural
+  context and says so in its run stats. The runner's file reads need nothing.
 - A kubeconfig with permissions to submit Jobs in a `dev-tools`
   namespace (for receiver end-to-end).
 - A GitHub App's `app-id`, `installation-id`, and `private-key` (for any

@@ -74,7 +74,6 @@ import {
 } from "./lib/dashboard.ts";
 import { buildRunStatsBody } from "./lib/run-stats.ts";
 import { runRetroMode } from "./lib/retro/run.ts";
-import { createRtkAdapter } from "./lib/rtk.ts";
 import {
   createArtifactsRuntime,
   postRunnerArtifactsIfAny,
@@ -371,13 +370,6 @@ async function runReview(
       )
     : undefined;
 
-  const rtkAdapter = createRtkAdapter({
-    execFile: (overrides.execFile as typeof execFileAsync) ?? execFileAsync,
-    env,
-    fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
-    log: log.log,
-    disabled: ctx.rtkDisabled,
-  } as unknown as Parameters<typeof createRtkAdapter>[0]);
   // BOOP-90: the per-run `decisions:<name>` lens rows. Every
   // stage that serves a decision pushes here; the end-of-run
   // flush in postRunnerTelemetryIfAny posts them.
@@ -429,7 +421,6 @@ async function runReview(
     // call site without the per-call wiring chasing it.
     stepCap: ctx.stepCap,
     timeoutMs: ctx.runnerCallTimeoutMs,
-    rtk: rtkAdapter,
     // BOOP-59: per-Job prompt-cache key. workflow stages
     // spread `...deps` into their callOpenRouter args, so
     // setting this once on the runtime deps gives every
@@ -482,13 +473,6 @@ async function runReview(
     (overrides as RunOverrides).runSteLint = defaultRunSteLint;
   }
 
-  const rtkState = await rtkAdapter.init();
-  log.log("rtk", "adapter initialised", {
-    source: rtkState.source,
-    binary: rtkState.binary,
-    reason: rtkState.reason,
-    disabled: ctx.rtkDisabled,
-  });
 
   // Per-agent model + temperature overrides from the
   // runner-config ConfigMap, with env vars (.env.local on
@@ -920,7 +904,7 @@ async function postRunnerTelemetryIfAny(state: State, ctx: Ctx, deps: Deps): Pro
   // end-of-run. Best-effort with the same failure discipline as
   // the artifacts — a lost measurement is a lost measurement,
   // never a failed review.
-  await postRunStats(buildRunStatsBody(state.runStatsDraft, state.codeGraphStats), ctx, {
+  await postRunStats(buildRunStatsBody(state.runStatsDraft, state.tokenadeIndexStats), ctx, {
     log: deps.log,
     errlog: deps.errlog,
     fetchImpl: deps.fetchImpl,

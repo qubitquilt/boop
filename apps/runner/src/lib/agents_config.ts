@@ -274,8 +274,7 @@ export function settingsFromOverrides(overrides: AgentOverrides): AgentSettings 
 }
 
 // Load the agent overrides from the runner-config ConfigMap.
-// Resolves the file via the rtk adapter when present (mirrors
-// how lens bodies are loaded) and falls back to raw fs.readFile.
+// Reads the file with fs.readFile, the same way lens bodies are loaded.
 // Returns the merged settings object the call sites read. Boot-log
 // contract (missing / read-failed / parse-failed / loaded) lives
 // in the file header above — keep that one in sync if the routing
@@ -301,13 +300,10 @@ export async function loadAgentSettings(
 ): Promise<AgentSettings> {
   const cfgSrc = deps.paths?.configSrc || ctx.configSrc;
   const path = `${cfgSrc}/skills/boop/${AGENTS_FILE}`;
-  const reader: (p: string) => Promise<string> =
-    deps.rtk && typeof deps.rtk.readFile === "function"
-      ? async (p: string) => deps.rtk!.readFile(p, "utf8")
-      : async (p: string) => {
-          const data = await deps.fs.readFile(p, "utf8");
-          return typeof data === "string" ? data : data.toString("utf8");
-        };
+  const reader = async (p: string): Promise<string> => {
+    const data = await deps.fs.readFile(p, "utf8");
+    return typeof data === "string" ? data : data.toString("utf8");
+  };
   let raw: string | null = null;
   try {
     raw = await reader(path);

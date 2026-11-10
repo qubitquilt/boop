@@ -136,14 +136,17 @@ function availableTestsBlock(deps: Deps, state: State): string {
   // untouched. `affectedTests` is computed once in the code-graph
   // sub-stage; here we only render it.
   const affected = state.affectedTests ?? [];
-  if (deps.codeGraphAvailable && affected.length > 0) {
+  const truncated = state.affectedTestsTruncated === true;
+  const failed = state.affectedTestsFailed === true;
+  const omitted = state.affectedTestsOmitted ?? 0;
+  if (deps.tokenadeIndexAvailable && (affected.length > 0 || truncated || failed || omitted > 0)) {
     // Both sections are kept, as two sibling blocks with their own
     // tags. Dropping the manifest list would hide tests the repo
-    // can run; dropping the graph list would put every declared
+    // can run; dropping the index list would put every declared
     // test back on equal footing, which is the status quo this
-    // ticket exists to fix. The graph section says which is which,
-    // so the model can prefer it without losing the other.
-    availableTests = [availableTests, affectedTestsMessage(affected)]
+    // ticket exists to fix. The index section says which is which,
+    // and says when the changed set was capped or the lookup failed.
+    availableTests = [availableTests, affectedTestsMessage(affected, { truncated, failed, omitted })]
       .filter(Boolean)
       .join("\n");
   }
@@ -197,7 +200,7 @@ function buildNarrateCtx(
     // contract the comment above describes for walkthrough and
     // findings — the narrator's prompt must see it, and a
     // mutation would leak it into stages that run later.
-    codeGraphBlock: ctx.codeGraphBlock,
+    tokenadeIndexBlock: ctx.tokenadeIndexBlock,
   };
 }
 

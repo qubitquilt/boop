@@ -5,10 +5,8 @@
 // helper absorbs that race for every consumer (prompt builder,
 // lens loader, walkthrough file reads).
 //
-// The `reader` argument is the read function — either
-// `fs.readFile` (raw) or the rtk adapter's `readFile` (the
-// preferred path under QUB-85; the raw path is the fallback when
-// the adapter is absent or in "raw" mode).
+// The `reader` argument is the read function, normally a thin
+// wrapper over `fs.readFile`.
 //
 // Failures are surfaced to the caller via `onRetry` so it can log
 // progress (the original implementation logged per attempt); the

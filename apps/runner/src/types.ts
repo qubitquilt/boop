@@ -110,7 +110,6 @@ export type Ctx = {
   home: string;
   cwd: string;
   localReview: boolean;
-  rtkDisabled: boolean;
   // BOOP-465: the bench emission profile, from BOOP_BENCH_EMISSION
   // (loadConfig). Only the exact value "full" activates the bench
   // profile — the every-finding narrator instruction. Unset or any
@@ -245,8 +244,8 @@ export type Ctx = {
   // rather than source: this block is prepended to three expert
   // prompts plus the narrator's, so its token cost is multiplied
   // by the dispatch width. The graph says *where to look*;
-  // read_file and the `code_graph` tool fetch the code.
-  codeGraphBlock?: string;
+  // read_file and the `code_search` tool fetch the code.
+  tokenadeIndexBlock?: string;
   // BOOP-323: bounded co-change pointers mined from commit history.
   // Set by the code-graph sub-stage after the structural briefing;
   // advisory context only.
@@ -256,7 +255,7 @@ export type Ctx = {
   // body is NEVER inlined — the point of the TOC is that the
   // context cost of the document stays flat as it grows, and a
   // block carrying the body would multiply that cost by the
-  // dispatch width exactly like codeGraphBlock does. Set by the
+  // dispatch width exactly like tokenadeIndexBlock does. Set by the
   // `learnings` sub-stage when the tenant has the flag on.
   learningsBlock?: string;
   // BOOP-299: absolute path of the seeded learnings document,
@@ -295,13 +294,13 @@ export type Ctx = {
   // sub-stage when the PR touches known bug locations. Read by
   // experts and narrator.
   riskAreasBlock?: string;
-  // Coverage gaps the walkthrough surfaced (rtk disabled,
-  // file too large, language unknown). The prompt
+  // Coverage gaps the walkthrough surfaced (file too large,
+  // language unknown). The prompt
   // builder passes them to the narrator so the TL;DR
   // leads with what was *not* covered.
   coverageGaps?: string[];
   // BOOP-297: the deterministic file-selection scope, rendered as a
-  // prompt block. Like ctx.codeGraphBlock, it is written once by the
+  // prompt block. Like ctx.tokenadeIndexBlock, it is written once by the
   // select sub-stage and read by the walkthrough and narrator prompts.
   // Empty when selection was skipped or selected nothing.
   reviewScopeBlock?: string;
@@ -470,12 +469,12 @@ export type Deps = {
   // tenant is in the rollout. Resolved once in the fetch stage
   // (right after checkout — only the runner knows if this repo
   // was onboarded after BOOP-107) and read by buildAgentTools to
-  // decide whether to register the `code_graph` tool.
+  // decide whether to register the `code_search` tool.
   //
   // A plain boolean rather than a probe because buildAgentTools is
   // sync. Undefined means off, which is the safe default for
   // every caller that has not gone through the fetch stage.
-  codeGraphAvailable?: boolean;
+  tokenadeIndexAvailable?: boolean;
 
   // BOOP-111: the tenant's resolved feature flags, mirrored onto
   // deps so the prompt builder can describe `git_log` under its
@@ -646,9 +645,6 @@ export type Deps = {
   // than failing.
   decideLensTelemetry?: LensTelemetry[];
 
-  // RTK adapter (QUB-85)
-  rtk?: RtkAdapter;
-
   // BOOP-308: the per-run read tracker the tools mark and the narrate
   // stage reads. Absent on callers that do not run the select stage
   // (tests, previews); tools then do not record and no nudge fires.
@@ -687,18 +683,10 @@ export type State = {
     classification?: Classification;
   };
 
-  // BOOP-108: the code-graph briefing before it is rendered
-  // into a prompt block. Present only when the run had a usable
-  // index; absent for every repo onboarded before BOOP-107,
-  // which is the common case and must stay silent.
-  codeGraphBriefing?: {
-    /** Rendered, size-capped prompt block (counts + paths). */
-    text: string;
-    /** Symbols the briefing resolved, for the artifact log. */
-    symbolCount: number;
-    /** Files the briefing could not resolve. Diagnostic only. */
-    unresolved: number;
-  };
+  // BOOP-108: the structural briefing before it is rendered into a
+  // prompt block. Present only when this run's Tokenade index built
+  // and resolved at least one symbol; absent otherwise, and silent.
+  tokenadeIndexBriefing?: import("./lib/tokenade_briefing.ts").TokenadeBriefing;
 
   // BOOP-299: what the `learnings` sub-stage read off the
   // receiver, and what the `reflection` sub-stage needs to decide
@@ -725,23 +713,33 @@ export type State = {
   // invisible on the dashboard.
   reflectionTelemetry?: Telemetry | null;
 
-  // BOOP-110: test files the code graph says this PR reaches,
+  // BOOP-110: test files the structural index says this PR reaches,
   // computed from the diff's own file list. Populated by the
-  // code-graph sub-stage, consumed by the narrate stage when
+  // structural-context sub-stage, consumed by the narrate stage when
   // rendering `<available-tests>`. Absent when there is no index.
   affectedTests?: string[];
+  // True when the changed set exceeded the lookup cap, so
+  // `affectedTests` is a partial answer. The narrator must say so.
+  affectedTestsTruncated?: boolean;
+  // True when the affected-test lookup failed. The narrator gets a
+  // failure notice, never the cap caveat that describes a partial
+  // success.
+  affectedTestsFailed?: boolean;
+  // Number of changed source files the PR deleted. The CLI cannot query
+  // a missing path, so tests that depended on these files are absent.
+  affectedTestsOmitted?: number;
 
   // BOOP-135: analysis-condition numbers collected during the
   // run (repo size + file count from the clone stage, diff
-  // shape from one numstat exec, codegraph status from the
+  // shape from one numstat exec, structural index stats from the
   // graph sub-stage). Absent fields are measurements the run
   // never took; index.ts posts the assembled wire body at
   // end-of-run, best-effort.
   runStatsDraft?: import("./lib/run-stats.ts").RunStatsDraft;
-  // BOOP-135: the codegraph index statistics read once in the
-  // graph sub-stage and passed out via state, so the
-  // end-of-run POST never re-runs `codegraph status`.
-  codeGraphStats?: import("./lib/codegraph.ts").CodeGraphStatus;
+  // BOOP-135: the structural index statistics read once, right after
+  // the build in the fetch stage, and passed out via state so the
+  // end-of-run POST never re-queries the index.
+  tokenadeIndexStats?: import("./lib/tokenade_index.ts").TokenadeIndexStats;
 
   // Classification
   classification?: Classification;
@@ -885,8 +883,8 @@ export type State = {
   // Review (summary + inlines + confidence)
   review?: Review;
 
-  // Coverage gaps surfaced during the narrate sub-stage (rtk
-  // disabled, failed experts, missing fixtures, etc.). The
+  // Coverage gaps surfaced during the narrate sub-stage (failed
+  // experts, missing fixtures, etc.). The
   // runner's `walkthroughCoverageGaps` helper computes these
   // for the narrator's prompt; we mirror them on state so the
   // artifact writer can read what was actually surfaced to
@@ -1439,9 +1437,8 @@ export type Review = {
   parseError?: string | null;
   telemetry?: Telemetry | null;
   // Coverage gaps the narrator wants the author to see
-  // — files / areas the audit could not cover (rtk
-  // disabled, file too large, language unknown, missing
-  // fixtures). The narrator prepends these to the
+  // — files / areas the audit could not cover (file too
+  // large, language unknown, missing fixtures). The narrator prepends these to the
   // summary's TL;DR so the author knows what was *not*
   // reviewed, not just what was.
   coverageGaps?: string[];
@@ -2128,12 +2125,6 @@ export type SpawnFn = (
   args: string[],
   opts?: Record<string, unknown>,
 ) => unknown;
-
-export type RtkAdapter = {
-  readFile: (path: string, encoding: string, options?: Record<string, unknown>) => Promise<string>;
-  init: () => Promise<{ source: string; binary: string | null; reason: string | null }>;
-  source: string;
-};
 
 // --- Cleanup registry ---------------------------------------------------
 

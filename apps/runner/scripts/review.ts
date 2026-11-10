@@ -848,7 +848,7 @@ async function main() {
   //   lensTelemetry                 per-expert cost rows
   //   walkthrough + classification  walkthrough output
   //   priorFindingsSummary          only on re-review
-  //   coverage gaps                  only when rtk disabled etc.
+  //   coverage gaps                  only when a stage could not cover its input
   const review = finalState?.review;
   const findingsPosted = finalState?.findings ?? [];
   const rejectedFindings = finalState?.rejectedFindings ?? [];
@@ -890,8 +890,7 @@ async function main() {
     : null;
   // Pull coverage gaps from the runner's state. The narrate
   // sub-stage populates `state.coverageGaps` from
-  // walkthroughCoverageGaps (rtk disabled, failed experts,
-  // etc.). The boop-210-5 retro: this used to be a hard-coded
+  // walkthroughCoverageGaps (failed experts, etc.). The boop-210-5 retro: this used to be a hard-coded
   // `[]` and the artifact's coverage.json always lied about
   // what was surfaced. Read the real value when present; fall
   // back to `[]` only when the runner failed before the

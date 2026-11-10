@@ -4,8 +4,8 @@
 # same Docker Official Images. That includes the syntax frontend
 # (`docker/dockerfile` is itself a Docker Hub image, and BuildKit
 # fetches it before it reads anything else in this file) and the
-# codegraph stage (BOOP-106 added it bare and quietly reintroduced
-# the failure mode; BOOP-158 restored the mirror). The acceptance
+# tokenade stage (BOOP-106 added the CodeGraph stage bare, quietly
+# reintroducing the failure mode; BOOP-158 restored the mirror). The acceptance
 # grep BOOP-89 landed with the ticket:
 #
 #   grep -rnE '^FROM (golang|node|ubuntu|debian|postgres):|^# syntax=docker/' \
@@ -13,11 +13,11 @@
 #
 # must return nothing. If you add a stage, point it at the mirror.
 # syntax=mirror.gcr.io/docker/dockerfile:1.7
-# QUB-114: staged build (rtk, codegraph, node, bun, toolchains,
+# QUB-114: staged build (tokenade, node, bun, toolchains,
 # build, runtime-base; BOOP-384 adds the bench and production
 # entry-point stages on top of runtime-base).
 # Each stage has its own cache layer; the runtime stage only carries
-# the binaries it actually needs (node, rtk, toolchain shims,
+# the binaries it actually needs (node, tokenade, toolchain shims,
 # git, ca-certificates).
 #
 # QUB-136: the build stage now uses bun for `bun install` and
@@ -39,7 +39,7 @@
 # stage downloads the common interpreters + toolchains so a single
 # reviewer image covers Python, Go, Java, and Rust repos without
 # a per-repo setup image. Same download-and-verify pattern
-# as the rtk and node stages (sha256sum -c against a pinned hash,
+# as the tokenade and node stages (sha256sum -c against a pinned hash,
 # unpack into /opt, symlink from /opt/toolchains/bin so PATH
 # resolution is symmetric across languages).
 #
@@ -62,63 +62,31 @@
 # into the build context (it lives under apps/k8s/, outside the
 # default context).
 
-# BOOP-106: codegraph stage. CodeGraph (colbymchenry/codegraph, MIT)
-# pre-indexes a repo into a SQLite graph of symbols, call edges and
-# dependencies. BOOP-107/BOOP-88/BOOP-89/BOOP-340 all assume `codegraph` is on
-# PATH; this stage is the only thing that puts it there. Same
-# download-and-verify pattern as the rtk stage: per-arch asset,
-# per-arch sha256 ARG, a case selector that exits 1 on an unknown
-# arch, `sha256sum -c`, unpack, `--version` smoke. Both arches are
-# wired — and since BOOP-384 the BOOP-9 toolchains stage is too —
-# because the releases publish both and adding amd64 is then one
-# ARG rather than a stage rewrite.
+# Tokenade stage (replaces the BOOP-106 CodeGraph stage and the QUB-85
+# rtk stage). Tokenade (pi-infected/tokenade, MIT OR Apache-2.0) is a
+# single static binary: `tokenade index`, `query` and `impact` build and
+# read the structural index that the review's briefing and its
+# code_search tool use. The release ships one static musl tarball per
+# arch, so one stage covers both arches with the same shape as the
+# toolchain stages: per-arch asset, per-arch sha256 ARG, a case selector
+# that exits 1 on an unknown arch, `sha256sum -c`, unpack, `--version`
+# smoke.
 #
-# Two things about the tarball drive the layout below:
+# The sha256 pins are the release's own `.sha256` assets for v2.0.9.
+# The release manifest is also signed (manifest.json.sig) if a stronger
+# check is ever wanted; the pin here is the cheaper, pinned-in-git one.
 #
-#   1. It is NOT a single binary. Each asset unpacks to a bundle
-#      of `bin/codegraph` (a short /bin/sh launcher), `node` (a
-#      full Node v24 runtime, 121 MB) and `lib/` (168 MB). The
-#      launcher resolves `$(dirname $0)/..` and execs
-#      `$DIR/node $DIR/lib/dist/bin/codegraph.js`, so all three
-#      must land as siblings at a fixed prefix. Copying just the
-#      launcher to /usr/local/bin would look for /usr/local/node
-#      and fail at the first call. Hence /opt/codegraph plus a
-#      symlink on PATH, not a copy.
-#   2. We keep the bundled Node v24 rather than pointing the
-#      launcher at the runtime image's own Node 26. The bundle is
-#      self-contained and the launcher execs `$DIR/node`; swapping
-#      it would couple CodeGraph to the image runtime's major
-#      version. `node:sqlite` is unflagged on both 24 and 26, so
-#      the swap would also offer no behavioral gain.
-#      Trimming the bundle (the .map/.d.ts are ~9 MB, the viewer
-#      ~2.5 MB) is a possible follow-up, but the win is small against 283 MB
-#      and the risk of dropping a file the CLI lazily requires is
-#      not. Ship it intact; revisit if the size becomes a problem.
-#
-# sha256 pins below are the release-published digests for v1.6.2
-# (2026-10-03), taken from the GitHub release asset digests and
-# cross-checked against the SHA256SUMS asset. Both bundles carry
-# signed SLSA v1.0 L2 build attestations, so the pin is
-# independently checkable:
-#
-#   gh attestation verify codegraph-linux-arm64.tar.gz \
-#     -R colbymchenry/codegraph
-#
-# BOOP-384: codegraph has been wired for both arches since BOOP-106;
-# with the toolchains stage now per-arch as well, every stage that
-# consumes TARGETARCH selects its own asset — no stage exits 1 on
-# amd64 any more.
+# rtk is gone: review file reads are plain fs reads. Prompt text is never
+# transformed on the way into the model, so no compression step sits on
+# that path.
 
 ARG TARGETARCH=arm64
-ARG RTK_VERSION=0.44.2
-ARG RTK_SHA256_ARM64=5cd3f7fa2697faf9e5b77a10ce4e699006e02d4752d792f06550697eb4b8e8a9
-ARG RTK_SHA256_AMD64=d94cc2a3e57fa534892b5235a726e7eeb7523f205a5f8f48f853bfcae7be7e33
-ARG CODEGRAPH_VERSION=1.6.2
-ARG CODEGRAPH_SHA256_ARM64=c8c6be292be21d00dea26bad8b28d434731cf612fb8cc475dc10f5b3038b5b64
-ARG CODEGRAPH_SHA256_AMD64=ef0af416092128fb1ccc723786000b7edf4a6971fe604acd08bf966e4f37b828
+ARG TOKENADE_VERSION=2.0.9
+ARG TOKENADE_SHA256_ARM64=1b582e895bcd5a0d09f3fc314ad1e06941931012277671a9fadbb0e5777dcbaa
+ARG TOKENADE_SHA256_AMD64=e3d63c60f590e535566783b341a5ffa6271d69c4422754e71b777de8cfbd6bd2
 ARG BUN_VERSION=1.3.14
 # BOOP-9: toolchain versions + sha256 pins. Same shape as the
-# RTK_VERSION pins above: per-arch digest, pinned URL, sha256 -c
+# TOKENADE_VERSION pins above: per-arch digest, pinned URL, sha256 -c
 # before unpack. Hashes are filled in by the build matrix (the
 # build-runner.yaml workflow verifies the bom.json matches the
 # Dockerfile; a hash mismatch fails the build).
@@ -164,68 +132,34 @@ ARG RUST_VERSION=1.81.0
 ARG RUST_SHA256_ARM64=ef4da9c1ecd56bbbb36f42793524cce3062e6a823ae22cb679a945c075c7755b
 ARG RUST_SHA256_AMD64=4ca7c24e573dae2f382d8d266babfddc307155e1a0a4025f3bc11db58a6cab3e
 
-# Stage 1: download + verify the rtk binary. Independent cache layer
-# so a Node or app-source change does not re-download the release.
-FROM mirror.gcr.io/library/ubuntu:24.04 AS rtk
+# Stage 1: download + verify the Tokenade binary. Independent cache layer
+# so an app-source change does not re-download the release.
+FROM mirror.gcr.io/library/ubuntu:24.04 AS tokenade
 ARG TARGETARCH
-ARG RTK_VERSION
-ARG RTK_SHA256_ARM64
-ARG RTK_SHA256_AMD64
+ARG TOKENADE_VERSION
+ARG TOKENADE_SHA256_ARM64
+ARG TOKENADE_SHA256_AMD64
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     apt-get update && apt-get install -y --no-install-recommends \
         curl ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 RUN set -eux; \
     case "${TARGETARCH:-arm64}" in \
-      arm64) RTK_ASSET="rtk-aarch64-unknown-linux-gnu.tar.gz" \
-             RTK_SHA="$RTK_SHA256_ARM64" ;; \
-      amd64) RTK_ASSET="rtk-x86_64-unknown-linux-musl.tar.gz" \
-             RTK_SHA="$RTK_SHA256_AMD64" ;; \
-      *) echo "unsupported TARGETARCH: $TARGETARCH" >&2; exit 1 ;; \
-    esac; \
-    curl -fsSL "https://github.com/rtk-ai/rtk/releases/download/v${RTK_VERSION}/${RTK_ASSET}" \
-         -o /tmp/rtk.tar.gz; \
-    echo "$RTK_SHA  /tmp/rtk.tar.gz" | sha256sum -c -; \
-    mkdir -p /out; \
-    tar -xzf /tmp/rtk.tar.gz -C /out rtk; \
-    chmod 0755 /out/rtk; \
-    /out/rtk --version; \
-    rm -f /tmp/rtk.tar.gz
-
-# Stage 1b: BOOP-106. Download + verify the CodeGraph bundle.
-# The unpack keeps the bundle's internal shape intact (bin/,
-# node, lib/ as siblings) because the launcher resolves its own
-# directory at runtime — see the header comment above for why it
-# must not be flattened.
-# BOOP-158: mirror.gcr.io, like every other stage — see the header.
-FROM mirror.gcr.io/library/ubuntu:24.04 AS codegraph
-ARG TARGETARCH
-ARG CODEGRAPH_VERSION
-ARG CODEGRAPH_SHA256_ARM64
-ARG CODEGRAPH_SHA256_AMD64
-RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
-    apt-get update && apt-get install -y --no-install-recommends \
-        curl ca-certificates \
- && rm -rf /var/lib/apt/lists/*
-RUN set -eux; \
-    case "${TARGETARCH:-arm64}" in \
-      arm64) CG_ASSET="codegraph-linux-arm64.tar.gz" \
-             CG_SHA="$CODEGRAPH_SHA256_ARM64" ;; \
-      amd64) CG_ASSET="codegraph-linux-x64.tar.gz" \
-             CG_SHA="$CODEGRAPH_SHA256_AMD64" ;; \
+      arm64) TK_ARCH="aarch64-unknown-linux-musl" \
+             TK_SHA="$TOKENADE_SHA256_ARM64" ;; \
+      amd64) TK_ARCH="x86_64-unknown-linux-musl" \
+             TK_SHA="$TOKENADE_SHA256_AMD64" ;; \
       *) echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
     esac; \
-    curl -fsSL "https://github.com/colbymchenry/codegraph/releases/download/v${CODEGRAPH_VERSION}/${CG_ASSET}" \
-         -o /tmp/codegraph.tar.gz; \
-    echo "${CG_SHA}  /tmp/codegraph.tar.gz" | sha256sum -c -; \
+    TK_ASSET="tokenade-${TOKENADE_VERSION}-${TK_ARCH}.tar.gz"; \
+    curl -fsSL "https://github.com/pi-infected/tokenade/releases/download/v${TOKENADE_VERSION}/${TK_ASSET}" \
+         -o /tmp/tokenade.tar.gz; \
+    echo "${TK_SHA}  /tmp/tokenade.tar.gz" | sha256sum -c -; \
     mkdir -p /out; \
-    tar -xzf /tmp/codegraph.tar.gz -C /out --strip-components=1; \
-    chmod 0755 /out/bin/codegraph /out/node; \
-    # Smoke check: a truncated archive that still hashes wrong, or
-    # a bundle whose launcher cannot find its own node, fails the
-    # build here rather than on the first tenant review.
-    /out/bin/codegraph --version; \
-    rm -f /tmp/codegraph.tar.gz
+    tar -xzf /tmp/tokenade.tar.gz -C /out tokenade; \
+    chmod 0755 /out/tokenade; \
+    /out/tokenade --version; \
+    rm -f /tmp/tokenade.tar.gz
 
 # Stage 2: install Node 26 from the official nodejs.org tarball.
 # Replaces the NodeSource curl-pipe-bash + gnupg path. The tarball
@@ -304,7 +238,7 @@ RUN set -eux; \
 # covers Python, Go, Java, and Rust repos without a per-repo
 # setup image.
 #
-# Verify-then-unpack pattern matches the rtk / node / bun stages
+# Verify-then-unpack pattern matches the tokenade / node / bun stages
 # above: download to /tmp/<lang>.tar.*, sha256sum -c against the
 # pinned hash, then tar -x into /opt/toolchains/<lang>/. A hash
 # mismatch aborts the build loudly (sha256sum -c exits non-zero);
@@ -464,14 +398,13 @@ RUN set -eux; \
     /opt/toolchains/bin/cargo --version; \
     /opt/toolchains/bin/rustc --version
 
-# Stage 3: bun install + tsc + trust the rtk filter bundle.
+# Stage 3: bun install + tsc.
 # HOME=/home/runner so the trust store lands at the path the k8s
 # pod expects. Runs as `ubuntu` (uid 1000) so the trust store is
 # owned by the same user the runner uses at runtime.
 FROM node AS build
 ARG TARGETARCH
 ENV HOME=/home/runner
-COPY --from=rtk /out/rtk /usr/local/bin/rtk
 COPY --from=bun /out/bun /usr/local/bin/bun
 WORKDIR /app
 # Copy the manifest and bun.lock so `bun install` resolves the
@@ -502,22 +435,9 @@ RUN bun x tsc
 # type-staleness check) so the prune step doesn't fire it a
 # second time.
 RUN npm prune --production --ignore-scripts
-# rtk config + filter bundle (QUB-85). Baked into the image so every
-# pod starts with the same rtk environment; the filter is trusted at
-# build time (next RUN) so the trust store is present before the
-# runner ever spawns. Pre-create /home/runner owned by ubuntu so
-# the trust step (USER ubuntu) can write into ~/.local.
-RUN mkdir -p /home/runner/.config/rtk \
- && chown -R ubuntu:ubuntu /home/runner
-COPY --chown=ubuntu:ubuntu rtk/ /home/runner/.config/rtk/
-USER ubuntu
-RUN mkdir -p /home/runner/.local/share/rtk \
- && /usr/local/bin/rtk trust --yes \
- && /usr/local/bin/rtk trust --list
 
 # Stage 4: minimal runtime. ubuntu base + git + ca-certificates + the
-# stripped node tarball + the rtk binary + the app + the rtk trust
-# store + the rtk config dir + the toolchains.
+# stripped node tarball + the tokenade binary + the app + the toolchains.
 #
 # BOOP-384: the stage is NAMED (`runtime-base`) and carries no CMD —
 # the two stages after it inherit everything here and each mounts its
@@ -544,32 +464,18 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
         ca-certificates git libffi8 libssl3 zlib1g libatomic1 libstdc++6 \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=node  /opt/node /opt/node
-COPY --from=rtk   /out/rtk  /usr/local/bin/rtk
-# BOOP-106: the CodeGraph bundle keeps its internal shape at a
-# fixed prefix; the symlink below is what puts `codegraph` on
-# PATH. The launcher resolves symlinks before computing its own
-# directory, so it still finds /opt/codegraph/node through the
-# link.
-COPY --from=codegraph /out /opt/codegraph
+COPY --from=tokenade /out/tokenade /usr/local/bin/tokenade
 COPY --from=build /app      /app
-COPY --from=build --chown=ubuntu:ubuntu /home/runner/.config/rtk /home/runner/.config/rtk
-COPY --from=build --chown=ubuntu:ubuntu /home/runner/.local/share/rtk /home/runner/.local/share/rtk
 COPY --from=toolchains /opt/toolchains /opt/toolchains
 
 # /home/runner/.config/runner is the mount point for the
 # boop-runner-config ConfigMap (skill files). The kubelet needs
 # the parent dirs to exist; the leaf dir is overlaid by the
 # mount at runtime, so we only chown the parts that the runner
-# actually writes to (the home itself, the /work clone target,
-# the rtk tee target). The trust store + rtk config dirs are
-# already chowned via the COPY --chown above.
-RUN mkdir -p /home/runner/.config/runner /work/rtk-tee /work \
- && chown -R ubuntu:ubuntu /home/runner /work /opt/toolchains /opt/codegraph \
+# actually writes to (the home itself, the /work clone target).
+RUN mkdir -p /home/runner/.config/runner /work \
+ && chown -R ubuntu:ubuntu /home/runner /work /opt/toolchains \
  && chmod 0755 /home/runner /home/runner/.config /home/runner/.config/runner
-# BOOP-106: `codegraph` on PATH. A symlink rather than a copy
-# because the launcher recomputes its bundle root from its own
-# location — copying the file alone would break it.
-RUN ln -sf /opt/codegraph/bin/codegraph /usr/local/bin/codegraph
 
 ENV HOME=/home/runner \
     NODE_ENV=production \
@@ -607,38 +513,18 @@ ENV HOME=/home/runner \
     CARGO_HOME=/work/.boop-cache/cargo \
     PIP_CACHE_HOME=/work/.boop-cache/pip \
     npm_config_cache=/work/.boop-cache/npm \
-    # QUB-85: rtk is on the read path. Telemetry is killed at
-    # both layers (config.toml + env) so a future config edit
-    # cannot accidentally re-enable the daily ping. Tee lands
-    # inside the workdir so a failed rtk call's recovery hint
-    # stays in the same namespace the pod owns.
-    RTK_TELEMETRY_DISABLED=1 \
-    RTK_TEE_DIR=/work/rtk-tee \
-    # BOOP-106: CodeGraph telemetry is ON BY DEFAULT (verified:
-    # `codegraph telemetry` reports "enabled (default)"). It
-    # aggregates tool/command/language counts and never code,
-    # paths or symbol names — but the runner's egress policy is
-    # 0.0.0.0/0:443 minus link-local, so an on-by-default
-    # phone-home is reachable from a pod holding customer source.
-    # Both documented off-switches are set here so neither the
-    # env var alone nor a future config edit can re-enable it.
-    CODEGRAPH_TELEMETRY=0 \
-    DO_NOT_TRACK=1 \
-    # BOOP-106: WAL valve. CodeGraph folds its write-ahead log
-    # back into the main db only when the -wal file exceeds a soft
-    # threshold, which by DEFAULT scales to the larger of 256 MB
-    # and a quarter of the index size (capped at 2 GB). A Solo
-    # tenant's PVC is 1 GiB (storageQuotaGi, onboarding.go), shared
-    # with the working tree, the LFS cache and .boop-cache/ — so
-    # an unbounded transient is not ours to risk. Pinning both
-    # knobs makes the peak write amplification a known constant
-    # instead of a function of repo size: 64 MB valve during
-    # indexing, 64 MB at rest (which is also the resting default).
-    # Measured: a 495-file repo indexes to a 31.5 MiB db, where
-    # the default valve would still open at 256 MB. Revisit once
-    # BOOP-107 reports real index sizes on a tenant PVC.
-    CODEGRAPH_WAL_VALVE_MB=64 \
-    CODEGRAPH_WAL_HEAL_MB=64
+    # Tokenade: the structural index and the CLI's own state live on the
+    # per-review writable volume, never the read-only image filesystem.
+    # Auto-update is off: the binary is pinned by digest in this image.
+    TOKENADE_NO_AUTO_UPDATE=1 \
+    TOKENADE_NO_STAR_INVITE=1 \
+    TOKENADE_CONFIG_DIR=/work/.tokenade \
+    TOKENADE_INDEX_DB=/work/.tokenade/index.db \
+    TOKENADE_SEMANTIC_DB=/work/.tokenade/semantic.db \
+    TOKENADE_DEDUP_DB=/work/.tokenade/dedup.db \
+    TOKENADE_FOLD_STORE_DB=/work/.tokenade/fold_store.db \
+    TOKENADE_FILE_SEARCH_DB=/work/.tokenade/file_search.db \
+    TOKENADE_STASH_DIR=/work/.tokenade/stash
 
 # Run as the ubuntu default user (uid 1000) so /work and the
 # home directory are writable for the runner.
@@ -657,15 +543,11 @@ RUN /opt/toolchains/bin/python3 --version \
  && /opt/toolchains/bin/java --version \
  && /opt/toolchains/bin/cargo --version \
  && /opt/toolchains/bin/rustc --version
-# BOOP-106: the same check for codegraph. Run as `ubuntu` (the
-# runtime user) so it exercises the real PATH resolution — a
-# bundle whose node is missing, unreadable or not executable by
-# the runtime user fails here, not on a tenant's first review.
-RUN codegraph --version \
- && test "$(echo ${CODEGRAPH_TELEMETRY})" = "0" \
- && test "${DO_NOT_TRACK}" = "1" \
- && test "${CODEGRAPH_WAL_VALVE_MB}" = "64" \
- && test "${CODEGRAPH_WAL_HEAL_MB}" = "64"
+# Tokenade: the binary runs as `ubuntu`, the runtime user, and the
+# environment that keeps its state on the writable volume is in place.
+RUN tokenade --version \
+ && test "${TOKENADE_NO_AUTO_UPDATE}" = "1" \
+ && test "${TOKENADE_INDEX_DB}" = "/work/.tokenade/index.db"
 
 # Stage 5: the ReviewBench bench image (BOOP-384). The agent contract
 # (review-bench/ReviewBench AGENT_CONTRACT.md) starts one container per
@@ -676,7 +558,7 @@ RUN codegraph --version \
 #                                      -e RB_HEAD RB_AGENT RB_OUT ...
 #
 # and reads one findings JSON file at $RB_OUT. The stage inherits the
-# whole production runtime (node, rtk, codegraph, toolchains, the
+# whole production runtime (node, tokenade, toolchains, the
 # compiled dist/) and adds exactly two things the cluster otherwise
 # provides:
 #

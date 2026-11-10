@@ -85,7 +85,7 @@ import {
   checkpointSubStage,
   ciArtifactSubStage,
   classifySubStage,
-  codeGraphSubStage,
+  structuralContextSubStage,
   learningsSubStage,
   obligationsSubStage,
   prNarrativeSubStage,
@@ -543,15 +543,15 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     id: "code-graph",
     statusStage: null,
     description:
-      "Render the structural context for the changed symbols (callers, callees, blast radius) from the CodeGraph index into ctx.codeGraphBlock. Decides in `run`, never in the gate — a gate failure marks the whole run parseFailed, so the `code_graph` flag and a present index are both checked in the run body: flag-off runs are silent and a missing index logs its skip. Counts and paths only — no source — because the block is prepended to three expert prompts plus the narrator's.",
+      "Render the structural context for the changed symbols (callers and blast radius) from the Tokenade index into ctx.tokenadeIndexBlock. Decides in `run`, never in the gate — a gate failure marks the whole run parseFailed, so the `code_graph` flag and the index the fetch stage built are both checked in the run body: flag-off runs are silent and a missing index logs its skip. Counts and paths only — no source — because the block is prepended to three expert prompts plus the narrator's.",
     input: "ctx.featureFlags, repoDirFor(ctx, deps), ctx.scope, deps.execFile, deps.fs",
     output:
-      "state.codeGraphBriefing; ctx.codeGraphBlock; ctx.coChangeBlock; state.affectedTests; state.codeGraphStats",
+      "state.tokenadeIndexBriefing; ctx.tokenadeIndexBlock; ctx.coChangeBlock; state.affectedTests; state.tokenadeIndexStats",
     idempotent: true,
     retryable: false,
     failureMode: "forward",
     gate: openGate,
-    run: codeGraphSubStage,
+    run: structuralContextSubStage,
   },
   {
     id: "learnings",

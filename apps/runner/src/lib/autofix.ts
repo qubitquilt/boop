@@ -245,9 +245,8 @@ export function buildFixerPrompt(opts: {
 
 // loadFixerSystem reads the agent file the same way the STE polisher
 // loads agents/ste-polisher.md: from the runner-config ConfigMap
-// mount, through the rtk adapter when it is enabled, with raw
-// fs.readFile as the fallback (lib/ste-lint-runner.ts is the
-// precedent; the shapes mirror deliberately).
+// mount, with fs.readFile (lib/ste-lint-runner.ts is the precedent;
+// the shapes mirror deliberately).
 async function loadFixerSystem(ctx: Ctx, deps: Deps): Promise<string | null> {
   const cfgSrc = deps.paths?.configSrc || ctx.configSrc || "/home/runner/.config/runner";
   const path = `${cfgSrc}/skills/boop/${AUTO_FIXER_FILE}`;

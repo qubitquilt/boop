@@ -14,7 +14,7 @@ import { recordingDeps, fakeCtx, fakeOctokit, fakeReview } from "./workflow_test
 
 // The fields every suite relies on the fixture to provide. `paths`
 // carries repoDir only — the suites that need configSrc and friends
-// extend it per-stage (rulesDeps, codeGraphDeps).
+// extend it per-stage (rulesDeps, tokenadeIndexDeps).
 const REQUIRED_KEYS = [
   "fs",
   "execFile",

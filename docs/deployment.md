@@ -772,21 +772,18 @@ is consumed on the next Job submit. No coordination required.
 
 ## Image layout
 
-| Image           | Base                                                          | Size             | Why                                                                                                                                                                                                                                                              |
-| --------------- | ------------------------------------------------------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `boop-receiver` | `gcr.io/distroless/static-debian12:nonroot`                   | small (~15 MB)   | Static, no shell, no package manager, non-root.                                                                                                                                                                                                                  |
-| `boop-runner`   | `ubuntu:24.04` + Node 26 + `@openrouter/agent` + `rtk` 0.44.2 | medium (~275 MB) | The Agent SDK + Client SDK transitively (TypeScript types, the Node 26 stdlib). Ubuntu 24.04's glibc 2.39 is the floor; Debian 12's glibc 2.36 is too old. rtk adds ~25 MB and runs from a per-arch prebuilt tarball pulled at build time with a pinned SHA-256. |
+| Image           | Base                                                              | Size             | Why                                                                                                                                                                                                                                                                                         |
+| --------------- | ----------------------------------------------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `boop-receiver` | `gcr.io/distroless/static-debian12:nonroot`                       | small (~15 MB)   | Static, no shell, no package manager, non-root.                                                                                                                                                                                                                                             |
+| `boop-runner`   | `ubuntu:24.04` + Node 26 + `@openrouter/agent` + `tokenade` 2.0.9 | medium (~275 MB) | The Agent SDK + Client SDK transitively (TypeScript types, the Node 26 stdlib). Ubuntu 24.04's glibc 2.39 is the floor; Debian 12's glibc 2.36 is too old. tokenade adds one static binary (about 53 MB), taken from its release's static musl tarball at build time with a pinned SHA-256. |
 
 Both are built `linux/arm64` only. The cluster nodes are arm64; the
 `boop-runner-set` Actions runners are arm64.
 
-The runner image bakes the rtk binary, its config.toml, the
-boop `filters.toml`, and the `rtk trust --yes` trust store at
-build time so the first file read in the pod does not hit an
-interactive prompt. Telemetry is off at three layers (config,
-baked env, per-call env forwarded by the adapter). See
-[`runner.md`](./runner.md#rtk-adapter-qub-85) for the adapter
-contract.
+The runner image bakes the tokenade binary at `/usr/local/bin/tokenade`,
+pins its auto-update off, and points its state at the per-review volume under
+`/work/.tokenade`. See [`runner.md`](./runner.md#structural-index-tokenade)
+for the index contract.
 
 ## Local K8s smoke test
 
