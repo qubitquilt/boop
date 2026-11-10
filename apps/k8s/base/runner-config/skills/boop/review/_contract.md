@@ -62,7 +62,8 @@ format behaves must cite in-repo evidence (config, docs, lockfile,
 vendored source, or the diff itself) or be marked as an assumption
 (`Assumption: <claim> — not verified in this repo`). Do not report an
 unmarked, uncited external claim: the challenge pass rejects it when it
-runs, so it never reaches the narrator.
+runs and the verdict did not confirm the finding, so it never reaches
+the narrator.
 
 ## Non-issues
 

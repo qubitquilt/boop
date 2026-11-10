@@ -189,6 +189,25 @@ test("defaultValidateFindings confirms everything when the decision call fails (
   }
 });
 
+test("a throw outside the decide call still fails forward (BOOP-472)", async () => {
+  // The fail-forward promise covers the whole pass: a resolver (or fold)
+  // failure must return the confirmed fallback, not reject the stage.
+  const deps: Record<string, unknown> = { log: () => {}, errlog: () => {} };
+  Object.defineProperty(deps, "decide", {
+    get() {
+      throw new Error("resolver exploded");
+    },
+  });
+  const verdicts = await defaultValidateFindings(
+    [finding({ id: "A" })],
+    baseCtx(),
+    deps as never,
+  );
+  assert.equal(verdicts.length, 1);
+  assert.equal(verdicts[0].verdict, "confirmed");
+  assert.equal(verdicts[0].reason, VALIDATOR_FALLBACK_REASON);
+});
+
 test("defaultValidateFindings confirms everything when a finding has no verdict answer", async () => {
   // A response that omits `v_0` must not drop the finding: the
   // fail-forward contract is per finding, not per request.
@@ -337,7 +356,9 @@ test("an uncited external-fact claim is rejected at validation (BOOP-472)", asyn
   const deps = {
     log: () => {},
     errlog: () => {},
-    decide: async () => answered([{ verdict: "confirmed", external: "uncited" }]),
+    // The gate only fires on a finding the challenge did not confirm.
+    decide: async () =>
+      answered([{ verdict: "revised", external: "uncited" }]),
   };
   const verdicts = await defaultValidateFindings(findings, baseCtx(), deps);
   assert.equal(verdicts.length, 1);
@@ -354,26 +375,48 @@ test("an uncited external claim is rejected even when in-repo evidence is thin (
   const deps = {
     log: () => {},
     errlog: () => {},
-    decide: async () => answered([{ verdict: "confirmed", evidence: 0.1, external: "uncited" }]),
+    decide: async () => answered([{ verdict: "revised", evidence: 0.1, external: "uncited" }]),
   };
   const verdicts = await defaultValidateFindings(findings, baseCtx(), deps);
   assert.equal(verdicts[0].verdict, "rejected");
   assert.equal(verdicts[0].reason, EXTERNAL_CLAIM_REASON_TEXT);
 });
 
+test("a confirmed finding survives an uncited answer (BOOP-472)", async () => {
+  // The verdict path is the authority on whether a finding is real. A
+  // single x answer must not delete a finding the challenge confirmed,
+  // including a protected-subject Blocking one (the do-not-delete rule).
+  const findings = [
+    codexStyleFinding(),
+    finding({ id: "B1", severity: "blocking", title: "unsynchronized map", body: "concurrent write to the shared map" }),
+  ];
+  const deps = {
+    log: () => {},
+    errlog: () => {},
+    decide: async () =>
+      answered([
+        { verdict: "confirmed", external: "uncited" },
+        { verdict: "confirmed", external: "uncited" },
+      ]),
+  };
+  const verdicts = await defaultValidateFindings(findings, baseCtx(), deps);
+  assert.deepEqual(verdicts.map((v) => v.verdict), ["confirmed", "confirmed"]);
+});
+
 test("a low-confidence uncited answer keeps the finding (BOOP-472)", async () => {
-  // A 5%-sure answer must not silently delete a finding.
+  // A 5%-sure answer must not silently delete a finding: the gate falls
+  // through, so the revised verdict stands.
   const findings = [codexStyleFinding()];
   const deps = {
     log: () => {},
     errlog: () => {},
     decide: async () =>
       answered([
-        { verdict: "confirmed", external: "uncited", externalConfidence: 0.05 },
+        { verdict: "revised", external: "uncited", externalConfidence: 0.05 },
       ]),
   };
   const verdicts = await defaultValidateFindings(findings, baseCtx(), deps);
-  assert.equal(verdicts[0].verdict, "confirmed");
+  assert.equal(verdicts[0].verdict, "revised");
 });
 
 test("the x gate reads the external_claim threshold, not evidence (BOOP-472)", async () => {
@@ -387,14 +430,15 @@ test("the x gate reads the external_claim threshold, not evidence (BOOP-472)", a
     errlog: () => {},
     decide: async () =>
       answered([
-        { verdict: "confirmed", external: "uncited", externalConfidence: confidence },
+        { verdict: "revised", external: "uncited", externalConfidence: confidence },
       ]),
   });
   try {
-    // 0.7 clears `evidence` (0.6) but not `external_claim` (0.8): kept.
+    // 0.7 clears `evidence` (0.6) but not `external_claim` (0.8): the
+    // revised verdict stands.
     DECISION_POLICY.external_claim.minConfidence = 0.8;
     const kept = await defaultValidateFindings(findings, baseCtx(), served(0.7));
-    assert.equal(kept[0].verdict, "confirmed");
+    assert.equal(kept[0].verdict, "revised");
 
     // 0.55 clears `external_claim` (0.5) but would not clear `evidence`'s
     // 0.6 floor: rejected.
@@ -407,16 +451,21 @@ test("the x gate reads the external_claim threshold, not evidence (BOOP-472)", a
   }
 });
 
-test("BOOP_DECISION_EXTERNAL_CLAIM=0 disables the x deletion gate (BOOP-472)", async () => {
+test("BOOP_DECISION_EXTERNAL_CLAIM=0 disables only the x deletion gate (BOOP-472)", async () => {
   const findings = [codexStyleFinding()];
-  const deps = {
+  const withSwitch = (verdict: string) => ({
     log: () => {},
     errlog: () => {},
     env: { BOOP_DECISION_EXTERNAL_CLAIM: "0" },
-    decide: async () => answered([{ verdict: "confirmed", external: "uncited" }]),
-  };
-  const verdicts = await defaultValidateFindings(findings, baseCtx(), deps);
-  assert.equal(verdicts[0].verdict, "confirmed");
+    decide: async () => answered([{ verdict, external: "uncited" }]),
+  });
+  // The uncited finding is not deleted.
+  const kept = await defaultValidateFindings(findings, baseCtx(), withSwitch("revised"));
+  assert.equal(kept[0].verdict, "revised");
+  // The switch is scoped: the verdict path still rejects on its own.
+  const rejected = await defaultValidateFindings(findings, baseCtx(), withSwitch("rejected"));
+  assert.equal(rejected[0].verdict, "rejected");
+  assert.notEqual(rejected[0].reason, EXTERNAL_CLAIM_REASON_TEXT);
 });
 
 test("an explicit uncited answer rejects even when the verdict answer is missing (BOOP-472)", async () => {
@@ -455,7 +504,7 @@ test("the x gate rejects the Codex skill-discovery shape when the validator answ
   const deps = {
     log: () => {},
     errlog: () => {},
-    decide: async () => answered([{ verdict: "confirmed", external: "uncited" }]),
+    decide: async () => answered([{ verdict: "revised", external: "uncited" }]),
   };
   const verdicts = await defaultValidateFindings(findings, baseCtx(), deps);
   assert.equal(verdicts[0].verdict, "rejected");
@@ -467,7 +516,7 @@ test("an uncited external claim is moved to rejected findings with the validator
   const deps = {
     log: () => {},
     errlog: () => {},
-    decide: async () => answered([{ external: "uncited" }]),
+    decide: async () => answered([{ verdict: "revised", external: "uncited" }]),
   };
   const verdicts = await defaultValidateFindings(findings, baseCtx(), deps);
   const out = applyVerdicts(findings, verdicts);
@@ -570,6 +619,30 @@ test("the external-fact question rides the request with its criteria", async () 
     x.instructions?.includes(EXTERNAL_FACT_RULE_SENTENCE),
     "x instructions must carry the full canonical sentence",
   );
+  // The question points at the longer body field, so a citation past the
+  // 500-char excerpt is still readable.
+  assert.match(x.instructions ?? "", /externalBody/);
+});
+
+test("a citation past the 500-char excerpt reaches the x question (BOOP-472)", async () => {
+  // The shared state truncates the body for the other questions; the x
+  // question gets the longer body so a citation placed late is visible.
+  const lateCitation = "see pnpm-lock.yaml:44 for the pinned version";
+  const body = `${"x".repeat(600)} ${lateCitation}`;
+  let state: { findings?: Array<{ body?: string; externalBody?: string }> } = {};
+  const deps = {
+    log: () => {},
+    errlog: () => {},
+    decide: async (req: { state?: unknown }) => {
+      state = req.state as typeof state;
+      return answered([{ verdict: "revised", external: "cited" }]);
+    },
+  };
+  await defaultValidateFindings([finding({ body })], baseCtx(), deps);
+  const sent = state.findings?.[0];
+  assert.equal(sent?.body?.length, 500, "the shared excerpt stays bounded");
+  assert.doesNotMatch(sent?.body ?? "", /pnpm-lock\.yaml/);
+  assert.match(sent?.externalBody ?? "", /see pnpm-lock\.yaml:44/);
 });
 
 test("an absent external-fact answer changes nothing (fail-forward)", async () => {

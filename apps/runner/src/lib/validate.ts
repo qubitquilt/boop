@@ -77,6 +77,12 @@ function stripRevisionAnnotation(body: string): string {
 
 export const VALIDATE_MAX_FINDINGS = 40;
 const VALIDATE_MAX_BODY_CHARS = 500;
+// BOOP-472: the external-fact question must see a citation or assumption
+// marker wherever it sits in the body. The shared state keeps the 500-char
+// excerpt for the other questions, but x_<i> gets a bounded full body so a
+// long finding's evidence is not cut away before the citation is read.
+// 4 KB matches the evidence pack's per-finding budget.
+const VALIDATE_MAX_EXTERNAL_BODY_CHARS = 4_000;
 
 // BOOP-66: per-expert stream-digest evidence caps. The digests
 // live at <streamsDir>/<expert>/<expert>.summary.md (BOOP-65);
@@ -282,6 +288,10 @@ type ValidateState = {
     location: string;
     title: string;
     body: string;
+    // BOOP-472: the full body when it exceeds the 500-char excerpt, so the
+    // x question can read a citation or assumption marker placed late.
+    // Absent when `body` already carries the whole finding.
+    externalBody?: string;
     // BOOP-316: deterministic ground truth for this finding (code window,
     // import context, identifier mentions, dependents). Absent when the
     // extractor could not build a pack — the validator then judges from
@@ -306,6 +316,11 @@ function buildValidateState(
     findings: findings.slice(0, VALIDATE_MAX_FINDINGS).map((f) => {
       const extracted = groundTruth.get(f.id);
       const prior = provenance[f.id];
+      const fullBody = f.body || "";
+      const externalBody =
+        fullBody.length > VALIDATE_MAX_BODY_CHARS
+          ? fullBody.slice(0, VALIDATE_MAX_EXTERNAL_BODY_CHARS)
+          : "";
       return {
         id: f.id,
         expert: f.expert,
@@ -314,7 +329,8 @@ function buildValidateState(
           ? `${f.path}${Number.isInteger(f.line) ? `:${f.line}` : ""}`
           : "(no location)",
         title: f.title,
-        body: (f.body || "").slice(0, VALIDATE_MAX_BODY_CHARS),
+        body: fullBody.slice(0, VALIDATE_MAX_BODY_CHARS),
+        ...(externalBody ? { externalBody } : {}),
         ...(extracted ? { groundTruth: extracted } : {}),
         ...(prior ? { priorVerdict: renderPriorVerdict(prior) } : {}),
       };
@@ -363,10 +379,12 @@ function buildValidateQuestions(
       type: "choice",
       instructions:
         `For the finding at ${ref}: a finding that ${EXTERNAL_FACT_RULE_SENTENCE} ` +
-        "(`Assumption: <claim> — not verified in this repo`). Does this " +
+        "(`Assumption: <claim> — not verified in this repo`). The body at " +
+        `${ref}.body is an excerpt; when ${ref}.externalBody is present it ` +
+        "carries the longer body. Read both before deciding. Does this " +
         "finding assert an external fact, and if so does it cite that " +
-        "evidence or carry the assumption marker? An unmarked, uncited " +
-        "external claim fails validation.",
+        "evidence anywhere in the body or carry the assumption marker? An " +
+        "unmarked, uncited external claim fails validation.",
       criteria: EXTERNAL_CLAIM_CRITERIA,
     };
   });
@@ -403,6 +421,28 @@ async function llmPass(
   }));
   const env = deps.env ?? {};
   if (!isDecisionEnabled("verdict", env)) return confirmed;
+  try {
+    return await llmPassOnce(findings, ctx, deps, env, confirmed);
+  } catch (err) {
+    // BOOP-472 review: the fail-forward promise covers the whole pass, not
+    // only the decide call — resolveDecider, the evidence extractor, and
+    // the response fold can throw too.
+    deps.log?.("validate", "challenge pass failed; fail-forward confirm", {
+      err: String(err instanceof Error ? err.message : err),
+    });
+    return confirmed;
+  }
+}
+
+// llmPassOnce is the challenge body, kept behind llmPass's catch so every
+// failure path returns the confirmed fallback.
+async function llmPassOnce(
+  findings: Finding[],
+  ctx: Ctx,
+  deps: Deps,
+  env: Record<string, string | undefined>,
+  confirmed: FindingVerdict[],
+): Promise<FindingVerdict[]> {
   // BOOP-66: ground the challenge in the experts' own tool
   // results when their stream digests are on disk.
   const experts = [...new Set(findings.map((f) => f.expert).filter(Boolean))];
@@ -447,19 +487,30 @@ async function llmPass(
   const verdicts: FindingVerdict[] = [];
   const seen = new Set<string>();
   asked.forEach((finding, index) => {
+    const verdictAnswer = response.answers[`v_${index}`];
+    const choiceAnswer =
+      verdictAnswer?.type === "choice" ? verdictAnswer : undefined;
+    const verdict = readVerdict(choiceAnswer);
     // BOOP-472: the external-fact evidence rule. A finding that asserts
     // external behavior without citing in-repo evidence or marking an
     // assumption is the novel-false-positive shape the 20261102-150555
     // retro isolated — it fails validation here, so it never reaches the
-    // narrator. This runs before the verdict read and before the
-    // grounding gate on purpose: the explicit `uncited` answer stands on
-    // its own, and a missing verdict answer must not discard it. The gate
-    // follows its own policy entry (see DECISION_POLICY.external_claim for
-    // why it is separate from `evidence`), so it honors both
-    // `BOOP_DECISION_EXTERNAL_CLAIM` and that entry's threshold. Absent or
-    // non-`uncited` answers change nothing (fail-forward).
+    // narrator.
+    //
+    // The gate never overrides an explicit `confirmed` verdict. The
+    // verdict path applies the challenge's do-not-delete rules (protected
+    // subjects, "a wrong comment is cheap, a deleted right one is not");
+    // a single `uncited` answer must not delete what that path just kept.
+    // It still applies when the verdict is `revised`, `rejected`, or
+    // missing, so an uncited claim the challenge did not confirm is
+    // rejected. The check also follows its own policy entry (see
+    // DECISION_POLICY.external_claim for why it is separate from
+    // `evidence`), so it honors both `BOOP_DECISION_EXTERNAL_CLAIM` and
+    // that entry's threshold. Absent or non-`uncited` answers change
+    // nothing (fail-forward).
     const externalAnswer = response.answers[`x_${index}`];
     if (
+      verdict !== "confirmed" &&
       isDecisionEnabled("external_claim", env) &&
       externalAnswer?.type === "choice" &&
       externalAnswer.choice === EXTERNAL_CLAIM_UNCITED &&
@@ -475,10 +526,6 @@ async function llmPass(
       });
       return;
     }
-    const verdictAnswer = response.answers[`v_${index}`];
-    const choiceAnswer =
-      verdictAnswer?.type === "choice" ? verdictAnswer : undefined;
-    const verdict = readVerdict(choiceAnswer);
     if (!verdict) {
       verdicts.push({ id: finding.id, verdict: "confirmed", reason: VALIDATOR_FALLBACK_REASON });
       return;

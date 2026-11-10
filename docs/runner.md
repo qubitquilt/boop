@@ -182,8 +182,12 @@ Three pieces shape the multi-expert dispatch:
   assumption; an unmarked, uncited claim whose `x_<i>` answer clears the
   external-claim threshold is rejected (stamped on the finding as
   `rejected_reason` = `validator: uncited external-fact claim`) instead
-  of reaching the narrator. `BOOP_DECISION_EXTERNAL_CLAIM=0` turns the
-  deletion gate off without disabling the rest of the challenge pass.
+  of reaching the narrator. The gate never overrides an explicit
+  `confirmed` verdict: the challenge's do-not-delete rules win, so a
+  finding the verdict kept is not later deleted on the x answer alone.
+  It applies when the verdict is `revised`, `rejected`, or missing.
+  `BOOP_DECISION_EXTERNAL_CLAIM=0` turns the deletion gate off without
+  disabling the rest of the challenge pass.
 
 - **Adversary pass (BOOP-317)** — after meta-review, one
   independent skeptical pass (`apps/runner/src/lib/adversary.ts`)
@@ -1839,7 +1843,7 @@ so a rubber-stamping model had to fake a `confirmed` to express it.
 BOOP-472's `x_<i>` asks whether the finding asserts external-fact
 behavior and, if so, whether the claim is cited in-repo or marked as
 an assumption; an `uncited` answer that clears the external-claim
-threshold rejects the finding.
+threshold rejects the finding when the verdict did not confirm it.
 
 **Backstops (BOOP-93).** Four decisions already existed as strings
 recovered by regex or silent default: the narrator's confidence line,
