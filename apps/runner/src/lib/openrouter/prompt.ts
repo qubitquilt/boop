@@ -619,13 +619,16 @@ export async function buildBoopPrompt(ctx: Ctx, deps: Deps): Promise<string> {
     // skill-discovery path and a Codex config format). The narrator
     // carries the rule itself because the multi-skill prompt does not
     // inline the shared contract; the validator (validate.ts) rejects
-    // the unmarked, uncited shape that slips through.
-    "- External facts: a finding that claims behavior of a tool, service, " +
-      "protocol, or file format not defined in this diff must cite " +
-      "in-repo evidence (config, docs, lockfile, vendored source) or be " +
-      "marked as an assumption. An unmarked, uncited external claim " +
-      "fails validation — drop it or rewrite it as an explicit " +
-      "assumption.",
+    // the unmarked, uncited shape that slips through. The first
+    // sentence is shared verbatim (whitespace-normalised) with the
+    // `## External facts` section in `review/_contract.md`, and a test
+    // asserts the two still agree.
+    "- External facts: a finding that asserts how an external tool, " +
+      "service, protocol, or file format behaves must cite in-repo " +
+      "evidence (config, docs, lockfile, vendored source, or the diff " +
+      "itself) or be marked as an assumption (`Assumption: <claim> — not " +
+      "verified in this repo`). An unmarked, uncited external claim fails " +
+      "validation — drop it or rewrite it as an explicit assumption.",
     "- Don't include empty SUMMARY or INLINE COMMENTS sections.",
     "- The CONFIDENCE line is the merge signal: `high` if no Blocking " +
       "findings and full coverage, `medium` if Follow-ups only, `low` " +

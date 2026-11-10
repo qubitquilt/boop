@@ -178,10 +178,11 @@ Three pieces shape the multi-expert dispatch:
   **BOOP-472:** the challenge also asks, per finding, whether it
   asserts how an external tool, service, protocol, or file format
   behaves. Such a claim must cite in-repo evidence (config, docs,
-  lockfile, vendored source) or be marked as an assumption; an
-  unmarked, uncited claim is rejected as
-  `validator: uncited external-fact claim` instead of reaching the
-  narrator.
+  lockfile, vendored source, or the diff itself) or be marked as an
+  assumption; an unmarked, uncited claim whose `x_<i>` answer clears the
+  evidence threshold is rejected (stamped on the finding as
+  `rejected_reason` = `validator: uncited external-fact claim`) instead
+  of reaching the narrator.
 
 - **Adversary pass (BOOP-317)** — after meta-review, one
   independent skeptical pass (`apps/runner/src/lib/adversary.ts`)
@@ -1830,13 +1831,14 @@ Two shapes in the API docs are load-bearing and easy to get wrong:
 **Where it is used.** `classify.ts` (BOOP-91) asks `pr_type` over
 the seven `PR_TYPES` and `skills` over the 28 registry names, and
 takes the top three by returned probability. `validate.ts`
-(BOOP-92) asks `v_<i>` / `s_<i>` / `e_<i>` per finding; the third
-question — "is there enough evidence to judge this?" — is the point.
-The old prompt had no way to say "no signal", so a rubber-stamping
-model had to fake a `confirmed` to express it. BOOP-472 adds
-`x_<i>`: does the finding assert external-fact behavior, and is
-that claim cited in-repo or marked as an assumption? An `uncited`
-answer rejects the finding.
+(BOOP-92) asks `v_<i>` / `s_<i>` / `e_<i>` / `x_<i>` per finding;
+the evidence question `e_<i>` — "is there enough evidence to judge
+this?" — is the point. The old prompt had no way to say "no signal",
+so a rubber-stamping model had to fake a `confirmed` to express it.
+BOOP-472's `x_<i>` asks whether the finding asserts external-fact
+behavior and, if so, whether the claim is cited in-repo or marked as
+an assumption; an `uncited` answer that clears the evidence threshold
+rejects the finding.
 
 **Backstops (BOOP-93).** Four decisions already existed as strings
 recovered by regex or silent default: the narrator's confidence line,

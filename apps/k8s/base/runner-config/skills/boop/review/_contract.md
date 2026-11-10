@@ -58,12 +58,11 @@ or fixture]." Do not invent findings.
 ## External facts
 
 A finding that asserts how an external tool, service, protocol, or file
-format behaves — anything not defined in this diff — must cite the
-in-repo evidence it rests on (config, docs, lockfile, vendored source)
-or be explicitly marked as an assumption ("Assumption: <claim> — not
-verified in this repo"). An unmarked, uncited external claim fails
-validation and is dropped. If the repository does not ground the claim,
-cite it or label it; do not state a third party's behavior as fact.
+format behaves must cite in-repo evidence (config, docs, lockfile,
+vendored source, or the diff itself) or be marked as an assumption
+(`Assumption: <claim> — not verified in this repo`). Do not report an
+unmarked, uncited external claim: the challenge pass rejects it when it
+runs, so it never reaches the narrator.
 
 ## Non-issues
 

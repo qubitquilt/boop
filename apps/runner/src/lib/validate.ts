@@ -212,7 +212,7 @@ export const EXTERNAL_CLAIM_CRITERIA: Record<string, string> = {
   cited:
     "The finding asserts external behavior AND cites the in-repo evidence for it (config, docs, lockfile, vendored source, or the diff itself).",
   assumption:
-    "The finding asserts external behavior AND explicitly marks the claim as an assumption rather than verified fact.",
+    "The finding asserts external behavior AND explicitly marks the claim as an assumption (`Assumption: <claim> — not verified in this repo`) rather than verified fact.",
   uncited:
     "The finding asserts external behavior with NO in-repo citation and NO assumption label — an unmarked, uncited external claim.",
 };
@@ -312,7 +312,7 @@ function buildValidateState(
  */
 
 /**
- * Three questions per finding, in one request.
+ * Four questions per finding, in one request.
  *
  * The ids are ours; the model never sees them, so each question
  * carries its full meaning and addresses its finding by index in
@@ -323,11 +323,12 @@ function buildValidateQuestions(
   state: ValidateState,
 ): Record<string, DecisionQuestion> {
   const questions: Record<string, DecisionQuestion> = {};
-  // BOOP-310: reasoning before verdict. Every evidence question leads,
-  // then every verdict, then every severity. The Decisions API judges
-  // each question independently, but the request order is what the
-  // model reads — committing a verdict before asking whether the
-  // evidence can support one is the failure this ordering removes.
+  // BOOP-310: reasoning before verdict. Every evidence question leads
+  // (`e_<i>` then `x_<i>`), then every verdict, then every severity.
+  // The Decisions API judges each question independently, but the
+  // request order is what the model reads — committing a verdict
+  // before asking whether the evidence can support one is the failure
+  // this ordering removes.
   state.findings.forEach((_finding, index) => {
     const ref = `\`findings[${index}]\``;
     questions[`e_${index}`] = {
@@ -343,9 +344,10 @@ function buildValidateQuestions(
         `For the finding at ${ref}: does it assert how an external tool, ` +
         "service, protocol, or file format behaves — something NOT defined " +
         "in this diff? If so, does the finding cite the in-repo evidence " +
-        "(config, docs, lockfile, vendored source) for that claim, or mark " +
-        "the claim as an assumption? An unmarked, uncited external claim " +
-        "fails validation.",
+        "(config, docs, lockfile, vendored source, or the diff itself) for " +
+        "that claim, or mark the claim as an assumption " +
+        "(`Assumption: <claim> — not verified in this repo`)? An unmarked, " +
+        "uncited external claim fails validation.",
       criteria: EXTERNAL_CLAIM_CRITERIA,
     };
   });
@@ -426,27 +428,23 @@ async function llmPass(
   const verdicts: FindingVerdict[] = [];
   const seen = new Set<string>();
   asked.forEach((finding, index) => {
-    const verdictAnswer = response.answers[`v_${index}`];
-    const choiceAnswer =
-      verdictAnswer?.type === "choice" ? verdictAnswer : undefined;
-    const verdict = readVerdict(choiceAnswer);
-    if (!verdict) {
-      verdicts.push({ id: finding.id, verdict: "confirmed", reason: VALIDATOR_FALLBACK_REASON });
-      return;
-    }
     // BOOP-472: the external-fact evidence rule. A finding that asserts
     // external behavior without citing in-repo evidence or marking an
     // assumption is the novel-false-positive shape the 20261102-150555
     // retro isolated — it fails validation here, so it never reaches the
-    // narrator. This runs BEFORE the grounding gate on purpose: an
-    // external claim is exactly the case where the in-repo evidence is
-    // absent, and an explicit `uncited` answer is a positive judgment,
-    // not the "no signal" answer that gate protects. An absent or
-    // non-`uncited` answer changes nothing (fail-forward).
+    // narrator. This runs before the verdict read and before the
+    // grounding gate on purpose: the external claim is exactly the case
+    // where the in-repo evidence is absent, the explicit `uncited`
+    // answer stands on its own, and a missing verdict answer must not
+    // discard it. The choice must clear the evidence threshold, though —
+    // a 5%-sure answer must not silently delete a finding (the same
+    // "no usable signal" rule the grounding gate applies). Absent or
+    // non-`uncited` answers change nothing (fail-forward).
     const externalAnswer = response.answers[`x_${index}`];
     if (
       externalAnswer?.type === "choice" &&
-      externalAnswer.choice === "uncited"
+      externalAnswer.choice === "uncited" &&
+      clearsThreshold(externalAnswer, "evidence", env)
     ) {
       deps.log?.("validate", "finding asserts an uncited external fact; rejected", {
         id: finding.id,
@@ -456,6 +454,14 @@ async function llmPass(
         verdict: "rejected",
         reason: EXTERNAL_CLAIM_REJECT_REASON,
       });
+      return;
+    }
+    const verdictAnswer = response.answers[`v_${index}`];
+    const choiceAnswer =
+      verdictAnswer?.type === "choice" ? verdictAnswer : undefined;
+    const verdict = readVerdict(choiceAnswer);
+    if (!verdict) {
+      verdicts.push({ id: finding.id, verdict: "confirmed", reason: VALIDATOR_FALLBACK_REASON });
       return;
     }
     // A finding the model could not ground is not evidence of a

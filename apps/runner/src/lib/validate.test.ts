@@ -32,6 +32,7 @@ function answered(
     severity?: string;
     evidence?: number;
     external?: string;
+    externalConfidence?: number;
   }>,
   usage = { input_tokens: 100, output_tokens: 10, cost: 0.0001 },
 ) {
@@ -50,7 +51,7 @@ function answered(
     answers[`x_${i}`] = {
       type: "choice",
       choice: spec.external ?? "no_external_claim",
-      confidence: 0.9,
+      confidence: spec.externalConfidence ?? 0.9,
     };
   });
   return {
@@ -351,6 +352,65 @@ test("an uncited external claim is rejected even when in-repo evidence is thin (
   assert.equal(verdicts[0].reason, EXTERNAL_CLAIM_REJECT_REASON);
 });
 
+test("a low-confidence uncited answer keeps the finding (BOOP-472)", async () => {
+  // The x rejection requires the choice to clear the evidence threshold,
+  // matching the grounding gate: a 5%-sure answer must not silently
+  // delete a finding.
+  const findings = [codexStyleFinding()];
+  const deps = {
+    log: () => {},
+    errlog: () => {},
+    decide: async () =>
+      answered([
+        { verdict: "confirmed", external: "uncited", externalConfidence: 0.05 },
+      ]),
+  };
+  const verdicts = await defaultValidateFindings(findings, baseCtx(), deps);
+  assert.equal(verdicts[0].verdict, "confirmed");
+});
+
+test("an explicit uncited answer rejects even when the verdict answer is missing (BOOP-472)", async () => {
+  // The external-fact rejection stands on its own; it does not require a
+  // readable `v_<i>` answer. A missing verdict is fail-forward for the
+  // verdict itself, not a reason to discard a positive `uncited` answer.
+  const findings = [codexStyleFinding()];
+  const deps = {
+    log: () => {},
+    errlog: () => {},
+    decide: async () => {
+      const served = answered([{ external: "uncited" }]) as {
+        answers: Record<string, unknown>;
+      };
+      delete served.answers["v_0"];
+      return served;
+    },
+  };
+  const verdicts = await defaultValidateFindings(findings, baseCtx(), deps);
+  assert.equal(verdicts[0].verdict, "rejected");
+  assert.equal(verdicts[0].reason, EXTERNAL_CLAIM_REJECT_REASON);
+});
+
+test("the Codex skill-discovery claim is rejected when uncited (BOOP-472)", async () => {
+  // The retro's other novel false positive: an invented third-party path
+  // asserted as fact with no in-repo support.
+  const findings = [
+    finding({
+      id: "X6",
+      body:
+        "Codex looks for user-level skills in `~/.agents/skills`, so writing " +
+        "them under `.agents/` in this repo means discovery misses them.",
+    }),
+  ];
+  const deps = {
+    log: () => {},
+    errlog: () => {},
+    decide: async () => answered([{ verdict: "confirmed", external: "uncited" }]),
+  };
+  const verdicts = await defaultValidateFindings(findings, baseCtx(), deps);
+  assert.equal(verdicts[0].verdict, "rejected");
+  assert.equal(verdicts[0].reason, EXTERNAL_CLAIM_REJECT_REASON);
+});
+
 test("an uncited external claim is moved to rejected findings with the validator prefix", async () => {
   const findings = [codexStyleFinding()];
   const deps = {
@@ -367,13 +427,15 @@ test("an uncited external claim is moved to rejected findings with the validator
 });
 
 test("an external claim with a repo citation survives (BOOP-472)", async () => {
+  // The citation is real: `docs/runner.md` documents that the Decisions
+  // API evaluates every question independently against the same state.
   const findings = [
     finding({
       id: "X2",
       body:
-        "AGENTS.md documents that Codex discovers user-level skills in " +
-        "`~/.agents/skills`; this PR writes them to `.agents/` in the repo, " +
-        "so discovery misses them.",
+        "`docs/runner.md` documents that the Decisions API evaluates every " +
+        "question independently against the same state; this request's " +
+        "`x_<i>` question therefore cannot see the verdict's answer.",
     }),
   ];
   const deps = {
@@ -390,8 +452,8 @@ test("an external claim marked as an assumption survives (BOOP-472)", async () =
     finding({
       id: "X3",
       body:
-        "Assumption: Codex custom agents use TOML. If so, this JSON parser " +
-        "rejects the file. Unable to verify — need the agent format docs.",
+        "Assumption: Codex custom agents use TOML — not verified in this " +
+        "repo. If so, this JSON parser rejects the file.",
     }),
   ];
   const deps = {
@@ -428,13 +490,19 @@ test("the external-fact question rides the request with its criteria", async () 
   const x = questions["x_0"];
   assert.ok(x, "the x_0 question must be asked");
   assert.equal(x.type, "choice");
-  assert.deepEqual(Object.keys(x.criteria ?? {}), [
-    "no_external_claim",
-    "cited",
-    "assumption",
-    "uncited",
-  ]);
+  // The key set, not insertion order: the API reads the map by choice
+  // name and nothing consumes the order.
+  assert.deepEqual(
+    Object.keys(x.criteria ?? {}).sort(),
+    ["assumption", "cited", "no_external_claim", "uncited"],
+  );
   assert.match(x.criteria?.uncited ?? "", /unmarked, uncited external claim/);
+  // The assumption anchor is the same literal the contract and prompt
+  // prescribe, so an expert and the validator meet on one token.
+  assert.match(
+    x.criteria?.assumption ?? "",
+    /`Assumption: <claim> — not verified in this repo`/,
+  );
 });
 
 test("an absent external-fact answer changes nothing (fail-forward)", async () => {
