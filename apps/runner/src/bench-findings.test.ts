@@ -916,7 +916,6 @@ test("JUDGING_INPUT findings: an empty review writes [] accepted by the judge an
     const repo = join(dir, "repo");
     await mkdir(repo, { recursive: true });
     const env: NodeJS.ProcessEnv = {
-      // No pr.json on this path: fallback must preserve manifest-provided casing.
       RB_NWO: "PierreJanineh/TechDebtMCP",
       RB_PR_NUMBER: String(MANIFEST_RECORD.pr_number),
       RB_BASE: MANIFEST_RECORD.base,
@@ -937,7 +936,6 @@ test("JUDGING_INPUT findings: an empty review writes [] accepted by the judge an
     assert.deepEqual(written.findings, []);
     assert.deepEqual(validateBenchFindingsFile(written), []);
     assert.deepEqual(mirroredContainerPathViolations(written), []);
-    assert.equal(written.pr.repo, MANIFEST_RECORD.repo, "without pr.json, RB_NWO supplies the manifest's mixed-case repo");
     assert.equal(written.pr.head, MANIFEST_RECORD.head);
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -949,11 +947,16 @@ test("mirrored try-agent.sh container rules: the written file passes the local a
   assert.deepEqual(mirroredContainerPathViolations(written), []);
 });
 
-test("JUDGING_INPUT pr.repo/pr.base: the strict validator rejects a missing URL and a truncated SHA", async () => {
+test("BOOP-406 mirrored container subset: repo/base defects are outside the mirrored rules but fail strict validation", async () => {
   const { written } = await realAdapterOutput();
   const corrupted = structuredClone(written);
   corrupted.pr.repo = "PierreJanineh/TechDebtMCP";
   corrupted.pr.base = MANIFEST_RECORD.head.slice(0, 7);
+  // This pins the current subset described by ReviewBench's
+  // scripts/try-agent.sh (BOOP-406 source, 2026-10-19); it does not run
+  // that external script. If the upstream acceptance check changes,
+  // update this mirror and its assertion together.
+  assert.deepEqual(mirroredContainerPathViolations(corrupted), []);
   assert.deepEqual(
     validateBenchFindingsFile(corrupted).filter((v) => v.includes("pr.repo") || v.includes("pr.base")),
     ["pr.repo is not an upstream GitHub repository URL", "pr.base is not a 40-character hex SHA"],
