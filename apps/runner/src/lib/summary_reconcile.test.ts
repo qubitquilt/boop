@@ -2570,3 +2570,57 @@ test("reconcileSummary: a renamed-file blocker stays in the severity count (BOOP
   assert.equal(report.rowsAdjacent, 0);
   assert.equal(report.severityClaims.canonicalBlocking, 1);
 });
+
+test("reconcileSummary: a TL;DR-appended renamed blocker routes by its resolved anchor (BOOP-80/BOOP-361)", () => {
+  const kept: Finding = {
+    id: "kept-1",
+    expert: "correctness",
+    severity: "blocking",
+    title: "A kept blocker",
+    body: "This row keeps the table non-empty.",
+    path: "internal/keep.go",
+    line: 5,
+  };
+  const renamed: Finding = {
+    id: "renamed-1",
+    expert: "correctness",
+    severity: "blocking",
+    title: "Compile supersede drops the earlier declaration",
+    body: "The earlier declaration is dropped.",
+    path: "internal/old.go",
+    line: 10,
+  };
+  const summary = [
+    "## TL;DR",
+    "",
+    "B2 is blocking.",
+    "",
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| B1 | 🔴 Blocking | `internal/keep.go:5` | A kept blocker |",
+    "",
+  ].join("\n");
+  const { summary: out, report } = reconcileSummary(
+    summary,
+    [kept, renamed],
+    [
+      {
+        path: "internal/renamed.go",
+        line: 10,
+        body: "the supersede drops the earlier declaration",
+        narratorId: "B2",
+        existingCode: "const x = 1;",
+      },
+    ],
+    ["internal/keep.go", "internal/renamed.go"],
+  );
+  assert.match(out, /\| B1 \| 🔴 Blocking \| `internal\/keep\.go:5` \|/);
+  assert.match(
+    out,
+    /\| B2 \| 🔴 Blocking \| `internal\/renamed\.go:10` \|/,
+  );
+  assert.equal(out.includes("## Adjacent observations"), false);
+  assert.deepEqual(report.appendedRows, [{ path: "internal/renamed.go", line: 10 }]);
+  assert.equal(report.rowsAdjacent, 0);
+});

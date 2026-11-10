@@ -268,7 +268,7 @@ test("severity claims: a safe clause's path is not a blocking reference", () => 
   assert.deepEqual(out.report.gaps, []);
 });
 
-test("severity claims: an explicit blocking follow-up id is resolved and reported", () => {
+test("severity claims: an explicit blocking follow-up id is appended at its ledger tier and reported", () => {
   const summary = [
     "## TL;DR",
     "",
@@ -405,4 +405,57 @@ test("severity claims: non-blocking ids in a blocking sentence stay clean prose"
   );
   assert.match(beforeForm.report.gaps.join("\n"), /prose names F1 as blocking/);
   assert.deepEqual(beforeForm.report.appendedIds, ["scenario-walk-2"]);
+});
+
+test("severity claims: a correct scoped count produces no gap", () => {
+  const summary = [
+    "## TL;DR",
+    "",
+    "One blocking bug in `internal/compile/compile.go:88`.",
+    "",
+  ].join("\n");
+  const out = reconcileSeverityClaims(summary, [supersede], {
+    canonicalBlocking: 1,
+    tagByFinding: new Map([[supersede, "B1"]]),
+    represented: new Set([supersede]),
+    adjacent: new Set<Finding>(),
+  });
+  assert.equal(out.summary, summary);
+  assert.deepEqual(out.report.gaps, []);
+});
+
+test("severity claims: a scoped count whose line does not match is a gap", () => {
+  const summary = [
+    "## TL;DR",
+    "",
+    "One blocking bug in `internal/compile/compile.go:99`.",
+    "",
+  ].join("\n");
+  const out = reconcileSeverityClaims(summary, [supersede], {
+    canonicalBlocking: 1,
+    tagByFinding: new Map([[supersede, "B1"]]),
+    represented: new Set([supersede]),
+    adjacent: new Set<Finding>(),
+  });
+  assert.match(
+    out.report.gaps.join("\n"),
+    /claims 1 blocking finding\(s\) at internal\/compile\/compile\.go:99, but findings\.json records 0/,
+  );
+});
+
+test("severity claims: scoped validation uses the resolved anchor path", () => {
+  const summary = [
+    "## TL;DR",
+    "",
+    "One blocking bug in `internal/renamed.go:88`.",
+    "",
+  ].join("\n");
+  const out = reconcileSeverityClaims(summary, [supersede], {
+    canonicalBlocking: 1,
+    tagByFinding: new Map([[supersede, "B1"]]),
+    represented: new Set([supersede]),
+    adjacent: new Set<Finding>(),
+    anchorPath: () => "internal/renamed.go",
+  });
+  assert.deepEqual(out.report.gaps, []);
 });

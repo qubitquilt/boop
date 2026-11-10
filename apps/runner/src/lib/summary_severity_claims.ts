@@ -81,8 +81,9 @@ const READY_ASSERTION_RE = /ready to merge|safe to merge|no blocking|without blo
 
 // A count claim followed immediately by a file scope ("One blocking bug
 // in `src/a.ts`") describes that scope, not the review-wide total. The
-// rewrite only owns review-wide totals, so a scoped claim is left
-// alone even when the global count differs.
+// rewrite only owns review-wide totals, so a scoped claim is never
+// rewritten; the scoped branch below still validates it against the
+// blocking findings at that path.
 const SCOPED_CLAIM_RE =
   /^\s+(?:in|on|at|within|inside)\s+(?:the\s+)?`?([A-Za-z0-9_@./-]+)`?(?::(\d+))?/i;
 
@@ -151,6 +152,11 @@ export type SeverityClaimInput = {
   represented: ReadonlySet<Finding>;
   // Findings already rendered under Adjacent observations (BOOP-361).
   adjacent: ReadonlySet<Finding>;
+  // Resolves the finding's membership anchor. The reconciler passes the
+  // snippet-resolved inline path when it has one, so the scoped count
+  // uses the same path rule as the table walk and the review-wide count.
+  // Defaults to the canonical path.
+  anchorPath?: (finding: Finding) => string;
 };
 
 export type SeverityClaimResult = {
@@ -158,6 +164,25 @@ export type SeverityClaimResult = {
   report: SeverityClaimReport;
   append: SeverityClaimAppend[];
 };
+
+// isCountedBlockerAt is the one "does this finding count as a blocker
+// here?" rule. The review-wide count calls it with no target; the
+// scoped-count check passes the path (and optional line) the prose
+// scoped itself. Both use the same resolved anchor, so a renamed-file
+// blocker cannot count for one caller and not the other.
+export function isCountedBlockerAt(
+  finding: Finding,
+  anchorPath: string,
+  target?: { path: string; line: number | null } | null,
+): boolean {
+  if (!finding || finding.kind === "non-issue") return false;
+  if (finding.severity !== "blocking" || finding.preExisting === true) {
+    return false;
+  }
+  if (!target) return true;
+  if (anchorPath !== target.path) return false;
+  return target.line === null || finding.line === target.line;
+}
 
 function numberValue(token: string): number | null {
   const lower = token.toLowerCase();
@@ -237,12 +262,12 @@ function idIsCalledBlocking(sentence: string, token: string): boolean {
 // The old cleanup left "blockers remain" stranded after the corrected
 // claim; the assertion is the whole clause, whatever its phrasing.
 function stripBlockingAssertion(rest: string): string {
-  // Split only on clause punctuation followed by whitespace (or the
-  // em dash, which stands alone). A period inside a path
-  // (`compile.go:88`) is not a clause boundary, so the path cannot be
-  // cut into a stray fragment.
+  // Boundaries: a spaced em/en dash, or `;` / `,` / sentence-ending
+  // punctuation followed by whitespace. A period inside a path
+  // (`compile.go:88`) is followed by `g`, not whitespace, so it stays
+  // inside its clause instead of becoming a stray fragment.
   const parts = rest
-    .split(/\s*[—–]\s*|[;]\s+|,\s+|(?<=[.!?])\s+/)
+    .split(/\s*[—–]\s*|;\s+|,\s+|(?<=[.!?])\s+/)
     .map((part) => part.trim())
     .filter(Boolean)
     .filter((part) => !BLOCKING_ASSERTION_RE.test(part));
@@ -332,8 +357,17 @@ function parsePathReference(raw: string): { path: string; line: number | null } 
   return { path, line };
 }
 
-function referencesPath(finding: Finding, ref: { path: string; line: number | null }): boolean {
-  if (typeof finding.path !== "string" || finding.path !== ref.path) return false;
+function referencesPath(
+  finding: Finding,
+  ref: { path: string; line: number | null },
+  anchorPath?: (finding: Finding) => string,
+): boolean {
+  const path = anchorPath
+    ? anchorPath(finding)
+    : typeof finding.path === "string"
+      ? finding.path
+      : "";
+  if (path !== ref.path) return false;
   if (ref.line === null) return true;
   return finding.line === ref.line;
 }
@@ -454,12 +488,12 @@ export function reconcileSeverityClaims(
           // but it is still checked against the findings at that path.
           // Leaving a false "one blocking bug in src/a.ts" untouched
           // would contradict the ledger exactly like a global claim.
-          const localBlockers = (findings || []).filter(
-            (finding) =>
-              finding.severity === "blocking" &&
-              finding.preExisting !== true &&
-              finding.path === scoped.path &&
-              (scoped.line === null || finding.line === scoped.line),
+          const anchorFor =
+            input.anchorPath ??
+            ((finding: Finding) =>
+              typeof finding.path === "string" ? finding.path : "");
+          const localBlockers = (findings || []).filter((finding) =>
+            isCountedBlockerAt(finding, anchorFor(finding), scoped),
           ).length;
           if (localBlockers !== value) {
             const where =
@@ -528,7 +562,9 @@ export function reconcileSeverityClaims(
         const raw = pathMatch[1] ?? pathMatch[2] ?? "";
         const ref = parsePathReference(raw);
         if (!ref) continue;
-        const matches = (findings || []).filter((f) => referencesPath(f, ref));
+        const matches = (findings || []).filter((f) =>
+          referencesPath(f, ref, input.anchorPath),
+        );
         if (matches.length === 0) {
           report.gaps.push(
             `summary severity claims: prose names blocking path "${raw}", which findings.json does not record`,

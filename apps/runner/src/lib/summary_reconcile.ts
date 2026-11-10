@@ -92,6 +92,7 @@
 import type { DedupeRecordEntry, Finding } from "../types.ts";
 import { parseFindingsRow, TIER_WORD } from "./table_row.ts";
 import {
+  isCountedBlockerAt,
   reconcileSeverityClaims,
   severityClaimRowTitle,
   type SeverityClaimAppend,
@@ -1553,6 +1554,41 @@ function emptySeverityClaims(): SeverityClaimReport {
   };
 }
 
+// SeverityClaimPassOptions keeps the scope and inline lookups named at
+// the call site. A missing inline map is meaningful (the early paths
+// have no inline index), but it must not be confused with a missing
+// scope by position.
+type SeverityClaimPassOptions = {
+  scope?: ReadonlySet<string> | null;
+  inlineById?: ReadonlyMap<string, InlineProjection> | null;
+};
+
+// claimAnchor is the one membership anchor for the TL;DR gate. The
+// table walk uses a snippet-backed inline's resolved path; the count
+// and the appended-row routing must use it too, or a renamed-file
+// blocker can count as a blocker yet render as an Adjacent bullet.
+function claimAnchor(
+  index: Record<Severity, Finding[]>,
+  finding: Finding,
+  inlineById: ReadonlyMap<string, InlineProjection> | null | undefined,
+): { path: string; line: number } {
+  const inline = inlineById?.get(idFromFinding(index, finding));
+  const path = adjacentAnchorPath(finding, inline);
+  const anchored =
+    inline?.existingCode?.trim() && typeof inline.path === "string"
+      ? inline
+      : undefined;
+  return {
+    path: typeof path === "string" ? path : "",
+    line:
+      anchored && Number.isInteger(anchored.line)
+        ? anchored.line
+        : typeof finding.line === "number"
+          ? finding.line
+          : 0,
+  };
+}
+
 // severityClaimPass runs the BOOP-80 TL;DR gate against the same
 // canonical index the table walk used. The caller owns the rows: this
 // helper only reports what the prose named, so the walk's ledger stays
@@ -1562,37 +1598,28 @@ function severityClaimPass(
   findings: Finding[],
   index: Record<Severity, Finding[]>,
   ledger: ReconcileLedger | null,
-  scope: ReadonlySet<string> | null = null,
-  inlineById: ReadonlyMap<string, InlineProjection> | null = null,
+  options: SeverityClaimPassOptions = {},
 ): {
   summary: string;
   report: SeverityClaimReport;
   append: SeverityClaimAppend[];
-  appendedRows: Array<{ path: string; line: number }>;
 } {
+  const scope = options.scope ?? null;
+  const inlineById = options.inlineById ?? null;
   const result = reconcileSeverityClaims(summary, findings, {
     canonicalBlocking: index.blocking.filter((f) => {
-      if (f.preExisting === true) return false;
-      if (!scope) return true;
-      // The table walk keeps a renamed-file row when its snippet-backed
-      // inline resolved onto the changed file. The count must use the
-      // same anchor, or a kept blocking row would coexist with a "no
-      // blocking bugs" TL;DR.
-      const inline = inlineById?.get(idFromFinding(index, f));
-      return scope.has(adjacentAnchorPath(f, inline));
+      const anchor = claimAnchor(index, f, inlineById).path;
+      return isCountedBlockerAt(f, anchor) && (!scope || scope.has(anchor));
     }).length,
     tagByFinding: narratorTagIndex(findings),
     represented: ledger?.keptCanonicalFindings ?? new Set<Finding>(),
     adjacent: ledger?.adjacentFindings ?? new Set<Finding>(),
+    anchorPath: (finding) => claimAnchor(index, finding, inlineById).path,
   });
   return {
     summary: result.summary,
     report: result.report,
     append: result.append,
-    appendedRows: result.append.map((entry) => ({
-      path: entry.finding.path as string,
-      line: entry.finding.line as number,
-    })),
   };
 }
 
@@ -1601,11 +1628,15 @@ function severityClaimPass(
 // narrator's canonical label, the tier the finding's canonical
 // severity, and the anchor the ledger's path:line. The summary cell
 // falls back to the body's first line when the finding has no title.
-function appendedFindingsRow(narratorId: string, f: Finding): string {
+function appendedFindingsRow(
+  narratorId: string,
+  f: Finding,
+  anchor: { path: string; line: number },
+): string {
   const cell = escapeCellText(severityClaimRowTitle(f)) || "—";
   return (
     `| ${narratorId} | ${SEVERITY_TIER[f.severity]} | ` +
-    `\`${f.path}:${f.line}\` | ${cell} |`
+    `\`${anchor.path}:${anchor.line}\` | ${cell} |`
   );
 }
 
@@ -1922,8 +1953,7 @@ export function reconcileSummary(
     findings,
     index,
     ledger,
-    scopeSet,
-    inlineById,
+    { scope: scopeSet, inlineById },
   );
   if (claims.summary !== out.join("\n")) {
     out = claims.summary.split("\n");
@@ -1932,23 +1962,29 @@ export function reconcileSummary(
   // canonical path sits outside the changed-file set cannot carry a PR
   // tier. It routes to Adjacent observations instead of the Findings
   // table, the same treatment the table walk gives an out-of-scope row.
-  const tableEntries = claims.append.filter(
-    (entry) => !scopeSet || scopeSet.has(entry.finding.path as string),
+  const anchoredEntries = claims.append.map((entry) => ({
+    entry,
+    anchor: claimAnchor(index, entry.finding, inlineById),
+  }));
+  const tableEntries = anchoredEntries.filter(
+    ({ anchor }) => !scopeSet || scopeSet.has(anchor.path),
   );
-  const adjacentEntries = claims.append.filter(
-    (entry) => scopeSet && !scopeSet.has(entry.finding.path as string),
+  const adjacentEntries = anchoredEntries.filter(
+    ({ anchor }) => scopeSet && !scopeSet.has(anchor.path),
   );
   if (tableEntries.length > 0) {
     appendClaimRows(
       out,
-      tableEntries.map((entry) => appendedFindingsRow(entry.narratorId, entry.finding)),
+      tableEntries.map(({ entry, anchor }) =>
+        appendedFindingsRow(entry.narratorId, entry.finding, anchor),
+      ),
     );
-    for (const entry of tableEntries) {
+    for (const { entry } of tableEntries) {
       recordKept(ledger, entry.narratorId, entry.finding);
     }
   }
   if (adjacentEntries.length > 0) {
-    for (const entry of adjacentEntries) {
+    for (const { entry } of adjacentEntries) {
       ledger.adjacentFindings.add(entry.finding);
       adjacentRows.push({
         narratorId: entry.narratorId,
@@ -1961,7 +1997,7 @@ export function reconcileSummary(
     }
     placeAdjacentSection(
       out,
-      adjacentEntries.map((entry) => ({
+      adjacentEntries.map(({ entry }) => ({
         path: entry.finding.path as string,
         body: (entry.finding.body || "").trim(),
       })),
@@ -1971,13 +2007,11 @@ export function reconcileSummary(
   // The gate's report counts the rows that reached the Findings table.
   // An out-of-scope finding is rendered as an Adjacent bullet, not a
   // tiered row, so it must not inflate rowsAppended or the summary
-  // stage's placement-check key set.
+  // stage's placement-check key set. The anchors are the same resolved
+  // anchors the routing used.
   claims.report.rowsAppended = tableEntries.length;
-  claims.report.appendedIds = tableEntries.map((entry) => entry.finding.id);
-  claims.report.appendedRows = tableEntries.map((entry) => ({
-    path: entry.finding.path as string,
-    line: entry.finding.line as number,
-  }));
+  claims.report.appendedIds = tableEntries.map(({ entry }) => entry.finding.id);
+  claims.report.appendedRows = tableEntries.map(({ anchor }) => anchor);
 
   // Canonical findings the summary folded away — see computeCanonicalFolded.
   const canonicalFolded = computeCanonicalFolded(findings, ledger);
