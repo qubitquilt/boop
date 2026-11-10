@@ -725,6 +725,9 @@ export type State = {
   // failure notice, never the cap caveat that describes a partial
   // success.
   affectedTestsFailed?: boolean;
+  // Number of changed source files the PR deleted. The CLI cannot query
+  // a missing path, so tests that depended on these files are absent.
+  affectedTestsOmitted?: number;
 
   // BOOP-135: analysis-condition numbers collected during the
   // run (repo size + file count from the clone stage, diff

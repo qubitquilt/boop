@@ -3229,8 +3229,11 @@ runs, so setup output cannot land in the index. It is gated by the
   `<affected-tests>` block, not just the run log. A failed `impact` call, a
   malformed answer, or a stat error on a changed file reports no affected tests
   and renders a failure notice in that block, never a partial list. A deleted
-  file is skipped (only `ENOENT` counts as deleted), and a path the CLI would
-  read as a flag is prefixed with `./` rather than dropped.
+  source file is skipped (only `ENOENT` counts as deleted) because `impact`
+  rejects a missing path, and the deletion is carried into the
+  `<affected-tests>` block as a caveat so tests that depended on it are not
+  silently absent. A path the CLI would read as a flag is prefixed with `./`
+  rather than dropped.
 - **`code_search` tool.** Registered only when the index was built for this
   run. It returns the definitions and callers of one symbol, with the caller
   total, and one `status` for the outcome (`ok`, `not-found`, `invalid`,
@@ -3240,7 +3243,8 @@ runs, so setup output cannot land in the index. It is gated by the
   caller data, the caller list is empty, `callersTotal` is null, and
   `callersStatus` says `ambiguous`, `not-reported`, or `no-lookup` when the
   symbol lookup itself did not answer. One definition's callers are never
-  presented as another's.
+  presented as another's. The tool caps its result at 30 KB; callers are
+  dropped before definitions and `outputTruncated` says the answer was cut.
 - **Reads are not compressed.** File reads, including the skill and persona
   files, are plain `fs.readFile`. The RTK read adapter is gone. A compressed
   read changes the text the reviewer is told: Tokenade's `read` was checked

@@ -813,6 +813,30 @@ test("code_search returns definitions and callers, with the caller total", async
   assert.ok(calls.every((c) => c.cmd === "tokenade"));
 });
 
+test("code_search caps its output at the configured byte budget", async () => {
+  const long = "x".repeat(500);
+  const payload = {
+    count: 1,
+    hits: [{ kind: "fn", name: "parse", file: "src/parse.ts", line: 1 }],
+    callers: [
+      { name: "a", file: `src/${long}a.ts`, line: 1 },
+      { name: "b", file: `src/${long}b.ts`, line: 2 },
+      { name: "c", file: `src/${long}c.ts`, line: 3 },
+    ],
+    callers_total: 3,
+  };
+  const { fn } = codeSearchExecFake({ "query:parse": payload });
+  const tools = buildTools({
+    execFile: fn,
+    deps: { tokenadeIndexAvailable: true, caps: { codeSearch: { outputCapBytes: 400 } } },
+  });
+  const out = await findTool(tools, "code_search").execute({ symbol: "parse" });
+  assert.ok(Buffer.byteLength(JSON.stringify(out), "utf8") <= 400, "the result fits the budget");
+  assert.equal(out.outputTruncated, true, "a cut answer says so");
+  assert.equal(out.definitions.length, 1, "definitions survive before callers");
+  assert.deepEqual(out.callers, []);
+});
+
 test("code_search withholds callers when the name has several definitions", async () => {
   const payload = {
     count: 2,
@@ -833,7 +857,7 @@ test("code_search withholds callers when the name has several definitions", asyn
   assert.equal(JSON.stringify(out).includes("src/other/useOther.ts"), false);
 });
 
-test("code_search reports callers as not-reported when the index returns none", async () => {
+test("code_search reports callers as not-reported when the index omits caller fields", async () => {
   const payload = {
     count: 1,
     hits: [{ kind: "fn", name: "parse", file: "src/parse.ts", line: 1 }],
@@ -844,6 +868,22 @@ test("code_search reports callers as not-reported when the index returns none", 
   assert.equal(out.status, "ok");
   assert.equal(out.callersStatus, "not-reported");
   assert.equal(out.callersTotal, null);
+  assert.deepEqual(out.callers, []);
+});
+
+test("code_search reports an empty reported caller list as zero, not unknown", async () => {
+  const payload = {
+    count: 1,
+    hits: [{ kind: "fn", name: "parse", file: "src/parse.ts", line: 1 }],
+    callers: [],
+    callers_total: 0,
+  };
+  const { fn } = codeSearchExecFake({ "query:parse": payload });
+  const tools = buildTools({ execFile: fn, deps: { tokenadeIndexAvailable: true } });
+  const out = await findTool(tools, "code_search").execute({ symbol: "parse" });
+  assert.equal(out.status, "ok");
+  assert.equal(out.callersStatus, "reported");
+  assert.equal(out.callersTotal, 0);
   assert.deepEqual(out.callers, []);
 });
 

@@ -107,7 +107,8 @@ export interface TokenadeRelation {
   callers: TokenadeCaller[];
   /** Whether the CLI returned caller data at all. */
   callersKnown: boolean;
-  callersTotal: number;
+  /** Null when the CLI sent no total: unknown, not zero. */
+  callersTotal: number | null;
   /** The CLI cut its answer short. Distinct from the affected-test input cap. */
   outputTruncated: boolean;
 }
@@ -241,7 +242,7 @@ export async function tokenadeLookup(
       callers,
       // An absent caller list or total is "not reported", not "none".
       callersKnown: Array.isArray(parsed.callers) && typeof parsed.callers_total === "number",
-      callersTotal: num(parsed.callers_total),
+      callersTotal: typeof parsed.callers_total === "number" ? parsed.callers_total : null,
       outputTruncated: parsed.truncated === true,
     },
   };

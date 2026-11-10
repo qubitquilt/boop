@@ -413,6 +413,13 @@ test("affectedTestsMessage marks a truncated lookup as partial", () => {
   assert.doesNotMatch(failed, /exceeded the 500-file lookup cap/);
 });
 
+test("affectedTestsMessage notes source files deleted by the PR", () => {
+  const msg = affectedTestsMessage([], { omitted: 2 });
+  assert.match(msg, /<affected-tests>/);
+  assert.match(msg, /2 changed source file\(s\) were deleted/);
+  assert.match(msg, /tests that depended on them are absent/);
+});
+
 test("narrate renders a truncated affected-test answer as partial", async () => {
   const deps = recordingDeps();
   deps.tokenadeIndexAvailable = true;

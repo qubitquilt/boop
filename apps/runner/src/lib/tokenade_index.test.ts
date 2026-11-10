@@ -158,10 +158,29 @@ test("callers absent from the answer render as not reported, not none", async ()
   assert.equal(lookup.status, "ok");
   if (lookup.status !== "ok") return;
   assert.equal(lookup.relation.callersKnown, false);
+  assert.equal(lookup.relation.callersTotal, null, "an absent total is unknown, not zero");
   const b = await buildTokenadeBriefing(fn, REPO, ["src/x.ts"], 1);
   assert.ok(b);
   assert.match(b.text, /callers not reported by the index/);
   assert.doesNotMatch(b.text, /no callers found/);
+});
+
+test("a reported zero caller total renders no callers found", async () => {
+  const payload = {
+    count: 1,
+    hits: [{ kind: "fn", name: "x", file: "src/x.ts", line: 1 }],
+    callers: [],
+    callers_total: 0,
+  };
+  const { fn } = stubExec({ query: payload });
+  const lookup = await tokenadeLookup(fn, REPO, "x");
+  assert.equal(lookup.status, "ok");
+  if (lookup.status !== "ok") return;
+  assert.equal(lookup.relation.callersKnown, true);
+  assert.equal(lookup.relation.callersTotal, 0);
+  const b = await buildTokenadeBriefing(fn, REPO, ["src/x.ts"], 1);
+  assert.ok(b);
+  assert.match(b.text, /no callers found/);
 });
 
 test("a relation has no callee field: the index does not report what a symbol calls", async () => {
@@ -241,6 +260,16 @@ test("a file the PR deletes does not void the affected-test answer", async () =>
   // The CLI exits 1 on any missing path, so the deleted one is never named.
   assert.deepEqual(calls[0]!.args, ["impact", "src/a.ts", "--json"]);
   assert.deepEqual(result.tests, ["src/a.test.ts"]);
+  assert.deepEqual(result.deleted, ["src/deleted.ts"]);
+  assert.equal(result.status, "ok");
+});
+
+test("a deletion-only change reports the omitted source files", async () => {
+  const { fn, calls } = stubExec({});
+  const result = await tokenadeAffectedTests(fn, REPO, ["src/deleted.ts"], checkoutWithout("src/deleted.ts"));
+  assert.equal(calls.length, 0, "no impact call with only deleted paths");
+  assert.deepEqual(result.tests, []);
+  assert.deepEqual(result.deleted, ["src/deleted.ts"]);
   assert.equal(result.status, "ok");
 });
 
@@ -262,13 +291,14 @@ test("a seam with no stat keeps every changed path", async () => {
   const { fn, calls } = stubExec({
     impact: {
       files: [
-        { file: "src/a.ts", dependents: [] },
-        { file: "src/b.ts", dependents: [] },
+        { file: "src/a.ts", dependents: ["src/a.test.ts"] },
+        { file: "src/b.ts", dependents: ["src/b.test.ts"] },
       ],
     },
   });
-  await tokenadeAffectedTests(fn, REPO, ["src/a.ts", "src/b.ts"], {} as never);
+  const result = await tokenadeAffectedTests(fn, REPO, ["src/a.ts", "src/b.ts"], {} as never);
   assert.deepEqual(calls[0]!.args, ["impact", "src/a.ts", "src/b.ts", "--json"]);
+  assert.deepEqual(result.tests, ["src/a.test.ts", "src/b.test.ts"], "assumed paths are still queried");
 });
 
 test("affected tests: a single file's dependents, narrowed to test paths", async () => {

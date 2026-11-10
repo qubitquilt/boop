@@ -21,6 +21,8 @@ export interface TokenadeAffectedTests {
   tests: string[];
   /** The changed set exceeded the query cap; the tail was not analyzed. */
   inputCapped: boolean;
+  /** Source paths the PR deleted. They cannot be queried, so their tests are absent. */
+  deleted: string[];
   /** `ok` when the impact answer was complete; `failed` otherwise. */
   status: "ok" | "failed";
 }
@@ -135,28 +137,31 @@ export async function tokenadeAffectedTests(
   if (presence === null) {
     // A changed file we could not stat is not a deleted file. Reporting
     // the rest as complete would hide its tests.
-    return { tests: [], inputCapped, status: "failed" };
+    return { tests: [], inputCapped, deleted: [], status: "failed" };
   }
   // "assumed" means the seam has no stat, so the path cannot be proven
   // gone; keep it. "absent" is the only value that drops a path.
-  const includeFile = (f: string) => {
+  const notAbsent = (f: string) => {
     const p = presence.get(f);
     return p === "present" || p === "assumed";
   };
-  const presentQueryFiles = queryFiles.filter(includeFile);
-  const changedTests = changedTestFiles.filter(includeFile);
-  if (presentQueryFiles.length === 0) {
-    return { tests: changedTests, inputCapped, status: "ok" };
+  const impactFiles = queryFiles.filter(notAbsent);
+  const changedTests = changedTestFiles.filter(notAbsent);
+  // A deleted source cannot be passed to `impact`: the CLI exits 1 on a
+  // missing path. Say so rather than presenting the rest as complete.
+  const deleted = queryFiles.filter((f) => presence.get(f) === "absent" && !isTestPath(f));
+  if (impactFiles.length === 0) {
+    return { tests: changedTests, inputCapped, deleted, status: "ok" };
   }
   const stdout = await runTokenade(
     execFile,
     repoDir,
-    ["impact", ...presentQueryFiles.map(flagSafePath), "--json"],
+    ["impact", ...impactFiles.map(flagSafePath), "--json"],
     TOKENADE_QUERY_TIMEOUT_MS,
   );
-  if (stdout === null) return { tests: [], inputCapped, status: "failed" };
-  const dependents = impactDependents(parseJson(stdout), presentQueryFiles);
-  if (dependents === null) return { tests: [], inputCapped, status: "failed" };
+  if (stdout === null) return { tests: [], inputCapped, deleted, status: "failed" };
+  const dependents = impactDependents(parseJson(stdout), impactFiles);
+  if (dependents === null) return { tests: [], inputCapped, deleted, status: "failed" };
   const tests = [...changedTests, ...dependents.filter(isTestPath)];
-  return { tests: [...new Set(tests)], inputCapped, status: "ok" };
+  return { tests: [...new Set(tests)], inputCapped, deleted, status: "ok" };
 }

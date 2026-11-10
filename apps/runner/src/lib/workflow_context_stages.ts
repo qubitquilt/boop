@@ -775,6 +775,7 @@ export async function structuralContextSubStage(ctx: Ctx, deps: Deps, _overrides
   // A failed lookup is not a partial success: the cap caveat would
   // describe an analyzed prefix that never existed.
   state.affectedTestsTruncated = !affectedFailed && affected.inputCapped;
+  state.affectedTestsOmitted = !affectedFailed && affected.deleted.length > 0 ? affected.deleted.length : 0;
   if (affectedFailed) {
     deps.log(TAG_CODE_GRAPH, "affected-test lookup failed; no affected tests reported", {
       dir: repoDir,
@@ -784,6 +785,11 @@ export async function structuralContextSubStage(ctx: Ctx, deps: Deps, _overrides
     deps.log(TAG_CODE_GRAPH, "affected-test lookup truncated to the first changed files", {
       changed: changed.length,
       cap: AFFECTED_FILES_CAP,
+      tests: affected.tests.length,
+    });
+  } else if (affected.deleted.length > 0) {
+    deps.log(TAG_CODE_GRAPH, "deleted changed files omitted from the affected-test lookup", {
+      deleted: affected.deleted.length,
       tests: affected.tests.length,
     });
   } else if (affected.tests.length > 0) {

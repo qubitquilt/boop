@@ -776,6 +776,8 @@ export const AFFECTED_TESTS_CAP = 10;
  * `truncated` says the changed set exceeded the lookup cap, so the
  * list is a partial answer. The block then says which part was not
  * analyzed; a partial answer must never read as the whole one.
+ * `omitted` counts changed source files the PR deleted, which the
+ * impact lookup cannot name; their dependents are absent from the list.
  *
  * This function owns the cap rather than trusting the caller to
  * slice, so the truncation notice can never disagree with the
@@ -786,11 +788,12 @@ export const AFFECTED_TESTS_CAP = 10;
  */
 export function affectedTestsMessage(
   affected: string[],
-  opts: { truncated?: boolean; failed?: boolean } = {},
+  opts: { truncated?: boolean; failed?: boolean; omitted?: number } = {},
 ): string {
   const truncated = opts.truncated === true;
   const failed = opts.failed === true;
-  if (affected.length === 0 && !truncated && !failed) return "";
+  const omitted = Math.max(0, opts.omitted ?? 0);
+  if (affected.length === 0 && !truncated && !failed && omitted === 0) return "";
   const shown = affected.slice(0, AFFECTED_TESTS_CAP);
   const lines: string[] = ["<affected-tests>"];
   if (failed) {
@@ -810,6 +813,12 @@ export function affectedTestsMessage(
     lines.push(
       `NOTE: the changed set exceeded the ${AFFECTED_FILES_CAP}-file lookup cap. ` +
         "Files past the cap were not analyzed, so tests that depend on them are absent from this list.",
+    );
+  }
+  if (omitted > 0) {
+    lines.push(
+      `NOTE: ${omitted} changed source file(s) were deleted by this PR. ` +
+        "A missing path cannot be passed to the impact lookup, so tests that depended on them are absent from this list.",
     );
   }
   for (const t of shown) {

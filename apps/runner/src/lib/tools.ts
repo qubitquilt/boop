@@ -54,8 +54,8 @@ import { tool } from "@openrouter/agent";
 import { z } from "zod";
 import { scopeRange } from "./diff_scope.ts";
 import { isSetupManifestPath } from "./setup.ts";
-import { tokenadeLookup } from "./tokenade_index.ts";
-import { callerView } from "./tokenade_callers.ts";
+import { tokenadeLookup, type TokenadeCaller, type TokenadeSymbolRef } from "./tokenade_index.ts";
+import { callerView, type CallersStatus } from "./tokenade_callers.ts";
 import { FLAG_CODE_HISTORY, isEnabled } from "./flags.ts";
 import { buildReadLearningsTool } from "./learnings_tools.ts";
 import { markAllRead, markPathOpened, markPathRead } from "./reading_coverage.ts";
@@ -688,6 +688,37 @@ gitLog: {
 // defined". It does not report what a symbol calls, so no callee
 // field exists here: a model that asked for callees would otherwise
 // read an empty list as "calls nothing".
+interface CodeSearchResult {
+  symbol: string;
+  definitions: TokenadeSymbolRef[];
+  callers: TokenadeCaller[];
+  callersStatus: CallersStatus;
+  callersTotal: number | null;
+  outputTruncated: boolean;
+  status: "ok" | "not-found" | "invalid" | "failed";
+}
+
+/**
+ * capCodeSearchResult enforces the tool's byte budget. The CLI's own
+ * cap is 1 MB, far above the 30 KB tool budget, and a name with many
+ * definitions can fill the model's context in one call. Definitions are
+ * the reason to call the tool, so callers are dropped first, then
+ * definitions from the tail. The flag says the answer was cut.
+ */
+function capCodeSearchResult(result: CodeSearchResult, capBytes: number): CodeSearchResult {
+  const size = (r: CodeSearchResult) => Buffer.byteLength(JSON.stringify(r), "utf8");
+  if (size(result) <= capBytes) return result;
+  let capped: CodeSearchResult = { ...result, callers: [], outputTruncated: true };
+  if (size(capped) <= capBytes) return capped;
+  const definitions = [...capped.definitions];
+  while (definitions.length > 0) {
+    definitions.pop();
+    capped = { ...capped, definitions };
+    if (size(capped) <= capBytes) return capped;
+  }
+  return capped;
+}
+
 function codeSearchTool(
   execFile: ExecFileLike,
   repoDir: string,
@@ -721,16 +752,19 @@ function codeSearchTool(
       // One shared rule with the briefing: an ambiguous name withholds
       // its caller list, and a withheld list means an unknown total.
       const view = callerView(rel);
-      const result = {
-        symbol: rel?.symbol ?? symbol,
-        definitions: rel?.targets ?? [],
-        callers: view.callers,
-        callersStatus: view.callersStatus,
-        callersTotal: view.callersTotal,
-        outputTruncated: rel?.outputTruncated ?? false,
-        // One status, not three booleans: the outcomes are exclusive.
-        status: lookup.status,
-      };
+      const result = capCodeSearchResult(
+        {
+          symbol: rel?.symbol ?? symbol,
+          definitions: rel?.targets ?? [],
+          callers: view.callers,
+          callersStatus: view.callersStatus,
+          callersTotal: view.callersTotal,
+          outputTruncated: rel?.outputTruncated ?? false,
+          // One status, not three booleans: the outcomes are exclusive.
+          status: lookup.status,
+        },
+        caps.outputCapBytes,
+      );
       // BOOP-19: capture like run_command does. Fire-and-forget;
       // observability, not correctness. The stdout we record is the
       // post-cap text, which is what the model actually saw.

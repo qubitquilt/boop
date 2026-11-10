@@ -138,14 +138,15 @@ function availableTestsBlock(deps: Deps, state: State): string {
   const affected = state.affectedTests ?? [];
   const truncated = state.affectedTestsTruncated === true;
   const failed = state.affectedTestsFailed === true;
-  if (deps.tokenadeIndexAvailable && (affected.length > 0 || truncated || failed)) {
+  const omitted = state.affectedTestsOmitted ?? 0;
+  if (deps.tokenadeIndexAvailable && (affected.length > 0 || truncated || failed || omitted > 0)) {
     // Both sections are kept, as two sibling blocks with their own
     // tags. Dropping the manifest list would hide tests the repo
     // can run; dropping the index list would put every declared
     // test back on equal footing, which is the status quo this
     // ticket exists to fix. The index section says which is which,
     // and says when the changed set was capped or the lookup failed.
-    availableTests = [availableTests, affectedTestsMessage(affected, { truncated, failed })]
+    availableTests = [availableTests, affectedTestsMessage(affected, { truncated, failed, omitted })]
       .filter(Boolean)
       .join("\n");
   }
