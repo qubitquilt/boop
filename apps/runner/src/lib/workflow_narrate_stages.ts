@@ -45,7 +45,7 @@ import type {
   Review,
   State,
 } from "../types.ts";
-import { applyMergeSignal } from "./summary_format.ts";
+import { writeNarrateMergeSignal } from "./summary_format.ts";
 
 function applyDegradedReviewPresentation(state: State, ctx: Ctx): void {
   if (!state.classifierDegraded || !state.review) return;
@@ -773,24 +773,20 @@ export async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides
   const plan = await prepareNarrateReview(ctx, deps, state);
   await produceNarrateReview(ctx, deps, state, plan, overrides);
   const anchoredReview = await anchorNarrateReview(ctx, deps, state);
-  if (!anchoredReview) {
-    // The anchor failure path still ends the narrate stage. Derive the
-    // signal before leaving so the checklist's write row never reports
-    // a stale narrator value. The summary stage re-derives it from the
-    // final state and remains the authority for the posted badge.
-    applyMergeSignal(state);
-    return;
-  }
+  // anchorNarrateReview returns null only when state.review is already
+  // falsy, and writeNarrateMergeSignal is a no-op without a review, so
+  // there is nothing to derive on this path.
+  if (!anchoredReview) return;
   const reconciliation = await reconcileNarrateSummary(ctx, deps, state);
   const partition = partitionUnanchored(ctx, state, anchoredReview, reconciliation);
   await applyUnanchoredFolding(deps, state, anchoredReview, partition);
   await renderOverflowAndRecord(deps, state, partition, reconciliation);
   applyDegradedReviewPresentation(state, ctx);
-  // The merge signal lands here, so the checklist's write row (set at
-  // ste-lint) and the posted badge read the same derived confidence.
-  // The summary stage derives it again from the final state; this
-  // write is the checklist's value, not the posted one.
-  applyMergeSignal(state);
+  // Write the derived confidence for the checklist's write row (set at
+  // ste-lint). The summary stage re-derives the posted value from the
+  // final state and is authoritative; this write is the checklist's
+  // value, not the badge.
+  writeNarrateMergeSignal(state);
   const telemetry = state.review?.telemetry ?? null;
   deps.log("narrate", "narrator returned", {
     summaryBytes: state.review?.summary ? state.review.summary.length : 0,

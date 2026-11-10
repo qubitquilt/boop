@@ -2,8 +2,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
-  applyMergeSignal,
-  carriedBlockingFindings,
   computeReviewConfidence,
   computeReviewVerdict,
   deriveReviewCoverage,
@@ -15,6 +13,7 @@ import {
   signalBlockers,
   stripEmojiFromProse,
   unanchoredBullet,
+  writeNarrateMergeSignal,
 } from "./summary_format.ts";
 import type { Finding, State } from "../types.ts";
 
@@ -291,18 +290,25 @@ test("extractVerdictToken: standalone line only", () => {
   assert.equal(none.body, "no token here");
 });
 
+const NO_EXCLUSIONS = new Set<string>();
+
 test("merge signal: an open blocking finding holds the verdict and the badge", () => {
   const blocking = [finding({ severity: "blocking" })];
-  assert.equal(openBlockingCount(blocking), 1);
+  assert.equal(openBlockingCount(blocking, [], NO_EXCLUSIONS), 1);
   assert.equal(
     computeReviewConfidence({
       coverage: "complete",
-      openBlocking: openBlockingCount(blocking),
+      openBlocking: openBlockingCount(blocking, [], NO_EXCLUSIONS),
     }),
     "low",
   );
   assert.equal(
-    computeReviewVerdict({ findings: blocking, confidence: "low" }),
+    computeReviewVerdict({
+      findings: blocking,
+      carried: [],
+      excludeIds: NO_EXCLUSIONS,
+      confidence: "low",
+    }),
     "changes-requested",
   );
 });
@@ -315,29 +321,51 @@ test("merge signal: follow-ups and optionals never hold an approval back", () =>
     finding({ severity: "optional" }),
     finding({ severity: "info" }),
   ];
-  const confidence = computeReviewConfidence({
-    coverage: "complete",
-    openBlocking: openBlockingCount(findings),
-  });
+  const openBlocking = openBlockingCount(findings, [], NO_EXCLUSIONS);
+  const confidence = computeReviewConfidence({ coverage: "complete", openBlocking });
   assert.equal(confidence, "high");
-  assert.equal(computeReviewVerdict({ findings, confidence }), "approved");
+  assert.equal(
+    computeReviewVerdict({
+      findings,
+      carried: [],
+      excludeIds: NO_EXCLUSIONS,
+      confidence,
+    }),
+    "approved",
+  );
 });
 
 test("merge signal: partial coverage comments, failed coverage is low and never approves", () => {
   assert.equal(
-    computeReviewConfidence({ coverage: "partial", openBlocking: openBlockingCount([]) }),
+    computeReviewConfidence({
+      coverage: "partial",
+      openBlocking: openBlockingCount([], [], NO_EXCLUSIONS),
+    }),
     "medium",
   );
   assert.equal(
-    computeReviewVerdict({ findings: [], confidence: "medium" }),
+    computeReviewVerdict({
+      findings: [],
+      carried: [],
+      excludeIds: NO_EXCLUSIONS,
+      confidence: "medium",
+    }),
     "commented",
   );
   assert.equal(
-    computeReviewConfidence({ coverage: "failed", openBlocking: openBlockingCount([]) }),
+    computeReviewConfidence({
+      coverage: "failed",
+      openBlocking: openBlockingCount([], [], NO_EXCLUSIONS),
+    }),
     "low",
   );
   assert.equal(
-    computeReviewVerdict({ findings: [], confidence: "low" }),
+    computeReviewVerdict({
+      findings: [],
+      carried: [],
+      excludeIds: NO_EXCLUSIONS,
+      confidence: "low",
+    }),
     "changes-requested",
   );
 });
@@ -347,12 +375,20 @@ test("merge signal: a passed check stamped blocking is not a defect", () => {
   // expert gave it, the table shows no blocker, and the verdict must
   // still approve.
   const nonIssue = [finding({ severity: "blocking", kind: "non-issue" })];
-  assert.equal(openBlockingCount(nonIssue), 0);
+  assert.equal(openBlockingCount(nonIssue, [], NO_EXCLUSIONS), 0);
   const confidence = computeReviewConfidence({
     coverage: "complete",
-    openBlocking: openBlockingCount(nonIssue),
+    openBlocking: openBlockingCount(nonIssue, [], NO_EXCLUSIONS),
   });
-  assert.equal(computeReviewVerdict({ findings: nonIssue, confidence }), "approved");
+  assert.equal(
+    computeReviewVerdict({
+      findings: nonIssue,
+      carried: [],
+      excludeIds: NO_EXCLUSIONS,
+      confidence,
+    }),
+    "approved",
+  );
 });
 
 test("merge signal: a pre-existing note does not hold the verdict (BOOP-471)", () => {
@@ -373,11 +409,16 @@ test("merge signal: a pre-existing note does not hold the verdict (BOOP-471)", (
     openBlocking: openBlockingCount(stamped, [], excludeIds),
   });
   assert.equal(
-    computeReviewVerdict({ findings: stamped, excludeIds, confidence }),
+    computeReviewVerdict({
+      findings: stamped,
+      carried: [],
+      excludeIds,
+      confidence,
+    }),
     "approved",
   );
   // The exclusion is what demotes it: without the gate's id it blocks.
-  assert.equal(openBlockingCount(stamped, []), 1);
+  assert.equal(openBlockingCount(stamped, [], NO_EXCLUSIONS), 1);
 });
 
 test("signalBlockers drops a carried blocker on the stamped coordinate", () => {
@@ -430,25 +471,72 @@ test("signalBlockers keeps a carried blocker when an unrelated finding shares it
       },
     ],
   } as unknown as State;
-  const { carried } = signalBlockers(state);
+  const { excludeIds, carried } = signalBlockers(state);
   assert.deepEqual(carried.map((c) => c.line), [10]);
   const confidence = computeReviewConfidence({
     coverage: "complete",
-    openBlocking: openBlockingCount(state.findings, carried, signalBlockers(state).excludeIds),
+    openBlocking: openBlockingCount(state.findings, carried, excludeIds),
   });
   assert.equal(confidence, "low");
+});
+
+test("signalBlockers clears a moved pre-existing finding by its snippet", () => {
+  // The prior-findings classifier re-anchors a moved snippet but keeps
+  // the old line. The coordinate differs, the snippet does not, so the
+  // demoted finding must clear the carried blocker (PR #932 TRAP-1).
+  const moved = {
+    findings: [
+      finding({
+        id: "B1",
+        severity: "blocking",
+        path: "src/a.ts",
+        line: 60,
+        snippet: "if (x) return;",
+        preExisting: true,
+      }),
+    ],
+    priorFindings: [
+      {
+        ...finding({
+          id: "old",
+          severity: "blocking",
+          path: "src/a.ts",
+          line: 10,
+          snippet: "if (x) return;",
+        }),
+        status: "still-open",
+        rationale: "",
+      },
+    ],
+  } as unknown as State;
+  assert.deepEqual(signalBlockers(moved).carried, []);
+  // A different snippet is a different concern and stays carried.
+  const unrelated = {
+    ...moved,
+    findings: [
+      finding({
+        id: "B1",
+        severity: "blocking",
+        path: "src/a.ts",
+        line: 60,
+        snippet: "if (y) return;",
+        preExisting: true,
+      }),
+    ],
+  } as unknown as State;
+  assert.equal(signalBlockers(unrelated).carried.length, 1);
 });
 
 test("merge signal: a carried blocker holds the verdict until it is fixed or re-raised", () => {
   const carried = [{ path: "src/a.ts" }];
   // Still open, nothing current on that path: it holds the verdict.
-  assert.equal(openBlockingCount([], carried), 1);
+  assert.equal(openBlockingCount([], carried, NO_EXCLUSIONS), 1);
   // A current blocking finding on the same path is the same blocker.
   const reraised = [finding({ severity: "blocking", path: "src/a.ts" })];
-  assert.equal(openBlockingCount(reraised, carried), 1);
+  assert.equal(openBlockingCount(reraised, carried, NO_EXCLUSIONS), 1);
   // A current finding on another path does not settle it.
   const elsewhere = [finding({ severity: "follow-up", path: "src/b.ts" })];
-  assert.equal(openBlockingCount(elsewhere, carried), 1);
+  assert.equal(openBlockingCount(elsewhere, carried, NO_EXCLUSIONS), 1);
 });
 
 test("formatReviewAndVerdict: a carried blocker holds the posted verdict", () => {
@@ -459,6 +547,7 @@ test("formatReviewAndVerdict: a carried blocker holds the posted verdict", () =>
   const res = formatReviewAndVerdict(summary, [], {
     coverage: "complete",
     carried,
+    excludeIds: NO_EXCLUSIONS,
   });
   assert.equal(res.openBlocking, 1);
   assert.equal(res.confidence, "low");
@@ -466,15 +555,17 @@ test("formatReviewAndVerdict: a carried blocker holds the posted verdict", () =>
 });
 
 test("merge signal: only still-open blocking prior findings carry", () => {
-  const prior = [
-    { status: "still-open", severity: "blocking", path: "a.ts" },
-    { status: "fixed", severity: "blocking", path: "b.ts" },
-    { status: "not-verifiable", severity: "blocking", path: "c.ts" },
-    { status: "still-open", severity: "follow-up", path: "d.ts" },
-  ] as const;
-  const carried = carriedBlockingFindings(prior.map((p) => ({ ...p })));
+  const state = {
+    findings: [],
+    priorFindings: [
+      { ...finding({ status: "still-open", severity: "blocking", path: "a.ts" }) },
+      { ...finding({ status: "fixed", severity: "blocking", path: "b.ts" }) },
+      { ...finding({ status: "not-verifiable", severity: "blocking", path: "c.ts" }) },
+      { ...finding({ status: "still-open", severity: "follow-up", path: "d.ts" }) },
+    ].map((p) => ({ ...p, rationale: "" })),
+  } as unknown as State;
+  const carried = signalBlockers(state).carried;
   assert.deepEqual(carried.map((c) => c.path), ["a.ts"]);
-  assert.deepEqual(carriedBlockingFindings(undefined), []);
 });
 
 test("deriveReviewCoverage: each recorded gap is partial, a missing run is failed", () => {
@@ -548,6 +639,20 @@ test("deriveReviewCoverage: each recorded gap is partial, a missing run is faile
     } as State),
     "failed",
   );
+  // A change set that needed chunks and never got them is partial; the
+  // selector did not run, so the size is only partly known.
+  assert.equal(
+    deriveReviewCoverage({
+      ...clean,
+      chunkCoverage: {
+        skipped: {
+          reason: "the file selection did not run",
+          filesInScope: 9,
+        },
+      },
+    } as State),
+    "partial",
+  );
   assert.equal(deriveReviewCoverage({ ...clean, narrateFailed: true } as State), "failed");
   // Every expert failed and nothing substantive came back: the audit did not run.
   assert.equal(
@@ -575,7 +680,7 @@ test("deriveReviewCoverage: each recorded gap is partial, a missing run is faile
   );
 });
 
-test("applyMergeSignal: writes the derived confidence onto the review", () => {
+test("writeNarrateMergeSignal: writes the derived confidence onto the review", () => {
   const state = {
     findings: [finding({ severity: "follow-up" })],
     review: { summary: "s", inlineComments: [], confidence: "medium", telemetry: null },
@@ -583,37 +688,79 @@ test("applyMergeSignal: writes the derived confidence onto the review", () => {
   } as unknown as State;
   // The narrator said medium for follow-ups. With full coverage and no
   // blocker the derived signal is high.
-  applyMergeSignal(state);
+  writeNarrateMergeSignal(state);
   assert.equal(state.review?.confidence, "high");
   state.findings = [finding({ severity: "blocking" })];
-  applyMergeSignal(state);
+  writeNarrateMergeSignal(state);
   assert.equal(state.review?.confidence, "low");
 });
 
-test("composition: the narrate-stage badge and the summary-stage signal agree", () => {
-  // The checklist value (written at narrate) and the posted value
-  // (derived at summary) must come from the same inputs (PR #932 F2/F3).
-  const state = {
-    findings: [
-      finding({ id: "B1", severity: "blocking", path: "src/a.ts", line: 10 }),
-    ],
-    priorFindings: [],
-    review: {
-      summary: "s",
-      inlineComments: [],
-      confidence: "high",
-      telemetry: null,
-    },
-  } as unknown as State;
-  applyMergeSignal(state);
+function signalAgreement(state: State): {
+  checklist: string;
+  posted: ReturnType<typeof formatReviewAndVerdict>;
+} {
+  writeNarrateMergeSignal(state);
   const { excludeIds, carried } = signalBlockers(state);
   const posted = formatReviewAndVerdict(state.review!.summary, state.findings, {
     coverage: deriveReviewCoverage(state),
     carried,
     excludeIds,
   });
-  assert.equal(state.review!.confidence, posted.confidence);
+  return { checklist: state.review!.confidence, posted };
+}
+
+test("composition: a carried blocker plus a stamped same-path finding agrees", () => {
+  // The risky inputs: a carried blocker on the same path as an
+  // unrelated stamped finding, plus the coordinate exclusion. Both
+  // derivation points must keep the blocker (PR #932 F3).
+  const state = {
+    findings: [
+      finding({
+        id: "B1",
+        severity: "blocking",
+        path: "src/a.ts",
+        line: 50,
+        preExisting: true,
+      }),
+    ],
+    priorFindings: [
+      {
+        ...finding({ id: "old", severity: "blocking", path: "src/a.ts", line: 10 }),
+        status: "still-open",
+        rationale: "",
+      },
+    ],
+    review: { summary: "s", inlineComments: [], confidence: "high", telemetry: null },
+  } as unknown as State;
+  const { checklist, posted } = signalAgreement(state);
+  assert.equal(checklist, "low");
+  assert.equal(posted.confidence, "low");
   assert.equal(posted.verdict, "changes-requested");
+});
+
+test("composition: a partial-coverage run agrees on medium and commented", () => {
+  const state = {
+    findings: [],
+    priorFindings: [],
+    classifierDegraded: true,
+    review: { summary: "s", inlineComments: [], confidence: "high", telemetry: null },
+  } as unknown as State;
+  const { checklist, posted } = signalAgreement(state);
+  assert.equal(checklist, "medium");
+  assert.equal(posted.confidence, "medium");
+  assert.equal(posted.verdict, "commented");
+});
+
+test("composition: a clean run agrees on high and approved", () => {
+  const state = {
+    findings: [finding({ severity: "follow-up" })],
+    priorFindings: [],
+    review: { summary: "s", inlineComments: [], confidence: "medium", telemetry: null },
+  } as unknown as State;
+  const { checklist, posted } = signalAgreement(state);
+  assert.equal(checklist, "high");
+  assert.equal(posted.confidence, "high");
+  assert.equal(posted.verdict, "approved");
 });
 
 test("renderConvergenceBlock: null on a first review, names carried blockers", () => {
@@ -662,7 +809,11 @@ test("formatReviewAndVerdict: a downgraded finding keeps the badge and rows in a
     "",
     "Commented",
   ].join("\n");
-  const res = formatReviewAndVerdict(summary, downgraded, { coverage: "complete" });
+  const res = formatReviewAndVerdict(summary, downgraded, {
+    coverage: "complete",
+    carried: [],
+    excludeIds: NO_EXCLUSIONS,
+  });
   assert.equal(res.verdict, "approved");
   assert.equal(res.confidence, "high");
   assert.match(res.summary, /!\[F1 Follow-up\]/);
@@ -692,19 +843,29 @@ test("formatReviewAndVerdict: a folded blocking finding keeps the verdict conser
     "",
     "Commented",
   ].join("\n");
-  const res = formatReviewAndVerdict(summary, all, { coverage: "complete" });
+  const res = formatReviewAndVerdict(summary, all, {
+    coverage: "complete",
+    carried: [],
+    excludeIds: NO_EXCLUSIONS,
+  });
   assert.equal(res.verdict, "changes-requested", "the badge counts the folded blocking finding");
   assert.doesNotMatch(res.summary, /Blocking/, "the visible rows carry only the follow-up");
 });
 
 test("formatReviewAndVerdict: formats the body and derives the verdict together", () => {
-  const res = formatReviewAndVerdict(tableSummary(), findings(), { coverage: "complete" });
+  const res = formatReviewAndVerdict(tableSummary(), findings(), {
+    coverage: "complete",
+    carried: [],
+    excludeIds: NO_EXCLUSIONS,
+  });
   assert.match(res.summary, /!\[B1 Blocking\]/);
   assert.equal(res.verdict, "changes-requested");
   assert.equal(res.confidence, "low");
   // The clean complete-coverage path approves.
   const clean = formatReviewAndVerdict("## TL;DR\n\nAll clear.\n\nApproving", [], {
     coverage: "complete",
+    carried: [],
+    excludeIds: NO_EXCLUSIONS,
   });
   assert.equal(clean.verdict, "approved");
   assert.equal(clean.confidence, "high");

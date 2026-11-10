@@ -559,7 +559,8 @@ its closing token are recorded, never posted.
   `failedExperts`, `classifierDegraded`, `selectionDegradedReason`) and
   returns `complete`, `partial`, or `failed`. `signalBlockers(state)`
   returns the ids the pre-existing gate demoted and the carried
-  blockers that are not on a demoted coordinate (path and line).
+  blockers that are not the same concern as a demoted finding (same
+  path and coordinate, or same snippet when the line moved).
   `openBlockingCount` counts
   the open Blocking findings: non-issues are excluded, a pre-existing
   note is excluded, and a carried blocker counts unless a current
@@ -578,9 +579,11 @@ its closing token are recorded, never posted.
   its inline; counting it would undo that demotion. The note stays in
   the body, because the gate's own contract says the PR may still
   worsen unchanged code.
-- `applyMergeSignal` writes the signal at the end of the narrate stage,
-  so the checklist's write row (landed at ste-lint) shows the posted
-  value. The summary stage derives it again from the same inputs.
+- `writeNarrateMergeSignal` writes the checklist value at the end of
+  the narrate stage (the write row lands at ste-lint). The summary
+  stage re-derives the posted value from the final state and is the
+  authority; the two can differ if findings or coverage change between
+  the stages, and the posted value wins.
 - Carried blockers come from `state.priorFindings`: prior findings that
   are `still-open` and `blocking`. A `fixed` finding is terminal. A
   `not-verifiable` finding never blocks; it is carried as a note.
