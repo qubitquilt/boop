@@ -3175,6 +3175,75 @@ test("buildBoopPrompt strips YAML frontmatter from skill and review skills", asy
   assert.match(prompt, /contract body/);
 });
 
+// BOOP-472: the external-fact evidence rule must reach the narrator.
+// The multi-skill prompt does not inline the shared contract (it carries
+// only the dispatched skills), so the narrator's own Rules list is where
+// the instruction lands. Assert the shipped prompt text, not a fixture.
+// The literal is written here rather than imported so it pins all three
+// surfaces independently: a drift on any one of them fails.
+const EXTERNAL_FACT_RULE_SENTENCE =
+  "asserts how an external tool, service, protocol, or file format behaves " +
+  "must cite in-repo evidence (config, docs, lockfile, vendored source, or " +
+  "the diff itself) or be marked as an assumption";
+const EXTERNAL_FACT_MARKER =
+  "`Assumption: <claim> — not verified in this repo`";
+
+function normalizeWhitespace(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
+}
+
+function readShippedContract(): string {
+  return readFileSync(
+    fileURLToPath(
+      new URL(
+        "../../../../apps/k8s/base/runner-config/skills/boop/review/_contract.md",
+        import.meta.url,
+      ),
+    ),
+    "utf8",
+  );
+}
+
+test("buildBoopPrompt carries the external-fact evidence rule (BOOP-472)", async () => {
+  const fakeFs = makeFakeFs({
+    [`${paths.configSrc}/skills/boop/SKILL.md`]: "skill\n",
+  });
+  const prompt = normalizeWhitespace(
+    await buildBoopPrompt(baseCtx, { fs: fakeFs, execFile: () => {}, paths, log: () => {}, ...fastRetries }),
+  );
+  assert.match(prompt, /External facts:/);
+  assert.ok(prompt.includes(EXTERNAL_FACT_RULE_SENTENCE), "prompt must carry the canonical rule sentence");
+  assert.ok(prompt.includes(EXTERNAL_FACT_MARKER), "prompt must carry the assumption marker");
+  assert.match(prompt, /An unmarked, uncited external claim fails validation/);
+});
+
+// BOOP-472: the shared contract every expert inherits must carry the same
+// rule, so experts stop producing the shape instead of only having it
+// filtered. This reads the real catalog file from the repo.
+test("the shared review contract carries the external-fact rule (BOOP-472)", () => {
+  const contract = normalizeWhitespace(readShippedContract());
+  assert.match(contract, /## External facts/);
+  assert.ok(contract.includes(EXTERNAL_FACT_RULE_SENTENCE), "contract must carry the canonical rule sentence");
+  assert.ok(contract.includes(EXTERNAL_FACT_MARKER), "contract must carry the assumption marker");
+});
+
+// BOOP-472 review (BOOP-472-ai-1): the two shipped surfaces are edited
+// independently, so verify they still agree on the sentence and the
+// marker instead of only each matching its own file.
+test("the narrator prompt and the shared contract state the same external-fact rule (BOOP-472)", async () => {
+  const fakeFs = makeFakeFs({
+    [`${paths.configSrc}/skills/boop/SKILL.md`]: "skill\n",
+  });
+  const prompt = normalizeWhitespace(
+    await buildBoopPrompt(baseCtx, { fs: fakeFs, execFile: () => {}, paths, log: () => {}, ...fastRetries }),
+  );
+  const contract = normalizeWhitespace(readShippedContract());
+  assert.ok(prompt.includes(EXTERNAL_FACT_RULE_SENTENCE));
+  assert.ok(contract.includes(EXTERNAL_FACT_RULE_SENTENCE));
+  assert.ok(prompt.includes(EXTERNAL_FACT_MARKER));
+  assert.ok(contract.includes(EXTERNAL_FACT_MARKER));
+});
+
 test("buildBoopPrompt source preserves H5 ordering invariant", () => {
   // Lock the marker ordering at the source level too — even if a
   // future refactor extracts buildBoopPrompt's body to a helper, the

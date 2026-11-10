@@ -18,14 +18,15 @@
 // imperfect review beats no review.
 //
 // BOOP-92: the challenge is now one Decisions request carrying
-// three questions per surviving finding — `v_<id>` (the verdict),
+// four questions per surviving finding — `v_<id>` (the verdict),
 // `s_<id>` (the severity, applied only when the verdict is
-// `revised`), and `e_<id>` (is there enough evidence to judge it
-// at all?). Every question in a request is evaluated
-// independently against the same state, which is what makes N
-// findings cost one round trip.
+// `revised`), `e_<id>` (is there enough evidence to judge it at
+// all?), and `x_<id>` (is it an external-fact claim, and is that
+// claim cited in-repo or marked as an assumption?). Every question
+// in a request is evaluated independently against the same state,
+// which is what makes N findings cost one round trip.
 //
-// The third question is the point. The old prompt had no way to
+// The evidence question is the point. The old prompt had no way to
 // say "I have no useful signal", so a rubber-stamping model had
 // to fake a `confirmed` to express it; the 2026-09-09
 // higharc/canon#1 run spent 378 events confirming 10/10 findings
@@ -76,6 +77,12 @@ function stripRevisionAnnotation(body: string): string {
 
 export const VALIDATE_MAX_FINDINGS = 40;
 const VALIDATE_MAX_BODY_CHARS = 500;
+// BOOP-472: the external-fact question must see a citation or assumption
+// marker wherever it sits in the body. The shared state keeps the 500-char
+// excerpt for the other questions, but x_<i> gets a bounded full body so a
+// long finding's evidence is not cut away before the citation is read.
+// 4 KB matches the evidence pack's per-finding budget.
+const VALIDATE_MAX_EXTERNAL_BODY_CHARS = 4_000;
 
 // BOOP-66: per-expert stream-digest evidence caps. The digests
 // live at <streamsDir>/<expert>/<expert>.summary.md (BOOP-65);
@@ -198,6 +205,50 @@ export const VERDICT_CRITERIA: Record<string, string> = {
     "It is real but the reported severity overstates the risk; pair it with the correct severity. Do not revise a protected-subject finding downward on style grounds.",
 };
 
+// BOOP-472: the external-fact evidence rule. A finding that claims
+// behavior of a tool, service, protocol, or file format not defined in
+// the diff must cite in-repo evidence (config, docs, lockfile, vendored
+// source) or be marked as an assumption. The 20261102-150555 bench
+// retro (§4.7) traced 2 of 4 novel false positives to unmarked,
+// uncited external claims (a Codex skill-discovery path and a Codex
+// config format), so the challenge pass asks this per finding and an
+// `uncited` answer rejects the finding.
+//
+// The choice set is the single source of truth for the gate below:
+// `EXTERNAL_CLAIM_UNCITED` is typed from these keys, so renaming the
+// `uncited` key is a compile error instead of a silent no-op.
+const EXTERNAL_CLAIM_CRITERIA = {
+  no_external_claim:
+    "The finding asserts no behavior of an external tool, service, protocol, or file format; it is grounded entirely in this diff or repository.",
+  cited:
+    "The finding asserts external behavior AND cites the in-repo evidence for it (config, docs, lockfile, vendored source, or the diff itself).",
+  assumption:
+    "The finding asserts external behavior AND explicitly marks the claim as an assumption (`Assumption: <claim> — not verified in this repo`) rather than verified fact.",
+  uncited:
+    "The finding asserts external behavior with NO in-repo citation and NO assumption label — an unmarked, uncited external claim.",
+} as const satisfies Record<string, string>;
+
+type ExternalClaimChoice = keyof typeof EXTERNAL_CLAIM_CRITERIA;
+const EXTERNAL_CLAIM_UNCITED: ExternalClaimChoice = "uncited";
+
+// The canonical rule sentence shared with the narrator prompt
+// (`openrouter/prompt.ts`) and the review contract
+// (`review/_contract.md`). The x question renders it verbatim; each test
+// pins the literal independently so a drift on any surface fails.
+const EXTERNAL_FACT_RULE_SENTENCE =
+  "asserts how an external tool, service, protocol, or file format behaves " +
+  "must cite in-repo evidence (config, docs, lockfile, vendored source, or " +
+  "the diff itself) or be marked as an assumption";
+
+// The un-prefixed reason text handed to the verdict fold. `applyVerdicts`
+// stamps `validator: ` on the finding, so this is NOT the value a
+// consumer sees on `rejected_reason`.
+export const EXTERNAL_CLAIM_REASON_TEXT = "uncited external-fact claim";
+
+// The value that lands on a rejected finding's `rejected_reason`.
+// Derived from the text so the two cannot drift.
+export const EXTERNAL_CLAIM_REJECT_REASON = `validator: ${EXTERNAL_CLAIM_REASON_TEXT}`;
+
 // The four severities, as an ordered-ish choice. Applied only
 // when the verdict is `revised`, matching the existing contract.
 const SEVERITY_CRITERIA: Record<string, string> = {
@@ -237,6 +288,10 @@ type ValidateState = {
     location: string;
     title: string;
     body: string;
+    // BOOP-472: the full body when it exceeds the 500-char excerpt, so the
+    // x question can read a citation or assumption marker placed late.
+    // Absent when `body` already carries the whole finding.
+    externalBody?: string;
     // BOOP-316: deterministic ground truth for this finding (code window,
     // import context, identifier mentions, dependents). Absent when the
     // extractor could not build a pack — the validator then judges from
@@ -261,6 +316,11 @@ function buildValidateState(
     findings: findings.slice(0, VALIDATE_MAX_FINDINGS).map((f) => {
       const extracted = groundTruth.get(f.id);
       const prior = provenance[f.id];
+      const fullBody = f.body || "";
+      const externalBody =
+        fullBody.length > VALIDATE_MAX_BODY_CHARS
+          ? fullBody.slice(0, VALIDATE_MAX_EXTERNAL_BODY_CHARS)
+          : "";
       return {
         id: f.id,
         expert: f.expert,
@@ -269,7 +329,8 @@ function buildValidateState(
           ? `${f.path}${Number.isInteger(f.line) ? `:${f.line}` : ""}`
           : "(no location)",
         title: f.title,
-        body: (f.body || "").slice(0, VALIDATE_MAX_BODY_CHARS),
+        body: fullBody.slice(0, VALIDATE_MAX_BODY_CHARS),
+        ...(externalBody ? { externalBody } : {}),
         ...(extracted ? { groundTruth: extracted } : {}),
         ...(prior ? { priorVerdict: renderPriorVerdict(prior) } : {}),
       };
@@ -288,7 +349,7 @@ function buildValidateState(
  */
 
 /**
- * Three questions per finding, in one request.
+ * Four questions per finding, in one request.
  *
  * The ids are ours; the model never sees them, so each question
  * carries its full meaning and addresses its finding by index in
@@ -299,16 +360,32 @@ function buildValidateQuestions(
   state: ValidateState,
 ): Record<string, DecisionQuestion> {
   const questions: Record<string, DecisionQuestion> = {};
-  // BOOP-310: reasoning before verdict. Every evidence question leads,
-  // then every verdict, then every severity. The Decisions API judges
-  // each question independently, but the request order is what the
-  // model reads — committing a verdict before asking whether the
-  // evidence can support one is the failure this ordering removes.
+  // BOOP-310: reasoning before verdict. Every evidence question leads
+  // (`e_<i>` then `x_<i>`), then every verdict, then every severity.
+  // The Decisions API judges each question independently, but the
+  // request order is what the model reads — committing a verdict
+  // before asking whether the evidence can support one is the failure
+  // this ordering removes.
   state.findings.forEach((_finding, index) => {
     const ref = `\`findings[${index}]\``;
     questions[`e_${index}`] = {
       type: "noul",
       instructions: `Reason first: is there enough evidence in \`evidence\` (the experts' tool results) or, when present, ${ref}.groundTruth (the code at the claimed line, its imports, identifier mentions, and dependents) to judge the finding at ${ref}, as opposed to judging it from the finding text alone?`,
+    };
+  });
+  state.findings.forEach((_finding, index) => {
+    const ref = `\`findings[${index}]\``;
+    questions[`x_${index}`] = {
+      type: "choice",
+      instructions:
+        `For the finding at ${ref}: a finding that ${EXTERNAL_FACT_RULE_SENTENCE} ` +
+        "(`Assumption: <claim> — not verified in this repo`). The body at " +
+        `${ref}.body is an excerpt; when ${ref}.externalBody is present it ` +
+        "carries the longer body. Read both before deciding. Does this " +
+        "finding assert an external fact, and if so does it cite that " +
+        "evidence anywhere in the body or carry the assumption marker? An " +
+        "unmarked, uncited external claim fails validation.",
+      criteria: EXTERNAL_CLAIM_CRITERIA,
     };
   });
   state.findings.forEach((_finding, index) => {
@@ -344,6 +421,28 @@ async function llmPass(
   }));
   const env = deps.env ?? {};
   if (!isDecisionEnabled("verdict", env)) return confirmed;
+  try {
+    return await llmPassOnce(findings, ctx, deps, env, confirmed);
+  } catch (err) {
+    // BOOP-472 review: the fail-forward promise covers the whole pass, not
+    // only the decide call — resolveDecider, the evidence extractor, and
+    // the response fold can throw too.
+    deps.log?.("validate", "challenge pass failed; fail-forward confirm", {
+      err: String(err instanceof Error ? err.message : err),
+    });
+    return confirmed;
+  }
+}
+
+// llmPassOnce is the challenge body, kept behind llmPass's catch so every
+// failure path returns the confirmed fallback.
+async function llmPassOnce(
+  findings: Finding[],
+  ctx: Ctx,
+  deps: Deps,
+  env: Record<string, string | undefined>,
+  confirmed: FindingVerdict[],
+): Promise<FindingVerdict[]> {
   // BOOP-66: ground the challenge in the experts' own tool
   // results when their stream digests are on disk.
   const experts = [...new Set(findings.map((f) => f.expert).filter(Boolean))];
@@ -392,6 +491,41 @@ async function llmPass(
     const choiceAnswer =
       verdictAnswer?.type === "choice" ? verdictAnswer : undefined;
     const verdict = readVerdict(choiceAnswer);
+    // BOOP-472: the external-fact evidence rule. A finding that asserts
+    // external behavior without citing in-repo evidence or marking an
+    // assumption is the novel-false-positive shape the 20261102-150555
+    // retro isolated — it fails validation here, so it never reaches the
+    // narrator.
+    //
+    // The gate never overrides an explicit `confirmed` verdict. The
+    // verdict path applies the challenge's do-not-delete rules (protected
+    // subjects, "a wrong comment is cheap, a deleted right one is not");
+    // a single `uncited` answer must not delete what that path just kept.
+    // It still applies when the verdict is `revised`, `rejected`, or
+    // missing, so an uncited claim the challenge did not confirm is
+    // rejected. The check also follows its own policy entry (see
+    // DECISION_POLICY.external_claim for why it is separate from
+    // `evidence`), so it honors both `BOOP_DECISION_EXTERNAL_CLAIM` and
+    // that entry's threshold. Absent or non-`uncited` answers change
+    // nothing (fail-forward).
+    const externalAnswer = response.answers[`x_${index}`];
+    if (
+      verdict !== "confirmed" &&
+      isDecisionEnabled("external_claim", env) &&
+      externalAnswer?.type === "choice" &&
+      externalAnswer.choice === EXTERNAL_CLAIM_UNCITED &&
+      clearsThreshold(externalAnswer, "external_claim", env)
+    ) {
+      deps.log?.("validate", "finding asserts an uncited external fact; rejected", {
+        id: finding.id,
+      });
+      verdicts.push({
+        id: finding.id,
+        verdict: "rejected",
+        reason: EXTERNAL_CLAIM_REASON_TEXT,
+      });
+      return;
+    }
     if (!verdict) {
       verdicts.push({ id: finding.id, verdict: "confirmed", reason: VALIDATOR_FALLBACK_REASON });
       return;

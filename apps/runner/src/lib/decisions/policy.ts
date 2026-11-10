@@ -43,6 +43,11 @@ export type DecisionName =
   // BOOP-92 — validator.
   | "verdict"
   | "evidence"
+  // BOOP-472 — the validator's external-fact citation question. It rides
+  // the verdict request (no second call), but its policy entry is its own
+  // so its threshold can be tuned apart from `evidence` and its
+  // `BOOP_DECISION_EXTERNAL_CLAIM` switch can disable the gate alone.
+  | "external_claim"
   // BOOP-317 — the independent adversary pass.
   | "adversary"
   // BOOP-93 — decisions behind prose stages.
@@ -105,6 +110,20 @@ export const DECISION_POLICY: Record<DecisionName, DecisionPolicy> = {
   pr_type: { enabled: true, minConfidence: 0.5 },
   verdict: { enabled: true, minConfidence: 0.5 },
   evidence: { enabled: true, minConfidence: 0.6 },
+  // BOOP-472: the external-fact deletion gate, so the bar is conservative.
+  // `x_<i>` is a four-way choice, where `confidence` means how concentrated
+  // the distribution is; `evidence` is a noul, where the number is the
+  // probability of yes. They stay separate entries so a routine change to
+  // one threshold leaves the other where it was — editing this entry alone
+  // does not move `evidence`, and the reverse holds too. The global
+  // `BOOP_DECISION_MIN_CONFIDENCE` override is the exception: it applies
+  // to every entry at once.
+  //
+  // The value starts at the `evidence` bar to preserve the behavior of the
+  // first landing. No answer-level recorder persists `x_<i>` confidences
+  // yet (the `decisions:verdict` lens row carries model/tokens/cost only),
+  // so this is a code default until such a recorder exists.
+  external_claim: { enabled: true, minConfidence: 0.6 },
   // BOOP-317: default-on like the validator; the asymmetry of a wrong
   // drop means a high bar. An AI-generated PR lowers it in code (not
   // here) because a hallucinated finding is the likelier failure.
