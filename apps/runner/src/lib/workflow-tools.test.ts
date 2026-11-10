@@ -9,7 +9,7 @@ import {
   checkpointSubStage,
 } from "./workflow.ts";
 import { affectedTestsMessage } from "./setup.ts";
-import { AFFECTED_FILES_CAP } from "./tokenade_index.ts";
+import { AFFECTED_FILES_CAP } from "./tokenade_affected_tests.ts";
 import { buildAgentTools } from "./tools.ts";
 import { selectRuleBindings } from "./rules/rules.ts";
 import type { Ctx } from "../types.ts";
@@ -454,7 +454,7 @@ test("narrate renders a truncated affected-test answer as partial", async () => 
 
 test("the structural stage marks a capped change set, and the narrator receives it", async () => {
   // This drives the real sub-stage: reverting
-  // `state.affectedTestsTruncated = affected.truncated` must fail here.
+  // `state.affectedTestsTruncated = affected.inputCapped` must fail here.
   const changed = Array.from({ length: AFFECTED_FILES_CAP + 1 }, (_, i) => `src/f${i}.ts`);
   const deps = tokenadeIndexDeps({ present: true });
   deps.execFile = (async (cmd: string, args: string[]) => {

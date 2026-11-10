@@ -54,7 +54,8 @@
 // be able to edit the manifest mid-review.
 
 import path from "node:path";
-import { AFFECTED_FILES_CAP, INDEX_STATE_DIRS } from "./tokenade_index.ts";
+import { AFFECTED_FILES_CAP } from "./tokenade_affected_tests.ts";
+import { INDEX_STATE_DIRS } from "./tokenade_index.ts";
 import type { Ctx, ExecFileLike, FsLike } from "../types.ts";
 
 // parseSetupYaml is a small YAML subset parser scoped to the

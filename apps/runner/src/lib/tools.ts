@@ -724,7 +724,10 @@ function codeSearchTool(
             callers: rel.callers,
             callersKnown: rel.callersKnown,
             callersTotal: rel.callersTotal,
-            truncated: rel.truncated,
+            outputTruncated: rel.outputTruncated,
+            failed: false,
+            notFound: false,
+            invalid: false,
           }
         : {
             symbol,
@@ -732,9 +735,10 @@ function codeSearchTool(
             callers: [],
             callersKnown: false,
             callersTotal: 0,
-            truncated: false,
+            outputTruncated: false,
             failed: lookup.status === "failed",
             notFound: lookup.status === "not-found",
+            invalid: lookup.status === "invalid",
           };
       // BOOP-19: capture like run_command does. Fire-and-forget;
       // observability, not correctness. The stdout we record is the

@@ -804,7 +804,10 @@ test("code_search returns definitions and callers, with the caller total", async
   assert.equal(out.definitions[0].filePath, "src/lib/git.ts");
   assert.equal(out.callers[0].filePath, "src/lib/workflow.ts");
   assert.equal(out.callersTotal, 1);
-  assert.notEqual(out.notFound, true);
+  assert.equal(out.failed, false);
+  assert.equal(out.notFound, false);
+  assert.equal(out.invalid, false);
+  assert.equal(out.outputTruncated, false);
   // The index does not report callees, so the result has no such field.
   assert.equal("callees" in out, false);
   // The CLI, not an MCP server.
@@ -816,14 +819,27 @@ test("code_search reports notFound rather than throwing on an unknown symbol", a
   const tools = buildTools({ execFile: fn, deps: { tokenadeIndexAvailable: true } });
   const out = await findTool(tools, "code_search").execute({ symbol: "nope" });
   assert.equal(out.notFound, true);
+  assert.equal(out.failed, false);
+  assert.equal(out.invalid, false);
   assert.deepEqual(out.callers, []);
+});
+
+test("code_search reports a malformed answer as failed, not notFound", async () => {
+  const { fn } = codeSearchExecFake({ "query:cloneRepo": {} });
+  const tools = buildTools({ execFile: fn, deps: { tokenadeIndexAvailable: true } });
+  const out = await findTool(tools, "code_search").execute({ symbol: "cloneRepo" });
+  assert.equal(out.failed, true);
+  assert.equal(out.notFound, false);
+  assert.equal(out.invalid, false);
 });
 
 test("code_search refuses a flag-shaped symbol without spawning anything", async () => {
   const { fn, calls } = codeSearchExecFake({});
   const tools = buildTools({ execFile: fn, deps: { tokenadeIndexAvailable: true } });
   const out = await findTool(tools, "code_search").execute({ symbol: "--stdin" });
-  assert.equal(out.notFound, true);
+  assert.equal(out.invalid, true, "an unusable input is not an absent symbol");
+  assert.equal(out.notFound, false);
+  assert.equal(out.failed, false);
   assert.equal(calls.length, 0);
 });
 

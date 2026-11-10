@@ -1,18 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import {
-  AFFECTED_FILES_CAP,
-  buildTokenadeBriefing,
-  buildTokenadeIndex,
-  basenameSymbolCandidates,
-  INDEX_STATE_DIRS,
-  tokenadeAffectedTests,
-  tokenadeIndexDbSize,
-  tokenadeLookup,
-  TOKENADE_BIN,
-  TOKENADE_BRIEFING_CAP_BYTES,
-} from "./tokenade_index.ts";
+import { TOKENADE_BIN } from "./tokenade_cli.ts";
+import { AFFECTED_FILES_CAP, tokenadeAffectedTests } from "./tokenade_affected_tests.ts";
+import { basenameSymbolCandidates, buildTokenadeBriefing, TOKENADE_BRIEFING_CAP_BYTES } from "./tokenade_briefing.ts";
+import { INDEX_STATE_DIRS, buildTokenadeIndex, tokenadeIndexDbSize, tokenadeLookup } from "./tokenade_index.ts";
 
 // BOOP-107/BOOP-109 (now Tokenade): the structural index wrapper.
 //
@@ -193,7 +185,7 @@ test("a hits array whose entries are all malformed is failed, not not-found", as
 test("a name that could be read as a flag is refused before any call", async () => {
   const { fn, calls } = stubExec({ query: QUERY_PAYLOAD });
   for (const bad of ["-p", "--json", "a b", "x;rm", "", "../etc", "1abc", "a/b"]) {
-    assert.equal((await tokenadeLookup(fn, REPO, bad)).status, "not-found", `refused: ${JSON.stringify(bad)}`);
+    assert.equal((await tokenadeLookup(fn, REPO, bad)).status, "invalid", `refused: ${JSON.stringify(bad)}`);
   }
   assert.equal(calls.length, 0, "no subprocess for an unsafe name");
 });
@@ -202,7 +194,7 @@ test("a Unicode identifier is a valid name; a leading dash never is", async () =
   const { fn, calls } = stubExec({ query: QUERY_PAYLOAD });
   assert.equal((await tokenadeLookup(fn, REPO, "見出し")).status, "ok", "non-ASCII identifiers resolve");
   assert.deepEqual(calls[0]!.args, ["query", "見出し", "--json"]);
-  assert.equal((await tokenadeLookup(fn, REPO, "-見出し")).status, "not-found");
+  assert.equal((await tokenadeLookup(fn, REPO, "-見出し")).status, "invalid");
 });
 
 test("a malformed query payload is a failed lookup", async () => {
@@ -250,6 +242,20 @@ test("a file the PR deletes does not void the affected-test answer", async () =>
   assert.deepEqual(calls[0]!.args, ["impact", "src/a.ts", "--json"]);
   assert.deepEqual(result.tests, ["src/a.test.ts"]);
   assert.equal(result.status, "ok");
+});
+
+test("a stat error on a changed file fails the lookup instead of dropping it", async () => {
+  // EACCES is not a deletion. Reporting the rest as complete would hide
+  // this file's tests.
+  const eacces = {
+    stat: async () => {
+      throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+    },
+  };
+  const { fn } = stubExec({ impact: { dependents: ["src/a.test.ts"] } });
+  const result = await tokenadeAffectedTests(fn, REPO, ["src/a.ts"], eacces);
+  assert.deepEqual(result.tests, []);
+  assert.equal(result.status, "failed");
 });
 
 test("a seam with no stat keeps every changed path", async () => {
@@ -359,14 +365,22 @@ test("affected tests: no changed files means no subprocess", async () => {
   const { fn, calls } = stubExec({});
   const result = await tokenadeAffectedTests(fn, REPO, [], presentFs);
   assert.deepEqual(result.tests, []);
-  assert.equal(result.truncated, false);
+  assert.equal(result.inputCapped, false);
   assert.equal(calls.length, 0);
 });
 
-test("affected tests: a flag-shaped path is never passed to the CLI", async () => {
-  const { fn, calls } = stubExec({ impact: { dependents: [] } });
-  await tokenadeAffectedTests(fn, REPO, ["--stdin", "src/a.ts"], presentFs);
-  assert.deepEqual(calls[0]!.args, ["impact", "src/a.ts", "--json"]);
+test("a flag-shaped path is prefixed, never passed as a flag", async () => {
+  const { fn, calls } = stubExec({
+    impact: {
+      files: [
+        { file: "./--stdin", dependents: [] },
+        { file: "src/a.ts", dependents: [] },
+      ],
+    },
+  });
+  const result = await tokenadeAffectedTests(fn, REPO, ["--stdin", "src/a.ts"], presentFs);
+  assert.deepEqual(calls[0]!.args, ["impact", "./--stdin", "src/a.ts", "--json"]);
+  assert.equal(result.status, "ok");
 });
 
 test("a changed set past the query cap says so and keeps its test files", async () => {
@@ -377,7 +391,7 @@ test("a changed set past the query cap says so and keeps its test files", async 
     impact: { files: queried.map((file) => ({ file, dependents: [] })) },
   });
   const result = await tokenadeAffectedTests(fn, REPO, changed, presentFs);
-  assert.equal(result.truncated, true, "the tail must be reported, not silently dropped");
+  assert.equal(result.inputCapped, true, "the tail must be reported, not silently dropped");
   assert.deepEqual(result.tests, ["src/late.test.ts"], "a changed test past the cap is still included");
   assert.equal(result.status, "ok");
   // impact + the capped files + --json.
@@ -476,8 +490,11 @@ test("briefing does not mix definitions from another file into a resolved symbol
           { kind: "fn", name: "parse", file: "src/parse.ts", line: 4 },
           { kind: "fn", name: "parse", file: "src/other/parse.ts", line: 9 },
         ],
-        callers: [],
-        callers_total: 0,
+        callers: [
+          { name: "useA", file: "src/useA.ts", line: 2 },
+          { name: "useOther", file: "src/other/useOther.ts", line: 3 },
+        ],
+        callers_total: 2,
       }),
       exitCode: 0,
     };
@@ -486,9 +503,12 @@ test("briefing does not mix definitions from another file into a resolved symbol
   assert.ok(b);
   assert.match(b.text, /\(src\/parse\.ts:4\)/);
   assert.doesNotMatch(b.text, /src\/other\/parse\.ts/);
-  // Callers are name-keyed by the CLI, so the line must say they may
-  // belong to another definition with the same name.
-  assert.match(b.text, /callers matched by name across 2 definitions/);
+  // Callers are name-keyed by the CLI, so no caller path is shown: one
+  // belongs to this definition and one to the other, and the index
+  // cannot tell them apart.
+  assert.match(b.text, /callers not attributable: the name has 2 definitions/);
+  assert.doesNotMatch(b.text, /src\/useA\.ts/);
+  assert.doesNotMatch(b.text, /src\/other\/useOther\.ts/);
 });
 
 test("briefing says when every lookup failed instead of returning null", async () => {

@@ -686,7 +686,7 @@ export type State = {
   // BOOP-108: the structural briefing before it is rendered into a
   // prompt block. Present only when this run's Tokenade index built
   // and resolved at least one symbol; absent otherwise, and silent.
-  tokenadeIndexBriefing?: import("./lib/tokenade_index.ts").TokenadeBriefing;
+  tokenadeIndexBriefing?: import("./lib/tokenade_briefing.ts").TokenadeBriefing;
 
   // BOOP-299: what the `learnings` sub-stage read off the
   // receiver, and what the `reflection` sub-stage needs to decide

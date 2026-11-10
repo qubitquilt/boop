@@ -40,7 +40,8 @@ import {
   generateWalkthrough as defaultGenerateWalkthrough,
   startsWithPlaceholderSentinel,
 } from "./walkthrough.ts";
-import { AFFECTED_FILES_CAP, buildTokenadeBriefing, tokenadeAffectedTests } from "./tokenade_index.ts";
+import { AFFECTED_FILES_CAP, tokenadeAffectedTests } from "./tokenade_affected_tests.ts";
+import { buildTokenadeBriefing } from "./tokenade_briefing.ts";
 import { collectCoChange, renderCoChangeBlock } from "./cochange.ts";
 import {
   LEARNINGS_MAX_LINES,
@@ -773,13 +774,13 @@ export async function structuralContextSubStage(ctx: Ctx, deps: Deps, _overrides
   state.affectedTestsFailed = affectedFailed;
   // A failed lookup is not a partial success: the cap caveat would
   // describe an analyzed prefix that never existed.
-  state.affectedTestsTruncated = !affectedFailed && affected.truncated;
+  state.affectedTestsTruncated = !affectedFailed && affected.inputCapped;
   if (affectedFailed) {
     deps.log(TAG_CODE_GRAPH, "affected-test lookup failed; no affected tests reported", {
       dir: repoDir,
       changed: changed.length,
     });
-  } else if (affected.truncated) {
+  } else if (affected.inputCapped) {
     deps.log(TAG_CODE_GRAPH, "affected-test lookup truncated to the first changed files", {
       changed: changed.length,
       cap: AFFECTED_FILES_CAP,
