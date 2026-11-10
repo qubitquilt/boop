@@ -784,8 +784,9 @@ ctx.priorFindingsBlock
                   "A 'fixed' finding is acknowledged — say so in the summary. " +
                   "A 'still open' finding should be re-emitted as a current finding if the " +
                   "surrounding concern still applies, with a note that the prior review flagged it. " +
-                  "A 'not verifiable' finding should be re-checked by walking the current diff; treat it " +
-                  "as if it were a new finding.",
+                  "A 'not verifiable' finding was not shown to be wrong, so do not re-raise it as new. " +
+                  "Name it as carried from the last review and say it could not be checked mechanically; " +
+                  "raise it as a current finding only if the current diff shows the concern still applies.",
                 "",
               ].join("\n")
             : "",

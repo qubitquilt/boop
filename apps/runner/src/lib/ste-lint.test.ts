@@ -1,7 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { lint, lintReview, summarize } from "./ste-lint.ts";
+import {
+  countAdvisory,
+  countDrift,
+  lint,
+  lintReview,
+  proseLines,
+  summarize,
+} from "./ste-lint.ts";
 
 // STE (Simplified Technical English) linter tests.
 //
@@ -119,6 +126,143 @@ test("summarize flattens reports into one violation list", () => {
   assert.equal(flat.length, 2);
   assert.equal(flat[0].surface, "summary");
   assert.equal(flat[1].surface, "inline-1");
+});
+
+// --- Pass 1: AI tells ----------------------------------------------------
+
+test("lint flags the not-X-but-Y contrast and names its rule", () => {
+  const r = lint("This is not just a cache, it is a new layer.");
+  const tell = r.violations.find((v) => v.kind === "ai-tell");
+  assert.ok(tell, "expected an ai-tell violation");
+  assert.equal(tell.rule, "§1");
+  assert.equal(tell.weight, "hard");
+});
+
+test("lint flags a run-up, a dramatic closer, and chatbot residue", () => {
+  assert.ok(
+    lint("Let's dive into the retry logic.").violations.some(
+      (v) => v.kind === "ai-tell" && v.rule === "§4",
+    ),
+  );
+  assert.ok(
+    lint("That's the real win.").violations.some(
+      (v) => v.kind === "ai-tell" && v.rule === "§2",
+    ),
+  );
+  assert.ok(
+    lint("Great question! The runner retries.").violations.some(
+      (v) => v.kind === "ai-tell" && v.rule === "§22",
+    ),
+  );
+});
+
+test("lint flags a shallow -ing rider and a stacked hedge", () => {
+  assert.ok(
+    lint("The runner retries the write, ensuring the line lands.").violations.some(
+      (v) => v.kind === "ai-tell" && v.rule === "§15",
+    ),
+  );
+  assert.ok(
+    lint("This could potentially drop the tail.").violations.some(
+      (v) => v.kind === "ai-tell" && v.rule === "§9",
+    ),
+  );
+});
+
+test("lint flags a dash used as glue and a curly quote", () => {
+  const dash = lint("The migration — which took six weeks — is done.");
+  assert.ok(dash.violations.some((v) => v.kind === "dash" && v.rule === "§8"));
+  const quote = lint('The flag is “true” by default.');
+  assert.ok(
+    quote.violations.some((v) => v.kind === "curly-quotes" && v.rule === "§21"),
+  );
+});
+
+test("lint flags AI words with the §12 rule", () => {
+  const r = lint("This is a seamless and pivotal change.");
+  const words = r.violations
+    .filter((v) => v.kind === "marketing-adjective")
+    .map((v) => v.match);
+  assert.ok(words.includes("seamless"));
+  assert.ok(words.includes("pivotal"));
+  assert.ok(
+    r.violations
+      .filter((v) => v.kind === "marketing-adjective")
+      .every((v) => v.rule === "§12"),
+  );
+});
+
+// --- Pass 2: STE80 structure --------------------------------------------
+
+test("lint flags a paragraph over six sentences (S13)", () => {
+  const paragraph = [
+    "The runner reads the config.",
+    "It checks the schema.",
+    "It starts the server.",
+    "It waits for the port.",
+    "It logs the address.",
+    "It serves the request.",
+    "It stops on a signal.",
+  ].join(" ");
+  const r = lint(paragraph);
+  const p = r.violations.find((v) => v.kind === "paragraph-length");
+  assert.ok(p, "expected a paragraph-length violation");
+  assert.equal(p.rule, "S13");
+  assert.equal(p.limit, 6);
+});
+
+test("lint keeps the sentence caps and names the S2 rule", () => {
+  const long =
+    "The runner reads the last block it finds, then parses the assistant text for the structured summary inline comments confidence and end markers before it surfaces the result to the operator log line";
+  const r = lint(long);
+  const longSentences = r.violations.filter((v) => v.kind === "long-sentence");
+  assert.ok(longSentences.length > 0, "expected long-sentence violation");
+  assert.equal(longSentences[0].rule, "S2");
+  assert.equal(longSentences[0].limit, MAX_INSTRUCTION_CAP);
+});
+
+// --- Markdown is protected ----------------------------------------------
+
+test("proseLines masks inline code, links, and URLs", () => {
+  const [line] = proseLines("Set `it's` in [the guide](https://example.com/a—b).");
+  assert.ok(line);
+  assert.doesNotMatch(line, /it's/);
+  assert.doesNotMatch(line, /—/);
+  assert.match(line, /the guide/);
+});
+
+test("lint ignores code spans, fenced blocks, and URLs", () => {
+  assert.equal(
+    countDrift([lint("Set `don't` as the default.")]),
+    0,
+    "a contraction inside inline code is not prose",
+  );
+  assert.equal(
+    countDrift([lint("```\nconst x = 'seamless'; // don't\n```")]),
+    0,
+    "a fenced block is not prose",
+  );
+  assert.equal(
+    countDrift([lint("See https://example.com/a—b for the detail.")]),
+    0,
+    "a dash inside a URL is not a dash",
+  );
+});
+
+// --- Weights -------------------------------------------------------------
+
+test("countDrift counts hard rules only; advisories are reported separately", () => {
+  const review = lint("The outage was linked to the DNS change.");
+  assert.equal(countDrift([review]), 0, "§14 is weak alone and must not count");
+  assert.equal(countAdvisory([review]), 1);
+  // A hard tell in the same prose counts.
+  assert.equal(countDrift([lint("Great question! It's fine.")]), 2);
+});
+
+test("summarize still returns both weights for the dashboard and log", () => {
+  const flat = summarize([lint("The outage was linked to the DNS change.")]);
+  assert.equal(flat.length, 1);
+  assert.equal(flat[0]?.weight, "advisory");
 });
 
 const MAX_INSTRUCTION_CAP = 22;

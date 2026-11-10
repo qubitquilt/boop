@@ -58,7 +58,9 @@ The SUMMARY is the single PR comment posted under the
   positive observations. Genuine praise, not filler.
 
 Close with a single line: `Approving` | `Changes
-requested` | `Commented`. One token. The merge signal.
+requested` | `Commented`. One token. The runner strips it and derives
+the posted verdict from the findings and coverage, so write the token
+that matches the findings.
 
 ---
 
@@ -94,20 +96,18 @@ the section empty. Do not pad it.
 
 # The CONFIDENCE line
 
-One of `high`, `medium`, or `low`. The runner surfaces
-this as a small badge above the review body so the
-author can scan the merge signal before reading the
-prose.
+One of `high`, `medium`, or `low`. The runner records this value for
+comparison and posts a badge derived from the findings and coverage.
+The badge is the merge signal: is the change safe to merge against its
+intended behavior?
 
 | Value | Meaning |
 |---|---|
-| `high` | Boop walked every lens, found nothing that would survive an honest "I disagree," or only Optional findings. Ready to merge. |
-| `medium` | Boop found Follow-ups worth addressing but no Blocking findings. Mergeable; the author should look at the Follow-ups before the next change. |
-| `low` | Boop found at least one Blocking finding, or multiple lenses flagged the same concern, or the audit could not cover a meaningful slice of the diff (missing fixtures, no test runner reachable). Not safe to merge without changes. |
+| `high` | The run covered the change and no Blocking finding is open. Follow-ups and Optional findings are listed and do not lower it. |
+| `medium` | No Blocking finding is open, but coverage was partial (an expert or chunk failed, or classification degraded). |
+| `low` | A Blocking finding is open, or the audit did not run. Not safe to merge without changes. |
 
-A missing or unrecognized CONFIDENCE value defaults to
-`medium` so older or non-conforming model output still
-posts. The runner surfaces whatever value lands.
+A missing or unrecognized CONFIDENCE value does not block a review.
 
 ---
 
@@ -165,24 +165,35 @@ exhausted. The polisher rewrites only the offending spans. The
 LLM is the source of truth; the linter surfaces drift and the
 polisher perfects it.
 
-The mechanical rules the runner enforces:
+The linter follows the two-pass STE80 method. Pass 1 removes AI
+tells (`§n`); Pass 2 fixes the sentence that is left (`Sn`).
 
-- **No contractions** — `it's`, `don't`, `can't`, etc.
-  The narrator writes `it is`, `do not`, `cannot`.
-- **No semicolons** — two sentences instead.
-- **No marketing adjectives** — `seamless`, `robust`,
-  `powerful`, `cutting-edge`, `effortless`, `world-class`,
-  `next-generation`, `revolutionary`.
-- **Sentence length** — instructions under 22 words,
-  descriptive prose under 27. The mechanical linter is the source
-  of truth for these caps; the narrator writes prose under them
-  and the polisher loop perfects any drift.
+Pass 1, hard unless noted:
 
-Active voice, plain verbs, and one-name-per-thing are
-not auto-checked (they need a semantic parser the runner
-does not have). The Voice Contract in `SKILL.md` is the
-authoritative source for those rules; the polisher is the
-guard rail for the mechanical ones.
+- **§1** not-X-but-Y; **§2** dramatic closers; **§3** deep-sounding
+  sayings; **§4** run-ups; **§5** arguing with no one.
+- **§8** dashes used as glue. No em dashes, en dashes, or spaced
+  double hyphens in prose. Code, paths, and URLs are exempt.
+- **§9** stacked hedges; **§13** inflated significance; **§15**
+  shallow `-ing` riders; **§17** vague authority; **§21** curly
+  quotes; **§22** chatbot residue; **§23** knowledge-limit hedges.
+- **§12** AI words: `seamless`, `robust`, `powerful`, `leverage`,
+  `cutting-edge`, `world-class`, `pivotal`, `serves as`, `boasts`.
+- **§14** vague association is advisory. It is listed for the
+  polisher but never counts toward the threshold.
+
+Pass 2:
+
+- **S2** sentence length. Instructions under 22 words, descriptive
+  prose under 27.
+- **S13** paragraph length. Six sentences at most.
+- **S15** no semicolons; no contractions (`it's` becomes `it is`).
+
+Active voice, simple tenses, plain verbs, and one-name-per-thing are
+checked by the Voice Contract in `SKILL.md`, not mechanically: they
+need a semantic parser the runner does not have. The linter is the
+guard rail for the rules above, and the polisher rewrites what it
+flags.
 
 ---
 

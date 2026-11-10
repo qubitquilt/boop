@@ -134,7 +134,8 @@ Three pieces shape the multi-expert dispatch:
   partial-failure narrative at confidence `low` (BOOP-342). A
   degraded classification is surfaced to the author: the narrate
   stage adds a coverage gap, appends a visible footer naming the
-  tier default skill set, and caps review confidence at `medium`.
+  tier default skill set, and records partial coverage, so the merge
+  signal is at most `medium` (see "The merge signal" below).
 
 - **Per-skill brief** — each dispatched skill gets a
   deterministic, facet-specific handoff (zero extra LLM
@@ -488,7 +489,7 @@ small one: when the shape is missing too, the summary says the
 change set's size was never measured rather than that it did not
 need to be. The dispatch carries on either way — the experts still
 run; only the coverage statement is skipped, and the review's
-confidence is capped, because the change set did not get the
+coverage is partial, because the change set did not get the
 coverage a chunked review would have had. The model routing
 (BOOP-309) and the review depth (BOOP-329) still have a size to
 work from.
@@ -539,14 +540,13 @@ files of a failed chunk, the chunks the time budget did not reach,
 and the files the chunk budget never covered are three different
 facts.
 
-The confidence follows the gaps. A chunk that failed entirely caps
-the review's confidence at "medium" — a review with a hole in it does
-not claim "high". When **no** chunk ran, the review is the
-partial-failure case: confidence "low", the same contract the QUB-1
-placeholder uses for a panel that failed outright. The experts of a
-chunk that threw are recorded as failed, so the narrator takes the
-partial-failure path rather than the clean "no findings means
-approval" one.
+The coverage follows the gaps. A chunk that failed entirely, or a file
+the chunk budget never reached, makes coverage partial — a review with
+a hole in it does not claim "high". When **no** chunk ran, coverage is
+failed, the same contract the QUB-1 placeholder uses for a panel that
+failed outright. The experts of a chunk that threw are recorded as
+failed, so the narrator takes the partial-failure path rather than the
+clean "no findings means approval" one.
 
 The chunks run in series and each one runs the whole panel, so the
 dispatch has a **time budget**: `BOOP_CHUNK_TIME_BUDGET_MS` (default
@@ -2342,18 +2342,53 @@ the checklist rather than skipping a row.
 ## STE polish (sub-workflow: `ste-lint-mechanical` + `ste-lint-polisher`)
 
 After `parseReviewOutput`, the review sub-workflow's last two
-stages drive the mechanical STE rules (no contractions, no
-semicolons, no marketing adjectives, sentence-length cap) to the
-configured threshold. They replace the old single-pass `lib/ste-lint.ts`
-log-and-skip behaviour with a dedicated agent + adaptive loop.
+stages drive the mechanical STE rules to the configured threshold.
+They replace the old single-pass `lib/ste-lint.ts` log-and-skip
+behaviour with a dedicated agent + adaptive loop.
+
+The rule set is the two-pass STE80 method
+([Dodaios/ste80-humanizer](https://github.com/Dodaios/ste80-humanizer),
+after Karpathy's "80% of the way to ASD-STE100"):
+
+- **Pass 1, AI tells (`§n`).** Staged contrasts (`§1`), dramatic
+  closers (`§2`), deep-sounding sayings (`§3`), run-ups (`§4`),
+  arguments with no one (`§5`), dashes used as glue (`§8`), stacked
+  hedges (`§9`), AI words (`§12`), inflated significance (`§13`),
+  shallow `-ing` riders (`§15`), vague authority (`§17`), curly
+  quotes (`§21`), chatbot residue (`§22`), knowledge-limit hedges
+  (`§23`).
+- **Pass 2, STE80 structure (`Sn`).** One idea per sentence and the
+  22 / 27 word caps (`S2`), six sentences per paragraph (`S13`), no
+  semicolons and no contractions (`S15`), active voice and simple
+  tenses.
+
+**Hard versus advisory.** A hard rule is one a careful writer rarely
+breaks on purpose; one sighting counts toward the budget. An advisory
+rule is the method's "weak alone": `§14` vague association is the one
+in the set today. Advisory violations are listed for the polisher but
+never count toward the threshold, so a style opinion cannot spend an
+iteration or trip the small-drift band. `countDrift` is the single
+owner of the number; `countAdvisory` reports the rest.
+
+**Markdown is protected.** `proseLines` masks fenced blocks, inline
+code, link targets, and URLs before any rule runs, so a contraction
+inside a code span or a dash inside a URL is never drift. Table rows
+are prose and are linted; the sentence-length rule skips them because
+a cell's length is a layout fact.
+
+The 80% calibration is deliberate. ASD-STE100 says 20 / 25 words and
+bans contractions in strict mode. This repo allows a two-word overrun
+(22 / 27) and keeps the contraction ban, because posted review prose
+is formal technical English. "May" and "should" stay: they carry real
+uncertainty. The vocabulary is not restricted to the STE dictionary.
 
 **`ste-lint-mechanical`** is deterministic — runs
 `lib/ste-lint.ts` against the narrator's draft, records the report
-on `state.steDriftReport` and the total drift count on
-`state.steDriftCount`. No LLM call. Always runs when a review was
-produced; silently no-ops when the drift is already at or below
-the threshold (so a clean narrator pass never triggers the
-polisher).
+on `state.steDriftReport`, and records the hard drift count on
+`state.steDriftCount`. The advisory count goes to the run log, not
+the threshold. No LLM call. Always runs when a review was produced;
+silently no-ops when the drift is already at or below the threshold
+(so a clean narrator pass never triggers the polisher).
 
 **`ste-lint-polisher`** drives a dedicated STE polisher agent
 (`apps/k8s/base/runner-config/skills/boop/agents/ste-polisher.md`)

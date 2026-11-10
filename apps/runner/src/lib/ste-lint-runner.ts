@@ -59,7 +59,7 @@ import {
   stripOpenRouterPrefix,
 } from "./openrouter.ts";
 import { parseReviewOutput } from "./openrouter/parser.ts";
-import { lintReview, summarize } from "./ste-lint.ts";
+import { countDrift as countHardDrift, lintReview } from "./ste-lint.ts";
 import { STE_POLISHER_FILE, STE_POLISHER_TIMEOUT_MS } from "./config.ts";
 import { DECISION_RETRY_BUDGET_MS } from "./decisions/client.ts";
 import { isDecisionEnabled } from "./decisions/policy.ts";
@@ -168,7 +168,10 @@ export type SteLintIteration = {
 // reports are flattened into a single number so the loop's
 // "below threshold" check is one comparison.
 function countDrift(review: Review): number {
-  return summarize(lintReview(review)).length;
+  // Hard rules only. Advisory tells are listed for the polisher but
+  // never move the threshold, so a style opinion cannot spend an
+  // iteration or trip the small-drift band.
+  return countHardDrift(lintReview(review));
 }
 
 async function loadPolisherSystem(

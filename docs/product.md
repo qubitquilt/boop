@@ -215,11 +215,13 @@ requested | Commented` token. Never in inline comment bodies, and
 
 The narrator writes good prose. The runner's dedicated STE polisher
 agent (`apps/k8s/base/runner-config/skills/boop/agents/ste-polisher.md`)
-then drives the mechanical STE rules (no contractions, no semicolons,
-no marketing adjectives, sentence-length cap) to zero in an
-adaptive loop. Drift count is logged on every run; the dashboard's
-STE polish panel shows iterations + final drift so an operator can
-spot a noisy model.
+then drives the two-pass STE80 rules to the threshold in an adaptive
+loop. Pass 1 removes AI tells (`§n`), and Pass 2 fixes the structure
+that is left: sentence and paragraph length, semicolons, contractions
+(`Sn`). Hard rules count toward the threshold. Advisory rules, the
+method's "weak alone", are listed but never hold the draft back.
+Drift count is logged on every run; the dashboard's STE polish panel
+shows iterations + final drift so an operator can spot a noisy model.
 
 Full list with rationale:
 [`apps/k8s/base/runner-config/skills/boop/SKILL.md`](../apps/k8s/base/runner-config/skills/boop/SKILL.md).

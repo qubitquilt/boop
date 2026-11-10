@@ -48,8 +48,39 @@ test("buildPolisherPrompt surfaces the threshold the runner enforces", () => {
     report: [],
     threshold: 2,
   });
-  assert.match(prompt, /Threshold/);
-  assert.match(prompt, /\*\*2\*\* violation/);
+  assert.match(prompt, /What counts/);
+  assert.match(prompt, /\*\*2\*\* hard violation/);
+});
+
+test("buildPolisherPrompt carries the two passes and the fidelity contract", () => {
+  const prompt = buildPolisherPrompt({ draft: "(empty)", report: [], threshold: 0 });
+  // The method's two passes, in order, with their rule families.
+  assert.match(prompt, /Pass 1 — AI tells/);
+  assert.match(prompt, /Pass 2 — STE80 structure/);
+  // Fidelity is stated before the rewrite instructions: a lost fact is
+  // worse than an unfixed violation.
+  assert.match(prompt, /Fidelity first/);
+  assert.match(prompt, /Do not add a fact/);
+  // The 80% calibration keeps natural words and real uncertainty.
+  assert.match(prompt, /At 80%/);
+  assert.match(prompt, /`may` and `should`/);
+});
+
+test("formatViolations marks hard and advisory, and carries the rule id", () => {
+  const out = formatViolations([
+    {
+      surface: "summary",
+      violations: [
+        { kind: "ai-tell", rule: "§1", weight: "hard", match: "not just X, but Y" } as never,
+        { kind: "ai-tell", rule: "§14", weight: "advisory", match: "linked to" } as never,
+        { kind: "dash", rule: "§8", weight: "hard", preview: "the runner — which" } as never,
+      ],
+    },
+  ]);
+  assert.match(out, /\[summary\] §1 \(hard\) ai-tell: "not just X, but Y"/);
+  assert.match(out, /\[summary\] §14 \(advisory\) ai-tell: "linked to"/);
+  assert.match(out, /\[summary\] §8 \(hard\) dash:/);
+  assert.doesNotMatch(out, /hard\) ai-tell[^\n]*advisory/);
 });
 
 test("buildPolisherPrompt does not include the walkthrough, findings, or lens files", () => {
@@ -103,7 +134,7 @@ test("formatViolations renders every kind with the right shape", () => {
   ]);
   assert.match(out, /\[summary\] contraction: "It's"/);
   assert.match(out, /\[summary\] semicolon: 2 occurrence/);
-  assert.match(out, /\[summary\] marketing-adjective: "seamless"/);
+  assert.match(out, /\[summary\] ai-word: "seamless"/);
   assert.match(out, /\[summary\] long-sentence: 27 words \(limit 22\)/);
   assert.match(out, /\[inline-1\] contraction: "don't"/);
 });

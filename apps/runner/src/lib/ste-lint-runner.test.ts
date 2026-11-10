@@ -10,7 +10,7 @@ import {
   stePolisherAttemptMs,
 } from "./ste-lint-runner.ts";
 import { parseReviewOutput } from "./openrouter/parser.ts";
-import { lintReview, summarize } from "./ste-lint.ts";
+import { countDrift, lintReview } from "./ste-lint.ts";
 import { STE_POLISHER_TIMEOUT_MS } from "./config.ts";
 import { DECISION_RETRY_BUDGET_MS } from "./decisions/client.ts";
 
@@ -18,7 +18,7 @@ import { DECISION_RETRY_BUDGET_MS } from "./decisions/client.ts";
 // runner computes it (the mechanical linter flattened to one
 // number) so drift assertions stay honest when the review text
 // changes.
-const countDriftOfInput = summarize(lintReview(
+const countDriftOfInput = countDrift(lintReview(
   parseReviewOutput(
     "=== SUMMARY ===\n" +
       "## Summary\n\n" +
@@ -32,7 +32,7 @@ const countDriftOfInput = summarize(lintReview(
       "high\n" +
       "=== END ===",
   ),
-)).length;
+));
 
 // Tests for the STE polisher adaptive loop.
 //
