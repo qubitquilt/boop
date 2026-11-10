@@ -56,30 +56,48 @@
 //      section merges into the narrator's own Non-Issues prose when
 //      the narrator wrote one, and is created beside the findings
 //      when it did not.
+//   9. Reconciles the TL;DR severity claims (BOOP-80): a numeric
+//      blocking count that disagrees with the canonical index is
+//      rewritten, and a finding the prose names as blocking with no
+//      table row gets its canonical row appended. See
+//      summary_severity_claims.ts; rows are recorded in the same
+//      ledger so the fold/overflow accounting sees them.
 //
 // What this does NOT do:
 //   - Add rows to the Findings table for canonical findings missing
-//     from it (step 6 only backfills from inline comments — comments
-//     already posted to the diff — never from the canonical findings
-//     list). The table stays the narrator's prose choice. What BOOP-82
-//     changed is where the missing findings go: the narrate stage
-//     renders them in the "Also flagged (not inlined)" section
-//     (appendAlsoFlaggedSection, called from workflow.ts) instead of
-//     leaving them visible only in the artifact bundle. That section
-//     is runner-owned, sits between "Inline comments" and
+//     from it, except the one BOOP-80 case: a finding the TL;DR itself
+//     names as blocking (step 9). Step 6 still backfills only from
+//     inline comments — comments already posted to the diff — and a
+//     silently folded follow-up stays the narrator's prose choice.
+//     What BOOP-82 changed is where the other missing findings go: the
+//     narrate stage renders them in the "Also flagged (not inlined)"
+//     section (appendAlsoFlaggedSection, called from workflow.ts)
+//     instead of leaving them visible only in the artifact bundle. That
+//     section is runner-owned, sits between "Inline comments" and
 //     "Non-Issues", and is exempt from the placement check because
 //     every row it carries is a finding with no inline to match.
-//   - Rewrite prose outside the table. The TL;DR, "Non-Issues",
-//     "What this PR does well" sections are the narrator's prose and
-//     out of scope. The one exception is the "Adjacent observations"
-//     section (step 7): the reconciler OWNS the rows it moved there,
-//     and merges into the section when the narrator already wrote it.
+//   - Rewrite prose outside the table, except the one narrow TL;DR
+//     severity claim BOOP-80 owns: a numeric blocking count that
+//     disagrees with the canonical index, and a legacy textual
+//     confidence header whose blocking presence is false. The TL;DR's
+//     description, the "Non-Issues" prose, and "What this PR does
+//     well" stay the narrator's. The one exception besides the
+//     severity claim is the "Adjacent observations" section (step 7):
+//     the reconciler OWNS the rows it moved there, and merges into the
+//     section when the narrator already wrote it.
 //   - Touch inline comments. The inline comments are line-anchored by
 //     construction (the runner parses path:line:body triples and posts
 //     them as PR review comments); they don't carry severity tags.
 
 import type { DedupeRecordEntry, Finding } from "../types.ts";
 import { parseFindingsRow, TIER_WORD } from "./table_row.ts";
+import {
+  isCountedBlockerAt,
+  reconcileSeverityClaims,
+  severityClaimRowTitle,
+  type SeverityClaimAppend,
+  type SeverityClaimReport,
+} from "./summary_severity_claims.ts";
 
 // Inline-comment shape that the reconciler reads. The
 // narrate sub-stage's `state.review.inlineComments` is the
@@ -200,6 +218,18 @@ export type ReconcileReport = {
   // merge — the finding ledger (6 posted) disagreed with the
   // comment (2 rows) with no bridge. This field is the bridge.
   //
+  // BOOP-80: the TL;DR severity-claim gate's audit trail. The table
+  // pass runs first; this pass then reconciles the numeric blocking
+  // count and any finding the prose names as blocking against the
+  // same canonical index. Rows it asks for are appended to the
+  // Findings table and recorded in the ledger like any kept row, so
+  // the fold/overflow accounting below cannot double-render them.
+  severityClaims: SeverityClaimReport;
+  // BOOP-80: canonical anchors of the rows the severity gate
+  // appended. They are runner-owned, not narrator claims, so the
+  // summary stage adds them to the placement check's key set — the
+  // row keeps the ledger's path:line even when no inline posts at it.
+  appendedRows: Array<{ path: string; line: number }>;
   // BOOP-82: this list is also the invisible set's candidate source.
   // The narrate stage splits it in two. The overflow candidates are the
   // entries nothing else already renders — not a posted inline
@@ -1508,15 +1538,131 @@ export function computeCanonicalFolded(
   return canonicalFolded;
 }
 
+// emptySeverityClaims is the zero report used before the TL;DR gate
+// has run. Every return path carries one so readers never have to
+// treat the field as optional.
+function emptySeverityClaims(): SeverityClaimReport {
+  return {
+    canonicalBlocking: 0,
+    claims: [],
+    countRewritten: 0,
+    headerRewritten: 0,
+    rowsAppended: 0,
+    appendedIds: [],
+    appendedRows: [],
+    gaps: [],
+  };
+}
+
+// SeverityClaimPassOptions keeps the scope and inline lookups named at
+// the call site. A missing inline map is meaningful (the early paths
+// have no inline index), but it must not be confused with a missing
+// scope by position.
+type SeverityClaimPassOptions = {
+  scope?: ReadonlySet<string> | null;
+  inlineById?: ReadonlyMap<string, InlineProjection> | null;
+};
+
+// claimAnchor is the one membership anchor for the TL;DR gate. The
+// table walk uses a snippet-backed inline's resolved path; the count
+// and the appended-row routing must use it too, or a renamed-file
+// blocker can count as a blocker yet render as an Adjacent bullet.
+function claimAnchor(
+  index: Record<Severity, Finding[]>,
+  finding: Finding,
+  inlineById: ReadonlyMap<string, InlineProjection> | null | undefined,
+): { path: string; line: number } {
+  const inline = inlineById?.get(idFromFinding(index, finding));
+  const path = adjacentAnchorPath(finding, inline);
+  const anchored =
+    inline?.existingCode?.trim() && typeof inline.path === "string"
+      ? inline
+      : undefined;
+  return {
+    path: typeof path === "string" ? path : "",
+    line:
+      anchored && Number.isInteger(anchored.line)
+        ? anchored.line
+        : typeof finding.line === "number"
+          ? finding.line
+          : 0,
+  };
+}
+
+// severityClaimPass runs the BOOP-80 TL;DR gate against the same
+// canonical index the table walk used. The caller owns the rows: this
+// helper only reports what the prose named, so the walk's ledger stays
+// the one owner of "what the posted table represents".
+function severityClaimPass(
+  summary: string,
+  findings: Finding[],
+  index: Record<Severity, Finding[]>,
+  ledger: ReconcileLedger | null,
+  options: SeverityClaimPassOptions = {},
+): {
+  summary: string;
+  report: SeverityClaimReport;
+  append: SeverityClaimAppend[];
+} {
+  const scope = options.scope ?? null;
+  const inlineById = options.inlineById ?? null;
+  const result = reconcileSeverityClaims(summary, findings, {
+    canonicalBlocking: index.blocking.filter((f) => {
+      const anchor = claimAnchor(index, f, inlineById).path;
+      return isCountedBlockerAt(f, anchor) && (!scope || scope.has(anchor));
+    }).length,
+    tagByFinding: narratorTagIndex(findings),
+    represented: ledger?.keptCanonicalFindings ?? new Set<Finding>(),
+    adjacent: ledger?.adjacentFindings ?? new Set<Finding>(),
+    anchorPath: (finding) => claimAnchor(index, finding, inlineById).path,
+  });
+  return {
+    summary: result.summary,
+    report: result.report,
+    append: result.append,
+  };
+}
+
+// appendedFindingsRow renders a row the TL;DR gate asked for. The
+// shape is the Findings table's own four cells; the id is the
+// narrator's canonical label, the tier the finding's canonical
+// severity, and the anchor the ledger's path:line. The summary cell
+// falls back to the body's first line when the finding has no title.
+function appendedFindingsRow(
+  narratorId: string,
+  f: Finding,
+  anchor: { path: string; line: number },
+): string {
+  const cell = escapeCellText(severityClaimRowTitle(f)) || "—";
+  return (
+    `| ${narratorId} | ${SEVERITY_TIER[f.severity]} | ` +
+    `\`${anchor.path}:${anchor.line}\` | ${cell} |`
+  );
+}
+
+// appendClaimRows adds the gate's rows at the end of the last Findings
+// table. With no table it uses the same synthesis path the inline
+// backfill uses, so the row lands under `## Findings` (or a fresh
+// section) in the canonical grammar.
+function appendClaimRows(out: string[], rows: string[]): void {
+  if (rows.length === 0) return;
+  const at = afterLastFindingsTable(out);
+  if (at != null) {
+    out.splice(at, 0, ...rows);
+    return;
+  }
+  placeSynthesizedRows(out, rows, null);
+}
+
 export function reconcileSummary(
   summary: string,
   findings: Finding[],
   inlineComments?: InlineProjection[],
   changedFiles?: string[],
 ): ReconcileResult {
-  if (!summary || !findings || findings.length === 0) {
+  if (!summary) {
     return {
-      summary: summary || "",
+      summary: "",
       report: {
         rowsSeen: 0,
         rowsPatched: 0,
@@ -1528,6 +1674,32 @@ export function reconcileSummary(
         rowsAdjacent: 0,
         adjacentRows: [],
         nonIssuesRendered: 0,
+        severityClaims: emptySeverityClaims(),
+        appendedRows: [],
+        canonicalFolded: [],
+      },
+    };
+  }
+  if (!findings || findings.length === 0) {
+    // No ledger to compare against, but the TL;DR can still claim a
+    // blocking count. The pass rewrites the number and records what
+    // it could not resolve; there is nothing to append.
+    const claims = severityClaimPass(summary, [], indexBySeverity([]), null);
+    return {
+      summary: claims.summary,
+      report: {
+        rowsSeen: 0,
+        rowsPatched: 0,
+        rowsDropped: 0,
+        droppedSamples: [],
+        rowsPatchedNoInline: 0,
+        rowsPatchedNoInlineSamples: [],
+        rowsSynthesized: 0,
+        rowsAdjacent: 0,
+        adjacentRows: [],
+        nonIssuesRendered: 0,
+        severityClaims: claims.report,
+        appendedRows: [],
         canonicalFolded: [],
       },
     };
@@ -1541,9 +1713,11 @@ export function reconcileSummary(
     // so an otherwise-empty run must not swallow the section. This is
     // exactly the run shape whose verified non-issues must not vanish.
     const nonIssues = collectNonIssues(findings);
+    const rendered =
+      nonIssues.length > 0 ? renderNonIssuesSection(summary, nonIssues) : summary;
+    const claims = severityClaimPass(rendered, findings, index, null);
     return {
-      summary:
-        nonIssues.length > 0 ? renderNonIssuesSection(summary, nonIssues) : summary,
+      summary: claims.summary,
       report: {
         rowsSeen: 0,
         rowsPatched: 0,
@@ -1555,6 +1729,8 @@ export function reconcileSummary(
         rowsAdjacent: 0,
         adjacentRows: [],
         nonIssuesRendered: nonIssues.length,
+        severityClaims: claims.report,
+        appendedRows: [],
         canonicalFolded: [],
       },
     };
@@ -1570,7 +1746,7 @@ export function reconcileSummary(
   const inlineById = buildInlineIndex(findings, inlineComments);
 
   const lines = summary.split("\n");
-  const out: string[] = [];
+  let out: string[] = [];
   let cursor = 0;
   let rowsSeen = 0;
   let rowsPatched = 0;
@@ -1764,6 +1940,79 @@ export function reconcileSummary(
     placeNonIssuesSection(out, nonIssues);
   }
 
+  // Step 9: the TL;DR severity-claim gate (BOOP-80). The table walk's
+  // output is the input: the gate fixes a numeric blocking count that
+  // disagrees with the canonical index, and appends a canonical row for
+  // a finding the prose names as blocking that the table does not
+  // represent. A claim it cannot resolve is recorded for the narrate
+  // stage, which mirrors it into coverage.gaps and the run log. The
+  // appended rows go through recordKept, so computeCanonicalFolded and
+  // the BOOP-82 overflow section see them exactly like any kept row.
+  const claims = severityClaimPass(
+    out.join("\n"),
+    findings,
+    index,
+    ledger,
+    { scope: scopeSet, inlineById },
+  );
+  if (claims.summary !== out.join("\n")) {
+    out = claims.summary.split("\n");
+  }
+  // BOOP-361 applies to the TL;DR gate too: a named finding whose
+  // canonical path sits outside the changed-file set cannot carry a PR
+  // tier. It routes to Adjacent observations instead of the Findings
+  // table, the same treatment the table walk gives an out-of-scope row.
+  const anchoredEntries = claims.append.map((entry) => ({
+    entry,
+    anchor: claimAnchor(index, entry.finding, inlineById),
+  }));
+  const tableEntries = anchoredEntries.filter(
+    ({ anchor }) => !scopeSet || scopeSet.has(anchor.path),
+  );
+  const adjacentEntries = anchoredEntries.filter(
+    ({ anchor }) => scopeSet && !scopeSet.has(anchor.path),
+  );
+  if (tableEntries.length > 0) {
+    appendClaimRows(
+      out,
+      tableEntries.map(({ entry, anchor }) =>
+        appendedFindingsRow(entry.narratorId, entry.finding, anchor),
+      ),
+    );
+    for (const { entry } of tableEntries) {
+      recordKept(ledger, entry.narratorId, entry.finding);
+    }
+  }
+  if (adjacentEntries.length > 0) {
+    for (const { entry } of adjacentEntries) {
+      ledger.adjacentFindings.add(entry.finding);
+      adjacentRows.push({
+        narratorId: entry.narratorId,
+        path: entry.finding.path as string,
+      });
+      adjacent.push({
+        path: entry.finding.path as string,
+        body: (entry.finding.body || "").trim(),
+      });
+    }
+    placeAdjacentSection(
+      out,
+      adjacentEntries.map(({ entry }) => ({
+        path: entry.finding.path as string,
+        body: (entry.finding.body || "").trim(),
+      })),
+      null,
+    );
+  }
+  // The gate's report counts the rows that reached the Findings table.
+  // An out-of-scope finding is rendered as an Adjacent bullet, not a
+  // tiered row, so it must not inflate rowsAppended or the summary
+  // stage's placement-check key set. The anchors are the same resolved
+  // anchors the routing used.
+  claims.report.rowsAppended = tableEntries.length;
+  claims.report.appendedIds = tableEntries.map(({ entry }) => entry.finding.id);
+  claims.report.appendedRows = tableEntries.map(({ anchor }) => anchor);
+
   // Canonical findings the summary folded away — see computeCanonicalFolded.
   const canonicalFolded = computeCanonicalFolded(findings, ledger);
 
@@ -1781,6 +2030,8 @@ export function reconcileSummary(
       adjacentRows,
       nonIssuesRendered: nonIssues.length,
       canonicalFolded,
+      severityClaims: claims.report,
+      appendedRows: claims.report.appendedRows,
     },
   };
 }

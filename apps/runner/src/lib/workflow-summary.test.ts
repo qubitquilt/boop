@@ -13,7 +13,7 @@ import { affectedTestsMessage } from "./setup.ts";
 import { buildAgentTools } from "./tools.ts";
 import { selectRuleBindings } from "./rules/rules.ts";
 import type { Ctx } from "../types.ts";
-import { recordingDeps, fakeOctokit, fakeCtx, fakeReview, scopeOf, rulesDeps, toolName, promptAdvertises, codeGraphDeps, GIT_SYMBOLS, runCodeGraph, productionRunnerCtx, LEARNINGS_DOC, runLearnings, runReflectionStage, runMinedRulesMinerStage, anchorBlock } from "./workflow_test_helpers.ts";
+import { recordingDeps, fakeOctokit, fakeCtx, fakeReview, scopeOf, rulesDeps, toolName, promptAdvertises, codeGraphDeps, GIT_SYMBOLS, runCodeGraph, productionRunnerCtx, LEARNINGS_DOC, runLearnings, runReflectionStage, runMinedRulesMinerStage, anchorBlock, runNarrateStage } from "./workflow_test_helpers.ts";
 
 
 test("rules sub-stage binds the rule catalog to the selected files (BOOP-305)", async () => {
@@ -695,4 +695,123 @@ test("an id-less stamped finding keeps its row, renders no section, and is logge
     ),
     JSON.stringify(errs),
   );
+});
+
+test("summary stage posts the TL;DR gate's appended row with its location (BOOP-80)", async () => {
+  // Composition test: narration appends the canonical row because the
+  // TL;DR names a blocker with no table row, and the summary stage posts
+  // it. The placement check must keep the row's location because the
+  // row is runner-owned evidence, not narrator prose.
+  const block = [
+    "=== SUMMARY ===",
+    "## TL;DR",
+    "",
+    "The blocking bug is the compile supersede at `internal/compile/compile.go:88`. " +
+      "This sentence exists to clear the parser's two-hundred-byte shape floor for the review body.",
+    "",
+    "## Findings",
+    "",
+    "| ID | Tier | File : Line | Summary |",
+    "|----|------|-------------|---------|",
+    "",
+    "=== INLINE COMMENTS ===",
+    "",
+    "=== CONFIDENCE ===",
+    "low",
+    "=== END ===",
+  ].join("\n");
+  const findings = [
+    {
+      id: "supersede-1",
+      expert: "correctness",
+      severity: "blocking" as const,
+      title: "Compile supersede drops the earlier declaration",
+      body: "The earlier declaration is dropped.",
+      path: "internal/compile/compile.go",
+      line: 88,
+    },
+  ];
+  const state: any = await runNarrateStage(block, findings, { ...fakeCtx });
+  assert.match(
+    state.review.summary,
+    /\| B1 \| 🔴 Blocking \| `internal\/compile\/compile\.go:88` \|/,
+    "narration appends the row",
+  );
+  assert.deepEqual(state.severityClaimRows, [
+    { path: "internal/compile/compile.go", line: 88 },
+  ]);
+
+  const octo = fakeOctokit();
+  state.octokit = octo;
+  state.passed = [];
+  state.sub = {};
+  const deps = recordingDeps();
+  const stage = STAGES.find((s) => s.id === "summary")!;
+  await stage.run({ ...fakeCtx } as never, deps as never, {} as never, state);
+  const body = octo.calls.createComment[0]?.body as string;
+  const row = body.split("\n").find(
+    (line) =>
+      line.trim().startsWith("|") &&
+      line.includes("internal/compile/compile.go:88"),
+  );
+  assert.ok(row, "the posted body carries the appended row");
+  assert.match(row, /Compile supersede drops the earlier declaration/);
+});
+
+test("summary stage posts a TL;DR-named out-of-scope blocker as an Adjacent bullet (BOOP-80/BOOP-361)", async () => {
+  const block = [
+    "=== SUMMARY ===",
+    "## TL;DR",
+    "",
+    "The blocking bug is in `internal/unchanged.go:10`. This sentence exists to " +
+      "clear the parser's two-hundred-byte shape floor for the review body.",
+    "",
+    "## Findings",
+    "",
+    "| ID | Tier | File : Line | Summary |",
+    "|----|------|-------------|---------|",
+    "",
+    "=== INLINE COMMENTS ===",
+    "",
+    "=== CONFIDENCE ===",
+    "low",
+    "=== END ===",
+  ].join("\n");
+  const findings = [
+    {
+      id: "unchanged-1",
+      expert: "correctness",
+      severity: "blocking" as const,
+      title: "An unchanged-file concern",
+      body: "The unchanged file has a concern.",
+      path: "internal/unchanged.go",
+      line: 10,
+    },
+  ];
+  const state: any = await runNarrateStage(block, findings, {
+    ...fakeCtx,
+    scope: {
+      range: `main...${fakeCtx.prHeadSha}`,
+      changedFiles: ["internal/compile/compile.go"],
+      crossChecked: false,
+    },
+  });
+  assert.match(state.review.summary, /## Adjacent observations/);
+  assert.equal(state.severityClaimRows, undefined);
+
+  const octo = fakeOctokit();
+  state.octokit = octo;
+  state.passed = [];
+  state.sub = {};
+  const deps = recordingDeps();
+  const stage = STAGES.find((s) => s.id === "summary")!;
+  await stage.run({ ...fakeCtx } as never, deps as never, {} as never, state);
+  const body = octo.calls.createComment[0]?.body as string;
+  assert.match(body, /## Adjacent observations/);
+  const adjacentLine = body.split("\n").find((line) =>
+    line.includes("internal/unchanged.go"),
+  );
+  assert.ok(adjacentLine, "the out-of-scope finding is posted");
+  assert.match(adjacentLine, /^\s*-\s+`internal\/unchanged\.go`/);
+  assert.equal(adjacentLine.trim().startsWith("|"), false);
 });

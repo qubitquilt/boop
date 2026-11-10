@@ -2226,6 +2226,7 @@ The runner then:
   every finding tiers as before.
   The `table_reconcile` log row carries `rowsSeen` / `rowsPatched` /
   `rowsDropped` / `rowsSynthesized` / `rowsAdjacent` plus
+  `severityClaims` (BOOP-80) and
   `canonicalFolded` — the
   candidate list for the invisible set: canonical findings the posted
   table no longer represents (BOOP-82 splits it below). The narrate
@@ -2278,6 +2279,46 @@ The runner then:
   semantics are unchanged: the section draws only from the posted
   ledger — findings the filter rejected never render anywhere, and
   only canonical findings that survived it reach the section.
+- **BOOP-80 (TL;DR severity claims).** After the table walk, the
+  reconciler reconciles the TL;DR's severity picture against the same
+  canonical index. A review-wide numeric blocking count that disagrees
+  is rewritten in place: `two blocking bugs` becomes `one blocking bug`.
+  The substitution touches the number and its noun only, never the prose
+  around it. A count scoped to one file (`One blocking bug in src/a.ts`)
+  describes that scope, not the review total, and is left as written.
+  The scoped claim is still checked against the blocking findings at
+  that location; a false scoped count becomes a gap. A
+  finding the prose names as blocking — by narrator id, an
+  exact `path`/`path:line`, or its title quoted in the sentence — with
+  no table row gets its canonical row appended (id, tier, `path:line`,
+  title), and the row is recorded as kept so BOOP-69/BOOP-82's fold and
+  overflow accounting cannot render it twice. The reference scan is
+  clause-local: a path or id in a separate `;` or contrast clause is
+  not treated as part of the blocking claim, so a safe clause's path
+  cannot create a gap. A named finding whose canonical path sits
+  outside the changed-file set routes to **Adjacent observations**
+  instead of the Findings table (BOOP-361), and does not count toward
+  the review-wide total. Membership reads the same snippet-resolved
+  inline anchor as the table walk, so a renamed-file blocker whose
+  inline resolved onto the changed file still counts. An explicitly
+  blocking id that names a
+  follow-up (`F1 is blocking`) is resolved: its row keeps the ledger's
+  Follow-up tier and the severity mismatch becomes a gap. The appended
+  row's canonical anchor is admitted to the placement check, so the row
+  keeps its location even when no inline comment posts there.
+  A reference the narrow rewrite cannot resolve — an id or path the
+  ledger does not record, a non-numeric count — becomes a
+  `coverage.gaps` entry and a `summary severity claim mismatch` run-log
+  line; `state.severityClaimDegraded` marks the run. The summary still
+  posts (BOOP-53 is the fallback), but the operator sees the mismatch
+  rather than a silently invented ledger fact. The legacy textual
+  confidence header, when a replayed summary carries one, gets the same
+  blocking-presence check; every clause asserting blocking presence is
+  removed before the corrected claim is written, so a contradiction
+  cannot survive. A current run posts the derived badge, so that path
+  is normally dormant. Findings the pre-existing gate stamped
+  (BOOP-471) are not counted as blockers: they are a note, not a
+  blocker for this diff.
 - Posts the summary as a single `POST /repos/{owner}/{repo}/issues/{n}/comments`
   with the `## Boop review` (or `re-review #N`) header, the body,
   the `### Artifacts` block, and the standard footer. The artifacts

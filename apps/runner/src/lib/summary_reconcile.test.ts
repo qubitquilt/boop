@@ -2203,3 +2203,424 @@ test("inlineRenderedCanonicalIds: tagged, untagged, and unanchorable inlines (BO
   assert.deepEqual([...inlineRenderedCanonicalIds(findings, [])], []);
   assert.deepEqual([...inlineRenderedCanonicalIds(findings, undefined)], []);
 });
+
+// --- BOOP-80: TL;DR severity claims ------------------------------------
+
+function canon5Claims(): Finding[] {
+  return [
+    {
+      id: "supersede-1",
+      expert: "coupled-invariants",
+      severity: "blocking",
+      title: "Compile supersede drops the earlier declaration",
+      body: "The earlier declaration is dropped.",
+      path: "internal/compile/compile.go",
+      line: 88,
+    },
+    {
+      id: "scenario-walk-2",
+      expert: "scenario-walk",
+      severity: "follow-up",
+      title: "Stats reports stale chunk embeddings as a constant 0",
+      body: "The /stats endpoint reports stale chunk embeddings as a constant 0.",
+      path: "internal/api/stats.go",
+      line: 42,
+    },
+  ];
+}
+
+const CANON5_SUMMARY = [
+  "## TL;DR",
+  "",
+  "Two blocking bugs survive the pass, both silent: compile supersede at " +
+    "`internal/compile/compile.go:88` and tenant-wide `internal/api/stats.go` " +
+    "reports stale chunk embeddings as a constant 0.",
+  "",
+  "## Findings",
+  "",
+  "| ID | Tier | File : Line | Summary |",
+  "|----|------|-------------|---------|",
+  "| B1 | 🔴 Blocking | `internal/compile/compile.go:88` | Compile supersede drops the earlier declaration |",
+  "",
+  "## Inline comments",
+  "",
+  "B1 is the one to look at first. The stats path is a follow-up: `internal/api/stats.go:42` reports stale chunk embeddings as a constant 0.",
+  "",
+].join("\n");
+
+test("reconcileSummary: the canon#5 TL;DR claim is fixed and the named follow-up earns a row (BOOP-80)", () => {
+  const { summary: out, report } = reconcileSummary(
+    CANON5_SUMMARY,
+    canon5Claims(),
+  );
+  assert.match(out, /^One blocking bug survive the pass/m);
+  assert.equal(out.includes("Two blocking bugs"), false);
+  // The blocking row is the original; the follow-up row is appended at
+  // its canonical tier, not promoted to blocking.
+  assert.match(
+    out,
+    /\| B1 \| 🔴 Blocking \| `internal\/compile\/compile\.go:88` \|/,
+  );
+  assert.match(out, /\| F1 \| 🟡 Follow-up \| `internal\/api\/stats\.go:42` \| Stats reports stale chunk embeddings as a constant 0 \|/);
+  assert.equal(report.severityClaims.rowsAppended, 1);
+  assert.deepEqual(report.severityClaims.appendedIds, ["scenario-walk-2"]);
+  assert.deepEqual(report.severityClaims.gaps, []);
+  assert.equal(
+    report.canonicalFolded.some((f) => f.id === "scenario-walk-2"),
+    false,
+  );
+  // The inline-comments paragraph is the narrator's prose and is not
+  // part of the gate.
+  assert.match(out, /The stats path is a follow-up:/);
+});
+
+test("reconcileSummary: a named blocking finding with no row gets the canonical row appended (BOOP-80)", () => {
+  const findings = canon5Claims().slice(0, 1);
+  const summary = [
+    "## TL;DR",
+    "",
+    "The blocking bug is the compile supersede at `internal/compile/compile.go:88`.",
+    "",
+    "## Inline comments",
+    "",
+    "B1 is the one to look at first.",
+    "",
+  ].join("\n");
+  const { summary: out, report } = reconcileSummary(summary, findings);
+  assert.match(
+    out,
+    /\| B1 \| 🔴 Blocking \| `internal\/compile\/compile\.go:88` \|/,
+  );
+  assert.equal(report.severityClaims.rowsAppended, 1);
+  assert.deepEqual(report.severityClaims.gaps, []);
+  assert.match(out, /B1 is the one to look at first\./);
+});
+
+test("reconcileSummary: a proxy that cannot be resolved is a coverage gap, not an invented row (BOOP-80)", () => {
+  const summary = [
+    "## TL;DR",
+    "",
+    "Two blocking bugs remain: B9 and `src/missing.ts:44`.",
+    "",
+  ].join("\n");
+  const { summary: out, report } = reconcileSummary(
+    summary,
+    canon5Claims().slice(0, 1),
+  );
+  assert.match(out, /^One blocking bug remain/m);
+  assert.equal(report.severityClaims.rowsAppended, 0);
+  const gaps = report.severityClaims.gaps.join("\n");
+  assert.match(gaps, /B9/);
+  assert.match(gaps, /src\/missing\.ts:44/);
+});
+
+test("reconcileSummary: agreeing severity claims leave the body byte-identical (BOOP-80)", () => {
+  const summary = [
+    "## TL;DR",
+    "",
+    "One blocking bug: `internal/compile/compile.go:88`.",
+    "",
+    "## Findings",
+    "",
+    "| ID | Tier | File : Line | Summary |",
+    "|----|------|-------------|---------|",
+    "| B1 | 🔴 Blocking | `internal/compile/compile.go:88` | Compile supersede drops the earlier declaration |",
+    "",
+  ].join("\n");
+  const { summary: out, report } = reconcileSummary(
+    summary,
+    canon5Claims().slice(0, 1),
+  );
+  assert.equal(out, summary);
+  assert.equal(report.severityClaims.countRewritten, 0);
+  assert.equal(report.severityClaims.rowsAppended, 0);
+  assert.deepEqual(report.severityClaims.gaps, []);
+});
+
+// --- BOOP-80: TL;DR severity claims derive from the ledger ---------------
+
+const BOOP80_FINDINGS: Finding[] = [
+  {
+    id: "supersede-1",
+    expert: "correctness",
+    severity: "blocking",
+    title: "Compile supersede drops the earlier declaration",
+    body: "...",
+    path: "internal/compile/compile.go",
+    line: 88,
+  },
+  {
+    id: "scenario-walk-2",
+    expert: "scenario-walk",
+    severity: "follow-up",
+    title: "Stats reports stale chunk embeddings as a constant 0",
+    body: "...",
+    path: "internal/api/stats.go",
+    line: 42,
+  },
+];
+
+test("reconcileSummary: the canon#5 e7a4e3f shape fixes the count and tables the named follow-up (BOOP-80)", () => {
+  // The replayed summary: two blocking bugs in the TL;DR against one
+  // canonical blocking finding. The /stats follow-up is named in the
+  // same sentence and has no table row. The gate rewrites only the
+  // count and appends the follow-up's canonical row; the Inline
+  // comments paragraph is out of scope.
+  const summary = [
+    "## TL;DR",
+    "",
+    "Two blocking bugs survive the pass, both silent: the compile supersede at " +
+      "`internal/compile/compile.go:88` and tenant-wide `internal/api/stats.go` " +
+      "reports stale chunk embeddings as a constant 0.",
+    "",
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| B1 | 🔴 Blocking | `internal/compile/compile.go:88` | Compile supersede drops the earlier declaration |",
+    "",
+    "## Inline comments",
+    "",
+    "The stats finding is also follow-up: `internal/api/stats.go:42`. " +
+      "B1 is the one to look at first.",
+    "",
+  ].join("\n");
+
+  const { summary: out, report } = reconcileSummary(summary, BOOP80_FINDINGS);
+  assert.match(out, /^One blocking bug survive the pass/m);
+  assert.equal(out.includes("Two blocking bugs"), false);
+  assert.match(out, /\| B1 \| 🔴 Blocking \| `internal\/compile\/compile\.go:88` \|/);
+  assert.match(out, /\| F1 \| 🟡 Follow-up \| `internal\/api\/stats\.go:42` \| Stats reports stale chunk embeddings as a constant 0 \|/);
+  assert.equal(report.severityClaims.countRewritten, 1);
+  assert.equal(report.severityClaims.rowsAppended, 1);
+  assert.deepEqual(report.severityClaims.appendedIds, ["scenario-walk-2"]);
+  assert.deepEqual(report.severityClaims.gaps, []);
+  assert.deepEqual(report.appendedRows, [{ path: "internal/api/stats.go", line: 42 }]);
+  assert.equal(
+    report.canonicalFolded.some((entry) => entry.id === "scenario-walk-2"),
+    false,
+  );
+});
+
+test("reconcileSummary: a named blocking finding with no table row gets the row appended (BOOP-80)", () => {
+  const summary = [
+    "## TL;DR",
+    "",
+    "The blocking bug is the compile supersede at `internal/compile/compile.go:88`.",
+    "",
+    "## Inline comments",
+    "",
+    "The compile supersede is the one to look at first.",
+    "",
+  ].join("\n");
+  const { summary: out, report } = reconcileSummary(
+    summary,
+    BOOP80_FINDINGS.slice(0, 1),
+  );
+  assert.match(out, /## Findings/);
+  assert.match(out, /\| B1 \| 🔴 Blocking \| `internal\/compile\/compile\.go:88` \|/);
+  assert.match(out, /The compile supersede is the one to look at first\./);
+  assert.equal(report.severityClaims.rowsAppended, 1);
+  assert.deepEqual(report.severityClaims.gaps, []);
+});
+
+test("reconcileSummary: an unresolvable severity claim lands in the gap report, not the table (BOOP-80)", () => {
+  const summary = [
+    "## TL;DR",
+    "",
+    "Two blocking bugs remain: B9 in `src/missing.ts:44`.",
+    "",
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| B1 | 🔴 Blocking | `internal/compile/compile.go:88` | Compile supersede drops the earlier declaration |",
+    "",
+  ].join("\n");
+  const { summary: out, report } = reconcileSummary(
+    summary,
+    BOOP80_FINDINGS.slice(0, 1),
+  );
+  assert.match(out, /^One blocking bug remain/m);
+  assert.equal(report.severityClaims.rowsAppended, 0);
+  const gaps = report.severityClaims.gaps.join("\n");
+  assert.match(gaps, /B9/);
+  assert.match(gaps, /src\/missing\.ts:44/);
+  // The summary still returns (BOOP-53 is the fallback); the mismatch is
+  // visible in the report for the narrate stage to mirror.
+  assert.equal(out.includes("src/missing.ts"), true);
+});
+
+test("reconcileSummary: a summary whose claims already agree is byte-identical (BOOP-80)", () => {
+  const summary = [
+    "## TL;DR",
+    "",
+    "One blocking bug survives the pass: `internal/compile/compile.go:88`.",
+    "",
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| B1 | 🔴 Blocking | `internal/compile/compile.go:88` | Compile supersede drops the earlier declaration |",
+    "",
+  ].join("\n");
+  const { summary: out, report } = reconcileSummary(
+    summary,
+    BOOP80_FINDINGS.slice(0, 1),
+  );
+  assert.equal(out, summary);
+  assert.equal(report.severityClaims.countRewritten, 0);
+  assert.equal(report.severityClaims.rowsAppended, 0);
+  assert.deepEqual(report.severityClaims.gaps, []);
+});
+
+test("reconcileSummary: an empty ledger still refuses a blocking claim the ledger cannot back (BOOP-80)", () => {
+  const summary = [
+    "## TL;DR",
+    "",
+    "Two blocking bugs survive the pass.",
+    "",
+  ].join("\n");
+  const { summary: out, report } = reconcileSummary(summary, []);
+  assert.match(out, /^No blocking bugs survive the pass/m);
+  assert.deepEqual(report.severityClaims.gaps, []);
+});
+
+test("reconcileSummary: a TL;DR-named blocker outside the changed set routes to Adjacent (BOOP-80/BOOP-361)", () => {
+  const inScope: Finding = {
+    id: "in-scope-1",
+    expert: "correctness",
+    severity: "blocking",
+    title: "Compile supersede drops the earlier declaration",
+    body: "The earlier declaration is dropped.",
+    path: "internal/compile/compile.go",
+    line: 88,
+  };
+  const outOfScope: Finding = {
+    id: "out-of-scope-1",
+    expert: "correctness",
+    severity: "blocking",
+    title: "An unchanged-file concern",
+    body: "The unchanged file has a concern.",
+    path: "internal/unchanged.go",
+    line: 10,
+  };
+  const summary = [
+    "## TL;DR",
+    "",
+    "Two blocking bugs: `internal/compile/compile.go:88` and `internal/unchanged.go:10`.",
+    "",
+  ].join("\n");
+  const { summary: out, report } = reconcileSummary(
+    summary,
+    [inScope, outOfScope],
+    undefined,
+    ["internal/compile/compile.go"],
+  );
+  // The out-of-scope finding is not a blocker for this PR, so it does
+  // not count toward the total and does not become a Findings row.
+  assert.match(out, /^One blocking bug:/m);
+  assert.match(out, /## Findings/);
+  assert.match(out, /\| B1 \| 🔴 Blocking \| `internal\/compile\/compile\.go:88` \|/);
+  assert.equal(out.includes("| B2 |"), false);
+  assert.match(out, /## Adjacent observations/);
+  assert.match(out, /`internal\/unchanged\.go` — The unchanged file has a concern\./);
+  assert.equal(report.rowsAdjacent, 1);
+  assert.deepEqual(report.appendedRows, [{ path: "internal/compile/compile.go", line: 88 }]);
+  assert.equal(report.severityClaims.rowsAppended, 1);
+});
+
+test("reconcileSummary: a renamed-file blocker stays in the severity count (BOOP-80/BOOP-361)", () => {
+  const renamed: Finding = {
+    id: "renamed-1",
+    expert: "correctness",
+    severity: "blocking",
+    title: "Compile supersede drops the earlier declaration",
+    body: "The earlier declaration is dropped.",
+    path: "internal/old.go",
+    line: 10,
+  };
+  const summary = [
+    "## TL;DR",
+    "",
+    "One blocking bug: `internal/renamed.go:10`.",
+    "",
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| B1 | 🔴 Blocking | `internal/renamed.go:10` | Compile supersede drops the earlier declaration |",
+    "",
+  ].join("\n");
+  const { summary: out, report } = reconcileSummary(
+    summary,
+    [renamed],
+    [
+      {
+        path: "internal/renamed.go",
+        line: 10,
+        body: "the supersede drops the earlier declaration",
+        narratorId: "B1",
+        existingCode: "const x = 1;",
+      },
+    ],
+    ["internal/renamed.go"],
+  );
+  // The inline's snippet resolved onto the changed file, so the walk
+  // keeps the row. The count must use the same anchor, not the stale
+  // canonical path.
+  assert.match(out, /^One blocking bug:/m);
+  assert.equal(out.includes("No blocking bugs"), false);
+  assert.equal(report.rowsAdjacent, 0);
+  assert.equal(report.severityClaims.canonicalBlocking, 1);
+});
+
+test("reconcileSummary: a TL;DR-appended renamed blocker routes by its resolved anchor (BOOP-80/BOOP-361)", () => {
+  const kept: Finding = {
+    id: "kept-1",
+    expert: "correctness",
+    severity: "blocking",
+    title: "A kept blocker",
+    body: "This row keeps the table non-empty.",
+    path: "internal/keep.go",
+    line: 5,
+  };
+  const renamed: Finding = {
+    id: "renamed-1",
+    expert: "correctness",
+    severity: "blocking",
+    title: "Compile supersede drops the earlier declaration",
+    body: "The earlier declaration is dropped.",
+    path: "internal/old.go",
+    line: 10,
+  };
+  const summary = [
+    "## TL;DR",
+    "",
+    "B2 is blocking.",
+    "",
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| B1 | 🔴 Blocking | `internal/keep.go:5` | A kept blocker |",
+    "",
+  ].join("\n");
+  const { summary: out, report } = reconcileSummary(
+    summary,
+    [kept, renamed],
+    [
+      {
+        path: "internal/renamed.go",
+        line: 10,
+        body: "the supersede drops the earlier declaration",
+        narratorId: "B2",
+        existingCode: "const x = 1;",
+      },
+    ],
+    ["internal/keep.go", "internal/renamed.go"],
+  );
+  assert.match(out, /\| B1 \| 🔴 Blocking \| `internal\/keep\.go:5` \|/);
+  assert.match(
+    out,
+    /\| B2 \| 🔴 Blocking \| `internal\/renamed\.go:10` \|/,
+  );
+  assert.equal(out.includes("## Adjacent observations"), false);
+  assert.deepEqual(report.appendedRows, [{ path: "internal/renamed.go", line: 10 }]);
+  assert.equal(report.rowsAdjacent, 0);
+});

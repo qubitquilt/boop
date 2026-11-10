@@ -705,3 +705,164 @@ test("ste-lint-mechanical sub-stage records zero drift on a clean review", async
   // iterations (drift already under threshold).
   assert.equal(state.stePolisherIterations, 0);
 });
+
+// --- BOOP-80: TL;DR severity claims mirror into coverage gaps ------------
+
+test("BOOP-80: an unresolvable TL;DR claim is a coverage gap and a run-log line", async () => {
+  const { narrateSubStage } = await import("./workflow_narrate_stages.ts");
+  const deps = recordingDeps();
+  const findings: Finding[] = [
+    {
+      id: "supersede-1",
+      expert: "correctness",
+      severity: "blocking",
+      title: "Compile supersede drops the earlier declaration",
+      body: "The earlier declaration is dropped.",
+      path: "internal/compile/compile.go",
+      line: 88,
+    },
+  ];
+  const block = [
+    "=== SUMMARY ===",
+    "## TL;DR",
+    "",
+    "Two blocking bugs remain: B9 in `src/missing.ts:44`, and the compile supersede at " +
+      "`internal/compile/compile.go:88` is the one the ledger records. This sentence exists " +
+      "to clear the parser's two-hundred-byte shape floor for the review body.",
+    "",
+    "## Findings",
+    "",
+    "| ID | Tier | File : Line | Summary |",
+    "|----|------|-------------|---------|",
+    "| B1 | 🔴 Blocking | `internal/compile/compile.go:88` | Compile supersede drops the earlier declaration |",
+    "=== INLINE COMMENTS ===",
+    "",
+    "=== CONFIDENCE ===",
+    "medium",
+    "=== END ===",
+  ].join("\n");
+  const state: Record<string, unknown> = {
+    openrouterApiKey: "fake",
+    walkthrough: "(test fixture walkthrough)",
+    findings,
+  };
+  await narrateSubStage(
+    { ...fakeCtx } as never,
+    deps as never,
+    { runNarrator: async () => parseReviewOutput(block) } as never,
+    state as never,
+  );
+  const review = reviewAfterNarrate(state);
+  assert.match(review.summary, /^One blocking bug remain/m);
+  assert.equal(state.severityClaimDegraded, true);
+  assert.match((state.coverageGaps as string[]).join("\n"), /B9/);
+  assert.ok(
+    deps.calls.log.some(
+      (call: { stage: string; msg: string }) =>
+        call.stage === "narrate" &&
+        call.msg === "summary severity claim mismatch",
+    ),
+  );
+});
+
+test("BOOP-80: an appended canonical row records its anchor for the placement check", async () => {
+  const { narrateSubStage } = await import("./workflow_narrate_stages.ts");
+  const deps = recordingDeps();
+  const findings: Finding[] = [
+    {
+      id: "supersede-1",
+      expert: "correctness",
+      severity: "blocking",
+      title: "Compile supersede drops the earlier declaration",
+      body: "The earlier declaration is dropped.",
+      path: "internal/compile/compile.go",
+      line: 88,
+    },
+  ];
+  const block = [
+    "=== SUMMARY ===",
+    "## TL;DR",
+    "",
+    "The blocking bug is the compile supersede at `internal/compile/compile.go:88`. " +
+      "This sentence exists to clear the parser's two-hundred-byte shape floor for the " +
+      "review body, nothing more.",
+    "",
+    "## Findings",
+    "",
+    "| ID | Tier | File : Line | Summary |",
+    "|----|------|-------------|---------|",
+    "",
+    "=== INLINE COMMENTS ===",
+    "",
+    "=== CONFIDENCE ===",
+    "low",
+    "=== END ===",
+  ].join("\n");
+  const state: Record<string, unknown> = {
+    openrouterApiKey: "fake",
+    walkthrough: "(test fixture walkthrough)",
+    findings,
+  };
+  await narrateSubStage(
+    { ...fakeCtx } as never,
+    deps as never,
+    { runNarrator: async () => parseReviewOutput(block) } as never,
+    state as never,
+  );
+  const review = reviewAfterNarrate(state);
+  assert.match(
+    review.summary,
+    /\| B1 \| 🔴 Blocking \| `internal\/compile\/compile\.go:88` \|/,
+  );
+  assert.deepEqual(state.severityClaimRows, [
+    { path: "internal/compile/compile.go", line: 88 },
+  ]);
+});
+
+// --- BOOP-80: TL;DR severity claims fail loud through the narrate stage ---
+
+test("BOOP-80: an unresolvable TL;DR blocking claim becomes a coverage gap and a degraded mark", async () => {
+  const block = [
+    "=== SUMMARY ===",
+    "## TL;DR",
+    "",
+    "Two blocking bugs remain: B9 in `src/missing.ts:44` and the compile " +
+      "supersede at `internal/compile/compile.go:88`.",
+    "",
+    "## Findings",
+    "",
+    "| ID | Tier | File : Line | Summary |",
+    "|----|------|-------------|---------|",
+    "| B1 | 🔴 Blocking | `internal/compile/compile.go:88` | Compile supersede drops the earlier declaration |",
+    "",
+    "## Inline comments",
+    "",
+    "B1 is the one to look at first.",
+    "",
+    "=== INLINE COMMENTS ===",
+    "",
+    "=== CONFIDENCE ===",
+    "medium",
+    "=== END ===",
+  ].join("\n");
+  const findings: Finding[] = [
+    {
+      id: "supersede-1",
+      expert: "stub-expert",
+      severity: "blocking",
+      title: "Compile supersede drops the earlier declaration",
+      body: "The earlier declaration is dropped.",
+      path: "internal/compile/compile.go",
+      line: 88,
+    },
+  ];
+  const state = await runNarrateStage(block, findings, { ...fakeCtx });
+  const review = reviewAfterNarrate(state);
+  assert.match(review.summary, /^One blocking bug remain/m);
+  const gaps = ((state.coverageGaps as string[]) || []).join("\n");
+  assert.match(gaps, /B9/);
+  assert.match(gaps, /src\/missing\.ts:44/);
+  assert.equal(state.severityClaimDegraded, true);
+  // A represented finding is not appended twice.
+  assert.equal(state.severityClaimRows, undefined);
+});

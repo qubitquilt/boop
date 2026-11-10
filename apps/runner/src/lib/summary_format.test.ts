@@ -575,6 +575,13 @@ test("deriveReviewCoverage: each recorded gap is partial, a missing run is faile
     deriveReviewCoverage({ ...clean, classifierDegraded: true } as State),
     "partial",
   );
+  // BOOP-80: a TL;DR claim the severity gate could not reconcile marks
+  // the run partial, so a mismatch never reads as a clean high-confidence
+  // approval.
+  assert.equal(
+    deriveReviewCoverage({ ...clean, severityClaimDegraded: true } as State),
+    "partial",
+  );
   assert.equal(
     deriveReviewCoverage({
       ...clean,
