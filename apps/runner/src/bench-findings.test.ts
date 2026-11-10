@@ -6,9 +6,13 @@
 // contract fails here as a validation failure, not as a fixture
 // drift. Test names carry the contract rule each one pins.
 
-import { test } from "node:test";
+import { test, after } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtemp, writeFile, readFile, mkdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
+import { runBenchAdapter } from "./bench-adapter.ts";
 import {
   findingsKey,
   normalizeBenchPath,
@@ -17,7 +21,7 @@ import {
   type BenchFindingsFile,
   type BenchPrIdentity,
 } from "./bench-findings.ts";
-import type { Finding, InlineComment } from "./types.ts";
+import type { Finding, InlineComment, State } from "./types.ts";
 import { narratorTagIndex, narratorTagToCanonicalId } from "./lib/summary_reconcile.ts";
 
 const REPO = "https://github.com/PierreJanineh/TechDebtMCP";
@@ -680,4 +684,281 @@ test("rule usage: present usage must be an object whose known fields are non-neg
 
 test("findingsKey matches the benchmark's own try-agent.sh naming", () => {
   assert.equal(findingsKey("PierreJanineh/TechDebtMCP", 135, HEAD), "PierreJanineh_TechDebtMCP_135-16a54f0f");
+});
+
+// --- the harness contracts, run against a real adapter output (BOOP-406) -------
+//
+// docs/JUDGING_INPUT.md (the judge's strict validation — the offline
+// path's contract) and scripts/try-agent.sh (the container path's
+// weaker acceptance check) are two statements of one file shape. The
+// tests above pin the serializer and the validator in isolation; this
+// section pins the WRITTEN file: every rule below runs against the
+// bytes runBenchAdapter puts on disk, so a change to the adapter's
+// writer fails here, named after the rule it broke. The identity
+// fixture is corpus/manifest.json's record for
+// PierreJanineh/TechDebtMCP#135 — the same PR the judge cross-checks
+// the file against.
+
+const MANIFEST_RECORD = {
+  repo: "https://github.com/PierreJanineh/TechDebtMCP",
+  pr_number: 135,
+  base: BASE,
+  head: HEAD,
+};
+
+type BenchRunImpl = NonNullable<Parameters<typeof runBenchAdapter>[1]["runImpl"]>;
+
+function stubRun(state: Partial<State>): BenchRunImpl {
+  return (async () => state as State) as BenchRunImpl;
+}
+
+let adapterDir: string | null = null;
+let adapterOutput: Promise<{
+  written: BenchFindingsFile;
+  result: Awaited<ReturnType<typeof runBenchAdapter>>;
+}> | null = null;
+
+after(async () => {
+  if (adapterDir) await rm(adapterDir, { recursive: true, force: true });
+});
+
+/**
+ * realAdapterOutput runs the adapter once — the real writer: env
+ * parsing, pr.json intake, the checkout anchor probe, serialization,
+ * strict validation and the atomic write — with only the pipeline
+ * stages stubbed, then reads the bytes back off disk. Every contract
+ * test below asserts on this output, never a hand-written fixture.
+ */
+function realAdapterOutput() {
+  adapterOutput ??= (async () => {
+    const dir = await mkdtemp(join(tmpdir(), "boop406-"));
+    adapterDir = dir;
+    const repo = join(dir, "repo");
+    const filler = Array.from({ length: 60 }, (_, i) => `line ${i + 1}`).join("\n") + "\n";
+    await mkdir(join(repo, "src"), { recursive: true });
+    await writeFile(join(repo, "src", "pool.ts"), filler);
+    await writeFile(join(repo, "src", "other.ts"), filler);
+    // pr.json exactly as the harness writes it from the manifest — the
+    // .git suffix is intake tolerance; the written file must still
+    // carry the manifest's canonical upstream URL.
+    await writeFile(
+      join(dir, "pr.json"),
+      JSON.stringify({ ...MANIFEST_RECORD, repo: `${MANIFEST_RECORD.repo}.git` }),
+    );
+    // Deliberately case-fold RB_NWO while pr.json keeps the manifest's
+    // mixed case: the intake match is case-insensitive, but its URL
+    // canonicalization must preserve casing from pr.json, not fallback.
+    const env: NodeJS.ProcessEnv = {
+      RB_NWO: "pierrejanineh/techdebtmcp",
+      RB_PR_NUMBER: String(MANIFEST_RECORD.pr_number),
+      RB_BASE: MANIFEST_RECORD.base,
+      RB_HEAD: MANIFEST_RECORD.head,
+      RB_AGENT: AGENT,
+      RB_REPO: repo,
+      RB_PR_JSON: join(dir, "pr.json"),
+      RB_OUT: join(
+        dir,
+        `${findingsKey("PierreJanineh/TechDebtMCP", MANIFEST_RECORD.pr_number, MANIFEST_RECORD.head)}.json`,
+      ),
+      RB_CONFIG_OPENROUTER_API_KEY: "boop-406-test-key",
+      BOOP_BENCH_KEY_PATH: join(dir, "key"),
+    };
+    const result = await runBenchAdapter(env, {
+      runImpl: stubRun({
+        review: {
+          summary: "summary",
+          inlineComments: [
+            { path: "src/pool.ts", line: 42, endLine: 45, body: "Race: conns is read without the mutex." },
+            { path: "./src/other.ts", line: 7, body: "The cap is not enforced." },
+          ],
+          confidence: "medium",
+        },
+        findings: [
+          // Same (path, line) as the first inline — the inline wins it.
+          { id: "R-1", expert: "regression-hunter", severity: "blocking", title: "t", body: "expert body", path: "src/pool.ts", line: 42 },
+          // Anchored where the narrator never inlined — merged from the pool.
+          { id: "R-2", expert: "regression-hunter", severity: "follow-up", title: "t", body: "The lock is released twice on the error path.", path: "src/other.ts", line: 30 },
+          // R-3 is exactly at EOF and must be kept; R-4 is one past EOF and must be dropped.
+          { id: "R-3", expert: "regression-hunter", severity: "follow-up", title: "t", body: "Last line exists at RB_HEAD.", path: "src/other.ts", line: 60 },
+          { id: "R-4", expert: "regression-hunter", severity: "follow-up", title: "t", body: "This line does not exist at RB_HEAD.", path: "src/other.ts", line: 61 },
+        ],
+      }),
+    });
+    const raw = await readFile(env.RB_OUT as string, "utf8");
+    return { written: JSON.parse(raw) as BenchFindingsFile, result };
+  })();
+  return adapterOutput;
+}
+
+/**
+ * mirroredContainerPathViolations is a test-local mirror of the
+ * container-path acceptance subset described by
+ * review-bench/ReviewBench's scripts/try-agent.sh (BOOP-406 source,
+ * 2026-10-19). It does NOT execute or import that external script.
+ * Keep this mirror and its named tests in sync when that upstream
+ * acceptance check changes; the judge's strict validator is tested
+ * independently above.
+ */
+function mirroredContainerPathViolations(value: unknown): string[] {
+  const violations: string[] = [];
+  const file = value as BenchFindingsFile;
+  if (typeof file?.pr?.head !== "string" || !/^[0-9a-f]{40}$/.test(file.pr.head)) {
+    violations.push("pr.head is not a 40-character hex SHA");
+  }
+  if (typeof file?.pr?.pr_number !== "number" || !Number.isInteger(file.pr.pr_number)) {
+    violations.push("pr.pr_number is not an integer");
+  }
+  if (!Array.isArray(file?.findings)) {
+    violations.push("findings is not an array");
+    return violations;
+  }
+  file.findings.forEach((row, i) => {
+    const at = `findings[${i}]`;
+    if (typeof row?.file !== "string") violations.push(`${at}.file is not a string`);
+    else if (row.file.startsWith("./") || row.file.startsWith("/")) violations.push(`${at}.file starts with ./ or /`);
+    if (!Number.isInteger(row?.start_line)) violations.push(`${at}.start_line is not an integer`);
+    if (!Number.isInteger(row?.end_line)) violations.push(`${at}.end_line is not an integer`);
+    if (typeof row?.message !== "string") violations.push(`${at}.message is not a string`);
+  });
+  return violations;
+}
+
+test("BOOP-406: the adapter's written findings file passes the judge's strict validation", async () => {
+  const { written } = await realAdapterOutput();
+  assert.deepEqual(validateBenchFindingsFile(written), []);
+});
+
+test("JUDGING_INPUT pr.repo: the written file carries the manifest's upstream GitHub repository URL", async () => {
+  const { written } = await realAdapterOutput();
+  assert.equal(written.pr.repo, MANIFEST_RECORD.repo);
+  assert.match(written.pr.repo, /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+$/);
+});
+
+test("JUDGING_INPUT pr identity: pr_number, base and head are the manifest's PR and commits, head exactly RB_HEAD", async () => {
+  const { written } = await realAdapterOutput();
+  assert.equal(written.pr.pr_number, MANIFEST_RECORD.pr_number);
+  assert.equal(written.pr.base, MANIFEST_RECORD.base);
+  assert.equal(written.pr.head, MANIFEST_RECORD.head);
+  assert.equal(written.pr.head, HEAD);
+});
+
+test("JUDGING_INPUT file: every written path is repository-relative, forward-slashed, no leading ./ or /", async () => {
+  const { written } = await realAdapterOutput();
+  assert.ok(written.findings.length > 0);
+  for (const row of written.findings) {
+    assert.equal(typeof row.file, "string");
+    assert.ok(row.file.length > 0);
+    assert.ok(!row.file.includes("\\"), `${row.file} must use forward slashes`);
+    assert.ok(!row.file.startsWith("./") && !row.file.startsWith("/"), row.file);
+  }
+  // The `./`-prefixed input path is normalized, not rejected.
+  assert.ok(written.findings.some((row) => row.file === "src/other.ts"));
+});
+
+test("JUDGING_INPUT lines: start_line and end_line are positive integers at the contract-provided RB_REPO with end >= start", async () => {
+  const { written, result } = await realAdapterOutput();
+  for (const row of written.findings) {
+    assert.ok(Number.isInteger(row.start_line) && row.start_line >= 1, `${row.file}: start_line`);
+    assert.ok(Number.isInteger(row.end_line) && row.end_line >= 1, `${row.file}: end_line`);
+    assert.ok(row.end_line >= row.start_line, `${row.file}: end >= start`);
+  }
+  // The contract supplies RB_REPO at RB_HEAD; this fixture stages the
+  // corresponding 60-line content. Pin both sides of the actual boundary:
+  // R-3 at line 60 is kept, while R-4 at line 61 is dropped. The local
+  // adapter probe reads RB_REPO; it does not independently verify Git HEAD.
+  assert.deepEqual(
+    written.findings.map((row) => [row.file, row.start_line, row.end_line]),
+    [
+      ["src/pool.ts", 42, 45],
+      ["src/other.ts", 7, 7],
+      ["src/other.ts", 30, 30],
+      ["src/other.ts", 60, 60],
+    ],
+  );
+  assert.equal(
+    written.findings.some((row) => row.file === "src/other.ts" && row.start_line === 61),
+    false,
+    "R-4 is one past EOF and must not be serialized",
+  );
+  assert.equal(
+    result.keptWithAnchor,
+    3,
+    "R-1 (inline-covered), R-2 (merged), and R-3 (line 60) are anchored; R-4 (line 61) is not",
+  );
+});
+
+test("JUDGING_INPUT message + producer: every row explains the finding and names the reviewer", async () => {
+  const { written } = await realAdapterOutput();
+  for (const row of written.findings) {
+    assert.equal(typeof row.message, "string");
+    assert.ok(row.message.trim().length > 0, row.file);
+    assert.equal(row.producer, AGENT);
+  }
+  assert.equal(written.agent, AGENT);
+});
+
+test("JUDGING_INPUT usage: the optional block carries only the judge's non-negative numeric fields", async () => {
+  const { written } = await realAdapterOutput();
+  assert.ok(written.usage);
+  for (const [key, value] of Object.entries(written.usage)) {
+    assert.ok(
+      ["prompt_tokens", "completion_tokens", "total_tokens", "cached_tokens", "time_in_ms", "cost_usd"].includes(key),
+      `unexpected usage field ${key}`,
+    );
+    assert.equal(typeof value, "number");
+    assert.ok(Number.isFinite(value) && value >= 0, `${key} must be a non-negative number`);
+  }
+});
+
+test("JUDGING_INPUT findings: an empty review writes [] accepted by the judge and the mirrored container rules", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "boop406empty-"));
+  try {
+    const repo = join(dir, "repo");
+    await mkdir(repo, { recursive: true });
+    const env: NodeJS.ProcessEnv = {
+      RB_NWO: "PierreJanineh/TechDebtMCP",
+      RB_PR_NUMBER: String(MANIFEST_RECORD.pr_number),
+      RB_BASE: MANIFEST_RECORD.base,
+      RB_HEAD: MANIFEST_RECORD.head,
+      RB_AGENT: AGENT,
+      RB_REPO: repo,
+      RB_OUT: join(dir, "findings.json"),
+      RB_CONFIG_OPENROUTER_API_KEY: "boop-406-test-key",
+      BOOP_BENCH_KEY_PATH: join(dir, "key"),
+    };
+    await runBenchAdapter(env, {
+      runImpl: stubRun({
+        review: { summary: "summary", inlineComments: [], confidence: "medium" },
+        findings: [],
+      }),
+    });
+    const written = JSON.parse(await readFile(env.RB_OUT as string, "utf8")) as BenchFindingsFile;
+    assert.deepEqual(written.findings, []);
+    assert.deepEqual(validateBenchFindingsFile(written), []);
+    assert.deepEqual(mirroredContainerPathViolations(written), []);
+    assert.equal(written.pr.head, MANIFEST_RECORD.head);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("mirrored try-agent.sh container rules: the written file passes the local acceptance-rule mirror", async () => {
+  const { written } = await realAdapterOutput();
+  assert.deepEqual(mirroredContainerPathViolations(written), []);
+});
+
+test("BOOP-406 mirrored container subset: repo/base defects are outside the mirrored rules but fail strict validation", async () => {
+  const { written } = await realAdapterOutput();
+  const corrupted = structuredClone(written);
+  corrupted.pr.repo = "PierreJanineh/TechDebtMCP";
+  corrupted.pr.base = MANIFEST_RECORD.head.slice(0, 7);
+  // This pins the current subset described by ReviewBench's
+  // scripts/try-agent.sh (BOOP-406 source, 2026-10-19); it does not run
+  // that external script. If the upstream acceptance check changes,
+  // update this mirror and its assertion together.
+  assert.deepEqual(mirroredContainerPathViolations(corrupted), []);
+  assert.deepEqual(
+    validateBenchFindingsFile(corrupted).filter((v) => v.includes("pr.repo") || v.includes("pr.base")),
+    ["pr.repo is not an upstream GitHub repository URL", "pr.base is not a 40-character hex SHA"],
+  );
 });

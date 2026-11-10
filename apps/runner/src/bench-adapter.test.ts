@@ -562,6 +562,67 @@ test("runBenchAdapter writes a validated findings file from the narrator's inlin
   }
 });
 
+// --- BOOP-406: the writer's output shape --------------------------------------
+
+test("the written file carries exactly the contract's keys, with pr equal to the corpus manifest's record", async () => {
+  // docs/JUDGING_INPUT.md's file shape, asserted on the BYTES the
+  // adapter writes — not on the in-memory object. The pr block is
+  // corpus/manifest.json's record for PierreJanineh/TechDebtMCP#135,
+  // reaching the writer through the harness's pr.json intake (with the
+  // .git suffix the writer must canonicalize away) and the RB_* env.
+  const dir = await mkdtemp(join(tmpdir(), "boop406-"));
+  try {
+    const repo = await stageRepoCheckout(dir);
+    const prJsonPath = join(dir, "pr.json");
+    await writeFile(
+      prJsonPath,
+      JSON.stringify({
+        repo: "https://github.com/PierreJanineh/TechDebtMCP.git/",
+        pr_number: 135,
+        base: BASE,
+        head: HEAD,
+      }),
+    );
+    const env = baseEnv({
+      // Deliberately case-fold RB_NWO while pr.json keeps the manifest's
+      // mixed case: readBenchPrJson must match case-insensitively, and
+      // the serialized URL must come from pr.json rather than fallback.
+      RB_NWO: "pierrejanineh/techdebtmcp",
+      RB_PR_NUMBER: "135",
+      RB_REPO: repo,
+      RB_PR_JSON: prJsonPath,
+      RB_OUT: join(dir, "out", "findings.json"),
+      RB_CONFIG_OPENROUTER_API_KEY: "bench-test-key",
+      BOOP_BENCH_KEY_PATH: join(dir, "key"),
+    });
+    const { runImpl } = fakeRun(stateWith([{ path: "./src/pool.ts", line: 42, body: "Race." }]));
+    const result = await runBenchAdapter(env, { runImpl, now: () => 10 });
+
+    const written = JSON.parse(await readFile(env.RB_OUT ?? "", "utf8")) as Record<string, unknown>;
+    // The contract's top-level keys — no extras, no omissions.
+    assert.deepEqual(Object.keys(written).sort(), ["agent", "findings", "pr", "usage"]);
+    // The identity record the judge cross-checks against the manifest:
+    // canonical repo URL, the PR number, the base and the head commit.
+    assert.deepEqual(written.pr, {
+      repo: "https://github.com/PierreJanineh/TechDebtMCP",
+      pr_number: 135,
+      base: BASE,
+      head: HEAD,
+    });
+    // Every finding row carries exactly the contract's five fields.
+    const rows = written.findings as Array<Record<string, unknown>>;
+    assert.ok(rows.length > 0);
+    for (const row of rows) {
+      assert.deepEqual(Object.keys(row).sort(), ["end_line", "file", "message", "producer", "start_line"]);
+    }
+    // The bytes on disk are the adapter's own file, and strict-valid.
+    assert.deepEqual(written, result.file);
+    assert.deepEqual(validateBenchFindingsFile(result.file), []);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 // --- the emission profile end to end (BOOP-465) -------------------------------
 
 import type { Finding } from "./types.ts";
