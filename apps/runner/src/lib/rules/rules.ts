@@ -1,6 +1,6 @@
 // BOOP-305: the per-language rule layer.
 //
-// The 28-skill catalog is language-agnostic: every lens applies the
+// The 30-skill catalog is language-agnostic: every lens applies the
 // same checklist to a Go file and a TypeScript file. This module is
 // the layer that knows a language.
 //

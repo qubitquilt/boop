@@ -16,7 +16,7 @@ no LLM CLI in the runner image.
 | Path | Purpose |
 |------|---------|
 | `skills/boop/SKILL.md` | Boop orchestrator: persona, voice contract, output spec |
-| `skills/boop/review/*.md` | Review-skill catalog (28 narrow skills + `_contract.md`, the shared contract) |
+| `skills/boop/review/*.md` | Review-skill catalog (30 narrow skills + `_contract.md`, the shared contract) |
 | `skills/boop/resources/persona.md` | Curated pool of pug flourishes the narrator samples (one per review) |
 | `skills/boop/resources/output-format.md` | The exact `=== SUMMARY === / === INLINE COMMENTS === / === END ===` block the narrator emits |
 

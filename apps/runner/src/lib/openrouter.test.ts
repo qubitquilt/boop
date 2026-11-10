@@ -3000,7 +3000,7 @@ test("buildBoopPrompt adds the bench emission instruction only when the profile 
 
 test("buildBoopPrompt inlines ONLY the dispatched skills in multi-skill mode", async () => {
   // The narrate ctx carries ctx.dispatchedSkills (the top-3 the
-  // classifier ranked). Inlining the whole 28-skill catalog for a
+  // classifier ranked). Inlining the whole 30-skill catalog for a
   // 3-skill panel was the 2026-09-08 failure: ~40KB of dead
   // checklists in a 94KB prompt. The builder must load exactly
   // the dispatched skills, in ranked order.
