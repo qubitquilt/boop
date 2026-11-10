@@ -725,6 +725,12 @@ async function mineCoChanges(ctx: Ctx, deps: Deps, repoDir: string, changed: str
 // Both reasons to skip are normal for most repos today: the tenant is
 // not in the rollout (flag off), or the build failed (the failure is
 // already on the run stats). Neither fails the review.
+//
+// Naming note: the state/ctx keys (`tokenadeIndexBriefing`,
+// `tokenadeIndexBlock`, `tokenadeIndexStats`) and the `code-graph` log
+// tag keep their historical names. The wire fields, feature flag and
+// prompt tag are pinned by the receiver and by tenant overrides; the
+// rest follows them so one concept has one name across the seam.
 export async function structuralContextSubStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: State): Promise<void> {
   const repoDir = repoDirFor(ctx, deps);
   if (!repoDir) {
@@ -761,10 +767,14 @@ export async function structuralContextSubStage(ctx: Ctx, deps: Deps, _overrides
   // touches only a barrel file still has an affected-test answer.
   // A failed lookup reports no tests and says so, rather than
   // presenting the changed test files as a completed answer.
-  const affected = await tokenadeAffectedTests(deps.execFile, deps.fs, repoDir, changed);
+  const affected = await tokenadeAffectedTests(deps.execFile, repoDir, changed, deps.fs);
+  const affectedFailed = affected.status === "failed";
   state.affectedTests = affected.tests;
-  state.affectedTestsTruncated = affected.truncated;
-  if (affected.failed) {
+  state.affectedTestsFailed = affectedFailed;
+  // A failed lookup is not a partial success: the cap caveat would
+  // describe an analyzed prefix that never existed.
+  state.affectedTestsTruncated = !affectedFailed && affected.truncated;
+  if (affectedFailed) {
     deps.log(TAG_CODE_GRAPH, "affected-test lookup failed; no affected tests reported", {
       dir: repoDir,
       changed: changed.length,

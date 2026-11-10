@@ -785,12 +785,21 @@ export const AFFECTED_TESTS_CAP = 10;
  */
 export function affectedTestsMessage(
   affected: string[],
-  opts: { truncated?: boolean } = {},
+  opts: { truncated?: boolean; failed?: boolean } = {},
 ): string {
   const truncated = opts.truncated === true;
-  if (affected.length === 0 && !truncated) return "";
+  const failed = opts.failed === true;
+  if (affected.length === 0 && !truncated && !failed) return "";
   const shown = affected.slice(0, AFFECTED_TESTS_CAP);
   const lines: string[] = ["<affected-tests>"];
+  if (failed) {
+    lines.push(
+      "The affected-test lookup failed for this run, so no test list derived from the changed files is available.",
+      "Use the declared list above and the changed paths instead; do not read this as a complete answer.",
+    );
+    lines.push("</affected-tests>");
+    return lines.join("\n");
+  }
   lines.push(
     "Tests the structural index says this PR touches. Prefer these over the",
     "declared list above when choosing what to run: that list is what",

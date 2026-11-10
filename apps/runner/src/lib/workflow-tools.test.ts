@@ -9,6 +9,7 @@ import {
   checkpointSubStage,
 } from "./workflow.ts";
 import { affectedTestsMessage } from "./setup.ts";
+import { AFFECTED_FILES_CAP } from "./tokenade_index.ts";
 import { buildAgentTools } from "./tools.ts";
 import { selectRuleBindings } from "./rules/rules.ts";
 import type { Ctx } from "../types.ts";
@@ -406,9 +407,13 @@ test("affectedTestsMessage marks a truncated lookup as partial", () => {
   const empty = affectedTestsMessage([], { truncated: true });
   assert.match(empty, /<affected-tests>/);
   assert.match(empty, /not analyzed/);
+  // A failed lookup is a failure notice, never the cap caveat.
+  const failed = affectedTestsMessage([], { failed: true });
+  assert.match(failed, /affected-test lookup failed/);
+  assert.doesNotMatch(failed, /exceeded the 500-file lookup cap/);
 });
 
-test("a truncated affected-test answer reaches the narrator as partial", async () => {
+test("narrate renders a truncated affected-test answer as partial", async () => {
   const deps = recordingDeps();
   deps.tokenadeIndexAvailable = true;
   deps.expertResults = [];
@@ -445,6 +450,117 @@ test("a truncated affected-test answer reaches the narrator as partial", async (
   assert.ok(narrateCtx, "expected the narrator override to receive a ctx");
   assert.match(narrateCtx.availableTests, /exceeded the 500-file lookup cap/);
   assert.match(narrateCtx.availableTests, /not analyzed/);
+});
+
+test("the structural stage marks a capped change set, and the narrator receives it", async () => {
+  // This drives the real sub-stage: reverting
+  // `state.affectedTestsTruncated = affected.truncated` must fail here.
+  const changed = Array.from({ length: AFFECTED_FILES_CAP + 1 }, (_, i) => `src/f${i}.ts`);
+  const deps = tokenadeIndexDeps({ present: true });
+  deps.execFile = (async (cmd: string, args: string[]) => {
+    if (cmd === "git") return { stdout: "", exitCode: 0 };
+    if (cmd === "tokenade" && args[0] === "impact") {
+      const files = changed
+        .slice(0, AFFECTED_FILES_CAP)
+        .map((file) => ({ file, dependents: [] }));
+      return { stdout: JSON.stringify({ files }), exitCode: 0 };
+    }
+    if (cmd === "tokenade" && args[0] === "query") {
+      return {
+        stdout: JSON.stringify({ count: 0, hits: [], callers: [], callers_total: 0 }),
+        exitCode: 0,
+      };
+    }
+    return { stdout: "", exitCode: 0 };
+  }) as typeof deps.execFile;
+  const ctx = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    featureFlags: { code_graph: true },
+    scope: scopeOf("main...abc", changed),
+  };
+  const state = {
+    passed: [],
+    sub: {},
+    _subWorkflowOf: "sniff",
+    openrouterApiKey: "fake",
+    setupManifest: {
+      test: [{ name: "unit", run: "bun test", timeoutMs: 60000 }],
+      setup: [],
+      cacheKeyFiles: [],
+    },
+  };
+  await REVIEW_SUB_STAGES.find((s) => s.id === "code-graph")!.run(ctx, deps, {}, state);
+  assert.equal(state.affectedTestsTruncated, true, "the stage must carry the cap to the narrator");
+  assert.equal(state.affectedTestsFailed, false);
+
+  let narrateCtx = null;
+  deps.expertResults = [];
+  await REVIEW_SUB_STAGES.find((s) => s.id === "narrate")!.run(
+    ctx,
+    deps,
+    {
+      narrate: async (_findings, narrateCtxArg) => {
+        narrateCtx = narrateCtxArg;
+        return fakeReview();
+      },
+    },
+    state,
+  );
+  assert.ok(narrateCtx, "expected the narrator override to receive a ctx");
+  assert.match(narrateCtx.availableTests, /exceeded the 500-file lookup cap/);
+});
+
+test("a failed affected-test lookup is a failure notice, not a cap caveat", async () => {
+  const deps = tokenadeIndexDeps({ present: true });
+  deps.execFile = (async (cmd: string, args: string[]) => {
+    if (cmd === "git") return { stdout: "", exitCode: 0 };
+    if (cmd === "tokenade" && args[0] === "impact") return { stdout: "", exitCode: 2 };
+    if (cmd === "tokenade" && args[0] === "query") {
+      return {
+        stdout: JSON.stringify({ count: 0, hits: [], callers: [], callers_total: 0 }),
+        exitCode: 0,
+      };
+    }
+    return { stdout: "", exitCode: 0 };
+  }) as typeof deps.execFile;
+  const ctx = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    featureFlags: { code_graph: true },
+    scope: scopeOf("main...abc", ["src/a.test.ts"]),
+  };
+  const state = {
+    passed: [],
+    sub: {},
+    _subWorkflowOf: "sniff",
+    openrouterApiKey: "fake",
+    setupManifest: {
+      test: [{ name: "unit", run: "bun test", timeoutMs: 60000 }],
+      setup: [],
+      cacheKeyFiles: [],
+    },
+  };
+  await REVIEW_SUB_STAGES.find((s) => s.id === "code-graph")!.run(ctx, deps, {}, state);
+  assert.equal(state.affectedTestsFailed, true);
+  assert.equal(state.affectedTestsTruncated, false, "a failure is not a partial success");
+
+  let narrateCtx = null;
+  deps.expertResults = [];
+  await REVIEW_SUB_STAGES.find((s) => s.id === "narrate")!.run(
+    ctx,
+    deps,
+    {
+      narrate: async (_findings, narrateCtxArg) => {
+        narrateCtx = narrateCtxArg;
+        return fakeReview();
+      },
+    },
+    state,
+  );
+  assert.ok(narrateCtx, "expected the narrator override to receive a ctx");
+  assert.match(narrateCtx.availableTests, /affected-test lookup failed/);
+  assert.doesNotMatch(narrateCtx.availableTests, /exceeded the 500-file lookup cap/);
 });
 
 test("each sub-stage has the same contract as a macro stage", () => {

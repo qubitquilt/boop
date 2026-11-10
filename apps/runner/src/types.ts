@@ -721,6 +721,10 @@ export type State = {
   // True when the changed set exceeded the lookup cap, so
   // `affectedTests` is a partial answer. The narrator must say so.
   affectedTestsTruncated?: boolean;
+  // True when the affected-test lookup failed. The narrator gets a
+  // failure notice, never the cap caveat that describes a partial
+  // success.
+  affectedTestsFailed?: boolean;
 
   // BOOP-135: analysis-condition numbers collected during the
   // run (repo size + file count from the clone stage, diff

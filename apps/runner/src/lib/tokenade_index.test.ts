@@ -7,11 +7,9 @@ import {
   buildTokenadeIndex,
   basenameSymbolCandidates,
   INDEX_STATE_DIRS,
-  isTestPath,
   tokenadeAffectedTests,
   tokenadeIndexDbSize,
   tokenadeLookup,
-  tokenadeRelation,
   TOKENADE_BIN,
   TOKENADE_BRIEFING_CAP_BYTES,
 } from "./tokenade_index.ts";
@@ -115,7 +113,7 @@ test("every call carries a timeout and an output cap", async () => {
     query: { hits: [], callers: [] },
   });
   await buildTokenadeIndex(fn, REPO, 1234);
-  await tokenadeRelation(fn, REPO, "anything");
+  await tokenadeLookup(fn, REPO, "anything");
   for (const c of calls) {
     assert.equal(typeof c.opts.timeout, "number");
     assert.ok((c.opts.maxBuffer as number) > 0);
@@ -138,10 +136,12 @@ const QUERY_PAYLOAD = {
   truncated: false,
 };
 
-test("relation resolves definitions, callers and the caller total", async () => {
+test("lookup resolves definitions, callers and the caller total", async () => {
   const { fn, calls } = stubExec({ query: QUERY_PAYLOAD });
-  const rel = await tokenadeRelation(fn, REPO, "buildTokenadeIndex");
-  assert.ok(rel);
+  const lookup = await tokenadeLookup(fn, REPO, "buildTokenadeIndex");
+  assert.equal(lookup.status, "ok");
+  if (lookup.status !== "ok") return;
+  const rel = lookup.relation;
   assert.equal(rel.targets.length, 1);
   assert.deepEqual(rel.targets[0], {
     name: "buildTokenadeIndex",
@@ -150,42 +150,75 @@ test("relation resolves definitions, callers and the caller total", async () => 
     startLine: 320,
   });
   assert.equal(rel.callers.length, 2);
+  assert.equal(rel.callersKnown, true);
   assert.equal(rel.callersTotal, 7, "the total is what the index counted, not what it showed");
   assert.deepEqual(calls[0]!.args, ["query", "buildTokenadeIndex", "--json"]);
 });
 
-test("relation has no callee field: the index does not report what a symbol calls", async () => {
-  const { fn } = stubExec({ query: QUERY_PAYLOAD });
-  const rel = (await tokenadeRelation(fn, REPO, "buildTokenadeIndex")) as Record<string, unknown>;
-  assert.equal("callees" in rel, false);
+test("callers absent from the answer render as not reported, not none", async () => {
+  const payload = {
+    count: 1,
+    hits: [{ kind: "fn", name: "x", file: "src/x.ts", line: 1 }],
+    // No callers / callers_total: the CLI did not report them.
+  };
+  const { fn } = stubExec({ query: payload });
+  const lookup = await tokenadeLookup(fn, REPO, "x");
+  assert.equal(lookup.status, "ok");
+  if (lookup.status !== "ok") return;
+  assert.equal(lookup.relation.callersKnown, false);
+  const b = await buildTokenadeBriefing(fn, REPO, ["src/x.ts"], 1);
+  assert.ok(b);
+  assert.match(b.text, /callers not reported by the index/);
+  assert.doesNotMatch(b.text, /no callers found/);
 });
 
-test("an unknown symbol resolves to null, not an empty relation", async () => {
+test("a relation has no callee field: the index does not report what a symbol calls", async () => {
+  const { fn } = stubExec({ query: QUERY_PAYLOAD });
+  const lookup = await tokenadeLookup(fn, REPO, "buildTokenadeIndex");
+  assert.equal(lookup.status, "ok");
+  if (lookup.status !== "ok") return;
+  assert.equal("callees" in lookup.relation, false);
+});
+
+test("an unknown symbol is not-found, not an empty relation", async () => {
   const { fn } = stubExec({ query: { count: 0, hits: [], callers: [], callers_total: 0 } });
-  assert.equal(await tokenadeRelation(fn, REPO, "noSuchSymbol"), null);
+  assert.equal((await tokenadeLookup(fn, REPO, "noSuchSymbol")).status, "not-found");
+});
+
+test("a hits array whose entries are all malformed is failed, not not-found", async () => {
+  const { fn } = stubExec({ query: { count: 1, hits: [{ name: 1 }], callers: [], callers_total: 0 } });
+  assert.equal((await tokenadeLookup(fn, REPO, "x")).status, "failed");
 });
 
 test("a name that could be read as a flag is refused before any call", async () => {
   const { fn, calls } = stubExec({ query: QUERY_PAYLOAD });
   for (const bad of ["-p", "--json", "a b", "x;rm", "", "../etc", "1abc", "a/b"]) {
-    assert.equal(await tokenadeRelation(fn, REPO, bad), null, `refused: ${JSON.stringify(bad)}`);
+    assert.equal((await tokenadeLookup(fn, REPO, bad)).status, "not-found", `refused: ${JSON.stringify(bad)}`);
   }
   assert.equal(calls.length, 0, "no subprocess for an unsafe name");
 });
 
 test("a Unicode identifier is a valid name; a leading dash never is", async () => {
   const { fn, calls } = stubExec({ query: QUERY_PAYLOAD });
-  assert.ok(await tokenadeRelation(fn, REPO, "見出し"), "non-ASCII identifiers resolve");
+  assert.equal((await tokenadeLookup(fn, REPO, "見出し")).status, "ok", "non-ASCII identifiers resolve");
   assert.deepEqual(calls[0]!.args, ["query", "見出し", "--json"]);
-  assert.equal(await tokenadeRelation(fn, REPO, "-見出し"), null);
+  assert.equal((await tokenadeLookup(fn, REPO, "-見出し")).status, "not-found");
 });
 
-test("a malformed query payload is treated as absent", async () => {
-  const { fn } = stubExec({ query: "not json at all" });
-  assert.equal(await tokenadeRelation(fn, REPO, "x"), null);
+test("a malformed query payload is a failed lookup", async () => {
+  assert.equal((await tokenadeLookup(stubExec({ query: "not json at all" }).fn, REPO, "x")).status, "failed");
   // A well-formed JSON object that lacks `hits` is a failed answer, not
   // a symbol the index does not know.
   assert.equal((await tokenadeLookup(stubExec({ query: {} }).fn, REPO, "x")).status, "failed");
+});
+
+test("lookup separates a missing symbol from a failed call", async () => {
+  const missing = stubExec({ query: { count: 0, hits: [], callers: [], callers_total: 0 } });
+  assert.equal((await tokenadeLookup(missing.fn, REPO, "x")).status, "not-found");
+  const failed = stubExec({ query: { stdout: "", exitCode: 1 } });
+  assert.equal((await tokenadeLookup(failed.fn, REPO, "x")).status, "failed");
+  const ok = stubExec({ query: QUERY_PAYLOAD });
+  assert.equal((await tokenadeLookup(ok.fn, REPO, "buildTokenadeIndex")).status, "ok");
 });
 
 // --- affected tests -----------------------------------------------------
@@ -207,19 +240,28 @@ function checkoutWithout(...gone: string[]) {
 
 test("a file the PR deletes does not void the affected-test answer", async () => {
   const { fn, calls } = stubExec({ impact: { dependents: ["src/a.test.ts"] } });
-  const result = await tokenadeAffectedTests(fn, checkoutWithout("src/deleted.ts"), REPO, [
-    "src/a.ts",
-    "src/deleted.ts",
-  ]);
+  const result = await tokenadeAffectedTests(
+    fn,
+    REPO,
+    ["src/a.ts", "src/deleted.ts"],
+    checkoutWithout("src/deleted.ts"),
+  );
   // The CLI exits 1 on any missing path, so the deleted one is never named.
   assert.deepEqual(calls[0]!.args, ["impact", "src/a.ts", "--json"]);
   assert.deepEqual(result.tests, ["src/a.test.ts"]);
-  assert.equal(result.failed, false);
+  assert.equal(result.status, "ok");
 });
 
 test("a seam with no stat keeps every changed path", async () => {
-  const { fn, calls } = stubExec({ impact: { dependents: [] } });
-  await tokenadeAffectedTests(fn, {} as never, REPO, ["src/a.ts", "src/b.ts"]);
+  const { fn, calls } = stubExec({
+    impact: {
+      files: [
+        { file: "src/a.ts", dependents: [] },
+        { file: "src/b.ts", dependents: [] },
+      ],
+    },
+  });
+  await tokenadeAffectedTests(fn, REPO, ["src/a.ts", "src/b.ts"], {} as never);
   assert.deepEqual(calls[0]!.args, ["impact", "src/a.ts", "src/b.ts", "--json"]);
 });
 
@@ -230,7 +272,7 @@ test("affected tests: a single file's dependents, narrowed to test paths", async
       dependent_count: 3,
     },
   });
-  const result = await tokenadeAffectedTests(fn, presentFs, REPO, ["src/lib/git.ts"]);
+  const result = await tokenadeAffectedTests(fn, REPO, ["src/lib/git.ts"], presentFs);
   assert.deepEqual(result.tests, ["src/lib/git.test.ts", "src/lib/workflow.test.ts"]);
   assert.deepEqual(calls[0]!.args, ["impact", "src/lib/git.ts", "--json"]);
 });
@@ -244,22 +286,29 @@ test("affected tests: several files come back nested under `files`", async () =>
       ],
     },
   });
-  const result = await tokenadeAffectedTests(fn, presentFs, REPO, ["src/a.ts", "src/b.ts"]);
+  const result = await tokenadeAffectedTests(fn, REPO, ["src/a.ts", "src/b.ts"], presentFs);
   assert.deepEqual(result.tests, ["src/a.test.ts", "tests/b_spec.rb"]);
 });
 
 test("affected tests include changed test files themselves, once", async () => {
   // The dependents list deliberately does NOT name the changed test, so
   // this fails if the "a changed test is its own test" line is removed.
-  const { fn } = stubExec({ impact: { dependents: [] } });
-  const result = await tokenadeAffectedTests(fn, presentFs, REPO, ["src/git.test.ts", "src/git.ts"]);
+  const { fn } = stubExec({
+    impact: {
+      files: [
+        { file: "src/git.test.ts", dependents: [] },
+        { file: "src/git.ts", dependents: [] },
+      ],
+    },
+  });
+  const result = await tokenadeAffectedTests(fn, REPO, ["src/git.test.ts", "src/git.ts"], presentFs);
   assert.deepEqual(result.tests, ["src/git.test.ts"]);
 });
 
 test("a changed test that also appears in dependents is listed once", async () => {
   // The inclusion and the dependents path can both name the same test.
   const { fn } = stubExec({ impact: { dependents: ["src/git.test.ts", "src/git.test.ts"] } });
-  const result = await tokenadeAffectedTests(fn, presentFs, REPO, ["src/git.test.ts"]);
+  const result = await tokenadeAffectedTests(fn, REPO, ["src/git.test.ts"], presentFs);
   assert.deepEqual(result.tests, ["src/git.test.ts"]);
 });
 
@@ -267,23 +316,48 @@ test("a malformed impact payload is a failed lookup, not an empty answer", async
   // `{}` exits 0 but carries no dependents field. Reporting that as a
   // complete answer would reproduce the partial-answer bug.
   const { fn } = stubExec({ impact: {} });
-  const result = await tokenadeAffectedTests(fn, presentFs, REPO, ["src/a.test.ts"]);
+  const result = await tokenadeAffectedTests(fn, REPO, ["src/a.test.ts"], presentFs);
   assert.deepEqual(result.tests, []);
-  assert.equal(result.failed, true);
+  assert.equal(result.status, "failed");
+});
+
+test("a multi-file impact answer that omits a queried file is failed", async () => {
+  const { fn } = stubExec({
+    impact: { files: [{ file: "src/a.ts", dependents: ["src/a.test.ts"] }] },
+  });
+  const result = await tokenadeAffectedTests(fn, REPO, ["src/a.ts", "src/b.ts"], presentFs);
+  assert.deepEqual(result.tests, []);
+  assert.equal(result.status, "failed");
+});
+
+test("a dependents array with a non-string entry is failed, not filtered", async () => {
+  const { fn } = stubExec({ impact: { dependents: ["src/a.test.ts", 7] } });
+  const result = await tokenadeAffectedTests(fn, REPO, ["src/a.ts"], presentFs);
+  assert.deepEqual(result.tests, []);
+  assert.equal(result.status, "failed");
+});
+
+test("a very large dependents list is bounded without throwing", async () => {
+  // Spreading this into `push` would exceed the argument limit.
+  const dependents = Array.from({ length: 130_000 }, (_, i) => `src/f${i}.ts`);
+  const { fn } = stubExec({ impact: { dependents } });
+  const result = await tokenadeAffectedTests(fn, REPO, ["src/a.ts"], presentFs);
+  assert.equal(result.status, "ok");
+  assert.deepEqual(result.tests, []);
 });
 
 test("a failed impact call reports no tests, even when the PR edits a test", async () => {
   // A partial answer would claim the changed test was the whole affected
   // set. The failure is reported instead.
   const { fn } = stubExec({ impact: { stdout: "", exitCode: 2 } });
-  const result = await tokenadeAffectedTests(fn, presentFs, REPO, ["src/a.test.ts"]);
+  const result = await tokenadeAffectedTests(fn, REPO, ["src/a.test.ts"], presentFs);
   assert.deepEqual(result.tests, []);
-  assert.equal(result.failed, true);
+  assert.equal(result.status, "failed");
 });
 
 test("affected tests: no changed files means no subprocess", async () => {
   const { fn, calls } = stubExec({});
-  const result = await tokenadeAffectedTests(fn, presentFs, REPO, []);
+  const result = await tokenadeAffectedTests(fn, REPO, [], presentFs);
   assert.deepEqual(result.tests, []);
   assert.equal(result.truncated, false);
   assert.equal(calls.length, 0);
@@ -291,23 +365,27 @@ test("affected tests: no changed files means no subprocess", async () => {
 
 test("affected tests: a flag-shaped path is never passed to the CLI", async () => {
   const { fn, calls } = stubExec({ impact: { dependents: [] } });
-  await tokenadeAffectedTests(fn, presentFs, REPO, ["--stdin", "src/a.ts"]);
+  await tokenadeAffectedTests(fn, REPO, ["--stdin", "src/a.ts"], presentFs);
   assert.deepEqual(calls[0]!.args, ["impact", "src/a.ts", "--json"]);
 });
 
 test("a changed set past the query cap says so and keeps its test files", async () => {
   const changed = Array.from({ length: AFFECTED_FILES_CAP + 1 }, (_, i) => `src/f${i}.ts`);
   changed.push("src/late.test.ts");
-  const { fn, calls } = stubExec({ impact: { dependents: [] } });
-  const result = await tokenadeAffectedTests(fn, presentFs, REPO, changed);
+  const queried = changed.slice(0, AFFECTED_FILES_CAP);
+  const { fn, calls } = stubExec({
+    impact: { files: queried.map((file) => ({ file, dependents: [] })) },
+  });
+  const result = await tokenadeAffectedTests(fn, REPO, changed, presentFs);
   assert.equal(result.truncated, true, "the tail must be reported, not silently dropped");
   assert.deepEqual(result.tests, ["src/late.test.ts"], "a changed test past the cap is still included");
+  assert.equal(result.status, "ok");
   // impact + the capped files + --json.
   assert.equal(calls[0]!.args.length, AFFECTED_FILES_CAP + 2);
 });
 
-test("isTestPath recognises the conventional layouts and nothing else", () => {
-  for (const p of [
+test("the affected-test answer recognises test layouts and only those", async () => {
+  const testPaths = [
     "src/lib/git.test.ts",
     "src/lib/git.spec.tsx",
     "pkg/git_test.go",
@@ -316,17 +394,23 @@ test("isTestPath recognises the conventional layouts and nothing else", () => {
     "test/git_spec.rb",
     "spec/git_spec.rb",
     "tests/helpers.ts",
-  ]) {
-    assert.equal(isTestPath(p), true, p);
+  ];
+  for (const p of testPaths) {
+    const { fn } = stubExec({ impact: { dependents: [] } });
+    const result = await tokenadeAffectedTests(fn, REPO, [p], presentFs);
+    assert.deepEqual(result.tests, [p], p);
   }
-  for (const p of [
+  const nonTestPaths = [
     "src/lib/git.ts",
     "src/lib/latest.ts",
     "src/contest/index.ts",
     "docs/testing.md",
     "src/lib/testing-utils.ts",
-  ]) {
-    assert.equal(isTestPath(p), false, p);
+  ];
+  for (const p of nonTestPaths) {
+    const { fn } = stubExec({ impact: { dependents: [] } });
+    const result = await tokenadeAffectedTests(fn, REPO, [p], presentFs);
+    assert.deepEqual(result.tests, [], p);
   }
 });
 
@@ -477,14 +561,6 @@ test("basenameSymbolCandidates pairs each candidate with the file that named it"
   );
 });
 
-test("lookup separates a missing symbol from a failed call", async () => {
-  const missing = stubExec({ query: { count: 0, hits: [], callers: [], callers_total: 0 } });
-  assert.equal((await tokenadeLookup(missing.fn, REPO, "x")).status, "not-found");
-  const failed = stubExec({ query: { stdout: "", exitCode: 1 } });
-  assert.equal((await tokenadeLookup(failed.fn, REPO, "x")).status, "failed");
-  const ok = stubExec({ query: QUERY_PAYLOAD });
-  assert.equal((await tokenadeLookup(ok.fn, REPO, "buildTokenadeIndex")).status, "ok");
-});
 
 // --- helpers ------------------------------------------------------------
 

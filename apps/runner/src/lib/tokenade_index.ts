@@ -138,6 +138,8 @@ export interface TokenadeRelation {
   symbol: string;
   targets: TokenadeSymbolRef[];
   callers: TokenadeCaller[];
+  /** Whether the CLI returned caller data at all. */
+  callersKnown: boolean;
   callersTotal: number;
   truncated: boolean;
 }
@@ -156,12 +158,12 @@ export interface TokenadeBriefing {
 
 /** Result of one affected-test lookup. */
 export interface TokenadeAffectedTests {
-  /** Test paths to run. Empty when the impact call failed. */
+  /** Test paths to run. Empty when the lookup failed. */
   tests: string[];
   /** The changed set exceeded the query cap; the tail was not analyzed. */
   truncated: boolean;
-  /** The impact call failed. `tests` is empty rather than partial. */
-  failed: boolean;
+  /** `ok` when the impact answer was complete; `failed` otherwise. */
+  status: "ok" | "failed";
 }
 
 
@@ -216,11 +218,6 @@ function asRecord(v: unknown): Record<string, unknown> | null {
 
 function num(v: unknown): number {
   return typeof v === "number" && Number.isFinite(v) ? v : 0;
-}
-
-function strings(v: unknown): string[] {
-  if (!Array.isArray(v)) return [];
-  return v.filter((x): x is string => typeof x === "string" && x.length > 0);
 }
 
 /**
@@ -318,12 +315,12 @@ export async function tokenadeIndexDbSize(fs: FsLike, dbPath: string | undefined
   }
 }
 
-function toSymbolRefs(v: unknown): TokenadeSymbolRef[] {
-  if (!Array.isArray(v)) return [];
+function toSymbolRefs(v: unknown): TokenadeSymbolRef[] | null {
+  if (!Array.isArray(v)) return null;
   const out: TokenadeSymbolRef[] = [];
   for (const entry of v) {
     const o = asRecord(entry);
-    if (!o || typeof o.name !== "string" || typeof o.file !== "string") continue;
+    if (!o || typeof o.name !== "string" || typeof o.file !== "string") return null;
     out.push({
       name: o.name,
       kind: typeof o.kind === "string" ? o.kind : "unknown",
@@ -334,12 +331,14 @@ function toSymbolRefs(v: unknown): TokenadeSymbolRef[] {
   return out;
 }
 
-function toCallers(v: unknown): TokenadeCaller[] {
-  if (!Array.isArray(v)) return [];
+/** Callers may be absent (the CLI returns null when it has no call graph). */
+function toCallers(v: unknown): TokenadeCaller[] | null {
+  if (v == null) return [];
+  if (!Array.isArray(v)) return null;
   const out: TokenadeCaller[] = [];
   for (const entry of v) {
     const o = asRecord(entry);
-    if (!o || typeof o.name !== "string" || typeof o.file !== "string") continue;
+    if (!o || typeof o.name !== "string" || typeof o.file !== "string") return null;
     out.push({ name: o.name, filePath: o.file, startLine: num(o.line) });
   }
   return out;
@@ -376,33 +375,22 @@ export async function tokenadeLookup(
     return { status: "failed" };
   }
   const targets = toSymbolRefs(parsed.hits);
+  if (targets === null) return { status: "failed" };
+  const callers = toCallers(parsed.callers);
+  if (callers === null) return { status: "failed" };
   if (targets.length === 0) return { status: "not-found" };
   return {
     status: "ok",
     relation: {
       symbol,
       targets,
-      callers: toCallers(parsed.callers),
+      callers,
+      // An absent caller list or total is "not reported", not "none".
+      callersKnown: Array.isArray(parsed.callers) && typeof parsed.callers_total === "number",
       callersTotal: num(parsed.callers_total),
       truncated: parsed.truncated === true,
     },
   };
-}
-
-/**
- * tokenadeRelation resolves one symbol's definitions and callers.
- *
- * Returns null for an unsafe name, an unknown symbol, or a failed call.
- * Callers that must tell those apart use tokenadeLookup.
- */
-export async function tokenadeRelation(
-  execFile: ExecFileLike,
-  repoDir: string,
-  symbol: string,
-  timeoutMs = TOKENADE_QUERY_TIMEOUT_MS,
-): Promise<TokenadeRelation | null> {
-  const result = await tokenadeLookup(execFile, repoDir, symbol, timeoutMs);
-  return result.status === "ok" ? result.relation : null;
 }
 
 /** One changed file and the symbol name its basename implies. */
@@ -421,8 +409,19 @@ export interface BasenameSymbolCandidate {
 const TEST_PATH =
   /(^|\/)(__tests__|tests?|specs?)\/|\.(test|spec)\.[cm]?[jt]sx?$|_test\.(go|py|rb)$|(^|\/)test_[^/]*\.py$|_spec\.rb$/;
 
-export function isTestPath(p: string): boolean {
+function isTestPath(p: string): boolean {
   return TEST_PATH.test(p);
+}
+
+/** A dependents array is valid only when every entry is a non-empty string. */
+function stringArrayStrict(v: unknown): string[] | null {
+  if (!Array.isArray(v)) return null;
+  const out: string[] = [];
+  for (const entry of v) {
+    if (typeof entry !== "string" || entry.length === 0) return null;
+    out.push(entry);
+  }
+  return out;
 }
 
 /**
@@ -430,20 +429,37 @@ export function isTestPath(p: string): boolean {
  * (`dependents` at the top level) and several files (`files`, each with
  * its own `dependents`). Returns null for anything else, so a malformed
  * answer is reported as a failed lookup rather than as "no dependents".
+ *
+ * `expectedFiles` is what the query named. Every one of them must have an
+ * entry in a multi-file answer: a response that silently omits a file is
+ * incomplete, not a complete answer with fewer dependents.
  */
-function impactDependents(parsed: unknown): string[] | null {
+function impactDependents(parsed: unknown, expectedFiles: string[]): string[] | null {
   const o = asRecord(parsed);
   if (!o) return null;
   if (Array.isArray(o.files)) {
-    const out: string[] = [];
+    const byFile = new Map<string, string[]>();
     for (const entry of o.files) {
       const file = asRecord(entry);
-      if (!file || !Array.isArray(file.dependents)) return null;
-      out.push(...strings(file.dependents));
+      if (!file || typeof file.file !== "string") return null;
+      const dependents = stringArrayStrict(file.dependents);
+      if (dependents === null) return null;
+      byFile.set(file.file, dependents);
+    }
+    const out: string[] = [];
+    for (const expected of expectedFiles) {
+      const dependents = byFile.get(expected);
+      if (dependents === undefined) return null;
+      // A loop, not `push(...dependents)`: a large valid array would
+      // exceed the platform's argument limit and throw.
+      for (const d of dependents) out.push(d);
     }
     return out;
   }
-  if (Array.isArray(o.dependents)) return strings(o.dependents);
+  // The top-level shape answers exactly one file.
+  if (expectedFiles.length === 1 && Array.isArray(o.dependents)) {
+    return stringArrayStrict(o.dependents);
+  }
   return null;
 }
 
@@ -466,9 +482,9 @@ function impactDependents(parsed: unknown): string[] | null {
  */
 export async function tokenadeAffectedTests(
   execFile: ExecFileLike,
-  fs: FsLike,
   repoDir: string,
   changedFiles: string[],
+  fs: FsLike,
 ): Promise<TokenadeAffectedTests> {
   const candidates = changedFiles.filter((f) => f.length > 0 && !f.startsWith("-"));
   const truncated = candidates.length > AFFECTED_FILES_CAP;
@@ -487,7 +503,7 @@ export async function tokenadeAffectedTests(
   const files = queryFiles.filter((f) => present.has(f));
   const changedTests = changedTestFiles.filter((f) => present.has(f));
   if (files.length === 0) {
-    return { tests: changedTests, truncated, failed: false };
+    return { tests: changedTests, truncated, status: "ok" };
   }
   const stdout = await runTokenade(
     execFile,
@@ -495,11 +511,11 @@ export async function tokenadeAffectedTests(
     ["impact", ...files, "--json"],
     TOKENADE_QUERY_TIMEOUT_MS,
   );
-  if (stdout === null) return { tests: [], truncated, failed: true };
-  const dependents = impactDependents(parseJson(stdout));
-  if (dependents === null) return { tests: [], truncated, failed: true };
+  if (stdout === null) return { tests: [], truncated, status: "failed" };
+  const dependents = impactDependents(parseJson(stdout), files);
+  if (dependents === null) return { tests: [], truncated, status: "failed" };
   const tests = [...changedTests, ...dependents.filter(isTestPath)];
-  return { tests: [...new Set(tests)], truncated, failed: false };
+  return { tests: [...new Set(tests)], truncated, status: "ok" };
 }
 
 /**
@@ -540,8 +556,9 @@ function renderSymbol(ref: TokenadeSymbolRef, rel: TokenadeRelation): string {
   const shown = callerPaths.slice(0, BRIEFING_MAX_PATHS);
   const more = callerPaths.length - shown.length;
   const total = Math.max(rel.callersTotal, rel.callers.length);
-  const callers =
-    total === 0
+  const callers = !rel.callersKnown
+    ? "callers not reported by the index"
+    : total === 0
       ? "no callers found"
       : `${total} caller${total === 1 ? "" : "s"}: ${shown.join(", ")}${more > 0 ? ` (+${more} more)` : ""}`;
   // The CLI answers callers by NAME. When several definitions share the

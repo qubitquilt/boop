@@ -54,7 +54,7 @@ import { tool } from "@openrouter/agent";
 import { z } from "zod";
 import { scopeRange } from "./diff_scope.ts";
 import { isSetupManifestPath } from "./setup.ts";
-import { tokenadeRelation } from "./tokenade_index.ts";
+import { tokenadeLookup } from "./tokenade_index.ts";
 import { FLAG_CODE_HISTORY, isEnabled } from "./flags.ts";
 import { buildReadLearningsTool } from "./learnings_tools.ts";
 import { markAllRead, markPathOpened, markPathRead } from "./reading_coverage.ts";
@@ -715,12 +715,14 @@ function codeSearchTool(
     // them in one round should not spawn ten children at once.
     maxConcurrency: 2,
     execute: async ({ symbol }: { symbol: string }) => {
-      const rel = await tokenadeRelation(execFile, repoDir, symbol, caps.timeoutMs);
+      const lookup = await tokenadeLookup(execFile, repoDir, symbol, caps.timeoutMs);
+      const rel = lookup.status === "ok" ? lookup.relation : null;
       const result = rel
         ? {
             symbol: rel.symbol,
             definitions: rel.targets,
             callers: rel.callers,
+            callersKnown: rel.callersKnown,
             callersTotal: rel.callersTotal,
             truncated: rel.truncated,
           }
@@ -728,9 +730,11 @@ function codeSearchTool(
             symbol,
             definitions: [],
             callers: [],
+            callersKnown: false,
             callersTotal: 0,
             truncated: false,
-            notFound: true as const,
+            failed: lookup.status === "failed",
+            notFound: lookup.status === "not-found",
           };
       // BOOP-19: capture like run_command does. Fire-and-forget;
       // observability, not correctness. The stdout we record is the
