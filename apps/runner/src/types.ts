@@ -110,7 +110,6 @@ export type Ctx = {
   home: string;
   cwd: string;
   localReview: boolean;
-  rtkDisabled: boolean;
   // BOOP-465: the bench emission profile, from BOOP_BENCH_EMISSION
   // (loadConfig). Only the exact value "full" activates the bench
   // profile — the every-finding narrator instruction. Unset or any
@@ -245,7 +244,7 @@ export type Ctx = {
   // rather than source: this block is prepended to three expert
   // prompts plus the narrator's, so its token cost is multiplied
   // by the dispatch width. The graph says *where to look*;
-  // read_file and the `code_graph` tool fetch the code.
+  // read_file and the `code_search` tool fetch the code.
   codeGraphBlock?: string;
   // BOOP-323: bounded co-change pointers mined from commit history.
   // Set by the code-graph sub-stage after the structural briefing;
@@ -295,8 +294,8 @@ export type Ctx = {
   // sub-stage when the PR touches known bug locations. Read by
   // experts and narrator.
   riskAreasBlock?: string;
-  // Coverage gaps the walkthrough surfaced (rtk disabled,
-  // file too large, language unknown). The prompt
+  // Coverage gaps the walkthrough surfaced (file too large,
+  // language unknown). The prompt
   // builder passes them to the narrator so the TL;DR
   // leads with what was *not* covered.
   coverageGaps?: string[];
@@ -470,7 +469,7 @@ export type Deps = {
   // tenant is in the rollout. Resolved once in the fetch stage
   // (right after checkout — only the runner knows if this repo
   // was onboarded after BOOP-107) and read by buildAgentTools to
-  // decide whether to register the `code_graph` tool.
+  // decide whether to register the `code_search` tool.
   //
   // A plain boolean rather than a probe because buildAgentTools is
   // sync. Undefined means off, which is the safe default for
@@ -646,9 +645,6 @@ export type Deps = {
   // than failing.
   decideLensTelemetry?: LensTelemetry[];
 
-  // RTK adapter (QUB-85)
-  rtk?: RtkAdapter;
-
   // BOOP-308: the per-run read tracker the tools mark and the narrate
   // stage reads. Absent on callers that do not run the select stage
   // (tests, previews); tools then do not record and no nudge fires.
@@ -733,15 +729,15 @@ export type State = {
 
   // BOOP-135: analysis-condition numbers collected during the
   // run (repo size + file count from the clone stage, diff
-  // shape from one numstat exec, codegraph status from the
+  // shape from one numstat exec, structural index stats from the
   // graph sub-stage). Absent fields are measurements the run
   // never took; index.ts posts the assembled wire body at
   // end-of-run, best-effort.
   runStatsDraft?: import("./lib/run-stats.ts").RunStatsDraft;
-  // BOOP-135: the codegraph index statistics read once in the
-  // graph sub-stage and passed out via state, so the
-  // end-of-run POST never re-runs `codegraph status`.
-  codeGraphStats?: import("./lib/codegraph.ts").CodeGraphStatus;
+  // BOOP-135: the structural index statistics read once, right after
+  // the build in the fetch stage, and passed out via state so the
+  // end-of-run POST never re-queries the index.
+  codeGraphStats?: import("./lib/tokenade_index.ts").TokenadeIndexStats;
 
   // Classification
   classification?: Classification;
@@ -885,8 +881,8 @@ export type State = {
   // Review (summary + inlines + confidence)
   review?: Review;
 
-  // Coverage gaps surfaced during the narrate sub-stage (rtk
-  // disabled, failed experts, missing fixtures, etc.). The
+  // Coverage gaps surfaced during the narrate sub-stage (failed
+  // experts, missing fixtures, etc.). The
   // runner's `walkthroughCoverageGaps` helper computes these
   // for the narrator's prompt; we mirror them on state so the
   // artifact writer can read what was actually surfaced to
@@ -1439,9 +1435,8 @@ export type Review = {
   parseError?: string | null;
   telemetry?: Telemetry | null;
   // Coverage gaps the narrator wants the author to see
-  // — files / areas the audit could not cover (rtk
-  // disabled, file too large, language unknown, missing
-  // fixtures). The narrator prepends these to the
+  // — files / areas the audit could not cover (file too
+  // large, language unknown, missing fixtures). The narrator prepends these to the
   // summary's TL;DR so the author knows what was *not*
   // reviewed, not just what was.
   coverageGaps?: string[];
@@ -2128,12 +2123,6 @@ export type SpawnFn = (
   args: string[],
   opts?: Record<string, unknown>,
 ) => unknown;
-
-export type RtkAdapter = {
-  readFile: (path: string, encoding: string, options?: Record<string, unknown>) => Promise<string>;
-  init: () => Promise<{ source: string; binary: string | null; reason: string | null }>;
-  source: string;
-};
 
 // --- Cleanup registry ---------------------------------------------------
 

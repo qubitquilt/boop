@@ -180,13 +180,10 @@ async function loadPolisherSystem(
 ): Promise<string> {
   const cfgSrc = deps.paths?.configSrc || ctx.configSrc || "/home/runner/.config/runner";
   const path = `${cfgSrc}/skills/boop/${STE_POLISHER_FILE}`;
-  const rtk = deps.rtk;
-  const reader: (p: string) => Promise<string> = rtk && typeof rtk.readFile === "function"
-    ? async (p: string) => rtk.readFile(p, "utf8")
-    : async (p: string) => {
-        const data = await deps.fs.readFile(p, "utf8");
-        return typeof data === "string" ? data : data.toString("utf8");
-      };
+  const reader = async (p: string): Promise<string> => {
+    const data = await deps.fs.readFile(p, "utf8");
+    return typeof data === "string" ? data : data.toString("utf8");
+  };
   const attempts = deps.retries?.lens ?? 5;
   const body = await readWithRetry(path, reader, {
     attempts,

@@ -1,13 +1,13 @@
-// BOOP-323: codegraph co-change context.
+// BOOP-323: co-change context.
 //
-// CodeRabbit's Codegraph includes files that historically change
+// CodeRabbit's graph includes files that historically change
 // together, mined from commit history (competitive landscape §9.2,
 // C4). That is a cheap cross-file signal beyond static imports: a
 // change to a parser often lands with its golden fixtures, its schema,
 // and its snapshot even when no import edge connects them.
 //
-// BoopPr's `.codegraph` index records structure, not history. Mining
-// co-change does not need the graph binary: one bounded `git log
+// The structural index records structure, not history. Mining
+// co-change does not need that index: one bounded `git log
 // --name-only` over recent non-merge commits is enough. The result is
 // deliberately small:
 //
@@ -16,7 +16,7 @@
 //   - never a generated file (the selector already drops most),
 //   - at most COCHANGE_LIMIT edges in total.
 //
-// The signal is advisory. It rides the code-graph prompt block as
+// The signal is advisory. It rides the structural prompt block as
 // "where else to look"; it never adds a finding or widens selection.
 
 import type { ExecFileLike } from "../types.ts";

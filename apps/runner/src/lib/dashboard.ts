@@ -467,7 +467,7 @@ export async function fetchPriorSummary(
 }
 
 // postRunStats (BOOP-135) ships the end-of-run
-// analysis-conditions report (repo size, diff shape, codegraph
+// analysis-conditions report (repo size, diff shape, structural
 // index shape) to POST /api/runs/{id}/stats. The run row
 // pre-exists the Job, so there is no 202 retry contract here —
 // a failure is a lost measurement for one run, not a stuck

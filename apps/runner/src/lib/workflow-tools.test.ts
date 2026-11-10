@@ -14,6 +14,20 @@ import { selectRuleBindings } from "./rules/rules.ts";
 import type { Ctx } from "../types.ts";
 import { recordingDeps, fakeOctokit, fakeCtx, fakeReview, scopeOf, rulesDeps, toolName, promptAdvertises, codeGraphDeps, GIT_SYMBOLS, runCodeGraph, productionRunnerCtx, LEARNINGS_DOC, runLearnings, runReflectionStage, runMinedRulesMinerStage } from "./workflow_test_helpers.ts";
 
+// Answers `tokenade index --json` the way the CLI does: stored when the
+// index should be present, a failed build otherwise. Everything else is
+// a silent success, as the fetch stage's other calls expect.
+function indexStub(present: boolean) {
+  return async (cmd: string, args: string[]) => {
+    if (cmd === "tokenade" && args[0] === "index") {
+      return present
+        ? { stdout: JSON.stringify({ stored: true, files_indexed: 3, symbols: 9 }), exitCode: 0 }
+        : { stdout: "", exitCode: 1 };
+    }
+    return { stdout: "", exitCode: 0 };
+  };
+}
+
 
 test("the fetch stage pins one flag source that the tool registry and prompt agree on", async () => {
   // The last review comment: `deps.featureFlags` is set in exactly
@@ -28,7 +42,7 @@ test("the fetch stage pins one flag source that the tool registry and prompt agr
   // the drift a reader has to catch manually otherwise.
   const deps = recordingDeps();
   deps.fs = { readFile: async () => "fake", stat: async () => ({ size: 4096, mtimeMs: 0 }) };
-  deps.execFile = async () => ({ stdout: "", exitCode: 0 });
+  deps.execFile = indexStub(true);
   deps.setupManifestLoader = undefined;
   const fetchStage = STAGES.find((s) => s.id === "fetch");
 
@@ -47,8 +61,8 @@ test("the fetch stage pins one flag source that the tool registry and prompt agr
 
   // ...and the registered tool set matches what the prompt claims.
   const registered = buildAgentTools(ctx, deps).map(toolName).sort();
-  assert.deepEqual(registered, ["code_graph", "git_diff", "git_log", "read_file", "run_command"]);
-  assert.ok(await promptAdvertises("code_graph", deps), "prompt must advertise code_graph");
+  assert.deepEqual(registered, ["code_search", "git_diff", "git_log", "read_file", "run_command"]);
+  assert.ok(await promptAdvertises("code_search", deps), "prompt must advertise code_search");
   assert.ok(await promptAdvertises("git_log", deps), "prompt must advertise git_log");
 
   // Flag off -> neither is registered, and the prompt says neither.
@@ -57,7 +71,7 @@ test("the fetch stage pins one flag source that the tool registry and prompt agr
   const offRegistered = buildAgentTools(offCtx, offDeps).map(toolName).sort();
   assert.deepEqual(offRegistered, ["git_diff", "read_file", "run_command"]);
   assert.equal(await promptAdvertises("git_log", offDeps), false);
-  assert.equal(await promptAdvertises("code_graph", offDeps), false);
+  assert.equal(await promptAdvertises("code_search", offDeps), false);
 });
 
 test("checklistUpdatesForStage: the graph stage owns no row of its own", async () => {
@@ -79,24 +93,11 @@ test("affectedTests is computed even when the briefing cannot resolve (F1)", asy
   // file or a manifest has no resolvable SYMBOL but a perfectly
   // good affected-test answer; putting the affected call below the
   // briefing's early return silently dropped it.
-  const symbols = {
-    affected: { changedFiles: ["src/index.ts"], affectedTests: ["src/index.test.ts"] },
-    // No `callers:*` / `callees:*` entries -> briefing is null.
-  };
-  const deps = recordingDeps();
-  deps.fs = { readFile: async () => "fake", stat: async () => ({ size: 4096, mtimeMs: 0 }) };
-  deps.execFile = async (cmd, args) => {
-    if (cmd === "git") return { stdout: "src/index.ts\n", exitCode: 0 };
-    const rest = args[0] === "-p" ? args.slice(2) : args;
-    if (rest[0] === "sync") return { stdout: "", exitCode: 0 };
-    if (rest[0] === "status") {
-      return { stdout: JSON.stringify({ initialized: true, fileCount: 495 }), exitCode: 0 };
-    }
-    const payload = rest[0] === "affected" ? symbols.affected : symbols[rest[0] + ":" + rest[1]];
-    return payload
-      ? { stdout: JSON.stringify(payload), exitCode: 0 }
-      : { stdout: JSON.stringify({ targets: [] }), exitCode: 0 };
-  };
+  const deps = codeGraphDeps({
+    changed: "src/index.ts\n",
+    // No `query:*` entries -> the briefing has nothing to resolve.
+    symbols: { "impact:src/index.ts": { dependents: ["src/index.test.ts"] } },
+  });
   const stage = REVIEW_SUB_STAGES.find((s) => s.id === "code-graph");
   const ctx = {
     ...fakeCtx,
@@ -117,27 +118,16 @@ test("affectedTests is computed even when the briefing cannot resolve (F1)", asy
 test("the code-graph stage populates affectedTests from the diff (BOOP-110)", async () => {
   const symbols = {
     ...GIT_SYMBOLS,
-    affected: {
-      changedFiles: ["src/lib/git.ts"],
-      affectedTests: ["src/lib/git.test.ts", "src/lib/workflow.test.ts"],
+    "impact:src/lib/git.ts": {
+      dependents: ["src/lib/git.test.ts", "src/lib/workflow.test.ts", "src/lib/workflow.ts"],
     },
   };
   const deps = codeGraphDeps({ symbols });
-  const execCalls = [];
-  deps.execFile = async (cmd, args) => {
-    execCalls.push({ cmd, args });
-    if (cmd === "git") return { stdout: "src/lib/git.ts\n", exitCode: 0 };
-    const rest = args[0] === "-p" ? args.slice(2) : args;
-    if (rest[0] === "sync") return { stdout: "", exitCode: 0 };
-    if (rest[0] === "status") {
-      return { stdout: JSON.stringify({ initialized: true, fileCount: 495 }), exitCode: 0 };
-    }
-    // `affected` is keyed by subcommand alone (it takes --stdin,
-    // not a symbol name).
-    const payload = rest[0] === "affected" ? symbols.affected : symbols[rest[0] + ":" + rest[1]];
-    return payload
-      ? { stdout: JSON.stringify(payload), exitCode: 0 }
-      : { stdout: JSON.stringify({ targets: [] }), exitCode: 0 };
+  const calls = [];
+  const inner = deps.execFile;
+  deps.execFile = async (cmd, args, opts) => {
+    calls.push({ cmd, args });
+    return inner(cmd, args, opts);
   };
   const stage = REVIEW_SUB_STAGES.find((s) => s.id === "code-graph");
   const ctx = {
@@ -148,51 +138,54 @@ test("the code-graph stage populates affectedTests from the diff (BOOP-110)", as
   };
   const state = {};
   await stage.run(ctx, deps, {}, state);
+  // Only the dependents that look like tests survive.
   assert.deepEqual(state.affectedTests, ["src/lib/git.test.ts", "src/lib/workflow.test.ts"]);
-  // It must be the `--stdin` form so the graph traces the diff's
-  // own file list.
-  // Files go in as argv, not `--stdin`: node's execFile has no
-  // `input` option, so a `--stdin` call would read EOF and return
-  // nothing. Verified against v1.6.2 — argv form returns the same
-  // payload the piped form does.
-  const affectedCall = execCalls.find((c) => c.args.includes("affected"));
-  assert.ok(affectedCall);
-  assert.equal(affectedCall.args.includes("--stdin"), false, "--stdin is unusable through execFile");
-  assert.ok(affectedCall.args.includes("src/lib/git.ts"), "the changed file must be passed as an arg");
+
+  // The changed file goes in as argv, with --json. Node's execFile has
+  // no `input` option, so a stdin form would read EOF.
+  const impactCall = calls.find((c) => c.cmd === "tokenade" && c.args[0] === "impact");
+  assert.ok(impactCall, "expected an impact call");
+  assert.ok(impactCall.args.includes("src/lib/git.ts"), "the changed file must be passed as an arg");
+  assert.ok(impactCall.args.includes("--json"));
 });
 
-test("the graph is synced before either query runs (O1)", async () => {
-  // The index is built from the BASE ref at onboarding, so before
-  // the sync anything the PR adds is not in the graph. Measured
-  // against v1.6.2: `affected` on a newly added `src/added.ts`
-  // returns `[]` pre-sync and `["src/added.test.ts"]` post-sync.
-  //
-  // Honest scope note: `affected` also echoes any input file that
-  // is itself a test file, so when a PR adds a module AND its
-  // sibling test the pre-sync answer is already right. The sync
-  // makes the query correct in general rather than by coincidence.
-  // What this test pins is the ordering itself, so the decision
-  // cannot silently invert.
-  const execCalls = [];
-  const deps = recordingDeps();
-  deps.fs = { readFile: async () => "fake", stat: async () => ({ size: 4096, mtimeMs: 0 }) };
-  deps.execFile = async (cmd, args) => {
-    execCalls.push({ cmd, args });
-    if (cmd === "git") return { stdout: "src/added.ts\n", exitCode: 0 };
-    const rest = args[0] === "-p" ? args.slice(2) : args;
-    if (rest[0] === "sync") return { stdout: "", exitCode: 0 };
-    if (rest[0] === "status") {
-      return { stdout: JSON.stringify({ initialized: true, fileCount: 495 }), exitCode: 0 };
-    }
-    if (rest[0] === "affected") {
-      return {
-        stdout: JSON.stringify({ affectedTests: ["src/added.test.ts"] }),
-        exitCode: 0,
-      };
-    }
-    return { stdout: JSON.stringify({ targets: [] }), exitCode: 0 };
+test("no index means no tokenade subprocesses at all (F2)", async () => {
+  // The stage never builds an index and never queries one that the
+  // fetch stage did not build. A repo without an index must not pay
+  // for failing queries before the briefing rejects the run.
+  const deps = codeGraphDeps({ present: false });
+  const calls = [];
+  const inner = deps.execFile;
+  deps.execFile = async (cmd, args, opts) => {
+    calls.push({ cmd, args });
+    return inner(cmd, args, opts);
   };
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "code-graph");
+  const ctx = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    diffRange: "main...abc",
+    featureFlags: { code_graph: true },
+  };
+  const state = {};
+  await stage.run(ctx, deps, {}, state);
 
+  const tokenadeCalls = calls.filter((c) => c.cmd === "tokenade");
+  assert.equal(tokenadeCalls.length, 0, `expected zero tokenade calls, got ${JSON.stringify(tokenadeCalls)}`);
+  assert.equal(state.affectedTests, undefined);
+  assert.equal(state.codeGraphBriefing, undefined);
+});
+
+test("the code-graph sub-stage never builds the index; the fetch stage does (O1)", async () => {
+  // The build happens once per run, before setup steps can write into
+  // the tree. The sub-stage only reads what was built.
+  const deps = codeGraphDeps({ symbols: GIT_SYMBOLS });
+  const calls = [];
+  const inner = deps.execFile;
+  deps.execFile = async (cmd, args, opts) => {
+    calls.push({ cmd, args });
+    return inner(cmd, args, opts);
+  };
   const stage = REVIEW_SUB_STAGES.find((s) => s.id === "code-graph");
   await stage.run(
     {
@@ -205,101 +198,10 @@ test("the graph is synced before either query runs (O1)", async () => {
     {},
     {},
   );
-
-  const syncIdx = execCalls.findIndex((c) => c.args.includes("sync"));
-  const affectedIdx = execCalls.findIndex((c) => c.args.includes("affected"));
-  const callersIdx = execCalls.findIndex((c) => c.args.includes("callers"));
-  assert.ok(syncIdx >= 0, "expected a sync call");
-  assert.ok(affectedIdx > syncIdx, "affected must run AFTER the sync");
-  assert.ok(
-    callersIdx === -1 || callersIdx > syncIdx,
-    "briefing queries must run after the sync too",
-  );
-  // Exactly one sync: the briefing is told the graph is already
-  // current rather than paying for a second one.
-  assert.equal(execCalls.filter((c) => c.args.includes("sync")).length, 1);
-});
-
-test("no index means no graph subprocesses at all (F2)", async () => {
-  // The stage promises a repo onboarded before BOOP-107 never gets
-  // an index built mid-review. Verified against v1.6.2 that
-  // `codegraph sync` refuses on an uninitialized repo and does not
-  // create `.codegraph/` — so the promise holds today. This pins
-  // it structurally, so a CLI that starts auto-initializing cannot
-  // quietly break the invariant.
-  //
-  // It also pins the cost claim: an index-less repo should not pay
-  // for a failing sync and a failing affected query.
-  const calls = [];
-  const deps = recordingDeps();
-  deps.fs = { readFile: async () => "fake", stat: async () => { throw new Error("ENOENT"); } };
-  deps.execFile = async (cmd, args) => {
-    calls.push({ cmd, args });
-    if (cmd === "git") return { stdout: "src/lib/git.ts\n", exitCode: 0 };
-    return { stdout: "", exitCode: 0 };
-  };
-  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "code-graph");
-  const ctx = {
-    ...fakeCtx,
-    paths: { repoDir: "/work/repo" },
-    diffRange: "main...abc",
-    featureFlags: { code_graph: true },
-  };
-  const state = {};
-  await stage.run(ctx, deps, {}, state);
-
-  const graphCalls = calls.filter((c) => c.cmd === "codegraph");
-  assert.equal(graphCalls.length, 0, `expected zero codegraph calls, got ${JSON.stringify(graphCalls)}`);
-  assert.equal(state.affectedTests, undefined);
-  assert.equal(state.codeGraphBriefing, undefined);
-});
-
-test("a failed sync is not reported as synced (F1)", async () => {
-  // F1: `synced: true` was passed unconditionally, so a failed sync
-  // left both queries reading the base graph with no signal — the
-  // exact staleness this stage exists to prevent. The result is
-  // now threaded through.
-  const calls = [];
-  const deps = recordingDeps();
-  deps.fs = { readFile: async () => "fake", stat: async () => ({ size: 4096, mtimeMs: 0 }) };
-  deps.execFile = async (cmd, args) => {
-    calls.push({ cmd, args });
-    if (cmd === "git") return { stdout: "src/lib/git.ts\n", exitCode: 0 };
-    const rest = args[0] === "-p" ? args.slice(2) : args;
-    // First sync fails (e.g. lock held), the briefing's retry works.
-    if (rest[0] === "sync") {
-      return calls.filter((c) => c.args.includes("sync")).length === 1
-        ? { stdout: "", exitCode: 1 }
-        : { stdout: "", exitCode: 0 };
-    }
-    if (rest[0] === "status") {
-      return { stdout: JSON.stringify({ initialized: true, fileCount: 495 }), exitCode: 0 };
-    }
-    if (rest[0] === "affected") {
-      return { stdout: JSON.stringify({ affectedTests: ["a.test.ts"] }), exitCode: 0 };
-    }
-    return { stdout: JSON.stringify({ targets: [] }), exitCode: 0 };
-  };
-  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "code-graph");
-  const ctx = {
-    ...fakeCtx,
-    paths: { repoDir: "/work/repo" },
-    diffRange: "main...abc",
-    featureFlags: { code_graph: true },
-  };
-  await stage.run(ctx, deps, {}, {});
-
-  // The stage's sync failed, so it must not claim success — the
-  // briefing then performs its own rather than trusting the flag.
   assert.equal(
-    calls.filter((c) => c.args.includes("sync")).length,
-    2,
-    "a failed sync must be retried by the briefing, not swallowed",
-  );
-  // And the failure is visible in the log rather than silent.
-  assert.ok(
-    deps.calls.log.some((l) => /sync failed/.test(l.msg)),
-    "a failed sync must be logged",
+    calls.filter((c) => c.cmd === "tokenade" && c.args[0] === "index").length,
+    0,
+    "the sub-stage must not build the index",
   );
 });
 
@@ -315,21 +217,9 @@ test("the graph block survives dispatch into the expert prompts (O1)", async () 
   // expert is handed, and asserts the block survives the trip.
   const symbols = {
     ...GIT_SYMBOLS,
-    affected: { changedFiles: ["src/lib/git.ts"], affectedTests: ["src/lib/git.test.ts"] },
+    "impact:src/lib/git.ts": { dependents: ["src/lib/git.test.ts"] },
   };
   const deps = codeGraphDeps({ symbols });
-  deps.execFile = async (cmd, args) => {
-    if (cmd === "git") return { stdout: "src/lib/git.ts\n", exitCode: 0 };
-    const rest = args[0] === "-p" ? args.slice(2) : args;
-    if (rest[0] === "sync") return { stdout: "", exitCode: 0 };
-    if (rest[0] === "status") {
-      return { stdout: JSON.stringify({ initialized: true, fileCount: 495 }), exitCode: 0 };
-    }
-    const payload = rest[0] === "affected" ? symbols.affected : symbols[rest[0] + ":" + rest[1]];
-    return payload
-      ? { stdout: JSON.stringify(payload), exitCode: 0 }
-      : { stdout: JSON.stringify({ targets: [] }), exitCode: 0 };
-  };
 
   const ctx = {
     ...fakeCtx,
@@ -377,12 +267,9 @@ test("the fetch stage turns the graph off when the flag is off (F3)", async () =
     const deps = recordingDeps();
     deps.fs = {
       readFile: async () => "fake",
-      stat: async () => {
-        if (!indexPresent) throw new Error("ENOENT");
-        return { size: 4096, mtimeMs: 0 };
-      },
+      stat: async () => ({ size: 4096, mtimeMs: 0 }),
     };
-    deps.execFile = async () => ({ stdout: "", exitCode: 0 });
+    deps.execFile = indexStub(indexPresent);
     await STAGES.find((s) => s.id === "fetch").run(
       { ...fakeCtx, paths: { repoDir: "/work/repo" }, diffRange: "main...abc", featureFlags },
       deps,
@@ -411,24 +298,11 @@ test("the narrate stage renders the graph's affected tests (F2)", async () => {
   // actually receives.
   const symbols = {
     ...GIT_SYMBOLS,
-    affected: {
-      changedFiles: ["src/lib/git.ts"],
-      affectedTests: ["src/lib/git.test.ts", "src/lib/workflow.test.ts"],
+    "impact:src/lib/git.ts": {
+      dependents: ["src/lib/git.test.ts", "src/lib/workflow.test.ts"],
     },
   };
   const deps = codeGraphDeps({ symbols });
-  deps.execFile = async (cmd, args) => {
-    if (cmd === "git") return { stdout: "src/lib/git.ts\n", exitCode: 0 };
-    const rest = args[0] === "-p" ? args.slice(2) : args;
-    if (rest[0] === "sync") return { stdout: "", exitCode: 0 };
-    if (rest[0] === "status") {
-      return { stdout: JSON.stringify({ initialized: true, fileCount: 495 }), exitCode: 0 };
-    }
-    const payload = rest[0] === "affected" ? symbols.affected : symbols[rest[0] + ":" + rest[1]];
-    return payload
-      ? { stdout: JSON.stringify(payload), exitCode: 0 }
-      : { stdout: JSON.stringify({ targets: [] }), exitCode: 0 };
-  };
 
   const ctx = {
     ...fakeCtx,

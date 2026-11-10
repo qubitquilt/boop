@@ -440,10 +440,10 @@ func buildInitJobForTenantRepo(
 									// claimed /work was "the same path the
 									// review Job uses" — true of the mount
 									// path, false of what it resolves to on
-									// the PVC. The fix is one SubPath, and
-									// it is also what makes the BOOP-107
-									// code graph (written to .codegraph/
-									// inside the repo) visible to reviews.
+									// the PVC. The fix is one SubPath.
+									// (This Job no longer builds the
+									// structural index; each review builds
+									// its own from its checkout.)
 									SubPath: tenantRepoSubPath(identity.TenantID, identity.Owner, identity.Name),
 								},
 								{

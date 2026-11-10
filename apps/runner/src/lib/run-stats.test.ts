@@ -1,7 +1,7 @@
 // run-stats tests (BOOP-135): the collection execs parse real
 // command output shapes, the wire body maps the collected draft
-// field-by-field, and a codegraph-disabled run reports
-// codegraph_initialized:false with NULL graph fields — not zeros.
+// field-by-field, and a run with no structural index reports
+// codegraph_initialized:false with NULL index fields — not zeros.
 // The body validates against the mirrored zod schema, which pins
 // the runner's side of the BOOP-134 struct.
 
@@ -101,26 +101,44 @@ test("buildRunStatsBody maps fields and omits graph counts when disabled", () =>
   assert.ok(runStatsWireSchema.safeParse(body).success);
 });
 
-test("buildRunStatsBody maps codegraph status field-by-field", () => {
+test("buildRunStatsBody maps the structural index field-by-field", () => {
   const body = buildRunStatsBody(
-    { fileCount: 495, codeGraphError: "codegraph sync failed; queries read the base graph" },
+    { fileCount: 495, codeGraphError: undefined },
     {
-      initialized: true,
       fileCount: 495,
-      nodeCount: 8497,
-      edgeCount: 22_869,
+      symbolCount: 8497,
       dbSizeBytes: 33_030_144,
-      walSizeBytes: 2048,
+      indexMs: 4600,
     },
   );
   assert.equal(body.codegraph_initialized, true);
   assert.equal(body.codegraph_files, 495);
   assert.equal(body.codegraph_nodes, 8497);
-  assert.equal(body.codegraph_edges, 22_869);
   assert.equal(body.codegraph_db_bytes, 33_030_144);
-  assert.equal(body.codegraph_error, "codegraph sync failed; queries read the base graph");
-  // No index build happens in a review run, so index_ms stays unset.
+  assert.equal(body.codegraph_index_ms, 4600);
+  // The Tokenade index reports no edge count: absent, never a made-up 0.
+  assert.equal(body.codegraph_edges, undefined);
+  assert.ok(runStatsWireSchema.safeParse(body).success);
+});
+
+test("a failed index build reports its reason and no index fields", () => {
+  const body = buildRunStatsBody(
+    { codeGraphError: "tokenade index did not reach the index store (stored: false)" },
+    null,
+  );
+  assert.equal(body.codegraph_initialized, false);
+  assert.equal(body.codegraph_error, "tokenade index did not reach the index store (stored: false)");
+  assert.equal(body.codegraph_files, undefined);
   assert.equal(body.codegraph_index_ms, undefined);
+  assert.ok(runStatsWireSchema.safeParse(body).success);
+});
+
+test("an unreadable database size is absent, not zero", () => {
+  const body = buildRunStatsBody(
+    {},
+    { fileCount: 1, symbolCount: 2, dbSizeBytes: null, indexMs: 3 },
+  );
+  assert.equal("codegraph_db_bytes" in body, false);
   assert.ok(runStatsWireSchema.safeParse(body).success);
 });
 
@@ -128,12 +146,10 @@ test("buildRunStatsBody parses against the mirrored BOOP-134 schema", () => {
   const body = buildRunStatsBody(
     { repoSizeBytes: 12_288, fileCount: 495 },
     {
-      initialized: true,
       fileCount: 495,
-      nodeCount: 8497,
-      edgeCount: 22_869,
+      symbolCount: 8497,
       dbSizeBytes: 33_030_144,
-      walSizeBytes: 0,
+      indexMs: 4600,
     },
   );
   const parsed = runStatsWireSchema.parse(body);

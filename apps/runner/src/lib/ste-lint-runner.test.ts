@@ -123,7 +123,6 @@ function fakeDeps(overrides = {}) {
     fs: {
       readFile: async () => "fake",
     },
-    rtk: undefined,
     log: () => {},
     errlog: () => {},
     env: { OPENROUTER_API_KEY: "fake" },

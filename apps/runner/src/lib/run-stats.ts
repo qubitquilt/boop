@@ -1,18 +1,17 @@
 // run-stats: BOOP-135 — collect, once, the analysis-condition
 // numbers BOOP-134 persists (repo size, file count, diff shape,
-// codegraph index shape) and POST them to the receiver at
+// structural index shape) and POST them to the receiver at
 // end-of-run.
 //
 // No new measurements are invented: the repo shape is two cheap
 // execs in the post-clone stage, the diff shape is one numstat
-// exec over the range the run already reviews, and the codegraph
-// figures are the `codegraph status --json` read the workflow
-// already performs. Everything is best-effort: a failed exec or
+// exec over the range the run already reviews, and the index
+// figures are read once, right after the index build. Everything is best-effort: a failed exec or
 // a failed POST is a lost measurement for one run, never a
 // failed review.
 
 import { z } from "zod";
-import { codeGraphStatus, type CodeGraphStatus } from "./codegraph.ts";
+import type { TokenadeIndexStats } from "./tokenade_index.ts";
 import type { ExecFileLike } from "../types.ts";
 
 /** Figures collected during the run, threaded through State. */
@@ -180,17 +179,21 @@ export async function collectDiffShape(
 }
 
 /**
- * buildRunStatsBody maps the collected draft + graph status onto
- * the wire shape, field by field (fileCount -> codegraph_files,
- * etc.). No `any`: the mapping is explicit and the result parses
- * against runStatsWireSchema.
+ * buildRunStatsBody maps the collected draft + index stats onto the
+ * wire shape, field by field. The `codegraph_*` wire names predate the
+ * Tokenade index and are kept until the receiver migration lands; the
+ * values are the Tokenade index's. No `any`: the mapping is explicit
+ * and the result parses against runStatsWireSchema.
+ *
+ * `codegraph_initialized` means "the structural index was built for
+ * this run". The index reports no edge count, so `codegraph_edges` is
+ * never sent: absence is information, and a made-up 0 would not be.
  */
 export function buildRunStatsBody(
   draft: RunStatsDraft | null | undefined,
-  graph: CodeGraphStatus | null | undefined,
+  index: TokenadeIndexStats | null | undefined,
 ): RunStatsReport {
-  const initialized = graph?.initialized === true;
-  const body: RunStatsReport = { codegraph_initialized: initialized };
+  const body: RunStatsReport = { codegraph_initialized: index != null };
   if (draft?.repoSizeBytes !== undefined) body.repo_size_bytes = draft.repoSizeBytes;
   if (draft?.fileCount !== undefined) body.file_count = draft.fileCount;
   if (draft?.diffFiles !== undefined) body.diff_files = draft.diffFiles;
@@ -200,13 +203,11 @@ export function buildRunStatsBody(
     body.codegraph_error = draft.codeGraphError;
   }
   if (draft?.reviewDepth !== undefined) body.review_depth = draft.reviewDepth;
-  if (initialized) {
-    if (graph) {
-      body.codegraph_files = graph.fileCount;
-      body.codegraph_nodes = graph.nodeCount;
-      body.codegraph_edges = graph.edgeCount;
-      body.codegraph_db_bytes = graph.dbSizeBytes;
-    }
+  if (index) {
+    body.codegraph_files = index.fileCount;
+    body.codegraph_nodes = index.symbolCount;
+    if (index.dbSizeBytes !== null) body.codegraph_db_bytes = index.dbSizeBytes;
+    body.codegraph_index_ms = index.indexMs;
   }
   return body;
 }

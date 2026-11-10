@@ -131,12 +131,10 @@ separate evidence bundles: each lives in `bench-eval-<run-stamp>/` beside
   and pass. There is no timeline and no reaction-mode split: a
   comment-triggered run gets the same checklist surface, and the
   receiver's 👀 on the trigger comment is the only reaction.
-- **rtk adapter (QUB-85).** All file reads the runner
-  does (the SKILL.md, the lens files, the persona
-  resource) route through `lib/rtk.ts`, which shells
-  out to the `rtk` CLI for compression and falls back
-  to raw `fs.readFile` when rtk is missing or
-  `BOOP_RTK_DISABLED=1`.
+- **Structural index (Tokenade).** When the `code_graph` flag is on, each review
+  builds an index of the PR checkout. It feeds the structural briefing, the
+  affected-test list and the `code_search` tool. File reads are plain
+  `fs.readFile`.
 - **Data layer (QUB-101, BOOP-47).** Postgres (schema v43 —
   runs, telemetry, tenants, tenant_repos, tenant_config,
   review_feedback, prs, artifacts, and friends) backs the

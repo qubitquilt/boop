@@ -409,7 +409,7 @@ export function buildExpertPrompt(
     // BOOP-108: structural context for the changed symbols.
     // Counts and paths only — no source — because this block is
     // prepended to EVERY expert prompt. Use read_file (or the
-    // code_graph tool) to read anything named here.
+    // code_search tool) to read anything named here.
     ...(ctx.codeGraphBlock
       ? [ctx.codeGraphBlock, ""]
       : []),
@@ -728,12 +728,10 @@ async function defaultExpert(
 }
 
 async function readSkillBody(skillPath: string, fs: Deps["fs"], deps: Deps): Promise<string> {
-  const reader: (p: string) => Promise<string> = deps.rtk && typeof deps.rtk.readFile === "function"
-    ? async (p: string) => deps.rtk!.readFile(p, "utf8")
-    : async (p: string) => {
-        const data = await fs.readFile(p, "utf8");
-        return typeof data === "string" ? data : data.toString("utf8");
-      };
+  const reader = async (p: string): Promise<string> => {
+    const data = await fs.readFile(p, "utf8");
+    return typeof data === "string" ? data : data.toString("utf8");
+  };
   const attempts = deps.retries?.lens ?? 5;
   const body = await readWithRetry(skillPath, reader, {
     attempts,

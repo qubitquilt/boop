@@ -47,9 +47,9 @@ The internal project here is `boop`. The GitHub App on the wire is
   PR comment to re-trigger him.
 - **Re-review delta** — the runner diffs
   `previous_head_sha..head_sha`, not the full PR base.
-- **rtk compression (QUB-85)** — file reads from the
-  skill ConfigMap route through rtk with a raw
-  `fs.readFile` fallback when the binary is missing.
+- **Structural index (Tokenade)** — when the `code_graph` flag is on, each
+  review builds a Tokenade index of the PR checkout for its structural
+  briefing and affected-test list.
 
 ## Documentation
 
@@ -101,7 +101,7 @@ Full documentation lives in [`docs/`](./docs/README.md):
 - `apps/runner/` — Node.js one-shot worker. Clones the PR, runs the
   multi-expert pipeline via the OpenRouter SDK in-process, posts the
   result. File reads go through the
-  [rtk adapter](./docs/runner.md#rtk-adapter-qub-85) (QUB-85).
+  [structural index](./docs/runner.md#structural-index-tokenade).
 - `apps/cli/` — Go single-binary client for the receiver API
   (agent + human investigation); see [docs/cli.md](./docs/cli.md).
 - `apps/web-site`, `apps/web-tenant`, `apps/web-admin/` — the

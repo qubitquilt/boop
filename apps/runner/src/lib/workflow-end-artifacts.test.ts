@@ -237,15 +237,12 @@ test("the code-graph briefing log's byte count is bytes, not UTF-16 units (BOOP-
     { featureFlags: { code_graph: true } },
     {},
     {
-      "callers:見出し": {
-        symbol: "見出し",
-        targets: [{ name: "見出し", kind: "function", filePath: "src/lib/見出し.ts", startLine: 1 }],
-        callers: [{ name: "cloneRepo", filePath: "src/lib/workflow.ts", startLine: 10 }],
-      },
-      "callees:見出し": {
-        symbol: "見出し",
-        targets: [{ name: "見出し", kind: "function", filePath: "src/lib/見出し.ts", startLine: 1 }],
-        callees: [{ name: "execFile", filePath: "src/lib/git.ts", startLine: 130 }],
+      "query:見出し": {
+        count: 1,
+        hits: [{ kind: "fn", name: "見出し", file: "src/lib/見出し.ts", line: 1 }],
+        callers: [{ name: "cloneRepo", file: "src/lib/workflow.ts", line: 10 }],
+        callers_total: 1,
+        truncated: false,
       },
     },
     multibyte,

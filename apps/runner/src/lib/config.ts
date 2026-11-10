@@ -275,7 +275,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   home: string;
   cwd: string;
   localReview: boolean;
-  rtkDisabled: boolean;
   // BOOP-465: the bench emission profile (BOOP_BENCH_EMISSION). Only
   // the exact value "full" activates the bench profile — the
   // every-finding narrator instruction and the merged-finding-pool
@@ -498,12 +497,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
     // There is no PR status comment to create or advance, and no
     // trigger comment to react to.
     localReview: localMode,
-    // QUB-85: operator kill switch for the rtk adapter. When `1`,
-    // the adapter skips the rtk binary and reads go through raw
-    // `fs.readFile` — the pre-QUB-85 behavior. Use this to
-    // reproduce a regression or to debug a poisoned rtk install
-    // without rebuilding the image.
-    rtkDisabled: env.BOOP_RTK_DISABLED === "1",
     // BOOP-465: the bench emission profile. Only the exact "full"
     // activates the bench profile (see the return-type comment);
     // the bench adapter resolves the default and sets the variable

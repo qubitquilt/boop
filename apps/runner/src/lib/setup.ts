@@ -54,7 +54,7 @@
 // be able to edit the manifest mid-review.
 
 import path from "node:path";
-import { CODEGRAPH_DIR } from "./codegraph.ts";
+import { INDEX_STATE_DIRS } from "./tokenade_index.ts";
 import type { Ctx, ExecFileLike, FsLike } from "../types.ts";
 
 // parseSetupYaml is a small YAML subset parser scoped to the
@@ -804,19 +804,14 @@ export function affectedTestsMessage(affected: string[]): string {
 // edited by a prompt-injected PR (the runner reads it once at
 // boot; subsequent reads via the LLM tool surface are blocked).
 export function isSetupManifestPath(resolved: string, repoDir: string): boolean {
-  // BOOP-109: the CodeGraph index directory is on the same
-  // denylist. `.codegraph/codegraph.db` is a SQLite file the
-  // model has no business reading, and `explore`/`callers`
-  // already return the useful view of it. Keeping it out of
-  // `read_file` closes the "read the index as text" path.
-  //
-  // Any path under `.codegraph/` is denied, not just the db:
-  // the directory also holds a writer lock (`writer.pid`) and
-  // the sqlite `-wal` / `-shm` sidecars.
-  const relToCodeGraph = path.relative(repoDir, resolved);
+  // BOOP-109 (now Tokenade): the structural index state directories
+  // are on the same denylist. `.tokenade/` is the CLI's scratch
+  // directory and `.codegraph/` a legacy one a clone may still
+  // carry. Any path under either is denied, not just a database:
+  // the directories also hold lock files and SQLite sidecars.
+  const relToIndexState = path.relative(repoDir, resolved);
   if (
-    relToCodeGraph === CODEGRAPH_DIR ||
-    relToCodeGraph.startsWith(CODEGRAPH_DIR + path.sep)
+    INDEX_STATE_DIRS.some((dir) => relToIndexState === dir || relToIndexState.startsWith(dir + path.sep))
   ) {
     return true;
   }

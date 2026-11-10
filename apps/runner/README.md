@@ -10,10 +10,7 @@ PR. Invoked as a Kubernetes Job by the boop-receiver when a
    the environment.
 2. Clones the PR at `PR_HEAD_SHA` into `/work/repo`.
 3. Reads the boop skill (`SKILL.md` + the seven lens files + the
-   persona resource) from the ConfigMap mount. Reads go through the
-   [rtk adapter](#rtk-adapter-qub-85) (QUB-85) for compression;
-   the adapter falls back to raw `fs.readFile` when rtk is
-   disabled or the binary is missing.
+   persona resource) from the ConfigMap mount. Reads are plain `fs.readFile`.
 4. Runs the multi-expert pipeline:
    - **walkthrough** — one LLM call generates a human-readable
      PR summary that every expert consumes as shared context.
@@ -102,9 +99,9 @@ docker buildx build --platform linux/arm64 \
   -t ghcr.io/michaelruelas/boop-runner:latest --push .
 ```
 
-The Dockerfile supports `linux/amd64` and `linux/arm64`; the
-per-arch rtk tarball is selected from the GitHub release via
-`TARGETARCH` and a pinned SHA-256 verifies the download.
+The Dockerfile supports `linux/amd64` and `linux/arm64`; the tokenade
+binary comes from the release's static musl tarball for `TARGETARCH`, and a
+pinned SHA-256 verifies the download.
 
 ## Required env (provided by the Job)
 
@@ -119,7 +116,6 @@ per-arch rtk tarball is selected from the GitHub release via
 | `OPENROUTER_MODEL` | Job template (model id, e.g. `minimax/minimax-m3`) |
 | `BOOP_REACTION_COMMENT_ID` | issue_comment trigger; attribution/telemetry only |
 | `BOOP_JOB_DEADLINE_SECS` | Job template; the Job's `activeDeadlineSeconds` so the runner can budget its remaining wall time (BOOP-455). The adversary-traps pass and the STE polisher loop skip when the budget runs low and the pipeline goes straight to narrate + the summary POST. Unset/zero (local runs) = no budget signal, every stage runs |
-| `BOOP_RTK_DISABLED` | optional; `1` bypasses the rtk adapter (pre-QUB-85 reads) |
 | `BOOP_STE_LINT_ENABLED` | optional; `1` (default) runs the STE polisher loop, `0` bypasses it (the mechanical pass still records drift telemetry) |
 | `BOOP_DECISIONS_ENABLED` | optional; `1` (default) uses the OpenRouter Decisions API (Jev) for the pipeline's closed questions; `0` disables the module |
 | `BOOP_DECISION_MODEL` | optional; model id for the Decisions API (default `typesafe/jev-1.13`) |

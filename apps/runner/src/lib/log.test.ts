@@ -66,7 +66,7 @@ test("makeLogger: a staged waterfall writes start first and every stage in order
   const { log } = makeLogger(ctx, write);
 
   log("start", "boop runner starting", { review_number: 42 });
-  log("rtk", "adapter initialised", { source: "binary" });
+  log("tokenade", "stage initialised", { source: "binary" });
   log("agents_config", "inline models doc applied", { entries: 2 });
   log("classify", "classified PR", { type: "bug-fix" });
   log("dispatch", "picked experts", { names: ["silent-fallbacks"] });
@@ -78,7 +78,7 @@ test("makeLogger: a staged waterfall writes start first and every stage in order
   const stages = lines.map((line) => JSON.parse(line).stage);
   assert.deepEqual(stages, [
     "start",
-    "rtk",
+    "tokenade",
     "agents_config",
     "classify",
     "dispatch",
@@ -114,7 +114,7 @@ test("the fd writer delivers a staged waterfall through EAGAIN, start first", ()
   const { log } = makeLogger(ctx, writer);
 
   log("start", "boop runner starting");
-  log("rtk", "adapter initialised");
+  log("tokenade", "stage initialised");
   log("classify", "classified PR");
   log("dispatch", "picked experts");
   log("expert", "starting");
@@ -126,7 +126,7 @@ test("the fd writer delivers a staged waterfall through EAGAIN, start first", ()
   assert.equal(JSON.parse(lines[0]!).stage, "start", "the first delivered line is start");
   assert.deepEqual(
     lines.map((line) => JSON.parse(line).stage),
-    ["start", "rtk", "classify", "dispatch", "expert", "openrouter", "done"],
+    ["start", "tokenade", "classify", "dispatch", "expert", "openrouter", "done"],
   );
 });
 

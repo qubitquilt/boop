@@ -337,12 +337,9 @@ export function looksLikeDiffRefusal(text: string): boolean {
   return DIFF_REFUSAL_PATTERNS.some((re) => re.test(text));
 }
 
-// walkthroughCoverageGaps walks the diff and reports the
-// files the audit could not review. Today the only gap is
-// "rtk disabled" (the runner's file reads fall back to
-// raw fs.readFile, but the LLM may not have the diff in
-// context for files outside the changed set). Future
-// additions: language unknown, file too large, missing
+// walkthroughCoverageGaps reports what the audit could not review.
+// The gaps come from the dispatch outcome: experts that failed to
+// run. Future additions: language unknown, file too large, missing
 // test fixtures.
 //
 // The narrator surfaces these in the TL;DR so the author
@@ -360,11 +357,6 @@ export function looksLikeDiffRefusal(text: string): boolean {
 // lenses were skipped.
 export function walkthroughCoverageGaps(ctx: Ctx, deps: Deps): string[] {
   const gaps: string[] = [];
-  if (ctx.rtkDisabled) {
-    gaps.push(
-      "rtk compression was disabled for this run; file-level reads fell back to raw fs and may have missed context outside the diff",
-    );
-  }
   // `failedExperts` is populated by the dispatch stage
   // when one or more experts threw (missing lens file,
   // LLM 5xx, parse failure). Read it off the deps so the

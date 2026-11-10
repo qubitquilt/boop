@@ -70,6 +70,9 @@ export function isEnabled(flags: FeatureFlags, key: string): boolean {
  * runner's own side is pinned, and so a new flag is added in one
  * obvious place.
  */
+// The structural index (Tokenade, formerly CodeGraph). The key stays
+// `code_graph`: tenant overrides are stored under it, and renaming it
+// would silently turn those overrides off.
 export const FLAG_CODE_GRAPH = "code_graph";
 export const FLAG_CODE_HISTORY = "code_history";
 // BOOP-157: the auto-fix wave's gate. Flag on → the `fix` macro

@@ -1090,7 +1090,7 @@ is not aliased, and an absent key resolves to off with one skip line.
 The `code-graph` sub-stage also mines co-change from bounded commit
 history: one `git log --no-merges --name-only` over the last 300
 commits. Mining runs before the flag and index guards, so a repo
-without a CodeGraph index still gets the signal. A file is surfaced only when it co-occurred with a changed
+without a structural index still gets the signal. A file is surfaced only when it co-occurred with a changed
 file in at least two commits, is not itself in the diff, is not
 generated, and fits inside the five-edge budget. The result rides the
 prompt as advisory pointers — "where else to look" — and never adds a
@@ -1184,7 +1184,7 @@ apps/runner/
 │       │                           # hard_rules render as the non-negotiable <hard_rules> block.
 │       ├── streams.ts              # BOOP-65 per-stage stream sinks (JSONL + summary.md + meta.json)
 │       ├── tools.ts                # agent tool set (run_command, read_file, git_diff) + env guards (zod)
-│       ├── rtk.ts                  # rtk adapter (QUB-85) — readFile with rtk + raw fallback
+│       ├── tokenade_index.ts        # Tokenade structural index — build, query, impact, briefing
 │       ├── json_shape.ts           # safeJsonParse + shape guards for LLM JSON replies
 │       ├── prompt_parts.ts         # stripFrontmatter + shared prompt fragments
 │       ├── openrouter.ts           # re-export shim → openrouter/ (RF-001 split)
@@ -1207,12 +1207,9 @@ apps/runner/
 │       ├── ste-lint-agent.ts       # dedicated polisher prompt builder
 │       ├── ste-lint-runner.ts      # adaptive loop driver for the polisher
 │       └── artifacts.ts            # BOOP-19 artifact capture + RustFS presign upload
-├── rtk/
-│   ├── config.toml                 # rtk runtime config (baked into the image)
-│   └── filters.toml                # boop custom filter (trusted at build time)
 ├── package.json                    # @octokit/rest, @openrouter/agent 0.11.0, zod 4.6.7 (pinned, deduped with @openrouter/agent), gpt-tokenizer ^4.1.0, jsonwebtoken
 ├── tsconfig.json                   # strict + noUncheckedIndexedAccess + allowImportingTsExtensions
-├── Dockerfile                      # 5-stage build (rtk 0.44.2, node 26.12.0, bun 1.3.14, BOOP-9 toolchains python/go/jdk/rust, build, runtime); build = bun install --frozen-lockfile + bun x tsc + npm prune --production --ignore-scripts
+├── Dockerfile                      # 5-stage build (tokenade 2.0.9, node 26.12.0, bun 1.3.14, BOOP-9 toolchains python/go/jdk/rust, build, runtime); build = bun install --frozen-lockfile + bun x tsc + npm prune --production --ignore-scripts
 └── Makefile                        # install / typecheck / build / test / docker
 ```
 
@@ -1281,7 +1278,6 @@ Required env vars (provided by the Job template, see [receiver.md](./receiver.md
 | `BOOP_LEARNINGS_FILE`                                                                                                                     | local runs only (BOOP-299)                       | Where the repo's learnings document is seeded for this run. Default `/work/.boop/learnings.md`. Deliberately not under `repoDir` — the document is a BoopPr artifact, not part of the PR. See [Repo learnings](#repo-learnings-sub-workflow-learnings--reflection-boop-299).                                                                                                                                                                                                                                                                                                                                                                                            |
 | `BOOP_VERIFICATION_SCRATCH_DIR`                                                                                                           | optional; local runs only (BOOP-320)             | Where a verification script is written. Default: a sibling of the work tree (`<repoDir>/../.boop/verify`), so the auto-fixer never stages the script. Deliberately not under `repoDir`. See [The finding shape](#the-finding-shape-boop-320-boop-321).                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `BOOP_SKIP_SKILL`                                                                                                                         | Job template                                     | `1` for a minimal-prompt smoke test (debug only)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `BOOP_RTK_DISABLED`                                                                                                                       | Job template                                     | `1` to bypass the [rtk adapter](#rtk-adapter-qub-85) — the runner's file reads go straight to `fs.readFile`, the pre-QUB-85 behavior. Use to reproduce a regression or to debug a poisoned rtk install without rebuilding the image.                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `BOOP_REACTION_COMMENT_ID`                                                                                                                | issue_comment trigger                            | The trigger comment's id. Attribution/telemetry only: the receiver's 👀 on the trigger comment is the only reaction, and the runner posts a status comment like every other run.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `BOOP_VALIDATE_ENABLED`                                                                                                                   | Job template                                     | `1` (default) to run the findings validator (challenge pass) before narration. `0` skips the validator LLM call; the meta-review collapses to the pre-loop single re-pass.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `BOOP_CHECKPOINT_ENABLED`                                                                                                                 | Job template                                     | `1` (default) to run the fail-closed re-review checkpoint gate. `0` or `false` forces a full review and leaves `ctx.checkpointAllowsNarrowing` false. The kill switch for a bad gate.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
@@ -1463,11 +1459,11 @@ did reset.
 flush, through the same `BOOP_DASHBOARD_URL` / token contract)
 reports the repo size (`du -sk` × 1024), file count
 (`git ls-files | wc -l`), diff shape (`git diff --numstat`), and
-the codegraph index status the graph sub-stage already read
-(`state.codeGraphStats`; a failed `sync` rides along as
-`codegraph_error`). Fields absent when never measured — a
-codegraph-disabled run reports `codegraph_initialized: false`
-and NO graph fields, not zeros. Best-effort: a failed POST is a
+the structural index statistics read right after the index build
+(`state.codeGraphStats`; a failed build rides along as
+`codegraph_error`). Fields absent when never measured — a run
+with no index reports `codegraph_initialized: false` and NO index
+fields, not zeros. Best-effort: a failed POST is a
 lost measurement for one run, never a failed review.
 
 **BOOP-136: the persisted run log.** The accumulated `runLog`
@@ -2037,10 +2033,8 @@ with a 1s linear backoff (5 attempts).
 Frontmatter (`---\n…\n---\n`) is stripped from each file
 before inlining so the model sees clean prompt content.
 
-The reads go through the [rtk adapter](#rtk-adapter-qub-85) (QUB-85).
-The adapter shells out to `rtk read` for compression; when rtk is
-disabled or the binary is missing the reads fall back to raw
-`fs.readFile`. The adapter is transparent to the rest of the runner.
+The reads are plain `fs.readFile`. There is no read adapter: see
+[Structural index](#structural-index-tokenade) for why.
 
 The narrator's prompt (the only one the orchestrator
 runner module builds) has the structure:
@@ -3148,7 +3142,7 @@ Tests are granular — 79 `*.test.ts` files (69 under `src/`, 10 under
 `scripts/`), one per module under `src/lib/` except `prompt_parts.ts`
 and `slots.ts`, which have no sibling test yet. Beyond the
 long-standing `config` / `log` /
-`security` / `git` / `rtk` / `ste-lint*` / `index` suites, the
+`security` / `git` / `tokenade_index` / `ste-lint*` / `index` suites, the
 notable ones:
 
 - `openrouter/` (`openrouter.test.ts` plus per-module tests) —
@@ -3194,43 +3188,65 @@ notable ones:
 The `review-header.test.ts` mirrors
 `apps/receiver/internal/github/review_header_test.go` — change one, change both.
 
-## rtk adapter (QUB-85)
+## Structural index (Tokenade)
 
-The runner's file reads (today: the SKILL.md and the review-skill files
-from the ConfigMap mount) go through the rtk adapter in
-`src/lib/rtk.ts`. The adapter is the single place the runner shells
-out to `rtk read`; it routes reads through rtk when the binary is
-present and falls back to raw `fs.readFile` when rtk is missing or
-disabled. The runner-side kill switch is `BOOP_RTK_DISABLED=1`; the
-rtk-side kill switch is `RTK_DISABLED=1` on the per-call execFile
-env (also wired). Both are belt-and-suspenders: a future config edit
-that re-enables rtk on one side does not bypass the other.
+The structural index is Tokenade's `index`, `query` and `impact` over the
+PR's checkout. It replaces the CodeGraph index. It is built once per run,
+in the fetch stage, right after the clone and before the setup manifest
+runs, so setup output cannot land in the index. It is gated by the
+`code_graph` feature flag. A flag-off run starts no subprocess.
 
-The image ships the rtk binary at `/usr/local/bin/rtk`, the
-`config.toml` at `/home/runner/.config/rtk/config.toml`, and the
-custom `filters.toml` at `/home/runner/.config/rtk/filters.toml`.
-The custom filter (`boop-review-read`) caps read output at
-`max_lines = 10000` / `truncate_lines_at = 4000` (the old
-411/500 caps truncated SKILL.md). The CLI-level `--truncate-lines-at`
-flag was retired in rtk 0.46; the adapter passes no truncation flag
-and relies on the TOML filter for the bound. The trust store at
-`/home/runner/.local/share/rtk/trusted_filters.json` is populated
-at image build (`rtk trust --yes`) so the filter is on the trust
-list the moment the pod starts — no interactive prompt, no first-run
-gap.
-
-Telemetry is killed at three layers: the config's
-`[telemetry] enabled = false`, the baked env
-`RTK_TELEMETRY_DISABLED=1`, and the per-call
-`RTK_TELEMETRY_DISABLED=1` the adapter forwards. Tee lands at
-`/work/rtk-tee` (an `RTK_TEE_DIR` env var) in `failures` mode so a
-crashed rtk call's recovery hint stays in the same namespace the pod
-owns.
-
-The adapter's resolved mode (`rtk` or `raw`, plus the resolved
-binary path or fallback reason) is logged on startup so an
-operator tailing the pod can confirm rtk is in the expected path
-without waiting for the first file read.
+- **Build.** `tokenade index --json` runs with the checkout as its working
+  directory. The build counts only when the output reports `stored: true`:
+  that is the store `query` and `impact` read. A failed build is logged,
+  recorded as `codegraph_error` on the run stats, and the review continues
+  without structural context.
+- **Briefing.** For the basename of each changed file (up to 12 symbols),
+  `query <symbol> --json` gives the definitions and up to five callers by
+  name, with the caller total. The block renders counts and paths, never
+  source, and is capped at 4 KB in bytes. The `<code-graph>` tag name is
+  historical.
+- **Affected tests.** `impact <file>... --json` gives each changed file's
+  dependents. Dependents whose paths look like tests are the affected tests:
+  `*.test.*`, `*.spec.*`, `*_test.go|py|rb`, `test_*.py`, `*_spec.rb`, and
+  anything under `test/`, `tests/` or `__tests__/`. Changed test files are
+  included.
+- **`code_search` tool.** Registered only when the index was built for this
+  run. It returns the definitions and callers of one symbol, with the caller
+  total. It does not report callees: the index has no callee answer, so the
+  field is absent rather than an empty list that would read as "calls
+  nothing".
+- **Reads are not compressed.** File reads, including the skill and persona
+  files, are plain `fs.readFile`. The RTK read adapter is gone. A compressed
+  read changes the text the reviewer is told: Tokenade's `read` was checked
+  against the skill file and dropped its frontmatter, removed blank lines,
+  rewrote table separators, and redacted a plain word in one sentence. None
+  of that may reach a prompt.
+- **Environment.** The child environment is an allowlist: `PATH`, `HOME`,
+  `NODE_ENV`, the `TOKENADE_*` store paths the image sets, and
+  `TOKENADE_NO_AUTO_UPDATE=1`. Model and GitHub credentials are never passed.
+  The image pins the binary by sha256 and sets the store paths under
+  `/work/.tokenade`.
+- **Run stats.** `codegraph_initialized` means the index was built for the
+  run. `codegraph_files` and `codegraph_nodes` (symbols) come from the build,
+  `codegraph_index_ms` from the build's timing, and `codegraph_db_bytes` from a
+  stat of `TOKENADE_INDEX_DB`. The index reports no edge count, so
+  `codegraph_edges` is never sent. The `codegraph_*` wire names stay until a
+  receiver migration renames them.
+- **Limits.**
+  - The index is built from the PR head checkout, not the base ref. CodeGraph
+    indexed the base; a depth-limited clone cannot reliably reproduce that.
+    The index honours `.gitignore`, so a PR that edits its own `.gitignore`
+    can hide a file, and any caller in it, from the structural context. The
+    structural context is labelled as untrusted data, but this gap is open.
+  - The CLI creates an empty `.tokenade/` in the checkout root on every
+    command. With 2.0.9 it wrote no files there. `autofix` stages with
+    `git add -A`, so a future version that wrote files there would commit
+    them to the PR branch. Reads of `.tokenade/` are denied to the model. The
+    open mitigation is to exclude `.tokenade/` in the clone's
+    `.git/info/exclude`.
+  - Symbols match by basename and by name. Recall differs from CodeGraph's.
+  - The flag key stays `code_graph`: tenant overrides are stored under it.
 
 ## Artifacts (BOOP-19)
 
@@ -3410,7 +3426,7 @@ make docker-build IMAGE=ghcr.io/qubitquilt/boop-runner:dev
 make docker-push
 ```
 
-The build is effectively arm64-only. The rtk, node and codegraph
+The build is effectively arm64-only. The tokenade and node
 stages carry per-arch pins, and since BOOP-384 the toolchains stage
 does too — but the workflow still pins `platforms: linux/arm64`
 (the cluster is arm64), so the arm64 image is the one that ships.
@@ -3506,7 +3522,7 @@ unterminated. The stderr notes are asynchronous and best effort, so a
 stalled stderr cannot block the run. The first line of every review Job
 is `{"stage":"start","msg":"boop runner starting",…}`; if it is
 missing, the image is not the fixed build.
-Common stages: `start`, `auth`, `clone`, `lfs`, `setup`, `rtk`,
+Common stages: `start`, `auth`, `clone`, `lfs`, `setup`,
 `runner-budget`, `agents_config`, `skills`, `state`, `resume`,
 `abort`, `retry`, `gate`, `walkthrough`, `pr-narrative`,
 `classify`, `dispatch`, `expert`, `gather`, `kill-filter`,

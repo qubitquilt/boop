@@ -46,7 +46,6 @@
 
 import { writeCredentialFile, writeGitconfig, createCleanupRegistry, gitEnvNoPrompt } from "./git.ts";
 import { assertSafeRef, assertSafeSha } from "./security.ts";
-import { buildCodeGraphIndex } from "./codegraph.ts";
 import type { Ctx, CleanupRegistry, Deps, ExecFileLike, FsLike } from "../types.ts";
 
 export interface InitModeOpts {
@@ -226,49 +225,9 @@ async function runInitModeWithCleanup(opts: InitModeOpts, cleanup: CleanupRegist
     });
   }
 
-  // BOOP-107: build the CodeGraph index against the checked-out
-  // default branch, so every later review of this repo finds a
-  // graph instead of building one.
-  //
-  // Why here and not per-review: the review Job is a single-shot
-  // process with a hard 30-minute budget and backoffLimit=0. The
-  // index is per-repo, identical for every PR until the base
-  // moves, and this Job is already sitting on a working tree with
-  // nothing to review and no deadline pressure — the cheapest
-  // possible place to pay for it once.
-  //
-  // Why the BASE ref and not a PR head: the graph then describes
-  // the code as it existed before any PR, so a PR cannot ship a
-  // codegraph.json that excludes its own files from the graph used
-  // to decide what to review.
-  //
-  // Fail-forward, like the `git lfs install --local` fallback
-  // above: a repo with no graph still reviews fine, so a failure
-  // here must not abort onboarding. The complete POST runs either
-  // way.
-  //
-  // The logged stats are the first real measurement of index
-  // size and build cost on a tenant PVC — both were unknown, and
-  // BOOP-106's WAL valve and BOOP-111's depth choice are sized
-  // against them.
-  const graph = await buildCodeGraphIndex(execFile, paths.repoDir);
-  if (!graph.built) {
-    log("init", "codegraph index unavailable; reviews will run without a graph", {
-      dir: paths.repoDir,
-      elapsed_ms: graph.elapsedMs,
-      err: graph.error,
-    });
-  } else {
-    log("init", "codegraph index built", {
-      dir: paths.repoDir,
-      files: graph.status.fileCount,
-      symbols: graph.status.nodeCount,
-      edges: graph.status.edgeCount,
-      elapsed_ms: graph.elapsedMs,
-      db_bytes: graph.status.dbSizeBytes,
-      wal_bytes: graph.status.walSizeBytes,
-    });
-  }
+  // The structural index is no longer built here. It is built per
+  // review, in the fetch stage, from that review's own checkout: an
+  // index built during onboarding is in a volume no review Job can see.
 
   // Resolve the head SHA so the receiver can stamp
   // last_synced_sha on the tenant_repos row. We use

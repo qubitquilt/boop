@@ -58,7 +58,7 @@ test("buildSummaryArtifact assembles the run's computed facts", async () => {
     review: {
       summary: "## Review\nThe table.",
       confidence: "high",
-      coverageGaps: ["rtk disabled"],
+      coverageGaps: ["expert api-design skipped: no lens file mapped"],
     },
     classification: { type: "bug_fix", confidence: "high" },
     lensTelemetry: [
@@ -85,7 +85,7 @@ test("buildSummaryArtifact assembles the run's computed facts", async () => {
   assert.deepEqual(su.files_touched, ["src/lib/a.ts", "src/lib/b.go"]);
   // state.review.coverageGaps (what the narrator actually saw)
   // wins over the mirror.
-  assert.deepEqual(su.coverage_gaps, ["rtk disabled"]);
+  assert.deepEqual(su.coverage_gaps, ["expert api-design skipped: no lens file mapped"]);
   assert.deepEqual(su.failed_experts, [{ name: "security", err: "5xx" }]);
 });
 

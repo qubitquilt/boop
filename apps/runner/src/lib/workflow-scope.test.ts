@@ -100,7 +100,7 @@ test("the code-graph stage reads the scope's file set, not a range of its own (B
   // that answer is the only file set it works about.
   assert.ok(ctx.scope, "a scope-less pod must resolve the run's scope");
   assert.deepEqual(ctx.scope.changedFiles, ["src/from-git.ts"]);
-  const affected = calls.find((c) => c[0] !== "git" && c.includes("affected"));
+  const affected = calls.find((c) => c[0] === "tokenade" && c.includes("impact"));
   assert.ok(affected, "the affected-test query must run");
   assert.ok(
     affected.includes("src/from-git.ts"),

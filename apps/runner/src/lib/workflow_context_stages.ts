@@ -40,13 +40,7 @@ import {
   generateWalkthrough as defaultGenerateWalkthrough,
   startsWithPlaceholderSentinel,
 } from "./walkthrough.ts";
-import {
-  buildCodeGraphBriefing,
-  codeGraphAffected,
-  codeGraphIndexPresent,
-  codeGraphStatus,
-  codeGraphSync,
-} from "./codegraph.ts";
+import { buildTokenadeBriefing, tokenadeAffectedTests } from "./tokenade_index.ts";
 import { collectCoChange, renderCoChangeBlock } from "./cochange.ts";
 import {
   LEARNINGS_MAX_LINES,
@@ -723,143 +717,67 @@ async function mineCoChanges(ctx: Ctx, deps: Deps, repoDir: string, changed: str
   }
 }
 
+// The structural sub-stage reads the index the fetch stage built for
+// this run. It never builds one: the index describes the checkout the
+// review reads, and building it here would race the review's own
+// reads.
+//
+// Both reasons to skip are normal for most repos today: the tenant is
+// not in the rollout (flag off), or the build failed (the failure is
+// already on the run stats). Neither fails the review.
 export async function codeGraphSubStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: State): Promise<void> {
   const repoDir = repoDirFor(ctx, deps);
   if (!repoDir) {
     // 2026-10-23 review (F2): this was the stage's last quiet exit.
     // Say why, the way the no-index skip below does — a skipped
     // structural context must not read as a clean one.
-    deps.log(TAG_CODE_GRAPH, "no repo directory; skipping graph queries", {});
+    deps.log(TAG_CODE_GRAPH, "no repo directory; skipping structural queries", {});
     return;
   }
   // BOOP-358: the stage reads the review scope, resolved through the
-  // same memoized resolver every other consumer uses. A pod that
-  // resumes past the scope sub-stage therefore works about the SAME
-  // scope as the rest of the run. Deriving a range of its own here
-  // would put the graph and the co-change mining over
-  // `base...head` while the review reads the delta — the exact
-  // disagreement this PR closes.
+  // same memoized resolver every other consumer uses, so the index and
+  // the review agree on the changed-file set.
   const scope = await scopeForRun(ctx, scopeDepsFrom(deps, ctx));
   if (!scope) {
     return;
   }
-  const range = scope.range;
   // Resolve the changed-file set ONCE. Both consumers below need it.
   const changed = scope.changedFiles;
 
   await mineCoChanges(ctx, deps, repoDir, changed);
 
-  // Two independent reasons to skip the structural graph, both of
-  // which are the normal case for most repos today:
-  //   - the tenant is not in the rollout (flag off)
-  //   - the repo was onboarded before BOOP-107, so there is no
-  //     index. The review proceeds without one; it must never
-  //     build one (an index built mid-review races the checkout
-  //     the review already did).
   if (!isEnabled(ctx.featureFlags ?? {}, FLAG_CODE_GRAPH)) {
     return;
   }
 
-  // NO INDEX -> NO WORK, checked before any subprocess.
-  //
-  // The comment above promises a repo onboarded before BOOP-107
-  // never gets an index built mid-review. Verified against v1.6.2:
-  // `codegraph sync` on an uninitialized repo refuses ("CodeGraph
-  // not initialized") and does NOT create `.codegraph/`, so the
-  // promise holds today without this check. It is here to make the
-  // invariant STRUCTURAL rather than a property of the CLI's
-  // current behavior — a future version that auto-initializes on
-  // sync would otherwise quietly break it.
-  //
-  // It also saves work: without it, every repo without an index
-  // still pays a failing `sync` and a failing `affected` before
-  // the briefing's own presence check rejects the run. That is the
-  // common case for a while after this ships.
-  const hasIndex = await codeGraphIndexPresent(deps.fs, repoDir);
-  if (!hasIndex) {
-    // Expected and non-fatal, logged once. The normal case for anything
-    // not re-onboarded since BOOP-107.
-    deps.log(TAG_CODE_GRAPH, "no index; skipping graph queries", { dir: repoDir });
+  // NO INDEX -> NO WORK. The fetch stage sets codeGraphAvailable only
+  // when the build reached the store.
+  if (deps.codeGraphAvailable !== true) {
+    deps.log(TAG_CODE_GRAPH, "no index; skipping structural queries", { dir: repoDir });
     return;
   }
 
-  // SYNC BEFORE ANY QUERY, and this ordering is deliberate.
-  //
-  // The index is built from the base ref at onboarding
-  // (BOOP-107), so before this call the graph describes the repo
-  // as it was BEFORE the PR. A file the PR adds is not in it at
-  // all, and `affected` on such a file returns nothing —
-  // measured against v1.6.2: a newly added `src/added.ts` with
-  // `affected` given only that file yields `[]` pre-sync and
-  // `["src/added.test.ts"]` post-sync.
-  //
-  // How much this matters in practice is smaller than that first
-  // measurement suggests, because `affected` also echoes any input
-  // file that is itself a test file. When a PR adds a module AND
-  // its sibling test — the common shape — both are in the diff and
-  // the pre-sync answer is already right. The sync is what makes
-  // the query correct in general rather than right by coincidence.
-  //
-  // The RESULT is threaded into `synced` below rather than assumed.
-  // A failed sync leaves the base graph in place, and both queries
-  // would read it silently — the exact staleness this stage exists
-  // to prevent. Passing the real boolean keeps the ordering
-  // guarantee honest on the failure path instead of asserting a
-  // fact the stage never checked.
-  const synced = await codeGraphSync(deps.execFile, repoDir);
-  if (!synced) {
-    deps.log(TAG_CODE_GRAPH, "codegraph sync failed; queries will read the base graph", {
-      dir: repoDir,
-    });
-    // BOOP-135: persist the degradation so the run's stats row
-    // records that the graph the review read may be stale.
-    state.runStatsDraft = {
-      ...(state.runStatsDraft ?? {}),
-      codeGraphError: "codegraph sync failed; queries read the base graph",
-    };
-  }
-  // BOOP-135: read the index statistics ONCE here, right after
-  // the sync attempt, and pass them out via state — the
-  // end-of-run stats POST never re-runs `codegraph status`.
-  state.codeGraphStats = await codeGraphStatus(deps.execFile, repoDir);
-
-  // BOOP-110 first, and deliberately not gated on the briefing.
-  // `affected` answers "which tests does this change reach", which
-  // depends only on the changed-file list — not on whether the
-  // graph could resolve a *symbol* for those files. A PR touching
-  // only a barrel file or a package manifest has a perfectly good
-  // affected-test answer and no briefing at all; coupling the two
-  // meant such a PR silently got no `<affected-tests>` block.
-  //
-  // Provenance differs from the briefing's, and that is correct:
-  // the tests to run ARE determined by what the PR touched. It does
-  // mean a hostile PR influences which tests are suggested. The
-  // blast radius is bounded — the narrator can still run anything
-  // in the declared list, which is kept in the prompt — so this is
-  // noted rather than defended against.
-  state.affectedTests = await codeGraphAffected(deps.execFile, repoDir, changed);
+  // Affected tests first, and not gated on the briefing: a PR that
+  // touches only a barrel file still has an affected-test answer.
+  // Changed test files are in the answer by construction.
+  state.affectedTests = await tokenadeAffectedTests(deps.execFile, deps.fs, repoDir, changed);
   if (state.affectedTests.length > 0) {
     deps.log(TAG_CODE_GRAPH, "affected tests resolved", {
       count: state.affectedTests.length,
     });
   }
 
-  // Mechanical, zero-LLM work: a handful of bounded CLI calls
-  // against the graph. Independent of the affected-test result
-  // above — a null briefing must not suppress it.
-  //
-  // `synced` is the real result, not a constant. On a failed sync
-  // this hands over `false`, so the briefing performs its own sync
-  // rather than reading the base graph believing it is current.
-  const briefing = await buildCodeGraphBriefing(
+  // Mechanical, zero-LLM work: a handful of bounded CLI calls against
+  // the index. Independent of the affected-test result above.
+  const briefing = await buildTokenadeBriefing(
     deps.execFile,
-    deps.fs,
     repoDir,
-    range,
-    { changedFiles: changed, synced },
+    changed,
+    state.codeGraphStats?.fileCount ?? 0,
   );
   if (!briefing) {
-    // Silent by design. This is the common case (no index).
+    // Silent by design: a run with no resolvable structure proceeds
+    // without a block.
     deps.log(TAG_CODE_GRAPH, "no briefing; proceeding without structural context", {
       dir: repoDir,
     });

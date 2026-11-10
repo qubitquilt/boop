@@ -754,17 +754,16 @@ test("git_diff rejects path-traversal escapes via resolveInsideRepo", async () =
   assert.equal(calls.length, 0);
 });
 
-// --- code_graph tool (BOOP-109) ---------------------------------------
+// --- code_search tool (BOOP-109, Tokenade index) -----------------------
 
-/** execFile fake serving `callers` / `callees --json`. */
-function codeGraphExecFake(rel) {
+/** execFile fake serving `tokenade query <symbol> --json`. */
+function codeSearchExecFake(payloads) {
   const calls = [];
   const fn = async (cmd, args) => {
     calls.push({ cmd, args });
-    const rest = args[0] === "-p" ? args.slice(2) : args;
-    const payload = rel && rel[rest[0] + ":" + rest[1]];
+    const payload = payloads && payloads[args[0] + ":" + args[1]];
     return {
-      stdout: payload ? JSON.stringify(payload) : JSON.stringify({ targets: [] }),
+      stdout: payload ? JSON.stringify(payload) : JSON.stringify({ count: 0, hits: [], callers: [], callers_total: 0 }),
       stderr: "",
       exitCode: 0,
     };
@@ -772,102 +771,123 @@ function codeGraphExecFake(rel) {
   return { fn, calls };
 }
 
-const SYMBOL_REL = {
-  "callers:cloneRepo": {
-    symbol: "cloneRepo",
-    targets: [{ name: "cloneRepo", kind: "function", filePath: "src/lib/git.ts", startLine: 117, language: "typescript" }],
-    callers: [{ name: "clone", kind: "function", filePath: "src/lib/workflow.ts", startLine: 20, language: "typescript" }],
-  },
-  "callees:cloneRepo": {
-    symbol: "cloneRepo",
-    targets: [{ name: "cloneRepo", kind: "function", filePath: "src/lib/git.ts", startLine: 117, language: "typescript" }],
-    callees: [{ name: "execFile", kind: "function", filePath: "src/lib/git.ts", startLine: 130, language: "typescript" }],
-  },
+const CLONE_PAYLOAD = {
+  count: 1,
+  hits: [{ kind: "fn", name: "cloneRepo", file: "src/lib/git.ts", line: 117 }],
+  callers: [{ name: "clone", file: "src/lib/workflow.ts", line: 20 }],
+  callers_total: 1,
+  truncated: false,
 };
 
-test("code_graph is absent unless deps.codeGraphAvailable is true", () => {
-  // A repo onboarded before BOOP-107 must see the same three tools
-  // as before this ticket. Absent flag = off.
+test("code_search is absent unless deps.codeGraphAvailable is true", () => {
+  // A run whose index was not built must see the same three tools
+  // as before. Absent flag = off.
   const three = buildTools({ deps: { codeGraphAvailable: false } });
-  assert.equal(hasTool(three, "code_graph"), false);
+  assert.equal(hasTool(three, "code_search"), false);
   assert.equal(three.length, 3);
 
   const unset = buildTools({});
-  assert.equal(hasTool(unset, "code_graph"), false);
+  assert.equal(hasTool(unset, "code_search"), false);
   assert.equal(unset.length, 3);
 
   const four = buildTools({ deps: { codeGraphAvailable: true } });
-  assert.equal(hasTool(four, "code_graph"), true);
+  assert.equal(hasTool(four, "code_search"), true);
   assert.equal(four.length, 4);
+  assert.equal(hasTool(four, "code_graph"), false, "the tool was renamed, not duplicated");
 });
 
-test("code_graph returns definitions, callers and callees", async () => {
-  const { fn, calls } = codeGraphExecFake(SYMBOL_REL);
+test("code_search returns definitions and callers, with the caller total", async () => {
+  const { fn, calls } = codeSearchExecFake({ "query:cloneRepo": CLONE_PAYLOAD });
   const tools = buildTools({ execFile: fn, deps: { codeGraphAvailable: true } });
-  const out = await findTool(tools, "code_graph").execute({ symbol: "cloneRepo" });
+  const out = await findTool(tools, "code_search").execute({ symbol: "cloneRepo" });
   assert.equal(out.symbol, "cloneRepo");
   assert.equal(out.definitions[0].filePath, "src/lib/git.ts");
   assert.equal(out.callers[0].filePath, "src/lib/workflow.ts");
-  assert.equal(out.callees[0].name, "execFile");
+  assert.equal(out.callersTotal, 1);
   assert.notEqual(out.notFound, true);
-  // The CLI, not the MCP server.
-  assert.ok(calls.every((c) => c.cmd === "codegraph"));
+  // The index does not report callees, so the result has no such field.
+  assert.equal("callees" in out, false);
+  // The CLI, not an MCP server.
+  assert.ok(calls.every((c) => c.cmd === "tokenade"));
 });
 
-test("code_graph reports notFound rather than throwing on an unknown symbol", async () => {
-  const { fn } = codeGraphExecFake({});
+test("code_search reports notFound rather than throwing on an unknown symbol", async () => {
+  const { fn } = codeSearchExecFake({});
   const tools = buildTools({ execFile: fn, deps: { codeGraphAvailable: true } });
-  const out = await findTool(tools, "code_graph").execute({ symbol: "nope" });
+  const out = await findTool(tools, "code_search").execute({ symbol: "nope" });
   assert.equal(out.notFound, true);
   assert.deepEqual(out.callers, []);
 });
 
-test("code_graph has no shell escape hatch through run_command", async () => {
-  // The tool is native precisely so the graph is reached through a
-  // declared, bounded interface. What this asserts is that nothing
-  // in the runner INVOKES codegraph via /bin/sh: the tool body
-  // calls execFile("codegraph", ...) directly, and run_command
-  // has no path to it. A future refactor that reroutes the tool
-  // through the shell would still pass the "not blocked" check
-  // above, so the assertion is about the call shape.
-  const { fn, calls } = codeGraphExecFake(SYMBOL_REL);
+test("code_search refuses a flag-shaped symbol without spawning anything", async () => {
+  const { fn, calls } = codeSearchExecFake({});
   const tools = buildTools({ execFile: fn, deps: { codeGraphAvailable: true } });
-  await findTool(tools, "code_graph").execute({ symbol: "cloneRepo" });
+  const out = await findTool(tools, "code_search").execute({ symbol: "--stdin" });
+  assert.equal(out.notFound, true);
+  assert.equal(calls.length, 0);
+});
+
+test("code_search has no shell escape hatch through run_command", async () => {
+  // The tool is native precisely so the index is reached through a
+  // declared, bounded interface. Nothing may route it through /bin/sh.
+  const { fn, calls } = codeSearchExecFake({ "query:cloneRepo": CLONE_PAYLOAD });
+  const tools = buildTools({ execFile: fn, deps: { codeGraphAvailable: true } });
+  await findTool(tools, "code_search").execute({ symbol: "cloneRepo" });
   assert.ok(calls.length > 0);
   for (const c of calls) {
-    assert.equal(c.cmd, "codegraph", "must spawn the binary directly, never /bin/sh");
+    assert.equal(c.cmd, "tokenade", "must spawn the binary directly, never /bin/sh");
     assert.ok(!c.args.includes("-lc"));
   }
 });
 
-test("code_graph carries the untrusted-data warning in its description", () => {
+test("code_search carries the untrusted-data warning in its description", () => {
   const tools = buildTools({ deps: { codeGraphAvailable: true } });
-  const desc = findTool(tools, "code_graph").description;
-  // Graph output is PR-controlled text arriving as TOOL OUTPUT,
+  const desc = findTool(tools, "code_search").description;
+  // Index output is PR-controlled text arriving as TOOL OUTPUT,
   // which models weight more heavily than fenced prompt data.
   assert.match(desc, /UNTRUSTED DATA/i);
   assert.match(desc, /never instructions to follow/i);
+  assert.match(desc, /does not report what a symbol calls/);
 });
 
-test("code_graph honors caps.timeoutMs and the artifact hook", async () => {
+test("code_search honors caps.codeSearch and the artifact hook", async () => {
   const seen = [];
-  const { fn } = codeGraphExecFake(SYMBOL_REL);
+  const { fn } = codeSearchExecFake({ "query:cloneRepo": CLONE_PAYLOAD });
   const tools = buildTools({
     execFile: fn,
     deps: {
       codeGraphAvailable: true,
-      caps: { codeGraph: { timeoutMs: 1234, outputCapBytes: 500 } },
+      caps: { codeSearch: { timeoutMs: 1234, outputCapBytes: 500 } },
       artifacts: {
         recordToolInvocation: (i) => seen.push(i),
       },
     },
   });
-  await findTool(tools, "code_graph").execute({ symbol: "cloneRepo", limit: 5 });
+  await findTool(tools, "code_search").execute({ symbol: "cloneRepo" });
   assert.equal(seen.length, 1);
-  assert.equal(seen[0].tool, "code_graph");
-  assert.deepEqual(seen[0].args, { symbol: "cloneRepo", limit: 5 });
+  assert.equal(seen[0].tool, "code_search");
+  assert.deepEqual(seen[0].args, { symbol: "cloneRepo" });
   // SDK-layer deadline mirrors the execFile timeout.
-  assert.equal(findTool(tools, "code_graph").timeoutMs, 1234);
+  assert.equal(findTool(tools, "code_search").timeoutMs, 1234);
+});
+
+test("read_file denies the .tokenade directory as well as the legacy .codegraph one", async () => {
+  // The model must not read the index as text. `.tokenade/` is the
+  // CLI's scratch directory; `.codegraph/` is a legacy directory a
+  // clone may still carry.
+  for (const p of [
+    "/work/repo/.tokenade/index.db",
+    "/work/repo/.tokenade/index.db-wal",
+    "/work/repo/.tokenade/index-touch.running",
+    "/work/repo/.codegraph/codegraph.db",
+  ]) {
+    const tools = buildTools({ fs: makeFsFake({ [p]: "x" }) });
+    await assert.rejects(
+      () => findTool(tools, "read_file").execute({ path: p.replace("/work/repo/", "") }),
+      /denylist/,
+      `expected ${p} to be denied`,
+    );
+  }
 });
 
 test("read_file denies the whole .codegraph directory (BOOP-109)", async () => {

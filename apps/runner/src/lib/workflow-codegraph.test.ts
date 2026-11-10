@@ -424,9 +424,8 @@ test("code-graph runs with a production-shaped config (BOOP-396)", async () => {
   const deps = codeGraphDeps({
     symbols: {
       ...GIT_SYMBOLS,
-      "affected:src/lib/git.ts": {
-        changedFiles: ["src/lib/git.ts"],
-        affectedTests: ["src/lib/git.test.ts"],
+      "impact:src/lib/git.ts": {
+        dependents: ["src/lib/git.test.ts", "src/lib/workflow.ts"],
       },
     },
   });
@@ -468,7 +467,7 @@ test("code-graph logs its no-index skip with a production-shaped config (BOOP-39
   assert.equal(ctx.codeGraphBlock, undefined);
   assert.equal(state.affectedTests, undefined);
   const skip = deps.calls.log.find(
-    (line) => line.stage === "code-graph" && line.msg === "no index; skipping graph queries",
+    (line) => line.stage === "code-graph" && line.msg === "no index; skipping structural queries",
   );
   assert.ok(skip, "a repo without an index must log its skip visibly");
   assert.equal(skip.extra.dir, "/work/repo");
@@ -496,7 +495,7 @@ test("the code-graph repoDir lookup prefers deps.paths, then ctx.repoDir", async
     stateA,
   );
   const skipA = depsA.calls.log.find(
-    (line) => line.stage === "code-graph" && line.msg === "no index; skipping graph queries",
+    (line) => line.stage === "code-graph" && line.msg === "no index; skipping structural queries",
   );
   assert.ok(skipA, "the no-index skip must fire so the resolved directory is observable");
   assert.equal(skipA.extra.dir, "/from/deps");
@@ -513,7 +512,7 @@ test("the code-graph repoDir lookup prefers deps.paths, then ctx.repoDir", async
     stateB,
   );
   const skipB = depsB.calls.log.find(
-    (line) => line.stage === "code-graph" && line.msg === "no index; skipping graph queries",
+    (line) => line.stage === "code-graph" && line.msg === "no index; skipping structural queries",
   );
   assert.ok(skipB, "the no-index skip must fire so the resolved directory is observable");
   assert.equal(skipB.extra.dir, "/from/ctx");
@@ -533,7 +532,7 @@ test("the code-graph repoDir lookup prefers deps.paths, then ctx.repoDir", async
     stateC,
   );
   const skipC = depsC.calls.log.find(
-    (line) => line.stage === "code-graph" && line.msg === "no index; skipping graph queries",
+    (line) => line.stage === "code-graph" && line.msg === "no index; skipping structural queries",
   );
   assert.ok(skipC, "the no-index skip must fire so the resolved directory is observable");
   assert.equal(skipC.extra.dir, "/from/ctx-paths");
@@ -556,7 +555,7 @@ test("the code-graph stage logs its no-repoDir skip instead of returning quietly
     state,
   );
   const skip = deps.calls.log.find(
-    (line) => line.stage === "code-graph" && line.msg === "no repo directory; skipping graph queries",
+    (line) => line.stage === "code-graph" && line.msg === "no repo directory; skipping structural queries",
   );
   assert.ok(skip, "the no-repoDir skip must be logged — a silent exit reads as a clean one");
   assert.deepEqual(state, {}, "the skipped stage must leave no state behind");
