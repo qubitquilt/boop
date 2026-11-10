@@ -227,8 +227,8 @@ const EXTERNAL_CLAIM_UNCITED: ExternalClaimChoice = "uncited";
 
 // The canonical rule sentence shared with the narrator prompt
 // (`openrouter/prompt.ts`) and the review contract
-// (`review/_contract.md`). The x question renders it verbatim and the
-// tests assert all three still agree.
+// (`review/_contract.md`). The x question renders it verbatim; each test
+// pins the literal independently so a drift on any surface fails.
 const EXTERNAL_FACT_RULE_SENTENCE =
   "asserts how an external tool, service, protocol, or file format behaves " +
   "must cite in-repo evidence (config, docs, lockfile, vendored source, or " +
@@ -452,17 +452,15 @@ async function llmPass(
     // assumption is the novel-false-positive shape the 20261102-150555
     // retro isolated — it fails validation here, so it never reaches the
     // narrator. This runs before the verdict read and before the
-    // grounding gate on purpose: the external claim is exactly the case
-    // where the in-repo evidence is absent, the explicit `uncited`
-    // answer stands on its own, and a missing verdict answer must not
-    // discard it. The choice must clear the `external_claim` row's own
-    // threshold, though — a 5%-sure answer must not silently delete a
-    // finding. That row is separate from `evidence` because `x_<i>` is a
-    // four-way choice whose confidence means concentration, not the
-    // probability of yes. Absent or non-`uncited` answers change nothing
-    // (fail-forward).
+    // grounding gate on purpose: the explicit `uncited` answer stands on
+    // its own, and a missing verdict answer must not discard it. The gate
+    // follows its own policy entry (see DECISION_POLICY.external_claim for
+    // why it is separate from `evidence`), so it honors both
+    // `BOOP_DECISION_EXTERNAL_CLAIM` and that entry's threshold. Absent or
+    // non-`uncited` answers change nothing (fail-forward).
     const externalAnswer = response.answers[`x_${index}`];
     if (
+      isDecisionEnabled("external_claim", env) &&
       externalAnswer?.type === "choice" &&
       externalAnswer.choice === EXTERNAL_CLAIM_UNCITED &&
       clearsThreshold(externalAnswer, "external_claim", env)

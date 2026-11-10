@@ -44,10 +44,9 @@ export type DecisionName =
   | "verdict"
   | "evidence"
   // BOOP-472 — the validator's external-fact citation question. It rides
-  // the verdict request (no second call) but gets its own row: `x_<i>` is
-  // a four-way choice whose confidence means concentration, while
-  // `evidence` is a noul whose number is the probability of yes. Tuning
-  // one must not move the other.
+  // the verdict request (no second call), but its policy entry is its own
+  // so its threshold can be tuned apart from `evidence` and its
+  // `BOOP_DECISION_EXTERNAL_CLAIM` switch can disable the gate alone.
   | "external_claim"
   // BOOP-317 — the independent adversary pass.
   | "adversary"
@@ -111,11 +110,19 @@ export const DECISION_POLICY: Record<DecisionName, DecisionPolicy> = {
   pr_type: { enabled: true, minConfidence: 0.5 },
   verdict: { enabled: true, minConfidence: 0.5 },
   evidence: { enabled: true, minConfidence: 0.6 },
-  // BOOP-472: the deletion gate, so the bar is conservative. It starts at
-  // the evidence row's value to preserve the behavior of the first
-  // landing; tune it from the `x_<i>` answers on the verdict lens row,
-  // not from `evidence`. (A dedicated lens row would double-count the
-  // request's cost; the answers ride the verdict row.)
+  // BOOP-472: the external-fact deletion gate, so the bar is conservative.
+  // `x_<i>` is a four-way choice, where `confidence` means how concentrated
+  // the distribution is; `evidence` is a noul, where the number is the
+  // probability of yes. They stay separate entries so a routine change to
+  // one threshold leaves the other where it was — editing this entry alone
+  // does not move `evidence`, and the reverse holds too. The global
+  // `BOOP_DECISION_MIN_CONFIDENCE` override is the exception: it applies
+  // to every entry at once.
+  //
+  // The value starts at the `evidence` bar to preserve the behavior of the
+  // first landing. No answer-level recorder persists `x_<i>` confidences
+  // yet (the `decisions:verdict` lens row carries model/tokens/cost only),
+  // so this is a code default until such a recorder exists.
   external_claim: { enabled: true, minConfidence: 0.6 },
   // BOOP-317: default-on like the validator; the asymmetry of a wrong
   // drop means a high bar. An AI-generated PR lowers it in code (not

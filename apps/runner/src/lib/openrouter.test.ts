@@ -3179,7 +3179,9 @@ test("buildBoopPrompt strips YAML frontmatter from skill and review skills", asy
 // The multi-skill prompt does not inline the shared contract (it carries
 // only the dispatched skills), so the narrator's own Rules list is where
 // the instruction lands. Assert the shipped prompt text, not a fixture.
-const EXTERNAL_FACT_SENTENCE =
+// The literal is written here rather than imported so it pins all three
+// surfaces independently: a drift on any one of them fails.
+const EXTERNAL_FACT_RULE_SENTENCE =
   "asserts how an external tool, service, protocol, or file format behaves " +
   "must cite in-repo evidence (config, docs, lockfile, vendored source, or " +
   "the diff itself) or be marked as an assumption";
@@ -3210,7 +3212,7 @@ test("buildBoopPrompt carries the external-fact evidence rule (BOOP-472)", async
     await buildBoopPrompt(baseCtx, { fs: fakeFs, execFile: () => {}, paths, log: () => {}, ...fastRetries }),
   );
   assert.match(prompt, /External facts:/);
-  assert.ok(prompt.includes(EXTERNAL_FACT_SENTENCE), "prompt must carry the canonical rule sentence");
+  assert.ok(prompt.includes(EXTERNAL_FACT_RULE_SENTENCE), "prompt must carry the canonical rule sentence");
   assert.ok(prompt.includes(EXTERNAL_FACT_MARKER), "prompt must carry the assumption marker");
   assert.match(prompt, /An unmarked, uncited external claim fails validation/);
 });
@@ -3221,7 +3223,7 @@ test("buildBoopPrompt carries the external-fact evidence rule (BOOP-472)", async
 test("the shared review contract carries the external-fact rule (BOOP-472)", () => {
   const contract = normalizeWhitespace(readShippedContract());
   assert.match(contract, /## External facts/);
-  assert.ok(contract.includes(EXTERNAL_FACT_SENTENCE), "contract must carry the canonical rule sentence");
+  assert.ok(contract.includes(EXTERNAL_FACT_RULE_SENTENCE), "contract must carry the canonical rule sentence");
   assert.ok(contract.includes(EXTERNAL_FACT_MARKER), "contract must carry the assumption marker");
 });
 
@@ -3236,8 +3238,8 @@ test("the narrator prompt and the shared contract state the same external-fact r
     await buildBoopPrompt(baseCtx, { fs: fakeFs, execFile: () => {}, paths, log: () => {}, ...fastRetries }),
   );
   const contract = normalizeWhitespace(readShippedContract());
-  assert.ok(prompt.includes(EXTERNAL_FACT_SENTENCE));
-  assert.ok(contract.includes(EXTERNAL_FACT_SENTENCE));
+  assert.ok(prompt.includes(EXTERNAL_FACT_RULE_SENTENCE));
+  assert.ok(contract.includes(EXTERNAL_FACT_RULE_SENTENCE));
   assert.ok(prompt.includes(EXTERNAL_FACT_MARKER));
   assert.ok(contract.includes(EXTERNAL_FACT_MARKER));
 });

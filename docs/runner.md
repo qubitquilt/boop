@@ -182,7 +182,8 @@ Three pieces shape the multi-expert dispatch:
   assumption; an unmarked, uncited claim whose `x_<i>` answer clears the
   external-claim threshold is rejected (stamped on the finding as
   `rejected_reason` = `validator: uncited external-fact claim`) instead
-  of reaching the narrator.
+  of reaching the narrator. `BOOP_DECISION_EXTERNAL_CLAIM=0` turns the
+  deletion gate off without disabling the rest of the challenge pass.
 
 - **Adversary pass (BOOP-317)** — after meta-review, one
   independent skeptical pass (`apps/runner/src/lib/adversary.ts`)

@@ -8,7 +8,15 @@ import {
   EXTERNAL_CLAIM_REASON_TEXT,
   EXTERNAL_CLAIM_REJECT_REASON,
 } from "./validate.ts";
+import { DECISION_POLICY } from "./decisions/policy.ts";
 import type { Finding, FindingVerdict } from "../types.ts";
+
+// BOOP-472: the canonical rule sentence, written here rather than imported
+// so this test pins the x question's text independently of the source.
+const EXTERNAL_FACT_RULE_SENTENCE =
+  "asserts how an external tool, service, protocol, or file format behaves " +
+  "must cite in-repo evidence (config, docs, lockfile, vendored source, or " +
+  "the diff itself) or be marked as an assumption";
 
 function finding(over: Partial<Finding> = {}): Finding {
   return {
@@ -354,8 +362,7 @@ test("an uncited external claim is rejected even when in-repo evidence is thin (
 });
 
 test("a low-confidence uncited answer keeps the finding (BOOP-472)", async () => {
-  // The x rejection requires the choice to clear the external_claim row's
-  // threshold: a 5%-sure answer must not silently delete a finding.
+  // A 5%-sure answer must not silently delete a finding.
   const findings = [codexStyleFinding()];
   const deps = {
     log: () => {},
@@ -364,6 +371,49 @@ test("a low-confidence uncited answer keeps the finding (BOOP-472)", async () =>
       answered([
         { verdict: "confirmed", external: "uncited", externalConfidence: 0.05 },
       ]),
+  };
+  const verdicts = await defaultValidateFindings(findings, baseCtx(), deps);
+  assert.equal(verdicts[0].verdict, "confirmed");
+});
+
+test("the x gate reads the external_claim threshold, not evidence (BOOP-472)", async () => {
+  // Both entries default to 0.6, so a revert to `evidence` would pass
+  // every other test. Make the thresholds differ and choose a confidence
+  // between them: only the `external_claim` value can explain each outcome.
+  const original = DECISION_POLICY.external_claim.minConfidence;
+  const findings = [codexStyleFinding()];
+  const served = (confidence: number) => ({
+    log: () => {},
+    errlog: () => {},
+    decide: async () =>
+      answered([
+        { verdict: "confirmed", external: "uncited", externalConfidence: confidence },
+      ]),
+  });
+  try {
+    // 0.7 clears `evidence` (0.6) but not `external_claim` (0.8): kept.
+    DECISION_POLICY.external_claim.minConfidence = 0.8;
+    const kept = await defaultValidateFindings(findings, baseCtx(), served(0.7));
+    assert.equal(kept[0].verdict, "confirmed");
+
+    // 0.55 clears `external_claim` (0.5) but would not clear `evidence`'s
+    // 0.6 floor: rejected.
+    DECISION_POLICY.external_claim.minConfidence = 0.5;
+    const rejected = await defaultValidateFindings(findings, baseCtx(), served(0.55));
+    assert.equal(rejected[0].verdict, "rejected");
+    assert.equal(rejected[0].reason, EXTERNAL_CLAIM_REASON_TEXT);
+  } finally {
+    DECISION_POLICY.external_claim.minConfidence = original;
+  }
+});
+
+test("BOOP_DECISION_EXTERNAL_CLAIM=0 disables the x deletion gate (BOOP-472)", async () => {
+  const findings = [codexStyleFinding()];
+  const deps = {
+    log: () => {},
+    errlog: () => {},
+    env: { BOOP_DECISION_EXTERNAL_CLAIM: "0" },
+    decide: async () => answered([{ verdict: "confirmed", external: "uncited" }]),
   };
   const verdicts = await defaultValidateFindings(findings, baseCtx(), deps);
   assert.equal(verdicts[0].verdict, "confirmed");
@@ -424,6 +474,13 @@ test("an uncited external claim is moved to rejected findings with the validator
   assert.equal(out.kept.length, 0, "the uncited claim must not reach the narrator");
   assert.equal(out.rejected.length, 1);
   assert.equal(out.rejected[0].reject_stage, "validator.rejected");
+  // Pin the persisted literal independently of the constants: a consumer
+  // that matches `rejected_reason` breaks if this text moves, and the
+  // shared-constant assertion below would move with it.
+  assert.equal(
+    out.rejected[0].rejected_reason,
+    "validator: uncited external-fact claim",
+  );
   assert.equal(out.rejected[0].rejected_reason, EXTERNAL_CLAIM_REJECT_REASON);
 });
 
@@ -508,10 +565,10 @@ test("the external-fact question rides the request with its criteria", async () 
     /`Assumption: <claim> — not verified in this repo`/,
   );
   // The question renders the canonical sentence the prompt and contract
-  // share, so the three surfaces cannot drift apart silently.
-  assert.match(
-    x.instructions ?? "",
-    /asserts how an external tool, service, protocol, or file format behaves must cite in-repo evidence/,
+  // share, in full, so the three surfaces cannot drift apart silently.
+  assert.ok(
+    x.instructions?.includes(EXTERNAL_FACT_RULE_SENTENCE),
+    "x instructions must carry the full canonical sentence",
   );
 });
 
