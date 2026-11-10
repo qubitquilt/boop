@@ -31,7 +31,8 @@ import {
 } from "./badges.ts";
 import { ALSO_FLAGGED_HEADING } from "./summary_reconcile.ts";
 import { parseAlsoFlaggedRow, parseFindingsRow } from "./table_row.ts";
-import type { Finding } from "../types.ts";
+import { preExistingStampedIds } from "./preexisting.ts";
+import type { Finding, Review, State } from "../types.ts";
 
 export type { ReviewVerdict };
 
@@ -175,28 +176,242 @@ export function extractVerdictToken(
   return { body, verdict: null };
 }
 
-// computeReviewVerdict derives the merge-signal verdict from the
-// run's own facts. The narrator's token (when it exists) is a
-// fallback for the placeholder paths that carry no findings, never
-// the authority: a tier mix the token disagrees with is a narrator
-// mistake, and the runner side is the one that must stay honest.
+// --- merge signal ---------------------------------------------------------
 //
-//   low confidence  → changes requested (a degraded run is never an
-//                     approval, the QUB-1 contract)
-//   any blocking    → changes requested
-//   any follow-up   → commented
-//   high, neither   → approved
+// The merge signal answers one question: is this change safe to merge
+// against its intended behavior? Two outputs answer it, and both derive
+// from the same open-blocking count, so the badge and the verdict cannot
+// disagree:
+//
+//   confidence → high | medium | low   the merge-readiness badge
+//   verdict    → approved | commented | changes-requested
+//
+// Only an open blocking finding changes the answer. Follow-ups and
+// optionals are listed for the author and never move either output.
+// Coverage decides the rest: a review that could not cover the change is
+// low, and one that covered it in part is medium.
+//
+// A verified non-issue is a passed check, never a defect, so it never
+// counts here even when the expert stamped it blocking. A carried
+// blocking finding is one the last review raised that the current head
+// still has open; it counts unless a current blocking finding already
+// sits on the same path.
+//
+// A finding the pre-existing gate stamped (BOOP-471) is excluded. The
+// gate moves it to the labeled "Pre-existing code" note and withholds
+// its inline; counting it here would hold the verdict on a finding the
+// author was told is not a finding for this diff. The gate states the
+// limitation itself (the PR may still worsen unchanged code), so the
+// summary keeps the note visible. A carried blocker at the same
+// coordinate, or carrying the same snippet, is excluded too: it is the
+// same concern the gate already demoted.
+
+export type ReviewCoverage = "complete" | "partial" | "failed";
+
+// The fields coverage reads. A narrow input keeps the coupling explicit
+// and lets a test build a fixture without casting a whole State.
+export type ReviewCoverageInput = Pick<
+  State,
+  | "narrateFailed"
+  | "failedExperts"
+  | "findings"
+  | "chunkCoverage"
+  | "classifierDegraded"
+  | "selectionDegradedReason"
+>;
+
+// openBlockingCount is the one owner of "how many blockers are open".
+// Both the confidence and the verdict read it. `carried` and
+// `excludeIds` are required: a caller that omits the carried list
+// would silently drop an open blocker and approve the PR.
+export function openBlockingCount(
+  findings: Array<Pick<Finding, "id" | "severity" | "kind" | "path">>,
+  carried: Array<Pick<Finding, "path">>,
+  excludeIds: ReadonlySet<string>,
+): number {
+  const current = (findings || []).filter(
+    (f) =>
+      !!f &&
+      f.kind !== "non-issue" &&
+      (f.severity || "info") === "blocking" &&
+      !excludeIds.has(f.id),
+  );
+  // Dedupe a re-raised blocker by path: the same concern may move
+  // lines, and counting it twice would inflate the number without
+  // changing the verdict. signalBlockers owns the finer coordinate
+  // match against pre-existing findings.
+  const coveredPaths = new Set(current.map((f) => f.path ?? ""));
+  const uncovered = (carried || []).filter((c) => !coveredPaths.has(c.path ?? ""));
+  return current.length + uncovered.length;
+}
+
+// coordinateKey is the one spelling of a finding's location. The
+// stamped-set match and the carried filter both use it, so the rule
+// cannot drift between them.
+function coordinateKey(f: Pick<Finding, "path" | "line">): string {
+  return `${f.path ?? ""}:${f.line ?? ""}`;
+}
+
+// sameConcern reports whether a carried blocker and a stamped finding
+// are the same concern. The path must match: an unrelated stamped
+// finding elsewhere in the file must not clear an open blocker. The
+// line may move between reviews (the prior-findings classifier
+// re-anchors a snippet), so an equal snippet is the second signal.
+function sameConcern(
+  carried: Pick<Finding, "path" | "line" | "snippet">,
+  stamped: Pick<Finding, "path" | "line" | "snippet">,
+): boolean {
+  if ((carried.path ?? "") !== (stamped.path ?? "")) return false;
+  if (coordinateKey(carried) === coordinateKey(stamped)) return true;
+  const a = (carried.snippet ?? "").trim();
+  const b = (stamped.snippet ?? "").trim();
+  return a !== "" && a === b;
+}
+
+// signalBlockers is the merge signal's one read of the run's state:
+// the ids the pre-existing gate demoted, and the carried blockers that
+// are not the same concern as a demoted finding. Both the narrate-stage
+// write and the summary-stage derivation call it.
+export function signalBlockers(state: State): {
+  excludeIds: ReadonlySet<string>;
+  carried: Array<Pick<Finding, "path" | "line" | "title">>;
+} {
+  const excludeIds = preExistingStampedIds(state.findings);
+  const stamped = (state.findings || []).filter((f) => excludeIds.has(f.id));
+  const carried = carriedBlockingFindings(state.priorFindings).filter(
+    (c) => !stamped.some((f) => sameConcern(c, f)),
+  );
+  return { excludeIds, carried };
+}
+
+// carriedBlockingFindings selects the prior findings that still block:
+// the ones the last review raised as blocking and the current head has
+// not fixed. A fixed finding is terminal; a not-verifiable one carries
+// as a note and never blocks (it could not be checked, so it is not
+// evidence of a defect). Module-internal: signalBlockers is the one
+// public read.
+function carriedBlockingFindings<
+  T extends Pick<Finding, "severity" | "path"> & { status: string },
+>(prior: T[] | null | undefined): T[] {
+  return (prior || []).filter(
+    (p) => p.status === "still-open" && (p.severity || "info") === "blocking",
+  );
+}
+
+// deriveReviewCoverage reads what the run recorded about its own reach
+// and returns the coverage the merge signal is built on. It never reads
+// the narrator's CONFIDENCE line: that line is a model guess, and the
+// badge has to reflect what the run actually covered.
+//
+//   failed   the narrator fell back, no chunk ran, or an expert failed
+//            and nothing was reported back (the QUB-1 contract: an
+//            audit with no findings and a hole in it is never an
+//            approval)
+//   partial  an expert failed but findings came back, a chunk failed or
+//            was never reached, the change set was not chunked, or
+//            classification/selection degraded
+//   complete none of the above
+export function deriveReviewCoverage(state: ReviewCoverageInput): ReviewCoverage {
+  if (state.narrateFailed) return "failed";
+  const failedExperts = state.failedExperts?.length ?? 0;
+  // Any non-non-issue finding counts as reported work, including a
+  // follow-up: the expert returned a finding, so the audit did not come
+  // back empty.
+  const reportedFindings = (state.findings || []).filter(
+    (f) => f?.kind !== "non-issue",
+  ).length;
+  if (failedExperts > 0 && reportedFindings === 0) return "failed";
+  const chunks = state.chunkCoverage;
+  if (chunks && "skipped" in chunks) return "partial";
+  if (chunks) {
+    if (chunks.chunksRun === 0) return "failed";
+    if (
+      chunks.chunksFailed > 0 ||
+      chunks.uncoveredPaths.length > 0 ||
+      (chunks.unreachedChunks?.length ?? 0) > 0
+    ) {
+      return "partial";
+    }
+  }
+  if (failedExperts > 0 || state.classifierDegraded || state.selectionDegradedReason) {
+    return "partial";
+  }
+  return "complete";
+}
+
+// writeNarrateMergeSignal writes the derived confidence onto the review
+// for the status checklist's write row (landed at ste-lint). The summary
+// stage re-derives the posted signal from the final state and is the
+// authority; the two can differ if findings or coverage change after
+// this stage, and the posted value wins.
+export function writeNarrateMergeSignal(state: State): void {
+  if (!state.review) return;
+  const { excludeIds, carried } = signalBlockers(state);
+  const confidence = computeReviewConfidence({
+    coverage: deriveReviewCoverage(state),
+    openBlocking: openBlockingCount(state.findings || [], carried, excludeIds),
+  });
+  state.review = { ...state.review, confidence };
+}
+
+export function computeReviewConfidence(input: {
+  coverage: ReviewCoverage;
+  openBlocking: number;
+}): Review["confidence"] {
+  if (input.coverage === "failed" || input.openBlocking > 0) return "low";
+  if (input.coverage === "partial") return "medium";
+  return "high";
+}
+
+// computeReviewVerdict maps the merge signal onto the posted verdict.
+// A low confidence is never an approval (QUB-1), and a medium one is
+// not yet one: it comments. `carried` and `excludeIds` are required for
+// the same reason as openBlockingCount: an omitted carried list must
+// not approve an open blocker.
 export function computeReviewVerdict(input: {
-  findings: Array<Pick<Finding, "severity">>;
-  confidence: string;
-  tokenVerdict?: ReviewVerdict | null;
+  findings: Array<Pick<Finding, "id" | "severity" | "kind" | "path">>;
+  carried: Array<Pick<Finding, "path">>;
+  excludeIds: ReadonlySet<string>;
+  confidence: Review["confidence"];
 }): ReviewVerdict {
-  const has = (sev: string): boolean =>
-    (input.findings || []).some((f) => (f.severity || "info") === sev);
-  if (input.confidence === "low" || has("blocking")) return "changes-requested";
-  if (has("follow-up") || input.confidence === "medium") return "commented";
-  if (input.confidence === "high") return "approved";
-  return input.tokenVerdict || "commented";
+  if (input.confidence === "low") return "changes-requested";
+  if (openBlockingCount(input.findings, input.carried, input.excludeIds) > 0) {
+    return "changes-requested";
+  }
+  if (input.confidence === "medium") return "commented";
+  return "approved";
+}
+
+// --- convergence block ----------------------------------------------------
+
+export type PriorDelta = {
+  total: number;
+  fixed: number;
+  stillOpen: number;
+  notVerifiable: number;
+};
+
+// renderConvergenceBlock states what moved since the last review, so
+// each round shows progress instead of a fresh list. The carried
+// blockers are named here because the findings table does not render
+// them: a blocker that holds the verdict must stay visible in the body.
+// Null on a first review, where there is no prior to compare against.
+export function renderConvergenceBlock(
+  delta: PriorDelta | null | undefined,
+  carried: Array<Pick<Finding, "path" | "title">>,
+): string | null {
+  if (!delta || delta.total === 0) return null;
+  const parts = [`${delta.fixed} fixed`, `${delta.stillOpen} still open`];
+  if (delta.notVerifiable > 0) parts.push(`${delta.notVerifiable} not verifiable`);
+  const lines = [`**Since the last review:** ${parts.join(", ")}.`];
+  if (carried.length > 0) {
+    lines.push("", "**Open blocking, carried from the last review:**", "");
+    for (const c of carried) {
+      const where = (c.path || "").replace(/`/g, "");
+      lines.push(`- ${escapeCell(c.title || "(untitled)")} (\`${where}\`)`);
+    }
+  }
+  return lines.join("\n");
 }
 
 // --- section surgery ------------------------------------------------------
@@ -256,23 +471,43 @@ function collapseNonIssues(section: Section): string {
   ].join("\n");
 }
 
-// formatReviewAndVerdict renders the presented summary and derives
-// the merge-signal verdict in one pass (the token strip feeds the
-// verdict fallback). One entry point so the summary stage cannot
-// format the body and forget the verdict.
+// formatReviewAndVerdict renders the presented summary and derives the
+// merge signal (confidence and verdict) in one pass. The narrator's
+// own CONFIDENCE line and verdict token are not inputs: the runner owns
+// both outputs, so they cannot drift from the findings and coverage.
+// One entry point so the summary stage cannot format the body and
+// forget the signal.
 export function formatReviewAndVerdict(
   summary: string,
   findings: Array<Finding> | null | undefined,
-  confidence: string,
-): { summary: string; verdict: ReviewVerdict } {
-  const stripped = extractVerdictToken(summary || "");
-  const formatted = formatReviewComment(stripped.body, findings);
+  input: {
+    coverage: ReviewCoverage;
+    carried: Array<Pick<Finding, "path">>;
+    excludeIds: ReadonlySet<string>;
+  },
+): {
+  summary: string;
+  confidence: Review["confidence"];
+  verdict: ReviewVerdict;
+  openBlocking: number;
+} {
+  const formatted = formatReviewComment(extractVerdictToken(summary || "").body, findings);
+  const openBlocking = openBlockingCount(
+    findings || [],
+    input.carried,
+    input.excludeIds,
+  );
+  const confidence = computeReviewConfidence({
+    coverage: input.coverage,
+    openBlocking,
+  });
   const verdict = computeReviewVerdict({
     findings: findings || [],
-    confidence: confidence || "medium",
-    tokenVerdict: stripped.verdict,
+    carried: input.carried,
+    excludeIds: input.excludeIds,
+    confidence,
   });
-  return { summary: formatted, verdict };
+  return { summary: formatted, confidence, verdict, openBlocking };
 }
 
 // formatReviewComment renders the presented form of the summary:

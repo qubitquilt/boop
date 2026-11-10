@@ -830,9 +830,9 @@ export type State = {
   };
   // True when the classifier fell back (LLM failure, empty
   // reply, unknown type). Set by the classify sub-stage; the
-  // narrate sub-stage reads it to add a coverage gap and cap
-  // confidence at "medium" so a degraded-coverage review
-  // never reads as a confident approval.
+  // narrate sub-stage reads it to add a coverage gap, and the
+  // summary stage reads it to mark coverage partial, so a
+  // degraded-coverage review never reads as a confident approval.
   classifierDegraded?: boolean;
   lensTelemetry?: LensTelemetry[];
   // Failed experts from the dispatch stage. Populated by
@@ -842,6 +842,10 @@ export type State = {
   // findings when every expert failed and falls into its
   // placeholder path.
   failedExperts?: Array<{ name: string; err: unknown }>;
+  // Set when the narrator threw and the review is the synthesized
+  // partial-failure one. The summary stage reads it to mark coverage
+  // failed, whatever confidence the synthesized review carries.
+  narrateFailed?: boolean;
 
   // The expert panel the dispatch stage picked for this run
   // (lens names, in dispatch order). Set before runExperts

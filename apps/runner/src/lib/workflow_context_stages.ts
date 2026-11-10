@@ -1092,11 +1092,11 @@ export async function classifySubStage(ctx: Ctx, deps: Deps, overrides: Override
   // Degraded-coverage flag: a low-confidence classification
   // means the dispatch ran the light fallback panel (the
   // unknown-type default pool — the two cheapest lenses).
-  // The narrate sub-stage reads this to add a coverage gap
-  // and cap review confidence at "medium", so a review that
-  // never saw the deep lens never reads as a confident
-  // approval (extension of the QUB-1 contract from failed
-  // experts to a failed classifier).
+  // The narrate sub-stage reads this to add a coverage gap, and the
+  // merge signal reads it as partial coverage, so a review that
+  // never saw the deep lens never reads as a confident approval
+  // (extension of the QUB-1 contract from failed experts to a
+  // failed classifier).
   state.classifierDegraded =
     classification.degraded === true ||
     classification.type === "unknown" ||

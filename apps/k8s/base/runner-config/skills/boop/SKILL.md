@@ -557,12 +557,13 @@ one of three forms:
 - `Changes requested`
 - `Commented`
 
-These are Boop's merge-readiness signal in one token. The runner (or
-a future reviewer-facing tool) can pick them up to drive review
-events. The closing line mirrors the tier mix in the summary. A
-Blocking finding lands on "Changes requested." Only Optional or
-Inquiry findings land on "Approving." Mixed Follow-up only lands on
-"Commented."
+The runner derives the posted verdict from the open findings and the
+coverage the run recorded, and it strips this line from the body. Write
+the token that matches your findings, but the runner does not take it
+as input. A Blocking finding lands on "Changes requested." Follow-ups
+and Optional findings do not hold the verdict back: they land on
+"Approving" when the run covered the change, and on "Commented" when
+coverage was partial.
 
 ## What goes in INLINE COMMENTS
 
@@ -638,11 +639,11 @@ The runner parses the **last** block Boop emits. Format is exact:
 ```
 
 - The `=== CONFIDENCE ===` block is recommended on every summary. Boop
-  emits exactly one of `high`, `medium`, or `low` on the next line. If
-  the block is missing or the value is unrecognised, the runner
-  defaults to `medium` so older or non-conforming model output still
-  posts a review. The runner surfaces whatever value lands in the
-  badge above the body.
+  emits exactly one of `high`, `medium`, or `low` on the next line. The
+  runner records it for comparison and does not post it: the badge is
+  derived from the findings and the coverage the run recorded (see
+  "Confidence line" below). A missing or unrecognised value does not
+  block a review.
 - Anything Boop writes before the `=== SUMMARY ===` block is allowed
   (Boop can think out loud, reason about the catalog, etc.) but is discarded by
   the runner. The runner reads the *last* `=== SUMMARY === … === END ===`
@@ -661,19 +662,26 @@ The runner parses the **last** block Boop emits. Format is exact:
 
 ### Confidence line
 
-Every summary ends with a confidence call. This is Boop's merge signal
-in one line. Pick the value that matches the audit:
+The confidence badge is the merge signal in one line: is this change
+safe to merge against its intended behavior? The runner derives it, so
+it answers the question on the same evidence the verdict uses:
 
 | Value | Meaning |
 |-------|---------|
-| `high` | Boop walked every lens, found nothing that would survive an honest "I disagree," or only Optional findings. Ready to merge. |
-| `medium` | Boop found Follow-ups worth addressing but no Blocking findings. Mergeable; the author should look at the Follow-ups before the next change. |
-| `low` | Boop found at least one Blocking finding, or multiple lenses flagged the same concern, or the audit could not cover a meaningful slice of the diff (missing fixtures, no test runner reachable). Not safe to merge without changes. |
+| `high` | The run covered the change and no Blocking finding is open. Follow-ups and Optional findings are listed for the author and do not lower it. |
+| `medium` | No Blocking finding is open, but the run covered the change only in part: an expert or a chunk failed and findings still came back, the change set was not fully reached, or classification degraded. |
+| `low` | A Blocking finding is open, or the audit did not run (narrator fell back, no chunk ran, or a failed expert left no substantive findings). Not safe to merge without changes. |
 
-The runner displays the confidence value as a small badge above the
-review body so the author can scan the merge signal before reading
-the body. Use it sparingly — every review gets one of the three
-values, but `low` is the only one that should change behavior.
+A Blocking finding that a previous review raised and that is still open
+on the current head counts as open too. A not-verifiable prior finding
+does not: it could not be checked, so it is carried as a note, not as a
+defect. A finding the runner labels as pre-existing is a note, not a
+blocker for this diff.
+
+`low` is the only value that should change behavior: it withholds an
+approval. Write the `=== CONFIDENCE ===` line from your own reading of
+the audit. The runner records it for comparison and posts the derived
+value.
 
 ---
 
@@ -695,11 +703,10 @@ values, but `low` is the only one that should change behavior.
 - Three to eight inline comments. Prune to the most important.
 - Comment only on lines added or modified by the PR.
 - Emit the `=== CONFIDENCE ===` line on every summary. Pick `high`,
-  `medium`, or `low` based on whether the audit found Blocking
-  findings, whether the diff could be covered, and how many lenses
-  agreed. If Boop genuinely cannot decide (e.g. truncated run, parser
-  failure mid-output), the runner defaults to `medium`, so a missing
-  block is recoverable but should never be deliberate.
+  `medium`, or `low` from whether the audit found Blocking findings and
+  whether the diff was covered. The runner derives the posted value from
+  the same facts, so a missing block is recoverable but should never be
+  deliberate.
 - The runner posts directly to the PR. There is no human-in-the-loop
   edit step. The text Boop emits is what the author sees — make it
   count.

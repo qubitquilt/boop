@@ -45,12 +45,9 @@ import type {
   Review,
   State,
 } from "../types.ts";
+import { writeNarrateMergeSignal } from "./summary_format.ts";
 
-function applyDegradedReviewPresentation(
-  state: State,
-  ctx: Ctx,
-  deps: Deps,
-): void {
+function applyDegradedReviewPresentation(state: State, ctx: Ctx): void {
   if (!state.classifierDegraded || !state.review) return;
   if (state.review.summary) {
     const panel = (state.lensTelemetry || [])
@@ -66,16 +63,8 @@ function applyDegradedReviewPresentation(
       summary: `${state.review.summary}${note}`,
     };
   }
-  // Demote a high rating to medium so the author reads the review
-  // at its real coverage. "low" stays "low" (failed experts /
-  // narrator failure paths already set it).
-  if (state.review.confidence === "high") {
-    state.review = { ...state.review, confidence: "medium" };
-    deps.log("narrate", "confidence capped (classifier degraded)", {
-      from: "high",
-      to: "medium",
-    });
-  }
+  // The degraded routing reaches the badge through deriveReviewCoverage
+  // at the summary stage, which reads classifierDegraded directly.
 }
 
 // reapplyAddressedSignal is the narrate-stage half of BOOP-318:
@@ -372,6 +361,9 @@ async function runDefaultNarrator(
       failedExperts,
       plan.walkthrough,
     );
+    // The summary stage reads this to mark coverage failed, so the
+    // merge signal never rests on a review the narrator did not write.
+    state.narrateFailed = true;
   }
 }
 
@@ -781,12 +773,20 @@ export async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides
   const plan = await prepareNarrateReview(ctx, deps, state);
   await produceNarrateReview(ctx, deps, state, plan, overrides);
   const anchoredReview = await anchorNarrateReview(ctx, deps, state);
+  // anchorNarrateReview returns null only when state.review is already
+  // falsy, and writeNarrateMergeSignal is a no-op without a review, so
+  // there is nothing to derive on this path.
   if (!anchoredReview) return;
   const reconciliation = await reconcileNarrateSummary(ctx, deps, state);
   const partition = partitionUnanchored(ctx, state, anchoredReview, reconciliation);
   await applyUnanchoredFolding(deps, state, anchoredReview, partition);
   await renderOverflowAndRecord(deps, state, partition, reconciliation);
-  applyDegradedReviewPresentation(state, ctx, deps);
+  applyDegradedReviewPresentation(state, ctx);
+  // Write the derived confidence for the checklist's write row (set at
+  // ste-lint). The summary stage re-derives the posted value from the
+  // final state and is authoritative; this write is the checklist's
+  // value, not the badge.
+  writeNarrateMergeSignal(state);
   const telemetry = state.review?.telemetry ?? null;
   deps.log("narrate", "narrator returned", {
     summaryBytes: state.review?.summary ? state.review.summary.length : 0,
