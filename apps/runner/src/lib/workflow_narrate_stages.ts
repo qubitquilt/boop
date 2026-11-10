@@ -504,6 +504,42 @@ async function reconcileNarrateSummary(
       count: reconciliation.report.nonIssuesRendered,
     });
   }
+  // BOOP-80: the TL;DR severity gate. Its rewrites are logged so a
+  // replay can audit the one prose substitution the pass is allowed to
+  // make; its unresolved mismatches are coverage gaps, because the
+  // summary still posts and the operator must be able to see the
+  // ledger/prose disagreement without opening the artifact.
+  const severityClaims = reconciliation.report.severityClaims;
+  if (
+    severityClaims.countRewritten > 0 ||
+    severityClaims.headerRewritten > 0 ||
+    severityClaims.rowsAppended > 0
+  ) {
+    deps.log("narrate", "TL;DR severity claims reconciled", {
+      claimed: severityClaims.claims,
+      canonical_blocking: severityClaims.canonicalBlocking,
+      count_rewritten: severityClaims.countRewritten,
+      header_rewritten: severityClaims.headerRewritten,
+      rows_appended: severityClaims.rowsAppended,
+    });
+  }
+  if (severityClaims.gaps.length > 0) {
+    state.severityClaimDegraded = true;
+    state.coverageGaps = [
+      ...(state.coverageGaps || []),
+      ...severityClaims.gaps,
+    ];
+    for (const gap of severityClaims.gaps) {
+      deps.log("narrate", "summary severity claim mismatch", { gap });
+    }
+  }
+  if (reconciliation.report.appendedRows.length > 0) {
+    // The appended rows are runner-owned, so their canonical
+    // path:line references are not narrator claims. The summary stage
+    // adds them to the placement check's key set; without that the
+    // posted row would lose the location cell to the inline-only rule.
+    state.severityClaimRows = reconciliation.report.appendedRows;
+  }
   // BOOP-94 decision 6: the reconciler patches rows against the
   // findings ledger and so catches a row that OMITS a finding, but
   // not one that MISATTRIBUTES a finding to the wrong id. One

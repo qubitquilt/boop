@@ -665,7 +665,24 @@ export async function summaryStage(ctx: Ctx, deps: Deps, _overrides: Overrides, 
   // what the inlines stage will land. The summary is
   // posted before the inlines (so the author sees the
   // summary first), but the placement check is local.
-  const inlineKeys = computeInlineKeySet(state.review.inlineComments);
+  const inlineKeys = new Set(
+    computeInlineKeySet(state.review.inlineComments),
+  );
+  // BOOP-80: a Findings row the TL;DR severity gate appended is
+  // runner-owned, not a narrator reference. Its path:line comes from
+  // the ledger, so admit it to the inline-only placement check — the
+  // same reason the Also-flagged section is exempt. Without this the
+  // posted row would lose the location cell to a rule aimed at prose.
+  for (const row of state.severityClaimRows || []) {
+    if (
+      typeof row.path === "string" &&
+      row.path !== "" &&
+      Number.isInteger(row.line) &&
+      row.line > 0
+    ) {
+      inlineKeys.add(`${row.path}:${row.line}`);
+    }
+  }
   const { artifacts, localMode } = buildReviewArtifacts(ctx, deps, state);
   // BOOP-301: stamp the facts the next re-review's gate reads. Best-
   // effort by construction: a repo/ref failure yields null, the comment

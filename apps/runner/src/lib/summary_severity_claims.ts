@@ -1,0 +1,468 @@
+// TL;DR severity-claim reconciliation (BOOP-80).
+//
+// The summary reconciler owns the `## Findings` table. The narrator's
+// TL;DR is prose it deliberately left alone, and the 2026-09-17 canon#5
+// retro (head `e7a4e3f`) is the failure: the TL;DR said "Two blocking
+// bugs survive the pass" while findings.json recorded one blocking
+// finding and one follow-up, and the follow-up was named as blocking
+// again in the Inline comments paragraph with no table row at all. A
+// maintainer read a two-bug story the ledger contradicted.
+//
+// This pass is the mechanical gate around that prose. It runs after the
+// table walk and touches exactly two things:
+//
+//   1. a numeric blocking-count claim that disagrees with the canonical
+//      count ("two blocking bugs" -> "one blocking bug"), and
+//   2. a named finding the prose calls blocking that has no table row:
+//      the canonical row is appended (id, tier, path:line, title).
+//
+// Everything else stays the narrator's. The pass never rewrites a
+// finding's description, never touches the Inline comments paragraph,
+// and never invents a ledger fact: a reference that resolves to nothing
+// canonically becomes a coverage gap, not a row.
+//
+// A named finding resolves by its narrator id (`B1`), an exact
+// path/path:line, or its title (or a four-token window of it) quoted in
+// the prose. Those are the mechanical joins the narrator's output
+// actually carries. A paraphrase with none of them is not guessed at —
+// the count still gets fixed, and the unnamed claim is left to BOOP-83's
+// render lint.
+//
+// The confidence header check (BOOP-216) is the same rule applied to a
+// textual header when one is present. The current runner posts a
+// derived badge, not a textual line, so the common path is a no-op; a
+// legacy or narrator-written `Confidence: low — Blocking finding(s)
+// present` line is repaired to match the canonical count instead of
+// shipping a false presence claim.
+
+import type { Finding } from "../types.ts";
+
+// The number words the count grammar accepts. `both` is here because a
+// TL;DR often says "both blocking bugs"; the noun still has to follow,
+// so "both silent" never matches.
+const NUMBER_WORDS: Readonly<Record<string, number>> = Object.freeze({
+  no: 0,
+  none: 0,
+  zero: 0,
+  one: 1,
+  two: 2,
+  three: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  nine: 9,
+  ten: 10,
+  both: 2,
+});
+
+const NUMBER_PATTERN =
+  "(?:\\d+|no|none|zero|one|two|three|four|five|six|seven|eight|nine|ten|both)";
+
+// A count claim is a number followed by a blocking/blockers noun. The
+// optional middle words cover the narrator's common qualifiers ("two
+// surviving blocking bugs"). The noun is part of the match so the
+// rewrite can fix its number on a singular result.
+const COUNT_CLAIM_RE = new RegExp(
+  `\\b(${NUMBER_PATTERN})\\s+` +
+    `(?:(?:open|surviving|remaining|separate|distinct|other)\\s+)?` +
+    `(?:blocking\\s+(?:bugs?|findings?|issues?|problems?|defects?)|blockers?)\\b`,
+  "gi",
+);
+
+const CONFIDENCE_LINE_RE =
+  /^([^\p{L}\p{N}\n*]*)(\*{0,2})\s*Confidence\s*:\s*(high|medium|low)(\*{0,2})(.*)$/iu;
+
+const BLOCKING_ASSERTION_RE =
+  /blocking\s+finding|\bblockers?\b|not safe to merge|changes requested/i;
+
+const READY_ASSERTION_RE = /ready to merge|safe to merge|no blocking|without blocking/i;
+
+// A blocking sentence is the only place a finding reference earns a
+// row. The word has to appear in the sentence itself; a TL;DR that
+// merely mentions a finding while discussing coverage is prose, not a
+// severity claim.
+const BLOCKING_WORD_RE = /\bblocking\b|\bblockers?\b/i;
+
+// Narrator id references. The canonical table writes `B1`; the
+// normalized `B-1` and lowercase `b1` resolve through the same key.
+const NARRATOR_ID_RE = /\b([A-Za-z]+)-?(\d+)\b/g;
+
+// A repo path or a backticked token. The backticked branch accepts a
+// code span and the resolver decides whether it looks like a path.
+const PATH_REFERENCE_RE =
+  /`([^`\n]+)`|(\b[\w@./-]+\.(?:ts|tsx|js|jsx|mjs|cjs|go|py|rs|java|rb|md|yaml|yml|json|toml|sql|sh|bash|zsh)(?::\d+)?\b)/g;
+
+const PATH_EXTENSION_RE =
+  /\.(?:ts|tsx|js|jsx|mjs|cjs|go|py|rs|java|rb|md|yaml|yml|json|toml|sql|sh|bash|zsh)(?::\d+)?$/;
+
+export type SeverityClaimAppend = {
+  finding: Finding;
+  narratorId: string;
+};
+
+export type SeverityClaimReport = {
+  // The blocking count the gate reconciles against: canonical blocking
+  // findings that carry a path:line, minus the pre-existing findings
+  // BOOP-471 demotes to a note (they are not blockers for this diff).
+  canonicalBlocking: number;
+  // Every numeric count claim the TL;DR carried, in reading order.
+  claims: number[];
+  countRewritten: number;
+  // Textual confidence headers repaired (the derived badge is the
+  // current header, so this is usually zero).
+  headerRewritten: number;
+  // Canonical rows the table pass must append. The caller owns the
+  // ledger and the row grammar; this module owns the decision. The
+  // full Finding objects ride the result's `append`; the report keeps
+  // only the ids and anchors, because the report is logged.
+  rowsAppended: number;
+  appendedIds: string[];
+  appendedRows: Array<{ path: string; line: number }>;
+  // Mismatches the narrow rewrite cannot fix. The caller puts these on
+  // the run's coverage gaps and logs them; the summary still posts.
+  gaps: string[];
+};
+
+export type SeverityClaimInput = {
+  canonicalBlocking: number;
+  // Canonical narrator tag (`B1`, `F2`, ...) per finding, minted by the
+  // reconciler's own positional index.
+  tagByFinding: ReadonlyMap<Finding, string>;
+  // Findings the posted table already represents, by object identity.
+  represented: ReadonlySet<Finding>;
+  // Findings already rendered under Adjacent observations (BOOP-361).
+  adjacent: ReadonlySet<Finding>;
+};
+
+export type SeverityClaimResult = {
+  summary: string;
+  report: SeverityClaimReport;
+  append: SeverityClaimAppend[];
+};
+
+function numberValue(token: string): number | null {
+  const lower = token.toLowerCase();
+  if (lower in NUMBER_WORDS) return NUMBER_WORDS[lower] ?? null;
+  const n = Number(token);
+  return Number.isInteger(n) && n >= 0 ? n : null;
+}
+
+function formatNumber(value: number, original: string): string {
+  const digitForm = /^\d+$/.test(original);
+  if (value === 0) {
+    if (digitForm) return "0";
+    return /^[A-Z]/.test(original) ? "No" : "no";
+  }
+  if (digitForm) return String(value);
+  const words = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+  const word = words[value];
+  if (!word) return String(value);
+  return original.charAt(0) === original.charAt(0).toUpperCase()
+    ? word.charAt(0).toUpperCase() + word.slice(1)
+    : word;
+}
+
+function singularize(word: string): string {
+  return word.endsWith("s") && !word.endsWith("ss") ? word.slice(0, -1) : word;
+}
+
+function pluralize(word: string): string {
+  return word.endsWith("s") ? word : `${word}s`;
+}
+
+// rewriteCountClaim fixes the number and the noun's number in one
+// matched claim. The rest of the phrase (qualifiers, "blocking") is
+// preserved, so the only prose the gate touches is the count.
+function rewriteCountClaim(match: string, canonical: number): string {
+  const numberMatch = new RegExp(`^(${NUMBER_PATTERN})`, "i").exec(match);
+  if (!numberMatch?.[1]) return match;
+  const originalNumber = numberMatch[1];
+  const rest = match.slice(originalNumber.length).trimStart();
+  const number = formatNumber(canonical, originalNumber);
+  const words = rest.split(/\s+/);
+  const last = words[words.length - 1] ?? "";
+  if (last) {
+    words[words.length - 1] = canonical === 1 ? singularize(last) : pluralize(last);
+  }
+  return `${number} ${words.join(" ")}`;
+}
+
+// normalizeForMatch is the one folding both the title and the prose go
+// through: case, backticks/bold, punctuation that carries no identity,
+// and whitespace. `/`, `.`, `_`, and `-` stay — they are path and word
+// identity.
+function normalizeForMatch(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[`*_]/g, "")
+    .replace(/[^\p{L}\p{N}/._\- ]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+// namedByTitle reports whether the prose quotes the finding's title, or
+// a four-token window of it. Four tokens is the floor below which a
+// title ("stale chunks") would match incidental prose; the exact-title
+// branch also requires a non-trivial length.
+function namedByTitle(sentence: string, finding: Finding): boolean {
+  const title = normalizeForMatch(finding.title || "");
+  if (!title) return false;
+  const prose = normalizeForMatch(sentence);
+  if (title.length >= 16 && prose.includes(title)) return true;
+  const tokens = title.split(" ").filter(Boolean);
+  if (tokens.length < 4) return false;
+  for (let i = 0; i + 4 <= tokens.length; i += 1) {
+    const window = tokens.slice(i, i + 4).join(" ");
+    if (prose.includes(window)) return true;
+  }
+  return false;
+}
+
+// splitSentences is a small scanner that respects backticks. A path's
+// period is followed by a letter, so it never ends a sentence; a real
+// sentence break is punctuation followed by whitespace or the end.
+function splitSentences(text: string): string[] {
+  const out: string[] = [];
+  let buffer = "";
+  let inCode = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i] ?? "";
+    if (ch === "`") inCode = !inCode;
+    buffer += ch;
+    if (inCode || !/[.!?]/.test(ch)) continue;
+    const next = text[i + 1];
+    if (next === undefined || /\s/.test(next)) {
+      const sentence = buffer.trim();
+      if (sentence) out.push(sentence);
+      buffer = "";
+    }
+  }
+  const tail = buffer.trim();
+  if (tail) out.push(tail);
+  return out;
+}
+
+function parsePathReference(raw: string): { path: string; line: number | null } | null {
+  const cleaned = raw.trim().replace(/^`|`$/g, "").replace(/[.,;:!?]+$/, "");
+  if (!cleaned) return null;
+  const lineMatch = /^(.*):(\d+)$/.exec(cleaned);
+  const path = lineMatch?.[1] ?? cleaned;
+  const line = lineMatch?.[2] ? Number(lineMatch[2]) : null;
+  const looksLikePath = path.includes("/") || PATH_EXTENSION_RE.test(path);
+  if (!looksLikePath) return null;
+  return { path, line };
+}
+
+function referencesPath(finding: Finding, ref: { path: string; line: number | null }): boolean {
+  if (typeof finding.path !== "string" || finding.path !== ref.path) return false;
+  if (ref.line === null) return true;
+  return finding.line === ref.line;
+}
+
+// repairConfidenceHeader applies the BOOP-216 check to one textual
+// header line. The current runner derives the badge, so this only fires
+// on legacy/narrator-written lines. Returns the repaired line and
+// whether it changed.
+function repairConfidenceHeader(
+  line: string,
+  canonicalBlocking: number,
+): { line: string; changed: boolean } {
+  const match = CONFIDENCE_LINE_RE.exec(line);
+  if (!match) return { line, changed: false };
+  const prefix = match[1] ?? "";
+  const boldOpen = match[2] ?? "";
+  const level = (match[3] ?? "").toLowerCase();
+  const boldClose = match[4] ?? "";
+  const rest = match[5] ?? "";
+  const assertsBlocking = BLOCKING_ASSERTION_RE.test(rest);
+
+  if (canonicalBlocking > 0) {
+    const needsLevel = level !== "low";
+    const needsClause = !assertsBlocking || READY_ASSERTION_RE.test(rest);
+    if (!needsLevel && !needsClause) return { line, changed: false };
+    const nextRest = needsClause
+      ? " — Blocking finding(s) present, not safe to merge."
+      : rest;
+    return {
+      line: `${prefix}${boldOpen}Confidence: low${boldClose}${nextRest}`,
+      changed: true,
+    };
+  }
+
+  if (!assertsBlocking) return { line, changed: false };
+  const cleaned = rest
+    .replace(/blocking\s+finding(?:\(s\)|s)?\s+(?:is|are)?\s*present\s*[,;—–-]?\s*/gi, "")
+    .replace(/not safe to merge\s*\.?/gi, "")
+    .replace(/^[\s—–,;-]+/, "")
+    .trim();
+  const nextRest = cleaned
+    ? ` — no Blocking finding present. ${cleaned}`
+    : " — no Blocking finding present.";
+  return {
+    line: `${prefix}${boldOpen}Confidence: ${level}${boldClose}${nextRest}`,
+    changed: true,
+  };
+}
+
+// summarizeFinding is the appended row's Summary cell: the title when
+// the finding has one, else the body's first line. The caller escapes
+// it for the table.
+export function severityClaimRowTitle(finding: Finding): string {
+  const title = (finding.title || "").trim();
+  if (title) return title;
+  return ((finding.body || "").split("\n")[0] ?? "").trim();
+}
+
+// reconcileSeverityClaims is the pure pass. It never mutates its
+// inputs; the caller applies the returned summary and appends the
+// returned rows to its own table + ledger.
+export function reconcileSeverityClaims(
+  summary: string,
+  findings: Finding[],
+  input: SeverityClaimInput,
+): SeverityClaimResult {
+  const report: SeverityClaimReport = {
+    canonicalBlocking: input.canonicalBlocking,
+    claims: [],
+    countRewritten: 0,
+    headerRewritten: 0,
+    rowsAppended: 0,
+    appendedIds: [],
+    appendedRows: [],
+    gaps: [],
+  };
+  const append: SeverityClaimAppend[] = [];
+  if (!summary) return { summary: summary || "", report, append };
+
+  const lines = summary.split("\n");
+  const firstHeading = lines.findIndex((line) => /^##\s/.test(line));
+  const headerEnd = firstHeading >= 0 ? firstHeading : lines.length;
+  const tldrStart = lines.findIndex((line) => /^##\s+TL;DR\b/i.test(line.trim()));
+  let tldrEnd = -1;
+  if (tldrStart >= 0) {
+    tldrEnd = lines.length;
+    for (let i = tldrStart + 1; i < lines.length; i += 1) {
+      if (/^##\s/.test(lines[i] ?? "")) {
+        tldrEnd = i;
+        break;
+      }
+    }
+  }
+
+  // Candidate prose: the leading header region (a legacy confidence
+  // line lives there) and the TL;DR section. The Findings table and
+  // every other section stay untouched.
+  const candidateIndexes = new Set<number>();
+  for (let i = 0; i < headerEnd; i += 1) candidateIndexes.add(i);
+  if (tldrStart >= 0) {
+    for (let i = tldrStart + 1; i < tldrEnd; i += 1) candidateIndexes.add(i);
+  }
+
+  // 1. Numeric count claims and the textual confidence header.
+  for (const index of [...candidateIndexes].sort((a, b) => a - b)) {
+    let line = lines[index] ?? "";
+    const header = repairConfidenceHeader(line, input.canonicalBlocking);
+    if (header.changed) {
+      line = header.line;
+      report.headerRewritten += 1;
+    }
+    line = line.replace(COUNT_CLAIM_RE, (match) => {
+      const numberToken = new RegExp(`^(${NUMBER_PATTERN})`, "i").exec(match)?.[1];
+      const value = numberToken ? numberValue(numberToken) : null;
+      if (value === null) return match;
+      report.claims.push(value);
+      if (value === input.canonicalBlocking) return match;
+      report.countRewritten += 1;
+      return rewriteCountClaim(match, input.canonicalBlocking);
+    });
+    lines[index] = line;
+  }
+
+  const claimText = [...candidateIndexes]
+    .sort((a, b) => a - b)
+    .map((i) => lines[i] ?? "")
+    .join(" ");
+  const tagToFinding = new Map<string, Finding>();
+  for (const [finding, tag] of input.tagByFinding) tagToFinding.set(tag, finding);
+
+  // 2. Findings the prose names as blocking.
+  const named = new Set<Finding>();
+  for (const sentence of splitSentences(claimText)) {
+    if (!BLOCKING_WORD_RE.test(sentence)) continue;
+
+    // Narrator ids. The B-prefix is the blocking-tier signal. Other
+    // prefixes name findings, but cannot call them blocking; reporting
+    // them here would turn ordinary F1 prose into false degradation.
+    NARRATOR_ID_RE.lastIndex = 0;
+    let idMatch: RegExpExecArray | null;
+    while ((idMatch = NARRATOR_ID_RE.exec(sentence))) {
+      const prefix = (idMatch[1] ?? "").toUpperCase();
+      const num = idMatch[2] ?? "";
+      if (prefix !== "B") continue;
+      const key = `${prefix}${num}`;
+      const finding = tagToFinding.get(key);
+      if (!finding) {
+        report.gaps.push(
+          `summary severity claims: prose names blocking finding "${idMatch[0]}", which findings.json does not record`,
+        );
+        continue;
+      }
+      named.add(finding);
+    }
+
+    // Path references, including backticked path:line spans.
+    PATH_REFERENCE_RE.lastIndex = 0;
+    let pathMatch: RegExpExecArray | null;
+    while ((pathMatch = PATH_REFERENCE_RE.exec(sentence))) {
+      const raw = pathMatch[1] ?? pathMatch[2] ?? "";
+      const ref = parsePathReference(raw);
+      if (!ref) continue;
+      const matches = (findings || []).filter((f) => referencesPath(f, ref));
+      if (matches.length === 0) {
+        report.gaps.push(
+          `summary severity claims: prose names blocking path "${raw}", which findings.json does not record`,
+        );
+        continue;
+      }
+      for (const finding of matches) named.add(finding);
+    }
+
+    // Quoted titles (or a distinctive window of one).
+    for (const finding of findings || []) {
+      if (finding && namedByTitle(sentence, finding)) named.add(finding);
+    }
+  }
+
+  // 3. Append a canonical row for each named finding the table does
+  // not represent. A named finding that is already tabled or adjacent
+  // stays untouched; one without a path:line cannot become a row and is
+  // reported instead of invented.
+  for (const finding of named) {
+    if (!finding || finding.kind === "non-issue") continue;
+    if (input.represented.has(finding) || input.adjacent.has(finding)) continue;
+    if (typeof finding.path !== "string" || !Number.isInteger(finding.line)) {
+      report.gaps.push(
+        `summary severity claims: "${finding.id}" is named as blocking but has no path:line in findings.json`,
+      );
+      continue;
+    }
+    const narratorId = input.tagByFinding.get(finding);
+    if (!narratorId) {
+      report.gaps.push(
+        `summary severity claims: "${finding.id}" is named as blocking but has no canonical narrator id`,
+      );
+      continue;
+    }
+    append.push({ finding, narratorId });
+    report.appendedIds.push(finding.id);
+  }
+  report.rowsAppended = append.length;
+  report.appendedRows = append.map((entry) => ({
+    path: entry.finding.path as string,
+    line: entry.finding.line as number,
+  }));
+
+  return { summary: lines.join("\n"), report, append };
+}

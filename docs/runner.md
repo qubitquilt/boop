@@ -2226,6 +2226,7 @@ The runner then:
   every finding tiers as before.
   The `table_reconcile` log row carries `rowsSeen` / `rowsPatched` /
   `rowsDropped` / `rowsSynthesized` / `rowsAdjacent` plus
+  `severityClaims` (BOOP-80) and
   `canonicalFolded` — the
   candidate list for the invisible set: canonical findings the posted
   table no longer represents (BOOP-82 splits it below). The narrate
@@ -2235,7 +2236,27 @@ The runner then:
   the artifact's findings.json and counted as `findingFolded` in the
   manifest). The 2026-09-16 retro: two experts posted the same
   finding, the table showed one row, and nothing said so.
-- **BOOP-360 (Non-Issues).** The reconciler also renders verified
+- **BOOP-80 (TL;DR severity claims).** After the table walk, the
+  reconciler compares the TL;DR and any leading confidence text with
+  the canonical findings. A numeric blocking count that disagrees is
+  rewritten in place (`two blocking bugs` becomes `one blocking bug`);
+  the substitution touches the number and its noun only, never prose
+  around it. A finding the TL;DR names as blocking — by narrator id, an
+  exact `path`/`path:line`, or its title quoted in the sentence — with
+  no table row gets its canonical row appended (id, tier, `path:line`,
+  title). The row enters the same ledger as every kept table row, so
+  BOOP-69/BOOP-82 fold and overflow accounting cannot render it twice.
+  Its canonical anchor is admitted to the placement check, preserving
+  its location even when no inline comment posts there. A reference the
+  narrow rewrite cannot resolve — an id or path the ledger does not
+  record, a non-numeric count — becomes a `coverage.gaps` entry and a
+  `summary severity claim mismatch` run-log line; the run is marked
+  degraded. The summary still posts (BOOP-53 is the fallback), but the
+  operator sees the mismatch rather than an invented ledger fact. A
+  legacy textual confidence header, when a replay carries one, gets
+  the same blocking-presence check; current runs post the derived badge,
+  so that path is normally dormant. Findings the pre-existing gate
+  stamped (BOOP-471) are not blockers for this diff.
   non-issues: findings stamped `kind: "non-issue"` never enter the
   severity index — no narrator id, no table row, no fold record — and
   each renders as a bullet under **Non-Issues (explicitly verified)**:
@@ -2278,6 +2299,29 @@ The runner then:
   semantics are unchanged: the section draws only from the posted
   ledger — findings the filter rejected never render anywhere, and
   only canonical findings that survived it reach the section.
+- **BOOP-80 (TL;DR severity claims).** After the table walk, the
+  reconciler reconciles the TL;DR's severity picture against the same
+  canonical index. A numeric blocking count that disagrees is rewritten
+  in place (`two blocking bugs` becomes `one blocking bug`); the
+  substitution touches the number and its noun only, never the prose
+  around it. A finding the prose names as blocking — by narrator id, an
+  exact `path`/`path:line`, or its title quoted in the sentence — with
+  no table row gets its canonical row appended (id, tier, `path:line`,
+  title), and the row is recorded as kept so BOOP-69/BOOP-82's fold and
+  overflow accounting cannot render it twice. The appended row's
+  canonical anchor is admitted to the placement check, so the row keeps
+  its location even when no inline comment posts there.
+  A reference the narrow rewrite cannot resolve — an id or path the
+  ledger does not record, a non-numeric count — becomes a
+  `coverage.gaps` entry and a `summary severity claim mismatch` run-log
+  line; `state.severityClaimDegraded` marks the run. The summary still
+  posts (BOOP-53 is the fallback), but the operator sees the mismatch
+  rather than a silently invented ledger fact. The legacy textual
+  confidence header, when a replayed summary carries one, gets the same
+  blocking-presence check; a current run posts the derived badge, so
+  that path is normally dormant. Findings the pre-existing gate stamped
+  (BOOP-471) are not counted as blockers: they are a note, not a
+  blocker for this diff.
 - Posts the summary as a single `POST /repos/{owner}/{repo}/issues/{n}/comments`
   with the `## Boop review` (or `re-review #N`) header, the body,
   the `### Artifacts` block, and the standard footer. The artifacts

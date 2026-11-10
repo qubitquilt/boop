@@ -1,0 +1,226 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+import { reconcileSeverityClaims } from "./summary_severity_claims.ts";
+import type { Finding } from "../types.ts";
+
+function finding(over: Partial<Finding> & Pick<Finding, "id" | "title">): Finding {
+  return {
+    expert: over.expert ?? "test",
+    severity: over.severity ?? "follow-up",
+    body: over.body ?? over.title,
+    ...over,
+  } as Finding;
+}
+
+const supersede = finding({
+  id: "supersede-1",
+  severity: "blocking",
+  title: "Compile supersede drops the earlier declaration",
+  path: "internal/compile/compile.go",
+  line: 88,
+});
+
+const stats = finding({
+  id: "scenario-walk-2",
+  severity: "follow-up",
+  title: "Stats reports stale chunk embeddings as a constant 0",
+  path: "internal/api/stats.go",
+  line: 42,
+});
+
+function canonInput(represented: Finding[]) {
+  return {
+    canonicalBlocking: 1,
+    tagByFinding: new Map<Finding, string>([
+      [supersede, "B1"],
+      [stats, "F1"],
+    ]),
+    represented: new Set<Finding>(represented),
+    adjacent: new Set<Finding>(),
+  };
+}
+
+test("severity claims: the canon#5 replay fixes the count and asks for the named follow-up row", () => {
+  const summary = [
+    "## TL;DR",
+    "",
+    "Two blocking bugs survive the pass, both silent: compile supersede at " +
+      "`internal/compile/compile.go:88` and tenant-wide `internal/api/stats.go` " +
+      "reports stale chunk embeddings as a constant 0.",
+    "",
+    "## Findings",
+    "",
+    "| ID | Tier | File : Line | Summary |",
+    "|----|------|-------------|---------|",
+    "| B1 | 🔴 Blocking | `internal/compile/compile.go:88` | Compile supersede drops the earlier declaration |",
+    "",
+    "## Inline comments",
+    "",
+    "B1 is the one to look at first. The stats finding is also follow-up: " +
+      "`internal/api/stats.go:42` reports stale chunk embeddings as a constant 0.",
+    "",
+  ].join("\n");
+
+  const out = reconcileSeverityClaims(summary, [supersede, stats], canonInput([supersede]));
+  assert.match(out.summary, /^One blocking bug survive the pass/m);
+  assert.equal(out.summary.includes("Two blocking bugs"), false);
+  assert.deepEqual(out.report.claims, [2]);
+  assert.equal(out.report.countRewritten, 1);
+  assert.deepEqual(out.report.appendedIds, ["scenario-walk-2"]);
+  assert.deepEqual(out.report.gaps, []);
+  // The inline-comments paragraph is outside the gate's region.
+  assert.match(out.summary, /B1 is the one to look at first\./);
+  assert.match(out.summary, /stats finding is also follow-up/);
+});
+
+test("severity claims: a named blocking finding with no row is requested at its canonical tier", () => {
+  const summary = [
+    "## TL;DR",
+    "",
+    "The blocking bug is the compile supersede at `internal/compile/compile.go:88`.",
+    "",
+  ].join("\n");
+
+  const out = reconcileSeverityClaims(summary, [supersede], {
+    canonicalBlocking: 1,
+    tagByFinding: new Map([[supersede, "B1"]]),
+    represented: new Set<Finding>(),
+    adjacent: new Set<Finding>(),
+  });
+  assert.deepEqual(out.report.appendedIds, ["supersede-1"]);
+  assert.deepEqual(out.report.gaps, []);
+  // The count already agrees; the prose is unchanged.
+  assert.equal(out.summary, summary);
+});
+
+test("severity claims: a finding the table already shows is not appended twice", () => {
+  const summary = [
+    "## TL;DR",
+    "",
+    "One blocking bug: `internal/compile/compile.go:88`.",
+    "",
+  ].join("\n");
+  const out = reconcileSeverityClaims(summary, [supersede], {
+    canonicalBlocking: 1,
+    tagByFinding: new Map([[supersede, "B1"]]),
+    represented: new Set([supersede]),
+    adjacent: new Set<Finding>(),
+  });
+  assert.deepEqual(out.append, []);
+  assert.equal(out.summary, summary);
+});
+
+test("severity claims: an unknown id and an unknown path stay visible as gaps", () => {
+  const summary = [
+    "## TL;DR",
+    "",
+    "Two blocking bugs remain: B9 in `src/missing.ts:44` and the compile supersede.",
+    "",
+  ].join("\n");
+  const out = reconcileSeverityClaims(summary, [supersede], {
+    canonicalBlocking: 1,
+    tagByFinding: new Map([[supersede, "B1"]]),
+    represented: new Set([supersede]),
+    adjacent: new Set<Finding>(),
+  });
+  assert.match(out.summary, /^One blocking bug remain/m);
+  assert.equal(out.report.gaps.length, 2);
+  assert.match(out.report.gaps.join("\n"), /B9/);
+  assert.match(out.report.gaps.join("\n"), /src\/missing\.ts:44/);
+  // No invented row: the only canonical finding was already represented.
+  assert.deepEqual(out.append, []);
+});
+
+test("severity claims: a named finding without a path is a gap, never a row", () => {
+  const anchorless = finding({
+    id: "anchorless-1",
+    severity: "blocking",
+    title: "A blocking concern with no anchor at all",
+  });
+  const summary = [
+    "## TL;DR",
+    "",
+    "The blocking concern is A blocking concern with no anchor at all.",
+    "",
+  ].join("\n");
+  const out = reconcileSeverityClaims(summary, [anchorless], {
+    canonicalBlocking: 0,
+    tagByFinding: new Map([[anchorless, "B1"]]),
+    represented: new Set<Finding>(),
+    adjacent: new Set<Finding>(),
+  });
+  assert.deepEqual(out.append, []);
+  assert.match(out.report.gaps.join("\n"), /no path:line/);
+});
+
+test("severity claims: the confidence header follows the canonical blocking count", () => {
+  const withBlocker = [
+    "🚨 **Confidence: high** — ready to merge.",
+    "",
+    "## TL;DR",
+    "",
+    "One blocking bug: `internal/compile/compile.go:88`.",
+    "",
+  ].join("\n");
+  const repaired = reconcileSeverityClaims(withBlocker, [supersede], {
+    canonicalBlocking: 1,
+    tagByFinding: new Map([[supersede, "B1"]]),
+    represented: new Set([supersede]),
+    adjacent: new Set<Finding>(),
+  });
+  assert.match(repaired.summary, /\*\*Confidence: low\*\* — Blocking finding\(s\) present, not safe to merge\./);
+  assert.equal(repaired.report.headerRewritten, 1);
+
+  const noBlocker = [
+    "🚨 **Confidence: low** — Blocking finding(s) present, not safe to merge.",
+    "",
+    "## TL;DR",
+    "",
+    "No blocking bugs found.",
+    "",
+  ].join("\n");
+  const cleared = reconcileSeverityClaims(noBlocker, [stats], {
+    canonicalBlocking: 0,
+    tagByFinding: new Map([[stats, "F1"]]),
+    represented: new Set([stats]),
+    adjacent: new Set<Finding>(),
+  });
+  assert.match(cleared.summary, /\*\*Confidence: low\*\* — no Blocking finding present\./);
+  assert.equal(cleared.summary.includes("Blocking finding(s) present"), false);
+});
+
+test("severity claims: a body that already agrees re-renders byte-identically", () => {
+  const summary = [
+    "## TL;DR",
+    "",
+    "One blocking bug: `internal/compile/compile.go:88`.",
+    "",
+    "## Findings",
+    "",
+    "| ID | Tier | File : Line | Summary |",
+    "|----|------|-------------|---------|",
+    "| B1 | 🔴 Blocking | `internal/compile/compile.go:88` | Compile supersede drops the earlier declaration |",
+    "",
+  ].join("\n");
+  const out = reconcileSeverityClaims(summary, [supersede], {
+    canonicalBlocking: 1,
+    tagByFinding: new Map([[supersede, "B1"]]),
+    represented: new Set([supersede]),
+    adjacent: new Set<Finding>(),
+  });
+  assert.equal(out.summary, summary);
+  assert.equal(out.report.countRewritten, 0);
+  assert.deepEqual(out.append, []);
+});
+
+test("severity claims: a summary with no TL;DR is untouched", () => {
+  const summary = "## Findings\n\nTwo blocking bugs found.\n";
+  const out = reconcileSeverityClaims(summary, [supersede], {
+    canonicalBlocking: 1,
+    tagByFinding: new Map([[supersede, "B1"]]),
+    represented: new Set([supersede]),
+    adjacent: new Set<Finding>(),
+  });
+  assert.equal(out.summary, summary);
+});

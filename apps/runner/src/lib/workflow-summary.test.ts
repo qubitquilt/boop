@@ -696,3 +696,50 @@ test("an id-less stamped finding keeps its row, renders no section, and is logge
     JSON.stringify(errs),
   );
 });
+
+test("summary stage keeps the TL;DR gate's appended row anchor through the placement check (BOOP-80)", async () => {
+  const octo = fakeOctokit();
+  const deps = recordingDeps();
+  const ctx: any = { ...fakeCtx };
+  const state: any = {
+    passed: [],
+    sub: {},
+    octokit: octo,
+    review: {
+      ...fakeReview(),
+      inlineComments: [],
+      summary: [
+        "## TL;DR",
+        "",
+        "One blocking bug: `internal/compile/compile.go:88`.",
+        "",
+        "## Findings",
+        "",
+        "| ID | Tier | File : Line | Summary |",
+        "|----|------|-------------|---------|",
+        "| B1 | 🔴 Blocking | `internal/compile/compile.go:88` | Compile supersede drops the earlier declaration |",
+        "",
+      ].join("\n"),
+    },
+    findings: [
+      {
+        id: "supersede-1",
+        expert: "correctness",
+        severity: "blocking",
+        title: "Compile supersede drops the earlier declaration",
+        body: "...",
+        path: "internal/compile/compile.go",
+        line: 88,
+      },
+    ],
+    // The narrate stage recorded the canonical anchor of the row the
+    // severity gate appended. The placement check must keep it: the
+    // row is runner-owned evidence, not narrator prose.
+    severityClaimRows: [{ path: "internal/compile/compile.go", line: 88 }],
+  };
+  const stage = STAGES.find((s) => s.id === "summary")!;
+  await stage.run(ctx, deps as never, {} as never, state);
+  const body = octo.calls.createComment[0]?.body as string;
+  assert.match(body, /internal\/compile\/compile\.go:88/);
+  assert.match(body, /Compile supersede drops the earlier declaration/);
+});

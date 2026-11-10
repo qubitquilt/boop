@@ -895,6 +895,18 @@ export type State = {
   // hard-coded `[]`; the runner already had the data).
   coverageGaps?: string[];
 
+  // BOOP-80: the canonical anchors of the Findings-table rows the
+  // TL;DR severity gate appended. The rows are runner-owned, not
+  // narrator claims, so the summary stage adds these anchors to the
+  // placement check's key set — the appended row keeps the ledger's
+  // path:line even when no inline comment matches it.
+  severityClaimRows?: Array<{ path: string; line: number }>;
+
+  // BOOP-80: the TL;DR gate found a severity mismatch its narrow
+  // rewrite could not fix. The gap itself is already in coverageGaps
+  // and the run log; this flag is the machine-readable mark.
+  severityClaimDegraded?: boolean;
+
   // BOOP-297: the deterministic file-selection result. Populated by
   // the select sub-stage (the first sniff sub-stage). Read by the
   // summary stage to append the coverage footer, and by the progress

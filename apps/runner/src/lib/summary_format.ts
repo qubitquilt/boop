@@ -218,6 +218,7 @@ export type ReviewCoverageInput = Pick<
   | "chunkCoverage"
   | "classifierDegraded"
   | "selectionDegradedReason"
+  | "severityClaimDegraded"
 >;
 
 // openBlockingCount is the one owner of "how many blockers are open".
@@ -333,7 +334,16 @@ export function deriveReviewCoverage(state: ReviewCoverageInput): ReviewCoverage
       return "partial";
     }
   }
-  if (failedExperts > 0 || state.classifierDegraded || state.selectionDegradedReason) {
+  if (
+    failedExperts > 0 ||
+    state.classifierDegraded ||
+    state.selectionDegradedReason ||
+    // BOOP-80: the TL;DR severity gate could not reconcile a claim with
+    // the ledger. The summary still posts, but the run did not fully
+    // present what the ledger records; it must not read as a clean
+    // high-confidence approval on coverage alone.
+    state.severityClaimDegraded
+  ) {
     return "partial";
   }
   return "complete";
