@@ -378,7 +378,6 @@ func (h *Handler) TenantRunFixPrompt(w http.ResponseWriter, r *http.Request) {
 		RunID:       runID,
 		Include:     include,
 		Counts:      counts,
-		GeneratedAt: now,
 	}, summary, findings)
 
 	out := make([]openapi.TenantRunFixPromptFinding, 0, len(ordered))

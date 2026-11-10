@@ -478,7 +478,6 @@ func (h *Handler) TenantPRFixPrompt(w http.ResponseWriter, r *http.Request) {
 		State:       state,
 		Severities:  severities,
 		Counts:      counts,
-		GeneratedAt: now,
 	}, summary, kept)
 
 	out := make([]openapi.TenantPRFixPromptFinding, 0, len(ordered))
