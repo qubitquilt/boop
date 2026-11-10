@@ -49,13 +49,23 @@ test("lint flags marketing adjectives", () => {
   assert.ok(words.includes("robust"));
 });
 
-test("lint flags long sentences (instructions cap = 22 words)", () => {
-  // 25-word sentence: should be flagged.
-  const long = "The runner reads the last block it finds, then parses the assistant text for the structured summary inline comments confidence and end markers before it surfaces the result to the operator log line";
+test("lint flags long instructions at 22 words", () => {
+  // "Read" opens an instruction, so the 22-word cap applies.
+  const long = "Read the last block the runner finds and then parse the assistant text for the structured summary inline comments confidence and end markers before you surface the result to the operator log line";
   const r = lint(long);
   const longSentences = r.violations.filter((v) => v.kind === "long-sentence");
   assert.ok(longSentences.length > 0, "expected long-sentence violation");
   assert.equal(longSentences[0].limit, MAX_INSTRUCTION_CAP);
+});
+
+test("lint flags long descriptions at 27 words, not 22", () => {
+  // "The runner…" is a description, so the 27-word cap applies. This
+  // pins the branch the old code never reached.
+  const long = "The runner reads the last block it finds and then parses the assistant text for the structured summary inline comments confidence and end markers before it surfaces the result to the operator log line";
+  const r = lint(long);
+  const longSentences = r.violations.filter((v) => v.kind === "long-sentence");
+  assert.ok(longSentences.length > 0, "expected long-sentence violation");
+  assert.equal(longSentences[0].limit, 27);
 });
 
 test("lint allows short sentences under the cap", () => {
@@ -192,6 +202,22 @@ test("lint flags AI words with the §12 rule", () => {
   );
 });
 
+test("lint treats avoiding is/has as advisory, not hard drift (§18)", () => {
+  const r = lint("The probe serves as the readiness gate.");
+  const word = r.violations.find((v) => v.kind === "marketing-adjective");
+  assert.ok(word, "expected an ai-word violation");
+  assert.equal(word.rule, "§18");
+  assert.equal(word.weight, "advisory");
+  assert.equal(countDrift([r]), 0, "an accurate technical use must not force a rewrite");
+});
+
+test("lint flags a dash inside a table cell and a bullet", () => {
+  const table = lint("| F1 | Follow-up | `a.ts:1` | The write — which is async — drops. |");
+  assert.ok(table.violations.some((v) => v.kind === "dash"));
+  const bullet = lint("- The retry — after the timeout — drops the line.");
+  assert.ok(bullet.violations.some((v) => v.kind === "dash"));
+});
+
 // --- Pass 2: STE80 structure --------------------------------------------
 
 test("lint flags a paragraph over six sentences (S13)", () => {
@@ -218,7 +244,8 @@ test("lint keeps the sentence caps and names the S2 rule", () => {
   const longSentences = r.violations.filter((v) => v.kind === "long-sentence");
   assert.ok(longSentences.length > 0, "expected long-sentence violation");
   assert.equal(longSentences[0].rule, "S2");
-  assert.equal(longSentences[0].limit, MAX_INSTRUCTION_CAP);
+  // A description gets the 27-word cap.
+  assert.equal(longSentences[0].limit, 27);
 });
 
 // --- Markdown is protected ----------------------------------------------

@@ -80,7 +80,11 @@ test("formatViolations marks hard and advisory, and carries the rule id", () => 
   assert.match(out, /\[summary\] §1 \(hard\) ai-tell: "not just X, but Y"/);
   assert.match(out, /\[summary\] §14 \(advisory\) ai-tell: "linked to"/);
   assert.match(out, /\[summary\] §8 \(hard\) dash:/);
-  assert.doesNotMatch(out, /hard\) ai-tell[^\n]*advisory/);
+  // Each violation is its own line, so the weight labels are counted
+  // rather than compared inside one line.
+  const lines = out.split("\n").filter(Boolean);
+  assert.equal(lines.filter((l) => l.includes("(advisory)")).length, 1);
+  assert.equal(lines.filter((l) => l.includes("(hard)")).length, 2);
 });
 
 test("buildPolisherPrompt does not include the walkthrough, findings, or lens files", () => {

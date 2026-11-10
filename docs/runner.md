@@ -134,8 +134,7 @@ Three pieces shape the multi-expert dispatch:
   partial-failure narrative at confidence `low` (BOOP-342). A
   degraded classification is surfaced to the author: the narrate
   stage adds a coverage gap, appends a visible footer naming the
-  tier default skill set, and records partial coverage, so the merge
-  signal is at most `medium` (see "The merge signal" below).
+  tier default skill set, and caps review confidence at `medium`.
 
 - **Per-skill brief** — each dispatched skill gets a
   deterministic, facet-specific handoff (zero extra LLM
@@ -489,7 +488,7 @@ small one: when the shape is missing too, the summary says the
 change set's size was never measured rather than that it did not
 need to be. The dispatch carries on either way — the experts still
 run; only the coverage statement is skipped, and the review's
-coverage is partial, because the change set did not get the
+confidence is capped, because the change set did not get the
 coverage a chunked review would have had. The model routing
 (BOOP-309) and the review depth (BOOP-329) still have a size to
 work from.
@@ -540,13 +539,14 @@ files of a failed chunk, the chunks the time budget did not reach,
 and the files the chunk budget never covered are three different
 facts.
 
-The coverage follows the gaps. A chunk that failed entirely, or a file
-the chunk budget never reached, makes coverage partial — a review with
-a hole in it does not claim "high". When **no** chunk ran, coverage is
-failed, the same contract the QUB-1 placeholder uses for a panel that
-failed outright. The experts of a chunk that threw are recorded as
-failed, so the narrator takes the partial-failure path rather than the
-clean "no findings means approval" one.
+The confidence follows the gaps. A chunk that failed entirely caps
+the review's confidence at "medium" — a review with a hole in it does
+not claim "high". When **no** chunk ran, the review is the
+partial-failure case: confidence "low", the same contract the QUB-1
+placeholder uses for a panel that failed outright. The experts of a
+chunk that threw are recorded as failed, so the narrator takes the
+partial-failure path rather than the clean "no findings means
+approval" one.
 
 The chunks run in series and each one runs the whole panel, so the
 dispatch has a **time budget**: `BOOP_CHUNK_TIME_BUDGET_MS` (default
@@ -2364,11 +2364,13 @@ after Karpathy's "80% of the way to ASD-STE100"):
 
 **Hard versus advisory.** A hard rule is one a careful writer rarely
 breaks on purpose; one sighting counts toward the budget. An advisory
-rule is the method's "weak alone": `§14` vague association is the one
-in the set today. Advisory violations are listed for the polisher but
-never count toward the threshold, so a style opinion cannot spend an
-iteration or trip the small-drift band. `countDrift` is the single
-owner of the number; `countAdvisory` reports the rest.
+rule is the method's "weak alone": `§14` vague association and `§18`
+"avoiding is/has" (`serves as`, `stands as`, `boasts`) are advisory,
+because a technical sentence can use them accurately. Advisory
+violations are listed for the polisher but never count toward the
+threshold, so a style opinion cannot spend an iteration or trip the
+small-drift band. `countDrift` is the single owner of the number;
+`countAdvisory` reports the rest.
 
 **Markdown is protected.** `proseLines` masks fenced blocks, inline
 code, link targets, and URLs before any rule runs, so a contraction

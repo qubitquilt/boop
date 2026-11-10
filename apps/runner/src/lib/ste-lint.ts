@@ -115,10 +115,13 @@ const AI_WORDS = [
   "unlock",
   "testament",
   "tapestry",
-  "boasts",
-  "serves as",
-  "stands as",
 ] as const;
+
+// §18 "avoiding is/has" words. These are accurate in a technical
+// sense ("the probe serves as the readiness gate"), so they are
+// advisory: the polisher fixes one only when it is already rewriting
+// the span, and a hard drift count never forces the rewrite.
+const ADVISORY_AI_WORDS = ["serves as", "stands as", "boasts"] as const;
 
 // Pass 1 §n patterns. Each pattern is a tell a careful writer rarely
 // produces on purpose, so it is hard by default. §14 is the method's
@@ -297,6 +300,63 @@ function sentencesOf(line: string): string[] {
     .filter(Boolean);
 }
 
+// The imperative openers STE treats as an instruction. The distinction
+// is what makes the two caps meaningful: an instruction gets 22 words,
+// a description 27. Without it the 27 branch is unreachable.
+const IMPERATIVE_OPENERS = new Set([
+  "add",
+  "apply",
+  "attach",
+  "click",
+  "close",
+  "configure",
+  "connect",
+  "copy",
+  "create",
+  "delete",
+  "disconnect",
+  "do",
+  "download",
+  "edit",
+  "enter",
+  "examine",
+  "find",
+  "get",
+  "give",
+  "install",
+  "keep",
+  "let",
+  "make",
+  "measure",
+  "monitor",
+  "move",
+  "open",
+  "push",
+  "pull",
+  "put",
+  "read",
+  "remove",
+  "replace",
+  "restart",
+  "run",
+  "select",
+  "send",
+  "set",
+  "start",
+  "stop",
+  "turn",
+  "type",
+  "update",
+  "upload",
+  "use",
+  "write",
+]);
+
+function isInstruction(sentence: string): boolean {
+  const first = (sentence.match(/[A-Za-z][A-Za-z'-]*/)?.[0] ?? "").toLowerCase();
+  return IMPERATIVE_OPENERS.has(first);
+}
+
 // Pass 2 S2. Table rows, headings, and list items are skipped
 // because their length is a layout fact, not a prose fact.
 function lintSentenceLength(lines: string[]): Violation[] {
@@ -305,23 +365,16 @@ function lintSentenceLength(lines: string[]): Violation[] {
     if (isStructuralLine(line)) continue;
     for (const sentence of sentencesOf(line)) {
       const words = countWords(sentence);
-      if (words > MAX_SENTENCE_WORDS_INSTRUCTION) {
+      const limit = isInstruction(sentence)
+        ? MAX_SENTENCE_WORDS_INSTRUCTION
+        : MAX_SENTENCE_WORDS_DESCRIPTIVE;
+      if (words > limit) {
         violations.push({
           kind: "long-sentence",
           rule: "S2",
           weight: "hard",
           words,
-          limit: MAX_SENTENCE_WORDS_INSTRUCTION,
-          preview: sentence.slice(0, 80),
-          hint: "split the sentence at its natural break",
-        });
-      } else if (words > MAX_SENTENCE_WORDS_DESCRIPTIVE) {
-        violations.push({
-          kind: "long-sentence",
-          rule: "S2",
-          weight: "hard",
-          words,
-          limit: MAX_SENTENCE_WORDS_DESCRIPTIVE,
+          limit,
           preview: sentence.slice(0, 80),
           hint: "split the sentence at its natural break",
         });
@@ -371,7 +424,9 @@ function lintParagraphLength(lines: string[]): Violation[] {
 function lintDashes(lines: string[]): Violation[] {
   const out: Violation[] = [];
   for (const line of lines) {
-    if (isStructuralLine(line)) continue;
+    // A dash in a table cell or a bullet is prose and counts. Only a
+    // heading is a label rather than a sentence.
+    if (/^#{1,6}\s/.test(line.trim())) continue;
     if (/[—–]|\s--\s/.test(line)) {
       out.push({
         kind: "dash",
@@ -425,16 +480,26 @@ function lintTells(lines: string[]): Violation[] {
   return out;
 }
 
-function lintAiWords(text: string): string[] {
-  const found: string[] = [];
-  for (const word of AI_WORDS) {
-    const escaped = word.replace(/\s+/g, "\\s+");
-    const re = new RegExp(`\\b${escaped}\\b`, "gi");
-    const matches = text.match(re);
-    if (matches) {
-      for (const m of matches) found.push(m);
+function lintAiWords(
+  text: string,
+): Array<{ match: string; weight: SteWeight; rule: string }> {
+  const found: Array<{ match: string; weight: SteWeight; rule: string }> = [];
+  const scan = (
+    words: readonly string[],
+    weight: SteWeight,
+    rule: string,
+  ): void => {
+    for (const word of words) {
+      const escaped = word.replace(/\s+/g, "\\s+");
+      const re = new RegExp(`\\b${escaped}\\b`, "gi");
+      const matches = text.match(re);
+      if (matches) {
+        for (const m of matches) found.push({ match: m, weight, rule });
+      }
     }
-  }
+  };
+  scan(AI_WORDS, "hard", "§12");
+  scan(ADVISORY_AI_WORDS, "advisory", "§18");
   return found;
 }
 
@@ -471,9 +536,9 @@ export function lint(text: string | null | undefined, surface: string = "text"):
   for (const m of lintAiWords(joined)) {
     violations.push({
       kind: "marketing-adjective",
-      rule: "§12",
-      weight: "hard",
-      match: m,
+      rule: m.rule,
+      weight: m.weight,
+      match: m.match,
       hint: "cut the word or replace it with the plain fact",
     });
   }
