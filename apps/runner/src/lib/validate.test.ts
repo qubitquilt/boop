@@ -5,6 +5,7 @@ import {
   defaultValidateFindings,
   applyVerdicts,
   VALIDATOR_FALLBACK_REASON,
+  EXTERNAL_CLAIM_REJECT_REASON,
 } from "./validate.ts";
 import type { Finding, FindingVerdict } from "../types.ts";
 
@@ -20,13 +21,18 @@ function finding(over: Partial<Finding> = {}): Finding {
 }
 
 // BOOP-92: the validator no longer parses a JSON verdict array.
-// Fixtures inject `deps.decide` and answer the three questions the
+// Fixtures inject `deps.decide` and answer the four questions the
 // validator asks per finding (`v_<i>` verdict, `s_<i>` severity,
-// `e_<i>` evidence).
+// `e_<i>` evidence, `x_<i>` external-fact citation).
 
 /** A served response answering every question the request carried. */
 function answered(
-  perFinding: Array<{ verdict?: string; severity?: string; evidence?: number }>,
+  perFinding: Array<{
+    verdict?: string;
+    severity?: string;
+    evidence?: number;
+    external?: string;
+  }>,
   usage = { input_tokens: 100, output_tokens: 10, cost: 0.0001 },
 ) {
   const answers: Record<string, unknown> = {};
@@ -39,6 +45,13 @@ function answered(
     };
     answers[`s_${i}`] = { type: "choice", choice: spec.severity ?? "follow-up", confidence: 0.8 };
     answers[`e_${i}`] = { type: "noul", noul: spec.evidence ?? 0.9 };
+    // BOOP-472: the external-fact question. Default keeps a finding
+    // with no external claim untouched, like a served `no_external_claim`.
+    answers[`x_${i}`] = {
+      type: "choice",
+      choice: spec.external ?? "no_external_claim",
+      confidence: 0.9,
+    };
   });
   return {
     answers,
@@ -291,6 +304,158 @@ test("a finding whose evidence noul is under threshold stays confirmed", async (
   assert.ok(logs.some((m) => m.includes("not grounded")));
 });
 
+// --- BOOP-472: the external-fact evidence rule ----------------------------
+//
+// The 20261102-150555 bench retro (§4.7): 2 of 4 novel false positives
+// asserted third-party product behavior (a Codex skill-discovery path,
+// the Codex custom-agent format) with no in-repo evidence. The
+// validator's `x_<i>` question rejects the unmarked, uncited shape.
+
+const codexStyleFinding = () =>
+  finding({
+    id: "X1",
+    expert: "doc-accuracy",
+    severity: "follow-up",
+    title: "Custom agent format mismatch",
+    body:
+      "Codex custom agents use TOML, but this parser expects JSON. " +
+      "The agent file will fail to load.",
+  });
+
+test("an uncited external-fact claim is rejected at validation (BOOP-472)", async () => {
+  const findings = [codexStyleFinding()];
+  const deps = {
+    log: () => {},
+    errlog: () => {},
+    decide: async () => answered([{ verdict: "confirmed", external: "uncited" }]),
+  };
+  const verdicts = await defaultValidateFindings(findings, baseCtx(), deps);
+  assert.equal(verdicts.length, 1);
+  assert.equal(verdicts[0].verdict, "rejected");
+  assert.equal(verdicts[0].reason, EXTERNAL_CLAIM_REJECT_REASON);
+});
+
+test("an uncited external claim is rejected even when in-repo evidence is thin (BOOP-472)", async () => {
+  // The external-fact gate runs before the grounding gate: a third-party
+  // claim is exactly the case where the evidence pack has nothing, and
+  // the explicit `uncited` judgment is not the "no signal" answer the
+  // grounding gate protects.
+  const findings = [codexStyleFinding()];
+  const deps = {
+    log: () => {},
+    errlog: () => {},
+    decide: async () => answered([{ verdict: "confirmed", evidence: 0.1, external: "uncited" }]),
+  };
+  const verdicts = await defaultValidateFindings(findings, baseCtx(), deps);
+  assert.equal(verdicts[0].verdict, "rejected");
+  assert.equal(verdicts[0].reason, EXTERNAL_CLAIM_REJECT_REASON);
+});
+
+test("an uncited external claim is moved to rejected findings with the validator prefix", async () => {
+  const findings = [codexStyleFinding()];
+  const deps = {
+    log: () => {},
+    errlog: () => {},
+    decide: async () => answered([{ external: "uncited" }]),
+  };
+  const verdicts = await defaultValidateFindings(findings, baseCtx(), deps);
+  const out = applyVerdicts(findings, verdicts);
+  assert.equal(out.kept.length, 0, "the uncited claim must not reach the narrator");
+  assert.equal(out.rejected.length, 1);
+  assert.equal(out.rejected[0].reject_stage, "validator.rejected");
+  assert.match(out.rejected[0].rejected_reason ?? "", /uncited external-fact claim/);
+});
+
+test("an external claim with a repo citation survives (BOOP-472)", async () => {
+  const findings = [
+    finding({
+      id: "X2",
+      body:
+        "AGENTS.md documents that Codex discovers user-level skills in " +
+        "`~/.agents/skills`; this PR writes them to `.agents/` in the repo, " +
+        "so discovery misses them.",
+    }),
+  ];
+  const deps = {
+    log: () => {},
+    errlog: () => {},
+    decide: async () => answered([{ verdict: "confirmed", external: "cited" }]),
+  };
+  const verdicts = await defaultValidateFindings(findings, baseCtx(), deps);
+  assert.equal(verdicts[0].verdict, "confirmed");
+});
+
+test("an external claim marked as an assumption survives (BOOP-472)", async () => {
+  const findings = [
+    finding({
+      id: "X3",
+      body:
+        "Assumption: Codex custom agents use TOML. If so, this JSON parser " +
+        "rejects the file. Unable to verify — need the agent format docs.",
+    }),
+  ];
+  const deps = {
+    log: () => {},
+    errlog: () => {},
+    decide: async () => answered([{ verdict: "confirmed", external: "assumption" }]),
+  };
+  const verdicts = await defaultValidateFindings(findings, baseCtx(), deps);
+  assert.equal(verdicts[0].verdict, "confirmed");
+});
+
+test("a finding with no external claim keeps its verdict (BOOP-472)", async () => {
+  const findings = [finding({ id: "Y1" })];
+  const deps = {
+    log: () => {},
+    errlog: () => {},
+    decide: async () => answered([{ verdict: "confirmed", external: "no_external_claim" }]),
+  };
+  const verdicts = await defaultValidateFindings(findings, baseCtx(), deps);
+  assert.equal(verdicts[0].verdict, "confirmed");
+});
+
+test("the external-fact question rides the request with its criteria", async () => {
+  let questions: Record<string, { type: string; criteria?: Record<string, string> }> = {};
+  const deps = {
+    log: () => {},
+    errlog: () => {},
+    decide: async (req: { questions: Record<string, never> }) => {
+      questions = req.questions as typeof questions;
+      return answered([{}]);
+    },
+  };
+  await defaultValidateFindings([finding()], baseCtx(), deps);
+  const x = questions["x_0"];
+  assert.ok(x, "the x_0 question must be asked");
+  assert.equal(x.type, "choice");
+  assert.deepEqual(Object.keys(x.criteria ?? {}), [
+    "no_external_claim",
+    "cited",
+    "assumption",
+    "uncited",
+  ]);
+  assert.match(x.criteria?.uncited ?? "", /unmarked, uncited external claim/);
+});
+
+test("an absent external-fact answer changes nothing (fail-forward)", async () => {
+  // A response that omits x_0 entirely must not reject or drop the
+  // finding — the rule only fires on an explicit `uncited` choice.
+  const findings = [codexStyleFinding()];
+  const deps = {
+    log: () => {},
+    errlog: () => {},
+    decide: async () => {
+      const served = answered([{ verdict: "confirmed" }]) as {
+        answers: Record<string, unknown>;
+      };
+      delete served.answers["x_0"];
+      return served;
+    },
+  };
+  const verdicts = await defaultValidateFindings(findings, baseCtx(), deps);
+  assert.equal(verdicts[0].verdict, "confirmed");
+});
+
 test("the 40-finding cap truncates; the 41st finding never gets a question", async () => {
   let asked = 0;
   const findings = Array.from({ length: 45 }, (_, i) =>
@@ -305,8 +470,8 @@ test("the 40-finding cap truncates; the 41st finding never gets a question", asy
     },
   };
   const verdicts = await defaultValidateFindings(findings, baseCtx(), deps);
-  // 40 findings × 3 questions.
-  assert.equal(asked, 120);
+  // 40 findings × 4 questions (verdict, severity, evidence, external-fact).
+  assert.equal(asked, 160);
   assert.equal(verdicts.length, 45, "every finding still gets a verdict");
   for (const v of verdicts.slice(40)) {
     assert.equal(v.verdict, "confirmed");
@@ -500,7 +665,18 @@ test("challenge questions put evidence before verdict before severity, for every
     },
   };
   await defaultValidateFindings([finding({ id: "A" }), finding({ id: "B" })], baseCtx(), deps);
-  assert.deepEqual(keys, ["e_0", "e_1", "v_0", "v_1", "s_0", "s_1"]);
+  // BOOP-472 adds the external-fact question to the evidence half, so
+  // it lands after `e_` and before the verdict.
+  assert.deepEqual(keys, [
+    "e_0",
+    "e_1",
+    "x_0",
+    "x_1",
+    "v_0",
+    "v_1",
+    "s_0",
+    "s_1",
+  ]);
   assert.match(
     String(criteria.rejected),
     /deleting a right one destroys a finding silently/,

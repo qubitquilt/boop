@@ -198,6 +198,30 @@ export const VERDICT_CRITERIA: Record<string, string> = {
     "It is real but the reported severity overstates the risk; pair it with the correct severity. Do not revise a protected-subject finding downward on style grounds.",
 };
 
+// BOOP-472: the external-fact evidence rule. A finding that claims
+// behavior of a tool, service, protocol, or file format not defined in
+// the diff must cite in-repo evidence (config, docs, lockfile, vendored
+// source) or be marked as an assumption. The 20261102-150555 bench
+// retro (§4.7) traced 2 of 4 novel false positives to unmarked,
+// uncited external claims (a Codex skill-discovery path and a Codex
+// config format), so the challenge pass asks this per finding and an
+// `uncited` answer rejects the finding.
+export const EXTERNAL_CLAIM_CRITERIA: Record<string, string> = {
+  no_external_claim:
+    "The finding asserts no behavior of an external tool, service, protocol, or file format; it is grounded entirely in this diff or repository.",
+  cited:
+    "The finding asserts external behavior AND cites the in-repo evidence for it (config, docs, lockfile, vendored source, or the diff itself).",
+  assumption:
+    "The finding asserts external behavior AND explicitly marks the claim as an assumption rather than verified fact.",
+  uncited:
+    "The finding asserts external behavior with NO in-repo citation and NO assumption label — an unmarked, uncited external claim.",
+};
+
+// The rejection reason stamped on a finding the external-fact question
+// failed. A distinct string so a retrospective can count external-claim
+// rejections separately from the generic challenge rejections.
+export const EXTERNAL_CLAIM_REJECT_REASON = "uncited external-fact claim";
+
 // The four severities, as an ordered-ish choice. Applied only
 // when the verdict is `revised`, matching the existing contract.
 const SEVERITY_CRITERIA: Record<string, string> = {
@@ -313,6 +337,20 @@ function buildValidateQuestions(
   });
   state.findings.forEach((_finding, index) => {
     const ref = `\`findings[${index}]\``;
+    questions[`x_${index}`] = {
+      type: "choice",
+      instructions:
+        `For the finding at ${ref}: does it assert how an external tool, ` +
+        "service, protocol, or file format behaves — something NOT defined " +
+        "in this diff? If so, does the finding cite the in-repo evidence " +
+        "(config, docs, lockfile, vendored source) for that claim, or mark " +
+        "the claim as an assumption? An unmarked, uncited external claim " +
+        "fails validation.",
+      criteria: EXTERNAL_CLAIM_CRITERIA,
+    };
+  });
+  state.findings.forEach((_finding, index) => {
+    const ref = `\`findings[${index}]\``;
     questions[`v_${index}`] = {
       type: "choice",
       instructions: `For the finding at ${ref}, decide whether it is real and actionable. Challenge it — do not rubber-stamp it. Only remove what the evidence proves wrong.`,
@@ -394,6 +432,30 @@ async function llmPass(
     const verdict = readVerdict(choiceAnswer);
     if (!verdict) {
       verdicts.push({ id: finding.id, verdict: "confirmed", reason: VALIDATOR_FALLBACK_REASON });
+      return;
+    }
+    // BOOP-472: the external-fact evidence rule. A finding that asserts
+    // external behavior without citing in-repo evidence or marking an
+    // assumption is the novel-false-positive shape the 20261102-150555
+    // retro isolated — it fails validation here, so it never reaches the
+    // narrator. This runs BEFORE the grounding gate on purpose: an
+    // external claim is exactly the case where the in-repo evidence is
+    // absent, and an explicit `uncited` answer is a positive judgment,
+    // not the "no signal" answer that gate protects. An absent or
+    // non-`uncited` answer changes nothing (fail-forward).
+    const externalAnswer = response.answers[`x_${index}`];
+    if (
+      externalAnswer?.type === "choice" &&
+      externalAnswer.choice === "uncited"
+    ) {
+      deps.log?.("validate", "finding asserts an uncited external fact; rejected", {
+        id: finding.id,
+      });
+      verdicts.push({
+        id: finding.id,
+        verdict: "rejected",
+        reason: EXTERNAL_CLAIM_REJECT_REASON,
+      });
       return;
     }
     // A finding the model could not ground is not evidence of a

@@ -175,6 +175,13 @@ Three pieces shape the multi-expert dispatch:
   The pack is evidence, never a verdict: the validator still
   decides, and a finding whose evidence does not clear the
   threshold stays confirmed (fail-forward).
+  **BOOP-472:** the challenge also asks, per finding, whether it
+  asserts how an external tool, service, protocol, or file format
+  behaves. Such a claim must cite in-repo evidence (config, docs,
+  lockfile, vendored source) or be marked as an assumption; an
+  unmarked, uncited claim is rejected as
+  `validator: uncited external-fact claim` instead of reaching the
+  narrator.
 
 - **Adversary pass (BOOP-317)** — after meta-review, one
   independent skeptical pass (`apps/runner/src/lib/adversary.ts`)
@@ -1818,7 +1825,7 @@ Two shapes in the API docs are load-bearing and easy to get wrong:
   assuming them.
 - **Every question in a request is evaluated independently
   against the same `state`.** That is what lets the validator ask
-  three questions per finding and pay for one round trip.
+  four questions per finding and pay for one round trip.
 
 **Where it is used.** `classify.ts` (BOOP-91) asks `pr_type` over
 the seven `PR_TYPES` and `skills` over the 28 registry names, and
@@ -1826,7 +1833,10 @@ takes the top three by returned probability. `validate.ts`
 (BOOP-92) asks `v_<i>` / `s_<i>` / `e_<i>` per finding; the third
 question — "is there enough evidence to judge this?" — is the point.
 The old prompt had no way to say "no signal", so a rubber-stamping
-model had to fake a `confirmed` to express it.
+model had to fake a `confirmed` to express it. BOOP-472 adds
+`x_<i>`: does the finding assert external-fact behavior, and is
+that claim cited in-repo or marked as an assumption? An `uncited`
+answer rejects the finding.
 
 **Backstops (BOOP-93).** Four decisions already existed as strings
 recovered by regex or silent default: the narrator's confidence line,

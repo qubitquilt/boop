@@ -3175,6 +3175,40 @@ test("buildBoopPrompt strips YAML frontmatter from skill and review skills", asy
   assert.match(prompt, /contract body/);
 });
 
+// BOOP-472: the external-fact evidence rule must reach the narrator.
+// The multi-skill prompt does not inline the shared contract (it carries
+// only the dispatched skills), so the narrator's own Rules list is where
+// the instruction lands. Assert the shipped prompt text, not a fixture.
+test("buildBoopPrompt carries the external-fact evidence rule (BOOP-472)", async () => {
+  const fakeFs = makeFakeFs({
+    [`${paths.configSrc}/skills/boop/SKILL.md`]: "skill\n",
+  });
+  const prompt = await buildBoopPrompt(baseCtx, { fs: fakeFs, execFile: () => {}, paths, log: () => {}, ...fastRetries });
+  assert.match(prompt, /External facts:/);
+  assert.match(prompt, /cite in-repo evidence \(config, docs, lockfile, vendored source\)/);
+  assert.match(prompt, /marked as an assumption/);
+  assert.match(prompt, /An unmarked, uncited external claim fails validation/);
+});
+
+// BOOP-472: the shared contract every expert inherits must carry the same
+// rule, so experts stop producing the shape instead of only having it
+// filtered. This reads the real catalog file from the repo.
+test("the shared review contract carries the external-fact rule (BOOP-472)", () => {
+  const contract = readFileSync(
+    fileURLToPath(
+      new URL(
+        "../../../../apps/k8s/base/runner-config/skills/boop/review/_contract.md",
+        import.meta.url,
+      ),
+    ),
+    "utf8",
+  );
+  assert.match(contract, /## External facts/);
+  assert.match(contract, /config, docs, lockfile, vendored source/);
+  assert.match(contract, /marked as an assumption/);
+  assert.match(contract, /unmarked, uncited external claim fails\s+validation/);
+});
+
 test("buildBoopPrompt source preserves H5 ordering invariant", () => {
   // Lock the marker ordering at the source level too — even if a
   // future refactor extracts buildBoopPrompt's body to a helper, the

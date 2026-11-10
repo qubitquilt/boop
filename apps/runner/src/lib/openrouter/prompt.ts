@@ -613,6 +613,19 @@ export async function buildBoopPrompt(ctx: Ctx, deps: Deps): Promise<string> {
       "and the observation — no tier, no tier-prefixed id (B/F/O/Q), no " +
       "line number. Emit that section only when it has content. The " +
       "findings table and its tiers stay for files this PR changes.",
+    // BOOP-472: the external-fact evidence rule. The 20261102-150555
+    // bench retro (§4.7) traced 2 of 4 novel false positives to
+    // unmarked claims about third-party product behavior (a Codex
+    // skill-discovery path and a Codex config format). The narrator
+    // carries the rule itself because the multi-skill prompt does not
+    // inline the shared contract; the validator (validate.ts) rejects
+    // the unmarked, uncited shape that slips through.
+    "- External facts: a finding that claims behavior of a tool, service, " +
+      "protocol, or file format not defined in this diff must cite " +
+      "in-repo evidence (config, docs, lockfile, vendored source) or be " +
+      "marked as an assumption. An unmarked, uncited external claim " +
+      "fails validation — drop it or rewrite it as an explicit " +
+      "assumption.",
     "- Don't include empty SUMMARY or INLINE COMMENTS sections.",
     "- The CONFIDENCE line is the merge signal: `high` if no Blocking " +
       "findings and full coverage, `medium` if Follow-ups only, `low` " +

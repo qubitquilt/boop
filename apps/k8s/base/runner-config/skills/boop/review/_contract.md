@@ -55,6 +55,16 @@ When context is too thin to judge, write one line in the finding body:
 "Unable to verify — [concern]. To confirm, need [specific file, caller,
 or fixture]." Do not invent findings.
 
+## External facts
+
+A finding that asserts how an external tool, service, protocol, or file
+format behaves — anything not defined in this diff — must cite the
+in-repo evidence it rests on (config, docs, lockfile, vendored source)
+or be explicitly marked as an assumption ("Assumption: <claim> — not
+verified in this repo"). An unmarked, uncited external claim fails
+validation and is dropped. If the repository does not ground the claim,
+cite it or label it; do not state a third party's behavior as fact.
+
 ## Non-issues
 
 Every audit ends with a **Non-Issues (explicitly verified)** note: one
