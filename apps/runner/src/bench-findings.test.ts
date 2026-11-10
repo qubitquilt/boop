@@ -745,6 +745,9 @@ function realAdapterOutput() {
       join(dir, "pr.json"),
       JSON.stringify({ ...MANIFEST_RECORD, repo: `${MANIFEST_RECORD.repo}.git` }),
     );
+    // Deliberately case-fold RB_NWO while pr.json keeps the manifest's
+    // mixed case: the intake match is case-insensitive, but its URL
+    // canonicalization must preserve casing from pr.json, not fallback.
     const env: NodeJS.ProcessEnv = {
       RB_NWO: "pierrejanineh/techdebtmcp",
       RB_PR_NUMBER: String(MANIFEST_RECORD.pr_number),
@@ -775,8 +778,9 @@ function realAdapterOutput() {
           { id: "R-1", expert: "regression-hunter", severity: "blocking", title: "t", body: "expert body", path: "src/pool.ts", line: 42 },
           // Anchored where the narrator never inlined — merged from the pool.
           { id: "R-2", expert: "regression-hunter", severity: "follow-up", title: "t", body: "The lock is released twice on the error path.", path: "src/other.ts", line: 30 },
-          // Beyond EOF in the staged checkout; the adapter must drop it.
-          { id: "R-3", expert: "regression-hunter", severity: "follow-up", title: "t", body: "This line does not exist at RB_HEAD.", path: "src/other.ts", line: 500 },
+          // R-3 is exactly at EOF and must be kept; R-4 is one past EOF and must be dropped.
+          { id: "R-3", expert: "regression-hunter", severity: "follow-up", title: "t", body: "Last line exists at RB_HEAD.", path: "src/other.ts", line: 60 },
+          { id: "R-4", expert: "regression-hunter", severity: "follow-up", title: "t", body: "This line does not exist at RB_HEAD.", path: "src/other.ts", line: 61 },
         ],
       }),
     });
@@ -851,32 +855,35 @@ test("JUDGING_INPUT file: every written path is repository-relative, forward-sla
   assert.ok(written.findings.some((row) => row.file === "src/other.ts"));
 });
 
-test("JUDGING_INPUT lines: start_line and end_line are positive integers at pr.head with end >= start", async () => {
+test("JUDGING_INPUT lines: start_line and end_line are positive integers at the contract-provided RB_REPO with end >= start", async () => {
   const { written, result } = await realAdapterOutput();
   for (const row of written.findings) {
     assert.ok(Number.isInteger(row.start_line) && row.start_line >= 1, `${row.file}: start_line`);
     assert.ok(Number.isInteger(row.end_line) && row.end_line >= 1, `${row.file}: end_line`);
     assert.ok(row.end_line >= row.start_line, `${row.file}: end >= start`);
   }
-  // The staged checkout has 60 lines in each file. A kept pool finding
-  // at line 500 on src/other.ts must fail the adapter's real EOF probe
-  // and never reach the written findings. This assertion fails if the
-  // probe is removed or stops filtering beyond-EOF anchors.
-  assert.equal(
-    written.findings.some((row) => row.file === "src/other.ts" && row.start_line === 500),
-    false,
-    "line 500 is beyond EOF at RB_HEAD and must not be serialized",
-  );
-  assert.equal(result.keptWithAnchor, 2, "the line-500 finding must not count as anchored at RB_HEAD");
-  // The multi-line snippet window survives the write; valid pool and
-  // inline findings retain their expected line ranges.
+  // The contract supplies RB_REPO at RB_HEAD; this fixture stages the
+  // corresponding 60-line content. Pin both sides of the actual boundary:
+  // R-3 at line 60 is kept, while R-4 at line 61 is dropped. The local
+  // adapter probe reads RB_REPO; it does not independently verify Git HEAD.
   assert.deepEqual(
     written.findings.map((row) => [row.file, row.start_line, row.end_line]),
     [
       ["src/pool.ts", 42, 45],
       ["src/other.ts", 7, 7],
       ["src/other.ts", 30, 30],
+      ["src/other.ts", 60, 60],
     ],
+  );
+  assert.equal(
+    written.findings.some((row) => row.file === "src/other.ts" && row.start_line === 61),
+    false,
+    "R-4 is one past EOF and must not be serialized",
+  );
+  assert.equal(
+    result.keptWithAnchor,
+    3,
+    "R-1 (inline-covered), R-2 (merged), and R-3 (line 60) are anchored; R-4 (line 61) is not",
   );
 });
 
@@ -909,7 +916,8 @@ test("JUDGING_INPUT findings: an empty review writes [] accepted by the judge an
     const repo = join(dir, "repo");
     await mkdir(repo, { recursive: true });
     const env: NodeJS.ProcessEnv = {
-      RB_NWO: "pierrejanineh/techdebtmcp",
+      // No pr.json on this path: fallback must preserve manifest-provided casing.
+      RB_NWO: "PierreJanineh/TechDebtMCP",
       RB_PR_NUMBER: String(MANIFEST_RECORD.pr_number),
       RB_BASE: MANIFEST_RECORD.base,
       RB_HEAD: MANIFEST_RECORD.head,
@@ -929,6 +937,7 @@ test("JUDGING_INPUT findings: an empty review writes [] accepted by the judge an
     assert.deepEqual(written.findings, []);
     assert.deepEqual(validateBenchFindingsFile(written), []);
     assert.deepEqual(mirroredContainerPathViolations(written), []);
+    assert.equal(written.pr.repo, MANIFEST_RECORD.repo, "without pr.json, RB_NWO supplies the manifest's mixed-case repo");
     assert.equal(written.pr.head, MANIFEST_RECORD.head);
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -940,18 +949,11 @@ test("mirrored try-agent.sh container rules: the written file passes the local a
   assert.deepEqual(mirroredContainerPathViolations(written), []);
 });
 
-test("documented BOOP-406 gap: the local container-rule mirror omits repo/base while strict validation rejects them", async () => {
+test("JUDGING_INPUT pr.repo/pr.base: the strict validator rejects a missing URL and a truncated SHA", async () => {
   const { written } = await realAdapterOutput();
   const corrupted = structuredClone(written);
-  corrupted.pr.repo = "PierreJanineh/TechDebtMCP"; // bare nwo — absent from the mirrored container subset
-  corrupted.pr.base = MANIFEST_RECORD.head.slice(0, 7); // short SHA — absent from the mirrored container subset
-  // This documents the gap stated by the ReviewBench
-  // scripts/try-agent.sh acceptance check (BOOP-406 source,
-  // 2026-10-19); it does not execute that upstream script. If the
-  // external check adds repo/base validation, update this mirror and
-  // assertion in the same change.
-  assert.deepEqual(mirroredContainerPathViolations(corrupted), []);
-  // The runner's judge-strict contract continues to reject both defects.
+  corrupted.pr.repo = "PierreJanineh/TechDebtMCP";
+  corrupted.pr.base = MANIFEST_RECORD.head.slice(0, 7);
   assert.deepEqual(
     validateBenchFindingsFile(corrupted).filter((v) => v.includes("pr.repo") || v.includes("pr.base")),
     ["pr.repo is not an upstream GitHub repository URL", "pr.base is not a 40-character hex SHA"],

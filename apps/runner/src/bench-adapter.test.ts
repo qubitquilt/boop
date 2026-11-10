@@ -584,6 +584,9 @@ test("the written file carries exactly the contract's keys, with pr equal to the
       }),
     );
     const env = baseEnv({
+      // Deliberately case-fold RB_NWO while pr.json keeps the manifest's
+      // mixed case: readBenchPrJson must match case-insensitively, and
+      // the serialized URL must come from pr.json rather than fallback.
       RB_NWO: "pierrejanineh/techdebtmcp",
       RB_PR_NUMBER: "135",
       RB_REPO: repo,
