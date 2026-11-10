@@ -39,16 +39,30 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-repo_root="$(cd "$(dirname "$0")/../.." && pwd)"
+# The repo root is three levels up from this script (apps/runner/scripts).
+# BOOP-462: this was `../..`, which resolves to apps/ -- one level short --
+# so the skill-catalog staging looked for apps/apps/k8s/... and the build
+# never got as far as the image. The script had never been run: BOOP-410's
+# amd64 build host did not exist until then.
+repo_root="$(cd "$(dirname "$0")/../../.." && pwd)"
 context="${repo_root}/apps/runner"
 staged="${context}/.bench-skills"
 
 cleanup() { rm -rf "${staged}"; }
 trap cleanup EXIT
 
+# The catalog lives outside the build context (apps/k8s/), so it is staged
+# in and removed after. Check the source first: a wrong repo_root would
+# otherwise fail as a confusing "cannot stat apps/apps/k8s/...".
+catalog="${repo_root}/apps/k8s/base/runner-config/skills"
+if [ ! -d "${catalog}" ]; then
+  echo "skill catalog not found: ${catalog}" >&2
+  exit 1
+fi
+
 echo "== staging the skill catalog into the build context"
 rm -rf "${staged}"
-cp -R "${repo_root}/apps/k8s/base/runner-config/skills" "${staged}"
+cp -R "${catalog}" "${staged}"
 
 echo "== building ${tag} (linux/amd64, target bench)"
 build_args=(buildx build --platform linux/amd64 --target bench -f "${context}/Dockerfile" -t "${tag}" "${context}")
