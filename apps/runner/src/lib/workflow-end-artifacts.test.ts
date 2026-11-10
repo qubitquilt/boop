@@ -14,7 +14,7 @@ import { pickModel } from "./agents_config.ts";
 import { makeArtifactRecorder } from "../../scripts/artifact-octokit.ts";
 import { writeArtifact } from "../../scripts/artifact-writer.ts";
 import type { Finding } from "../types.ts";
-import { recordingDeps, fakeOctokit, fakeCtx, fakeReview, runTokenadeIndex, LEARNINGS_DOC, runLearnings, retriggerStage, runFraming, ANCHOR_DIFF, DELETION_ONLY_DIFF, anchorBlock, reviewAfterNarrate, runNarrateStage, chunkSelection, ROUTING_BANDS, overflowFixtureState, LONG_TLDR, type AnchorFinding } from "./workflow_test_helpers.ts";
+import { recordingDeps, fakeOctokit, fakeCtx, fakeReview, runStructuralContext, LEARNINGS_DOC, runLearnings, retriggerStage, runFraming, ANCHOR_DIFF, DELETION_ONLY_DIFF, anchorBlock, reviewAfterNarrate, runNarrateStage, chunkSelection, ROUTING_BANDS, overflowFixtureState, LONG_TLDR, type AnchorFinding } from "./workflow_test_helpers.ts";
 
 
 // --- BOOP-356 (PR #719 F2): the composition seam -------------------------
@@ -233,7 +233,7 @@ test("the code-graph briefing log's byte count is bytes, not UTF-16 units (BOOP-
   // multibyte changed file is what puts the distinction in the
   // rendered block: a four-byte character is 2 UTF-16 code units.
   const multibyte = "src/lib/見出し.ts\n";
-  const { deps, state } = await runTokenadeIndex(
+  const { deps, state } = await runStructuralContext(
     { featureFlags: { code_graph: true } },
     {},
     {

@@ -136,14 +136,15 @@ function availableTestsBlock(deps: Deps, state: State): string {
   // untouched. `affectedTests` is computed once in the code-graph
   // sub-stage; here we only render it.
   const affected = state.affectedTests ?? [];
-  if (deps.tokenadeIndexAvailable && affected.length > 0) {
+  const truncated = state.affectedTestsTruncated === true;
+  if (deps.tokenadeIndexAvailable && (affected.length > 0 || truncated)) {
     // Both sections are kept, as two sibling blocks with their own
     // tags. Dropping the manifest list would hide tests the repo
-    // can run; dropping the graph list would put every declared
+    // can run; dropping the index list would put every declared
     // test back on equal footing, which is the status quo this
-    // ticket exists to fix. The graph section says which is which,
-    // so the model can prefer it without losing the other.
-    availableTests = [availableTests, affectedTestsMessage(affected)]
+    // ticket exists to fix. The index section says which is which,
+    // and says when the changed set was capped.
+    availableTests = [availableTests, affectedTestsMessage(affected, { truncated })]
       .filter(Boolean)
       .join("\n");
   }

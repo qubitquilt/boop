@@ -12,7 +12,7 @@ import { affectedTestsMessage } from "./setup.ts";
 import { buildAgentTools } from "./tools.ts";
 import { selectRuleBindings } from "./rules/rules.ts";
 import type { Ctx } from "../types.ts";
-import { recordingDeps, fakeOctokit, fakeCtx, fakeReview, scopeOf, rulesDeps, toolName, promptAdvertises, tokenadeIndexDeps, GIT_SYMBOLS, runTokenadeIndex, productionRunnerCtx, LEARNINGS_DOC, runLearnings, runReflectionStage, runMinedRulesMinerStage } from "./workflow_test_helpers.ts";
+import { recordingDeps, fakeOctokit, fakeCtx, fakeReview, scopeOf, rulesDeps, toolName, promptAdvertises, tokenadeIndexDeps, GIT_SYMBOLS, runStructuralContext, productionRunnerCtx, LEARNINGS_DOC, runLearnings, runReflectionStage, runMinedRulesMinerStage } from "./workflow_test_helpers.ts";
 
 
 test("code-graph sub-stage gates open even when it cannot run", async () => {
@@ -413,7 +413,7 @@ test("reflection sub-stage gates open even when it cannot run", async () => {
 });
 
 test("code-graph sets ctx.tokenadeIndexBlock and state.tokenadeIndexBriefing", async () => {
-  const { ctx, state } = await runTokenadeIndex({ featureFlags: { code_graph: true } });
+  const { ctx, state } = await runStructuralContext({ featureFlags: { code_graph: true } });
   assert.ok(ctx.tokenadeIndexBlock, "expected a rendered block");
   assert.match(ctx.tokenadeIndexBlock, /src\/lib\/git\.ts/);
   assert.equal(state.tokenadeIndexBriefing.symbolCount, 1);
@@ -446,13 +446,13 @@ test("code-graph runs with a production-shaped config (BOOP-396)", async () => {
 });
 
 test("code-graph no-ops silently when the flag is off", async () => {
-  const { ctx, state } = await runTokenadeIndex({ featureFlags: {} });
+  const { ctx, state } = await runStructuralContext({ featureFlags: {} });
   assert.equal(ctx.tokenadeIndexBlock, undefined);
   assert.equal(state.tokenadeIndexBriefing, undefined);
 });
 
 test("code-graph no-ops silently when ctx has no flags at all", async () => {
-  const { ctx } = await runTokenadeIndex({});
+  const { ctx } = await runStructuralContext({});
   assert.equal(ctx.tokenadeIndexBlock, undefined);
 });
 
@@ -565,7 +565,7 @@ test("code-graph no-ops when neither the scope nor the coordinates yield a range
   // BOOP-358: the range comes from the review scope, and from the
   // coordinates when there is no scope. With neither there is nothing
   // to read, and the stage no-ops.
-  const { ctx } = await runTokenadeIndex({
+  const { ctx } = await runStructuralContext({
     featureFlags: { code_graph: true },
     diffRange: undefined,
     prBaseRef: "",

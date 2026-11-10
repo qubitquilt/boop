@@ -267,7 +267,7 @@ export const GIT_SYMBOLS = {
 };
 
 /** Run only the structural sub-stage. */
-export async function runTokenadeIndex(
+export async function runStructuralContext(
   ctxOverrides = {},
   depsOverrides = {},
   symbols = GIT_SYMBOLS,

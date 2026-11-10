@@ -54,7 +54,7 @@
 // be able to edit the manifest mid-review.
 
 import path from "node:path";
-import { INDEX_STATE_DIRS } from "./tokenade_index.ts";
+import { AFFECTED_FILES_CAP, INDEX_STATE_DIRS } from "./tokenade_index.ts";
 import type { Ctx, ExecFileLike, FsLike } from "../types.ts";
 
 // parseSetupYaml is a small YAML subset parser scoped to the
@@ -761,34 +761,47 @@ export function availableTestsMessage(manifest: SetupManifest): string {
 export const AFFECTED_TESTS_CAP = 10;
 
 /**
- * BOOP-110: graph-derived affected tests, appended to the
+ * BOOP-110: structural-index affected tests, appended to the
  * manifest's `<available-tests>` block as a second, distinctly
  * labelled section.
  *
  * Both sections are kept by the caller. The manifest list is what
- * the repo *supports*; the graph list is what this change
+ * the repo *supports*; the index list is what this change
  * *needs*. Neither replaces the other — dropping the manifest list
- * would hide tests the repo can run, and dropping the graph list
+ * would hide tests the repo can run, and dropping the index list
  * would put every declared test back on equal footing, which is
  * the status quo this ticket exists to fix.
+ *
+ * `truncated` says the changed set exceeded the lookup cap, so the
+ * list is a partial answer. The block then says which part was not
+ * analyzed; a partial answer must never read as the whole one.
  *
  * This function owns the cap rather than trusting the caller to
  * slice, so the truncation notice can never disagree with the
  * list it is annotating.
  *
- * Returns "" in every non-useful case (no results, empty input),
- * so the block stays byte-identical to today when there is
- * nothing to say.
+ * Returns "" when there is nothing to say: no results and no
+ * truncation.
  */
-export function affectedTestsMessage(affected: string[]): string {
-  if (affected.length === 0) return "";
+export function affectedTestsMessage(
+  affected: string[],
+  opts: { truncated?: boolean } = {},
+): string {
+  const truncated = opts.truncated === true;
+  if (affected.length === 0 && !truncated) return "";
   const shown = affected.slice(0, AFFECTED_TESTS_CAP);
   const lines: string[] = ["<affected-tests>"];
   lines.push(
-    "Tests the code graph says this PR touches. Prefer these over the",
+    "Tests the structural index says this PR touches. Prefer these over the",
     "declared list above when choosing what to run: that list is what",
-    "the repo supports, this one is what the change actually reaches.",
+    "the repo supports, this one is what the analyzed part of the change reaches.",
   );
+  if (truncated) {
+    lines.push(
+      `NOTE: the changed set exceeded the ${AFFECTED_FILES_CAP}-file lookup cap. ` +
+        "Files past the cap were not analyzed, so tests that depend on them are absent from this list.",
+    );
+  }
   for (const t of shown) {
     lines.push(`- ${t}`);
   }

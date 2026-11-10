@@ -85,7 +85,7 @@ import {
   checkpointSubStage,
   ciArtifactSubStage,
   classifySubStage,
-  tokenadeIndexSubStage,
+  structuralContextSubStage,
   learningsSubStage,
   obligationsSubStage,
   prNarrativeSubStage,
@@ -551,7 +551,7 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     retryable: false,
     failureMode: "forward",
     gate: openGate,
-    run: tokenadeIndexSubStage,
+    run: structuralContextSubStage,
   },
   {
     id: "learnings",

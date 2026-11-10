@@ -3205,17 +3205,22 @@ runs, so setup output cannot land in the index. It is gated by the
   `query <symbol> --json` gives the definitions and up to five callers by
   name, with the caller total. A definition is kept only when it lives in the
   changed file that supplied the basename, so an unrelated same-named symbol
-  elsewhere is not presented as context. The block renders counts and paths,
-  never source, and is capped at 4 KB in bytes. A lookup that fails is counted
-  separately from a symbol the index does not know. The `<code-graph>` tag
-  name is historical.
+  elsewhere is not presented as context. Callers are name-keyed by the CLI;
+  when several definitions share the name, the rendered line says they are
+  matched across those definitions. The block renders counts and paths, never
+  source, and is capped at 4 KB in bytes. A lookup that fails is counted
+  separately from a symbol the index does not know, and an all-failed run
+  renders a short "structural context is unavailable" block instead of
+  silence. The `<code-graph>` tag name is historical.
 - **Affected tests.** `impact <file>... --json` gives each changed file's
   dependents. Dependents whose paths look like tests are the affected tests:
   `*.test.*`, `*.spec.*`, `*_test.go|py|rb`, `test_*.py`, `*_spec.rb`, and
   anything under `test/`, `tests/` or `__tests__/`. Changed test files are
-  included, including ones past the 500-file query cap; a capped run logs
-  that the tail was not analyzed. A failed `impact` call reports no affected
-  tests and logs the failure, rather than presenting a partial list.
+  included, including ones past the 500-file query cap. A capped run carries
+  the same "not analyzed past the cap" caveat into the narrator's
+  `<affected-tests>` block, not just the run log. A failed `impact` call
+  reports no affected tests and logs the failure, rather than presenting a
+  partial list.
 - **`code_search` tool.** Registered only when the index was built for this
   run. It returns the definitions and callers of one symbol, with the caller
   total. It does not report callees: the index has no callee answer, so the

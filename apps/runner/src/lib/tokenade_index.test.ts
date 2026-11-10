@@ -5,7 +5,7 @@ import {
   AFFECTED_FILES_CAP,
   buildTokenadeBriefing,
   buildTokenadeIndex,
-  changedFileSymbols,
+  basenameSymbolCandidates,
   INDEX_STATE_DIRS,
   isTestPath,
   tokenadeAffectedTests,
@@ -183,6 +183,9 @@ test("a Unicode identifier is a valid name; a leading dash never is", async () =
 test("a malformed query payload is treated as absent", async () => {
   const { fn } = stubExec({ query: "not json at all" });
   assert.equal(await tokenadeRelation(fn, REPO, "x"), null);
+  // A well-formed JSON object that lacks `hits` is a failed answer, not
+  // a symbol the index does not know.
+  assert.equal((await tokenadeLookup(stubExec({ query: {} }).fn, REPO, "x")).status, "failed");
 });
 
 // --- affected tests -----------------------------------------------------
@@ -251,6 +254,22 @@ test("affected tests include changed test files themselves, once", async () => {
   const { fn } = stubExec({ impact: { dependents: [] } });
   const result = await tokenadeAffectedTests(fn, presentFs, REPO, ["src/git.test.ts", "src/git.ts"]);
   assert.deepEqual(result.tests, ["src/git.test.ts"]);
+});
+
+test("a changed test that also appears in dependents is listed once", async () => {
+  // The inclusion and the dependents path can both name the same test.
+  const { fn } = stubExec({ impact: { dependents: ["src/git.test.ts", "src/git.test.ts"] } });
+  const result = await tokenadeAffectedTests(fn, presentFs, REPO, ["src/git.test.ts"]);
+  assert.deepEqual(result.tests, ["src/git.test.ts"]);
+});
+
+test("a malformed impact payload is a failed lookup, not an empty answer", async () => {
+  // `{}` exits 0 but carries no dependents field. Reporting that as a
+  // complete answer would reproduce the partial-answer bug.
+  const { fn } = stubExec({ impact: {} });
+  const result = await tokenadeAffectedTests(fn, presentFs, REPO, ["src/a.test.ts"]);
+  assert.deepEqual(result.tests, []);
+  assert.equal(result.failed, true);
 });
 
 test("a failed impact call reports no tests, even when the PR edits a test", async () => {
@@ -383,6 +402,19 @@ test("briefing does not mix definitions from another file into a resolved symbol
   assert.ok(b);
   assert.match(b.text, /\(src\/parse\.ts:4\)/);
   assert.doesNotMatch(b.text, /src\/other\/parse\.ts/);
+  // Callers are name-keyed by the CLI, so the line must say they may
+  // belong to another definition with the same name.
+  assert.match(b.text, /callers matched by name across 2 definitions/);
+});
+
+test("briefing says when every lookup failed instead of returning null", async () => {
+  const { fn } = queryBySymbol({ a: "fail", b: "fail" });
+  const b = await buildTokenadeBriefing(fn, REPO, ["src/a.ts", "src/b.ts"], 10);
+  assert.ok(b, "an all-failed run must not read as a repo with no structure");
+  assert.equal(b.symbolCount, 0);
+  assert.equal(b.failedQueries, 2);
+  assert.match(b.text, /Structural context is unavailable/);
+  assert.match(b.text, /2 symbol lookup\(s\) failed/);
 });
 
 test("briefing distinguishes a missing symbol from a failed lookup", async () => {
@@ -427,12 +459,20 @@ test("briefing never exceeds its byte cap and still closes its tag", async () =>
   assert.match(b.text, /<\/code-graph>$/, "the closed form survives the cut");
 });
 
-test("changedFileSymbols pairs each symbol with the file that named it", () => {
+test("basenameSymbolCandidates pairs each candidate with the file that named it", () => {
   assert.deepEqual(
-    changedFileSymbols(["src/a/git.ts", "src/b/git.test.ts", "package.json", "README.md", "src/index.ts"]),
+    basenameSymbolCandidates(["src/a/git.ts", "src/b/git.test.ts", "package.json", "README.md", "src/index.ts"]),
     [
       { symbol: "git", file: "src/a/git.ts" },
       { symbol: "git.test", file: "src/b/git.test.ts" },
+    ],
+  );
+  // Two directories with the same basename are two candidates, not one.
+  assert.deepEqual(
+    basenameSymbolCandidates(["src/a/git.ts", "src/b/git.ts"]),
+    [
+      { symbol: "git", file: "src/a/git.ts" },
+      { symbol: "git", file: "src/b/git.ts" },
     ],
   );
 });

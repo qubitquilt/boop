@@ -12,7 +12,7 @@ import { affectedTestsMessage } from "./setup.ts";
 import { buildAgentTools } from "./tools.ts";
 import { selectRuleBindings } from "./rules/rules.ts";
 import type { Ctx } from "../types.ts";
-import { recordingDeps, fakeOctokit, fakeCtx, fakeReview, scopeOf, rulesDeps, toolName, promptAdvertises, tokenadeIndexDeps, GIT_SYMBOLS, runTokenadeIndex, productionRunnerCtx, LEARNINGS_DOC, runLearnings, runReflectionStage, runMinedRulesMinerStage } from "./workflow_test_helpers.ts";
+import { recordingDeps, fakeOctokit, fakeCtx, fakeReview, scopeOf, rulesDeps, toolName, promptAdvertises, tokenadeIndexDeps, GIT_SYMBOLS, runStructuralContext, productionRunnerCtx, LEARNINGS_DOC, runLearnings, runReflectionStage, runMinedRulesMinerStage } from "./workflow_test_helpers.ts";
 
 // Answers `tokenade index --json` the way the CLI does: stored when the
 // index should be present, a failed build otherwise. Everything else is
@@ -394,6 +394,57 @@ test("affectedTestsMessage keeps both sections distinct and caps the list", () =
   // Empty input renders nothing at all, so the prompt stays
   // byte-identical when there is nothing to add.
   assert.equal(affectedTestsMessage([]), "");
+});
+
+test("affectedTestsMessage marks a truncated lookup as partial", () => {
+  const msg = affectedTestsMessage(["a.test.ts"], { truncated: true });
+  assert.match(msg, /exceeded the 500-file lookup cap/);
+  assert.match(msg, /not analyzed/);
+  assert.match(msg, /analyzed part of the change/);
+  // A truncated answer with no resolved tests still renders the caveat,
+  // so an empty partial answer is not silent.
+  const empty = affectedTestsMessage([], { truncated: true });
+  assert.match(empty, /<affected-tests>/);
+  assert.match(empty, /not analyzed/);
+});
+
+test("a truncated affected-test answer reaches the narrator as partial", async () => {
+  const deps = recordingDeps();
+  deps.tokenadeIndexAvailable = true;
+  deps.expertResults = [];
+  const ctx = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    featureFlags: { code_graph: true },
+  };
+  const state = {
+    passed: [],
+    sub: {},
+    _subWorkflowOf: "sniff",
+    openrouterApiKey: "fake",
+    setupManifest: {
+      test: [{ name: "unit", run: "bun test", timeoutMs: 60000 }],
+      setup: [],
+      cacheKeyFiles: [],
+    },
+    affectedTests: [],
+    affectedTestsTruncated: true,
+  };
+  let narrateCtx = null;
+  await REVIEW_SUB_STAGES.find((s) => s.id === "narrate").run(
+    ctx,
+    deps,
+    {
+      narrate: async (_findings, narrateCtxArg) => {
+        narrateCtx = narrateCtxArg;
+        return fakeReview();
+      },
+    },
+    state,
+  );
+  assert.ok(narrateCtx, "expected the narrator override to receive a ctx");
+  assert.match(narrateCtx.availableTests, /exceeded the 500-file lookup cap/);
+  assert.match(narrateCtx.availableTests, /not analyzed/);
 });
 
 test("each sub-stage has the same contract as a macro stage", () => {

@@ -367,6 +367,14 @@ export async function tokenadeLookup(
   if (stdout === null) return { status: "failed" };
   const parsed = asRecord(parseJson(stdout));
   if (!parsed) return { status: "failed" };
+  // Validate the fields this module reads. An empty object is not a
+  // symbol the index does not know; it is a malformed answer, and must
+  // not be reported as a successful "not-found".
+  if (!Array.isArray(parsed.hits)) return { status: "failed" };
+  if (parsed.callers != null && !Array.isArray(parsed.callers)) return { status: "failed" };
+  if (parsed.callers_total != null && typeof parsed.callers_total !== "number") {
+    return { status: "failed" };
+  }
   const targets = toSymbolRefs(parsed.hits);
   if (targets.length === 0) return { status: "not-found" };
   return {
@@ -398,7 +406,7 @@ export async function tokenadeRelation(
 }
 
 /** One changed file and the symbol name its basename implies. */
-export interface ChangedFileSymbol {
+export interface BasenameSymbolCandidate {
   symbol: string;
   file: string;
 }
@@ -417,13 +425,26 @@ export function isTestPath(p: string): boolean {
   return TEST_PATH.test(p);
 }
 
-function dependentsOf(parsed: unknown): string[] {
+/**
+ * impactDependents decodes the two `impact` payload shapes: one file
+ * (`dependents` at the top level) and several files (`files`, each with
+ * its own `dependents`). Returns null for anything else, so a malformed
+ * answer is reported as a failed lookup rather than as "no dependents".
+ */
+function impactDependents(parsed: unknown): string[] | null {
   const o = asRecord(parsed);
-  if (!o) return [];
+  if (!o) return null;
   if (Array.isArray(o.files)) {
-    return o.files.flatMap((f) => strings(asRecord(f)?.dependents));
+    const out: string[] = [];
+    for (const entry of o.files) {
+      const file = asRecord(entry);
+      if (!file || !Array.isArray(file.dependents)) return null;
+      out.push(...strings(file.dependents));
+    }
+    return out;
   }
-  return strings(o.dependents);
+  if (Array.isArray(o.dependents)) return strings(o.dependents);
+  return null;
 }
 
 /**
@@ -475,21 +496,22 @@ export async function tokenadeAffectedTests(
     TOKENADE_QUERY_TIMEOUT_MS,
   );
   if (stdout === null) return { tests: [], truncated, failed: true };
-  const parsed = parseJson(stdout);
-  if (!parsed) return { tests: [], truncated, failed: true };
-  const tests = [...changedTests, ...dependentsOf(parsed).filter(isTestPath)];
+  const dependents = impactDependents(parseJson(stdout));
+  if (dependents === null) return { tests: [], truncated, failed: true };
+  const tests = [...changedTests, ...dependents.filter(isTestPath)];
   return { tests: [...new Set(tests)], truncated, failed: false };
 }
 
 /**
- * changedFileSymbols turns changed file paths into the names worth asking
- * about: the basename without its extension, paired with the file it came
- * from. A miss costs one lookup returning nothing, so the cheap
- * approximation is the right trade; the pair is what keeps the answer
- * scoped to the changed file.
+ * basenameSymbolCandidates turns changed file paths into the names worth
+ * asking about: the basename without its extension, paired with the file
+ * it came from. They are candidates, not confirmed symbols: nothing has
+ * been looked up yet. A miss costs one lookup returning nothing, so the
+ * cheap approximation is the right trade; the pair is what keeps the
+ * answer scoped to the changed file.
  */
-export function changedFileSymbols(files: string[]): ChangedFileSymbol[] {
-  const out: ChangedFileSymbol[] = [];
+export function basenameSymbolCandidates(files: string[]): BasenameSymbolCandidate[] {
+  const out: BasenameSymbolCandidate[] = [];
   const seen = new Set<string>();
   for (const file of files) {
     const symbol = path.basename(file).replace(/\.[^.]+$/, "");
@@ -522,18 +544,28 @@ function renderSymbol(ref: TokenadeSymbolRef, rel: TokenadeRelation): string {
     total === 0
       ? "no callers found"
       : `${total} caller${total === 1 ? "" : "s"}: ${shown.join(", ")}${more > 0 ? ` (+${more} more)` : ""}`;
-  return `  - ${ref.name}${where} — ${callers}`;
+  // The CLI answers callers by NAME. When several definitions share the
+  // name, these callers may belong to any of them, so say so instead of
+  // presenting another definition's callers as this one's.
+  const ambiguous =
+    rel.targets.length > 1
+      ? ` [callers matched by name across ${rel.targets.length} definitions]`
+      : "";
+  return `  - ${ref.name}${where} — ${callers}${ambiguous}`;
 }
 
 /**
  * buildTokenadeBriefing produces the structural context block for the
  * changed files. Counts and paths, never source. Returns null when
- * nothing resolves, so a run with no useful structure renders nothing.
+ * nothing resolves and no lookup failed. When every lookup failed, it
+ * returns a short block saying so, so a broken index does not read like
+ * a repo with nothing to say.
  *
  * A resolved symbol is kept only when its definition is in the changed
  * file that named it. The query is name-keyed, so an unrelated `parse`
  * elsewhere in the repo would otherwise be presented as context for the
- * PR's `src/parse.ts`.
+ * PR's `src/parse.ts`. Callers are still name-matched by the CLI; the
+ * rendered line says so when the name has several definitions.
  */
 export async function buildTokenadeBriefing(
   execFile: ExecFileLike,
@@ -541,7 +573,7 @@ export async function buildTokenadeBriefing(
   changedFiles: string[],
   indexedFileCount: number,
 ): Promise<TokenadeBriefing | null> {
-  const wanted = changedFileSymbols(changedFiles).slice(0, BRIEFING_MAX_SYMBOLS);
+  const wanted = basenameSymbolCandidates(changedFiles).slice(0, BRIEFING_MAX_SYMBOLS);
   if (wanted.length === 0) return null;
 
   const lines: string[] = [];
@@ -568,7 +600,17 @@ export async function buildTokenadeBriefing(
       resolved++;
     }
   }
-  if (resolved === 0) return null;
+  if (resolved === 0) {
+    if (failedQueries === 0) return null;
+    // Every lookup failed. Returning null here would read as "no
+    // structure", which is the one thing this run can prove false.
+    const text =
+      "<code-graph>\n" +
+      `Structural context is unavailable for the changed files: ${failedQueries} symbol lookup(s) failed. ` +
+      `Changed files in this PR: ${changedFiles.length}.\n` +
+      "</code-graph>";
+    return { text, symbolCount: 0, unresolved, failedQueries };
+  }
 
   const notes: string[] = [];
   if (unresolved > 0) {

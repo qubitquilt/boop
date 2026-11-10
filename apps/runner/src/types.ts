@@ -713,11 +713,14 @@ export type State = {
   // invisible on the dashboard.
   reflectionTelemetry?: Telemetry | null;
 
-  // BOOP-110: test files the code graph says this PR reaches,
+  // BOOP-110: test files the structural index says this PR reaches,
   // computed from the diff's own file list. Populated by the
-  // code-graph sub-stage, consumed by the narrate stage when
+  // structural-context sub-stage, consumed by the narrate stage when
   // rendering `<available-tests>`. Absent when there is no index.
   affectedTests?: string[];
+  // True when the changed set exceeded the lookup cap, so
+  // `affectedTests` is a partial answer. The narrator must say so.
+  affectedTestsTruncated?: boolean;
 
   // BOOP-135: analysis-condition numbers collected during the
   // run (repo size + file count from the clone stage, diff
