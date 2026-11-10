@@ -84,7 +84,7 @@ const READY_ASSERTION_RE = /ready to merge|safe to merge|no blocking|without blo
 // rewrite only owns review-wide totals, so a scoped claim is left
 // alone even when the global count differs.
 const SCOPED_CLAIM_RE =
-  /^\s+(?:in|on|at|within|inside)\s+(?:the\s+)?`?([A-Za-z0-9_@./-]+)`?/i;
+  /^\s+(?:in|on|at|within|inside)\s+(?:the\s+)?`?([A-Za-z0-9_@./-]+)`?(?::(\d+))?/i;
 
 // A clause boundary is a semicolon or an explicit contrast. The
 // sentence's blocking claim does not reach into "the changes in
@@ -193,10 +193,16 @@ function pluralize(word: string): string {
 // scoped to a file ("One blocking bug in `src/a.ts`"). Such a claim is
 // a per-file statement; comparing it with the review-wide total would
 // turn an accurate sentence into a wrong one.
-function isScopedCountClaim(restOfLine: string): boolean {
+function scopedCountClaim(
+  restOfLine: string,
+): { path: string; line: number | null } | null {
   const match = SCOPED_CLAIM_RE.exec(restOfLine);
-  if (!match?.[1]) return false;
-  return match[1].includes("/") || PATH_EXTENSION_RE.test(match[1]);
+  if (!match?.[1]) return null;
+  if (!match[1].includes("/") && !PATH_EXTENSION_RE.test(match[1])) return null;
+  return {
+    path: match[1],
+    line: match[2] ? Number(match[2]) : null,
+  };
 }
 
 // blockingClauses narrows the reference scan to the clauses that carry
@@ -231,8 +237,12 @@ function idIsCalledBlocking(sentence: string, token: string): boolean {
 // The old cleanup left "blockers remain" stranded after the corrected
 // claim; the assertion is the whole clause, whatever its phrasing.
 function stripBlockingAssertion(rest: string): string {
+  // Split only on clause punctuation followed by whitespace (or the
+  // em dash, which stands alone). A period inside a path
+  // (`compile.go:88`) is not a clause boundary, so the path cannot be
+  // cut into a stray fragment.
   const parts = rest
-    .split(/\s*[—–]\s*|\s*;\s*|\s*,\s*|\s*\.\s*/)
+    .split(/\s*[—–]\s*|[;]\s+|,\s+|(?<=[.!?])\s+/)
     .map((part) => part.trim())
     .filter(Boolean)
     .filter((part) => !BLOCKING_ASSERTION_RE.test(part));
@@ -438,8 +448,31 @@ export function reconcileSeverityClaims(
         const value = numberToken ? numberValue(numberToken) : null;
         if (value === null) return match;
         report.claims.push(value);
+        const scoped = scopedCountClaim(whole.slice(offset + match.length));
+        if (scoped) {
+          // A scoped count is not compared with the review-wide total,
+          // but it is still checked against the findings at that path.
+          // Leaving a false "one blocking bug in src/a.ts" untouched
+          // would contradict the ledger exactly like a global claim.
+          const localBlockers = (findings || []).filter(
+            (finding) =>
+              finding.severity === "blocking" &&
+              finding.preExisting !== true &&
+              finding.path === scoped.path &&
+              (scoped.line === null || finding.line === scoped.line),
+          ).length;
+          if (localBlockers !== value) {
+            const where =
+              scoped.line === null
+                ? scoped.path
+                : `${scoped.path}:${scoped.line}`;
+            report.gaps.push(
+              `summary severity claims: the TL;DR claims ${value} blocking finding(s) at ${where}, but findings.json records ${localBlockers}`,
+            );
+          }
+          return match;
+        }
         if (value === input.canonicalBlocking) return match;
-        if (isScopedCountClaim(whole.slice(offset + match.length))) return match;
         report.countRewritten += 1;
         return rewriteCountClaim(match, input.canonicalBlocking);
       },

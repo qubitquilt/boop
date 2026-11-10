@@ -2285,7 +2285,9 @@ The runner then:
   is rewritten in place: `two blocking bugs` becomes `one blocking bug`.
   The substitution touches the number and its noun only, never the prose
   around it. A count scoped to one file (`One blocking bug in src/a.ts`)
-  describes that scope, not the review total, and is left as written. A
+  describes that scope, not the review total, and is left as written.
+  The scoped claim is still checked against the blocking findings at
+  that location; a false scoped count becomes a gap. A
   finding the prose names as blocking — by narrator id, an
   exact `path`/`path:line`, or its title quoted in the sentence — with
   no table row gets its canonical row appended (id, tier, `path:line`,
@@ -2296,7 +2298,10 @@ The runner then:
   cannot create a gap. A named finding whose canonical path sits
   outside the changed-file set routes to **Adjacent observations**
   instead of the Findings table (BOOP-361), and does not count toward
-  the review-wide total. An explicitly blocking id that names a
+  the review-wide total. Membership reads the same snippet-resolved
+  inline anchor as the table walk, so a renamed-file blocker whose
+  inline resolved onto the changed file still counts. An explicitly
+  blocking id that names a
   follow-up (`F1 is blocking`) is resolved: its row keeps the ledger's
   Follow-up tier and the severity mismatch becomes a gap. The appended
   row's canonical anchor is admitted to the placement check, so the row

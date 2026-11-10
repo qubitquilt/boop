@@ -2526,3 +2526,47 @@ test("reconcileSummary: a TL;DR-named blocker outside the changed set routes to 
   assert.deepEqual(report.appendedRows, [{ path: "internal/compile/compile.go", line: 88 }]);
   assert.equal(report.severityClaims.rowsAppended, 1);
 });
+
+test("reconcileSummary: a renamed-file blocker stays in the severity count (BOOP-80/BOOP-361)", () => {
+  const renamed: Finding = {
+    id: "renamed-1",
+    expert: "correctness",
+    severity: "blocking",
+    title: "Compile supersede drops the earlier declaration",
+    body: "The earlier declaration is dropped.",
+    path: "internal/old.go",
+    line: 10,
+  };
+  const summary = [
+    "## TL;DR",
+    "",
+    "One blocking bug: `internal/renamed.go:10`.",
+    "",
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| B1 | 🔴 Blocking | `internal/renamed.go:10` | Compile supersede drops the earlier declaration |",
+    "",
+  ].join("\n");
+  const { summary: out, report } = reconcileSummary(
+    summary,
+    [renamed],
+    [
+      {
+        path: "internal/renamed.go",
+        line: 10,
+        body: "the supersede drops the earlier declaration",
+        narratorId: "B1",
+        existingCode: "const x = 1;",
+      },
+    ],
+    ["internal/renamed.go"],
+  );
+  // The inline's snippet resolved onto the changed file, so the walk
+  // keeps the row. The count must use the same anchor, not the stale
+  // canonical path.
+  assert.match(out, /^One blocking bug:/m);
+  assert.equal(out.includes("No blocking bugs"), false);
+  assert.equal(report.rowsAdjacent, 0);
+  assert.equal(report.severityClaims.canonicalBlocking, 1);
+});

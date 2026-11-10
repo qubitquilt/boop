@@ -757,3 +757,61 @@ test("summary stage posts the TL;DR gate's appended row with its location (BOOP-
   assert.ok(row, "the posted body carries the appended row");
   assert.match(row, /Compile supersede drops the earlier declaration/);
 });
+
+test("summary stage posts a TL;DR-named out-of-scope blocker as an Adjacent bullet (BOOP-80/BOOP-361)", async () => {
+  const block = [
+    "=== SUMMARY ===",
+    "## TL;DR",
+    "",
+    "The blocking bug is in `internal/unchanged.go:10`. This sentence exists to " +
+      "clear the parser's two-hundred-byte shape floor for the review body.",
+    "",
+    "## Findings",
+    "",
+    "| ID | Tier | File : Line | Summary |",
+    "|----|------|-------------|---------|",
+    "",
+    "=== INLINE COMMENTS ===",
+    "",
+    "=== CONFIDENCE ===",
+    "low",
+    "=== END ===",
+  ].join("\n");
+  const findings = [
+    {
+      id: "unchanged-1",
+      expert: "correctness",
+      severity: "blocking" as const,
+      title: "An unchanged-file concern",
+      body: "The unchanged file has a concern.",
+      path: "internal/unchanged.go",
+      line: 10,
+    },
+  ];
+  const state: any = await runNarrateStage(block, findings, {
+    ...fakeCtx,
+    scope: {
+      range: `main...${fakeCtx.prHeadSha}`,
+      changedFiles: ["internal/compile/compile.go"],
+      crossChecked: false,
+    },
+  });
+  assert.match(state.review.summary, /## Adjacent observations/);
+  assert.equal(state.severityClaimRows, undefined);
+
+  const octo = fakeOctokit();
+  state.octokit = octo;
+  state.passed = [];
+  state.sub = {};
+  const deps = recordingDeps();
+  const stage = STAGES.find((s) => s.id === "summary")!;
+  await stage.run({ ...fakeCtx } as never, deps as never, {} as never, state);
+  const body = octo.calls.createComment[0]?.body as string;
+  assert.match(body, /## Adjacent observations/);
+  const adjacentLine = body.split("\n").find((line) =>
+    line.includes("internal/unchanged.go"),
+  );
+  assert.ok(adjacentLine, "the out-of-scope finding is posted");
+  assert.match(adjacentLine, /^\s*-\s+`internal\/unchanged\.go`/);
+  assert.equal(adjacentLine.trim().startsWith("|"), false);
+});

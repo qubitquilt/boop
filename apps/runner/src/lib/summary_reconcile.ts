@@ -1563,6 +1563,7 @@ function severityClaimPass(
   index: Record<Severity, Finding[]>,
   ledger: ReconcileLedger | null,
   scope: ReadonlySet<string> | null = null,
+  inlineById: ReadonlyMap<string, InlineProjection> | null = null,
 ): {
   summary: string;
   report: SeverityClaimReport;
@@ -1570,11 +1571,16 @@ function severityClaimPass(
   appendedRows: Array<{ path: string; line: number }>;
 } {
   const result = reconcileSeverityClaims(summary, findings, {
-    canonicalBlocking: index.blocking.filter(
-      (f) =>
-        f.preExisting !== true &&
-        (!scope || (typeof f.path === "string" && scope.has(f.path))),
-    ).length,
+    canonicalBlocking: index.blocking.filter((f) => {
+      if (f.preExisting === true) return false;
+      if (!scope) return true;
+      // The table walk keeps a renamed-file row when its snippet-backed
+      // inline resolved onto the changed file. The count must use the
+      // same anchor, or a kept blocking row would coexist with a "no
+      // blocking bugs" TL;DR.
+      const inline = inlineById?.get(idFromFinding(index, f));
+      return scope.has(adjacentAnchorPath(f, inline));
+    }).length,
     tagByFinding: narratorTagIndex(findings),
     represented: ledger?.keptCanonicalFindings ?? new Set<Finding>(),
     adjacent: ledger?.adjacentFindings ?? new Set<Finding>(),
@@ -1917,6 +1923,7 @@ export function reconcileSummary(
     index,
     ledger,
     scopeSet,
+    inlineById,
   );
   if (claims.summary !== out.join("\n")) {
     out = claims.summary.split("\n");

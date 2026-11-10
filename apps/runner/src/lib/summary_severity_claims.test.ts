@@ -285,6 +285,10 @@ test("severity claims: an explicit blocking follow-up id is resolved and reporte
     adjacent: new Set<Finding>(),
   });
   assert.deepEqual(out.report.appendedIds, ["scenario-walk-2"]);
+  // The row must keep the ledger's tier: resolving the id must not
+  // promote the follow-up to Blocking just because the prose did.
+  assert.equal(out.append[0]?.narratorId, "F1");
+  assert.equal(out.append[0]?.finding.severity, "follow-up");
   assert.match(
     out.report.gaps.join("\n"),
     /prose names F1 as blocking, but findings\.json records it as follow-up/,
@@ -312,4 +316,93 @@ test("severity claims: confidence repair removes the full asserted clause", () =
     "the contradicted assertion must not survive",
   );
   assert.match(out.summary, /\*\*Confidence: high\*\* — no Blocking finding present\./);
+});
+
+test("severity claims: confidence repair does not cut a path at its dot", () => {
+  const summary = [
+    "🚨 **Confidence: low** — blockers remain in `internal/compile/compile.go:88`. Read the rest.",
+    "",
+    "## TL;DR",
+    "",
+    "No blocking bugs found.",
+    "",
+  ].join("\n");
+  const out = reconcileSeverityClaims(summary, [stats], {
+    canonicalBlocking: 0,
+    tagByFinding: new Map([[stats, "F1"]]),
+    represented: new Set([stats]),
+    adjacent: new Set<Finding>(),
+  });
+  assert.equal(
+    out.summary.includes("go:88`"),
+    false,
+    "the assertion clause is removed whole, not split at the path dot",
+  );
+  assert.equal(out.summary.includes("compile"), false);
+  assert.match(
+    out.summary,
+    /\*\*Confidence: low\*\* — no Blocking finding present\. Read the rest\./,
+  );
+});
+
+test("severity claims: a false scoped count is reported, not silently trusted", () => {
+  const summary = [
+    "## TL;DR",
+    "",
+    "One blocking bug in `internal/api/stats.go:42`.",
+    "",
+  ].join("\n");
+  const out = reconcileSeverityClaims(summary, [stats], {
+    canonicalBlocking: 0,
+    tagByFinding: new Map([[stats, "F1"]]),
+    represented: new Set<Finding>(),
+    adjacent: new Set<Finding>(),
+  });
+  assert.equal(out.summary, summary, "a scoped count is not rewritten");
+  assert.match(
+    out.report.gaps.join("\n"),
+    /claims 1 blocking finding\(s\) at internal\/api\/stats\.go:42, but findings\.json records 0/,
+  );
+  assert.deepEqual(out.report.appendedIds, ["scenario-walk-2"]);
+  assert.equal(out.append[0]?.finding.severity, "follow-up");
+});
+
+test("severity claims: non-blocking ids in a blocking sentence stay clean prose", () => {
+  const negative = reconcileSeverityClaims(
+    [
+      "## TL;DR",
+      "",
+      "F1 is a follow-up; the blocking bug is `internal/compile/compile.go:88`.",
+      "",
+    ].join("\n"),
+    [supersede, stats],
+    {
+      canonicalBlocking: 1,
+      tagByFinding: new Map([
+        [supersede, "B1"],
+        [stats, "F1"],
+      ]),
+      represented: new Set([supersede]),
+      adjacent: new Set<Finding>(),
+    },
+  );
+  assert.deepEqual(negative.report.gaps, []);
+  assert.deepEqual(negative.report.appendedIds, []);
+
+  // The before-form is still an explicit blocking claim.
+  const beforeForm = reconcileSeverityClaims(
+    "## TL;DR\n\nThe blocking finding F1 remains.",
+    [supersede, stats],
+    {
+      canonicalBlocking: 1,
+      tagByFinding: new Map([
+        [supersede, "B1"],
+        [stats, "F1"],
+      ]),
+      represented: new Set([supersede]),
+      adjacent: new Set<Finding>(),
+    },
+  );
+  assert.match(beforeForm.report.gaps.join("\n"), /prose names F1 as blocking/);
+  assert.deepEqual(beforeForm.report.appendedIds, ["scenario-walk-2"]);
 });
