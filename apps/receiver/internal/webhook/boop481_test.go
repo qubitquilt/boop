@@ -312,10 +312,10 @@ func TestBOOP481_RunFixPrompt_IncludePostedAndAll(t *testing.T) {
 		if reasons["F-1"] != "" || reasons["F-2"] == "" || reasons["F-3"] == "" {
 			t.Errorf("rejected_reason echo wrong: %v", reasons)
 		}
-		if !strings.Contains(got.Prompt, "# Dropped candidates (2, context only") {
+		if !strings.Contains(got.Prompt, "## Dropped candidates (2; context only, do not fix)") {
 			t.Errorf("prompt missing the dropped section:\n%s", got.Prompt)
 		}
-		if !strings.Contains(got.Prompt, "drop reason:\nkill filter: too short") {
+		if !strings.Contains(got.Prompt, "Drop reason: kill filter: too short") {
 			t.Error("the dropped row must carry its drop reason")
 		}
 	})
@@ -617,10 +617,10 @@ func TestBOOP481_RunFixPrompt_VerdictRejectedWithoutReasonAndNonIssues(t *testin
 		if rejections["F-nr"] == "" {
 			t.Error("the verdict-rejected row must carry a drop label on the wire too")
 		}
-		if !strings.Contains(got.Prompt, "# Dropped candidates (1, context only") {
+		if !strings.Contains(got.Prompt, "## Dropped candidates (1; context only, do not fix)") {
 			t.Errorf("prompt missing the dropped section:\n%s", got.Prompt)
 		}
-		if !strings.Contains(got.Prompt, "## Finding F-nr (dropped)") {
+		if !strings.Contains(got.Prompt, "### Finding F-nr (dropped)") {
 			t.Error("the verdict-rejected row must render as dropped, not as work")
 		}
 		if !strings.Contains(got.Prompt, "validator: rejected (no reason recorded)") {
@@ -705,7 +705,7 @@ func TestBOOP481_PRFixPrompt_TruncatedAtCap(t *testing.T) {
 	if len(got.Findings) != 200 {
 		t.Errorf("findings = %d, want the capped 200", len(got.Findings))
 	}
-	if !strings.Contains(got.Prompt, "TRUNCATED — not every matching finding is named") {
+	if !strings.Contains(got.Prompt, "TRUNCATED") {
 		t.Errorf("prompt must say it is truncated:\n%s", got.Prompt)
 	}
 

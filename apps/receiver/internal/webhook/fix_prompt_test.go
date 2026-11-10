@@ -192,7 +192,7 @@ func TestRenderFixPrompt_TruncatedCoverage(t *testing.T) {
 	prompt, _ := renderFixPrompt(header, nil, []FixPromptFinding{
 		{Fingerprint: "fp-1", Lens: "lens", Severity: "blocking", Headline: "h", Rationale: "r", State: "open"},
 	})
-	if !strings.Contains(prompt, "Coverage: 200 of 215 findings (15 filtered or omitted; results capped)") {
+	if !strings.Contains(prompt, "Coverage: 200 of 215 findings (15 filtered or omitted; TRUNCATED)") {
 		t.Errorf("truncated coverage line missing:\n%s", prompt)
 	}
 	if strings.Contains(prompt, "15 filtered)") {

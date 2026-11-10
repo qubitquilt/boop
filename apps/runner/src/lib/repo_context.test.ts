@@ -4,7 +4,7 @@
 //   - AGENTS.md is injected, capped,
 //   - a repo skill file is honored,
 //   - a missing file is a no-op,
-//   - the block's containment header says DATA, never instructions.
+//   - the block's containment header says untrusted data, not instructions.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";

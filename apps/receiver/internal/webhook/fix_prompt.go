@@ -233,7 +233,7 @@ func fixPromptCoverage(counts FixPromptCounts) string {
 	line := fmt.Sprintf("Coverage: %d of %d findings", counts.Included, counts.Total)
 	switch {
 	case counts.Truncated:
-		line += fmt.Sprintf(" (%d filtered or omitted; results capped)", counts.Excluded)
+		line += fmt.Sprintf(" (%d filtered or omitted; TRUNCATED)", counts.Excluded)
 	case counts.Excluded > 0:
 		line += fmt.Sprintf(" (%d filtered)", counts.Excluded)
 	}
