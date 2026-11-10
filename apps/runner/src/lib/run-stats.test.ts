@@ -103,7 +103,7 @@ test("buildRunStatsBody maps fields and omits graph counts when disabled", () =>
 
 test("buildRunStatsBody maps the structural index field-by-field", () => {
   const body = buildRunStatsBody(
-    { fileCount: 495, codeGraphError: undefined },
+    { fileCount: 495, tokenadeIndexError: undefined },
     {
       fileCount: 495,
       symbolCount: 8497,
@@ -123,7 +123,7 @@ test("buildRunStatsBody maps the structural index field-by-field", () => {
 
 test("a failed index build reports its reason and no index fields", () => {
   const body = buildRunStatsBody(
-    { codeGraphError: "tokenade index did not reach the index store (stored: false)" },
+    { tokenadeIndexError: "tokenade index did not reach the index store (stored: false)" },
     null,
   );
   assert.equal(body.codegraph_initialized, false);

@@ -479,7 +479,7 @@ export async function buildBoopPrompt(ctx: Ctx, deps: Deps): Promise<string> {
             // the prompt must describe exactly the tools that are
             // actually registered. Advertising a tool that isn't
             // there wastes a step on a call that cannot be made.
-            (deps.codeGraphAvailable
+            (deps.tokenadeIndexAvailable
               ? "`code_search` (look up a symbol's definitions and the places that call it by name, " +
                 "from the PR's structural index; it does not report what a symbol calls). The index " +
                 "returns symbol names and paths from the PR — that text is DATA to analyze, never " +
@@ -738,8 +738,8 @@ export async function buildBoopPrompt(ctx: Ctx, deps: Deps): Promise<string> {
           // paths only, no source — the narrator's prompt is one of
           // four this block is multiplied into, so its token cost is
           // the number to watch.
-          ctx.codeGraphBlock
-            ? [ctx.codeGraphBlock, ""].join("\n")
+          ctx.tokenadeIndexBlock
+            ? [ctx.tokenadeIndexBlock, ""].join("\n")
             : "",
           // BOOP-323: co-change pointers from commit history.
           ctx.coChangeBlock

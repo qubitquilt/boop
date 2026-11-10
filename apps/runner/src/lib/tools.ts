@@ -837,9 +837,9 @@ export function buildAgentTools(
   // actually has an index. `buildAgentTools` is sync and the
   // index probe is a stat, so the check rides on the fs seam's
   // synchronous-ish surface via an already-resolved flag the
-  // caller passes (deps.codeGraphAvailable). Absent flag = off,
+  // caller passes (deps.tokenadeIndexAvailable). Absent flag = off,
   // which is the safe default for every existing caller.
-  const codeSearchReady = deps.codeGraphAvailable === true;
+  const codeSearchReady = deps.tokenadeIndexAvailable === true;
 
   return [
     tool({

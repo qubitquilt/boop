@@ -32,7 +32,7 @@ export type RunStatsDraft = {
    * told from a read that never happened.
    */
   measuredRange?: string;
-  codeGraphError?: string;
+  tokenadeIndexError?: string;
   // BOOP-329: the depth tier the run was reviewed at.
   reviewDepth?: import("./review_depth.ts").ReviewDepth;
 };
@@ -199,8 +199,8 @@ export function buildRunStatsBody(
   if (draft?.diffFiles !== undefined) body.diff_files = draft.diffFiles;
   if (draft?.diffInsertions !== undefined) body.diff_insertions = draft.diffInsertions;
   if (draft?.diffDeletions !== undefined) body.diff_deletions = draft.diffDeletions;
-  if (draft?.codeGraphError !== undefined && draft.codeGraphError !== "") {
-    body.codegraph_error = draft.codeGraphError;
+  if (draft?.tokenadeIndexError !== undefined && draft.tokenadeIndexError !== "") {
+    body.codegraph_error = draft.tokenadeIndexError;
   }
   if (draft?.reviewDepth !== undefined) body.review_depth = draft.reviewDepth;
   if (index) {

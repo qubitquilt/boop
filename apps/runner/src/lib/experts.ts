@@ -410,8 +410,8 @@ export function buildExpertPrompt(
     // Counts and paths only — no source — because this block is
     // prepended to EVERY expert prompt. Use read_file (or the
     // code_search tool) to read anything named here.
-    ...(ctx.codeGraphBlock
-      ? [ctx.codeGraphBlock, ""]
+    ...(ctx.tokenadeIndexBlock
+      ? [ctx.tokenadeIndexBlock, ""]
       : []),
     // BOOP-323: co-change pointers from commit history. Advisory,
     // bounded, and independent of the structural briefing.

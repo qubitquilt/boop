@@ -40,7 +40,7 @@ import {
   generateWalkthrough as defaultGenerateWalkthrough,
   startsWithPlaceholderSentinel,
 } from "./walkthrough.ts";
-import { buildTokenadeBriefing, tokenadeAffectedTests } from "./tokenade_index.ts";
+import { AFFECTED_FILES_CAP, buildTokenadeBriefing, tokenadeAffectedTests } from "./tokenade_index.ts";
 import { collectCoChange, renderCoChangeBlock } from "./cochange.ts";
 import {
   LEARNINGS_MAX_LINES,
@@ -725,7 +725,7 @@ async function mineCoChanges(ctx: Ctx, deps: Deps, repoDir: string, changed: str
 // Both reasons to skip are normal for most repos today: the tenant is
 // not in the rollout (flag off), or the build failed (the failure is
 // already on the run stats). Neither fails the review.
-export async function codeGraphSubStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: State): Promise<void> {
+export async function tokenadeIndexSubStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: State): Promise<void> {
   const repoDir = repoDirFor(ctx, deps);
   if (!repoDir) {
     // 2026-10-23 review (F2): this was the stage's last quiet exit.
@@ -750,20 +750,33 @@ export async function codeGraphSubStage(ctx: Ctx, deps: Deps, _overrides: Overri
     return;
   }
 
-  // NO INDEX -> NO WORK. The fetch stage sets codeGraphAvailable only
+  // NO INDEX -> NO WORK. The fetch stage sets tokenadeIndexAvailable only
   // when the build reached the store.
-  if (deps.codeGraphAvailable !== true) {
+  if (deps.tokenadeIndexAvailable !== true) {
     deps.log(TAG_CODE_GRAPH, "no index; skipping structural queries", { dir: repoDir });
     return;
   }
 
   // Affected tests first, and not gated on the briefing: a PR that
   // touches only a barrel file still has an affected-test answer.
-  // Changed test files are in the answer by construction.
-  state.affectedTests = await tokenadeAffectedTests(deps.execFile, deps.fs, repoDir, changed);
-  if (state.affectedTests.length > 0) {
+  // A failed lookup reports no tests and says so, rather than
+  // presenting the changed test files as a completed answer.
+  const affected = await tokenadeAffectedTests(deps.execFile, deps.fs, repoDir, changed);
+  state.affectedTests = affected.tests;
+  if (affected.failed) {
+    deps.log(TAG_CODE_GRAPH, "affected-test lookup failed; no affected tests reported", {
+      dir: repoDir,
+      changed: changed.length,
+    });
+  } else if (affected.truncated) {
+    deps.log(TAG_CODE_GRAPH, "affected-test lookup truncated to the first changed files", {
+      changed: changed.length,
+      cap: AFFECTED_FILES_CAP,
+      tests: affected.tests.length,
+    });
+  } else if (affected.tests.length > 0) {
     deps.log(TAG_CODE_GRAPH, "affected tests resolved", {
-      count: state.affectedTests.length,
+      count: affected.tests.length,
     });
   }
 
@@ -773,7 +786,7 @@ export async function codeGraphSubStage(ctx: Ctx, deps: Deps, _overrides: Overri
     deps.execFile,
     repoDir,
     changed,
-    state.codeGraphStats?.fileCount ?? 0,
+    state.tokenadeIndexStats?.fileCount ?? 0,
   );
   if (!briefing) {
     // Silent by design: a run with no resolvable structure proceeds
@@ -783,15 +796,15 @@ export async function codeGraphSubStage(ctx: Ctx, deps: Deps, _overrides: Overri
     });
     return;
   }
-  state.codeGraphBriefing = briefing;
-  ctx.codeGraphBlock = briefing.text;
+  state.tokenadeIndexBriefing = briefing;
+  ctx.tokenadeIndexBlock = briefing.text;
   deps.log(TAG_CODE_GRAPH, "briefing rendered", {
     symbols: briefing.symbolCount,
     unresolved: briefing.unresolved,
+    failed_queries: briefing.failedQueries,
     bytes: Buffer.byteLength(briefing.text),
   });
 }
-
 // --- learnings sub-stage (BOOP-299) --------------------------------------
 
 // "The tenant is not in the rollout" and "this repo has no document

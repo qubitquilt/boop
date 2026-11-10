@@ -12,7 +12,7 @@ import { affectedTestsMessage } from "./setup.ts";
 import { buildAgentTools } from "./tools.ts";
 import { selectRuleBindings } from "./rules/rules.ts";
 import type { Ctx } from "../types.ts";
-import { recordingDeps, fakeOctokit, fakeCtx, fakeReview, scopeOf, rulesDeps, toolName, promptAdvertises, codeGraphDeps, GIT_SYMBOLS, runCodeGraph, productionRunnerCtx, LEARNINGS_DOC, runLearnings, runReflectionStage, runMinedRulesMinerStage } from "./workflow_test_helpers.ts";
+import { recordingDeps, fakeOctokit, fakeCtx, fakeReview, scopeOf, rulesDeps, toolName, promptAdvertises, tokenadeIndexDeps, GIT_SYMBOLS, runTokenadeIndex, productionRunnerCtx, LEARNINGS_DOC, runLearnings, runReflectionStage, runMinedRulesMinerStage } from "./workflow_test_helpers.ts";
 
 // Answers `tokenade index --json` the way the CLI does: stored when the
 // index should be present, a failed build otherwise. Everything else is
@@ -57,7 +57,7 @@ test("the fetch stage pins one flag source that the tool registry and prompt agr
 
   // The single source is populated...
   assert.deepEqual(deps.featureFlags, { code_graph: true, code_history: true });
-  assert.equal(deps.codeGraphAvailable, true);
+  assert.equal(deps.tokenadeIndexAvailable, true);
 
   // ...and the registered tool set matches what the prompt claims.
   const registered = buildAgentTools(ctx, deps).map(toolName).sort();
@@ -66,7 +66,7 @@ test("the fetch stage pins one flag source that the tool registry and prompt agr
   assert.ok(await promptAdvertises("git_log", deps), "prompt must advertise git_log");
 
   // Flag off -> neither is registered, and the prompt says neither.
-  const offDeps = { ...deps, featureFlags: { code_graph: false }, codeGraphAvailable: false };
+  const offDeps = { ...deps, featureFlags: { code_graph: false }, tokenadeIndexAvailable: false };
   const offCtx = { ...ctx, featureFlags: { code_graph: false } };
   const offRegistered = buildAgentTools(offCtx, offDeps).map(toolName).sort();
   assert.deepEqual(offRegistered, ["git_diff", "read_file", "run_command"]);
@@ -83,7 +83,7 @@ test("checklistUpdatesForStage: the graph stage owns no row of its own", async (
   assert.equal(stage?.id, "code-graph");
   assert.deepEqual(checklistUpdatesForStage(fakeCtx, {}, "code-graph"), {});
   const withBriefing = {
-    codeGraphBriefing: { text: "<code-graph/>", symbolCount: 3, unresolved: 1 },
+    tokenadeIndexBriefing: { text: "<code-graph/>", symbolCount: 3, unresolved: 1 },
   };
   assert.deepEqual(checklistUpdatesForStage(fakeCtx, withBriefing, "code-graph"), {});
 });
@@ -93,7 +93,7 @@ test("affectedTests is computed even when the briefing cannot resolve (F1)", asy
   // file or a manifest has no resolvable SYMBOL but a perfectly
   // good affected-test answer; putting the affected call below the
   // briefing's early return silently dropped it.
-  const deps = codeGraphDeps({
+  const deps = tokenadeIndexDeps({
     changed: "src/index.ts\n",
     // No `query:*` entries -> the briefing has nothing to resolve.
     symbols: { "impact:src/index.ts": { dependents: ["src/index.test.ts"] } },
@@ -109,8 +109,8 @@ test("affectedTests is computed even when the briefing cannot resolve (F1)", asy
   await stage.run(ctx, deps, {}, state);
 
   // No briefing...
-  assert.equal(state.codeGraphBriefing, undefined);
-  assert.equal(ctx.codeGraphBlock, undefined);
+  assert.equal(state.tokenadeIndexBriefing, undefined);
+  assert.equal(ctx.tokenadeIndexBlock, undefined);
   // ...but the affected tests are still there.
   assert.deepEqual(state.affectedTests, ["src/index.test.ts"]);
 });
@@ -122,7 +122,7 @@ test("the code-graph stage populates affectedTests from the diff (BOOP-110)", as
       dependents: ["src/lib/git.test.ts", "src/lib/workflow.test.ts", "src/lib/workflow.ts"],
     },
   };
-  const deps = codeGraphDeps({ symbols });
+  const deps = tokenadeIndexDeps({ symbols });
   const calls = [];
   const inner = deps.execFile;
   deps.execFile = async (cmd, args, opts) => {
@@ -153,7 +153,7 @@ test("no index means no tokenade subprocesses at all (F2)", async () => {
   // The stage never builds an index and never queries one that the
   // fetch stage did not build. A repo without an index must not pay
   // for failing queries before the briefing rejects the run.
-  const deps = codeGraphDeps({ present: false });
+  const deps = tokenadeIndexDeps({ present: false });
   const calls = [];
   const inner = deps.execFile;
   deps.execFile = async (cmd, args, opts) => {
@@ -173,13 +173,13 @@ test("no index means no tokenade subprocesses at all (F2)", async () => {
   const tokenadeCalls = calls.filter((c) => c.cmd === "tokenade");
   assert.equal(tokenadeCalls.length, 0, `expected zero tokenade calls, got ${JSON.stringify(tokenadeCalls)}`);
   assert.equal(state.affectedTests, undefined);
-  assert.equal(state.codeGraphBriefing, undefined);
+  assert.equal(state.tokenadeIndexBriefing, undefined);
 });
 
 test("the code-graph sub-stage never builds the index; the fetch stage does (O1)", async () => {
   // The build happens once per run, before setup steps can write into
   // the tree. The sub-stage only reads what was built.
-  const deps = codeGraphDeps({ symbols: GIT_SYMBOLS });
+  const deps = tokenadeIndexDeps({ symbols: GIT_SYMBOLS });
   const calls = [];
   const inner = deps.execFile;
   deps.execFile = async (cmd, args, opts) => {
@@ -207,7 +207,7 @@ test("the code-graph sub-stage never builds the index; the fetch stage does (O1)
 
 test("the graph block survives dispatch into the expert prompts (O1)", async () => {
   // The chain test pins both ends — the stage writes
-  // ctx.codeGraphBlock, the narrate stage reads it — but nothing
+  // ctx.tokenadeIndexBlock, the narrate stage reads it — but nothing
   // drove the leg between them. A change that rebuilds ctx inside
   // dispatch would drop the block from every expert prompt while
   // both ends stayed green.
@@ -219,7 +219,7 @@ test("the graph block survives dispatch into the expert prompts (O1)", async () 
     ...GIT_SYMBOLS,
     "impact:src/lib/git.ts": { dependents: ["src/lib/git.test.ts"] },
   };
-  const deps = codeGraphDeps({ symbols });
+  const deps = tokenadeIndexDeps({ symbols });
 
   const ctx = {
     ...fakeCtx,
@@ -230,7 +230,7 @@ test("the graph block survives dispatch into the expert prompts (O1)", async () 
   const state = { passed: [], sub: {}, _subWorkflowOf: "sniff", openrouterApiKey: "fake" };
 
   await REVIEW_SUB_STAGES.find((s) => s.id === "code-graph").run(ctx, deps, {}, state);
-  assert.ok(ctx.codeGraphBlock, "precondition: the stage set the block");
+  assert.ok(ctx.tokenadeIndexBlock, "precondition: the stage set the block");
 
   // Dispatch, with an expert override that records the ctx it saw.
   const expertCtxs = [];
@@ -250,8 +250,8 @@ test("the graph block survives dispatch into the expert prompts (O1)", async () 
   assert.ok(expertCtxs.length > 0, "expected at least one expert to run");
   for (const expertCtx of expertCtxs) {
     assert.equal(
-      expertCtx.codeGraphBlock,
-      ctx.codeGraphBlock,
+      expertCtx.tokenadeIndexBlock,
+      ctx.tokenadeIndexBlock,
       "the briefing must survive dispatch unchanged",
     );
   }
@@ -281,10 +281,10 @@ test("the fetch stage turns the graph off when the flag is off (F3)", async () =
 
   // Flag on + index -> on. Flag OFF + index -> off (the half that
   // was uncovered). Flag on + no index -> off.
-  assert.equal((await runFetch({ code_graph: true }, true)).codeGraphAvailable, true);
-  assert.equal((await runFetch({ code_graph: false }, true)).codeGraphAvailable, false);
-  assert.equal((await runFetch({ code_graph: true }, false)).codeGraphAvailable, false);
-  assert.equal((await runFetch({}, true)).codeGraphAvailable, false);
+  assert.equal((await runFetch({ code_graph: true }, true)).tokenadeIndexAvailable, true);
+  assert.equal((await runFetch({ code_graph: false }, true)).tokenadeIndexAvailable, false);
+  assert.equal((await runFetch({ code_graph: true }, false)).tokenadeIndexAvailable, false);
+  assert.equal((await runFetch({}, true)).tokenadeIndexAvailable, false);
 });
 
 test("the narrate stage renders the graph's affected tests (F2)", async () => {
@@ -302,7 +302,7 @@ test("the narrate stage renders the graph's affected tests (F2)", async () => {
       dependents: ["src/lib/git.test.ts", "src/lib/workflow.test.ts"],
     },
   };
-  const deps = codeGraphDeps({ symbols });
+  const deps = tokenadeIndexDeps({ symbols });
 
   const ctx = {
     ...fakeCtx,
@@ -325,7 +325,7 @@ test("the narrate stage renders the graph's affected tests (F2)", async () => {
   };
 
   // Stage 1: the real fetch stage — which is what actually sets
-  // `deps.codeGraphAvailable` from the flag and the index probe.
+  // `deps.tokenadeIndexAvailable` from the flag and the index probe.
   // Hand-feeding it (as this test's first cut did) left the drift
   // the test exists to catch still able to pass green, because the
   // fetch stage was never exercised on this path.
@@ -338,7 +338,7 @@ test("the narrate stage renders the graph's affected tests (F2)", async () => {
     {},
     { passed: [], sub: {}, installationToken: "ghs_x" },
   );
-  assert.equal(fetchDeps.codeGraphAvailable, true, "fetch stage must resolve the flag + index probe");
+  assert.equal(fetchDeps.tokenadeIndexAvailable, true, "fetch stage must resolve the flag + index probe");
 
   // Stage 2: the real code-graph sub-stage, on the same deps.
   const graphStage = REVIEW_SUB_STAGES.find((s) => s.id === "code-graph");
@@ -367,7 +367,7 @@ test("the narrate stage renders the graph's affected tests (F2)", async () => {
   assert.match(narrateCtx.availableTests, /<affected-tests>/, "graph section present");
   assert.match(narrateCtx.availableTests, /src\/lib\/git\.test\.ts/);
   // The briefing rides along in the same spread.
-  assert.ok(narrateCtx.codeGraphBlock, "briefing reaches the narrator ctx");
+  assert.ok(narrateCtx.tokenadeIndexBlock, "briefing reaches the narrator ctx");
 });
 
 test("affectedTestsMessage keeps both sections distinct and caps the list", () => {

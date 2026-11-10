@@ -136,7 +136,7 @@ function availableTestsBlock(deps: Deps, state: State): string {
   // untouched. `affectedTests` is computed once in the code-graph
   // sub-stage; here we only render it.
   const affected = state.affectedTests ?? [];
-  if (deps.codeGraphAvailable && affected.length > 0) {
+  if (deps.tokenadeIndexAvailable && affected.length > 0) {
     // Both sections are kept, as two sibling blocks with their own
     // tags. Dropping the manifest list would hide tests the repo
     // can run; dropping the graph list would put every declared
@@ -197,7 +197,7 @@ function buildNarrateCtx(
     // contract the comment above describes for walkthrough and
     // findings — the narrator's prompt must see it, and a
     // mutation would leak it into stages that run later.
-    codeGraphBlock: ctx.codeGraphBlock,
+    tokenadeIndexBlock: ctx.tokenadeIndexBlock,
   };
 }
 

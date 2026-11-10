@@ -1460,7 +1460,7 @@ flush, through the same `BOOP_DASHBOARD_URL` / token contract)
 reports the repo size (`du -sk` × 1024), file count
 (`git ls-files | wc -l`), diff shape (`git diff --numstat`), and
 the structural index statistics read right after the index build
-(`state.codeGraphStats`; a failed build rides along as
+(`state.tokenadeIndexStats`; a failed build rides along as
 `codegraph_error`). Fields absent when never measured — a run
 with no index reports `codegraph_initialized: false` and NO index
 fields, not zeros. Best-effort: a failed POST is a
@@ -2585,7 +2585,7 @@ with line ranges is:
 
 That is the whole point of the design. A block carrying the body
 would be multiplied by the dispatch width exactly the way
-`codeGraphBlock` is, and the document only ever grows — so the
+`tokenadeIndexBlock` is, and the document only ever grows — so the
 prompt cost would grow with it. Instead the model gets the TOC plus
 the file path and pulls a section out on demand with
 `read_learnings`, a range reader pinned to the one seeded file
@@ -3203,14 +3203,19 @@ runs, so setup output cannot land in the index. It is gated by the
   without structural context.
 - **Briefing.** For the basename of each changed file (up to 12 symbols),
   `query <symbol> --json` gives the definitions and up to five callers by
-  name, with the caller total. The block renders counts and paths, never
-  source, and is capped at 4 KB in bytes. The `<code-graph>` tag name is
-  historical.
+  name, with the caller total. A definition is kept only when it lives in the
+  changed file that supplied the basename, so an unrelated same-named symbol
+  elsewhere is not presented as context. The block renders counts and paths,
+  never source, and is capped at 4 KB in bytes. A lookup that fails is counted
+  separately from a symbol the index does not know. The `<code-graph>` tag
+  name is historical.
 - **Affected tests.** `impact <file>... --json` gives each changed file's
   dependents. Dependents whose paths look like tests are the affected tests:
   `*.test.*`, `*.spec.*`, `*_test.go|py|rb`, `test_*.py`, `*_spec.rb`, and
   anything under `test/`, `tests/` or `__tests__/`. Changed test files are
-  included.
+  included, including ones past the 500-file query cap; a capped run logs
+  that the tail was not analyzed. A failed `impact` call reports no affected
+  tests and logs the failure, rather than presenting a partial list.
 - **`code_search` tool.** Registered only when the index was built for this
   run. It returns the definitions and callers of one symbol, with the caller
   total. It does not report callees: the index has no callee answer, so the

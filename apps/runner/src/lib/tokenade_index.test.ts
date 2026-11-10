@@ -2,14 +2,15 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  AFFECTED_FILES_CAP,
   buildTokenadeBriefing,
   buildTokenadeIndex,
-  changedFilesInRange,
+  changedFileSymbols,
   INDEX_STATE_DIRS,
   isTestPath,
-  symbolsFromDiffLines,
   tokenadeAffectedTests,
   tokenadeIndexDbSize,
+  tokenadeLookup,
   tokenadeRelation,
   TOKENADE_BIN,
   TOKENADE_BRIEFING_CAP_BYTES,
@@ -128,34 +129,34 @@ const QUERY_PAYLOAD = {
   count: 1,
   callers: [
     { name: "runInitModeWithCleanup", file: "src/lib/init_mode.ts", line: 254 },
-    { name: "<module>", file: "src/lib/codegraph.test.ts", line: 325 },
+    { name: "<module>", file: "src/lib/workflow.ts", line: 325 },
   ],
   callers_total: 7,
-  hits: [{ kind: "fn", name: "buildCodeGraphIndex", file: "src/lib/codegraph.ts", line: 320 }],
-  query: "buildCodeGraphIndex",
+  hits: [{ kind: "fn", name: "buildTokenadeIndex", file: "src/lib/buildTokenadeIndex.ts", line: 320 }],
+  query: "buildTokenadeIndex",
   total: 1,
   truncated: false,
 };
 
 test("relation resolves definitions, callers and the caller total", async () => {
   const { fn, calls } = stubExec({ query: QUERY_PAYLOAD });
-  const rel = await tokenadeRelation(fn, REPO, "buildCodeGraphIndex");
+  const rel = await tokenadeRelation(fn, REPO, "buildTokenadeIndex");
   assert.ok(rel);
   assert.equal(rel.targets.length, 1);
   assert.deepEqual(rel.targets[0], {
-    name: "buildCodeGraphIndex",
+    name: "buildTokenadeIndex",
     kind: "fn",
-    filePath: "src/lib/codegraph.ts",
+    filePath: "src/lib/buildTokenadeIndex.ts",
     startLine: 320,
   });
   assert.equal(rel.callers.length, 2);
   assert.equal(rel.callersTotal, 7, "the total is what the index counted, not what it showed");
-  assert.deepEqual(calls[0]!.args, ["query", "buildCodeGraphIndex", "--json"]);
+  assert.deepEqual(calls[0]!.args, ["query", "buildTokenadeIndex", "--json"]);
 });
 
 test("relation has no callee field: the index does not report what a symbol calls", async () => {
   const { fn } = stubExec({ query: QUERY_PAYLOAD });
-  const rel = (await tokenadeRelation(fn, REPO, "buildCodeGraphIndex")) as Record<string, unknown>;
+  const rel = (await tokenadeRelation(fn, REPO, "buildTokenadeIndex")) as Record<string, unknown>;
   assert.equal("callees" in rel, false);
 });
 
@@ -203,21 +204,21 @@ function checkoutWithout(...gone: string[]) {
 
 test("a file the PR deletes does not void the affected-test answer", async () => {
   const { fn, calls } = stubExec({ impact: { dependents: ["src/a.test.ts"] } });
-  const tests = await tokenadeAffectedTests(fn, checkoutWithout("src/deleted.ts"), REPO, [
+  const result = await tokenadeAffectedTests(fn, checkoutWithout("src/deleted.ts"), REPO, [
     "src/a.ts",
     "src/deleted.ts",
   ]);
   // The CLI exits 1 on any missing path, so the deleted one is never named.
   assert.deepEqual(calls[0]!.args, ["impact", "src/a.ts", "--json"]);
-  assert.deepEqual(tests, ["src/a.test.ts"]);
+  assert.deepEqual(result.tests, ["src/a.test.ts"]);
+  assert.equal(result.failed, false);
 });
 
 test("a seam with no stat keeps every changed path", async () => {
   const { fn, calls } = stubExec({ impact: { dependents: [] } });
-  await tokenadeAffectedTests(fn, {} as never, REPO, ["src/a.ts"]);
-  assert.deepEqual(calls[0]!.args, ["impact", "src/a.ts", "--json"]);
+  await tokenadeAffectedTests(fn, {} as never, REPO, ["src/a.ts", "src/b.ts"]);
+  assert.deepEqual(calls[0]!.args, ["impact", "src/a.ts", "src/b.ts", "--json"]);
 });
-
 
 test("affected tests: a single file's dependents, narrowed to test paths", async () => {
   const { fn, calls } = stubExec({
@@ -226,8 +227,8 @@ test("affected tests: a single file's dependents, narrowed to test paths", async
       dependent_count: 3,
     },
   });
-  const tests = await tokenadeAffectedTests(fn, presentFs, REPO, ["src/lib/git.ts"]);
-  assert.deepEqual(tests, ["src/lib/git.test.ts", "src/lib/workflow.test.ts"]);
+  const result = await tokenadeAffectedTests(fn, presentFs, REPO, ["src/lib/git.ts"]);
+  assert.deepEqual(result.tests, ["src/lib/git.test.ts", "src/lib/workflow.test.ts"]);
   assert.deepEqual(calls[0]!.args, ["impact", "src/lib/git.ts", "--json"]);
 });
 
@@ -240,19 +241,32 @@ test("affected tests: several files come back nested under `files`", async () =>
       ],
     },
   });
-  const tests = await tokenadeAffectedTests(fn, presentFs, REPO, ["src/a.ts", "src/b.ts"]);
-  assert.deepEqual(tests, ["src/a.test.ts", "tests/b_spec.rb"]);
+  const result = await tokenadeAffectedTests(fn, presentFs, REPO, ["src/a.ts", "src/b.ts"]);
+  assert.deepEqual(result.tests, ["src/a.test.ts", "tests/b_spec.rb"]);
 });
 
 test("affected tests include changed test files themselves, once", async () => {
-  const { fn } = stubExec({ impact: { dependents: ["src/git.test.ts"] } });
-  const tests = await tokenadeAffectedTests(fn, presentFs, REPO, ["src/git.test.ts", "src/git.ts"]);
-  assert.deepEqual(tests, ["src/git.test.ts"]);
+  // The dependents list deliberately does NOT name the changed test, so
+  // this fails if the "a changed test is its own test" line is removed.
+  const { fn } = stubExec({ impact: { dependents: [] } });
+  const result = await tokenadeAffectedTests(fn, presentFs, REPO, ["src/git.test.ts", "src/git.ts"]);
+  assert.deepEqual(result.tests, ["src/git.test.ts"]);
+});
+
+test("a failed impact call reports no tests, even when the PR edits a test", async () => {
+  // A partial answer would claim the changed test was the whole affected
+  // set. The failure is reported instead.
+  const { fn } = stubExec({ impact: { stdout: "", exitCode: 2 } });
+  const result = await tokenadeAffectedTests(fn, presentFs, REPO, ["src/a.test.ts"]);
+  assert.deepEqual(result.tests, []);
+  assert.equal(result.failed, true);
 });
 
 test("affected tests: no changed files means no subprocess", async () => {
   const { fn, calls } = stubExec({});
-  assert.deepEqual(await tokenadeAffectedTests(fn, presentFs, REPO, []), []);
+  const result = await tokenadeAffectedTests(fn, presentFs, REPO, []);
+  assert.deepEqual(result.tests, []);
+  assert.equal(result.truncated, false);
   assert.equal(calls.length, 0);
 });
 
@@ -262,9 +276,15 @@ test("affected tests: a flag-shaped path is never passed to the CLI", async () =
   assert.deepEqual(calls[0]!.args, ["impact", "src/a.ts", "--json"]);
 });
 
-test("affected tests: a failed call yields none, not an error", async () => {
-  const { fn } = stubExec({ impact: { stdout: "", exitCode: 2 } });
-  assert.deepEqual(await tokenadeAffectedTests(fn, presentFs, REPO, ["src/a.ts"]), []);
+test("a changed set past the query cap says so and keeps its test files", async () => {
+  const changed = Array.from({ length: AFFECTED_FILES_CAP + 1 }, (_, i) => `src/f${i}.ts`);
+  changed.push("src/late.test.ts");
+  const { fn, calls } = stubExec({ impact: { dependents: [] } });
+  const result = await tokenadeAffectedTests(fn, presentFs, REPO, changed);
+  assert.equal(result.truncated, true, "the tail must be reported, not silently dropped");
+  assert.deepEqual(result.tests, ["src/late.test.ts"], "a changed test past the cap is still included");
+  // impact + the capped files + --json.
+  assert.equal(calls[0]!.args.length, AFFECTED_FILES_CAP + 2);
 });
 
 test("isTestPath recognises the conventional layouts and nothing else", () => {
@@ -293,21 +313,94 @@ test("isTestPath recognises the conventional layouts and nothing else", () => {
 
 // --- briefing -----------------------------------------------------------
 
+/** A query stub keyed by symbol: a file, "missing", or "fail". */
+function queryBySymbol(map: Record<string, { file: string } | "missing" | "fail">) {
+  const calls: { cmd: string; args: string[] }[] = [];
+  const fn = async (cmd: string, args: string[]) => {
+    calls.push({ cmd, args });
+    if (cmd !== "tokenade" || args[0] !== "query") return { stdout: "", exitCode: 0 };
+    const entry = map[args[1] ?? ""];
+    if (entry === "fail") return { stdout: "", exitCode: 1 };
+    if (!entry || entry === "missing") {
+      return {
+        stdout: JSON.stringify({ count: 0, hits: [], callers: [], callers_total: 0 }),
+        exitCode: 0,
+      };
+    }
+    return {
+      stdout: JSON.stringify({
+        count: 1,
+        hits: [{ kind: "fn", name: args[1], file: entry.file, line: 5 }],
+        callers: [],
+        callers_total: 0,
+      }),
+      exitCode: 0,
+    };
+  };
+  return { fn: fn as never, calls };
+}
+
 test("briefing renders definitions with caller counts and paths, never source", async () => {
   const { fn } = stubExec({ query: QUERY_PAYLOAD });
-  const b = await buildTokenadeBriefing(fn, REPO, ["src/lib/buildCodeGraphIndex.ts"], 937);
+  const b = await buildTokenadeBriefing(fn, REPO, ["src/lib/buildTokenadeIndex.ts"], 937);
   assert.ok(b);
   assert.equal(b.symbolCount, 1);
   assert.match(b.text, /^<code-graph>/);
-  assert.match(b.text, /buildCodeGraphIndex \(src\/lib\/codegraph\.ts:320\)/);
-  assert.match(b.text, /7 callers: src\/lib\/init_mode\.ts, src\/lib\/codegraph\.test\.ts/);
+  assert.match(b.text, /buildTokenadeIndex \(src\/lib\/buildTokenadeIndex\.ts:320\)/);
+  assert.match(b.text, /7 callers: src\/lib\/init_mode\.ts, src\/lib\/workflow\.ts/);
   assert.match(b.text, /<\/code-graph>$/);
   assert.match(b.text, /937 files/);
   assert.doesNotMatch(b.text, /callees/i, "no callee claims: the index does not report them");
 });
 
+test("briefing keeps a definition only when it is in the changed file", async () => {
+  // A name-keyed query can return `parse` from anywhere. Presenting an
+  // unrelated file's `parse` as context for this PR is wrong.
+  const { fn } = queryBySymbol({
+    parse: { file: "src/other/parse.ts" },
+  });
+  assert.equal(await buildTokenadeBriefing(fn, REPO, ["src/parse.ts"], 10), null);
+});
+
+test("briefing does not mix definitions from another file into a resolved symbol", async () => {
+  const calls: string[][] = [];
+  const fn = async (_cmd: string, args: string[]) => {
+    calls.push(args);
+    return {
+      stdout: JSON.stringify({
+        count: 2,
+        hits: [
+          { kind: "fn", name: "parse", file: "src/parse.ts", line: 4 },
+          { kind: "fn", name: "parse", file: "src/other/parse.ts", line: 9 },
+        ],
+        callers: [],
+        callers_total: 0,
+      }),
+      exitCode: 0,
+    };
+  };
+  const b = await buildTokenadeBriefing(fn as never, REPO, ["src/parse.ts"], 10);
+  assert.ok(b);
+  assert.match(b.text, /\(src\/parse\.ts:4\)/);
+  assert.doesNotMatch(b.text, /src\/other\/parse\.ts/);
+});
+
+test("briefing distinguishes a missing symbol from a failed lookup", async () => {
+  const { fn } = queryBySymbol({
+    a: { file: "src/a.ts" },
+    b: "missing",
+    c: "fail",
+  });
+  const b = await buildTokenadeBriefing(fn, REPO, ["src/a.ts", "src/b.ts", "src/c.ts"], 10);
+  assert.ok(b);
+  assert.equal(b.unresolved, 1);
+  assert.equal(b.failedQueries, 1);
+  assert.match(b.text, /1 changed file\(s\) had no matching symbol/);
+  assert.match(b.text, /1 lookup\(s\) failed, so this context is partial/);
+});
+
 test("briefing is null when nothing resolves", async () => {
-  const { fn } = stubExec({ query: { count: 0, hits: [], callers: [], callers_total: 0 } });
+  const { fn } = queryBySymbol({ nothing: "missing" });
   assert.equal(await buildTokenadeBriefing(fn, REPO, ["src/lib/nothing.ts"], 10), null);
 });
 
@@ -318,17 +411,15 @@ test("briefing with no changed symbol skips the subprocess entirely", async () =
 });
 
 test("briefing never exceeds its byte cap and still closes its tag", async () => {
-  // Many resolvable symbols with long caller paths: the cap must hold.
-  const longPath = "src/" + "deeply/nested/".repeat(8) + "file.ts";
-  const callers = Array.from({ length: 5 }, (_, i) => ({ name: `c${i}`, file: longPath + i, line: 1 }));
-  const payload = {
-    count: 1,
-    callers,
-    callers_total: 5,
-    hits: [{ kind: "fn", name: "x", file: longPath, line: 2 }],
-  };
-  const changed = Array.from({ length: 40 }, (_, i) => `src/module${i}/feature${i}.ts`);
-  const { fn } = stubExec({ query: payload });
+  // Many resolvable symbols with long paths: the cap must hold.
+  const longDir = "deeply/nested/".repeat(30);
+  const changed = Array.from({ length: 40 }, (_, i) => `src/module${i}/${longDir}feature${i}.ts`);
+  const map: Record<string, { file: string }> = {};
+  for (const f of changed) {
+    const symbol = f.split("/").pop()!.replace(/\.[^.]+$/, "");
+    map[symbol] = { file: f };
+  }
+  const { fn } = queryBySymbol(map);
   const b = await buildTokenadeBriefing(fn, REPO, changed, 1);
   assert.ok(b);
   assert.ok(Buffer.byteLength(b.text) <= TOKENADE_BRIEFING_CAP_BYTES, "within the cap");
@@ -336,11 +427,23 @@ test("briefing never exceeds its byte cap and still closes its tag", async () =>
   assert.match(b.text, /<\/code-graph>$/, "the closed form survives the cut");
 });
 
-test("symbolsFromDiffLines dedupes basenames and drops config-shaped names", () => {
+test("changedFileSymbols pairs each symbol with the file that named it", () => {
   assert.deepEqual(
-    symbolsFromDiffLines(["src/a/git.ts", "src/b/git.test.ts", "package.json", "README.md", "src/index.ts"]),
-    ["git", "git.test"],
+    changedFileSymbols(["src/a/git.ts", "src/b/git.test.ts", "package.json", "README.md", "src/index.ts"]),
+    [
+      { symbol: "git", file: "src/a/git.ts" },
+      { symbol: "git.test", file: "src/b/git.test.ts" },
+    ],
   );
+});
+
+test("lookup separates a missing symbol from a failed call", async () => {
+  const missing = stubExec({ query: { count: 0, hits: [], callers: [], callers_total: 0 } });
+  assert.equal((await tokenadeLookup(missing.fn, REPO, "x")).status, "not-found");
+  const failed = stubExec({ query: { stdout: "", exitCode: 1 } });
+  assert.equal((await tokenadeLookup(failed.fn, REPO, "x")).status, "failed");
+  const ok = stubExec({ query: QUERY_PAYLOAD });
+  assert.equal((await tokenadeLookup(ok.fn, REPO, "buildTokenadeIndex")).status, "ok");
 });
 
 // --- helpers ------------------------------------------------------------
@@ -355,15 +458,6 @@ test("db size: null for an unset path, null on a stat error, the size otherwise"
   assert.equal(await tokenadeIndexDbSize(ok as never, undefined), null);
   assert.equal(await tokenadeIndexDbSize(boom as never, "/work/.tokenade/index.db"), null);
   assert.equal(await tokenadeIndexDbSize(ok as never, "/work/.tokenade/index.db"), 4096);
-});
-
-test("changed files: a failed git diff yields none, never throws", async () => {
-  const boom = async () => {
-    throw new Error("fatal: bad revision");
-  };
-  assert.deepEqual(await changedFilesInRange(boom as never, REPO, "main...x"), []);
-  const ok = async () => ({ stdout: "src/a.ts\nsrc/b.ts\n", exitCode: 0 });
-  assert.deepEqual(await changedFilesInRange(ok as never, REPO, "main...x"), ["src/a.ts", "src/b.ts"]);
 });
 
 test("the index state directories cover the CLI scratch dir and the legacy CodeGraph dir", () => {

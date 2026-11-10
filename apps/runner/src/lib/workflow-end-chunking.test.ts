@@ -14,7 +14,7 @@ import { pickModel } from "./agents_config.ts";
 import { makeArtifactRecorder } from "../../scripts/artifact-octokit.ts";
 import { writeArtifact } from "../../scripts/artifact-writer.ts";
 import type { Finding } from "../types.ts";
-import { recordingDeps, fakeOctokit, fakeCtx, fakeReview, runCodeGraph, LEARNINGS_DOC, runLearnings, retriggerStage, runFraming, ANCHOR_DIFF, DELETION_ONLY_DIFF, anchorBlock, reviewAfterNarrate, runNarrateStage, chunkSelection, ROUTING_BANDS, overflowFixtureState, LONG_TLDR, type AnchorFinding } from "./workflow_test_helpers.ts";
+import { recordingDeps, fakeOctokit, fakeCtx, fakeReview, runTokenadeIndex, LEARNINGS_DOC, runLearnings, retriggerStage, runFraming, ANCHOR_DIFF, DELETION_ONLY_DIFF, anchorBlock, reviewAfterNarrate, runNarrateStage, chunkSelection, ROUTING_BANDS, overflowFixtureState, LONG_TLDR, type AnchorFinding } from "./workflow_test_helpers.ts";
 
 
 test("an oversized change set is reviewed in chunks (BOOP-300)", async () => {

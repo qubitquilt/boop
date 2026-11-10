@@ -324,10 +324,10 @@ function buildTools(opts = {}) {
   const fs = opts.fs ?? makeFsFake({});
   const deps = { ...makeRepoDirDeps(opts.repoDir), execFile, fs, ...(opts.deps || {}) };
   // Mirrors index.ts: the fetch stage is what sets
-  // codeGraphAvailable. Without it, every tool-building path
+  // tokenadeIndexAvailable. Without it, every tool-building path
   // would silently register the graph tool.
-  if (opts.codeGraphAvailable !== undefined && deps.codeGraphAvailable === undefined) {
-    deps.codeGraphAvailable = opts.codeGraphAvailable;
+  if (opts.tokenadeIndexAvailable !== undefined && deps.tokenadeIndexAvailable === undefined) {
+    deps.tokenadeIndexAvailable = opts.tokenadeIndexAvailable;
   }
   return buildAgentTools(opts.ctx ?? { diffRange: "main...abc" }, deps, {
     pathScope: opts.pathScope,
@@ -779,10 +779,10 @@ const CLONE_PAYLOAD = {
   truncated: false,
 };
 
-test("code_search is absent unless deps.codeGraphAvailable is true", () => {
+test("code_search is absent unless deps.tokenadeIndexAvailable is true", () => {
   // A run whose index was not built must see the same three tools
   // as before. Absent flag = off.
-  const three = buildTools({ deps: { codeGraphAvailable: false } });
+  const three = buildTools({ deps: { tokenadeIndexAvailable: false } });
   assert.equal(hasTool(three, "code_search"), false);
   assert.equal(three.length, 3);
 
@@ -790,7 +790,7 @@ test("code_search is absent unless deps.codeGraphAvailable is true", () => {
   assert.equal(hasTool(unset, "code_search"), false);
   assert.equal(unset.length, 3);
 
-  const four = buildTools({ deps: { codeGraphAvailable: true } });
+  const four = buildTools({ deps: { tokenadeIndexAvailable: true } });
   assert.equal(hasTool(four, "code_search"), true);
   assert.equal(four.length, 4);
   assert.equal(hasTool(four, "code_graph"), false, "the tool was renamed, not duplicated");
@@ -798,7 +798,7 @@ test("code_search is absent unless deps.codeGraphAvailable is true", () => {
 
 test("code_search returns definitions and callers, with the caller total", async () => {
   const { fn, calls } = codeSearchExecFake({ "query:cloneRepo": CLONE_PAYLOAD });
-  const tools = buildTools({ execFile: fn, deps: { codeGraphAvailable: true } });
+  const tools = buildTools({ execFile: fn, deps: { tokenadeIndexAvailable: true } });
   const out = await findTool(tools, "code_search").execute({ symbol: "cloneRepo" });
   assert.equal(out.symbol, "cloneRepo");
   assert.equal(out.definitions[0].filePath, "src/lib/git.ts");
@@ -813,7 +813,7 @@ test("code_search returns definitions and callers, with the caller total", async
 
 test("code_search reports notFound rather than throwing on an unknown symbol", async () => {
   const { fn } = codeSearchExecFake({});
-  const tools = buildTools({ execFile: fn, deps: { codeGraphAvailable: true } });
+  const tools = buildTools({ execFile: fn, deps: { tokenadeIndexAvailable: true } });
   const out = await findTool(tools, "code_search").execute({ symbol: "nope" });
   assert.equal(out.notFound, true);
   assert.deepEqual(out.callers, []);
@@ -821,7 +821,7 @@ test("code_search reports notFound rather than throwing on an unknown symbol", a
 
 test("code_search refuses a flag-shaped symbol without spawning anything", async () => {
   const { fn, calls } = codeSearchExecFake({});
-  const tools = buildTools({ execFile: fn, deps: { codeGraphAvailable: true } });
+  const tools = buildTools({ execFile: fn, deps: { tokenadeIndexAvailable: true } });
   const out = await findTool(tools, "code_search").execute({ symbol: "--stdin" });
   assert.equal(out.notFound, true);
   assert.equal(calls.length, 0);
@@ -831,7 +831,7 @@ test("code_search has no shell escape hatch through run_command", async () => {
   // The tool is native precisely so the index is reached through a
   // declared, bounded interface. Nothing may route it through /bin/sh.
   const { fn, calls } = codeSearchExecFake({ "query:cloneRepo": CLONE_PAYLOAD });
-  const tools = buildTools({ execFile: fn, deps: { codeGraphAvailable: true } });
+  const tools = buildTools({ execFile: fn, deps: { tokenadeIndexAvailable: true } });
   await findTool(tools, "code_search").execute({ symbol: "cloneRepo" });
   assert.ok(calls.length > 0);
   for (const c of calls) {
@@ -841,7 +841,7 @@ test("code_search has no shell escape hatch through run_command", async () => {
 });
 
 test("code_search carries the untrusted-data warning in its description", () => {
-  const tools = buildTools({ deps: { codeGraphAvailable: true } });
+  const tools = buildTools({ deps: { tokenadeIndexAvailable: true } });
   const desc = findTool(tools, "code_search").description;
   // Index output is PR-controlled text arriving as TOOL OUTPUT,
   // which models weight more heavily than fenced prompt data.
@@ -856,7 +856,7 @@ test("code_search honors caps.codeSearch and the artifact hook", async () => {
   const tools = buildTools({
     execFile: fn,
     deps: {
-      codeGraphAvailable: true,
+      tokenadeIndexAvailable: true,
       caps: { codeSearch: { timeoutMs: 1234, outputCapBytes: 500 } },
       artifacts: {
         recordToolInvocation: (i) => seen.push(i),

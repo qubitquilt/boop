@@ -248,12 +248,12 @@ type StructuralIndexOutcome =
 function recordStructuralIndex(state: State, outcome: StructuralIndexOutcome | null): void {
   if (!outcome) return;
   if (outcome.built) {
-    state.codeGraphStats = outcome.stats;
+    state.tokenadeIndexStats = outcome.stats;
     return;
   }
   state.runStatsDraft = {
     ...(state.runStatsDraft ?? {}),
-    codeGraphError: outcome.error ?? "tokenade index unavailable",
+    tokenadeIndexError: outcome.error ?? "tokenade index unavailable",
   };
 }
 
@@ -274,7 +274,7 @@ export async function fetchStage(ctx: Ctx, deps: Deps, _overrides: Overrides, st
   // BOOP-109: buildAgentTools is sync, so whether the code_search tool
   // is registered is a value resolved here, not a probe. The index
   // exists for this run only when the build reached the store.
-  deps.codeGraphAvailable = structural?.built === true;
+  deps.tokenadeIndexAvailable = structural?.built === true;
   // BOOP-111: mirror the flags onto deps so the prompt builder can
   // describe `git_log` under `code_history` without re-deriving
   // them from ctx. One source, two readers.

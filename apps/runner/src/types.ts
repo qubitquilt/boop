@@ -245,7 +245,7 @@ export type Ctx = {
   // prompts plus the narrator's, so its token cost is multiplied
   // by the dispatch width. The graph says *where to look*;
   // read_file and the `code_search` tool fetch the code.
-  codeGraphBlock?: string;
+  tokenadeIndexBlock?: string;
   // BOOP-323: bounded co-change pointers mined from commit history.
   // Set by the code-graph sub-stage after the structural briefing;
   // advisory context only.
@@ -255,7 +255,7 @@ export type Ctx = {
   // body is NEVER inlined — the point of the TOC is that the
   // context cost of the document stays flat as it grows, and a
   // block carrying the body would multiply that cost by the
-  // dispatch width exactly like codeGraphBlock does. Set by the
+  // dispatch width exactly like tokenadeIndexBlock does. Set by the
   // `learnings` sub-stage when the tenant has the flag on.
   learningsBlock?: string;
   // BOOP-299: absolute path of the seeded learnings document,
@@ -300,7 +300,7 @@ export type Ctx = {
   // leads with what was *not* covered.
   coverageGaps?: string[];
   // BOOP-297: the deterministic file-selection scope, rendered as a
-  // prompt block. Like ctx.codeGraphBlock, it is written once by the
+  // prompt block. Like ctx.tokenadeIndexBlock, it is written once by the
   // select sub-stage and read by the walkthrough and narrator prompts.
   // Empty when selection was skipped or selected nothing.
   reviewScopeBlock?: string;
@@ -474,7 +474,7 @@ export type Deps = {
   // A plain boolean rather than a probe because buildAgentTools is
   // sync. Undefined means off, which is the safe default for
   // every caller that has not gone through the fetch stage.
-  codeGraphAvailable?: boolean;
+  tokenadeIndexAvailable?: boolean;
 
   // BOOP-111: the tenant's resolved feature flags, mirrored onto
   // deps so the prompt builder can describe `git_log` under its
@@ -683,18 +683,10 @@ export type State = {
     classification?: Classification;
   };
 
-  // BOOP-108: the code-graph briefing before it is rendered
-  // into a prompt block. Present only when the run had a usable
-  // index; absent for every repo onboarded before BOOP-107,
-  // which is the common case and must stay silent.
-  codeGraphBriefing?: {
-    /** Rendered, size-capped prompt block (counts + paths). */
-    text: string;
-    /** Symbols the briefing resolved, for the artifact log. */
-    symbolCount: number;
-    /** Files the briefing could not resolve. Diagnostic only. */
-    unresolved: number;
-  };
+  // BOOP-108: the structural briefing before it is rendered into a
+  // prompt block. Present only when this run's Tokenade index built
+  // and resolved at least one symbol; absent otherwise, and silent.
+  tokenadeIndexBriefing?: import("./lib/tokenade_index.ts").TokenadeBriefing;
 
   // BOOP-299: what the `learnings` sub-stage read off the
   // receiver, and what the `reflection` sub-stage needs to decide
@@ -737,7 +729,7 @@ export type State = {
   // BOOP-135: the structural index statistics read once, right after
   // the build in the fetch stage, and passed out via state so the
   // end-of-run POST never re-queries the index.
-  codeGraphStats?: import("./lib/tokenade_index.ts").TokenadeIndexStats;
+  tokenadeIndexStats?: import("./lib/tokenade_index.ts").TokenadeIndexStats;
 
   // Classification
   classification?: Classification;

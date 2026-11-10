@@ -1,8 +1,10 @@
 // Structural index (Tokenade).
 //
 // Replaces the CodeGraph wrapper. One module owns every `tokenade`
-// invocation in the runner, because the CLI is a third-party binary
-// with its own opinions about where it writes and what it prints.
+// invocation in the runner, plus the affected-test policy and the
+// briefing renderer that consume it: the CLI is a third-party binary
+// with its own opinions about where it writes and what it prints, and
+// keeping its callers beside it makes a CLI change land in one file.
 // Callers:
 //
 //   - workflow_macro_stages.ts  builds the index once per run, right
@@ -63,7 +65,7 @@ export const TOKENADE_QUERY_TIMEOUT_MS = 20_000;
 export const TOKENADE_OUTPUT_CAP_BYTES = 1_000_000;
 
 /** Changed files passed to one `impact` call. Keeps argv well inside ARG_MAX. */
-const AFFECTED_FILES_CAP = 500;
+export const AFFECTED_FILES_CAP = 500;
 
 /**
  * Environment the CLI may read from the runner. The database and
@@ -148,7 +150,20 @@ export interface TokenadeBriefing {
   symbolCount: number;
   /** Changed files the index had no symbol for. */
   unresolved: number;
+  /** Lookups that failed (timeout, non-zero exit, unparsable output). */
+  failedQueries: number;
 }
+
+/** Result of one affected-test lookup. */
+export interface TokenadeAffectedTests {
+  /** Test paths to run. Empty when the impact call failed. */
+  tests: string[];
+  /** The changed set exceeded the query cap; the tail was not analyzed. */
+  truncated: boolean;
+  /** The impact call failed. `tests` is empty rather than partial. */
+  failed: boolean;
+}
+
 
 /**
  * Hard cap on the rendered briefing.
@@ -331,10 +346,46 @@ function toCallers(v: unknown): TokenadeCaller[] {
 }
 
 /**
+ * tokenadeLookup asks the index about one symbol and says which kind of
+ * "no relation" came back. The briefing needs the distinction: a symbol
+ * the index does not know is a fact about the repo, a failed call is a
+ * fact about this run.
+ */
+export type TokenadeLookup =
+  | { status: "ok"; relation: TokenadeRelation }
+  | { status: "not-found" }
+  | { status: "failed" };
+
+export async function tokenadeLookup(
+  execFile: ExecFileLike,
+  repoDir: string,
+  symbol: string,
+  timeoutMs = TOKENADE_QUERY_TIMEOUT_MS,
+): Promise<TokenadeLookup> {
+  if (!SAFE_SYMBOL.test(symbol)) return { status: "not-found" };
+  const stdout = await runTokenade(execFile, repoDir, ["query", symbol, "--json"], timeoutMs);
+  if (stdout === null) return { status: "failed" };
+  const parsed = asRecord(parseJson(stdout));
+  if (!parsed) return { status: "failed" };
+  const targets = toSymbolRefs(parsed.hits);
+  if (targets.length === 0) return { status: "not-found" };
+  return {
+    status: "ok",
+    relation: {
+      symbol,
+      targets,
+      callers: toCallers(parsed.callers),
+      callersTotal: num(parsed.callers_total),
+      truncated: parsed.truncated === true,
+    },
+  };
+}
+
+/**
  * tokenadeRelation resolves one symbol's definitions and callers.
  *
  * Returns null for an unsafe name, an unknown symbol, or a failed call.
- * Callers treat null as "no structural data", not as an error.
+ * Callers that must tell those apart use tokenadeLookup.
  */
 export async function tokenadeRelation(
   execFile: ExecFileLike,
@@ -342,20 +393,14 @@ export async function tokenadeRelation(
   symbol: string,
   timeoutMs = TOKENADE_QUERY_TIMEOUT_MS,
 ): Promise<TokenadeRelation | null> {
-  if (!SAFE_SYMBOL.test(symbol)) return null;
-  const parsed = asRecord(
-    parseJson(await runTokenade(execFile, repoDir, ["query", symbol, "--json"], timeoutMs)),
-  );
-  if (!parsed) return null;
-  const targets = toSymbolRefs(parsed.hits);
-  if (targets.length === 0) return null;
-  return {
-    symbol,
-    targets,
-    callers: toCallers(parsed.callers),
-    callersTotal: num(parsed.callers_total),
-    truncated: parsed.truncated === true,
-  };
+  const result = await tokenadeLookup(execFile, repoDir, symbol, timeoutMs);
+  return result.status === "ok" ? result.relation : null;
+}
+
+/** One changed file and the symbol name its basename implies. */
+export interface ChangedFileSymbol {
+  symbol: string;
+  file: string;
 }
 
 /**
@@ -383,89 +428,84 @@ function dependentsOf(parsed: unknown): string[] {
 
 /**
  * tokenadeAffectedTests maps changed files to the test files that depend
- * on them. Returns [] when the index is absent or the call fails.
+ * on them.
  *
  * Changed test files are included: a test that was edited is itself a
- * test to run, which is how the old affected-test answer behaved.
+ * test to run, which is how the old affected-test answer behaved. That
+ * holds even past the query cap, so a large PR never drops a test file
+ * from its own answer.
+ *
+ * A failed impact call returns no tests, not the changed test files: a
+ * partial list presented as the answer would claim coverage the lookup
+ * never produced.
  *
  * A file the PR deletes is in the changed set but not on disk. The CLI
  * exits 1 if any named file is missing, which would void the answer for
- * the whole PR, so only paths that exist in the checkout are passed.
+ * the whole PR, so only paths that exist in the checkout are queried.
  */
 export async function tokenadeAffectedTests(
   execFile: ExecFileLike,
   fs: FsLike,
   repoDir: string,
   changedFiles: string[],
-): Promise<string[]> {
-  const candidates = changedFiles.filter((f) => f.length > 0 && !f.startsWith("-")).slice(0, AFFECTED_FILES_CAP);
-  const present = await Promise.all(
-    candidates.map(async (f) => ((await fileExists(fs, path.join(repoDir, f))) ? f : null)),
+): Promise<TokenadeAffectedTests> {
+  const candidates = changedFiles.filter((f) => f.length > 0 && !f.startsWith("-"));
+  const truncated = candidates.length > AFFECTED_FILES_CAP;
+  const queryFiles = candidates.slice(0, AFFECTED_FILES_CAP);
+  const changedTestFiles = candidates.filter(isTestPath);
+  // Changed test files get a presence check even when they sit past the
+  // query cap, because they are part of the answer on their own.
+  const toCheck = [...new Set([...queryFiles, ...changedTestFiles])];
+  const present = new Set(
+    (
+      await Promise.all(
+        toCheck.map(async (f) => ((await fileExists(fs, path.join(repoDir, f))) ? f : null)),
+      )
+    ).filter((f): f is string => f !== null),
   );
-  const files = present.filter((f): f is string => f !== null);
-  if (files.length === 0) return [];
-  const parsed = parseJson(
-    await runTokenade(execFile, repoDir, ["impact", ...files, "--json"], TOKENADE_QUERY_TIMEOUT_MS),
-  );
-  const tests = [
-    ...files.filter(isTestPath),
-    ...dependentsOf(parsed).filter(isTestPath),
-  ];
-  return [...new Set(tests)];
-}
-
-/**
- * changedFilesInRange lists the paths the review range touches. Returns
- * [] on any failure: the briefing is optional by construction.
- */
-export async function changedFilesInRange(
-  execFile: ExecFileLike,
-  repoDir: string,
-  range: string,
-): Promise<string[]> {
-  try {
-    const out = await execFile(
-      "git",
-      ["-c", "core.quotePath=false", "diff", "--name-only", range],
-      {
-        cwd: repoDir,
-        timeout: 20_000,
-        maxBuffer: TOKENADE_OUTPUT_CAP_BYTES,
-        env: {
-          PATH: process.env.PATH,
-          HOME: process.env.HOME,
-          NODE_ENV: process.env.NODE_ENV,
-        } as NodeJS.ProcessEnv,
-        stdio: ["ignore", "pipe", "pipe"],
-      },
-    );
-    if (typeof out?.exitCode === "number" && out.exitCode !== 0) return [];
-    return String(out?.stdout ?? "")
-      .split("\n")
-      .map((l) => l.trim())
-      .filter(Boolean);
-  } catch {
-    return [];
+  const files = queryFiles.filter((f) => present.has(f));
+  const changedTests = changedTestFiles.filter((f) => present.has(f));
+  if (files.length === 0) {
+    return { tests: changedTests, truncated, failed: false };
   }
+  const stdout = await runTokenade(
+    execFile,
+    repoDir,
+    ["impact", ...files, "--json"],
+    TOKENADE_QUERY_TIMEOUT_MS,
+  );
+  if (stdout === null) return { tests: [], truncated, failed: true };
+  const parsed = parseJson(stdout);
+  if (!parsed) return { tests: [], truncated, failed: true };
+  const tests = [...changedTests, ...dependentsOf(parsed).filter(isTestPath)];
+  return { tests: [...new Set(tests)], truncated, failed: false };
 }
 
 /**
- * symbolsFromDiffLines turns changed file paths into the names worth
- * asking about: the basename without its extension. A miss costs one
- * lookup returning nothing, so the cheap approximation is the right trade.
+ * changedFileSymbols turns changed file paths into the names worth asking
+ * about: the basename without its extension, paired with the file it came
+ * from. A miss costs one lookup returning nothing, so the cheap
+ * approximation is the right trade; the pair is what keeps the answer
+ * scoped to the changed file.
  */
-export function symbolsFromDiffLines(files: string[]): string[] {
-  const out: string[] = [];
+export function changedFileSymbols(files: string[]): ChangedFileSymbol[] {
+  const out: ChangedFileSymbol[] = [];
   const seen = new Set<string>();
-  for (const f of files) {
-    const base = path.basename(f).replace(/\.[^.]+$/, "");
-    if (!base || seen.has(base)) continue;
+  for (const file of files) {
+    const symbol = path.basename(file).replace(/\.[^.]+$/, "");
+    if (!symbol || seen.has(file)) continue;
     // Skip obvious non-symbols: config, lockfiles, plain data.
-    if (/^(package|index|readme|dockerfile|makefile|license|changelog)$/i.test(base)) continue;
-    seen.add(base);
-    out.push(base);
+    if (/^(package|index|readme|dockerfile|makefile|license|changelog)$/i.test(symbol)) continue;
+    seen.add(file);
+    out.push({ symbol, file });
   }
   return out;
+}
+
+/** Compare repo-relative paths across the two producers. */
+function sameFile(a: string, b: string): boolean {
+  const norm = (p: string) => p.replace(/\\/g, "/").replace(/^\.\//, "");
+  return norm(a) === norm(b);
 }
 
 /** Render one resolved definition: name, file, caller count, caller paths. */
@@ -489,6 +529,11 @@ function renderSymbol(ref: TokenadeSymbolRef, rel: TokenadeRelation): string {
  * buildTokenadeBriefing produces the structural context block for the
  * changed files. Counts and paths, never source. Returns null when
  * nothing resolves, so a run with no useful structure renders nothing.
+ *
+ * A resolved symbol is kept only when its definition is in the changed
+ * file that named it. The query is name-keyed, so an unrelated `parse`
+ * elsewhere in the repo would otherwise be presented as context for the
+ * PR's `src/parse.ts`.
  */
 export async function buildTokenadeBriefing(
   execFile: ExecFileLike,
@@ -496,35 +541,48 @@ export async function buildTokenadeBriefing(
   changedFiles: string[],
   indexedFileCount: number,
 ): Promise<TokenadeBriefing | null> {
-  const wanted = symbolsFromDiffLines(changedFiles).slice(0, BRIEFING_MAX_SYMBOLS);
+  const wanted = changedFileSymbols(changedFiles).slice(0, BRIEFING_MAX_SYMBOLS);
   if (wanted.length === 0) return null;
 
   const lines: string[] = [];
   let resolved = 0;
   let unresolved = 0;
-  for (const symbol of wanted) {
-    const rel = await tokenadeRelation(execFile, repoDir, symbol);
-    if (!rel) {
+  let failedQueries = 0;
+  for (const { symbol, file } of wanted) {
+    const lookup = await tokenadeLookup(execFile, repoDir, symbol);
+    if (lookup.status === "failed") {
+      failedQueries++;
+      continue;
+    }
+    if (lookup.status === "not-found") {
       unresolved++;
       continue;
     }
-    // One line per resolved definition, deduped by file.
-    const seen = new Set<string>();
-    for (const target of rel.targets.slice(0, 2)) {
-      if (seen.has(target.filePath)) continue;
-      seen.add(target.filePath);
-      lines.push(renderSymbol(target, rel));
+    const targets = lookup.relation.targets.filter((t) => sameFile(t.filePath, file)).slice(0, 2);
+    if (targets.length === 0) {
+      unresolved++;
+      continue;
+    }
+    for (const target of targets) {
+      lines.push(renderSymbol(target, lookup.relation));
       resolved++;
     }
   }
   if (resolved === 0) return null;
 
+  const notes: string[] = [];
+  if (unresolved > 0) {
+    notes.push(`${unresolved} changed file(s) had no matching symbol in the index`);
+  }
+  if (failedQueries > 0) {
+    notes.push(`${failedQueries} lookup(s) failed, so this context is partial`);
+  }
   const header =
     "<code-graph>\n" +
     `Structural context for the changed files (Tokenade index of the PR checkout, ${indexedFileCount || "?"} files). ` +
     "Counts and paths only — no source. Use read_file or the code_search tool to read anything shown here.\n" +
     `Changed files in this PR: ${changedFiles.length}` +
-    (unresolved > 0 ? `; ${unresolved} changed file(s) had no matching symbol in the index.` : ".") +
+    (notes.length > 0 ? `; ${notes.join("; ")}.` : ".") +
     "\n";
   let text = header + lines.join("\n") + "\n</code-graph>";
 
@@ -536,5 +594,5 @@ export async function buildTokenadeBriefing(
     text =
       bytes.subarray(0, budget).toString("utf8").replace(/\uFFFD$/, "").trimEnd() + TRUNCATION_NOTICE;
   }
-  return { text, symbolCount: resolved, unresolved };
+  return { text, symbolCount: resolved, unresolved, failedQueries };
 }

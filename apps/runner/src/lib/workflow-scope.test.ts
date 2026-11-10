@@ -12,7 +12,7 @@ import { affectedTestsMessage } from "./setup.ts";
 import { buildAgentTools } from "./tools.ts";
 import { selectRuleBindings } from "./rules/rules.ts";
 import type { Ctx } from "../types.ts";
-import { recordingDeps, fakeOctokit, fakeCtx, fakeReview, scopeOf, rulesDeps, toolName, promptAdvertises, codeGraphDeps, GIT_SYMBOLS, runCodeGraph, productionRunnerCtx, LEARNINGS_DOC, runLearnings, runReflectionStage, runMinedRulesMinerStage } from "./workflow_test_helpers.ts";
+import { recordingDeps, fakeOctokit, fakeCtx, fakeReview, scopeOf, rulesDeps, toolName, promptAdvertises, tokenadeIndexDeps, GIT_SYMBOLS, runTokenadeIndex, productionRunnerCtx, LEARNINGS_DOC, runLearnings, runReflectionStage, runMinedRulesMinerStage } from "./workflow_test_helpers.ts";
 
 
 // --- the checkpoint gate and the scope (BOOP-358) -------------------------
@@ -83,7 +83,7 @@ test("the code-graph stage reads the scope's file set, not a range of its own (B
   // resolver and leave the no-scope resume path — the one this test
   // names — untested.
   const calls: string[][] = [];
-  const deps = codeGraphDeps({ symbols: {}, changed: "src/from-git.ts\n" });
+  const deps = tokenadeIndexDeps({ symbols: {}, changed: "src/from-git.ts\n" });
   const inner = deps.execFile;
   deps.execFile = (async (cmd: string, args: string[]) => {
     calls.push([cmd, ...args]);

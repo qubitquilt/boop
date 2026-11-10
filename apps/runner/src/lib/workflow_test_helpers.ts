@@ -221,9 +221,9 @@ export async function promptAdvertises(toolName: string, deps: Record<string, un
  * is set directly rather than probed. `symbols` maps `query:<name>`
  * and `impact:<file>` to the CLI's JSON payload.
  */
-export function codeGraphDeps({ present = true, symbols = {}, changed = "src/lib/git.ts\n" } = {}) {
+export function tokenadeIndexDeps({ present = true, symbols = {}, changed = "src/lib/git.ts\n" } = {}) {
   const deps = recordingDeps();
-  deps.codeGraphAvailable = present;
+  deps.tokenadeIndexAvailable = present;
   deps.fs = {
     readFile: async () => "fake",
     stat: async () => ({ size: 4096, mtimeMs: 0 }),
@@ -267,13 +267,13 @@ export const GIT_SYMBOLS = {
 };
 
 /** Run only the structural sub-stage. */
-export async function runCodeGraph(
+export async function runTokenadeIndex(
   ctxOverrides = {},
   depsOverrides = {},
   symbols = GIT_SYMBOLS,
   changed = "src/lib/git.ts\n",
 ) {
-  const deps = codeGraphDeps({ symbols, changed });
+  const deps = tokenadeIndexDeps({ symbols, changed });
   Object.assign(deps, depsOverrides);
   const ctx = {
     ...fakeCtx,

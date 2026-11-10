@@ -904,7 +904,7 @@ async function postRunnerTelemetryIfAny(state: State, ctx: Ctx, deps: Deps): Pro
   // end-of-run. Best-effort with the same failure discipline as
   // the artifacts — a lost measurement is a lost measurement,
   // never a failed review.
-  await postRunStats(buildRunStatsBody(state.runStatsDraft, state.codeGraphStats), ctx, {
+  await postRunStats(buildRunStatsBody(state.runStatsDraft, state.tokenadeIndexStats), ctx, {
     log: deps.log,
     errlog: deps.errlog,
     fetchImpl: deps.fetchImpl,
