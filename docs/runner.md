@@ -1187,6 +1187,7 @@ apps/runner/
 │       ├── tokenade_cli.ts          # Tokenade CLI transport: exec seam + env allowlist
 │       ├── tokenade_json.ts         # shared decoders for CLI JSON payloads
 │       ├── tokenade_paths.ts        # test-path policy + repo path spelling
+│       ├── tokenade_callers.ts      # caller-visibility rule shared by briefing + tool
 │       ├── tokenade_index.ts        # index build + query lookup contracts
 │       ├── tokenade_affected_tests.ts # impact decoding + affected-test policy
 │       ├── tokenade_briefing.ts     # structural briefing renderer
@@ -3236,9 +3237,10 @@ runs, so setup output cannot land in the index. It is gated by the
   `failed`). It does not report callees: the index has no callee answer, so
   the field is absent rather than an empty list that would read as "calls
   nothing". When the name has several definitions, or the CLI reports no
-  caller data, the caller list is empty and `callersStatus` says
-  `ambiguous` or `not-reported`; one definition's callers are never presented
-  as another's.
+  caller data, the caller list is empty, `callersTotal` is null, and
+  `callersStatus` says `ambiguous`, `not-reported`, or `no-lookup` when the
+  symbol lookup itself did not answer. One definition's callers are never
+  presented as another's.
 - **Reads are not compressed.** File reads, including the skill and persona
   files, are plain `fs.readFile`. The RTK read adapter is gone. A compressed
   read changes the text the reviewer is told: Tokenade's `read` was checked

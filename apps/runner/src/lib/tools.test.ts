@@ -829,8 +829,22 @@ test("code_search withholds callers when the name has several definitions", asyn
   assert.equal(out.status, "ok");
   assert.equal(out.callersStatus, "ambiguous");
   assert.deepEqual(out.callers, []);
-  assert.equal(out.callersTotal, 0);
+  assert.equal(out.callersTotal, null, "a withheld list has an unknown total, not zero");
   assert.equal(JSON.stringify(out).includes("src/other/useOther.ts"), false);
+});
+
+test("code_search reports callers as not-reported when the index returns none", async () => {
+  const payload = {
+    count: 1,
+    hits: [{ kind: "fn", name: "parse", file: "src/parse.ts", line: 1 }],
+  };
+  const { fn } = codeSearchExecFake({ "query:parse": payload });
+  const tools = buildTools({ execFile: fn, deps: { tokenadeIndexAvailable: true } });
+  const out = await findTool(tools, "code_search").execute({ symbol: "parse" });
+  assert.equal(out.status, "ok");
+  assert.equal(out.callersStatus, "not-reported");
+  assert.equal(out.callersTotal, null);
+  assert.deepEqual(out.callers, []);
 });
 
 test("code_search reports notFound rather than throwing on an unknown symbol", async () => {
@@ -838,7 +852,7 @@ test("code_search reports notFound rather than throwing on an unknown symbol", a
   const tools = buildTools({ execFile: fn, deps: { tokenadeIndexAvailable: true } });
   const out = await findTool(tools, "code_search").execute({ symbol: "nope" });
   assert.equal(out.status, "not-found");
-  assert.equal(out.callersStatus, "not-reported");
+  assert.equal(out.callersStatus, "no-lookup");
   assert.deepEqual(out.callers, []);
 });
 
@@ -847,7 +861,7 @@ test("code_search reports a malformed answer as failed, not notFound", async () 
   const tools = buildTools({ execFile: fn, deps: { tokenadeIndexAvailable: true } });
   const out = await findTool(tools, "code_search").execute({ symbol: "cloneRepo" });
   assert.equal(out.status, "failed");
-  assert.equal(out.callersStatus, "not-reported");
+  assert.equal(out.callersStatus, "no-lookup");
 });
 
 test("code_search refuses a flag-shaped symbol without spawning anything", async () => {
@@ -855,7 +869,7 @@ test("code_search refuses a flag-shaped symbol without spawning anything", async
   const tools = buildTools({ execFile: fn, deps: { tokenadeIndexAvailable: true } });
   const out = await findTool(tools, "code_search").execute({ symbol: "--stdin" });
   assert.equal(out.status, "invalid", "an unusable input is not an absent symbol");
-  assert.equal(out.callersStatus, "not-reported");
+  assert.equal(out.callersStatus, "no-lookup");
   assert.equal(calls.length, 0);
 });
 

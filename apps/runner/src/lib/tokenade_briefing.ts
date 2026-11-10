@@ -8,6 +8,7 @@
 import path from "node:path";
 import type { ExecFileLike } from "../types.ts";
 import { tokenadeLookup, type TokenadeRelation, type TokenadeSymbolRef } from "./tokenade_index.ts";
+import { callerView } from "./tokenade_callers.ts";
 import { normalizeRepoPath } from "./tokenade_paths.ts";
 
 /** The briefing block, rendered for the expert prompts. */
@@ -71,25 +72,25 @@ export function basenameSymbolCandidates(files: string[]): BasenameSymbolCandida
 /** Render one resolved definition: name, file, caller count, caller paths. */
 function renderSymbol(ref: TokenadeSymbolRef, rel: TokenadeRelation): string {
   const where = ref.filePath ? ` (${ref.filePath}:${ref.startLine || "?"})` : "";
-  const callerPaths: string[] = [];
-  for (const c of rel.callers) {
-    if (!callerPaths.includes(c.filePath)) callerPaths.push(c.filePath);
-  }
-  const shown = callerPaths.slice(0, BRIEFING_MAX_PATHS);
-  const more = callerPaths.length - shown.length;
-  const total = Math.max(rel.callersTotal, rel.callers.length);
-  // The CLI answers callers by NAME. When several definitions share the
-  // name, the caller paths may belong to any of them, so they are not
-  // shown at all: a caveat beside another definition's callers is still
-  // another definition's callers.
-  const ambiguous = rel.targets.length > 1;
-  const callers = !rel.callersKnown
-    ? "callers not reported by the index"
-    : ambiguous
-      ? `callers not attributable: the name has ${rel.targets.length} definitions and the CLI matches callers by name`
-      : total === 0
+  const view = callerView(rel);
+  let callers: string;
+  if (view.callersStatus === "ambiguous") {
+    callers = `callers not attributable: the name has ${rel.targets.length} definitions and the CLI matches callers by name`;
+  } else if (view.callersStatus !== "reported") {
+    callers = "callers not reported by the index";
+  } else {
+    const callerPaths: string[] = [];
+    for (const c of view.callers) {
+      if (!callerPaths.includes(c.filePath)) callerPaths.push(c.filePath);
+    }
+    const shown = callerPaths.slice(0, BRIEFING_MAX_PATHS);
+    const more = callerPaths.length - shown.length;
+    const total = view.callersTotal ?? 0;
+    callers =
+      total === 0
         ? "no callers found"
         : `${total} caller${total === 1 ? "" : "s"}: ${shown.join(", ")}${more > 0 ? ` (+${more} more)` : ""}`;
+  }
   return `  - ${ref.name}${where} — ${callers}`;
 }
 

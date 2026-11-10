@@ -25,7 +25,7 @@ export interface TokenadeAffectedTests {
   status: "ok" | "failed";
 }
 
-type Presence = "present" | "absent" | "error";
+type Presence = "present" | "assumed" | "absent" | "error";
 
 /**
  * Whether a changed path is still on disk. `error` is distinct from
@@ -34,7 +34,8 @@ type Presence = "present" | "absent" | "error";
  * A seam with no stat cannot tell, so it keeps the path.
  */
 async function filePresence(fs: FsLike, p: string): Promise<Presence> {
-  if (!fs.stat) return "present";
+  // No stat seam: the path is kept, but it was never observed.
+  if (!fs.stat) return "assumed";
   try {
     await fs.stat(p);
     return "present";
@@ -136,9 +137,14 @@ export async function tokenadeAffectedTests(
     // the rest as complete would hide its tests.
     return { tests: [], inputCapped, status: "failed" };
   }
-  const presentOnDisk = (f: string) => presence.get(f) === "present";
-  const presentQueryFiles = queryFiles.filter(presentOnDisk);
-  const changedTests = changedTestFiles.filter(presentOnDisk);
+  // "assumed" means the seam has no stat, so the path cannot be proven
+  // gone; keep it. "absent" is the only value that drops a path.
+  const includeFile = (f: string) => {
+    const p = presence.get(f);
+    return p === "present" || p === "assumed";
+  };
+  const presentQueryFiles = queryFiles.filter(includeFile);
+  const changedTests = changedTestFiles.filter(includeFile);
   if (presentQueryFiles.length === 0) {
     return { tests: changedTests, inputCapped, status: "ok" };
   }

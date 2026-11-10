@@ -55,6 +55,7 @@ import { z } from "zod";
 import { scopeRange } from "./diff_scope.ts";
 import { isSetupManifestPath } from "./setup.ts";
 import { tokenadeLookup } from "./tokenade_index.ts";
+import { callerView } from "./tokenade_callers.ts";
 import { FLAG_CODE_HISTORY, isEnabled } from "./flags.ts";
 import { buildReadLearningsTool } from "./learnings_tools.ts";
 import { markAllRead, markPathOpened, markPathRead } from "./reading_coverage.ts";
@@ -717,18 +718,15 @@ function codeSearchTool(
     execute: async ({ symbol }: { symbol: string }) => {
       const lookup = await tokenadeLookup(execFile, repoDir, symbol, caps.timeoutMs);
       const rel = lookup.status === "ok" ? lookup.relation : null;
-      // A name with several definitions has callers the CLI cannot
-      // attribute to one declaration. The briefing hides them; this
-      // tool must too, or a model sees another definition's callers.
-      const ambiguous = rel !== null && rel.targets.length > 1;
-      const callersStatus =
-        rel === null ? "not-reported" : ambiguous ? "ambiguous" : rel.callersKnown ? "reported" : "not-reported";
+      // One shared rule with the briefing: an ambiguous name withholds
+      // its caller list, and a withheld list means an unknown total.
+      const view = callerView(rel);
       const result = {
         symbol: rel?.symbol ?? symbol,
         definitions: rel?.targets ?? [],
-        callers: rel && !ambiguous ? rel.callers : [],
-        callersStatus,
-        callersTotal: rel && !ambiguous ? rel.callersTotal : 0,
+        callers: view.callers,
+        callersStatus: view.callersStatus,
+        callersTotal: view.callersTotal,
         outputTruncated: rel?.outputTruncated ?? false,
         // One status, not three booleans: the outcomes are exclusive.
         status: lookup.status,
