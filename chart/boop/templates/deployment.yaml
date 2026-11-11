@@ -116,27 +116,35 @@ spec:
             {{- /* OpenRouter app identity. Forwarded onto every
                runner Job by the receiver's jobbuilder so the
                runner's sdk.ts can pass httpReferer/appTitle/
-               appCategories to new OpenRouter({...}). All three
-               are optional; missing keys are silently skipped
-               (configMapKeyRef.optional: true). */}}
+               appCategories to new OpenRouter({...}). Each entry
+               renders only when its value is set, so unset values
+               add no env entry; a set value whose ConfigMap key is
+               missing fails the pod at start instead of silently
+               dropping the header. */}}
+            {{- if .Values.openrouterHttpReferer }}
             - name: OPENROUTER_HTTP_REFERER
               valueFrom:
                 configMapKeyRef:
                   name: {{ include "boop.fullname" . }}-config
                   key: OPENROUTER_HTTP_REFERER
-                  optional: true
+                  optional: false
+            {{- end }}
+            {{- if .Values.openrouterAppTitle }}
             - name: OPENROUTER_APP_TITLE
               valueFrom:
                 configMapKeyRef:
                   name: {{ include "boop.fullname" . }}-config
                   key: OPENROUTER_APP_TITLE
-                  optional: true
+                  optional: false
+            {{- end }}
+            {{- if .Values.openrouterAppCategories }}
             - name: OPENROUTER_APP_CATEGORIES
               valueFrom:
                 configMapKeyRef:
                   name: {{ include "boop.fullname" . }}-config
                   key: OPENROUTER_APP_CATEGORIES
-                  optional: true
+                  optional: false
+            {{- end }}
           {{- with .Values.commonAnnotations }}
           annotations:
             {{- toYaml . | nindent 12 }}
