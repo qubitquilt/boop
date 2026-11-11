@@ -395,7 +395,7 @@ async function runReview(
       source: "BOOP_CUSTOM_SKILLS_JSON",
       tenant: mergedExpertOverrides.tenant,
       callerEntries: mergedExpertOverrides.callerEntries,
-      callerNonFunctionEntries: mergedExpertOverrides.callerNonFunctionEntries,
+      callerNonFunctionWritten: mergedExpertOverrides.callerNonFunctionWritten,
       callerShadowedByTenant: mergedExpertOverrides.callerShadowedByTenant,
     });
   }

@@ -21,7 +21,7 @@ test("mergeExpertOverrides: tenant entries seed the map and a caller function wi
   assert.equal(merged.overrides?.both, callerCollision);
   assert.deepEqual(merged.tenant, ["tenant-only", "both"]);
   assert.deepEqual(merged.callerEntries, ["caller-only", "both"]);
-  assert.deepEqual(merged.callerNonFunctionEntries, []);
+  assert.deepEqual(merged.callerNonFunctionWritten, []);
   assert.deepEqual(merged.callerShadowedByTenant, [], "the caller function is written, not shadowed");
 });
 
@@ -32,7 +32,7 @@ test("mergeExpertOverrides: a non-function caller collision does not erase the t
 
     assert.equal(merged.overrides?.both, tenantFn);
     assert.deepEqual(merged.callerEntries, [], "the filtered collision is not a caller entry");
-    assert.deepEqual(merged.callerNonFunctionEntries, []);
+    assert.deepEqual(merged.callerNonFunctionWritten, []);
     assert.deepEqual(merged.callerShadowedByTenant, ["both"], "the tenant value wins the non-function collision");
   }
 });
@@ -51,7 +51,7 @@ test("mergeExpertOverrides: a caller-only non-function keeps its own key for cat
   assert.equal(merged.overrides?.["caller-skip-null"], null);
   assert.equal(merged.overrides?.["caller-fn"], callerFn);
   assert.deepEqual(merged.callerEntries, ["caller-skip", "caller-skip-null", "caller-fn"]);
-  assert.deepEqual(merged.callerNonFunctionEntries, ["caller-skip", "caller-skip-null"]);
+  assert.deepEqual(merged.callerNonFunctionWritten, ["caller-skip", "caller-skip-null"]);
   assert.deepEqual(merged.callerShadowedByTenant, []);
 });
 
@@ -64,7 +64,7 @@ test("mergeExpertOverrides: caller-only __proto__ is an own key on a null-protot
   assert.equal(merged.overrides?.["__proto__"], callerFn);
   assert.equal(Object.getPrototypeOf(merged.overrides), null);
   assert.deepEqual(merged.callerEntries, ["__proto__"]);
-  assert.deepEqual(merged.callerNonFunctionEntries, []);
+  assert.deepEqual(merged.callerNonFunctionWritten, []);
 });
 
 test("mergeExpertOverrides: tenant-only __proto__ survives on a null-prototype map", () => {
@@ -93,7 +93,7 @@ test("mergeExpertOverrides: caller __proto__ function wins tenant collision on a
   assert.notEqual(merged.overrides?.["__proto__"], tenantFn);
   assert.equal(Object.getPrototypeOf(merged.overrides), null);
   assert.deepEqual(merged.callerEntries, ["__proto__"]);
-  assert.deepEqual(merged.callerNonFunctionEntries, []);
+  assert.deepEqual(merged.callerNonFunctionWritten, []);
   assert.deepEqual(merged.callerShadowedByTenant, []);
 });
 
@@ -102,7 +102,7 @@ test("mergeExpertOverrides: neither source keeps production's absent field", () 
   assert.equal(merged.overrides, undefined);
   assert.deepEqual(merged.tenant, []);
   assert.deepEqual(merged.callerEntries, []);
-  assert.deepEqual(merged.callerNonFunctionEntries, []);
+  assert.deepEqual(merged.callerNonFunctionWritten, []);
   assert.deepEqual(merged.callerShadowedByTenant, []);
 });
 
@@ -112,6 +112,6 @@ test("mergeExpertOverrides: a tenant-only map survives unchanged", () => {
   assert.equal(merged.overrides?.["tenant-only"], tenantFn);
   assert.deepEqual(merged.tenant, ["tenant-only"]);
   assert.deepEqual(merged.callerEntries, []);
-  assert.deepEqual(merged.callerNonFunctionEntries, []);
+  assert.deepEqual(merged.callerNonFunctionWritten, []);
   assert.deepEqual(merged.callerShadowedByTenant, []);
 });
