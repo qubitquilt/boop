@@ -16,6 +16,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -58,21 +59,92 @@ func validateProviderBaseURL(raw string) (string, error) {
 	if u.RawQuery != "" || u.Fragment != "" {
 		return "", errors.New("base_url must not contain a query or fragment")
 	}
-	host := strings.ToLower(u.Hostname())
+	// A trailing root dot is a valid FQDN form ("localhost."), so strip
+	// it before the host checks.
+	host := strings.TrimRight(strings.ToLower(u.Hostname()), ".")
 	if host == "" {
 		return "", errors.New("base_url must include a host")
 	}
-	if host == "localhost" || strings.HasSuffix(host, ".localhost") ||
-		strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") {
+	if blockedProviderHostname(host) {
 		return "", errors.New("base_url host is not allowed")
 	}
-	if ip := net.ParseIP(host); ip != nil {
-		if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
-			ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() {
-			return "", errors.New("base_url host is not allowed")
-		}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		// net.ParseIP rejects the shorthand forms resolvers still
+		// honour ("127.1", "2130706433", hex/octal components).
+		ip = parseLegacyIPv4(host)
+	}
+	if ip != nil && isNonPublicIP(ip) {
+		return "", errors.New("base_url host is not allowed")
 	}
 	return strings.TrimRight(raw, "/"), nil
+}
+
+// blockedProviderHostname matches names that resolve to the local host
+// or a cluster-internal service. Callers pass a lowercased host with any
+// trailing root dot removed.
+func blockedProviderHostname(host string) bool {
+	return host == "localhost" || strings.HasSuffix(host, ".localhost") ||
+		strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal")
+}
+
+// isNonPublicIP reports whether ip is loopback, private, link-local,
+// multicast, or unspecified — a range a tenant endpoint must never
+// reach.
+func isNonPublicIP(ip net.IP) bool {
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
+		ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified()
+}
+
+// parseLegacyIPv4 accepts the inet_aton forms net.ParseIP rejects but
+// resolvers still honour: "127.1", the 32-bit "2130706433", and octal
+// or hex components. It returns nil when host is not an entirely numeric
+// IPv4 literal.
+func parseLegacyIPv4(host string) net.IP {
+	parts := strings.Split(host, ".")
+	if len(parts) == 0 || len(parts) > 4 {
+		return nil
+	}
+	values := make([]uint64, len(parts))
+	for i, part := range parts {
+		if part == "" {
+			return nil
+		}
+		base := 10
+		switch {
+		case strings.HasPrefix(part, "0x") || strings.HasPrefix(part, "0X"):
+			base, part = 16, part[2:]
+		case len(part) > 1 && strings.HasPrefix(part, "0"):
+			base, part = 8, part[1:]
+		}
+		v, err := strconv.ParseUint(part, base, 32)
+		if err != nil {
+			return nil
+		}
+		values[i] = v
+	}
+	var n uint64
+	if len(values) == 1 {
+		n = values[0]
+	} else {
+		// The last part fills the remaining low bytes; each earlier
+		// part is one byte.
+		lastBits := uint(8 * (5 - len(values)))
+		if values[len(values)-1] >= uint64(1)<<lastBits {
+			return nil
+		}
+		for i := 0; i < len(values)-1; i++ {
+			if values[i] > 0xff {
+				return nil
+			}
+			n |= values[i] << (8 * uint(3-i))
+		}
+		n |= values[len(values)-1] << (8 * uint(4-len(values)))
+	}
+	if n > 0xffffffff {
+		return nil
+	}
+	return net.IPv4(byte(n>>24), byte(n>>16), byte(n>>8), byte(n))
 }
 
 func validateProviderModel(model string) (string, error) {
@@ -114,13 +186,21 @@ func stampProvider(p store.ProviderProfile) openapi.TenantProviderProfileStamp {
 	return stamp
 }
 
-// providerTargetChanged reports whether a PUT would point the stored
-// key somewhere new. The key is write-only, so a rename of the provider,
-// endpoint, or wire protocol must come with a fresh one: otherwise a
-// tenant admin who never saw the key could redirect it to a host they
-// control.
-func providerTargetChanged(existing store.ProviderProfile, provider, baseURL, protocol string) bool {
-	return existing.Provider != provider || existing.BaseURL != baseURL || existing.Protocol != protocol
+// providerTarget is the part of a profile the stored key is bound to.
+// A named struct keeps the adjacent strings from being transposed at a
+// call site.
+type providerTarget struct {
+	Provider string
+	BaseURL  string
+	Protocol string
+}
+
+// changed reports whether a PUT would point the stored key somewhere
+// new. The key is write-only, so a rename of the provider, endpoint, or
+// wire protocol must come with a fresh one: otherwise a tenant admin who
+// never saw the key could redirect it to a host they control.
+func (t providerTarget) changed(existing store.ProviderProfile) bool {
+	return existing.Provider != t.Provider || existing.BaseURL != t.BaseURL || existing.Protocol != t.Protocol
 }
 
 // sealProviderKey seals tenant-supplied key material and derives the
@@ -133,6 +213,47 @@ func sealProviderKey(ctx context.Context, provider kms.Provider, plaintext []byt
 		return nil, "", err
 	}
 	return enc, secretFingerprint(plaintext), nil
+}
+
+// resolveProviderKey decides the stored key for a PUT, naming each input
+// shape instead of relying on switch-case order:
+//
+//   - an explicit empty key clears a custom endpoint's optional key and
+//     is rejected for a hosted provider;
+//   - an explicit key is sealed and fingerprinted;
+//   - an omitted key keeps the stored pair, but a brand-new hosted
+//     profile has nothing to keep and is rejected;
+//   - a brand-new custom profile may be stored without a key.
+//
+// fieldErr is a client-validation message; err is a sealing failure.
+func resolveProviderKey(ctx context.Context, sealer kms.Provider, existing *store.ProviderProfile, provider string, apiKey *string) (enc []byte, fingerprint, fieldErr string, err error) {
+	if apiKey != nil && *apiKey == "" {
+		if provider != "custom" {
+			return nil, "", "api_key is required for this provider", nil
+		}
+		return nil, "", "", nil
+	}
+	if apiKey != nil {
+		value := []byte(*apiKey)
+		if len(value) > 4096 {
+			return nil, "", "api_key is too long", nil
+		}
+		enc, fingerprint, err = sealProviderKey(ctx, sealer, value)
+		if errors.Is(err, kms.ErrTenantEnvelopeInput) {
+			return nil, "", "api_key must not start with " + kms.EnvelopePrefix, nil
+		}
+		if err != nil {
+			return nil, "", "", err
+		}
+		return enc, fingerprint, "", nil
+	}
+	if existing != nil {
+		return existing.APIKeyEnc, existing.APIKeyFingerprint, "", nil
+	}
+	if provider != "custom" {
+		return nil, "", "api_key is required for this provider", nil
+	}
+	return nil, "", "", nil
 }
 
 // TenantProvidersGet handles GET /api/tenants/{id}/providers.
@@ -245,40 +366,24 @@ func (h *Handler) TenantProviderPut(w http.ResponseWriter, r *http.Request) {
 	// A provider or endpoint change invalidates the stored key: an
 	// OpenRouter key must never be silently reused for an OpenCode or
 	// custom profile, nor sent to a different host.
-	if hasExisting && req.ApiKey == nil && providerTargetChanged(existing, provider, baseURL, protocol) {
+	target := providerTarget{Provider: provider, BaseURL: baseURL, Protocol: protocol}
+	if hasExisting && req.ApiKey == nil && target.changed(existing) {
 		writeValidationError(w, tenantconfig.FieldName("api_key"), "api_key is required when changing the provider or endpoint")
 		return
 	}
 
-	var enc []byte
-	var fingerprint string
-	switch {
-	case req.ApiKey != nil && *req.ApiKey == "":
-		if provider != "custom" {
-			writeValidationError(w, tenantconfig.FieldName("api_key"), "api_key is required for this provider")
-			return
-		}
-		// Clearing a custom endpoint's optional key is allowed.
-	case req.ApiKey != nil:
-		value := []byte(*req.ApiKey)
-		if len(value) > 4096 {
-			writeValidationError(w, tenantconfig.FieldName("api_key"), "api_key is too long")
-			return
-		}
-		enc, fingerprint, err = sealProviderKey(ctx, h.kmsProvider, value)
-		if err != nil {
-			if errors.Is(err, kms.ErrTenantEnvelopeInput) {
-				writeValidationError(w, tenantconfig.FieldName("api_key"), "api_key must not start with "+kms.EnvelopePrefix)
-				return
-			}
-			h.logger.Warn("tenant provider encrypt", "tenant", id, "slot", slot, "err", err)
-			http.Error(w, "encrypt failed", http.StatusServiceUnavailable)
-			return
-		}
-	case hasExisting:
-		enc, fingerprint = existing.APIKeyEnc, existing.APIKeyFingerprint
-	case provider != "custom":
-		writeValidationError(w, tenantconfig.FieldName("api_key"), "api_key is required for this provider")
+	var existingProfile *store.ProviderProfile
+	if hasExisting {
+		existingProfile = &existing
+	}
+	enc, fingerprint, fieldErr, err := resolveProviderKey(ctx, h.kmsProvider, existingProfile, provider, req.ApiKey)
+	if fieldErr != "" {
+		writeValidationError(w, tenantconfig.FieldName("api_key"), fieldErr)
+		return
+	}
+	if err != nil {
+		h.logger.Warn("tenant provider encrypt", "tenant", id, "slot", slot, "err", err)
+		http.Error(w, "encrypt failed", http.StatusServiceUnavailable)
 		return
 	}
 
@@ -299,6 +404,11 @@ func (h *Handler) TenantProviderPut(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "store error", http.StatusInternalServerError)
 		return
 	}
+	// The profile and its sealed key are already committed. A failed
+	// audit row must not turn that into an error the caller retries —
+	// a second PUT is harmless but the key would be re-sealed and
+	// re-stamped — so the choice is best-effort, matching secret.update;
+	// the log line is the operator's signal.
 	if _, err := h.store.RecordAuditEvent(ctx, store.AuditEvent{
 		Action:   "provider.update",
 		Actor:    sessionActor(r),
