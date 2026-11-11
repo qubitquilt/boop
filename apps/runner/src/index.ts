@@ -374,10 +374,9 @@ async function runReview(
   // GH-953 re-review #3 F1/F2: the per-name merge lives in
   // mergeExpertOverrides. Tenant entries seed the map; a caller
   // function wins a same-named collision; a caller non-function never
-  // erases a tenant function, and a caller-only non-function keeps its
-  // own key so runExperts validation passes and lookup preserves the old
-  // fallback: catalog expert when one exists, otherwise per-expert skip.
-  // The helper owns the precedence, independent of the key's position
+  // erases a tenant function, and caller-only non-function keys remain
+  // own keys so runExperts validation preserves ExpertOverrideValue's
+  // fallback. The helper owns precedence, independent of key position
   // in the deps literal.
   // Keep the raw map out of the deps spread below: the merge is the
   // only writer of deps.expertOverrides, so its precedence does not
@@ -389,13 +388,18 @@ async function runReview(
   );
   if (
     mergedExpertOverrides.tenant.length > 0 &&
-    mergedExpertOverrides.callerApplied.length > 0
+    mergedExpertOverrides.callerEntries.length > 0
   ) {
     log.log("skills", "custom lenses merged with caller expert overrides", {
       source: "BOOP_CUSTOM_SKILLS_JSON",
       tenant: mergedExpertOverrides.tenant,
-      caller: mergedExpertOverrides.callerApplied,
-      collisions: mergedExpertOverrides.collisions,
+      callerEntries: mergedExpertOverrides.callerEntries,
+      tenantShadowed: mergedExpertOverrides.tenantShadowed,
+      // Own non-function entries are catalog fallbacks when a shipped
+      // expert exists, otherwise runExperts skips that expert.
+      callerFallbackOrSkip: mergedExpertOverrides.callerEntries.filter(
+        (name) => typeof callerExpertOverrides?.[name] !== "function",
+      ),
     });
   }
 
@@ -440,7 +444,7 @@ async function runReview(
     // BOOP-30 / GH-953: tenant custom skills join the dispatch pool
     // via the expertOverrides seam. Caller functions win per name,
     // tenant-only lenses survive, and caller-only non-function keys
-    // preserve the catalog fallback or per-expert skip.
+    // retain the ExpertOverrideValue fallback.
     ...(mergedExpertOverrides.overrides
       ? { expertOverrides: mergedExpertOverrides.overrides }
       : {}),

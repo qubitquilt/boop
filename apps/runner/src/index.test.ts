@@ -405,8 +405,9 @@ test("run: caller expert overrides merge with tenant lenses; the caller wins a c
     .find((row) => row.msg === "custom lenses merged with caller expert overrides");
   assert.ok(merged, "the merge is visible in the run log");
   assert.deepEqual(merged.tenant, ["tenant-keep-lens", "tenant-collision-lens"]);
-  assert.deepEqual(merged.caller, ["injected-lens", "tenant-collision-lens"]);
-  assert.deepEqual(merged.collisions, ["tenant-collision-lens"]);
+  assert.deepEqual(merged.callerEntries, ["injected-lens", "tenant-collision-lens"]);
+  assert.deepEqual(merged.tenantShadowed, []);
+  assert.deepEqual(merged.callerFallbackOrSkip, []);
 });
 
 test("run: an undefined or null caller collision does not shadow the tenant lens", async () => {
@@ -448,6 +449,7 @@ test("run: an undefined or null caller collision does not shadow the tenant lens
     );
     const lensCall = expertCalls.find((c) => c.stage === "expert:silent-fallbacks");
     assert.ok(lensCall, `the tenant lens must execute despite the ${String(value)} caller entry`);
+    // The tenant prompt proves shadow protection: the same-name catalog expert did not run.
     assert.match(
       String(lensCall.system),
       /TENANT-NONFUNCTION-SHADOW/,
@@ -458,11 +460,13 @@ test("run: an undefined or null caller collision does not shadow the tenant lens
       .find((row) => row.msg === "custom lenses merged with caller expert overrides");
     assert.ok(merged, "both raw maps are present, so the merge is logged");
     assert.deepEqual(
-      merged.caller,
+      merged.callerEntries,
       ["injected-lens"],
       "a filtered non-function collision is not a caller entry",
     );
-    assert.deepEqual(merged.collisions, ["silent-fallbacks"], "collisions lists names present in both maps");
+    // This report assertion pins that the merge identifies the tenant-won collision.
+    assert.deepEqual(merged.tenantShadowed, ["silent-fallbacks"]);
+    assert.deepEqual(merged.callerFallbackOrSkip, []);
   }
 });
 
@@ -470,10 +474,15 @@ test("run: a caller-only non-function override is skipped, not rejected as unkno
   // GH-953 re-review #3 F1: the old per-expert skip depends on the
   // caller's own key surviving the merge. Dropping it would make
   // runExperts validation throw `unknown expert` and abort the run.
+  const logLines: string[] = [];
   const { calls: expertCalls, callOpenRouter } = recordingExpertCalls();
   const overrides = standardOverrides({
     pickExperts: () => ["caller-skip-lens"],
     callOpenRouter,
+    logWriter: (line: string) => {
+      logLines.push(line);
+      return true;
+    },
     expertOverrides: {
       "caller-skip-lens": undefined,
     },
@@ -500,6 +509,17 @@ test("run: a caller-only non-function override is skipped, not rejected as unkno
     false,
     "the skipped expert never reaches the model call",
   );
+  const mergeLog = logLines
+    .map((line) => JSON.parse(line))
+    .find((row) => row.msg === "custom lenses merged with caller expert overrides");
+  assert.ok(mergeLog, "the merge is logged when tenant and caller entries exist");
+  assert.deepEqual(mergeLog.callerEntries, ["caller-skip-lens"]);
+  assert.deepEqual(
+    mergeLog.callerFallbackOrSkip,
+    ["caller-skip-lens"],
+    "the caller-only undefined entry is logged as a fallback-or-skip, not an override function",
+  );
+  assert.deepEqual(mergeLog.tenantShadowed, []);
 });
 
 // --- init mode ----------------------------------------------------------
