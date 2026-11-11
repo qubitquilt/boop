@@ -113,8 +113,8 @@ export function selectSkills(ranked: string[]): string[] {
 // dispatchable skill without a file read.
 
 // This exported type alias marks null-prototype object intent; TypeScript's
-// structural Record type cannot enforce the runtime prototype. Construct maps
-// with newNullProtoDict() to establish that runtime invariant.
+// structural Record type cannot enforce the runtime prototype. Construct
+// objects with newNullProtoDict() to establish that runtime invariant.
 export type NullProtoDict<T> = Record<string, T>;
 
 // Lens and expert names are opaque dispatch keys, so `__proto__` is a
@@ -1128,10 +1128,20 @@ export async function runExperts(
       continue;
     }
     deps.log?.("expert", "starting", { expert: name, snapshotCompleted: snapshot.completed.length });
+    // Match dispatch's predicate exactly: only an own function override
+    // replaces the catalog skill. A truthy non-function override falls
+    // back to the built-in, so its span must keep the built-in name.
+    const hasOverrideFunction = Boolean(
+      deps.expertOverrides &&
+      Object.prototype.hasOwnProperty.call(deps.expertOverrides, name) &&
+      typeof deps.expertOverrides[name] === "function",
+    );
+    const builtIn =
+      Object.prototype.hasOwnProperty.call(SKILLS, name) && !hasOverrideFunction;
     const expertSpan = startEventSpan(
       deps.runEvents,
       "expert",
-      expertEventName(name, Boolean(SKILLS[name]) && !deps.expertOverrides?.[name]),
+      expertEventName(name, builtIn),
     );
     let expertFinished = false;
     try {

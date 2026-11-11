@@ -156,6 +156,27 @@ test("a custom __proto__ lens is named as a custom expert event", async () => {
   assert.match(expert.name, /^custom-[0-9a-f]{16}$/);
 });
 
+test("a truthy non-function override on a built-in skill keeps its built-in event name", async () => {
+  // Dispatch ignores the non-function override and runs the catalog
+  // expert; the span name must follow that same predicate.
+  const { events, context } = recorder();
+  const deps = recordingDeps({
+    runEvents: context,
+    expertOverrides: {
+      "silent-fallbacks": "not-a-function",
+    } as never,
+    callOpenRouter: async () => ({
+      text: JSON.stringify({ findings: [] }),
+      model: "test-model",
+      usage: { prompt_tokens: 0, completion_tokens: 0, cost: 0 },
+    }),
+  });
+  await runExperts(["silent-fallbacks"], fakeCtx, deps, {});
+  const expert = events.find((e) => e.kind === "expert" && e.status === "running");
+  assert.ok(expert, "the expert span was emitted");
+  assert.equal(expert.name, "silent-fallbacks");
+});
+
 test("macro and nested stages retain the exact workflow scope and stage pair", async () => {
   const { events, context } = recorder();
   const deps = recordingDeps({ runEvents: context });

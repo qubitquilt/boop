@@ -171,7 +171,9 @@ export type SkillInfo = {
 // SKILLS: name → metadata. Built from the generated index at
 // import time. Null-prototype so a lens named "__proto__" or
 // "constructor" never resolves an inherited Object.prototype member.
-export const SKILLS: Record<string, SkillInfo> = Object.assign(
+// Readonly so consumers treat the catalog as data. It has no prototype
+// methods: use Object.prototype.hasOwnProperty.call(SKILLS, name).
+export const SKILLS: Readonly<Record<string, SkillInfo>> = Object.assign(
   Object.create(null) as Record<string, SkillInfo>,
   Object.fromEntries(
     SKILL_INDEX.map((s: SkillIndexEntry) => [
