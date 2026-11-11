@@ -404,9 +404,51 @@ test("run: caller expert overrides merge with tenant lenses; the caller wins a c
     .map((line) => JSON.parse(line))
     .find((row) => row.msg === "custom lenses merged with caller expert overrides");
   assert.ok(merged, "the merge is visible in the run log");
-  assert.deepEqual(merged.custom, ["tenant-keep-lens", "tenant-collision-lens"]);
+  assert.deepEqual(merged.tenant, ["tenant-keep-lens", "tenant-collision-lens"]);
   assert.deepEqual(merged.caller, ["injected-lens", "tenant-collision-lens"]);
-  assert.deepEqual(merged.callerWins, ["tenant-collision-lens"]);
+  assert.deepEqual(merged.collisions, ["tenant-collision-lens"]);
+  assert.equal(merged.precedence, "caller");
+});
+
+test("run: an undefined caller override does not shadow the tenant lens", async () => {
+  // GH-953 re-review #2 F1: a caller key present with an undefined
+  // value must be dropped before the merge. Otherwise it overwrites
+  // the tenant lens and the lookup falls through to the shipped
+  // catalog entry, the inverse of BOOP-30's precedence.
+  const callerCalls: string[] = [];
+  const { calls: expertCalls, callOpenRouter } = recordingExpertCalls();
+  const overrides = standardOverrides({
+    pickExperts: () => ["injected-lens"],
+    callOpenRouter,
+    expertOverrides: {
+      "injected-lens": async () => {
+        callerCalls.push("injected-lens");
+        return { findings: [] };
+      },
+      "silent-fallbacks": undefined,
+    },
+  });
+  await run(
+    {
+      ...env,
+      BOOP_CUSTOM_SKILLS_JSON: JSON.stringify([
+        { name: "silent-fallbacks", prompt: "TENANT-UNDEFINED-SHADOW" },
+      ]),
+    },
+    overrides,
+  );
+  assert.deepEqual(
+    callerCalls,
+    ["injected-lens"],
+    "the disjoint caller expert still executes",
+  );
+  const lensCall = expertCalls.find((c) => c.stage === "expert:silent-fallbacks");
+  assert.ok(lensCall, "the tenant lens must execute despite the undefined caller entry");
+  assert.match(
+    String(lensCall.system),
+    /TENANT-UNDEFINED-SHADOW/,
+    "the tenant lens must not fall through to the same-named catalog entry",
+  );
 });
 
 // --- init mode ----------------------------------------------------------

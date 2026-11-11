@@ -374,22 +374,34 @@ async function runReview(
   // The caller's map wins per name — the same precedence the old
   // last-spread position implied — but tenant lenses the caller did
   // not name survive instead of being silently discarded.
-  const callerExpertOverrides = overrides.expertOverrides;
+  //
+  // Drop undefined values from both maps before merging. A caller
+  // entry present but undefined must not shadow a tenant lens: the
+  // lookup would fall through to the shipped catalog entry, which is
+  // the inverse of BOOP-30's tenant-intent precedence.
+  const definedOverrides = (
+    map: Deps["expertOverrides"],
+  ): NonNullable<Deps["expertOverrides"]> =>
+    Object.fromEntries(
+      Object.entries(map ?? {}).filter(([, fn]) => fn !== undefined),
+    );
+  const tenantOverrides = definedOverrides(customExpertOverrides);
+  const callerOverrides = definedOverrides(overrides.expertOverrides);
+  const tenantNames = Object.keys(tenantOverrides);
+  const callerNames = Object.keys(callerOverrides);
   const mergedExpertOverrides =
-    customExpertOverrides || callerExpertOverrides
-      ? {
-          ...(customExpertOverrides ?? {}),
-          ...(callerExpertOverrides ?? {}),
-        }
+    tenantNames.length > 0 || callerNames.length > 0
+      ? { ...tenantOverrides, ...callerOverrides }
       : undefined;
-  if (customExpertOverrides && callerExpertOverrides) {
+  if (tenantNames.length > 0 && callerNames.length > 0) {
     log.log("skills", "custom lenses merged with caller expert overrides", {
       source: "BOOP_CUSTOM_SKILLS_JSON",
-      custom: Object.keys(customExpertOverrides),
-      caller: Object.keys(callerExpertOverrides),
-      callerWins: Object.keys(callerExpertOverrides).filter((name) =>
-        Object.prototype.hasOwnProperty.call(customExpertOverrides, name),
+      tenant: tenantNames,
+      caller: callerNames,
+      collisions: callerNames.filter((name) =>
+        Object.prototype.hasOwnProperty.call(tenantOverrides, name),
       ),
+      precedence: "caller",
     });
   }
 
