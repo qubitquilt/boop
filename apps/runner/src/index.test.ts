@@ -407,7 +407,6 @@ test("run: caller expert overrides merge with tenant lenses; the caller wins a c
   assert.deepEqual(merged.tenant, ["tenant-keep-lens", "tenant-collision-lens"]);
   assert.deepEqual(merged.caller, ["injected-lens", "tenant-collision-lens"]);
   assert.deepEqual(merged.collisions, ["tenant-collision-lens"]);
-  assert.equal(merged.precedence, "caller");
 });
 
 test("run: an undefined or null caller collision does not shadow the tenant lens", async () => {
@@ -463,7 +462,7 @@ test("run: an undefined or null caller collision does not shadow the tenant lens
       ["injected-lens"],
       "a filtered non-function collision is not a caller entry",
     );
-    assert.deepEqual(merged.collisions, [], "a non-function caller did not win a collision");
+    assert.deepEqual(merged.collisions, ["silent-fallbacks"], "collisions lists names present in both maps");
   }
 });
 

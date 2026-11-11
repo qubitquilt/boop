@@ -20,7 +20,7 @@ test("mergeExpertOverrides: tenant entries seed the map and a caller function wi
   assert.equal(merged.overrides?.["caller-only"], callerOnly);
   assert.equal(merged.overrides?.both, callerCollision);
   assert.deepEqual(merged.tenant, ["tenant-only", "both"]);
-  assert.deepEqual(merged.caller, ["caller-only", "both"]);
+  assert.deepEqual(merged.callerApplied, ["caller-only", "both"]);
   assert.deepEqual(merged.collisions, ["both"]);
 });
 
@@ -30,12 +30,12 @@ test("mergeExpertOverrides: a non-function caller collision does not erase the t
     const merged = mergeExpertOverrides({ both: tenantFn }, { both: value });
 
     assert.equal(merged.overrides?.both, tenantFn);
-    assert.deepEqual(merged.caller, [], "the filtered collision is not a caller entry");
-    assert.deepEqual(merged.collisions, [], "a non-function caller did not win a collision");
+    assert.deepEqual(merged.callerApplied, [], "the filtered collision is not a caller entry");
+    assert.deepEqual(merged.collisions, ["both"], "collisions reports names present in both maps");
   }
 });
 
-test("mergeExpertOverrides: a caller-only non-function keeps its own key for the per-expert skip", () => {
+test("mergeExpertOverrides: a caller-only non-function keeps its own key for catalog fallback or skip", () => {
   const callerFn = fn();
   const merged = mergeExpertOverrides(undefined, {
     "caller-skip": undefined,
@@ -48,7 +48,7 @@ test("mergeExpertOverrides: a caller-only non-function keeps its own key for the
   assert.ok(Object.prototype.hasOwnProperty.call(merged.overrides, "caller-skip-null"));
   assert.equal(merged.overrides?.["caller-skip-null"], null);
   assert.equal(merged.overrides?.["caller-fn"], callerFn);
-  assert.deepEqual(merged.caller, ["caller-skip", "caller-skip-null", "caller-fn"]);
+  assert.deepEqual(merged.callerApplied, ["caller-skip", "caller-skip-null", "caller-fn"]);
   assert.deepEqual(merged.collisions, []);
 });
 
@@ -56,7 +56,7 @@ test("mergeExpertOverrides: neither source keeps production's absent field", () 
   const merged = mergeExpertOverrides(undefined, undefined);
   assert.equal(merged.overrides, undefined);
   assert.deepEqual(merged.tenant, []);
-  assert.deepEqual(merged.caller, []);
+  assert.deepEqual(merged.callerApplied, []);
   assert.deepEqual(merged.collisions, []);
 });
 
@@ -65,6 +65,6 @@ test("mergeExpertOverrides: a tenant-only map survives unchanged", () => {
   const merged = mergeExpertOverrides({ "tenant-only": tenantFn }, undefined);
   assert.equal(merged.overrides?.["tenant-only"], tenantFn);
   assert.deepEqual(merged.tenant, ["tenant-only"]);
-  assert.deepEqual(merged.caller, []);
+  assert.deepEqual(merged.callerApplied, []);
   assert.deepEqual(merged.collisions, []);
 });

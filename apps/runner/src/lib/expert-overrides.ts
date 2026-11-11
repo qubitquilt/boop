@@ -1,14 +1,14 @@
 import type { ExpertFn } from "../types.ts";
 
-// Values are deliberately looser than Deps.expertOverrides: a caller
-// can pass an own key with no function, and runExperts treats that as
-// a per-expert skip rather than an unknown name.
+// The deps contract permits non-functions because caller-only own keys
+// pass runExperts validation. At lookup, `||` falls through to the
+// catalog expert when one exists, otherwise runExperts skips that name.
 export type ExpertOverrideValue = ExpertFn | null | undefined;
 
 export type ExpertOverridesMerge = {
   overrides: Record<string, ExpertOverrideValue> | undefined;
   tenant: string[];
-  caller: string[];
+  callerApplied: string[];
   collisions: string[];
 };
 
@@ -16,8 +16,8 @@ export type ExpertOverridesMerge = {
 // caller-supplied override seam. Tenant entries seed the map; a caller
 // function wins a same-named collision. A caller non-function never
 // erases a tenant function, but a caller-only non-function key is kept
-// as an own key so runExperts validation passes and the lookup skips
-// just that expert.
+// as an own key so runExperts validation passes and lookup preserves the
+// old fallback: use a catalog expert when one exists, otherwise skip.
 export function mergeExpertOverrides(
   tenant: Record<string, ExpertFn> | undefined,
   caller: Record<string, ExpertOverrideValue> | undefined,
@@ -27,16 +27,17 @@ export function mergeExpertOverrides(
   const tenantNames = Object.keys(tenantMap);
   const callerNames = Object.keys(callerMap);
   if (tenantNames.length === 0 && callerNames.length === 0) {
-    return { overrides: undefined, tenant: [], caller: [], collisions: [] };
+    return { overrides: undefined, tenant: [], callerApplied: [], collisions: [] };
   }
 
   const overrides: Record<string, ExpertOverrideValue> = { ...tenantMap };
   const appliedCaller: string[] = [];
-  const collisions: string[] = [];
+  const collisions = callerNames.filter((name) =>
+    Object.prototype.hasOwnProperty.call(tenantMap, name),
+  );
   for (const [name, value] of Object.entries(callerMap)) {
     const tenantHasName = Object.prototype.hasOwnProperty.call(tenantMap, name);
     if (typeof value === "function") {
-      if (tenantHasName) collisions.push(name);
       overrides[name] = value;
       appliedCaller.push(name);
       continue;
@@ -46,5 +47,5 @@ export function mergeExpertOverrides(
       appliedCaller.push(name);
     }
   }
-  return { overrides, tenant: tenantNames, caller: appliedCaller, collisions };
+  return { overrides, tenant: tenantNames, callerApplied: appliedCaller, collisions };
 }

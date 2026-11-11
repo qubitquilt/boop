@@ -529,7 +529,11 @@ export type Deps = {
 
   // Stage helpers
   cloneRepo: (token: string, ctx: Ctx, deps: Deps) => Promise<void>;
-  expertOverrides?: Record<string, ExpertFn>;
+  // Caller-only non-function keys are intentional: runExperts accepts
+  // the own key, then the lookup falls through to EXPERT_POOL if the
+  // catalog has that name or skips it otherwise. Tenant functions are
+  // protected from such caller values by mergeExpertOverrides.
+  expertOverrides?: Record<string, ExpertFn | null | undefined>;
   // Q3 2026: in-flight expert-dispatch snapshot. When set,
   // runExperts reads this file on entry (skipping experts
   // whose results are already there), appends each expert's
