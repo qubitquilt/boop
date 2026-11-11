@@ -112,6 +112,13 @@ export function selectSkills(ranked: string[]): string[] {
 // BOOP_CUSTOM_SKILLS_JSON; the runner registers each as a
 // dispatchable skill without a file read.
 
+// nullProtoRecord builds a string-keyed map whose lookups cannot hit
+// Object.prototype. Lens and expert names are opaque dispatch keys, so
+// `__proto__` is a legitimate one (GH-956).
+function nullProtoRecord<T>(): Record<string, T> {
+  return Object.create(null) as Record<string, T>;
+}
+
 // parseCustomSkillsDoc decodes the custom-lens document: an
 // array of {name, prompt, model?, temperature?} objects.
 // Returns the lenses keyed by name, plus a non-empty `error`
@@ -139,7 +146,11 @@ export function parseCustomSkillsDoc(
   if (!Array.isArray(parsed)) {
     return { lenses: {}, error: "not a JSON array of {name, prompt}" };
   }
-  const lenses: Record<string, CustomLens> = {};
+  // GH-956: a null-prototype map keeps every lens name an ordinary
+  // own key. With `{}`, a lens named `__proto__` goes through the
+  // inherited setter, changes the map's prototype, and disappears
+  // from Object.keys before dispatch.
+  const lenses: Record<string, CustomLens> = nullProtoRecord();
   for (const entry of parsed) {
     if (!entry || typeof entry !== "object") continue;
     const name = (entry as { name?: unknown }).name;
@@ -1005,9 +1016,10 @@ export async function runExperts(
   const findings: Finding[] = [...snapshot.findings];
   const lensTelemetry: LensTelemetry[] = [...snapshot.lensTelemetry];
   const failed: Array<{ name: string; err: unknown }> = [...snapshot.failed];
-  const findingsByExpert: Record<string, Finding[]> = Object.fromEntries(
-    Object.entries(snapshot.findingsByExpert || {}),
-  );
+  const findingsByExpert: Record<string, Finding[]> = nullProtoRecord();
+  for (const [expert, rows] of Object.entries(snapshot.findingsByExpert || {})) {
+    findingsByExpert[expert] = rows;
+  }
   for (const f of findings) {
     if (!f || !f.expert) continue;
     const bucket = findingsByExpert[f.expert] || [];
@@ -1263,7 +1275,7 @@ async function readDispatchSnapshot(deps: Deps): Promise<DispatchSnapshot> {
     const raw = await deps.fs.readFile(path, "utf8");
     if (typeof raw !== "string") return emptySnapshot();
     const parsed = JSON.parse(raw) as Partial<DispatchSnapshot>;
-    const findingsByExpert: Record<string, Finding[]> = {};
+    const findingsByExpert: Record<string, Finding[]> = nullProtoRecord();
     if (parsed.findingsByExpert && typeof parsed.findingsByExpert === "object") {
       for (const [k, v] of Object.entries(parsed.findingsByExpert)) {
         if (Array.isArray(v)) findingsByExpert[k] = v as Finding[];
@@ -1333,7 +1345,13 @@ async function writeDispatchSnapshot(deps: Deps, snapshot: DispatchSnapshot): Pr
 }
 
 function emptySnapshot(): DispatchSnapshot {
-  return { completed: [], findings: [], findingsByExpert: {}, lensTelemetry: [], failed: [] };
+  return {
+    completed: [],
+    findings: [],
+    findingsByExpert: nullProtoRecord(),
+    lensTelemetry: [],
+    failed: [],
+  };
 }
 
 export const defaultMetaReview: MetaReviewFn = async (

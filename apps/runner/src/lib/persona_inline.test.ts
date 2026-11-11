@@ -7,7 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { renderPersonaDoc } from "./openrouter/prompt.ts";
-import { parseCustomSkillsDoc, runExperts, selectSkills } from "./experts.ts";
+import { makeCustomExpert, parseCustomSkillsDoc, runExperts, selectSkills } from "./experts.ts";
 import { applyInlineModelsDoc, type AgentSettings } from "./agents_config.ts";
 import { loadConfig } from "./config.ts";
 
@@ -64,7 +64,9 @@ test("parseCustomSkillsDoc: decodes {name, prompt} entries and skips junk", () =
     ]),
   );
   assert.equal(error, "");
-  assert.deepEqual(lenses, {
+  // The parser builds a null-prototype map (GH-956), so spread it
+  // into a plain object before comparing shapes.
+  assert.deepEqual({ ...lenses }, {
     "perf-sniffer": { name: "perf-sniffer", prompt: "check allocation paths" },
   });
 
@@ -127,6 +129,79 @@ test("parseCustomSkillsDoc: duplicate names keep the last entry", () => {
   );
   assert.equal(Object.keys(lenses).length, 1);
   assert.equal(lenses["dup"].prompt, "third");
+});
+
+// GH-956: a plain `{}` routes `lenses["__proto__"] = lens` through
+// the inherited setter, so the lens changes the map's prototype
+// instead of becoming a dispatchable key. The null-prototype map
+// keeps the name as an ordinary own property — and last-wins still
+// applies to it.
+test("parseCustomSkillsDoc: keeps a __proto__-named lens as an own key", () => {
+  const { lenses, error } = parseCustomSkillsDoc(
+    JSON.stringify([
+      { name: "__proto__", prompt: "first body" },
+      { name: "__proto__", prompt: "second body" },
+    ]),
+  );
+  assert.equal(error, "");
+  assert.equal(Object.getPrototypeOf(lenses), null);
+  assert.equal(Object.prototype.hasOwnProperty.call(lenses, "__proto__"), true);
+  assert.deepEqual(Object.keys(lenses), ["__proto__"]);
+  assert.equal(lenses["__proto__"].name, "__proto__");
+  assert.equal(lenses["__proto__"].prompt, "second body");
+});
+
+test("parseCustomSkillsDoc: a __proto__ lens dispatches through runExperts", async () => {
+  // The narrow seam from the parser output to execution: build the
+  // name -> ExpertFn map the index assembly hands deps.expertOverrides
+  // once GH-953 attaches it, and run it through the real dispatch.
+  // Before GH-956 the parser dropped the lens, so the map was empty
+  // and runExperts threw "unknown expert: __proto__".
+  const { lenses } = parseCustomSkillsDoc(
+    JSON.stringify([{ name: "__proto__", prompt: "check the prototype chain" }]),
+  );
+  const expertOverrides = Object.fromEntries(
+    Object.values(lenses).map((lens) => [lens.name, makeCustomExpert(lens)]),
+  );
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(expertOverrides, "__proto__"),
+    true,
+    "the override map must carry __proto__ as an own key",
+  );
+
+  let calls = 0;
+  const deps = {
+    fs: { readFile: async () => "contract body" },
+    log: () => {},
+    errlog: () => {},
+    env: {},
+    paths: { repoDir: "/work/repo", configSrc: "/cfg" },
+    expertOverrides,
+    callOpenRouter: async () => {
+      calls++;
+      return {
+        text: JSON.stringify({
+          findings: [
+            {
+              id: "proto-lens-1",
+              severity: "optional",
+              title: "the __proto__ lens ran",
+              body: "the custom lens executed",
+            },
+          ],
+        }),
+        model: "test/custom-lens-model",
+        usage: { prompt_tokens: 1, completion_tokens: 1, cost: 0 },
+      };
+    },
+  } as never;
+  const result = await runExperts(["__proto__"], {} as never, deps, {});
+
+  assert.deepEqual(result.failed, []);
+  assert.equal(calls, 1, "the tenant lens must reach the expert call");
+  assert.equal(result.findings.length, 1);
+  assert.equal(result.findings[0]?.expert, "__proto__");
+  assert.equal(result.findings[0]?.id, "proto-lens-1");
 });
 
 test("runExperts dispatches a tenant custom skill through expertOverrides", async () => {
