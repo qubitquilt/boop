@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { jwtVerify } from "jose";
+import { isGatedAdminPath } from "./lib/admin-gate";
 
 // BOOP-36: the admin session gate. Paths under /tenants,
-// /metrics, /audit, /billing, and /settings require a valid
+// /runs, /system, /metrics, /audit, /billing, /retrospectives,
+// and /settings require a valid
 // boop_admin_session cookie — HS256, unexpired, carrying the
 // platform_admin claim (the BOOP-87 mint shape, where
 // ownership of the qubitquilt org is the admission rule). Anything
@@ -21,11 +23,11 @@ const AdminSessionCookieName = "boop_admin_session";
 const adminSecret = process.env.BOOP_ADMIN_SESSION_JWT_SECRET ?? "";
 const adminSecretKey = adminSecret ? new TextEncoder().encode(adminSecret) : null;
 
-// The gated surface. /login itself stays reachable (that is
-// the redirect target) and /api/* + /auth/* pass through —
+// The gated surface lives in lib/admin-gate.ts so the middleware and
+// its route-coverage test share one list. /login itself stays reachable
+// (that is the redirect target) and /api/* + /auth/* pass through —
 // they are the proxy, and the receiver answers unqualified
 // calls with 401/403 on its own.
-const gatedPrefixes = ["/tenants", "/runs", "/system", "/metrics", "/audit", "/billing", "/settings"];
 
 async function hasValidAdminSession(token: string | undefined): Promise<boolean> {
   if (!adminSecretKey || !token) return false;
@@ -39,10 +41,7 @@ async function hasValidAdminSession(token: string | undefined): Promise<boolean>
 
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
-  const gated = gatedPrefixes.some(
-    (p) => pathname === p || pathname.startsWith(`${p}/`),
-  );
-  if (!gated) return NextResponse.next();
+  if (!isGatedAdminPath(pathname)) return NextResponse.next();
 
   const token = request.cookies.get(AdminSessionCookieName)?.value;
   if (await hasValidAdminSession(token)) return NextResponse.next();

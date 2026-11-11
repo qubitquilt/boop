@@ -17,7 +17,16 @@ import {
 Feature("Admin gate");
 
 Scenario("gated routes bounce to login without a session", async ({ I }) => {
-  for (const path of ["/tenants", "/runs", "/metrics", "/audit", "/billing", "/settings"]) {
+  for (const path of [
+    "/tenants",
+    "/runs",
+    "/system",
+    "/metrics",
+    "/audit",
+    "/billing",
+    "/retrospectives",
+    "/settings",
+  ]) {
     I.amOnPage(`${SURFACES.admin}${path}`);
     const current = new URL(await I.grabCurrentUrl());
     if (current.pathname !== "/login") {
