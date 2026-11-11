@@ -86,7 +86,7 @@ const execFileAsync = promisify(execFile);
 
 type RunOverrides = Overrides & Partial<Pick<Deps,
   "fs" | "execFile" | "fetchImpl" | "jwt" | "spawnFn"
-  | "sleep" | "stageMaxAttempts" | "cloneRepo"
+  | "sleep" | "stageMaxAttempts" | "cloneRepo" | "expertOverrides"
   // BOOP-90: the decision test seams. `decide` injects canned
   // answers; `decideLensTelemetry` supplies the collector when a
   // caller (a test, the local review CLI) wants to read the rows
@@ -370,21 +370,35 @@ async function runReview(
       )
     : undefined;
 
+  // GH-953 review F1: merge the two override sources explicitly.
+  // The caller's map wins per name — the same precedence the old
+  // last-spread position implied — but tenant lenses the caller did
+  // not name survive instead of being silently discarded.
+  const callerExpertOverrides = overrides.expertOverrides;
+  const mergedExpertOverrides =
+    customExpertOverrides || callerExpertOverrides
+      ? {
+          ...(customExpertOverrides ?? {}),
+          ...(callerExpertOverrides ?? {}),
+        }
+      : undefined;
+  if (customExpertOverrides && callerExpertOverrides) {
+    log.log("skills", "custom lenses merged with caller expert overrides", {
+      source: "BOOP_CUSTOM_SKILLS_JSON",
+      custom: Object.keys(customExpertOverrides),
+      caller: Object.keys(callerExpertOverrides),
+      callerWins: Object.keys(callerExpertOverrides).filter((name) =>
+        Object.prototype.hasOwnProperty.call(customExpertOverrides, name),
+      ),
+    });
+  }
+
   // BOOP-90: the per-run `decisions:<name>` lens rows. Every
   // stage that serves a decision pushes here; the end-of-run
   // flush in postRunnerTelemetryIfAny posts them.
   const decisionRows: import("./types.ts").LensTelemetry[] = [];
   const deps: Deps = {
     ...makeDeps(ctx, log, cleanup, credentialPaths),
-    // BOOP-30: tenant custom skills join the dispatch pool via
-    // the expertOverrides seam — runExperts checks it before
-    // EXPERT_POOL, so a custom skill wins over a same-named
-    // catalog entry (tenant intent beats the shipped catalog).
-    // The field is deps.expertOverrides, not the deps root: every
-    // consumer (defaultExpert, runExperts validation + resolution)
-    // reads exactly this field.
-    ...(customExpertOverrides ? { expertOverrides: customExpertOverrides } : {}),
-
     // Merge the `env` argument into deps.env so seams that
     // read deps.env (workflow.ts's BOOP_LOCAL_INSTALLATION_TOKEN
     // gate, downstream SDK wrappers) see every BOOP_* var the
@@ -415,6 +429,11 @@ async function runReview(
     // row and no new endpoint.
     decideLensTelemetry: overrides.decideLensTelemetry ?? decisionRows,
     ...(overrides as Partial<Deps>),
+    // BOOP-30 / GH-953: tenant custom skills join the dispatch pool
+    // via the expertOverrides seam. Placed after the caller spread so
+    // the explicit merge above wins over the raw override map: the
+    // caller's functions win per name, tenant-only lenses survive.
+    ...(mergedExpertOverrides ? { expertOverrides: mergedExpertOverrides } : {}),
     // Per-call timeout / step-cap overrides threaded into
     // the SDK wrapper, walkthrough, experts, and narrator.
     // The wrapper reads `stepCap` + `timeoutMs` off deps;

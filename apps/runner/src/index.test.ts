@@ -351,6 +351,64 @@ test("run: a same-named tenant custom lens shadows the catalog entry", async () 
   );
 });
 
+test("run: caller expert overrides merge with tenant lenses; the caller wins a collision", async () => {
+  // GH-953 review F1: the explicit merge keeps tenant-only lenses and
+  // lets a caller-supplied function win a same-named collision. Before
+  // this, the later overrides spread replaced the entire tenant map, so
+  // tenant-keep-lens here failed validation as unknown.
+  const callerCalls: string[] = [];
+  const logLines: string[] = [];
+  const { calls: expertCalls, callOpenRouter } = recordingExpertCalls();
+  const overrides = standardOverrides({
+    pickExperts: () => ["injected-lens"],
+    callOpenRouter,
+    logWriter: (line: string) => {
+      logLines.push(line);
+      return true;
+    },
+    expertOverrides: {
+      "injected-lens": async () => {
+        callerCalls.push("injected-lens");
+        return { findings: [] };
+      },
+      "tenant-collision-lens": async () => {
+        callerCalls.push("tenant-collision-lens");
+        return { findings: [] };
+      },
+    },
+  });
+  await run(
+    {
+      ...env,
+      BOOP_CUSTOM_SKILLS_JSON: JSON.stringify([
+        { name: "tenant-keep-lens", prompt: "TENANT-KEEP-BODY" },
+        { name: "tenant-collision-lens", prompt: "TENANT-COLLISION-BODY" },
+      ]),
+    },
+    overrides,
+  );
+  assert.deepEqual(
+    callerCalls.sort(),
+    ["injected-lens", "tenant-collision-lens"],
+    "the disjoint caller expert and the colliding caller expert both execute",
+  );
+  const tenantCall = expertCalls.find((c) => c.stage === "expert:tenant-keep-lens");
+  assert.ok(tenantCall, "the caller did not name tenant-keep-lens, so the tenant lens survives");
+  assert.match(String(tenantCall.system), /TENANT-KEEP-BODY/);
+  assert.equal(
+    expertCalls.some((c) => c.stage === "expert:tenant-collision-lens"),
+    false,
+    "the caller-supplied function wins the collision instead of the tenant lens",
+  );
+  const merged = logLines
+    .map((line) => JSON.parse(line))
+    .find((row) => row.msg === "custom lenses merged with caller expert overrides");
+  assert.ok(merged, "the merge is visible in the run log");
+  assert.deepEqual(merged.custom, ["tenant-keep-lens", "tenant-collision-lens"]);
+  assert.deepEqual(merged.caller, ["injected-lens", "tenant-collision-lens"]);
+  assert.deepEqual(merged.callerWins, ["tenant-collision-lens"]);
+});
+
 // --- init mode ----------------------------------------------------------
 
 test("run: init mode mints a token from the mounted App key when no override is set", async () => {
