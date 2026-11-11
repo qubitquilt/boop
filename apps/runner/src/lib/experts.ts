@@ -119,8 +119,7 @@ export type NullProtoDict<T> = Record<string, T>;
 
 // Lens and expert names are opaque dispatch keys, so `__proto__` is a
 // legitimate key that must not resolve through Object.prototype (GH-956).
-// Exported alongside the alias so callers can construct the marked type.
-export function newNullProtoDict<T>(): NullProtoDict<T> {
+function newNullProtoDict<T>(): NullProtoDict<T> {
   return Object.create(null) as NullProtoDict<T>;
 }
 
@@ -385,7 +384,7 @@ export const EXPERT_POOL: Record<string, ExpertFn> = Object.fromEntries(
   SKILL_NAMES.map((name) => [name, ((ctx: Ctx, deps: Deps, shared?: ExpertShared) => defaultExpert(name, ctx, deps, shared)) as ExpertFn]),
 );
 
-type ResolvedExpert = { fn: ExpertFn | undefined; builtIn: boolean };
+type ResolvedExpert = { fn: ExpertFn | undefined; usesBuiltInSpanName: boolean };
 
 // resolveExpert is the one source of truth for dispatch and span naming.
 // An own function override wins; otherwise an own catalog entry is the
@@ -397,7 +396,7 @@ function resolveExpert(name: string, deps: Deps): ResolvedExpert {
     : undefined;
   return {
     fn: override || catalogExpert,
-    builtIn: Object.prototype.hasOwnProperty.call(SKILLS, name) && !override,
+    usesBuiltInSpanName: Object.prototype.hasOwnProperty.call(SKILLS, name) && !override,
   };
 }
 
@@ -1124,7 +1123,7 @@ export async function runExperts(
       });
       continue;
     }
-    const { fn, builtIn } = resolveExpert(name, deps);
+    const { fn, usesBuiltInSpanName } = resolveExpert(name, deps);
     if (!fn) {
       const err = new Error(`unknown expert: ${name}`);
       deps.log?.("expert", `${name} skipped: no function in pool`, { expert: name });
@@ -1146,7 +1145,7 @@ export async function runExperts(
     const expertSpan = startEventSpan(
       deps.runEvents,
       "expert",
-      expertEventName(name, builtIn),
+      expertEventName(name, usesBuiltInSpanName),
     );
     let expertFinished = false;
     try {
