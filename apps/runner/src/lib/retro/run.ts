@@ -26,10 +26,10 @@ import { buildRetroEvidenceOnline } from "./fetch.ts";
 import type { RetroEvidence } from "./evidence.ts";
 import { readWithRetry } from "../openrouter/read.ts";
 import { stripFrontmatter } from "../prompt_parts.ts";
-import { callOpenRouter } from "../llm/call.ts";
+import { callModel } from "../llm/call.ts";
 import { RETRO_RUBRIC_FILE } from "../config.ts";
 import { readSecretFile } from "../security.ts";
-import { credentialEnvName, selectedProviderID } from "../llm/provider.ts";
+import { requireProviderKey, selectedProviderID } from "../llm/provider.ts";
 import type { Ctx, FetchLike } from "../../types.ts";
 
 export type RetroRunDeps = {
@@ -40,7 +40,7 @@ export type RetroRunDeps = {
   cleanup: { register: (fn: () => Promise<void> | void) => void };
   /** Injected in tests; defaults to the real SDK call and the real fetch. */
   fetchImpl?: FetchLike;
-  callOpenRouter?: typeof callOpenRouter;
+  callModel?: typeof callModel;
   readRubric?: () => Promise<string>;
   /** Injected in tests so the rubric load never touches fs. */
   readFileImpl?: (p: string) => Promise<string>;
@@ -122,15 +122,15 @@ export async function runRetroMode(deps: RetroRunDeps): Promise<void> {
     providerEnv.OPENROUTER_API_KEY = await readSecretFile("OPENROUTER_API_KEY", ctx.openrouterKeyPath, {
       readFile: deps.readFileImpl ?? fsReadFile,
     });
-  } else if (!providerEnv[credentialEnvName(providerID)]) {
-    throw new Error(`${credentialEnvName(providerID)} is not set (BOOP_LLM_PROVIDER=${providerID})`);
+  } else {
+    requireProviderKey(providerEnv, providerID);
   }
 
   const analysis: RetroAnalysis = await analyzeRun(evidence, {
-    callOpenRouter: (prompt, d) =>
-      (deps.callOpenRouter ?? callOpenRouter)(prompt, d as never),
+    callModel: (prompt, d) =>
+      (deps.callModel ?? callModel)(prompt, d as never),
     model,
-    env: providerEnv as { OPENROUTER_API_KEY: string } & Record<string, string>,
+    env: providerEnv,
     rubric,
     log,
   });

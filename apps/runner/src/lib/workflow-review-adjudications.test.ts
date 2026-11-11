@@ -134,7 +134,7 @@ test("prior-adjudications sub-stage seeds from the local run index on a local fi
       telemetry: [],
     }),
   };
-  const state: Record<string, unknown> = { openrouterApiKey: "fake" };
+  const state: Record<string, unknown> = { providerApiKey: "fake" };
   await runSubWorkflow(REVIEW_SUB_STAGES, ctx, deps, overrides as never, state as never);
   const summary = state.priorFindingsSummary as
     | { total: number; fixed: number; block: string }
@@ -213,14 +213,14 @@ test("dispatch applies the tenant default skill set + custom skills", async () =
       telemetry: [],
     }),
   };
-  const state: Record<string, unknown> = { openrouterApiKey: "fake" };
+  const state: Record<string, unknown> = { providerApiKey: "fake" };
   await runSubWorkflow(REVIEW_SUB_STAGES, { ...fakeCtx }, deps, overrides as never, state as never);
   // No tenant docs → the classifier pick, unchanged.
   assert.deepEqual(state.dispatchedExperts, ["classifier-pick"]);
 
   // With a tenant default set + custom lenses: the set IS the
   // panel (no classifier pick), custom lenses appended.
-  const state2: Record<string, unknown> = { openrouterApiKey: "fake" };
+  const state2: Record<string, unknown> = { providerApiKey: "fake" };
   const deps2 = recordingDeps();
   const ctx2 = {
     ...fakeCtx,
@@ -272,7 +272,7 @@ test("dispatch caps authored lenses at the tier quota", async () => {
         telemetry: [],
       }),
     };
-    const state: Record<string, unknown> = { openrouterApiKey: "fake" };
+    const state: Record<string, unknown> = { providerApiKey: "fake" };
     const ctx = {
       ...fakeCtx,
       customLenses: {
@@ -329,7 +329,7 @@ test("dispatch leaves a panel under the ceiling untouched", async () => {
         telemetry: [],
       }),
     };
-    const state: Record<string, unknown> = { openrouterApiKey: "fake" };
+    const state: Record<string, unknown> = { providerApiKey: "fake" };
     const ctx = {
       ...fakeCtx,
       customLenses: { "lens-a": { name: "lens-a", prompt: "a" } },
@@ -366,7 +366,7 @@ test("dispatchSubStage drops unknown tenant skills with an errlog", async () => 
       telemetry: [],
     }),
   };
-  const state: Record<string, unknown> = { openrouterApiKey: "fake" };
+  const state: Record<string, unknown> = { providerApiKey: "fake" };
   const ctx = {
     ...fakeCtx,
     // "constructor" is inherited from Object.prototype on a plain
@@ -393,7 +393,7 @@ test("prior-adjudications sub-stage still skips cleanly without a meta dir (prod
     metaReview: async () => ({ reDispatch: [] }),
     narrate: async () => fakeReview(),
   };
-  const state: Record<string, unknown> = { openrouterApiKey: "fake" };
+  const state: Record<string, unknown> = { providerApiKey: "fake" };
   await runSubWorkflow(REVIEW_SUB_STAGES, { ...fakeCtx }, deps, overrides as never, state as never);
   assert.equal(
     deps.calls.log.some(
@@ -467,7 +467,7 @@ test("the receiver-fed re-review branch hands the experts the adjudication block
     metaReview: async () => ({ reDispatch: [] }),
     narrate: async () => fakeReview(),
   };
-  const state: Record<string, unknown> = { openrouterApiKey: "fake" };
+  const state: Record<string, unknown> = { providerApiKey: "fake" };
   await runSubWorkflow(
     REVIEW_SUB_STAGES,
     {
@@ -583,7 +583,7 @@ test("the narrate stage re-applies the addressed signal to a finding merged afte
     narrate: async () => fakeReview(),
   };
   const state: Record<string, unknown> = {
-    openrouterApiKey: "fake",
+    providerApiKey: "fake",
     // Pre-seeded: the prior-findings stage only overwrites
     // state.addressedSignal when its fetch returns a non-empty
     // signal, so a hand-seeded signal survives the stage that would

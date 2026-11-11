@@ -778,7 +778,7 @@ test("the review sub-workflow passes the polisher stage with budget remaining", 
     passed: [],
     sub: {},
     _subWorkflowOf: "sniff",
-    openrouterApiKey: "fake",
+    providerApiKey: "fake",
     steDriftCount: 3,
     runBudget: { startedAt: Date.now(), budgetMs: 10 * 60_000 },
     review: {

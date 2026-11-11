@@ -36,6 +36,28 @@ test("the context hook keeps only the caller's tools and replaces the system pro
   assert.equal(ev.options.temperature, 0.1);
 });
 
+test("OpenRouter request options are written by name and cannot clobber typed options", () => {
+  const spec = makeSessionSpec([echo()], {
+    stepCap: 5,
+    temperature: 0.1,
+    maxOutputTokens: 100,
+    reasoningEffort: "low",
+    openRouterRequest: {
+      provider: { data_collection: "deny" },
+      models: ["primary", "fallback"],
+    },
+  });
+  const ev = ctxEvent([]);
+  applySessionSpec(ev, spec);
+  assert.deepEqual(ev.options, {
+    temperature: 0.1,
+    maxTokens: 100,
+    reasoningEffort: "low",
+    provider: { data_collection: "deny" },
+    models: ["primary", "fallback"],
+  });
+});
+
 test("past the step cap, or once forced final, no tools are offered", () => {
   const spec = makeSessionSpec([echo()], { stepCap: 1 });
   const first = ctxEvent([]);

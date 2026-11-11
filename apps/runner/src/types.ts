@@ -658,14 +658,17 @@ export type Deps = {
  *
  * The orchestrator owns the State object; the stages read and
  * write fields on it. The fields are populated lazily (the
- * handshake stage writes installationToken + openrouterApiKey +
+ * handshake stage writes installationToken + providerApiKey +
  * octokit; the walkthrough sub-stage writes walkthrough; etc.)
  * so any given stage reads only a subset.
  */
 export type State = {
   // Auth
   installationToken?: string;
-  openrouterApiKey?: string;
+  // The selected provider's credential (openrouter, opencode, or a
+  // custom BOOP_LLM_PROVIDER). Named for the role, not the vendor:
+  // apiKeyGate and every model call read it whichever provider runs.
+  providerApiKey?: string;
   octokit?: OctokitLike;
 
   // Walkthrough
@@ -1986,7 +1989,7 @@ export type CallResult = {
 // --- OpenRouter orchestrator result -------------------------------------
 
 export type RunNarratorFn = (
-  openrouterApiKey: string,
+  providerApiKey: string,
   ctx: Ctx,
   deps: Deps,
 ) => Promise<Review>;

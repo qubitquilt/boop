@@ -130,7 +130,7 @@ async function reviewFixture(
       return parseReviewOutput(NARRATOR_BLOCK);
     },
   };
-  const state: Record<string, unknown> = { openrouterApiKey: "fake" };
+  const state: Record<string, unknown> = { providerApiKey: "fake" };
   await runSubWorkflow(
     REVIEW_SUB_STAGES,
     { ...fakeCtx },

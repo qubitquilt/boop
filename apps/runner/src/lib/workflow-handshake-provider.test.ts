@@ -34,7 +34,7 @@ test("OpenCode provider: the handshake uses OPENCODE_API_KEY and never reads the
   const deps = depsWith({ BOOP_LLM_PROVIDER: "opencode", OPENCODE_API_KEY: "oc-key" }, reads);
   const state: State = {};
   await handshakeStage(localCtx, deps, overrides, state);
-  assert.equal(state.openrouterApiKey, "oc-key");
+  assert.equal(state.providerApiKey, "oc-key");
   assert.equal(reads.includes(fakeCtx.openrouterKeyPath), false, "the OpenRouter key file must not be read");
 });
 
@@ -49,12 +49,12 @@ test("OpenRouter (default) still reads its mounted key file", async () => {
   const state: State = {};
   await handshakeStage(localCtx, deps, overrides, state);
   assert.deepEqual(reads, [fakeCtx.openrouterKeyPath]);
-  assert.equal(state.openrouterApiKey, "or-file-key");
+  assert.equal(state.providerApiKey, "or-file-key");
   assert.equal(deps.env.OPENROUTER_API_KEY, "or-file-key");
 });
 
 test("the gate passes with the selected provider's key and names the gap without one", async () => {
-  assert.deepEqual(await apiKeyGate({ openrouterApiKey: "k" } as State, fakeCtx, {} as Deps), { ok: true });
+  assert.deepEqual(await apiKeyGate({ providerApiKey: "k" } as State, fakeCtx, {} as Deps), { ok: true });
   assert.deepEqual(await apiKeyGate({} as State, fakeCtx, {} as Deps), {
     ok: false,
     reason: "no model provider api key",

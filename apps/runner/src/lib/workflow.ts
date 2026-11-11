@@ -339,7 +339,7 @@ export const STAGES: readonly Stage<MacroStageId>[] = [
       "Read the GitHub App private key + OpenRouter API key, mint an installation token, build the Octokit instance.",
     input: "ctx, mounted secret files",
     output:
-      "state.installationToken, state.openrouterApiKey, state.octokit",
+      "state.installationToken, state.providerApiKey, state.octokit",
     idempotent: false,
     retryable: false,
     failureMode: "closed",
@@ -364,7 +364,7 @@ export const STAGES: readonly Stage<MacroStageId>[] = [
     statusStage: "review",
     description:
       "Run the review sub-workflow. Today a single sub-stage (sniff-legacy) that calls the existing runNarrator; QUB-94 through QUB-96 expand it into classify / dispatch / gather / meta-review / narrate.",
-    input: "ctx, state.openrouterApiKey, /work/repo",
+    input: "ctx, state.providerApiKey, /work/repo",
     output: "state.review (and state.findings, state.classification as the sub-stages land)",
     idempotent: false,
     retryable: true,
@@ -518,7 +518,7 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     statusStage: null,
     description:
       "Load or author the PR grounding narrative (BOOP-PR-META). Reuses the narrative verbatim when the head SHA is unchanged; amends it when the head moved; authors it on first review. Local flow reads the meta dir; production (BOOP-124) reads the PR's latest pr_summaries row back from the receiver and reuses or amends that. Sets state.prNarrative + ctx.prNarrativeBlock so walkthrough, experts, and narrator all start from the same analysis base. No-op when neither source has prior context.",
-    input: "ctx.prMetaDir | dashboardUrl, ctx.prHeadSha, state.openrouterApiKey, /work/repo",
+    input: "ctx.prMetaDir | dashboardUrl, ctx.prHeadSha, state.providerApiKey, /work/repo",
     output: "state.prNarrative",
     idempotent: false,
     retryable: true,
@@ -531,7 +531,7 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     statusStage: null,
     description:
       "Generate a human-readable walkthrough of the PR (what it does, in 10-20 sentences). Every expert consumes the walkthrough as shared context. Failure here is non-fatal: experts fall back to reading the diff directly.",
-    input: "ctx (diff range, paths, head SHA), state.openrouterApiKey",
+    input: "ctx (diff range, paths, head SHA), state.providerApiKey",
     output: "state.walkthrough = string; state.walkthroughTelemetry = telemetry; ctx.repoContextBlock; ctx.ciArtifactBlock; ctx.prNarrativeBlock",
     idempotent: false,
     retryable: true,
@@ -597,7 +597,7 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     statusStage: null,
     description:
       "Identify the PR type (bug fix, feature, refactor, docs, test-only, infra) to drive the expert selection in dispatch.",
-    input: "ctx, state.openrouterApiKey, /work/repo",
+    input: "ctx, state.providerApiKey, /work/repo",
     output: "state.classification = { type, confidence }",
     idempotent: false,
     retryable: true,

@@ -39,7 +39,7 @@ import { decideNarratorConfidence } from "../decisions/backstops.ts";
 import type { Ctx, Deps, Review } from "../../types.ts";
 
 export async function runNarrator(
-  openrouterApiKey: string,
+  providerApiKey: string,
   ctx: Ctx,
   deps: Deps,
 ): Promise<Review> {

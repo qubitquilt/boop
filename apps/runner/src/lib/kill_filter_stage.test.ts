@@ -266,7 +266,7 @@ test("an escalated finding reaches the narrator with its decided tier and note",
     { ...fakeCtx, changedPaths: CHANGED_PATHS },
     deps,
     overrides as never,
-    { openrouterApiKey: "fake" } as never,
+    { providerApiKey: "fake" } as never,
   );
 
   assert.equal(narrated.length, 1);

@@ -55,7 +55,7 @@ test("QUB-130: narrate uses placeholder when findings is empty and no override i
     passed: [],
     sub: {},
     _subWorkflowOf: "sniff",
-    openrouterApiKey: "fake",
+    providerApiKey: "fake",
     walkthrough: "(walkthrough unavailable — experts are reading the diff directly)",
     findings: [],
   };
@@ -104,7 +104,7 @@ test("QUB-130: narrate uses placeholder even when walkthrough is real but findin
     passed: [],
     sub: {},
     _subWorkflowOf: "sniff",
-    openrouterApiKey: "fake",
+    providerApiKey: "fake",
     walkthrough: realWalkthrough,
     findings: [],
   };
@@ -148,7 +148,7 @@ test("BOOP-342: a degraded classification adds a visible footer to the summary",
     passed: [],
     sub: {},
     _subWorkflowOf: "sniff",
-    openrouterApiKey: "fake",
+    providerApiKey: "fake",
     walkthrough: "(walkthrough unavailable — experts are reading the diff directly)",
     findings: [],
   };
@@ -180,7 +180,7 @@ test("BOOP-342: an empty dispatch posts the partial-failure narrative, not a cle
     passed: [],
     sub: {},
     _subWorkflowOf: "sniff",
-    openrouterApiKey: "fake",
+    providerApiKey: "fake",
     walkthrough: "(walkthrough unavailable — experts are reading the diff directly)",
     findings: [],
   };
@@ -223,7 +223,7 @@ test("QUB-130: overrides.runNarrator wins over the placeholder when findings is 
     passed: [],
     sub: {},
     _subWorkflowOf: "sniff",
-    openrouterApiKey: "fake",
+    providerApiKey: "fake",
     walkthrough: "(walkthrough unavailable — experts are reading the diff directly)",
     findings: [],
   };
@@ -253,7 +253,7 @@ test("QUB-130: overrides.narrate wins over the placeholder when findings is empt
     passed: [],
     sub: {},
     _subWorkflowOf: "sniff",
-    openrouterApiKey: "fake",
+    providerApiKey: "fake",
     walkthrough: "(walkthrough unavailable — experts are reading the diff directly)",
     findings: [],
   };
@@ -288,7 +288,7 @@ test("QUB-130: when findings is non-empty, the LLM is called (no placeholder)", 
     passed: [],
     sub: {},
     _subWorkflowOf: "sniff",
-    openrouterApiKey: "fake",
+    providerApiKey: "fake",
     walkthrough: realWalkthrough,
     findings: [
       {
@@ -383,7 +383,7 @@ test("Q3 2026: narrate synthesises a partial-failure review when defaultRunNarra
     passed: [],
     sub: {},
     _subWorkflowOf: "sniff",
-    openrouterApiKey: "fake",
+    providerApiKey: "fake",
   };
   await runSubWorkflow(
     REVIEW_SUB_STAGES,
@@ -465,7 +465,7 @@ test("Q3 2026: narrate's partial-failure synthesis projects findings with path:l
     passed: [],
     sub: {},
     _subWorkflowOf: "sniff",
-    openrouterApiKey: "fake",
+    providerApiKey: "fake",
   };
   await runSubWorkflow(
     REVIEW_SUB_STAGES,
@@ -503,7 +503,7 @@ test("Q3 2026: narrate's existing override path is unchanged when runNarrator is
     passed: [],
     sub: {},
     _subWorkflowOf: "sniff",
-    openrouterApiKey: "fake",
+    providerApiKey: "fake",
   };
   await runSubWorkflow(
     REVIEW_SUB_STAGES,
@@ -549,7 +549,7 @@ test("ste-lint-mechanical sub-stage records the lint report + drift count", asyn
     passed: [],
     sub: {},
     _subWorkflowOf: "sniff",
-    openrouterApiKey: "fake",
+    providerApiKey: "fake",
     review: {
       // A review that fails the STE rules: 1 contraction,
       // 1 semicolon (from TL;DR heading — the lint flags
@@ -589,7 +589,7 @@ test("ste-lint-polisher sub-stage uses overrides.runSteLint when provided", asyn
     passed: [],
     sub: {},
     _subWorkflowOf: "sniff",
-    openrouterApiKey: "fake",
+    providerApiKey: "fake",
     review: {
       summary:
         "## Summary\n\nThe runner parses output and lints prose.\n\n" +
@@ -637,7 +637,7 @@ test("ste-lint-polisher sub-stage passes silently when ctx.steLintEnabled is fal
     passed: [],
     sub: {},
     _subWorkflowOf: "sniff",
-    openrouterApiKey: "fake",
+    providerApiKey: "fake",
     review: {
       summary:
         "## Summary\n\nThe runner parses output and lints prose.\n\n" +
@@ -686,7 +686,7 @@ test("ste-lint-mechanical sub-stage records zero drift on a clean review", async
     passed: [],
     sub: {},
     _subWorkflowOf: "sniff",
-    openrouterApiKey: "fake",
+    providerApiKey: "fake",
     review: {
       summary:
         "## Summary\n\nThe runner parses output and lints prose.\n\n" +
@@ -742,7 +742,7 @@ test("BOOP-80: an unresolvable TL;DR claim is a coverage gap and a run-log line"
     "=== END ===",
   ].join("\n");
   const state: Record<string, unknown> = {
-    openrouterApiKey: "fake",
+    providerApiKey: "fake",
     walkthrough: "(test fixture walkthrough)",
     findings,
   };
@@ -799,7 +799,7 @@ test("BOOP-80: an appended canonical row records its anchor for the placement ch
     "=== END ===",
   ].join("\n");
   const state: Record<string, unknown> = {
-    openrouterApiKey: "fake",
+    providerApiKey: "fake",
     walkthrough: "(test fixture walkthrough)",
     findings,
   };

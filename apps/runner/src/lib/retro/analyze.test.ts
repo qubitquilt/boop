@@ -1,7 +1,7 @@
 // BOOP-95: the retrospective analyzer.
 //
 // The analyzer is a pure function over `RetroEvidence`, so every test here
-// mocks the one seam it has — `callOpenRouter` — and asserts on the shape of
+// mocks the one seam it has — `callModel` — and asserts on the shape of
 // what comes back. No network, no fs, no database.
 
 import { describe, test } from "node:test";
@@ -95,7 +95,7 @@ describe("analyzeRun — parse tolerance", () => {
       "retro:synthesis":
         '```json\n{"observations":[{"subsystem":"kill_filter","signature":"kill-filter.no-anchor","severity":"high","claim":"9 of 34 unanchored","evidence":["findings:rejected_reason=no path:line"],"suggested_change":"Front-run the anchor gate"}]}\n```',
     });
-    const out = await analyze(evidence(), { callOpenRouter: call, model: "m", env: ENV, rubric: RUBRIC });
+    const out = await analyze(evidence(), { callModel: call, model: "m", env: ENV, rubric: RUBRIC });
     assert.strictEqual(out.verdicts.length, 1);
     assert.strictEqual(out.verdicts[0]?.id, "B-1");
     assert.strictEqual(out.notes.narrate, "fell back");
@@ -109,7 +109,7 @@ describe("analyzeRun — parse tolerance", () => {
       "retro:autopsy": "Looking at the stages, I see: {}",
       "retro:synthesis": 'Here is what I found:\n{"observations":[]}',
     });
-    const out = await analyze(evidence(), { callOpenRouter: call, model: "m", env: ENV, rubric: RUBRIC });
+    const out = await analyze(evidence(), { callModel: call, model: "m", env: ENV, rubric: RUBRIC });
     assert.strictEqual(out.verdicts[0]?.verdict, "false_positive");
   });
 
@@ -119,7 +119,7 @@ describe("analyzeRun — parse tolerance", () => {
       "retro:autopsy": '{"notes":{"kill_filter":"',
       "retro:synthesis": '{"observations":[{"subsystem":"kill_filter",',
     });
-    const out = await analyze(evidence(), { callOpenRouter: call, model: "m", env: ENV, rubric: RUBRIC });
+    const out = await analyze(evidence(), { callModel: call, model: "m", env: ENV, rubric: RUBRIC });
     assert.deepStrictEqual(out.verdicts, []);
     assert.deepStrictEqual(out.observations, []);
     // The deterministic autopsy still lands even when both passes were junk.
@@ -139,7 +139,7 @@ describe("analyzeRun — parse tolerance", () => {
         usage: { inputTokens: 1, outputTokens: 1, costUsd: 0 },
       };
     };
-    const out = await analyze(evidence(), { callOpenRouter: call, model: "m", env: ENV, rubric: RUBRIC });
+    const out = await analyze(evidence(), { callModel: call, model: "m", env: ENV, rubric: RUBRIC });
     assert.deepStrictEqual(stages, ["retro:verdict", "retro:autopsy", "retro:synthesis"]);
     assert.deepStrictEqual(out.verdicts, []);
   });
@@ -153,7 +153,7 @@ describe("analyzeRun — pass structure", () => {
     });
     const out = await analyze(
       evidence({ findings: [] }),
-      { callOpenRouter: call, model: "m", env: ENV, rubric: RUBRIC },
+      { callModel: call, model: "m", env: ENV, rubric: RUBRIC },
     );
     assert.deepStrictEqual(stages, ["retro:verdict", "retro:autopsy"]);
     assert.deepStrictEqual(out.observations, []);
@@ -168,7 +168,7 @@ describe("analyzeRun — pass structure", () => {
       "retro:autopsy": '{"notes":{}}',
       "retro:synthesis": '{"observations":[]}',
     });
-    await analyze(evidence(), { callOpenRouter: call, model: "m", env: ENV, rubric: RUBRIC });
+    await analyze(evidence(), { callModel: call, model: "m", env: ENV, rubric: RUBRIC });
     assert.ok(stages.includes("retro:synthesis"));
   });
 
@@ -178,7 +178,7 @@ describe("analyzeRun — pass structure", () => {
       "retro:autopsy": '{"notes":{}}',
       "retro:synthesis": '{"observations":[]}',
     });
-    const out = await analyze(evidence(), { callOpenRouter: call, model: "m", env: ENV, rubric: RUBRIC });
+    const out = await analyze(evidence(), { callModel: call, model: "m", env: ENV, rubric: RUBRIC });
     assert.strictEqual(out.cost.calls, 3);
     assert.strictEqual(out.cost.inputTokens, 3000);
     assert.ok(Math.abs(out.cost.costUsd - 0.036) < Math.pow(10, -6) / 2);
@@ -190,7 +190,7 @@ describe("analyzeRun — pass structure", () => {
       seen.push(deps as unknown as Record<string, unknown>);
       return { text: "{}", usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 } };
     };
-    await analyze(evidence(), { callOpenRouter: call, model: "m", env: ENV, rubric: RUBRIC });
+    await analyze(evidence(), { callModel: call, model: "m", env: ENV, rubric: RUBRIC });
     assert.ok(seen.length > 0);
     for (const deps of seen) {
       assert.strictEqual(deps.tools, undefined);
@@ -226,7 +226,7 @@ describe("analyzeRun — observation validation", () => {
         ],
       }),
     });
-    const out = await analyze(evidence(), { callOpenRouter: call, model: "m", env: ENV, rubric: RUBRIC });
+    const out = await analyze(evidence(), { callModel: call, model: "m", env: ENV, rubric: RUBRIC });
     assert.strictEqual(out.observations.length, 1);
     assert.strictEqual(out.observations[0]?.signature, "kill-filter.cited");
   });
@@ -244,7 +244,7 @@ describe("analyzeRun — observation validation", () => {
         ],
       }),
     });
-    const out = await analyze(evidence(), { callOpenRouter: call, model: "m", env: ENV, rubric: RUBRIC });
+    const out = await analyze(evidence(), { callModel: call, model: "m", env: ENV, rubric: RUBRIC });
     assert.deepStrictEqual(out.observations.map((o) => o.signature), ["narrate.framing"]);
   });
 
@@ -260,7 +260,7 @@ describe("analyzeRun — observation validation", () => {
       "retro:autopsy": '{"notes":{}}',
       "retro:synthesis": '{"observations":[]}',
     });
-    const out = await analyze(evidence(), { callOpenRouter: call, model: "m", env: ENV, rubric: RUBRIC });
+    const out = await analyze(evidence(), { callModel: call, model: "m", env: ENV, rubric: RUBRIC });
     assert.deepStrictEqual(out.verdicts.map((v) => v.id), ["B-1"]);
   });
 });
@@ -280,7 +280,7 @@ describe("analyzeRun — deterministic autopsy", () => {
           { id: "B-3", expert: "e", severity: "follow-up", title: "t", body: "b", rejected_reason: "validator: weak", reject_stage: "validator.rejected" },
         ],
       }),
-      { callOpenRouter: call, model: "m", env: ENV, rubric: RUBRIC },
+      { callModel: call, model: "m", env: ENV, rubric: RUBRIC },
     );
     assert.strictEqual(out.notes.kill_filter_deaths, "kill_filter.no_anchor=2, validator.rejected=1");
     assert.ok(out.notes.unanchored_rejections.includes("2 of 3"));
@@ -299,7 +299,7 @@ describe("analyzeRun — deterministic autopsy", () => {
           { id: "B-2", expert: "e", severity: "follow-up", title: "t", body: "b", validator_verdict: "unavailable" },
         ],
       }),
-      { callOpenRouter: call, model: "m", env: ENV, rubric: RUBRIC },
+      { callModel: call, model: "m", env: ENV, rubric: RUBRIC },
     );
     assert.strictEqual(out.notes.validator_unavailable_share, "1/2");
   });
@@ -310,7 +310,7 @@ describe("analyzeRun — deterministic autopsy", () => {
       "retro:autopsy": '{"notes":{"kill_filter_deaths":"none at all"}}',
       "retro:synthesis": '{"observations":[]}',
     });
-    const out = await analyze(evidence(), { callOpenRouter: call, model: "m", env: ENV, rubric: RUBRIC });
+    const out = await analyze(evidence(), { callModel: call, model: "m", env: ENV, rubric: RUBRIC });
     assert.strictEqual(out.notes.kill_filter_deaths, "none at all");
     assert.strictEqual(out.notes.validator_unavailable_share, "2/2");
   });
@@ -327,7 +327,7 @@ describe("analyzeRun — deterministic autopsy", () => {
           { name: "a.json", kind: "prompt", body: "{}", bytes: 2, truncated: false, missingStages: ["narrate", "experts"] },
         ],
       }),
-      { callOpenRouter: call, model: "m", env: ENV, rubric: RUBRIC },
+      { callModel: call, model: "m", env: ENV, rubric: RUBRIC },
     );
     assert.strictEqual(out.notes.artifact_upload_gaps, "no prompt artifact for stages: narrate, experts");
   });
@@ -340,7 +340,7 @@ describe("analyzeRun — deterministic autopsy", () => {
     });
     const out = await analyze(
       evidence({ fetchFailures: { "reactions": "404" } }),
-      { callOpenRouter: call, model: "m", env: ENV, rubric: RUBRIC },
+      { callModel: call, model: "m", env: ENV, rubric: RUBRIC },
     );
     assert.ok(out.notes.fetch_failures.includes("reactions"));
   });

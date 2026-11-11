@@ -48,7 +48,7 @@ test("classify sub-stage calls overrides.classify and writes state.classificatio
     passed: [],
     sub: {},
     _subWorkflowOf: "sniff",
-    openrouterApiKey: "fake",
+    providerApiKey: "fake",
   };
   await runSubWorkflow(
     REVIEW_SUB_STAGES,
@@ -74,7 +74,7 @@ test("classify sub-stage falls back to the default stub when no override is prov
     passed: [],
     sub: {},
     _subWorkflowOf: "sniff",
-    openrouterApiKey: "fake",
+    providerApiKey: "fake",
   };
   await runSubWorkflow(
     REVIEW_SUB_STAGES,
@@ -122,7 +122,7 @@ test("classify sub-stage runs first, before dispatch (QUB-94/95)", async () => {
         return fakeReview();
       },
     },
-    { openrouterApiKey: "fake" },
+    { providerApiKey: "fake" },
   );
   assert.deepEqual(sequence, [
     "classify",
@@ -149,7 +149,7 @@ test("classify sub-stage does not short-circuit off an unusable carried classifi
     passed: [],
     sub: {},
     _subWorkflowOf: "sniff",
-    openrouterApiKey: "fake",
+    providerApiKey: "fake",
     prNarrative: {
       text: "the narrative",
       authoredAgainstSha: fakeCtx.prHeadSha,
@@ -185,7 +185,7 @@ test("classify sub-stage still short-circuits off a usable carried classificatio
     passed: [],
     sub: {},
     _subWorkflowOf: "sniff",
-    openrouterApiKey: "fake",
+    providerApiKey: "fake",
     prNarrative: {
       text: "the narrative",
       authoredAgainstSha: fakeCtx.prHeadSha,
@@ -225,7 +225,7 @@ test("an unreadable prior classification degrades honestly instead of rendering 
     passed: [],
     sub: {},
     _subWorkflowOf: "sniff",
-    openrouterApiKey: "fake",
+    providerApiKey: "fake",
     prNarrative: {
       text: "the narrative",
       authoredAgainstSha: fakeCtx.prHeadSha,
@@ -269,7 +269,7 @@ test("classify sub-stage does not short-circuit off an undefined-fielded carried
     passed: [],
     sub: {},
     _subWorkflowOf: "sniff",
-    openrouterApiKey: "fake",
+    providerApiKey: "fake",
     prNarrative: {
       text: "the narrative",
       authoredAgainstSha: fakeCtx.prHeadSha,
@@ -308,7 +308,7 @@ test("classify sub-stage honors a carried degraded flag (BOOP-456)", async () =>
     passed: [],
     sub: {},
     _subWorkflowOf: "sniff",
-    openrouterApiKey: "fake",
+    providerApiKey: "fake",
     prNarrative: {
       text: "the narrative",
       authoredAgainstSha: fakeCtx.prHeadSha,
@@ -356,7 +356,7 @@ test("the classify write-back repairs a corrupt carried classification on disk (
       passed: [],
       sub: {},
       _subWorkflowOf: "sniff",
-      openrouterApiKey: "fake",
+      providerApiKey: "fake",
     };
     await runSubWorkflow(
       REVIEW_SUB_STAGES,
@@ -411,7 +411,7 @@ test("a degraded prior summary survives the production load and short-circuits d
     passed: [],
     sub: {},
     _subWorkflowOf: "sniff",
-    openrouterApiKey: "fake",
+    providerApiKey: "fake",
   };
   await REVIEW_SUB_STAGES.find((s) => s.id === "pr-narrative")!.run(ctx, deps, {}, state);
   await REVIEW_SUB_STAGES.find((s) => s.id === "classify")!.run(
@@ -486,7 +486,7 @@ test("a degraded classification meets a moved head: the carry policy, pinned (BO
       passed: [],
       sub: {},
       _subWorkflowOf: "sniff",
-      openrouterApiKey: "fake",
+      providerApiKey: "fake",
     };
     await REVIEW_SUB_STAGES.find((s) => s.id === "pr-narrative")!.run(ctx, deps, {}, state);
     await REVIEW_SUB_STAGES.find((s) => s.id === "classify")!.run(
@@ -532,7 +532,7 @@ test("meta-review sub-stage with no re-dispatch leaves findings unchanged (QUB-9
     passed: [],
     sub: {},
     _subWorkflowOf: "sniff",
-    openrouterApiKey: "fake",
+    providerApiKey: "fake",
   };
   await runSubWorkflow(
     REVIEW_SUB_STAGES,
@@ -570,7 +570,7 @@ test("meta-review sub-stage with a re-dispatch replaces the re-dispatched expert
     passed: [],
     sub: {},
     _subWorkflowOf: "sniff",
-    openrouterApiKey: "fake",
+    providerApiKey: "fake",
   };
   let runExpertsCalls = 0;
   await runSubWorkflow(
@@ -619,7 +619,7 @@ test("meta-review sub-stage is bounded: it does not re-loop (QUB-96)", async () 
     passed: [],
     sub: {},
     _subWorkflowOf: "sniff",
-    openrouterApiKey: "fake",
+    providerApiKey: "fake",
     findings: [],
   };
   await runSubWorkflow(
@@ -648,7 +648,7 @@ test("meta-review's reDispatch names must be in EXPERT_POOL or runExperts throws
     passed: [],
     sub: {},
     _subWorkflowOf: "sniff",
-    openrouterApiKey: "fake",
+    providerApiKey: "fake",
     findings: [],
   };
   await assert.rejects(
@@ -698,7 +698,7 @@ test("B1: narrate falls back to defaultRunNarrator when no override is provided 
     passed: [],
     sub: {},
     _subWorkflowOf: "sniff",
-    openrouterApiKey: "fake",
+    providerApiKey: "fake",
   };
   let skillCalled = false;
   await runSubWorkflow(
@@ -744,7 +744,7 @@ test("B1: narrate calls overrides.narrate when only narrate is provided", async 
     passed: [],
     sub: {},
     _subWorkflowOf: "sniff",
-    openrouterApiKey: "fake",
+    providerApiKey: "fake",
   };
   await runSubWorkflow(
     REVIEW_SUB_STAGES,
@@ -784,7 +784,7 @@ test("B2: empty re-pass drops the rejected expert's old findings", async () => {
     passed: [],
     sub: {},
     _subWorkflowOf: "sniff",
-    openrouterApiKey: "fake",
+    providerApiKey: "fake",
   };
   await runSubWorkflow(
     REVIEW_SUB_STAGES,
@@ -825,7 +825,7 @@ test("B2: re-pass with new findings replaces the rejected expert's old findings"
     passed: [],
     sub: {},
     _subWorkflowOf: "sniff",
-    openrouterApiKey: "fake",
+    providerApiKey: "fake",
   };
   await runSubWorkflow(
     REVIEW_SUB_STAGES,
@@ -895,7 +895,7 @@ test("runStages aborts when state.passed already has a macro stage (QUB-102)", a
   const state = {
     passed: ["handshake", "fetch"],
     sub: {},
-    openrouterApiKey: "fake",
+    providerApiKey: "fake",
     octokit,
   };
   await runStages({ ...fakeCtx }, deps, overrides, state);
@@ -971,7 +971,7 @@ test("runStages aborts even when state.passed only has the summary stage (QUB-10
   const state = {
     passed: ["handshake", "fetch", "sniff", "summary"],
     sub: {},
-    openrouterApiKey: "fake",
+    providerApiKey: "fake",
     octokit,
   };
   await runStages({ ...fakeCtx }, deps, overrides, state);
@@ -1101,7 +1101,7 @@ test("runSubWorkflow records passed sub-stages in state.sub[macroId] (QUB-92)", 
     passed: [],
     sub: {},
     _subWorkflowOf: "sniff",
-    openrouterApiKey: "fake",
+    providerApiKey: "fake",
   };
   await runSubWorkflow(
     REVIEW_SUB_STAGES,

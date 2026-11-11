@@ -465,7 +465,7 @@ export async function rulesSubStage(
 // prNarrative, walkthrough, and classify all make model calls, so
 // they gate on the key the handshake minted.
 export async function apiKeyGate(state: State, _ctx: Ctx, _deps: Deps): Promise<GateResult> {
-  if (!state.openrouterApiKey) {
+  if (!state.providerApiKey) {
     return { ok: false, reason: "no model provider api key" };
   }
   return { ok: true };

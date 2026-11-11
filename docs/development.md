@@ -606,9 +606,11 @@ var; the provider and its credential come from `BOOP_LLM_PROVIDER`
 
 Model fallback (BOOP-62, parsed in `apps/runner/src/lib/config.ts`):
 `BOOP_OPENROUTER_MODEL_FALLBACKS` is a comma-separated list of model
-ids the adapter tries in order when the primary fails. The old
-`BOOP_OPENROUTER_PROVIDER_*` routing preferences are retired with the
-OpenRouter request shape; routing is provider/model configuration now.
+ids. On an OpenRouter run the chain rides the same request as `models`
+so OpenRouter itself falls back; on any other provider the adapter
+tries each id in order. `BOOP_OPENROUTER_PROVIDER_*` routing
+preferences map to OpenRouter's `provider` object on OpenRouter runs
+and are logged as inapplicable on other providers.
 
 ### Provider selection
 

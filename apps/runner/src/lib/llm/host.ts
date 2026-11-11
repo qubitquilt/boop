@@ -12,7 +12,7 @@ import path from "node:path";
 
 import { SessionRegistry, createHost, type Host } from "../opencode/host.ts";
 import { buildAppIdentity } from "./identity.ts";
-import { credentialEnvName, selectedProviderID } from "./provider.ts";
+import { requireProviderKey, selectedProviderID } from "./provider.ts";
 
 export type ProviderConfig = {
   providerID: string;
@@ -31,11 +31,7 @@ export type Engine = {
 export function resolveProvider(env: Record<string, string | undefined>): ProviderConfig {
   const providerID = selectedProviderID(env);
   const baseURL = (env.BOOP_LLM_BASE_URL ?? "").trim() || undefined;
-  const varName = credentialEnvName(providerID);
-  const apiKey = env[varName] ?? "";
-  if (!apiKey) {
-    throw new Error(`${varName} is not set (BOOP_LLM_PROVIDER=${providerID})`);
-  }
+  const apiKey = requireProviderKey(env, providerID);
   return {
     providerID,
     apiKey,

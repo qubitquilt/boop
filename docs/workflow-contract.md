@@ -66,7 +66,7 @@ prose:
 | Precondition     | The gate requires                                  | Stages                                                                                                                                                                                                                                                                                                                                                             |
 | ---------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `always`         | nothing — the gate is open for any state           | handshake, sniff, fix, checkpoint, scope, select, repo-context, ci-artifact, rules, code-graph, learnings, mined-rules, risk-areas, dispatch, prior-adjudications, gather, obligations, kill-filter, pre-existing-gate, prior-findings, relevance-provenance, meta-review, adversary, narrate, reflection, mined-rules-miner, record-provenance, record-risk-areas |
-| `openrouter-key` | `state.openrouterApiKey`                           | pr-narrative, walkthrough, classify                                                                                                                                                                                                                                                                                                                                |
+| `openrouter-key` | `state.providerApiKey`                             | pr-narrative, walkthrough, classify                                                                                                                                                                                                                                                                                                                                |
 | `octokit`        | `state.octokit`                                    | fetch                                                                                                                                                                                                                                                                                                                                                              |
 | `review`         | `state.review`                                     | ste-lint-mechanical                                                                                                                                                                                                                                                                                                                                                |
 | `review-summary` | `state.review` and `state.review.summary`          | summary, inlines, cleanup                                                                                                                                                                                                                                                                                                                                          |
@@ -293,8 +293,8 @@ apart. Edit both in the same commit.
       "requires": []
     },
     "openrouter-key": {
-      "subject": "openrouterApiKey",
-      "requires": ["openrouterApiKey"]
+      "subject": "providerApiKey",
+      "requires": ["providerApiKey"]
     },
     "octokit": {
       "subject": "octokit",
@@ -397,13 +397,13 @@ apart. Edit both in the same commit.
     {
       "id": "pr-narrative",
       "precondition": "openrouter-key",
-      "criterion": "state.openrouterApiKey is set.",
+      "criterion": "state.providerApiKey is set.",
       "failureMode": "forward"
     },
     {
       "id": "walkthrough",
       "precondition": "openrouter-key",
-      "criterion": "state.openrouterApiKey is set.",
+      "criterion": "state.providerApiKey is set.",
       "failureMode": "forward"
     },
     {
@@ -433,7 +433,7 @@ apart. Edit both in the same commit.
     {
       "id": "classify",
       "precondition": "openrouter-key",
-      "criterion": "state.openrouterApiKey is set.",
+      "criterion": "state.providerApiKey is set.",
       "failureMode": "forward"
     },
     {

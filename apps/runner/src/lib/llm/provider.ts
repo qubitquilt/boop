@@ -13,3 +13,21 @@ export function credentialEnvName(providerID: string): string {
   if (providerID === "opencode") return "OPENCODE_API_KEY";
   return "BOOP_LLM_API_KEY";
 }
+
+/**
+ * The provider's credential from the env, or a throw naming the exact
+ * variable. The handshake reads OpenRouter's key from its mounted file
+ * instead, so it uses credentialEnvName directly; every other caller
+ * shares this helper so the message cannot drift.
+ */
+export function requireProviderKey(
+  env: Record<string, string | undefined>,
+  providerID: string,
+): string {
+  const varName = credentialEnvName(providerID);
+  const key = env[varName];
+  if (!key) {
+    throw new Error(`${varName} is not set (BOOP_LLM_PROVIDER=${providerID})`);
+  }
+  return key;
+}

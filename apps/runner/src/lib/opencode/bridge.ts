@@ -12,6 +12,7 @@
 // denied by a policy (see host.ts), so no path reaches shell or edit.
 
 import { z } from "zod";
+import type { OpenRouterRequest } from "../llm/routing.ts";
 import type { ToolDefinition, ToolWrapper } from "../tool_def.ts";
 
 // Every tool name the runner exposes to a model. Keep in step with
@@ -32,10 +33,9 @@ export type SessionSpec = {
   temperature?: number;
   maxOutputTokens?: number | null;
   reasoningEffort?: string;
-  // Provider-specific request options applied verbatim to the
-  // request (OpenRouter `provider` routing and `models` fallbacks).
-  // Set only for the provider that understands them.
-  routing?: Record<string, unknown>;
+  // OpenRouter request options (provider routing and the model
+  // fallback chain). Set only when the provider is OpenRouter.
+  openRouterRequest?: OpenRouterRequest;
   stepCap: number;
   tools: ReadonlyMap<string, ToolDefinition>;
   // Model requests issued so far for this session. The context hook
@@ -77,7 +77,7 @@ export function assertRegistered(names: Iterable<string>): void {
 
 export function makeSessionSpec(
   wrappers: readonly ToolWrapper[],
-  opts: Pick<SessionSpec, "system" | "temperature" | "maxOutputTokens" | "reasoningEffort" | "routing" | "stepCap">,
+  opts: Pick<SessionSpec, "system" | "temperature" | "maxOutputTokens" | "reasoningEffort" | "openRouterRequest" | "stepCap">,
 ): SessionSpec {
   const tools = new Map<string, ToolDefinition>();
   for (const wrapper of wrappers) {
@@ -128,8 +128,13 @@ export function applySessionSpec(event: ContextEvent, spec: SessionSpec): void {
     event.options.maxTokens = spec.maxOutputTokens;
   }
   if (spec.reasoningEffort) event.options.reasoningEffort = spec.reasoningEffort;
-  for (const [key, value] of Object.entries(spec.routing ?? {})) {
-    event.options[key] = value;
+  // Only the two known request keys are written, so routing data can
+  // never clobber temperature / maxTokens / reasoningEffort above.
+  if (spec.openRouterRequest?.provider) {
+    event.options.provider = spec.openRouterRequest.provider;
+  }
+  if (spec.openRouterRequest?.models && spec.openRouterRequest.models.length > 0) {
+    event.options.models = spec.openRouterRequest.models;
   }
 }
 

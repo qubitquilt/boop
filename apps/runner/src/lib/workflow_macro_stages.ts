@@ -60,7 +60,7 @@ import {
 import { parseFindingsRow } from "./table_row.ts";
 import { withStreamSink } from "./streams.ts";
 import { scanForSecrets } from "./decisions/new.ts";
-import { credentialEnvName, selectedProviderID } from "./llm/provider.ts";
+import { requireProviderKey, selectedProviderID } from "./llm/provider.ts";
 import { attachFindingCommentIds, computeInlineKeySet } from "./workflow_narrate_stages.ts";
 import type {
   Ctx,
@@ -190,17 +190,13 @@ export async function handshakeStage(ctx: Ctx, deps: Deps, overrides: Overrides,
     providerKey = await readSecretFile("OPENROUTER_API_KEY", ctx.openrouterKeyPath, deps.fs);
     deps.env.OPENROUTER_API_KEY = providerKey;
   } else {
-    const varName = credentialEnvName(providerID);
-    providerKey = deps.env[varName] ?? "";
-    if (!providerKey) {
-      throw new Error(`${varName} is not set (BOOP_LLM_PROVIDER=${providerID})`);
-    }
+    providerKey = requireProviderKey(deps.env, providerID);
     deps.log("auth", "model provider is not OpenRouter; Decisions and OpenRouter routing are off", {
       provider: providerID,
     });
   }
   state.installationToken = installationToken;
-  state.openrouterApiKey = providerKey;
+  state.providerApiKey = providerKey;
   state.octokit = overrides.makeOctokit
     ? overrides.makeOctokit(installationToken)
     : makeOctokit(installationToken);

@@ -228,7 +228,7 @@ test("the graph block survives dispatch into the expert prompts (O1)", async () 
     diffRange: "main...abc",
     featureFlags: { code_graph: true },
   };
-  const state = { passed: [], sub: {}, _subWorkflowOf: "sniff", openrouterApiKey: "fake" };
+  const state = { passed: [], sub: {}, _subWorkflowOf: "sniff", providerApiKey: "fake" };
 
   await REVIEW_SUB_STAGES.find((s) => s.id === "code-graph").run(ctx, deps, {}, state);
   assert.ok(ctx.tokenadeIndexBlock, "precondition: the stage set the block");
@@ -315,7 +315,7 @@ test("the narrate stage renders the graph's affected tests (F2)", async () => {
     passed: [],
     sub: {},
     _subWorkflowOf: "sniff",
-    openrouterApiKey: "fake",
+    providerApiKey: "fake",
     // A manifest that declares one test, so the block must carry
     // BOTH sections after the graph stage runs.
     setupManifest: {
@@ -433,7 +433,7 @@ test("narrate renders a truncated affected-test answer as partial", async () => 
     passed: [],
     sub: {},
     _subWorkflowOf: "sniff",
-    openrouterApiKey: "fake",
+    providerApiKey: "fake",
     setupManifest: {
       test: [{ name: "unit", run: "bun test", timeoutMs: 60000 }],
       setup: [],
@@ -490,7 +490,7 @@ test("the structural stage marks a capped change set, and the narrator receives 
     passed: [],
     sub: {},
     _subWorkflowOf: "sniff",
-    openrouterApiKey: "fake",
+    providerApiKey: "fake",
     setupManifest: {
       test: [{ name: "unit", run: "bun test", timeoutMs: 60000 }],
       setup: [],
@@ -541,7 +541,7 @@ test("a failed affected-test lookup is a failure notice, not a cap caveat", asyn
     passed: [],
     sub: {},
     _subWorkflowOf: "sniff",
-    openrouterApiKey: "fake",
+    providerApiKey: "fake",
     setupManifest: {
       test: [{ name: "unit", run: "bun test", timeoutMs: 60000 }],
       setup: [],

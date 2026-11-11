@@ -639,7 +639,7 @@ export async function runNarrateFixture(
     metaReview: async () => ({ reDispatch: [] }),
     runNarrator: async () => parseReviewOutput(block),
   };
-  const state: Record<string, unknown> = { openrouterApiKey: "fake" };
+  const state: Record<string, unknown> = { providerApiKey: "fake" };
   await runSubWorkflow(REVIEW_SUB_STAGES, { ...fakeCtx }, deps, overrides, state);
   return state;
 }
@@ -740,7 +740,7 @@ export async function runNarrateStage(
   });
   const narrate = REVIEW_SUB_STAGES.find((s) => s.id === "narrate")!;
   const state: Record<string, unknown> = {
-    openrouterApiKey: "fake",
+    providerApiKey: "fake",
     walkthrough: "(test fixture walkthrough)",
     findings,
   };

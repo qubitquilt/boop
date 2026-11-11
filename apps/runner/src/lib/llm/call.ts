@@ -12,7 +12,7 @@ import {
   RUNNER_CALL_TIMEOUT_MS,
   parseProviderPreferences,
 } from "../config.ts";
-import { toOpenRouterRouting } from "./routing.ts";
+import { toOpenRouterRouting, type OpenRouterRequest } from "./routing.ts";
 import { openStreamSink, type StreamSinkWriter } from "../streams.ts";
 import { estimatePromptTokensWithMeta } from "../openrouter/tokens.ts";
 import { instrumentTools, linkArtifact, startEventSpan } from "../run_events.ts";
@@ -53,22 +53,22 @@ function fallbackModels(deps: CallDeps): string[] {
   return (explicit.length > 0 ? explicit : fromEnv).filter((m) => m && m !== deps.model);
 }
 
-// OpenRouter's routing request: the provider preferences (an explicit
+// OpenRouter's request options: the provider preferences (an explicit
 // deps value wins over the BOOP_OPENROUTER_PROVIDER_* env) and the
 // model chain, sent as one request so OpenRouter itself falls back.
-function openRouterRouting(
+function openRouterRequestFor(
   model: string,
   fallbacks: string[],
   env: Record<string, string | undefined>,
   explicit: CallDeps["provider"],
-): Record<string, unknown> | undefined {
-  const routing: Record<string, unknown> = {};
+): OpenRouterRequest | undefined {
+  const request: OpenRouterRequest = {};
   const provider = toOpenRouterRouting(
     explicit ?? parseProviderPreferences(env as NodeJS.ProcessEnv),
   );
-  if (provider) routing.provider = provider;
-  if (fallbacks.length > 0) routing.models = [model, ...fallbacks];
-  return Object.keys(routing).length > 0 ? routing : undefined;
+  if (provider) request.provider = provider;
+  if (fallbacks.length > 0) request.models = [model, ...fallbacks];
+  return request.provider || request.models ? request : undefined;
 }
 
 function reasoningOptions(deps: CallDeps): Pick<AgentCallDeps, "reasoningEffort"> {
@@ -80,8 +80,10 @@ function reasoningOptions(deps: CallDeps): Pick<AgentCallDeps, "reasoningEffort"
 }
 
 // The stage code and the local scripts import `callOpenRouter`. The
-// backend is OpenCode now; the alias retires with the last call site.
-export { callAgent as callOpenRouter };
+// backend is OpenCode now; `callModel` is the neutral name for new
+// call sites, including the retro path that runs under any provider.
+// The OpenRouter alias retires with its last call site.
+export { callAgent as callModel, callAgent as callOpenRouter };
 
 export async function callAgent(prompt: string, deps: CallDeps): Promise<CallResult> {
   if (!deps.model) throw new Error("callAgent: `model` is required");
@@ -149,8 +151,8 @@ export async function callAgent(prompt: string, deps: CallDeps): Promise<CallRes
   // and the OpenRouter-only controls are reported rather than dropped.
   const fallbacks = fallbackModels(deps);
   const openRouter = provider.providerID === "openrouter";
-  const routing = openRouter
-    ? openRouterRouting(deps.model, fallbacks, env as Record<string, string | undefined>, deps.provider)
+  const openRouterRequest = openRouter
+    ? openRouterRequestFor(deps.model, fallbacks, env as Record<string, string | undefined>, deps.provider)
     : undefined;
   if (!openRouter && (deps.provider || parseProviderPreferences(env as NodeJS.ProcessEnv))) {
     log("opencode", "OpenRouter routing preferences do not apply to this provider; ignored", {
@@ -181,7 +183,7 @@ export async function callAgent(prompt: string, deps: CallDeps): Promise<CallRes
           temperature,
           maxOutputTokens,
           ...reasoningOptions(deps),
-          ...(routing ? { routing } : {}),
+          ...(openRouterRequest ? { openRouterRequest } : {}),
           retryWindowMs:
             typeof deps.openrouterRetryWindowMs === "number"
               ? deps.openrouterRetryWindowMs

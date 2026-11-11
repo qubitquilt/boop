@@ -388,7 +388,7 @@ test("classify's ranked expert list reaches runExperts as shared.ranked", async 
   };
   const sequenceRanked = [];
   await runSubWorkflow(REVIEW_SUB_STAGES, { ...fakeCtx }, deps, overrides, {
-    openrouterApiKey: "fake",
+    providerApiKey: "fake",
   });
   assert.deepEqual(sequenceRanked[0], ["regression-hunter", "readability"]);
 });
@@ -439,7 +439,7 @@ test("meta-review challenge pass rejects a validator-rejected finding before nar
       return { summary: "s", inlineComments: [], confidence: "medium", telemetry: null };
     },
   };
-  const state = { openrouterApiKey: "fake" };
+  const state = { providerApiKey: "fake" };
   await runSubWorkflow(REVIEW_SUB_STAGES, { ...fakeCtx }, deps, overrides, state);
   assert.deepEqual(
     narratedFindings.map((f) => f.id),
@@ -487,7 +487,7 @@ test("degraded classifier adds a coverage gap and caps confidence at medium", as
       telemetry: null,
     }),
   };
-  const state = { openrouterApiKey: "fake" };
+  const state = { providerApiKey: "fake" };
   await runSubWorkflow(REVIEW_SUB_STAGES, { ...fakeCtx }, deps, overrides, state);
   assert.equal(state.classifierDegraded, true, "classify fallback must set the degraded flag");
   assert.equal(
@@ -514,7 +514,7 @@ test("a healthy classification does not cap confidence", async () => {
       telemetry: null,
     }),
   };
-  const state = { openrouterApiKey: "fake" };
+  const state = { providerApiKey: "fake" };
   await runSubWorkflow(REVIEW_SUB_STAGES, { ...fakeCtx }, deps, overrides, state);
   assert.equal(state.classifierDegraded, false);
   assert.equal(state.review.confidence, "high");
