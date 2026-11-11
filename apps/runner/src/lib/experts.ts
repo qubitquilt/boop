@@ -119,7 +119,8 @@ export type NullProtoDict<T> = Record<string, T>;
 
 // Lens and expert names are opaque dispatch keys, so `__proto__` is a
 // legitimate key that must not resolve through Object.prototype (GH-956).
-function newNullProtoDict<T>(): NullProtoDict<T> {
+// Exported alongside the alias so callers can construct the marked type.
+export function newNullProtoDict<T>(): NullProtoDict<T> {
   return Object.create(null) as NullProtoDict<T>;
 }
 
@@ -384,6 +385,22 @@ export const EXPERT_POOL: Record<string, ExpertFn> = Object.fromEntries(
   SKILL_NAMES.map((name) => [name, ((ctx: Ctx, deps: Deps, shared?: ExpertShared) => defaultExpert(name, ctx, deps, shared)) as ExpertFn]),
 );
 
+type ResolvedExpert = { fn: ExpertFn | undefined; builtIn: boolean };
+
+// resolveExpert is the one source of truth for dispatch and span naming.
+// An own function override wins; otherwise an own catalog entry is the
+// built-in; otherwise the caller skips the name.
+function resolveExpert(name: string, deps: Deps): ResolvedExpert {
+  const override = overrideExpert(name, deps);
+  const catalogExpert = Object.prototype.hasOwnProperty.call(EXPERT_POOL, name)
+    ? EXPERT_POOL[name]
+    : undefined;
+  return {
+    fn: override || catalogExpert,
+    builtIn: Object.prototype.hasOwnProperty.call(SKILLS, name) && !override,
+  };
+}
+
 export function buildExpertPrompt(
   name: string,
   ctx: Ctx,
@@ -579,6 +596,17 @@ export function buildExpertPrompt(
   ].join("\n");
 }
 
+// Only an own function override replaces a catalog entry. Inherited
+// Object.prototype members and truthy non-functions are not experts.
+function overrideExpert(name: string, deps: Deps): ExpertFn | undefined {
+  const overrides = deps.expertOverrides;
+  if (!overrides || !Object.prototype.hasOwnProperty.call(overrides, name)) {
+    return undefined;
+  }
+  const value = overrides[name];
+  return typeof value === "function" ? value : undefined;
+}
+
 async function defaultExpert(
   name: string,
   ctx: Ctx,
@@ -590,8 +618,8 @@ async function defaultExpert(
   // skill has no catalog file, so the registry throw below must
   // not fire for it. Checked first also means a custom skill can
   // shadow a same-named catalog entry — tenant intent wins.
-  const override = deps.expertOverrides?.[name];
-  if (typeof override === "function") {
+  const override = overrideExpert(name, deps);
+  if (override) {
     return override(ctx, deps, shared);
   }
   const skillFileRel = skillFile(name);
@@ -1096,20 +1124,7 @@ export async function runExperts(
       });
       continue;
     }
-    // Read both maps through own-key guards. A caller-only non-function
-    // override for "__proto__" or "constructor" must skip/fall back, not
-    // resolve an inherited Object.prototype member as the expert function.
-    // A truthy non-function override must also be ignored, never invoked.
-    const override =
-      deps.expertOverrides &&
-      Object.prototype.hasOwnProperty.call(deps.expertOverrides, name)
-        ? deps.expertOverrides[name]
-        : undefined;
-    const catalogFn = Object.prototype.hasOwnProperty.call(EXPERT_POOL, name)
-      ? EXPERT_POOL[name]
-      : undefined;
-    const overrideFn = typeof override === "function" ? override : undefined;
-    const fn = overrideFn || catalogFn;
+    const { fn, builtIn } = resolveExpert(name, deps);
     if (!fn) {
       const err = new Error(`unknown expert: ${name}`);
       deps.log?.("expert", `${name} skipped: no function in pool`, { expert: name });
@@ -1128,16 +1143,6 @@ export async function runExperts(
       continue;
     }
     deps.log?.("expert", "starting", { expert: name, snapshotCompleted: snapshot.completed.length });
-    // Match dispatch's predicate exactly: only an own function override
-    // replaces the catalog skill. A truthy non-function override falls
-    // back to the built-in, so its span must keep the built-in name.
-    const hasOverrideFunction = Boolean(
-      deps.expertOverrides &&
-      Object.prototype.hasOwnProperty.call(deps.expertOverrides, name) &&
-      typeof deps.expertOverrides[name] === "function",
-    );
-    const builtIn =
-      Object.prototype.hasOwnProperty.call(SKILLS, name) && !hasOverrideFunction;
     const expertSpan = startEventSpan(
       deps.runEvents,
       "expert",

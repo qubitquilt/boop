@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRunEventSink, startEventSpan, type EventContext, type EventSink, type RunEvent } from "./run_events.ts";
 import { runStages, runSubWorkflow } from "./workflow.ts";
-import { runExperts } from "./experts.ts";
+import { EXPERT_POOL, runExperts } from "./experts.ts";
+import type { Deps } from "../types.ts";
 import { callOpenRouter } from "./openrouter/sdk.ts";
 import { buildAgentTools } from "./tools.ts";
 import { fakeCtx, fakeOctokit, fakeReview, recordingDeps } from "./workflow_test_helpers.ts";
@@ -160,21 +161,37 @@ test("a truthy non-function override on a built-in skill keeps its built-in even
   // Dispatch ignores the non-function override and runs the catalog
   // expert; the span name must follow that same predicate.
   const { events, context } = recorder();
-  const deps = recordingDeps({
-    runEvents: context,
-    expertOverrides: {
-      "silent-fallbacks": "not-a-function",
-    } as never,
-    callOpenRouter: async () => ({
-      text: JSON.stringify({ findings: [] }),
-      model: "test-model",
-      usage: { prompt_tokens: 0, completion_tokens: 0, cost: 0 },
-    }),
-  });
-  await runExperts(["silent-fallbacks"], fakeCtx, deps, {});
-  const expert = events.find((e) => e.kind === "expert" && e.status === "running");
-  assert.ok(expert, "the expert span was emitted");
-  assert.equal(expert.name, "silent-fallbacks");
+  const original = EXPERT_POOL["silent-fallbacks"];
+  let catalogCalls = 0;
+  EXPERT_POOL["silent-fallbacks"] = async () => {
+    catalogCalls++;
+    return { findings: [] };
+  };
+  try {
+    const deps = recordingDeps({
+      runEvents: context,
+      // Deliberately malformed runtime value: the cast models data that
+      // bypassed the typed seam, which is what the guard must reject.
+      expertOverrides: {
+        "silent-fallbacks": "not-a-function",
+      } as unknown as Deps["expertOverrides"],
+    });
+    await runExperts(["silent-fallbacks"], fakeCtx, deps, {});
+    const expert = events.find((e) => e.kind === "expert" && e.status === "running");
+    const passed = events.find((e) => e.kind === "expert" && e.status === "passed");
+    assert.ok(expert, "the expert span was emitted");
+    assert.equal(expert.name, "silent-fallbacks");
+    assert.ok(passed, "the expert completed");
+    assert.equal(passed.name, "silent-fallbacks");
+    assert.equal(catalogCalls, 1, "the catalog expert, not the string, ran");
+    assert.equal(
+      events.some((e) => e.kind === "expert" && e.status === "failed"),
+      false,
+      "the malformed override did not fail the expert",
+    );
+  } finally {
+    EXPERT_POOL["silent-fallbacks"] = original;
+  }
 });
 
 test("macro and nested stages retain the exact workflow scope and stage pair", async () => {
