@@ -205,8 +205,14 @@ func parsePRRef(ref string) (owner, repo string, number int, err error) {
 			break
 		}
 	}
-	if hash <= 0 || hash == len(ref)-1 {
-		return "", "", 0, fmt.Errorf("expected <owner>/<repo>#<number>, got %q: missing '#' or number", ref)
+	if hash < 0 {
+		return "", "", 0, fmt.Errorf("expected <owner>/<repo>#<number>, got %q: missing '#'", ref)
+	}
+	if hash == 0 {
+		return "", "", 0, fmt.Errorf("expected <owner>/<repo>#<number>, got %q: missing owner", ref)
+	}
+	if hash == len(ref)-1 {
+		return "", "", 0, fmt.Errorf("expected <owner>/<repo>#<number>, got %q: missing number", ref)
 	}
 	if strings.Contains(ref[:hash], "#") {
 		return "", "", 0, fmt.Errorf("expected <owner>/<repo>#<number>, got %q: extra '#' in owner/repo", ref)
@@ -222,8 +228,14 @@ func parsePRRef(ref string) (owner, repo string, number int, err error) {
 			break
 		}
 	}
-	if slash <= 0 || slash+1 >= hash {
-		return "", "", 0, fmt.Errorf("expected <owner>/<repo>#<number>, got %q: missing '/' or repo", ref)
+	if slash < 0 {
+		return "", "", 0, fmt.Errorf("expected <owner>/<repo>#<number>, got %q: missing '/'", ref)
+	}
+	if slash == 0 {
+		return "", "", 0, fmt.Errorf("expected <owner>/<repo>#<number>, got %q: missing owner", ref)
+	}
+	if slash+1 >= hash {
+		return "", "", 0, fmt.Errorf("expected <owner>/<repo>#<number>, got %q: missing repo", ref)
 	}
 	if strings.Contains(ref[:slash], "/") {
 		return "", "", 0, fmt.Errorf("expected <owner>/<repo>#<number>, got %q: owner contains '/'", ref)

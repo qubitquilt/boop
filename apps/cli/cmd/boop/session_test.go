@@ -303,12 +303,14 @@ func TestParsePRRef_StrictNumber(t *testing.T) {
 		{"o/r# 191", "contains whitespace"},
 		{"o/r#191 ", "contains whitespace"},
 		{"o /r#1", "contains whitespace"},
-		{"o/r#", "missing '#' or number"},
-		{"o/r191", "missing '#' or number"},
+		{"o/r#", "missing number"},
+		{"o/r191", "missing '#'"},
 		{"o/r#1#2", "extra '#' in owner/repo"},
-		{"o#191", "missing '/' or repo"},
-		{"o/#1", "missing '/' or repo"},
+		{"o#191", "missing '/'"},
+		{"o/#1", "missing repo"},
 		{"o/r/x#1", "owner contains '/'"},
+		{"/r#1", "missing owner"},
+		{"#1", "missing owner"},
 	} {
 		owner, repo, number, err := parsePRRef(tc.ref)
 		if err == nil ||
