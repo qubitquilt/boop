@@ -52,12 +52,9 @@ spec:
         - protocol: TCP
           port: 53
 ---
-# allow-receiver: the boop-receiver Deployment is the only pod
-# that needs to listen for webhook traffic. Egress is restricted
-# to the in-cluster API server (port 443 is the standard
-# Kubernetes API port; some clusters also serve 6443). The
-# receiver never calls api.github.com directly — that flow goes
-# through the runner.
+# allow-receiver: accept webhooks and console proxy traffic.
+# Egress allows the K8s API, GitHub HTTPS (including OAuth code
+# exchange), and RustFS. DNS and Postgres have separate policies.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -93,20 +90,23 @@ spec:
           port: 443
         - protocol: TCP
           port: 6443
-    - # GitHub surfaces. The receiver mints installation tokens,
-# pulls PR metadata, and (BOOP-24) exchanges OAuth codes +
-# fetches user profiles for the tenant login leg — that
-# touches BOTH api.github.com and github.com, so the
-# allowlist is .api + .web (v4) from:
-#   https://api.github.com/meta
-# Regenerate when GitHub publishes new ranges:
-#   curl -fsS https://api.github.com/meta \
-#     | jq -r '[.api[], .web[]] | .[]' | grep -v ':'
+    - # GitHub API + web IPv4 ranges, refreshed 2026-11-11 from
+      # https://api.github.com/meta (.api + .web). Both hosts are
+      # needed: api.github.com for API calls and github.com for
+      # tenant + admin OAuth code exchange. Refresh together:
+      #   curl -fsS https://api.github.com/meta \
+      #     | jq -r '[.api[], .web[]] | unique[]' | grep -v ':'
       to:
+          - ipBlock:
+              cidr: 135.235.149.144/28
           - ipBlock:
               cidr: 140.82.112.0/20
           - ipBlock:
               cidr: 143.55.64.0/20
+          - ipBlock:
+              cidr: 172.130.153.16/28
+          - ipBlock:
+              cidr: 172.130.201.80/28
           - ipBlock:
               cidr: 172.182.252.130/32
           - ipBlock:
@@ -114,9 +114,17 @@ spec:
           - ipBlock:
               cidr: 172.182.252.137/32
           - ipBlock:
+              cidr: 172.194.155.208/28
+          - ipBlock:
+              cidr: 172.194.218.192/28
+          - ipBlock:
               cidr: 185.199.108.0/22
           - ipBlock:
               cidr: 192.30.252.0/22
+          - ipBlock:
+              cidr: 20.169.109.160/28
+          - ipBlock:
+              cidr: 20.172.24.160/28
           - ipBlock:
               cidr: 20.175.192.147/32
           - ipBlock:
@@ -131,10 +139,6 @@ spec:
               cidr: 20.200.245.245/32
           - ipBlock:
               cidr: 20.200.245.247/32
-          - ipBlock:
-              cidr: 20.201.28.148/32
-          - ipBlock:
-              cidr: 20.201.28.151/32
           - ipBlock:
               cidr: 20.205.243.161/32
           - ipBlock:
@@ -160,11 +164,21 @@ spec:
           - ipBlock:
               cidr: 20.233.83.148/32
           - ipBlock:
+              cidr: 20.250.119.67/32
+          - ipBlock:
+              cidr: 20.250.119.72/32
+          - ipBlock:
               cidr: 20.26.156.210/32
           - ipBlock:
               cidr: 20.26.156.213/32
           - ipBlock:
               cidr: 20.26.156.215/32
+          - ipBlock:
+              cidr: 20.26.58.32/28
+          - ipBlock:
+              cidr: 20.26.68.64/28
+          - ipBlock:
+              cidr: 20.27.163.208/28
           - ipBlock:
               cidr: 20.27.177.113/32
           - ipBlock:
@@ -184,6 +198,20 @@ spec:
           - ipBlock:
               cidr: 20.87.245.6/32
           - ipBlock:
+              cidr: 4.149.173.80/28
+          - ipBlock:
+              cidr: 4.159.108.160/28
+          - ipBlock:
+              cidr: 4.159.197.192/28
+          - ipBlock:
+              cidr: 4.186.157.192/28
+          - ipBlock:
+              cidr: 4.187.247.160/28
+          - ipBlock:
+              cidr: 4.195.217.80/28
+          - ipBlock:
+              cidr: 4.196.32.112/28
+          - ipBlock:
               cidr: 4.208.26.193/32
           - ipBlock:
               cidr: 4.208.26.197/32
@@ -196,11 +224,17 @@ spec:
           - ipBlock:
               cidr: 4.225.11.201/32
           - ipBlock:
+              cidr: 4.225.187.240/28
+          - ipBlock:
               cidr: 4.228.31.144/32
           - ipBlock:
               cidr: 4.228.31.149/32
           - ipBlock:
               cidr: 4.228.31.150/32
+          - ipBlock:
+              cidr: 4.234.31.32/28
+          - ipBlock:
+              cidr: 4.236.95.112/28
           - ipBlock:
               cidr: 4.237.22.34/32
           - ipBlock:
@@ -211,6 +245,24 @@ spec:
               cidr: 4.249.131.164/32
           - ipBlock:
               cidr: 4.249.131.166/32
+          - ipBlock:
+              cidr: 40.121.125.128/28
+          - ipBlock:
+              cidr: 40.121.125.144/28
+          - ipBlock:
+              cidr: 40.121.125.160/28
+          - ipBlock:
+              cidr: 40.121.125.176/28
+          - ipBlock:
+              cidr: 40.121.125.192/28
+          - ipBlock:
+              cidr: 40.121.125.208/28
+          - ipBlock:
+              cidr: 40.121.125.32/28
+          - ipBlock:
+              cidr: 48.200.82.112/28
+          - ipBlock:
+              cidr: 48.202.10.80/28
           - ipBlock:
               cidr: 48.202.248.39/32
           - ipBlock:

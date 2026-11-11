@@ -713,6 +713,37 @@ and its installation on `qubitquilt` must grant it — see
 App's user-to-server token inherits the App's granted permissions,
 so "the user's own token answers it" is not sufficient on its own.
 
+#### Both console sign-ins return 502: GitHub egress ranges
+
+If tenant and admin callbacks log `exchange code` with
+`connect: connection refused` to `github.com:443`, check the receiver's
+`allow-receiver` NetworkPolicy before changing OAuth credentials.
+On 2026-11-11, both sign-ins failed because GitHub resolved to
+`4.236.95.112` or `20.172.24.160`, outside the policy's stale allowlist.
+The receiver returned 502 before it could exchange the OAuth code.
+
+Compare the destination IP with the live policy and GitHub's published
+IPv4 ranges:
+
+```sh
+kubectl -n dev-tools get networkpolicy allow-receiver -o yaml
+curl -fsS https://api.github.com/meta \
+  | jq -r '[.api[], .web[]] | unique[]' | grep -v ':'
+```
+
+Refresh the GitHub rule in `apps/k8s/base/network-policy.yaml` from both
+`.api` and `.web`. Keep TCP/443 only; do not replace the allowlist with
+unrestricted internet egress. Render the pugquilt overlay and deploy
+through a PR and ArgoCD. NetworkPolicy changes need no receiver restart.
+
+After sync, verify the live policy contains the published ranges and
+check HTTPS connectivity from the receiver pod's network namespace.
+Complete a fresh sign-in on each console and check receiver logs for
+new exchange failures. A homepage 200 does not prove OAuth works.
+Do not reuse an old callback URL or publish OAuth codes in diagnostics.
+Rollback is a revert PR restoring the previous policy, which also
+restores the login failure if GitHub still uses the new ranges.
+
 #### Admin sign-in returns 502
 
 The log line to grep:
