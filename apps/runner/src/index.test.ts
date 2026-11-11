@@ -354,6 +354,24 @@ test("run: a same-named tenant custom lens shadows the catalog entry", async () 
   }
 });
 
+test("run: the catalog expert runs when no same-named tenant lens is configured", async () => {
+  const { calls, callOpenRouter } = recordingExpertCalls();
+  const overrides = withoutInjectedExpertOverrides({
+    pickExperts: () => ["silent-fallbacks"],
+    callOpenRouter,
+  });
+  await run(env, overrides);
+
+  const lensCall = calls.find((call) => call.stage === "expert:silent-fallbacks");
+  assert.ok(lensCall, "the catalog expert must execute without tenant configuration");
+  assert.doesNotMatch(
+    String(lensCall.system),
+    /TENANT-SHADOW-LENS/,
+    "the tenant prompt is absent when no tenant lens is configured",
+  );
+  assert.match(String(lensCall.system), /Skill stub body/);
+});
+
 test("run: caller expert overrides merge with tenant lenses; the caller wins a collision", async () => {
   // GH-953 review F1: the explicit merge keeps tenant-only lenses and
   // lets a caller-supplied function win a same-named collision. Before
@@ -548,6 +566,12 @@ test("run: a caller-only non-function override is skipped, not rejected as unkno
     false,
     "the skipped expert never reaches the model call",
   );
+  assert.ok(
+    logLines
+      .map((line) => JSON.parse(line))
+      .some((row) => row.msg === "caller-skip-lens skipped: no function in pool"),
+    "run resolves and logs the per-expert soft-skip path rather than throwing during name validation",
+  );
   const mergeLog = logLines
     .map((line) => JSON.parse(line))
     .find((row) => row.msg === "custom lenses merged with caller expert overrides");
@@ -605,6 +629,97 @@ test("run: __proto__ tenant lens executes through production deps assembly (GH-9
   const expertCall = calls.find((call) => call.stage === "expert:__proto__");
   assert.ok(expertCall, "the custom expert must execute through runReview's deps assembly");
   assert.match(String(expertCall.system), /PROTO-LENS-PRODUCTION-BODY/);
+});
+
+test("run: a caller __proto__ override wins a tenant collision through production deps assembly", async () => {
+  const callerCalls: string[] = [];
+  const { calls, callOpenRouter } = recordingExpertCalls();
+  const overrides = standardOverrides({
+    pickExperts: () => [],
+    callOpenRouter,
+    expertOverrides: {
+      ["__proto__"]: async () => {
+        callerCalls.push("__proto__");
+        return { findings: [] };
+      },
+    },
+  });
+  const state = await run(
+    {
+      ...env,
+      BOOP_CUSTOM_SKILLS_JSON: JSON.stringify([
+        { name: "__proto__", prompt: "TENANT-PROTO-COLLISION" },
+      ]),
+    },
+    overrides,
+  );
+
+  assert.deepEqual(state.dispatchedExperts, ["__proto__"]);
+  assert.deepEqual(callerCalls, ["__proto__"], "the caller function survives runReview's deps assembly");
+  assert.equal(
+    calls.some((call) => call.stage === "expert:__proto__"),
+    false,
+    "the tenant custom expert did not replace the caller function",
+  );
+});
+
+test("run: a __proto__ tenant lens resumes from the production dispatch snapshot", async () => {
+  const snapshotPath = "/snapshots/proto-resume.json";
+  const flatFinding = {
+    id: "proto-resume-finding",
+    severity: "info",
+    title: "resumed proto finding",
+    body: "kept from the snapshot flat list",
+  };
+  const expertFinding = { ...flatFinding, expert: "__proto__" };
+  const snapshot = {
+    completed: ["__proto__"],
+    // The legacy flat entry lacks expert attribution, so only the
+    // findingsByExpert bucket can recover this completed expert.
+    findings: [flatFinding],
+    findingsByExpert: Object.fromEntries([["__proto__", [expertFinding]]]),
+    lensTelemetry: [],
+    failed: [{ name: "__proto__", err: "stale failure" }],
+  };
+  const baseFs = fakeFs();
+  const fs = {
+    ...baseFs,
+    readFile: async (path: string) =>
+      path === snapshotPath ? JSON.stringify(snapshot) : baseFs.readFile(path),
+  };
+  const { calls, callOpenRouter } = recordingExpertCalls();
+  const logLines: string[] = [];
+  const overrides = withoutInjectedExpertOverrides({
+    fs,
+    pickExperts: () => [],
+    callOpenRouter,
+    logWriter: (line: string) => {
+      logLines.push(line);
+      return true;
+    },
+  });
+  const state = await run(
+    {
+      ...env,
+      BOOP_CUSTOM_SKILLS_JSON: JSON.stringify([
+        { name: "__proto__", prompt: "PROTO-RESUME-BODY" },
+      ]),
+      BOOP_DISPATCH_SNAPSHOT_PATH: snapshotPath,
+    },
+    overrides,
+  );
+
+  assert.deepEqual(state.dispatchedExperts, ["__proto__"]);
+  assert.deepEqual(state.failedExperts, [], "the snapshot bucket marks the expert as recovered");
+  const dispatched = logLines
+    .map((line) => JSON.parse(line))
+    .find((row) => row.msg === "experts returned");
+  assert.equal(dispatched?.count, 1, "the prior finding reaches pipeline dispatch output");
+  assert.equal(
+    calls.some((call) => call.stage === "expert:__proto__"),
+    false,
+    "a completed __proto__ lens is resumed rather than executed again",
+  );
 });
 
 // --- init mode ----------------------------------------------------------

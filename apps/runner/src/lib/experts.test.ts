@@ -208,6 +208,39 @@ test("runExperts skips a caller-only __proto__ non-function instead of using Obj
   );
 });
 
+test("runExperts treats a present null unknown override as a soft skip", async () => {
+  const logs: string[] = [];
+  const result = await runExperts(
+    ["caller-only-unknown"],
+    {},
+    {
+      expertOverrides: { "caller-only-unknown": null },
+      log: (_stage: string, msg: string) => logs.push(msg),
+      errlog: () => {},
+    },
+    {},
+  );
+
+  assert.deepEqual(result.failed.map((failure) => failure.name), ["caller-only-unknown"]);
+  assert.equal(
+    (result.failed[0]?.err as Error)?.message,
+    "unknown expert: caller-only-unknown",
+    "a present null key passes name validation and reaches the dispatch skip path",
+  );
+  assert.ok(logs.includes("caller-only-unknown skipped: no function in pool"));
+
+  await assert.rejects(
+    runExperts(
+      ["caller-only-unknown"],
+      {},
+      { expertOverrides: {}, log: () => {}, errlog: () => {} },
+      {},
+    ),
+    /unknown expert: caller-only-unknown/,
+    "without an own override key, unknown names are rejected before dispatch",
+  );
+});
+
 test("runExperts skips caller-only non-function __proto__ and constructor overrides", async () => {
   // A plain-object pool lookup would return Object.prototype or Object
   // for these names and try to call the inherited member as an expert.
@@ -1264,11 +1297,22 @@ test("runExperts snapshots and resumes a __proto__ expert bucket", async () => {
   assert.equal(written.findingsByExpert["__proto__"][0].id, "proto-snapshot-1");
   assert.equal(first.findings.length, 1);
 
+  // Remove the legacy flat-list copy and seed a stale failure. The
+  // resume must recover from findingsByExpert alone; rebuilding that map
+  // as `{}` would lose the `__proto__` bucket and retain the failure.
+  written.findings = [];
+  written.failed = [{ name: "__proto__", err: "stale failure" }];
+  fsData[snapshotPath] = JSON.stringify(written);
+
   const resumed = await runExperts(["__proto__"], {}, deps, {});
   assert.equal(calls, 1, "resume must use the completed snapshot, not rerun the expert");
   assert.deepEqual(resumed.freshRuns, []);
-  assert.equal(resumed.findings[0]?.expert, "__proto__");
-  assert.equal(resumed.findings[0]?.id, "proto-snapshot-1");
+  assert.deepEqual(resumed.findings, [], "resume reads the intentionally empty legacy flat list");
+  assert.deepEqual(
+    resumed.failed,
+    [],
+    "the parsed __proto__ bucket proves recovery and removes the stale failure",
+  );
 });
 
 test("runExperts skips experts already in the snapshot (in-flight-budget retry)", async (t) => {
