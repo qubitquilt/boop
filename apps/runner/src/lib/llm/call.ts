@@ -25,6 +25,18 @@ import type { CallDeps, CallResult } from "../../types.ts";
 // answer within the cap gets the final turn with no tools.
 export const STEP_CAP = 10;
 
+// Session events that end a call's stream. The observer stops at the
+// first one for its session, after writing everything before it.
+const TERMINAL_EVENTS = new Set([
+  "session.idle",
+  "session.execution.succeeded",
+  "session.execution.failed",
+  "session.execution.interrupted",
+]);
+
+// How long the sink waits for the terminal event before it gives up.
+const DRAIN_GRACE_MS = 1500;
+
 function fallbackModels(deps: CallDeps): string[] {
   const env = deps.env as Record<string, string | undefined>;
   const fromEnv = Array.isArray(env.BOOP_OPENROUTER_MODEL_FALLBACKS)
@@ -156,21 +168,37 @@ export async function callAgent(prompt: string, deps: CallDeps): Promise<CallRes
                         "session.tool.input.ended",
                         "session.tool.success",
                         "session.tool.failed",
+                        "session.idle",
+                        "session.execution.succeeded",
+                        "session.execution.failed",
+                        "session.execution.interrupted",
                       ],
                       signal: controller.signal,
                     })) {
+                      const data = (event as { data?: { sessionID?: string } }).data;
+                      if (data?.sessionID !== sessionID) continue;
                       for (const record of normalizeEvent(event, sessionID)) {
                         if (record.type === "response.output_text.delta") sawText = true;
                         if (record.type === "response.reasoning_text.delta") sawReasoning = true;
                         await sinkWriter!.writeEvent(record);
                       }
+                      if (TERMINAL_EVENTS.has(event.type)) break;
                     }
                   } catch {
                     // The subscription ends with the session; a partial
                     // stream is the honest record of where it stopped.
                   }
                 })();
+                // Let the observer reach the session's terminal event so
+                // the last deltas land in the sink. Abort only after a
+                // bounded wait: an abort first would drop buffered events.
                 return async () => {
+                  let timer: ReturnType<typeof setTimeout> | undefined;
+                  const grace = new Promise<void>((r) => {
+                    timer = setTimeout(r, DRAIN_GRACE_MS);
+                  });
+                  await Promise.race([drained, grace]);
+                  clearTimeout(timer);
                   controller.abort();
                   await drained;
                 };
