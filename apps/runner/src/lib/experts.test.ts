@@ -187,6 +187,11 @@ test("runExperts skips a caller-only __proto__ non-function instead of using Obj
   );
   assert.equal(findings.length, 0);
   assert.deepEqual(failed.map((f) => f.name), ["__proto__"]);
+  assert.equal(
+    (failed[0]?.err as Error | undefined)?.message,
+    "unknown expert: __proto__",
+    "the skip branch must run; a reverted lookup would surface a TypeError",
+  );
 });
 
 test("runExperts concatenates findings from every expert", async () => {
