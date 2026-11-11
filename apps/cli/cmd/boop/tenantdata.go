@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/michaelruelas/boop-cli/internal/api"
 	"github.com/michaelruelas/boop-cli/internal/client"
@@ -194,6 +195,9 @@ func (c *cli) cmdPRsPrompt(ctx context.Context, args []string) error {
 
 // parsePRRef splits `owner/repo#123` into its three parts.
 func parsePRRef(ref string) (owner, repo string, number int, err error) {
+	if strings.IndexFunc(ref, unicode.IsSpace) >= 0 {
+		return "", "", 0, fmt.Errorf("expected <owner>/<repo>#<number>, got %q: contains whitespace", ref)
+	}
 	hash := -1
 	for i := len(ref) - 1; i >= 0; i-- {
 		if ref[i] == '#' {
@@ -203,6 +207,9 @@ func parsePRRef(ref string) (owner, repo string, number int, err error) {
 	}
 	if hash <= 0 || hash == len(ref)-1 {
 		return "", "", 0, fmt.Errorf("expected <owner>/<repo>#<number>, got %q: missing '#' or number", ref)
+	}
+	if strings.Contains(ref[:hash], "#") {
+		return "", "", 0, fmt.Errorf("expected <owner>/<repo>#<number>, got %q: extra '#' in owner/repo", ref)
 	}
 	n, parseErr := parsePositiveInt(ref[hash+1:])
 	if parseErr != nil {
