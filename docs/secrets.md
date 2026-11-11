@@ -152,7 +152,7 @@ operator record.
 
 | Var                                                                                          | Source                                                 | Purpose                                                                                                                                                |
 | -------------------------------------------------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `BOOP_KMS_PROVIDER`                                                                          | env                                                    | `noop` is the only supported value today: tenant webhook secrets are stored as **plaintext** in the tenants table.                                     |
+| `BOOP_KMS_PROVIDER`                                                                          | env                                                    | `noop` (dev/CI, plaintext) or `openbao-transit` (AEAD via OpenBao; see [KMS](#kms)).                                                                   |
 | `RUSTFS_ACCESS_KEY` / `RUSTFS_SECRET_KEY`                                                    | `rustfs-admin` Secret (optional refs, deployment.yaml) | Presign refuses (503) until both are set.                                                                                                              |
 | `RUSTFS_ENDPOINT` / `RUSTFS_BUCKET` / `RUSTFS_BUCKET_RETENTION_DAYS`                         | `rustfs-config` ConfigMap / env                        | Artifact store coordinates.                                                                                                                            |
 | `PUBLIC_API_URL`                                                                             | deployment.yaml                                        | Tenant public origin (`https://app.booppr.com`); unset = in-cluster only. Also the source of the tenant OAuth `redirect_uri` (`<base>/auth/callback`). |
@@ -439,6 +439,54 @@ cluster, so they are not part of the `boop-secrets` path:
 | ---------------- | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `SONAR_TOKEN`    | `.github/workflows/sonarqube.yaml` | SonarQube/SonarCloud analysis token. Rotate in the Sonar console and update the repo secret.                                                                                                                                       |
 | `SONAR_HOST_URL` | `.github/workflows/sonarqube.yaml` | Base URL of the SonarQube server (`https://sonarcloud.io` for SonarCloud). The workflow fails before scanning when this is empty. Not secret in the credential sense, but kept alongside the token so the workflow has one source. |
+
+## KMS
+
+Tenant secrets are stored through an envelope: `boop:v2:` followed by
+the provider ciphertext. The receiver seals on every write and opens on
+every read; a blob without the envelope is legacy plaintext from the
+`noop` era.
+
+Production uses OpenBao Transit:
+
+```yaml
+BOOP_KMS_PROVIDER: openbao-transit
+BOOP_KMS_TRANSIT_ADDR: https://openbao.openbao.svc:8200
+BOOP_KMS_TRANSIT_KEY: boop-tenant
+BOOP_KMS_TRANSIT_MOUNT: transit # default
+BOOP_KMS_TRANSIT_TOKEN_PATH: /var/run/secrets/boop/kms-token # preferred
+# or BOOP_KMS_TRANSIT_TOKEN (the chart injects it from boop-secrets:
+# KMS_TRANSIT_TOKEN)
+BOOP_KMS_TRANSIT_CA_FILE: /etc/boop/openbao-ca.pem # only for a private CA
+```
+
+The transit key must exist before the receiver boots:
+
+```sh
+bao write -f transit/keys/boop-tenant type=aes256-gcm96
+```
+
+The token needs only `encrypt` and `decrypt` on `transit/keys/boop-tenant`
+(plus `read` if you use the key metadata). Store it in OpenBao/External
+Secrets like the other receiver secrets; do not put it in a Job spec.
+
+On the first boot with a real provider, the receiver seals any legacy
+plaintext rows (`tenants.*_enc`, `tenant_secrets.enc`) before serving.
+The backfill is idempotent and safe to re-run; `BOOP_KMS_BACKFILL=0`
+skips it. A backfill error stops the boot instead of serving plaintext
+beside a live key.
+
+`noop` remains the dev/CI provider. It is identity encryption and leaves
+secrets readable in Postgres; never run it on a cluster with real tenant
+data. `kms.Open` refuses a sealed blob under `noop` and refuses an
+unsealed blob under a real provider, so a misconfigured provider fails
+loudly instead of downgrading to plaintext.
+
+Rotate with `bao write -f transit/keys/boop-tenant/rotate`: OpenBao
+retains old key versions and the stored ciphertext names its version, so
+existing rows decrypt without a rewrite. Changing the key **name** is a
+different operation — keep the old key available until every row has
+been re-encrypted.
 
 ## Audit
 

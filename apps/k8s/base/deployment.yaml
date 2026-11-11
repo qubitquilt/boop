@@ -205,6 +205,12 @@ spec:
                   key: GITHUB_APP_PRIVATE_KEY
             - name: BOT_LOGIN
               value: "BoopPr[bot]"
+            # KMS envelope encryption. "noop" is dev/CI only; the
+            # pugquilt overlay switches this to openbao-transit with
+            # BOOP_KMS_TRANSIT_{ADDR,KEY,TOKEN} once the transit key
+            # exists. BOOP_KMS_BACKFILL=0 skips the one-time seal.
+            - name: BOOP_KMS_PROVIDER
+              value: "noop"
             # Data layer (BOOP-47): the Postgres DSN. The
             # value rides the boop-secrets ExternalSecret
             # (key boop-db-url); the init container below

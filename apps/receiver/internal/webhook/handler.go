@@ -1065,7 +1065,7 @@ func (h *Handler) resolveVerifySecretBySlug(ctx context.Context, slug string) (s
 		h.logger.Warn("tenant has no webhook secret", "tenant", tenant.ID, "slug", slug)
 		return "", tenant.ID, verifySecretUnavailable
 	}
-	plaintext, err := h.kmsProvider.Decrypt(ctx, tenant.WebhookSecretEnc)
+	plaintext, err := kms.Open(ctx, h.kmsProvider, tenant.WebhookSecretEnc)
 	if err != nil {
 		h.logger.Warn("tenant secret decrypt failed", "tenant", tenant.ID, "err", err)
 		return "", tenant.ID, verifySecretUnavailable
@@ -1123,7 +1123,7 @@ func (h *Handler) resolveVerifySecret(ctx context.Context, installationID int64)
 		h.logger.Warn("tenant has no webhook secret", "tenant", tenant.ID, "installation", installationID)
 		return "", tenant.ID, verifySecretUnavailable
 	}
-	plaintext, err := h.kmsProvider.Decrypt(ctx, tenant.WebhookSecretEnc)
+	plaintext, err := kms.Open(ctx, h.kmsProvider, tenant.WebhookSecretEnc)
 	if err != nil {
 		// KMS failure is fatal for this tenant: a key
 		// rotation in progress, OpenBao unreachable, or

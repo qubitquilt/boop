@@ -23,7 +23,63 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 )
+
+// EnvelopePrefix marks a ciphertext produced by Seal. A blob without
+// it is legacy plaintext from the noop era and is returned unchanged
+// by Open; Backfill rewrites those rows once a real provider is active.
+const EnvelopePrefix = "boop:v2:"
+
+// IsSealed reports whether a stored blob already carries the envelope.
+func IsSealed(blob []byte) bool {
+	return len(blob) >= len(EnvelopePrefix) && string(blob[:len(EnvelopePrefix)]) == EnvelopePrefix
+}
+
+// Seal encrypts plaintext through the provider and returns the stored
+// envelope. It refuses empty input and does not double-wrap a blob.
+func Seal(ctx context.Context, p Provider, plaintext []byte) ([]byte, error) {
+	if len(plaintext) == 0 {
+		return nil, errors.New("kms: empty plaintext")
+	}
+	if IsSealed(plaintext) {
+		return plaintext, nil
+	}
+	// The noop provider is the dev/CI identity. Keeping it unprefixed
+	// preserves the dev fixture contract; the startup backfill seals
+	// those rows when a real provider is configured.
+	if p.Name() == "noop" {
+		return append([]byte(nil), plaintext...), nil
+	}
+	ct, err := p.Encrypt(ctx, plaintext)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]byte, 0, len(EnvelopePrefix)+len(ct))
+	out = append(out, EnvelopePrefix...)
+	out = append(out, ct...)
+	return out, nil
+}
+
+// Open reverses Seal. Under noop, a legacy blob is returned as-is so
+// dev/CI fixtures keep working. Under a real provider an unprefixed
+// blob is an error, not a silent plaintext read: the startup backfill
+// must have sealed it, and a row that appears afterwards is a bug.
+func Open(ctx context.Context, p Provider, blob []byte) ([]byte, error) {
+	if len(blob) == 0 {
+		return nil, errors.New("kms: empty ciphertext")
+	}
+	if !IsSealed(blob) {
+		if p.Name() == "noop" {
+			return blob, nil
+		}
+		return nil, errors.New("kms: unsealed blob with provider " + p.Name())
+	}
+	if p.Name() == "noop" {
+		return nil, errors.New("kms: sealed blob cannot be opened by noop")
+	}
+	return p.Decrypt(ctx, blob[len(EnvelopePrefix):])
+}
 
 // Provider is the contract a KMS backend implements. Encrypt
 // and Decrypt are inverses: Decrypt(Encrypt(p)) == p for any
@@ -122,16 +178,17 @@ var ErrUnknownProvider = errors.New("kms: unknown provider")
 
 // NewFromEnv selects a Provider based on the
 // BOOP_KMS_PROVIDER env var. "noop" returns a fresh Noop;
-// any other value returns ErrUnknownProvider wrapped with
-// the offending name so the operator can spot the typo.
-//
-// A future commit adds "openbao-transit" once the cluster
-// side is wired. Today, noop is the only supported value
-// and the receiver's exit-on-startup path is the gate.
+// "openbao-transit" reads BOOP_KMS_TRANSIT_{ADDR,KEY,TOKEN,...};
+// any other value returns ErrUnknownProvider wrapped with the
+// offending name so the operator can spot the typo.
 func NewFromEnv() (Provider, error) {
-	name := os.Getenv("BOOP_KMS_PROVIDER")
-	if name == "" || name == "noop" {
+	name := strings.TrimSpace(os.Getenv("BOOP_KMS_PROVIDER"))
+	switch name {
+	case "", "noop":
 		return NewNoop(), nil
+	case "openbao-transit":
+		return newTransitFromEnv()
+	default:
+		return nil, fmt.Errorf("%w: %q", ErrUnknownProvider, name)
 	}
-	return nil, fmt.Errorf("%w: %q", ErrUnknownProvider, name)
 }

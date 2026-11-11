@@ -408,6 +408,15 @@ func main() {
 			logger.Error("seed homelab tenant", "err", err)
 			os.Exit(1)
 		}
+		// BOOP: seal rows written before a real KMS was configured.
+		// Idempotent; a failure stops boot rather than serving
+		// plaintext beside a live transit key.
+		if kmsProvider.Name() != "noop" && os.Getenv("BOOP_KMS_BACKFILL") != "0" {
+			if _, err := kms.Backfill(context.Background(), h.Store(), kmsProvider, logger); err != nil {
+				logger.Error("kms backfill", "err", err)
+				os.Exit(1)
+			}
+		}
 	}
 	if h.Store() == nil {
 		logger.Warn("data layer disabled: BOOP_DATABASE_URL is empty or could not be opened; /api/runs, /api/stats, /api/installations, and the runner POST endpoints are 503")
@@ -1223,7 +1232,7 @@ func seedHomelabTenant(ctx context.Context, st *store.Store, provider kms.Provid
 		// would 401 every webhook. Fail loud.
 		return fmt.Errorf("homelab seed: WEBHOOK_SECRET must be set to encrypt into tenants.webhook_secret_enc")
 	}
-	cipher, err := provider.Encrypt(ctx, []byte(plaintext))
+	cipher, err := kms.Seal(ctx, provider, []byte(plaintext))
 	if err != nil {
 		return fmt.Errorf("encrypt webhook secret: %w", err)
 	}

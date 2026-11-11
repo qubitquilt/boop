@@ -494,7 +494,7 @@ func (h *Handler) decryptClientSecret(ctx context.Context, tenant store.Tenant) 
 	if h.cfg.KMS == nil {
 		return "", errors.New("auth: kms provider not configured")
 	}
-	pt, err := h.cfg.KMS.Decrypt(ctx, tenant.GitHubAppClientSecretEnc)
+	pt, err := kms.Open(ctx, h.cfg.KMS, tenant.GitHubAppClientSecretEnc)
 	if err != nil {
 		return "", fmt.Errorf("auth: decrypt client_secret: %w", err)
 	}

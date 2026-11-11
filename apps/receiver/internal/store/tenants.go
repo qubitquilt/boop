@@ -903,3 +903,65 @@ func (s *Store) OffboardTenant(ctx context.Context, id, offboardedBy string) err
 	}
 	return nil
 }
+
+// ListTenantIDs returns every tenant id, ascending. The KMS backfill
+// walks this list; it deliberately does not hydrate full tenant rows.
+func (s *Store) ListTenantIDs(ctx context.Context) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM tenants ORDER BY id ASC`)
+	if err != nil {
+		return nil, fmt.Errorf("store: list tenant ids: %w", err)
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("store: scan tenant id: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: list tenant ids rows: %w", err)
+	}
+	return ids, nil
+}
+
+// TenantEncryptedBlobs returns the three legacy KMS columns for one
+// tenant. A tenant row that does not exist returns ErrUnknownTenant.
+func (s *Store) TenantEncryptedBlobs(ctx context.Context, id string) (client, webhook, openrouter []byte, err error) {
+	row := s.db.QueryRowContext(ctx, `
+		SELECT github_app_client_secret_enc, webhook_secret_enc, openrouter_api_key_enc
+		FROM tenants WHERE id = $1
+	`, id)
+	if err := row.Scan(&client, &webhook, &openrouter); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil, nil, ErrUnknownTenant
+		}
+		return nil, nil, nil, fmt.Errorf("store: tenant encrypted blobs: %w", err)
+	}
+	return client, webhook, openrouter, nil
+}
+
+// UpdateTenantEncryptedBlobs rewrites the three legacy KMS columns
+// without touching updated_at: a KMS migration is not a tenant edit.
+func (s *Store) UpdateTenantEncryptedBlobs(ctx context.Context, id string, client, webhook, openrouter []byte) error {
+	if id == "" {
+		return errors.New("store: UpdateTenantEncryptedBlobs: empty tenant_id")
+	}
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE tenants
+		SET github_app_client_secret_enc = $1,
+		    webhook_secret_enc = $2,
+		    openrouter_api_key_enc = $3
+		WHERE id = $4
+	`, nullBytes(client), nullBytes(webhook), nullBytes(openrouter), id)
+	if err != nil {
+		return fmt.Errorf("store: update tenant encrypted blobs: %w", err)
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return fmt.Errorf("store: update tenant encrypted blobs rows: %w", err)
+	} else if n == 0 {
+		return ErrUnknownTenant
+	}
+	return nil
+}
