@@ -242,6 +242,31 @@ function standardOverrides(extra = {}) {
   };
 }
 
+// GH-953: these tests exercise the production deps assembly. The
+// standard fixture injects expertOverrides directly through the test
+// seam, which masks whether runReview wires the parsed tenant lenses
+// onto deps.expertOverrides. Drop the injected map so the only source
+// is runReview's own assembly.
+function withoutInjectedExpertOverrides(extra = {}) {
+  const { expertOverrides: _injected, ...overrides } = standardOverrides(extra);
+  return overrides;
+}
+
+function recordingExpertCalls() {
+  const calls: Array<{ stage: unknown; system: unknown }> = [];
+  return {
+    calls,
+    callOpenRouter: async (_prompt: string, opts?: Record<string, unknown>) => {
+      calls.push({ stage: opts?.stage, system: opts?.system });
+      return {
+        text: '{"findings": []}',
+        model: (opts?.model as string) ?? "test-model",
+        usage: { prompt_tokens: 0, completion_tokens: 0, cost: 0 },
+      };
+    },
+  };
+}
+
 // --- Broadcast session wiring --------------------------------------------
 
 test("run: the chat deps the narrator receives carry the run's Broadcast session id", async () => {
@@ -268,6 +293,62 @@ test("run: the chat deps the narrator receives carry the run's Broadcast session
   for (const deps of captured) {
     assert.equal(deps.sessionId, "boop-acme-boop-7-abc1234");
   }
+});
+
+// --- tenant custom skills (GH-953) --------------------------------------
+
+test("run: a tenant custom lens outside the shipped catalog executes through the production deps assembly", async () => {
+  // Before GH-953 the parsed lens map was spread onto the deps root,
+  // so runExperts' validation saw no deps.expertOverrides entry and
+  // threw `unknown expert: tenant-alloc-lens`.
+  const { calls, callOpenRouter } = recordingExpertCalls();
+  const overrides = withoutInjectedExpertOverrides({
+    pickExperts: () => [],
+    callOpenRouter,
+  });
+  await run(
+    {
+      ...env,
+      BOOP_CUSTOM_SKILLS_JSON: JSON.stringify([
+        { name: "tenant-alloc-lens", prompt: "TENANT-LENS-BODY" },
+      ]),
+    },
+    overrides,
+  );
+  const lensCall = calls.find((c) => c.stage === "expert:tenant-alloc-lens");
+  assert.ok(lensCall, "the custom lens must execute from deps.expertOverrides");
+  assert.match(
+    String(lensCall.system),
+    /TENANT-LENS-BODY/,
+    "the executed lens carries the tenant's prompt body",
+  );
+});
+
+test("run: a same-named tenant custom lens shadows the catalog entry", async () => {
+  // The documented precedence is tenant intent wins. Before GH-953
+  // the collision resolved through EXPERT_POOL to the catalog expert
+  // (the inverse) because the override never reached deps.expertOverrides.
+  const { calls, callOpenRouter } = recordingExpertCalls();
+  const overrides = withoutInjectedExpertOverrides({
+    pickExperts: () => [],
+    callOpenRouter,
+  });
+  await run(
+    {
+      ...env,
+      BOOP_CUSTOM_SKILLS_JSON: JSON.stringify([
+        { name: "silent-fallbacks", prompt: "TENANT-SHADOW-LENS" },
+      ]),
+    },
+    overrides,
+  );
+  const lensCall = calls.find((c) => c.stage === "expert:silent-fallbacks");
+  assert.ok(lensCall, "the silent-fallbacks expert must execute");
+  assert.match(
+    String(lensCall.system),
+    /TENANT-SHADOW-LENS/,
+    "the tenant lens must win over the same-named catalog entry",
+  );
 });
 
 // --- init mode ----------------------------------------------------------

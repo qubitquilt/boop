@@ -380,7 +380,10 @@ async function runReview(
     // the expertOverrides seam — runExperts checks it before
     // EXPERT_POOL, so a custom skill wins over a same-named
     // catalog entry (tenant intent beats the shipped catalog).
-    ...(customExpertOverrides),
+    // The field is deps.expertOverrides, not the deps root: every
+    // consumer (defaultExpert, runExperts validation + resolution)
+    // reads exactly this field.
+    ...(customExpertOverrides ? { expertOverrides: customExpertOverrides } : {}),
 
     // Merge the `env` argument into deps.env so seams that
     // read deps.env (workflow.ts's BOOP_LOCAL_INSTALLATION_TOKEN
