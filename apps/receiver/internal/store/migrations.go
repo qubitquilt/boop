@@ -1218,7 +1218,9 @@ func applyMigrations(db *sql.DB) error {
 	}
 	// Tenant-owned model provider profiles (review + classification).
 	// Secrets are KMS-sealed; the table carries only the ciphertext and
-	// a fingerprint, the same posture as tenant_secrets.
+	// a fingerprint, the same posture as tenant_secrets. The KMS
+	// backfill and the noop boot check cover api_key_enc (see
+	// internal/kms/backfill.go).
 	if v < 55 {
 		if err := applyBlock(ctx, db, 55, "migrateV55", migrateV55); err != nil {
 			return fmt.Errorf("migration 55: %w", err)
@@ -3379,6 +3381,14 @@ func migrateV54(ctx context.Context, tx *sql.Tx) error {
 // (tenant, slot): `review` is the model that runs the review, and
 // `classification` is the optional decision provider. A missing
 // classification row means Decisions are off for that tenant.
+//
+// The CHECK lists below mirror two sources, each authoritative on its
+// side: the `slot` values are store.ProviderSlot* (the Go domain type)
+// and the provider/protocol values are the OpenAPI ProviderKind /
+// ProviderProtocol enums the handler validates against. The constraint
+// is the storage backstop, not the first line of validation: a value
+// added to the spec but not here fails as a 500, so extend all three
+// together (generated types, store constants, this CHECK).
 func migrateV55(ctx context.Context, tx *sql.Tx) error {
 	m := newMigration(ctx, tx, "migration v55")
 	if _, err := tx.ExecContext(ctx, `

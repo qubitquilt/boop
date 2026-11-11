@@ -26,8 +26,30 @@ import (
 	"github.com/michaelruelas/boop-receiver/internal/tenantconfig"
 )
 
-var providerKinds = map[string]bool{"openrouter": true, "opencode": true, "custom": true}
-var providerProtocols = map[string]bool{"openai-compatible": true, "anthropic-compatible": true}
+// providerKindCustom is the generated enum value for a tenant-owned
+// endpoint. Named once so the handler does not spell the string.
+const providerKindCustom = string(openapi.ProviderKindCustom)
+
+// validProviderKind reports whether the value is one of the generated
+// ProviderKind constants, so the handler check cannot drift from the
+// OpenAPI enum (the SQL CHECK in migration v55 is the storage-side twin).
+func validProviderKind(p string) bool {
+	switch openapi.ProviderKind(p) {
+	case openapi.ProviderKindOpenrouter, openapi.ProviderKindOpencode, openapi.ProviderKindCustom:
+		return true
+	}
+	return false
+}
+
+// validProviderProtocol reports whether the value is one of the generated
+// ProviderProtocol constants.
+func validProviderProtocol(p string) bool {
+	switch openapi.ProviderProtocol(p) {
+	case openapi.OpenaiCompatible, openapi.AnthropicCompatible:
+		return true
+	}
+	return false
+}
 
 func parseProviderSlot(raw string) (store.ProviderSlot, bool) {
 	switch raw {
@@ -97,12 +119,17 @@ func isNonPublicIP(ip net.IP) bool {
 }
 
 // parseLegacyIPv4 accepts the inet_aton forms net.ParseIP rejects but
-// resolvers still honour: "127.1", the 32-bit "2130706433", and octal
-// or hex components. It returns nil when host is not an entirely numeric
-// IPv4 literal.
+// resolvers still honour: shorthand ("127.1" → 127.0.0.1), one 32-bit
+// number ("2130706433"), and octal or hex components. The rightmost part
+// fills the low bytes and every part left of it is one byte:
+//
+//	"127.1"     → 127<<24 | 1
+//	"172.16.1"  → 172<<24 | 16<<16 | 1
+//
+// It returns nil when host is not an entirely numeric IPv4 literal.
 func parseLegacyIPv4(host string) net.IP {
 	parts := strings.Split(host, ".")
-	if len(parts) == 0 || len(parts) > 4 {
+	if len(parts) > 4 {
 		return nil
 	}
 	values := make([]uint64, len(parts))
@@ -127,8 +154,6 @@ func parseLegacyIPv4(host string) net.IP {
 	if len(values) == 1 {
 		n = values[0]
 	} else {
-		// The last part fills the remaining low bytes; each earlier
-		// part is one byte.
 		lastBits := uint(8 * (5 - len(values)))
 		if values[len(values)-1] >= uint64(1)<<lastBits {
 			return nil
@@ -139,7 +164,7 @@ func parseLegacyIPv4(host string) net.IP {
 			}
 			n |= values[i] << (8 * uint(3-i))
 		}
-		n |= values[len(values)-1] << (8 * uint(4-len(values)))
+		n |= values[len(values)-1]
 	}
 	if n > 0xffffffff {
 		return nil
@@ -166,6 +191,12 @@ func validateProviderModel(model string) (string, error) {
 // stampProvider is the safe wire shape: the generated API type, which
 // carries the fingerprint but never the ciphertext or the plaintext key.
 func stampProvider(p store.ProviderProfile) openapi.TenantProviderProfileStamp {
+	return stampProviderSummary(p.Summary())
+}
+
+// stampProviderSummary is the same wire shape built from the list read
+// model, which has no sealed key field at all.
+func stampProviderSummary(p store.ProviderProfileSummary) openapi.TenantProviderProfileStamp {
 	stamp := openapi.TenantProviderProfileStamp{
 		Slot:      openapi.ProviderSlot(p.Slot),
 		Provider:  openapi.ProviderKind(p.Provider),
@@ -215,6 +246,22 @@ func sealProviderKey(ctx context.Context, provider kms.Provider, plaintext []byt
 	return enc, secretFingerprint(plaintext), nil
 }
 
+// providerKey is the key pair a PUT resolves to.
+type providerKey struct {
+	Enc         []byte
+	Fingerprint string
+}
+
+// providerKeyFieldError is a client-validation failure on a named
+// request field. The handler maps it to a 422; any other error from
+// resolveProviderKey is a sealing failure (503).
+type providerKeyFieldError struct {
+	Field   string
+	Message string
+}
+
+func (e *providerKeyFieldError) Error() string { return e.Message }
+
 // resolveProviderKey decides the stored key for a PUT, naming each input
 // shape instead of relying on switch-case order:
 //
@@ -224,36 +271,34 @@ func sealProviderKey(ctx context.Context, provider kms.Provider, plaintext []byt
 //   - an omitted key keeps the stored pair, but a brand-new hosted
 //     profile has nothing to keep and is rejected;
 //   - a brand-new custom profile may be stored without a key.
-//
-// fieldErr is a client-validation message; err is a sealing failure.
-func resolveProviderKey(ctx context.Context, sealer kms.Provider, existing *store.ProviderProfile, provider string, apiKey *string) (enc []byte, fingerprint, fieldErr string, err error) {
+func resolveProviderKey(ctx context.Context, sealer kms.Provider, existing *store.ProviderProfile, provider string, apiKey *string) (providerKey, error) {
 	if apiKey != nil && *apiKey == "" {
-		if provider != "custom" {
-			return nil, "", "api_key is required for this provider", nil
+		if provider != providerKindCustom {
+			return providerKey{}, &providerKeyFieldError{Field: "api_key", Message: "api_key is required for this provider"}
 		}
-		return nil, "", "", nil
+		return providerKey{}, nil
 	}
 	if apiKey != nil {
 		value := []byte(*apiKey)
 		if len(value) > 4096 {
-			return nil, "", "api_key is too long", nil
+			return providerKey{}, &providerKeyFieldError{Field: "api_key", Message: "api_key is too long"}
 		}
-		enc, fingerprint, err = sealProviderKey(ctx, sealer, value)
+		enc, fingerprint, err := sealProviderKey(ctx, sealer, value)
 		if errors.Is(err, kms.ErrTenantEnvelopeInput) {
-			return nil, "", "api_key must not start with " + kms.EnvelopePrefix, nil
+			return providerKey{}, &providerKeyFieldError{Field: "api_key", Message: "api_key must not start with " + kms.EnvelopePrefix}
 		}
 		if err != nil {
-			return nil, "", "", err
+			return providerKey{}, err
 		}
-		return enc, fingerprint, "", nil
+		return providerKey{Enc: enc, Fingerprint: fingerprint}, nil
 	}
 	if existing != nil {
-		return existing.APIKeyEnc, existing.APIKeyFingerprint, "", nil
+		return providerKey{Enc: existing.APIKeyEnc, Fingerprint: existing.APIKeyFingerprint}, nil
 	}
-	if provider != "custom" {
-		return nil, "", "api_key is required for this provider", nil
+	if provider != providerKindCustom {
+		return providerKey{}, &providerKeyFieldError{Field: "api_key", Message: "api_key is required for this provider"}
 	}
-	return nil, "", "", nil
+	return providerKey{}, nil
 }
 
 // TenantProvidersGet handles GET /api/tenants/{id}/providers.
@@ -273,7 +318,7 @@ func (h *Handler) TenantProvidersGet(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]openapi.TenantProviderProfileStamp, 0, len(rows))
 	for _, profile := range rows {
-		out = append(out, stampProvider(profile))
+		out = append(out, stampProviderSummary(profile))
 	}
 	writeJSON(w, http.StatusOK, openapi.TenantProviderProfilesResponse{Profiles: out})
 }
@@ -309,7 +354,7 @@ func (h *Handler) TenantProviderPut(w http.ResponseWriter, r *http.Request) {
 	}
 
 	provider := strings.TrimSpace(strings.ToLower(string(req.Provider)))
-	if !providerKinds[provider] {
+	if !validProviderKind(provider) {
 		writeValidationError(w, tenantconfig.FieldName("provider"), "must be one of: openrouter, opencode, custom")
 		return
 	}
@@ -326,11 +371,11 @@ func (h *Handler) TenantProviderPut(w http.ResponseWriter, r *http.Request) {
 	if req.BaseUrl != nil {
 		baseURL = strings.TrimSpace(*req.BaseUrl)
 	}
-	if provider == "custom" {
+	if provider == providerKindCustom {
 		if protocol == "" {
-			protocol = "openai-compatible"
+			protocol = string(openapi.OpenaiCompatible)
 		}
-		if !providerProtocols[protocol] {
+		if !validProviderProtocol(protocol) {
 			writeValidationError(w, tenantconfig.FieldName("protocol"), "must be one of: openai-compatible, anthropic-compatible")
 			return
 		}
@@ -376,12 +421,13 @@ func (h *Handler) TenantProviderPut(w http.ResponseWriter, r *http.Request) {
 	if hasExisting {
 		existingProfile = &existing
 	}
-	enc, fingerprint, fieldErr, err := resolveProviderKey(ctx, h.kmsProvider, existingProfile, provider, req.ApiKey)
-	if fieldErr != "" {
-		writeValidationError(w, tenantconfig.FieldName("api_key"), fieldErr)
-		return
-	}
+	key, err := resolveProviderKey(ctx, h.kmsProvider, existingProfile, provider, req.ApiKey)
 	if err != nil {
+		var fieldErr *providerKeyFieldError
+		if errors.As(err, &fieldErr) {
+			writeValidationError(w, tenantconfig.FieldName(fieldErr.Field), fieldErr.Message)
+			return
+		}
 		h.logger.Warn("tenant provider encrypt", "tenant", id, "slot", slot, "err", err)
 		http.Error(w, "encrypt failed", http.StatusServiceUnavailable)
 		return
@@ -394,8 +440,8 @@ func (h *Handler) TenantProviderPut(w http.ResponseWriter, r *http.Request) {
 		Model:             model,
 		BaseURL:           baseURL,
 		Protocol:          protocol,
-		APIKeyEnc:         enc,
-		APIKeyFingerprint: fingerprint,
+		APIKeyEnc:         key.Enc,
+		APIKeyFingerprint: key.Fingerprint,
 		UpdatedAt:         time.Now().UTC(),
 		UpdatedBy:         sessionActor(r),
 	})
@@ -408,13 +454,17 @@ func (h *Handler) TenantProviderPut(w http.ResponseWriter, r *http.Request) {
 	// audit row must not turn that into an error the caller retries —
 	// a second PUT is harmless but the key would be re-sealed and
 	// re-stamped — so the choice is best-effort, matching secret.update;
-	// the log line is the operator's signal.
-	if _, err := h.store.RecordAuditEvent(ctx, store.AuditEvent{
+	// the log line is the operator's signal. The audit write gets a
+	// fresh budget: the upsert may have spent most of the request
+	// deadline, and a slow store must not starve the row by itself.
+	auditCtx, cancelAudit := context.WithTimeout(context.WithoutCancel(r.Context()), storeQueryTimeout)
+	defer cancelAudit()
+	if _, err := h.store.RecordAuditEvent(auditCtx, store.AuditEvent{
 		Action:   "provider.update",
 		Actor:    sessionActor(r),
 		TargetID: id,
 		Details: store.MarshalDetails(map[string]string{
-			"slot": string(slot), "provider": provider, "model": model, "fingerprint": fingerprint,
+			"slot": string(slot), "provider": provider, "model": model, "fingerprint": key.Fingerprint,
 		}),
 	}); err != nil {
 		h.logger.Warn("audit provider.update", "tenant", id, "err", err)
@@ -446,7 +496,12 @@ func (h *Handler) TenantProviderDelete(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if _, err := h.store.RecordAuditEvent(ctx, store.AuditEvent{
+	// The delete is committed; the audit write is best-effort for the
+	// same reason as provider.update, with its own budget so the delete
+	// cannot consume it.
+	auditCtx, cancelAudit := context.WithTimeout(context.WithoutCancel(r.Context()), storeQueryTimeout)
+	defer cancelAudit()
+	if _, err := h.store.RecordAuditEvent(auditCtx, store.AuditEvent{
 		Action:   "provider.delete",
 		Actor:    sessionActor(r),
 		TargetID: id,

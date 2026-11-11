@@ -39,7 +39,7 @@ func (b providerBody) JSON() string {
 	return string(raw)
 }
 
-func key(s string) *string { return &s }
+func apiKeyPtr(s string) *string { return &s }
 
 func providerFingerprint(stamp openapi.TenantProviderProfileStamp) string {
 	if stamp.ApiKeyFingerprint == nil {
@@ -56,7 +56,7 @@ func TestTenantProvidersCRUDAndRBAC(t *testing.T) {
 
 	t.Run("admin stores the review profile without echoing the key", func(t *testing.T) {
 		code, body := phase12Do(t, srv, admin, http.MethodPut, "/api/tenants/acme/providers/review",
-			providerBody{Provider: "openrouter", Model: "minimax/minimax-m3", APIKey: key("sk-or-tenant")}.JSON())
+			providerBody{Provider: "openrouter", Model: "minimax/minimax-m3", APIKey: apiKeyPtr("sk-or-tenant")}.JSON())
 		if code != http.StatusOK {
 			t.Fatalf("put = %d %s", code, body)
 		}
@@ -155,7 +155,7 @@ func TestTenantProviderKeyLifecycle(t *testing.T) {
 
 	t.Run("a custom profile stores its key", func(t *testing.T) {
 		code, body := phase12Do(t, srv, admin, http.MethodPut, "/api/tenants/acme/providers/review",
-			providerBody{Provider: "custom", Model: "jev-latest", BaseURL: "https://llm.example/v1", APIKey: key("sk-custom-1")}.JSON())
+			providerBody{Provider: "custom", Model: "jev-latest", BaseURL: "https://llm.example/v1", APIKey: apiKeyPtr("sk-custom-1")}.JSON())
 		if code != http.StatusOK {
 			t.Fatalf("put = %d %s", code, body)
 		}
@@ -207,7 +207,7 @@ func TestTenantProviderKeyLifecycle(t *testing.T) {
 
 	t.Run("an empty key clears a custom profile", func(t *testing.T) {
 		code, body := phase12Do(t, srv, admin, http.MethodPut, "/api/tenants/acme/providers/review",
-			providerBody{Provider: "custom", Model: "jev-latest", BaseURL: "https://llm.example/v1", APIKey: key("")}.JSON())
+			providerBody{Provider: "custom", Model: "jev-latest", BaseURL: "https://llm.example/v1", APIKey: apiKeyPtr("")}.JSON())
 		if code != http.StatusOK {
 			t.Fatalf("clear = %d %s", code, body)
 		}
@@ -227,7 +227,7 @@ func TestTenantProviderKeyLifecycle(t *testing.T) {
 
 	t.Run("an empty key is rejected for openrouter", func(t *testing.T) {
 		code, body := phase12Do(t, srv, admin, http.MethodPut, "/api/tenants/acme/providers/classification",
-			providerBody{Provider: "openrouter", Model: "m", APIKey: key("")}.JSON())
+			providerBody{Provider: "openrouter", Model: "m", APIKey: apiKeyPtr("")}.JSON())
 		if code != http.StatusUnprocessableEntity || !strings.Contains(body, "api_key") {
 			t.Fatalf("openrouter clear = %d %s", code, body)
 		}
@@ -235,7 +235,7 @@ func TestTenantProviderKeyLifecycle(t *testing.T) {
 
 	t.Run("a key carrying the envelope prefix is rejected", func(t *testing.T) {
 		code, body := phase12Do(t, srv, admin, http.MethodPut, "/api/tenants/acme/providers/classification",
-			providerBody{Provider: "openrouter", Model: "m", APIKey: key(kms.EnvelopePrefix + "sk-or-tenant")}.JSON())
+			providerBody{Provider: "openrouter", Model: "m", APIKey: apiKeyPtr(kms.EnvelopePrefix + "sk-or-tenant")}.JSON())
 		if code != http.StatusUnprocessableEntity || !strings.Contains(body, "api_key") {
 			t.Fatalf("prefixed key = %d %s", code, body)
 		}
@@ -325,34 +325,42 @@ func TestResolveProviderKey(t *testing.T) {
 	sealedKey := kms.EnvelopePrefix + "ct:sk-new"
 
 	cases := []struct {
-		name      string
-		existing  *store.ProviderProfile
-		provider  string
-		apiKey    *string
-		wantEnc   string
-		wantFP    string
-		wantField string
+		name        string
+		existing    *store.ProviderProfile
+		provider    string
+		apiKey      *string
+		wantEnc     string
+		wantFP      string
+		wantField   string
+		wantMessage string
 	}{
-		{"explicit key seals", nil, "openrouter", key("sk-new"), sealedKey, secretFingerprint([]byte("sk-new")), ""},
-		{"empty key clears custom", existing, "custom", key(""), "", "", ""},
-		{"empty key rejected for hosted", existing, "openrouter", key(""), "", "", "api_key"},
-		{"prefixed key rejected", nil, "openrouter", key(kms.EnvelopePrefix + "sk-new"), "", "", "boop:v2:"},
-		{"too long rejected", nil, "openrouter", key(strings.Repeat("k", 4097)), "", "", "too long"},
-		{"omitted key keeps stored pair", existing, "custom", nil, "sealed-old", "sha256:old", ""},
-		{"omitted key rejected for new hosted", nil, "openrouter", nil, "", "", "api_key"},
-		{"omitted key allowed for new custom", nil, "custom", nil, "", "", ""},
+		{"explicit key seals", nil, "openrouter", apiKeyPtr("sk-new"), sealedKey, secretFingerprint([]byte("sk-new")), "", ""},
+		{"empty key clears custom", existing, "custom", apiKeyPtr(""), "", "", "", ""},
+		{"empty key rejected for hosted", existing, "openrouter", apiKeyPtr(""), "", "", "api_key", "api_key is required"},
+		{"prefixed key rejected", nil, "openrouter", apiKeyPtr(kms.EnvelopePrefix + "sk-new"), "", "", "api_key", "boop:v2:"},
+		{"too long rejected", nil, "openrouter", apiKeyPtr(strings.Repeat("k", 4097)), "", "", "api_key", "too long"},
+		{"omitted key keeps stored pair", existing, "custom", nil, "sealed-old", "sha256:old", "", ""},
+		{"omitted key rejected for new hosted", nil, "openrouter", nil, "", "", "api_key", "api_key is required"},
+		{"omitted key allowed for new custom", nil, "custom", nil, "", "", "", ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			enc, fp, fieldErr, err := resolveProviderKey(ctx, &fakeSealer{}, c.existing, c.provider, c.apiKey)
-			if err != nil {
-				t.Fatalf("err = %v", err)
+			resolved, err := resolveProviderKey(ctx, &fakeSealer{}, c.existing, c.provider, c.apiKey)
+			if c.wantField == "" {
+				if err != nil {
+					t.Fatalf("err = %v, want success", err)
+				}
+			} else {
+				var fieldErr *providerKeyFieldError
+				if !errors.As(err, &fieldErr) {
+					t.Fatalf("err = %v, want a *providerKeyFieldError", err)
+				}
+				if fieldErr.Field != c.wantField || !strings.Contains(fieldErr.Message, c.wantMessage) {
+					t.Errorf("fieldErr = %+v, want field %q mentioning %q", fieldErr, c.wantField, c.wantMessage)
+				}
 			}
-			if !strings.Contains(fieldErr, c.wantField) {
-				t.Errorf("fieldErr = %q, want it to mention %q", fieldErr, c.wantField)
-			}
-			if string(enc) != c.wantEnc || fp != c.wantFP {
-				t.Errorf("enc = %q, fp = %q; want %q, %q", enc, fp, c.wantEnc, c.wantFP)
+			if string(resolved.Enc) != c.wantEnc || resolved.Fingerprint != c.wantFP {
+				t.Errorf("key = %q/%q, want %q/%q", resolved.Enc, resolved.Fingerprint, c.wantEnc, c.wantFP)
 			}
 		})
 	}
@@ -392,29 +400,68 @@ func TestValidateProviderBaseURL(t *testing.T) {
 		}
 	}
 
-	rejected := []string{
-		"http://llm.example/v1",
-		"https://u:p@llm.example/v1",
-		"https://llm.example/v1?x=1",
-		"https://llm.example/v1#frag",
-		"https://localhost/v1",
-		"https://localhost./v1",
-		"https://metadata.internal./v1",
-		"https://svc.local./v1",
-		"https://api.localhost./v1",
-		"https://127.0.0.1/v1",
-		"https://127.0.0.1./v1",
-		"https://127.1/v1",
-		"https://2130706433/v1",
-		"https://0x7f000001/v1",
-		"https://0177.0.0.1/v1",
-		"https://10.0.0.5/v1",
-		"https://169.254.169.254/v1",
-		"https://[::1]/v1",
+	rejected := []struct {
+		url  string
+		want string
+	}{
+		{"http://llm.example/v1", "https"},
+		{"https://u:p@llm.example/v1", "credentials"},
+		{"https://llm.example/v1?x=1", "query"},
+		{"https://llm.example/v1#frag", "fragment"},
+		{"https://localhost/v1", "not allowed"},
+		{"https://localhost./v1", "not allowed"},
+		{"https://metadata.internal./v1", "not allowed"},
+		{"https://svc.local./v1", "not allowed"},
+		{"https://api.localhost./v1", "not allowed"},
+		{"https://127.0.0.1/v1", "not allowed"},
+		{"https://127.0.0.1./v1", "not allowed"},
+		{"https://127.1/v1", "not allowed"},
+		{"https://2130706433/v1", "not allowed"},
+		{"https://0x7f000001/v1", "not allowed"},
+		{"https://0177.0.0.1/v1", "not allowed"},
+		{"https://10.0.0.5/v1", "not allowed"},
+		{"https://172.16.0.1/v1", "not allowed"},
+		{"https://169.254.169.254/v1", "not allowed"},
+		{"https://[::1]/v1", "not allowed"},
 	}
-	for _, raw := range rejected {
-		if got, err := validateProviderBaseURL(raw); err == nil {
-			t.Errorf("%q accepted as %q, want rejected", raw, got)
+	for _, c := range rejected {
+		got, err := validateProviderBaseURL(c.url)
+		if err == nil {
+			t.Errorf("%q accepted as %q, want rejected", c.url, got)
+			continue
+		}
+		if !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%q rejected with %q, want it to mention %q", c.url, err, c.want)
+		}
+	}
+}
+
+// The legacy forms exist because resolvers parse them; pin the decoded
+// address, not just "some error", so a packing regression cannot pass.
+func TestParseLegacyIPv4(t *testing.T) {
+	cases := map[string]string{
+		"127.1":        "127.0.0.1",
+		"2130706433":   "127.0.0.1",
+		"0x7f000001":   "127.0.0.1",
+		"0177.0.0.1":   "127.0.0.1",
+		"172.1048577":  "172.16.0.1",
+		"10.65536":     "10.1.0.0",
+		"192.168.1.10": "192.168.1.10",
+	}
+	for host, want := range cases {
+		ip := parseLegacyIPv4(host)
+		if ip == nil {
+			t.Errorf("parseLegacyIPv4(%q) = nil, want %s", host, want)
+			continue
+		}
+		if got := ip.String(); got != want {
+			t.Errorf("parseLegacyIPv4(%q) = %s, want %s", host, got, want)
+		}
+	}
+
+	for _, host := range []string{"llm.example", "localhost", "12.34.56.78.90", "1.2.3.4.5", "0xzz"} {
+		if ip := parseLegacyIPv4(host); ip != nil {
+			t.Errorf("parseLegacyIPv4(%q) = %s, want nil", host, ip)
 		}
 	}
 }

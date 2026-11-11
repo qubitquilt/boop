@@ -659,7 +659,8 @@ export interface paths {
          * Create or replace one provider profile (tenant admin). The key is
          *     encrypted before storage and never echoed. Omitting `api_key` on
          *     an update keeps the stored key; changing the provider, base URL,
-         *     or protocol requires a new key.
+         *     or protocol requires a new key. Profiles are stored here but not
+         *     yet consumed by review jobs (see docs/receiver.md).
          */
         put: operations["putTenantProvider"];
         post?: never;
@@ -2973,7 +2974,15 @@ export interface components {
             base_url?: string;
             /** @description Only for a custom provider; defaults to openai-compatible. */
             protocol?: components["schemas"]["ProviderProtocol"];
-            /** @description Write-only. Encrypted server-side and never returned. A new key is required when the provider, base_url, or protocol changes. Omit on update to keep the stored key; empty clears a custom endpoint's optional key. Values beginning with `boop:v2:` are rejected as a reserved envelope prefix. */
+            /**
+             * @description Write-only. Encrypted server-side and never returned. Three
+             *     states: omitted keeps the stored key (required to be present
+             *     for a new openrouter/opencode profile, and whenever provider,
+             *     base_url, or protocol changes); a value encrypts and replaces
+             *     it; an empty string clears a custom endpoint's optional key
+             *     and is rejected for openrouter/opencode. Values beginning
+             *     with `boop:v2:` are rejected as a reserved envelope prefix.
+             */
             api_key?: string;
         };
         /** @description One tenant_repos row + onboarding state (BOOP-41). */
@@ -4825,6 +4834,7 @@ export interface operations {
             };
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationFailed"];
             503: components["responses"]["DataLayerDisabled"];
         };
     };

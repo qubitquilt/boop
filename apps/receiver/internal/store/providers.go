@@ -33,6 +33,37 @@ type ProviderProfile struct {
 	UpdatedBy         string
 }
 
+// ProviderProfileSummary is the list read model: the row without the
+// sealed key. The omission is in the type, so a list caller cannot
+// mistake the zero bytes for data.
+type ProviderProfileSummary struct {
+	TenantID          string
+	Slot              ProviderSlot
+	Provider          string
+	Model             string
+	BaseURL           string
+	Protocol          string
+	APIKeyFingerprint string
+	UpdatedAt         time.Time
+	UpdatedBy         string
+}
+
+// Summary drops the sealed key, the only field the list reads cannot
+// return.
+func (p ProviderProfile) Summary() ProviderProfileSummary {
+	return ProviderProfileSummary{
+		TenantID:          p.TenantID,
+		Slot:              p.Slot,
+		Provider:          p.Provider,
+		Model:             p.Model,
+		BaseURL:           p.BaseURL,
+		Protocol:          p.Protocol,
+		APIKeyFingerprint: p.APIKeyFingerprint,
+		UpdatedAt:         p.UpdatedAt,
+		UpdatedBy:         p.UpdatedBy,
+	}
+}
+
 // ErrUnknownProviderProfile is returned when a tenant has no profile
 // for the requested slot.
 var ErrUnknownProviderProfile = errors.New("store: unknown tenant provider profile")
@@ -74,6 +105,9 @@ func (s *Store) UpsertProviderProfile(ctx context.Context, p ProviderProfile) (P
 
 // GetProviderProfile returns one profile or ErrUnknownProviderProfile.
 func (s *Store) GetProviderProfile(ctx context.Context, tenantID string, slot ProviderSlot) (ProviderProfile, error) {
+	if tenantID == "" || slot == "" {
+		return ProviderProfile{}, errors.New("store: GetProviderProfile: empty tenant_id or slot")
+	}
 	row := s.db.QueryRowContext(ctx, `
 		SELECT tenant_id, slot, provider, model, base_url, protocol,
 		       api_key_enc, api_key_fingerprint, updated_at, updated_by
@@ -100,10 +134,10 @@ func (s *Store) GetProviderProfile(ctx context.Context, tenantID string, slot Pr
 }
 
 // ListProviderProfiles returns every profile for a tenant, ordered by
-// slot. The sealed key is deliberately not selected: list callers get
-// fingerprints and stamps, and the submit path reads the one profile it
-// needs with GetProviderProfile.
-func (s *Store) ListProviderProfiles(ctx context.Context, tenantID string) ([]ProviderProfile, error) {
+// slot. The sealed key is not part of the read model: list callers get
+// fingerprints and stamps, and the submit path (when it lands) reads the
+// one profile it needs with GetProviderProfile.
+func (s *Store) ListProviderProfiles(ctx context.Context, tenantID string) ([]ProviderProfileSummary, error) {
 	if tenantID == "" {
 		return nil, errors.New("store: ListProviderProfiles: empty tenant_id")
 	}
@@ -118,10 +152,10 @@ func (s *Store) ListProviderProfiles(ctx context.Context, tenantID string) ([]Pr
 		return nil, fmt.Errorf("store: list provider profiles: %w", err)
 	}
 	defer rows.Close()
-	var out []ProviderProfile
+	var out []ProviderProfileSummary
 	for rows.Next() {
 		var (
-			p         ProviderProfile
+			p         ProviderProfileSummary
 			slotStr   string
 			updatedAt string
 		)
@@ -156,6 +190,66 @@ func (s *Store) DeleteProviderProfile(ctx context.Context, tenantID string, slot
 	n, err := res.RowsAffected()
 	if err != nil {
 		return false, fmt.Errorf("store: delete provider profile rows: %w", err)
+	}
+	return n > 0, nil
+}
+
+// ListProviderProfileEncs returns the slot and ciphertext of every
+// provider profile for a tenant. The KMS backfill needs only these two
+// fields; keeping them separate avoids leaking the profile type into kms.
+// Migration accessor; see ListTenantIDs for the removal note.
+func (s *Store) ListProviderProfileEncs(ctx context.Context, tenantID string) ([]string, [][]byte, error) {
+	if tenantID == "" {
+		return nil, nil, errors.New("store: ListProviderProfileEncs: empty tenant_id")
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT slot, api_key_enc FROM tenant_provider_profiles
+		WHERE tenant_id = $1 ORDER BY slot ASC
+	`, tenantID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("store: list provider profile encs: %w", err)
+	}
+	defer rows.Close()
+	var slots []string
+	var encs [][]byte
+	for rows.Next() {
+		var slot string
+		var enc []byte
+		if err := rows.Scan(&slot, &enc); err != nil {
+			return nil, nil, fmt.Errorf("store: scan provider profile enc: %w", err)
+		}
+		slots = append(slots, slot)
+		encs = append(encs, enc)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, fmt.Errorf("store: list provider profile encs rows: %w", err)
+	}
+	return slots, encs, nil
+}
+
+// UpdateProviderProfileEnc replaces the sealed key of one profile only
+// when it still holds the bytes the caller read, and reports whether it
+// wrote. A false return means a concurrent PUT landed first, so the
+// backfill's snapshot is stale and must not overwrite the newer key.
+// Migration accessor; see ListTenantIDs for the removal note.
+func (s *Store) UpdateProviderProfileEnc(ctx context.Context, tenantID, slot string, oldEnc, enc []byte) (bool, error) {
+	if tenantID == "" || slot == "" {
+		return false, errors.New("store: UpdateProviderProfileEnc: empty tenant_id or slot")
+	}
+	if len(enc) == 0 {
+		return false, errors.New("store: UpdateProviderProfileEnc: empty enc blob")
+	}
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE tenant_provider_profiles
+		SET api_key_enc = $1
+		WHERE tenant_id = $2 AND slot = $3 AND api_key_enc IS NOT DISTINCT FROM $4
+	`, enc, tenantID, slot, nullBytes(oldEnc))
+	if err != nil {
+		return false, fmt.Errorf("store: update provider profile enc: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("store: update provider profile enc rows: %w", err)
 	}
 	return n > 0, nil
 }
