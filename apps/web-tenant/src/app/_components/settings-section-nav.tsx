@@ -18,6 +18,7 @@ const GROUPS = [
     items: [
       ["runner", "Runner"],
       ["setup", "Setup"],
+      ["providers", "Providers"],
       ["secrets", "Secrets"],
     ],
   },

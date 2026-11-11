@@ -40,9 +40,14 @@ const groups = [
         detail: "Configure commands run against the PR checkout.",
       },
       {
+        href: "providers",
+        title: "Providers",
+        detail: "Bring your own model provider and key.",
+      },
+      {
         href: "secrets",
         title: "Secrets",
-        detail: "Manage the tenant’s OpenRouter key.",
+        detail: "Manage the legacy tenant OpenRouter key.",
       },
     ],
   },
