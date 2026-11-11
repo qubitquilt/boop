@@ -57,6 +57,7 @@ const EXPECTED_TITLE: Record<string, string> = {
   "/t/acme/settings/members": "Members",
   "/t/acme/settings/models": "Models",
   "/t/acme/settings/persona": "Persona",
+  "/t/acme/settings/providers": "Providers",
   "/t/acme/settings/repos": "Repos",
   "/t/acme/settings/runner": "Runner",
   "/t/acme/settings/secrets": "Secrets",

@@ -21,6 +21,7 @@ export const TENANT_PAGE_META: Record<string, PageMeta> = {
   "/settings/budget": { eyebrow: "Settings", title: "Budget" },
   "/settings/runner": { eyebrow: "Settings", title: "Runner" },
   "/settings/setup": { eyebrow: "Settings", title: "Setup" },
+  "/settings/providers": { eyebrow: "Settings", title: "Providers" },
   "/settings/secrets": { eyebrow: "Settings", title: "Secrets" },
   "/settings/repos": { eyebrow: "Settings", title: "Repos" },
   "/settings/members": { eyebrow: "Settings", title: "Members" },

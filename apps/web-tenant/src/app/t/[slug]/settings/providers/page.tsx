@@ -72,7 +72,7 @@ export default function ProvidersSettingsPage(props: {
     "loading",
   );
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
+  const [busy, setBusy] = useState<Partial<Record<ProviderSlot, boolean>>>({});
   const [status, setStatus] = useState<
     Record<string, { kind: "ok" | "err"; text: string }>
   >({});
@@ -118,9 +118,13 @@ export default function ProvidersSettingsPage(props: {
     }));
   }
 
+  function setSlotBusy(slot: ProviderSlot, on: boolean) {
+    setBusy((prev) => ({ ...prev, [slot]: on }));
+  }
+
   async function save(slot: ProviderSlot) {
     const form = forms[slot] ?? EMPTY;
-    setBusy(slot);
+    setSlotBusy(slot, true);
     setStatus((prev) => {
       const next = { ...prev };
       delete next[slot];
@@ -160,20 +164,20 @@ export default function ProvidersSettingsPage(props: {
         },
       }));
     } finally {
-      setBusy(null);
+      setSlotBusy(slot, false);
     }
   }
 
   async function remove(slot: ProviderSlot) {
     if (!bySlot.has(slot)) return;
-    if (
-      !window.confirm(
-        `Remove the ${slot} provider? New reviews will fail until one is configured.`,
-      )
-    ) {
+    const consequence =
+      slot === "review"
+        ? "New reviews will fail until one is configured."
+        : "Decisions will be turned off.";
+    if (!window.confirm(`Remove the ${slot} provider? ${consequence}`)) {
       return;
     }
-    setBusy(slot);
+    setSlotBusy(slot, true);
     try {
       await tenantApi().deleteTenantProvider(slug, slot);
       setProfiles((prev) => prev.filter((p) => p.slot !== slot));
@@ -188,7 +192,7 @@ export default function ProvidersSettingsPage(props: {
         [slot]: { kind: "err", text: "We could not remove this provider." },
       }));
     } finally {
-      setBusy(null);
+      setSlotBusy(slot, false);
     }
   }
 
@@ -293,23 +297,19 @@ export default function ProvidersSettingsPage(props: {
                     </label>
                   </div>
 
-                  {custom || form.baseUrl ? (
-                    <label className="flex flex-col gap-1 text-sm">
-                      <span className="text-muted-foreground">
-                        {custom
-                          ? "Endpoint URL"
-                          : "Endpoint override (optional)"}
-                      </span>
-                      <Input
-                        value={form.baseUrl}
-                        onChange={(e) =>
-                          setField(slot, { baseUrl: e.target.value })
-                        }
-                        placeholder="https://llm.example/v1"
-                        autoComplete="off"
-                      />
-                    </label>
-                  ) : null}
+                  <label className="flex flex-col gap-1 text-sm">
+                    <span className="text-muted-foreground">
+                      {custom ? "Endpoint URL" : "Endpoint override (optional)"}
+                    </span>
+                    <Input
+                      value={form.baseUrl}
+                      onChange={(e) =>
+                        setField(slot, { baseUrl: e.target.value })
+                      }
+                      placeholder="https://llm.example/v1"
+                      autoComplete="off"
+                    />
+                  </label>
 
                   {custom ? (
                     <label className="flex flex-col gap-1 text-sm">
@@ -365,15 +365,15 @@ export default function ProvidersSettingsPage(props: {
                   <div className="flex flex-wrap items-center gap-2">
                     <Button
                       onClick={() => void save(slot)}
-                      disabled={busy === slot || !form.model.trim()}
+                      disabled={busy[slot] || !form.model.trim()}
                     >
-                      {busy === slot ? "Saving…" : "Save provider"}
+                      {busy[slot] ? "Saving…" : "Save provider"}
                     </Button>
                     {stamp ? (
                       <Button
                         variant="secondary"
                         onClick={() => void remove(slot)}
-                        disabled={busy === slot}
+                        disabled={busy[slot]}
                       >
                         Remove
                       </Button>
