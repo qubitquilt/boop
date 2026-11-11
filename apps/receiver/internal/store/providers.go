@@ -100,15 +100,16 @@ func (s *Store) GetProviderProfile(ctx context.Context, tenantID string, slot Pr
 }
 
 // ListProviderProfiles returns every profile for a tenant, ordered by
-// slot. The ciphertext is included for the submit path; HTTP callers
-// use the masked stamp instead.
+// slot. The sealed key is deliberately not selected: list callers get
+// fingerprints and stamps, and the submit path reads the one profile it
+// needs with GetProviderProfile.
 func (s *Store) ListProviderProfiles(ctx context.Context, tenantID string) ([]ProviderProfile, error) {
 	if tenantID == "" {
 		return nil, errors.New("store: ListProviderProfiles: empty tenant_id")
 	}
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT tenant_id, slot, provider, model, base_url, protocol,
-		       api_key_enc, api_key_fingerprint, updated_at, updated_by
+		       api_key_fingerprint, updated_at, updated_by
 		FROM tenant_provider_profiles
 		WHERE tenant_id = $1
 		ORDER BY slot ASC
@@ -125,7 +126,7 @@ func (s *Store) ListProviderProfiles(ctx context.Context, tenantID string) ([]Pr
 			updatedAt string
 		)
 		if err := rows.Scan(&p.TenantID, &slotStr, &p.Provider, &p.Model, &p.BaseURL, &p.Protocol,
-			&p.APIKeyEnc, &p.APIKeyFingerprint, &updatedAt, &p.UpdatedBy); err != nil {
+			&p.APIKeyFingerprint, &updatedAt, &p.UpdatedBy); err != nil {
 			return nil, fmt.Errorf("store: scan provider profile: %w", err)
 		}
 		p.Slot = ProviderSlot(slotStr)

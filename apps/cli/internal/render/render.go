@@ -114,7 +114,7 @@ func renderReviews(w io.Writer, r *api.ReviewsResponse) error {
 	tab := newTable("NAME", "STATE", "OWNER/REPO", "PR", "COMMIT", "STARTED", "DURATION")
 	for _, s := range []struct {
 		label string
-		items []api.Review
+		items []api.ReviewRow
 	}{
 		{"active", r.Active}, {"recent", r.Recent}, {"failed", r.Failed},
 	} {

@@ -113,6 +113,25 @@ const (
 	PersonaTierMinTeam       PersonaTierMin = "team"
 )
 
+// Defines values for ProviderKind.
+const (
+	ProviderKindCustom     ProviderKind = "custom"
+	ProviderKindOpencode   ProviderKind = "opencode"
+	ProviderKindOpenrouter ProviderKind = "openrouter"
+)
+
+// Defines values for ProviderProtocol.
+const (
+	AnthropicCompatible ProviderProtocol = "anthropic-compatible"
+	OpenaiCompatible    ProviderProtocol = "openai-compatible"
+)
+
+// Defines values for ProviderSlot.
+const (
+	Classification ProviderSlot = "classification"
+	Review         ProviderSlot = "review"
+)
+
 // Defines values for ReviewFeedbackCategory.
 const (
 	ReviewFeedbackCategoryMissed   ReviewFeedbackCategory = "missed"
@@ -193,7 +212,7 @@ const (
 
 // Defines values for SecretKind.
 const (
-	Openrouter SecretKind = "openrouter"
+	SecretKindOpenrouter SecretKind = "openrouter"
 )
 
 // Defines values for SessionTenantClaimRole.
@@ -1238,6 +1257,15 @@ type PlatformAuditResponse struct {
 	NextCursor *string              `json:"next_cursor,omitempty"`
 }
 
+// ProviderKind defines model for ProviderKind.
+type ProviderKind string
+
+// ProviderProtocol defines model for ProviderProtocol.
+type ProviderProtocol string
+
+// ProviderSlot defines model for ProviderSlot.
+type ProviderSlot string
+
 // ReportByModel defines model for ReportByModel.
 type ReportByModel struct {
 	Bucket  *Bucket `json:"bucket,omitempty"`
@@ -1962,6 +1990,44 @@ type TenantPauseAction struct {
 	TenantId string `json:"tenant_id"`
 }
 
+// TenantProviderProfilePutRequest defines model for TenantProviderProfilePutRequest.
+type TenantProviderProfilePutRequest struct {
+	// ApiKey Write-only. Encrypted server-side and never returned. A new key is required when the provider, base_url, or protocol changes. Omit on update to keep the stored key; empty clears a custom endpoint's optional key. Values beginning with `boop:v2:` are rejected as a reserved envelope prefix.
+	ApiKey *string `json:"api_key,omitempty"`
+
+	// BaseUrl Required for a custom provider; optional endpoint override otherwise.
+	BaseUrl *string `json:"base_url,omitempty"`
+
+	// Model Provider model id.
+	Model string `json:"model"`
+
+	// Protocol Only for a custom provider; defaults to openai-compatible.
+	Protocol *ProviderProtocol `json:"protocol,omitempty"`
+	Provider ProviderKind      `json:"provider"`
+}
+
+// TenantProviderProfileStamp defines model for TenantProviderProfileStamp.
+type TenantProviderProfileStamp struct {
+	// ApiKeyFingerprint Short verifiable hash of the stored key (sha256, first 12 hex); absent when the profile has no key.
+	ApiKeyFingerprint *string `json:"api_key_fingerprint,omitempty"`
+
+	// BaseUrl Custom endpoint (HTTPS, no credentials or query).
+	BaseUrl *string `json:"base_url,omitempty"`
+
+	// Model Provider model id (for example minimax/minimax-m3 or jev-latest).
+	Model     string            `json:"model"`
+	Protocol  *ProviderProtocol `json:"protocol,omitempty"`
+	Provider  ProviderKind      `json:"provider"`
+	Slot      ProviderSlot      `json:"slot"`
+	UpdatedAt time.Time         `json:"updated_at"`
+	UpdatedBy string            `json:"updated_by"`
+}
+
+// TenantProviderProfilesResponse defines model for TenantProviderProfilesResponse.
+type TenantProviderProfilesResponse struct {
+	Profiles []TenantProviderProfileStamp `json:"profiles"`
+}
+
 // TenantRepo One tenant_repos row + onboarding state (BOOP-41).
 type TenantRepo struct {
 	DefaultBranch   string                    `json:"default_branch"`
@@ -2631,6 +2697,9 @@ type UpdateTenantMemberRoleJSONRequestBody = MemberRoleRequest
 
 // TestTenantModelJSONRequestBody defines body for TestTenantModel for application/json ContentType.
 type TestTenantModelJSONRequestBody = ModelTestRequest
+
+// PutTenantProviderJSONRequestBody defines body for PutTenantProvider for application/json ContentType.
+type PutTenantProviderJSONRequestBody = TenantProviderProfilePutRequest
 
 // OnboardTenantScopedRepoJSONRequestBody defines body for OnboardTenantScopedRepo for application/json ContentType.
 type OnboardTenantScopedRepoJSONRequestBody = OnboardTenantRepoRequest

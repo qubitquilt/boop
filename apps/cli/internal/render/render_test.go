@@ -44,11 +44,11 @@ func TestRenderHealth(t *testing.T) {
 
 func TestRenderReviewsBuckets(t *testing.T) {
 	r := &boopapi.ReviewsResponse{
-		Active: []boopapi.Review{{
+		Active: []boopapi.ReviewRow{{
 			Name: "boop-x-1-a1b2c3d", Status: "Running",
 			Owner: "x", Repo: "r", PR: 1, Commit: "a1b2c3d4e5f",
 		}},
-		Recent: []boopapi.Review{{
+		Recent: []boopapi.ReviewRow{{
 			Name: "boop-x-1-abcdefg", Status: "Complete",
 			Owner: "x", Repo: "r", PR: 2, Commit: "abcdefg123456",
 		}},
@@ -262,7 +262,7 @@ func TestRenderStatsJSONShape(t *testing.T) {
 }
 
 func TestRenderReviewJSONSnakeCase(t *testing.T) {
-	r := &boopapi.Review{
+	r := &boopapi.ReviewRow{
 		Name: "boop-x-1-a1b2c3d", Owner: "x", Repo: "r",
 		PR: 1, Commit: "a1b2c3d4", Status: "Running",
 		StartTime: "2026-08-01T12:00:00Z",

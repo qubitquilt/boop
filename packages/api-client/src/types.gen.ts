@@ -658,7 +658,8 @@ export interface paths {
         /**
          * Create or replace one provider profile (tenant admin). The key is
          *     encrypted before storage and never echoed. Omitting `api_key` on
-         *     an update keeps the stored key.
+         *     an update keeps the stored key; changing the provider, base URL,
+         *     or protocol requires a new key.
          */
         put: operations["putTenantProvider"];
         post?: never;
@@ -2972,7 +2973,7 @@ export interface components {
             base_url?: string;
             /** @description Only for a custom provider; defaults to openai-compatible. */
             protocol?: components["schemas"]["ProviderProtocol"];
-            /** @description Write-only. Encrypted server-side and never returned. Omit on update to keep the stored key; empty clears a custom endpoint's optional key. */
+            /** @description Write-only. Encrypted server-side and never returned. A new key is required when the provider, base_url, or protocol changes. Omit on update to keep the stored key; empty clears a custom endpoint's optional key. Values beginning with `boop:v2:` are rejected as a reserved envelope prefix. */
             api_key?: string;
         };
         /** @description One tenant_repos row + onboarding state (BOOP-41). */

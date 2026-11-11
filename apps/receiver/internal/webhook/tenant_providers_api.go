@@ -19,37 +19,11 @@ import (
 	"strings"
 	"time"
 
+	openapi "github.com/michaelruelas/boop-receiver/internal/api"
 	"github.com/michaelruelas/boop-receiver/internal/kms"
 	"github.com/michaelruelas/boop-receiver/internal/store"
 	"github.com/michaelruelas/boop-receiver/internal/tenantconfig"
 )
-
-// ProviderProfileStamp is the safe wire shape. It never carries the
-// ciphertext or the plaintext key.
-type ProviderProfileStamp struct {
-	Slot              string `json:"slot"`
-	Provider          string `json:"provider"`
-	Model             string `json:"model"`
-	BaseURL           string `json:"base_url,omitempty"`
-	Protocol          string `json:"protocol,omitempty"`
-	APIKeyFingerprint string `json:"api_key_fingerprint,omitempty"`
-	UpdatedAt         string `json:"updated_at"`
-	UpdatedBy         string `json:"updated_by"`
-}
-
-type TenantProviderProfilesResponse struct {
-	Profiles []ProviderProfileStamp `json:"profiles"`
-}
-
-// ProviderProfilePutRequest is the PUT body. APIKey is a pointer so
-// "absent" (keep the stored key) is distinct from "" (clear it).
-type ProviderProfilePutRequest struct {
-	Provider string  `json:"provider"`
-	Model    string  `json:"model"`
-	BaseURL  string  `json:"base_url"`
-	Protocol string  `json:"protocol"`
-	APIKey   *string `json:"api_key"`
-}
 
 var providerKinds = map[string]bool{"openrouter": true, "opencode": true, "custom": true}
 var providerProtocols = map[string]bool{"openai-compatible": true, "anthropic-compatible": true}
@@ -117,17 +91,48 @@ func validateProviderModel(model string) (string, error) {
 	return model, nil
 }
 
-func stampProvider(p store.ProviderProfile) ProviderProfileStamp {
-	return ProviderProfileStamp{
-		Slot:              string(p.Slot),
-		Provider:          p.Provider,
-		Model:             p.Model,
-		BaseURL:           p.BaseURL,
-		Protocol:          p.Protocol,
-		APIKeyFingerprint: p.APIKeyFingerprint,
-		UpdatedAt:         p.UpdatedAt.Format(rfc3339NanoUTC),
-		UpdatedBy:         p.UpdatedBy,
+// stampProvider is the safe wire shape: the generated API type, which
+// carries the fingerprint but never the ciphertext or the plaintext key.
+func stampProvider(p store.ProviderProfile) openapi.TenantProviderProfileStamp {
+	stamp := openapi.TenantProviderProfileStamp{
+		Slot:      openapi.ProviderSlot(p.Slot),
+		Provider:  openapi.ProviderKind(p.Provider),
+		Model:     p.Model,
+		UpdatedAt: p.UpdatedAt,
+		UpdatedBy: p.UpdatedBy,
 	}
+	if p.BaseURL != "" {
+		stamp.BaseUrl = &p.BaseURL
+	}
+	if p.Protocol != "" {
+		protocol := openapi.ProviderProtocol(p.Protocol)
+		stamp.Protocol = &protocol
+	}
+	if p.APIKeyFingerprint != "" {
+		stamp.ApiKeyFingerprint = &p.APIKeyFingerprint
+	}
+	return stamp
+}
+
+// providerTargetChanged reports whether a PUT would point the stored
+// key somewhere new. The key is write-only, so a rename of the provider,
+// endpoint, or wire protocol must come with a fresh one: otherwise a
+// tenant admin who never saw the key could redirect it to a host they
+// control.
+func providerTargetChanged(existing store.ProviderProfile, provider, baseURL, protocol string) bool {
+	return existing.Provider != provider || existing.BaseURL != baseURL || existing.Protocol != protocol
+}
+
+// sealProviderKey seals tenant-supplied key material and derives the
+// fingerprint from the same bytes. It lives outside the HTTP handler so
+// the encryption branch is testable without a live database, and it
+// rejects input that already carries the KMS envelope prefix.
+func sealProviderKey(ctx context.Context, provider kms.Provider, plaintext []byte) ([]byte, string, error) {
+	enc, err := kms.SealTenant(ctx, provider, plaintext)
+	if err != nil {
+		return nil, "", err
+	}
+	return enc, secretFingerprint(plaintext), nil
 }
 
 // TenantProvidersGet handles GET /api/tenants/{id}/providers.
@@ -145,11 +150,11 @@ func (h *Handler) TenantProvidersGet(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "store error", http.StatusInternalServerError)
 		return
 	}
-	out := make([]ProviderProfileStamp, 0, len(rows))
+	out := make([]openapi.TenantProviderProfileStamp, 0, len(rows))
 	for _, profile := range rows {
 		out = append(out, stampProvider(profile))
 	}
-	writeJSON(w, http.StatusOK, TenantProviderProfilesResponse{Profiles: out})
+	writeJSON(w, http.StatusOK, openapi.TenantProviderProfilesResponse{Profiles: out})
 }
 
 // TenantProviderPut handles PUT /api/tenants/{id}/providers/{slot}.
@@ -168,7 +173,7 @@ func (h *Handler) TenantProviderPut(w http.ResponseWriter, r *http.Request) {
 		writeValidationError(w, tenantconfig.FieldName("slot"), "must be one of: review, classification")
 		return
 	}
-	var req ProviderProfilePutRequest
+	var req openapi.TenantProviderProfilePutRequest
 	body, err := readAllBounded(r.Body, 1<<16)
 	if err != nil {
 		writeParamError(w, "body", err.Error())
@@ -182,7 +187,7 @@ func (h *Handler) TenantProviderPut(w http.ResponseWriter, r *http.Request) {
 		body[i] = 0
 	}
 
-	provider := strings.TrimSpace(strings.ToLower(req.Provider))
+	provider := strings.TrimSpace(strings.ToLower(string(req.Provider)))
 	if !providerKinds[provider] {
 		writeValidationError(w, tenantconfig.FieldName("provider"), "must be one of: openrouter, opencode, custom")
 		return
@@ -192,8 +197,14 @@ func (h *Handler) TenantProviderPut(w http.ResponseWriter, r *http.Request) {
 		writeValidationError(w, tenantconfig.FieldName("model"), err.Error())
 		return
 	}
-	protocol := strings.TrimSpace(req.Protocol)
-	baseURL := strings.TrimSpace(req.BaseURL)
+	protocol := ""
+	if req.Protocol != nil {
+		protocol = strings.TrimSpace(string(*req.Protocol))
+	}
+	baseURL := ""
+	if req.BaseUrl != nil {
+		baseURL = strings.TrimSpace(*req.BaseUrl)
+	}
 	if provider == "custom" {
 		if protocol == "" {
 			protocol = "openai-compatible"
@@ -231,35 +242,39 @@ func (h *Handler) TenantProviderPut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// A provider change invalidates the stored key: an OpenRouter key
-	// must never be silently reused for an OpenCode or custom profile.
-	if hasExisting && req.APIKey == nil && provider != existing.Provider {
-		writeValidationError(w, tenantconfig.FieldName("api_key"), "api_key is required when changing the provider")
+	// A provider or endpoint change invalidates the stored key: an
+	// OpenRouter key must never be silently reused for an OpenCode or
+	// custom profile, nor sent to a different host.
+	if hasExisting && req.ApiKey == nil && providerTargetChanged(existing, provider, baseURL, protocol) {
+		writeValidationError(w, tenantconfig.FieldName("api_key"), "api_key is required when changing the provider or endpoint")
 		return
 	}
 
 	var enc []byte
 	var fingerprint string
 	switch {
-	case req.APIKey != nil && *req.APIKey == "":
+	case req.ApiKey != nil && *req.ApiKey == "":
 		if provider != "custom" {
 			writeValidationError(w, tenantconfig.FieldName("api_key"), "api_key is required for this provider")
 			return
 		}
 		// Clearing a custom endpoint's optional key is allowed.
-	case req.APIKey != nil:
-		value := []byte(*req.APIKey)
+	case req.ApiKey != nil:
+		value := []byte(*req.ApiKey)
 		if len(value) > 4096 {
 			writeValidationError(w, tenantconfig.FieldName("api_key"), "api_key is too long")
 			return
 		}
-		enc, err = kms.Seal(ctx, h.kmsProvider, value)
+		enc, fingerprint, err = sealProviderKey(ctx, h.kmsProvider, value)
 		if err != nil {
+			if errors.Is(err, kms.ErrTenantEnvelopeInput) {
+				writeValidationError(w, tenantconfig.FieldName("api_key"), "api_key must not start with "+kms.EnvelopePrefix)
+				return
+			}
 			h.logger.Warn("tenant provider encrypt", "tenant", id, "slot", slot, "err", err)
 			http.Error(w, "encrypt failed", http.StatusServiceUnavailable)
 			return
 		}
-		fingerprint = secretFingerprint(value)
 	case hasExisting:
 		enc, fingerprint = existing.APIKeyEnc, existing.APIKeyFingerprint
 	case provider != "custom":

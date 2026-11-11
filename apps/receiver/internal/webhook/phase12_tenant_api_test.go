@@ -569,6 +569,24 @@ func TestTenantSecretsEndpoints(t *testing.T) {
 			t.Fatalf("status = %d, want 422", code)
 		}
 	})
+
+	// A value that carries the KMS envelope prefix would pass Seal
+	// unchanged and land in the column as plaintext, so the handler
+	// rejects it instead.
+	t.Run("envelope-prefixed value is 422", func(t *testing.T) {
+		code, _ := phase12Do(t, srv, admin, http.MethodPut, "/api/tenants/acme/secrets/openrouter",
+			`{"value":"`+kms.EnvelopePrefix+`sk-or-v1-abcdef0123456789"}`)
+		if code != http.StatusUnprocessableEntity {
+			t.Fatalf("status = %d, want 422", code)
+		}
+		sec, err := st.GetTenantSecret(ctx, "acme", store.SecretOpenRouter)
+		if err != nil {
+			t.Fatalf("store read: %v", err)
+		}
+		if strings.HasPrefix(string(sec.Enc), kms.EnvelopePrefix) {
+			t.Errorf("stored blob = %q, want the earlier sealed row untouched", sec.Enc)
+		}
+	})
 }
 
 // TestTenantMembersEndpoints is BOOP-41 D2/D3: list,

@@ -49,6 +49,13 @@ func TestProviderProfilesCRUD(t *testing.T) {
 	if list[0].Slot != ProviderSlotClassification || list[1].Slot != ProviderSlotReview {
 		t.Errorf("order = %s, %s", list[0].Slot, list[1].Slot)
 	}
+	// The list read model omits the sealed key; only GetProviderProfile
+	// (the submit path) carries it.
+	for _, p := range list {
+		if len(p.APIKeyEnc) != 0 {
+			t.Errorf("list returned ciphertext for slot %s: %q", p.Slot, p.APIKeyEnc)
+		}
+	}
 
 	// Updating the same slot replaces the row.
 	if _, err := s.UpsertProviderProfile(ctx, ProviderProfile{

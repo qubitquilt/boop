@@ -445,11 +445,14 @@ cluster, so they are not part of the `boop-secrets` path:
 Tenant secrets are stored through an envelope: `boop:v2:` followed by
 the provider ciphertext. The receiver seals on every write and opens on
 every read; a blob without the envelope is legacy plaintext from the
-`noop` era. `Seal` encrypts on every call, including a value that happens
-to begin with `boop:v2:` — sealed-ness is inferred only from the stored
-row during the one-time backfill, never from a caller-supplied value.
-Tenant model-provider keys (`tenant_provider_profiles`) use the same
-envelope and never leave the store on a read path.
+`noop` era. Tenant model-provider keys (`tenant_provider_profiles`) use
+the same envelope and never leave the store on a read path. Tenant input
+that already carries the `boop:v2:` prefix is rejected rather than passed
+through: `SealTenant` refuses it, because a stored blob is the only thing
+allowed to look sealed. `Seal` itself encrypts on every call, including a
+value that happens to begin with `boop:v2:`; sealed-ness is inferred only
+from the stored row during the one-time backfill, never from a
+caller-supplied value.
 
 Production uses OpenBao Transit:
 

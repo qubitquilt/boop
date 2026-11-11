@@ -1992,7 +1992,7 @@ type TenantPauseAction struct {
 
 // TenantProviderProfilePutRequest defines model for TenantProviderProfilePutRequest.
 type TenantProviderProfilePutRequest struct {
-	// ApiKey Write-only. Encrypted server-side and never returned. Omit on update to keep the stored key; empty clears a custom endpoint's optional key.
+	// ApiKey Write-only. Encrypted server-side and never returned. A new key is required when the provider, base_url, or protocol changes. Omit on update to keep the stored key; empty clears a custom endpoint's optional key. Values beginning with `boop:v2:` are rejected as a reserved envelope prefix.
 	ApiKey *string `json:"api_key,omitempty"`
 
 	// BaseUrl Required for a custom provider; optional endpoint override otherwise.
