@@ -202,7 +202,7 @@ func parsePRRef(ref string) (owner, repo string, number int, err error) {
 		}
 	}
 	if hash <= 0 || hash == len(ref)-1 {
-		return "", "", 0, fmt.Errorf("expected <owner>/<repo>#<number>, got %q", ref)
+		return "", "", 0, fmt.Errorf("expected <owner>/<repo>#<number>, got %q: missing '#' or number", ref)
 	}
 	n, parseErr := parsePositiveInt(ref[hash+1:])
 	if parseErr != nil {
@@ -216,7 +216,7 @@ func parsePRRef(ref string) (owner, repo string, number int, err error) {
 		}
 	}
 	if slash <= 0 || slash == len(ref) {
-		return "", "", 0, fmt.Errorf("expected <owner>/<repo>#<number>, got %q", ref)
+		return "", "", 0, fmt.Errorf("expected <owner>/<repo>#<number>, got %q: missing '/'", ref)
 	}
 	return ref[:slash], ref[slash+1 : hash], n, nil
 }

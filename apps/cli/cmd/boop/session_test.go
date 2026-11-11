@@ -295,15 +295,23 @@ func TestParsePRRef_StrictNumber(t *testing.T) {
 	if err != nil || owner != "o" || repo != "r" || number != 191 {
 		t.Fatalf("parsePRRef(o/r#191) = %q, %q, %d, %v; want o, r, 191, nil", owner, repo, number, err)
 	}
-	for _, ref := range []string{"o/r#191x", "o/r#0", "o/r#-1", "o/r#+191", "o/r# 191", "o/r#191 "} {
-		if _, _, _, err := parsePRRef(ref); err == nil {
-			t.Errorf("parsePRRef(%q) succeeded; want a usage error", ref)
+	for _, tc := range []struct{ ref, reason string }{
+		{"o/r#191x", "positive integer"},
+		{"o/r#0", "positive integer"},
+		{"o/r#-1", "positive integer"},
+		{"o/r#+191", "positive integer"},
+		{"o/r# 191", "positive integer"},
+		{"o/r#191 ", "positive integer"},
+		{"o/r#", "missing '#' or number"},
+		{"o/r191", "missing '#' or number"},
+		{"o#191", "missing '/'"},
+	} {
+		_, _, _, err := parsePRRef(tc.ref)
+		if err == nil ||
+			!strings.Contains(err.Error(), "expected <owner>/<repo>#<number>") ||
+			!strings.Contains(err.Error(), tc.reason) {
+			t.Errorf("parsePRRef(%q) error = %v, want the PR-ref context and %q", tc.ref, err, tc.reason)
 		}
-	}
-	if _, _, _, err := parsePRRef("o/r#191x"); err == nil ||
-		!strings.Contains(err.Error(), "expected <owner>/<repo>#<number>") ||
-		!strings.Contains(err.Error(), "positive integer") {
-		t.Errorf("parsePRRef(o/r#191x) error = %v, want the PR-ref context and the parse detail", err)
 	}
 }
 
