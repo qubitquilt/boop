@@ -407,7 +407,7 @@ test("run: caller expert overrides merge with tenant lenses; the caller wins a c
   assert.deepEqual(merged.tenant, ["tenant-keep-lens", "tenant-collision-lens"]);
   assert.deepEqual(merged.callerEntries, ["injected-lens", "tenant-collision-lens"]);
   assert.deepEqual(merged.callerShadowedByTenant, []);
-  assert.deepEqual(merged.callerFallbackOrSkip, []);
+  assert.deepEqual(merged.callerNonFunctionEntries, []);
 });
 
 test("run: an undefined or null caller collision does not shadow the tenant lens", async () => {
@@ -466,8 +466,44 @@ test("run: an undefined or null caller collision does not shadow the tenant lens
     );
     // This report assertion pins that the merge identifies the tenant-won collision.
     assert.deepEqual(merged.callerShadowedByTenant, ["silent-fallbacks"]);
-    assert.deepEqual(merged.callerFallbackOrSkip, []);
+    assert.deepEqual(merged.callerNonFunctionEntries, []);
   }
+});
+
+test("run: a caller entry shadowed by a tenant lens still logs the merge", async () => {
+  // GH-953 re-review #9 F1: the only caller entry collides with a tenant
+  // function, so callerEntries is empty. The log must still fire and
+  // report the shadowed caller name.
+  const logLines: string[] = [];
+  const { callOpenRouter } = recordingExpertCalls();
+  const overrides = standardOverrides({
+    pickExperts: () => [],
+    callOpenRouter,
+    logWriter: (line: string) => {
+      logLines.push(line);
+      return true;
+    },
+    expertOverrides: {
+      "silent-fallbacks": undefined,
+    },
+  });
+  await run(
+    {
+      ...env,
+      BOOP_CUSTOM_SKILLS_JSON: JSON.stringify([
+        { name: "silent-fallbacks", prompt: "TENANT-SHADOW-ONLY" },
+      ]),
+    },
+    overrides,
+  );
+  const merged = logLines
+    .map((line) => JSON.parse(line))
+    .find((row) => row.msg === "custom lenses merged with caller expert overrides");
+  assert.ok(merged, "a tenant-shadowed caller entry is still reported");
+  assert.deepEqual(merged.tenant, ["silent-fallbacks"]);
+  assert.deepEqual(merged.callerEntries, []);
+  assert.deepEqual(merged.callerNonFunctionEntries, []);
+  assert.deepEqual(merged.callerShadowedByTenant, ["silent-fallbacks"]);
 });
 
 test("run: a caller-only non-function override is skipped, not rejected as unknown", async () => {
@@ -515,7 +551,7 @@ test("run: a caller-only non-function override is skipped, not rejected as unkno
   assert.ok(mergeLog, "the merge is logged when tenant and caller entries exist");
   assert.deepEqual(mergeLog.callerEntries, ["caller-skip-lens"]);
   assert.deepEqual(
-    mergeLog.callerFallbackOrSkip,
+    mergeLog.callerNonFunctionEntries,
     ["caller-skip-lens"],
     "the caller-only undefined entry is logged as a fallback-or-skip, not an override function",
   );

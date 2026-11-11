@@ -1,11 +1,14 @@
 import type { ExpertFn, ExpertOverrideValue } from "../types.ts";
 
-// callerEntries are merged caller names; callerShadowedByTenant are non-function collisions kept as tenant functions.
+// callerEntries are merged caller names; callerNonFunctionEntries are the
+// caller-only non-function keys kept in the map; callerShadowedByTenant
+// are non-function collisions kept as tenant functions.
 export type ExpertOverridesMerge = {
   // Present maps have a null prototype so special names remain own keys.
   overrides: Record<string, ExpertOverrideValue> | undefined;
   tenant: string[];
   callerEntries: string[];
+  callerNonFunctionEntries: string[];
   callerShadowedByTenant: string[];
 };
 
@@ -23,7 +26,13 @@ export function mergeExpertOverrides(
   const tenantNames = Object.keys(tenantMap);
   const callerNames = Object.keys(callerMap);
   if (tenantNames.length === 0 && callerNames.length === 0) {
-    return { overrides: undefined, tenant: [], callerEntries: [], callerShadowedByTenant: [] };
+    return {
+      overrides: undefined,
+      tenant: [],
+      callerEntries: [],
+      callerNonFunctionEntries: [],
+      callerShadowedByTenant: [],
+    };
   }
 
   // Null-prototype map: assigning "__proto__" must create an own key,
@@ -33,6 +42,7 @@ export function mergeExpertOverrides(
     tenantMap,
   );
   const callerEntries: string[] = [];
+  const callerNonFunctionEntries: string[] = [];
   const callerShadowedByTenant = callerNames.filter((name) =>
     Object.prototype.hasOwnProperty.call(tenantMap, name) &&
     typeof callerMap[name] !== "function",
@@ -47,7 +57,14 @@ export function mergeExpertOverrides(
     if (!tenantHasName) {
       overrides[name] = value;
       callerEntries.push(name);
+      callerNonFunctionEntries.push(name);
     }
   }
-  return { overrides, tenant: tenantNames, callerEntries, callerShadowedByTenant };
+  return {
+    overrides,
+    tenant: tenantNames,
+    callerEntries,
+    callerNonFunctionEntries,
+    callerShadowedByTenant,
+  };
 }

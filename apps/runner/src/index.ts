@@ -388,18 +388,15 @@ async function runReview(
   );
   if (
     mergedExpertOverrides.tenant.length > 0 &&
-    mergedExpertOverrides.callerEntries.length > 0
+    (mergedExpertOverrides.callerEntries.length > 0 ||
+      mergedExpertOverrides.callerShadowedByTenant.length > 0)
   ) {
     log.log("skills", "custom lenses merged with caller expert overrides", {
       source: "BOOP_CUSTOM_SKILLS_JSON",
       tenant: mergedExpertOverrides.tenant,
       callerEntries: mergedExpertOverrides.callerEntries,
+      callerNonFunctionEntries: mergedExpertOverrides.callerNonFunctionEntries,
       callerShadowedByTenant: mergedExpertOverrides.callerShadowedByTenant,
-      // Own non-function entries are catalog fallbacks when a shipped
-      // expert exists, otherwise runExperts skips that expert.
-      callerFallbackOrSkip: mergedExpertOverrides.callerEntries.filter(
-        (name) => typeof callerExpertOverrides?.[name] !== "function",
-      ),
     });
   }
 
