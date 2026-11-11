@@ -38,16 +38,6 @@ const boopConfigMapName = "boop-config"
 // the boop-config ConfigMap. Must match apps/k8s/base/config.yaml.
 const jobImageKey = "JOB_IMAGE"
 
-// sdkEnabledLabel is the GitHub label that opts a PR into the
-// OpenRouter SDK path for its next review. The cluster-wide
-// default (Config.OpenRouterSDKDefault, sourced from
-// BOOP_USE_OPENROUTER_SDK on the receiver) still applies; the
-// label is a per-PR override. QUB-98 made the SDK the runner's
-// only invocation path; the label is preserved for the QUB-N
-// rollout, where clusters that have not yet flipped the default
-// to "1" still route through the SDK in the runner.
-const sdkEnabledLabel = "boop:openrouter-sdk"
-
 // jobStatus returns one of: "missing", "active", "failed", "succeeded".
 // Used to decide whether to create, skip (duplicate), or replace
 // (failed) a Job for a given head SHA.
@@ -277,17 +267,4 @@ func hasLabel(labels []string, name string) bool {
 	return false
 }
 
-// resolveSDKEnabled picks the BOOP_USE_OPENROUTER_SDK value for
-// the next review Job on a PR. The cluster default
-// (h.cfg.OpenRouterSDKDefault) sets the floor; the per-PR label
-// is an opt-in. The decision is logged so the operator can see
-// why a given Job landed on either value.
-func (h *Handler) resolveSDKEnabled(labels []string) string {
-	if hasLabel(labels, sdkEnabledLabel) {
-		return "1"
-	}
-	if h.cfg.OpenRouterSDKDefault == "1" {
-		return "1"
-	}
-	return "0"
-}
+

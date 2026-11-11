@@ -116,7 +116,7 @@ func byokJob(t *testing.T, withKey bool) *batchv1.Job {
 		JobTokenSecret:       "k",
 		JobName:              "boop-acme-boop-42-abcdef1",
 		DashboardURL:         "http://x",
-		OpenRouterSDKEnabled: "1",
+		LLMProvider:          "openrouter",
 		OpenRouterModel:      "openai/gpt-5",
 	}
 	if withKey {

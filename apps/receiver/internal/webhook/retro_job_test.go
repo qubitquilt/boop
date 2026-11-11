@@ -41,7 +41,7 @@ func boop345Vars() templateVars {
 		RunnerImage:          "",
 		RunnerResources:      "",
 		BotLogin:             "booppr[bot]",
-		OpenRouterSDKEnabled: "1",
+		LLMProvider:          "openrouter",
 	}
 }
 

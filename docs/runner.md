@@ -16,8 +16,8 @@ See also: [README](../apps/runner/README.md), [architecture](./architecture.md),
    surface.
 5. Builds the boop prompt (orchestrator; the narrate stage sees the walkthrough, the skill findings, and only the dispatched skills' checklists).
 6. Runs the multi-lens review.
-7. Calls the OpenRouter SDK in-process with the prompt (25-min hard
-   timeout).
+7. Calls the model through the embedded OpenCode host in-process with
+   the prompt (25-min hard timeout).
 8. Parses the `=== SUMMARY === … === INLINE COMMENTS === … === END ===`
    block from the assistant text.
 9. Posts the summary as a single PR comment and the inline comments as
@@ -1194,8 +1194,16 @@ apps/runner/
 │       ├── json_shape.ts           # safeJsonParse + shape guards for LLM JSON replies
 │       ├── prompt_parts.ts         # stripFrontmatter + shared prompt fragments
 │       ├── openrouter.ts           # re-export shim → openrouter/ (RF-001 split)
+│       ├── llm/
+│       │   ├── call.ts             # callAgent — timeout/retry/usage/artifacts/stream envelope
+│       │   ├── host.ts             # process-wide OpenCode host + provider selection
+│       │   ├── errors.ts           # wrapped errors, 402 classification, failure serializer
+│       │   └── stream_events.ts    # session events → stream-digest records
+│       ├── opencode/
+│       │   ├── host.ts             # embedded host: trusted config, policies, plugin
+│       │   ├── bridge.ts           # per-session tools/system prompt, tool dispatch
+│       │   └── call.ts             # one session per model call
 │       ├── openrouter/
-│       │   ├── sdk.ts              # callOpenRouter — retry/abort/telemetry envelope around @openrouter/agent
 │       │   ├── orchestrator.ts     # runNarrator — narrator agent loop
 │       │   ├── prompt.ts           # buildBoopPrompt — narrator prompt assembly
 │       │   ├── parser.ts           # parseReviewOutput — block matchers + shape/hallucination gates
@@ -1213,7 +1221,7 @@ apps/runner/
 │       ├── ste-lint-agent.ts       # dedicated polisher prompt builder
 │       ├── ste-lint-runner.ts      # adaptive loop driver for the polisher
 │       └── artifacts.ts            # BOOP-19 artifact capture + RustFS presign upload
-├── package.json                    # @octokit/rest, @openrouter/agent 0.11.0, zod 4.6.7 (pinned, deduped with @openrouter/agent), gpt-tokenizer ^4.1.0, jsonwebtoken
+├── package.json                    # @octokit/rest, @opencode/sdk 2.2.7, @opencode/plugin 2.2.7, zod 4.6.7, gpt-tokenizer ^4.1.0, jsonwebtoken
 ├── tsconfig.json                   # strict + noUncheckedIndexedAccess + allowImportingTsExtensions
 ├── Dockerfile                      # 5-stage build (tokenade 2.0.9, node 26.12.0, bun 1.3.14, BOOP-9 toolchains python/go/jdk/rust, build, runtime); build = bun install --frozen-lockfile + bun x tsc + npm prune --production --ignore-scripts
 └── Makefile                        # install / typecheck / build / test / docker
@@ -1246,8 +1254,9 @@ into the type-checker.
 | Package                    | Why                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `@octokit/rest`            | GitHub API: post/edit comments, post inline review comments, react.                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `@openrouter/agent` 0.11.0 | In-process OpenRouter Responses API via `callModel`. The runner drives the agent loop, auto-executes a tool set (`run_command`, `read_file`, `git_diff`) for the experts + narrator, and pins a bounded step count + the 25-min wall-clock timer so tool loops cannot eat the Job's 30-min ceiling. The walkthrough is tool-enabled too when `BOOP_TOOLS_ENABLED≠0` (10-min timeout; a 60s no-tools single-shot otherwise). The STE polisher is single-shot (no tools); the runner's adaptive loop is the iteration mechanic. |
-| `zod` 4.6.7                | Pinned; deduped with the copy `@openrouter/agent` already requires. Request-shape validation for the tool schemas (`lib/tools.ts`).                                                                                                                                                                                                                                                                                                                                                                                           |
+| `@opencode/sdk` 2.2.7      | Embedded OpenCode host: sessions, the provider catalog, permissions/policies, plugins, and the agent loop. The runner keeps the 25-min wall-clock timer and the tool set; OpenCode owns the loop. `config.project` is off and the session Location is a scratch directory, so PR config is never loaded. |
+| `@opencode/plugin` 2.2.7   | Plugin API for the tool registry and the per-session context hook that installs the caller's tools and system prompt.                                                                                                                                                                                                                                                                                                                                       |
+| `zod` 4.6.7                | Pinned. Request-shape validation for the tool schemas (`lib/tools.ts`); also converted to JSON Schema for the host.                                                                                                                                                                                                                                                                                                                                          |
 | `gpt-tokenizer`            | BPE prompt-token estimates logged per call (`openrouter/tokens.ts`, o200k_base) so an operator can triage an oversized prompt pre-flight.                                                                                                                                                                                                                                                                                                                                                                                     |
 | `jsonwebtoken`             | Mint the App JWT for installation-token exchange.                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 
@@ -1274,8 +1283,9 @@ Required env vars (provided by the Job template, see [receiver.md](./receiver.md
 | `BOOP_DEFAULT_SKILL_SET_JSON`                                                                                                             | Job template                                     | The tenant's default skill set — replaces the classifier's pick as the dispatch panel.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `BOOP_CUSTOM_SKILLS_JSON`                                                                                                                 | Job template                                     | Tenant-authored review lenses (`[{name, prompt, model?, temperature?}]`, BOOP-341); registered into the dispatch pool at boot. `prompt` is required. The lens's own `model` / `temperature` win over `agents.yaml` and the tenant `models` doc, which stay the fallback. Authored lenses count against the tier dispatch quota alongside the catalog panel, so the panel is capped as one number.                                                                                                                                                                                                                                                                       |
 | `BOOP_PR_TYPE_EXPERTS_JSON`                                                                                                               | Job template (BOOP-49)                           | The receiver's `pr_type_experts` map (`{"<pr-type>": ["skill", ...]}`). When the classifier returns no ranked list, `pickExperts` ranks the resolved menu by this map (BOOP-343, per-type names first, then catalog order); the runner's static `PR_TYPE_DEFAULT_POOLS` orders it the same way when the env is absent.                                                                                                                                                                                                                                                                                                                                                  |
-| `OPENROUTER_API_KEY`                                                                                                                      | set by the runner at handshake, never by the Job | The LLM API key, read from a mounted file. The receiver ships only `BOOP_OPENROUTER_API_KEY_PATH` — a pointer to either the platform `boop-secrets` mount or the tenant's own BYOK Secret (BOOP-293) — and `handshakeStage` reads that path into `deps.env.OPENROUTER_API_KEY`. No API key value ever rides the Job spec.                                                                                                                                                                                                                                                                                                                                               |
-| `OPENROUTER_MODEL`                                                                                                                        | Job template                                     | Model id (e.g. `openrouter/auto`). The SDK is the only invocation path; this is where the model name comes from.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `OPENROUTER_API_KEY`                                                                                                                      | set by the runner at handshake, never by the Job | The OpenRouter credential, read from a mounted file; `OPENCODE_API_KEY` (optional) supplies the opencode provider. The receiver ships only `BOOP_OPENROUTER_API_KEY_PATH` — a pointer to either the platform `boop-secrets` mount or the tenant's own BYOK Secret (BOOP-293) — and `handshakeStage` reads that path into `deps.env.OPENROUTER_API_KEY`. No API key value ever rides the Job spec.                                                                                                                                                                                                                                                                                                                                               |
+| `BOOP_LLM_PROVIDER` | Job template | `openrouter` (default) or `opencode`. Selects the provider for the embedded host; `OPENCODE_API_KEY` supplies the opencode credential. |
+| `OPENROUTER_MODEL`                                                                                                                        | Job template                                     | Model id (e.g. `openrouter/auto`). The embedded OpenCode host is the only invocation path; this is where the model name comes from.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `BOOP_STATUS_COMMENT_ID`                                                                                                                  | Job template                                     | Status comment to PATCH (empty if none; runner falls back to posting fresh)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `BOOP_REACTION_COMMENT_ID`                                                                                                                | issue_comment trigger                            | The trigger comment's id. Attribution/telemetry only: the receiver's 👀 on the trigger comment is the only reaction, and the runner posts a status comment like every other run.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `BOOP_REVIEW_NUMBER`                                                                                                                      | Job template                                     | 1-based index of this review; used for the `re-review #N` header                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
@@ -1327,7 +1337,7 @@ Required env vars (provided by the Job template, see [receiver.md](./receiver.md
 | `BOOP_INIT_MODE`                                                                                                                          | Job template                                     | `1` = BOOP-14 onboarding init Job (clone + LFS into the tenant PVC, no review).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `BOOP_DEBUG`                                                                                                                              | Job template                                     | Verbose/debug surfaces (e.g. reasoning capture in artifacts).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `OPENROUTER_HTTP_REFERER` / `OPENROUTER_APP_TITLE` / `OPENROUTER_APP_CATEGORIES`                                                          | Job template                                     | App identity headers on every OpenRouter call; empty values are dropped.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| `BOOP_OPENROUTER_RETRY_WINDOW_MS` / `BOOP_OPENROUTER_PROMPT_CACHE_KEY` / `BOOP_OPENROUTER_MODEL_FALLBACKS` / `BOOP_OPENROUTER_PROVIDER_*` | Job template                                     | BOOP-57/BOOP-59/BOOP-62 knobs — see [OpenRouter hardening](#openrouter-hardening-boop-306316).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `BOOP_OPENROUTER_RETRY_WINDOW_MS` / `BOOP_OPENROUTER_PROMPT_CACHE_KEY` / `BOOP_OPENROUTER_MODEL_FALLBACKS` / `BOOP_OPENROUTER_PROVIDER_*` | Job template                                     | Retry window and model fallbacks are live (adapter-side). The prompt-cache key and provider routing preferences are retired with the OpenRouter request shape — see [Hardening carried over](#hardening-carried-over).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 
 Retrospective mode also reads `BOOP_OPENROUTER_API_KEY_PATH` from the
 selected tenant or platform mount before calling OpenRouter (BOOP-440). It
@@ -1698,117 +1708,105 @@ Known limits, documented not fixed: no compiler in the image
 Maven/Gradle wrapper downloads are network (denied by the
 `run_command` denylist).
 
-## OpenRouter agent invocation
+## OpenCode host invocation
 
-The runner calls `@openrouter/agent` in-process via `client.callModel`.
-The agent SDK runs on top of the OpenResponses API and gives the
-runner three things the pre-swap `chatSend` path lacked:
+The runner hosts OpenCode in-process through `@opencode/sdk`. There is
+no listener, no sidecar, and no subprocess: `lib/opencode/host.ts`
+creates one embedded host per Job and every model call is one OpenCode
+session (`lib/llm/call.ts` → `lib/opencode/call.ts`).
 
-1. **Tool auto-execution.** The runner hands the agent a tool set
-   (`run_command`, `read_file`, `git_diff` — see `lib/tools.ts`)
-   and the SDK loops the model through tool calls until the model
-   produces a text response or the step budget runs out. The
-   walkthrough is tool-enabled too when `BOOP_TOOLS_ENABLED≠0`
-   (10-min timeout; a 60s no-tools single-shot otherwise); the
-   experts and narrator get the tool set. The auto-fix stage's
-   fixer agent (BOOP-159) gets a narrower `run_command`: its git
-   surface is an allowlist of read-only subcommands (status, diff,
-   log, show, rev-parse, ls-files, blame, grep) and every mutating
-   `git <verb>` is refused — the runner itself performs the commit
-   and push, in one place.
-2. **Bounded step count.** `callModel({ ..., stopWhen: [
-stepCountIs(stepCap), maxCost(0.5), maxTokensUsed(400_000)] })`
-   keeps a runaway agent from eating the 25-min wall-clock budget
-   (`openrouter/sdk.ts`). The effective default cap is 25
-   (`DEFAULT_STEP_CAP = 25`, overridable via `BOOP_STEP_CAP`);
-   the exported `STEP_CAP = 10` is only the no-ctx fallback. Any
-   one of the three stop conditions halts the loop and grants a
-   final turn, so the parser sees the same shapes the step cap
-   alone produced pre-guard.
-3. **Structured response access.** `result.getText()` returns the
-   final text after tool execution; `result.getResponse()` returns
-   the OpenResponses response (`{ id, model, output, usage }`) so
-   `extractUsage` can map the camelCase `Usage` shape into the
-   runner's snake_case telemetry contract.
+Each call keeps the envelope the stages were built around:
 
-The model comes from `OPENROUTER_MODEL`; the API key is loaded
-from the mounted `boop-secrets` file at startup and passed via
-`env.OPENROUTER_API_KEY`. The 25-min hard-kill timer is
-`AbortSignal.timeout(timeoutMs)` (BOOP-58) — no manual
-AbortController, no event-loop leak. Abort-class errors
-(`AbortError`, `TimeoutError`, `RequestTimeoutError`) propagate
-unchanged so the orchestrator recognises the timeout-kill shape
-and fires the `exceeded X-min timeout` branch; every other SDK
-error is wrapped into the standard
-`OpenRouter completion failed (<status>): <msg>` shape.
+1. **One session per call.** `session.prompt` admits the assembled
+   prompt, `session.wait` blocks until the turn ends, and the assistant
+   messages supply the final text, per-step usage, and reasoning parts.
+   The session is removed in `finally`, so a Job never accumulates
+   history between stages.
+2. **The caller's tools, not OpenCode's.** A plugin registers the
+   runner's tool names once; `session.hook("context")` then replaces
+   the request's tool set with exactly the caller's wrappers
+   (`run_command`, `read_file`, `git_diff`, `code_search`, `git_log`,
+   `edit_file`, `read_learnings`, `edit_learnings`) and drops every
+   native tool. The fixer's read-only git surface and the chunked
+   review's path scope ride the same wrappers as before. Argument
+   validation, the per-tool deadline, and the concurrency cap run in
+   `lib/opencode/bridge.ts`.
+3. **The caller's system prompt.** The same hook empties OpenCode's
+   own system prompt and project instructions and installs the
+   caller's text, so the lens files and `buildBoopPrompt` remain the
+   authority. Temperature and reasoning effort are set there too,
+   because V2 ignores an agent's `request` block.
+4. **Bounded loop.** `steps` (from `stepCap`, default 25 via
+   `BOOP_STEP_CAP`) caps the tool turns; a request past the cap goes
+   out with no tools and the model writes its answer. The adapter's
+   budget watchdog reads the session's spend before each request and
+   forces the same final no-tools turn once cost or tokens cross the
+   cap.
+5. **Timeout.** `AbortSignal.timeout(timeoutMs)` bounds
+   `session.wait`; on timeout the adapter calls `session.interrupt`,
+   and the error keeps the `TimeoutError` name so the orchestrator's
+   timeout-kill branch still fires. Abort-class errors
+   (`AbortError`, `TimeoutError`, `RequestTimeoutError`) propagate
+   unchanged; provider failures become
+   `OpenRouter completion failed (<status>): <msg>` with the response
+   body preserved.
 
-The SDK response carries the assistant text and the usage block
-(`inputTokens`, `outputTokens`, `totalTokens`, `cost`, optional
-`cachedTokens` and `reasoningTokens`). `buildTelemetry` rolls the
-SDK response into the runner's telemetry shape and the dashboard
-endpoint POSTs it on the runner's last status update.
+Provider and credential come from the Job env:
 
-No subprocess. No PTY wrap. The tool execute functions run in the
-runner process (uid 1000 in the K8s Job); the `run_command`
-guard denies network primitives and secret-mount references, and
-strips the runner's process env from the spawned shell (PATH +
-HOME + NODE_ENV only). The prompt's instruction hierarchy is the
-primary control against a prompt-injected LLM trying to exfil;
-the guard is the belt.
+| Var | Meaning |
+|---|---|
+| `BOOP_LLM_PROVIDER` | `openrouter` (default) or `opencode` |
+| `OPENROUTER_API_KEY` | credential for the OpenRouter provider |
+| `OPENCODE_API_KEY` | credential for the OpenCode provider |
+| `BOOP_LLM_API_KEY` | credential for a custom provider ID |
+| `BOOP_LLM_BASE_URL` | optional endpoint override for tests or a gateway |
+| `OPENROUTER_MODEL` | model id; per-agent overrides still come from `agents.yaml` |
 
-The runner's prompt is the assembled boop message; the agent
-loops tool calls until it produces the final `=== SUMMARY === … ===
-END ===` block or the step budget runs out.
+The catalog resolves the model reference: `minimax/minimax-m3` and
+`openrouter/auto` both map to the provider's catalog id. A model that
+is not in the catalog fails closed before any request.
 
-### OpenRouter hardening (BOOP-56→BOOP-66)
+### Sandboxing the clone
 
-- **BOOP-57 SDK-native retries.** `retryCodes: ["429","5XX"]`,
-  Retry-After honoured, backoff 500ms→60s (exp 1.5, jitter), bounded
-  by a 6-min window (`BOOP_OPENROUTER_RETRY_WINDOW_MS`; `0` disables
-  every retry path, including the 402 loop below). 402 is out of the
-  SDK matrix: the SDK's engine sees only status codes, while the
-  permanent/transient split lives in the 402 response body (BOOP-386):
-  - **Permanent 402** (`limit_source: openrouter_credits`) fails
-    immediately — one attempt, the wrapped error keeps the body, and
-    the degradation consumers (walkthrough placeholder, narrator
-    partial-failure synthesis) re-detect it via `isPermanent402()` /
-    `rethrowIfPermanent402()` and fail the run instead. The guard
-    stamps `nonRetryable` so the stage retry helper skips the
-    remaining attempts (QUB-91), and the run-level status comment
-    names credit exhaustion via the error message.
-  - **Transient 402** (`in_flight_budget_exhausted`) keeps the
-    boop-214 cascade resilience through a runner-owned retry loop in
-    the SDK wrapper (`retryTransient402`): Retry-After /
-    `retry-after-ms` honoured when the SDK attaches headers,
-    otherwise the same backoff curve, bounded by the same retry
-    window.
-- **BOOP-58 abort semantics.** `AbortSignal.timeout` + `strictFinalResponse: true`;
-  `AbortError`/`TimeoutError`/`RequestTimeoutError` route to the
-  timeout-kill branch.
-- **BOOP-59 prompt cache.** Per-run `promptCacheKey: boop-<jobName>`
-  (override with `BOOP_OPENROUTER_PROMPT_CACHE_KEY`).
-- **Broadcast session id.** Chat calls send `session_id: <jobName>`
-  on the request body (capped at 256 chars) — the same value the
-  Decisions API client resolves — so the chat stages and the
-  decision stages group under one OpenRouter Broadcast session per
-  run. Run-scoped wiring off `ctx.jobName`; no env override, and a
-  run without a jobName sends nothing, matching the decisions path.
-- **BOOP-62 fallback + routing.** `models` fallback array and
-  `provider` preferences from `BOOP_OPENROUTER_MODEL_FALLBACKS` /
-  `BOOP_OPENROUTER_PROVIDER_{ORDER,ONLY,IGNORE,QUANTIZATIONS,SORT,REQUIRE_PARAMETERS,DATA_COLLECTION}`.
-- **BOOP-65 stream sinks.** Per-stage sinks at
+The session's Location is a scratch directory (`BOOP_OPENCODE_LOCATION`
+or a per-process temp dir), never `/work/repo`. OpenCode's project
+config discovery therefore never reads the PR's `opencode.json`,
+`.opencode/` plugins, or `AGENTS.md`; `config.project` is off as well.
+The tool wrappers reach the clone by absolute path, so a hostile PR
+cannot turn its own files into instructions or plugins. As a second
+line of defence, policies deny `plugin.use`, `mcp.use`, `skill.use`,
+`websearch.use`, and every native tool (`shell`, `edit`, `read`,
+`write`, `glob`, `grep`, `webfetch`, `websearch`, `question`, `skill`,
+`subagent`, `execute`, image generation).
+
+### Hardening carried over
+
+- **Permanent 402** (`limit_source: openrouter_credits`) fails on the
+  first attempt. The wrapped error keeps the body, and the degradation
+  consumers (walkthrough placeholder, narrator partial-failure
+  synthesis) re-detect it via `isPermanent402()` /
+  `rethrowIfPermanent402()`, which stamp `nonRetryable` so the stage
+  retry helper skips the remaining attempts (QUB-91).
+- **Transient 402** (`in_flight_budget_exhausted`) keeps the boop-214
+  cascade resilience through the adapter's retry loop, bounded by
+  `BOOP_OPENROUTER_RETRY_WINDOW_MS` (0 disables it).
+- **Model fallback** (`BOOP_OPENROUTER_MODEL_FALLBACKS`) is applied by
+  the adapter: each entry is tried in order on a non-abort,
+  non-credit failure.
+- **Stream sinks** (BOOP-65): the session's events are normalized into
+  the digest's vocabulary and written to
   `<streamsDir>/<runId>/<stage>/<stage>.jsonl` + `.summary.md` +
-  `meta.json` (`BOOP_STREAMS_DIR` / `BOOP_REVIEW_ID`, or the derived
-  Job-name id); partial streams survive a throw.
-- **BOOP-63 expert-failure ledger.** `serializeExpertFailure` →
+  `meta.json`; a failed or timed-out call keeps its partial stream.
+- **Failure ledger** (BOOP-63): `serializeExpertFailure` →
   `expert-failures.json` + `expert-failures-detail.json`.
-- **BOOP-56 usage.** `getUsage()` aggregates every model call's
-  spend; `stepCount` comes from `aggregate.modelCalls`.
-- **BOOP-66 validator evidence + small-drift budget.** The
-  validator's challenge is grounded in the experts' stream digests
-  (up to 3 × 2 KB) and stamps `validatorReason` on confirmed/revised
-  findings; `go` env gets a tool-guard exemption; drafts with ≤2
-  drift get a 2-iteration polisher budget.
+- **Usage**: assistant-message tokens and cost roll up into the same
+  snake_case telemetry contract; `stepCount` is the number of
+  assistant messages.
+
+Retired with the OpenRouter request shape: the prompt-cache key, the
+`BOOP_OPENROUTER_PROVIDER_*` routing preferences, and the Broadcast
+`session_id` on model calls. The Decisions API client still sends its
+own Broadcast session id and identity headers.
 
 ## Decisions API (Jev)
 

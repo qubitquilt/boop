@@ -27,7 +27,7 @@
 # is "node 26 + the compiled JS" and a runtime that ships with bun
 # on PATH is one more binary a compromised pod could abuse. The
 # `npm prune --production` step stays because the dep tree
-# (`@octokit/rest`, `@openrouter/agent`, `jsonwebtoken`, `zod`)
+# (`@octokit/rest`, `@opencode/sdk`, `jsonwebtoken`, `zod`)
 # is installed by `bun install` and lives in the same
 # `node_modules/` layout that the prune step expects.
 #
@@ -436,9 +436,9 @@ RUN bun x tsc
 # is satisfied by construction. `npm prune --production` still
 # works on a bun-installed tree because bun produces a
 # `node_modules/` layout that npm understands. `--ignore-scripts`
-# skips the @openrouter/sdk postinstall (a non-blocking
-# type-staleness check) so the prune step doesn't fire it a
-# second time.
+# keeps the prune step from re-running native install scripts; the
+# OpenCode host's prebuilds (@lydell/node-pty, @parcel/watcher,
+# @ff-labs/fff-node) are already in place from `bun install`.
 RUN npm prune --production --ignore-scripts
 
 # Stage 4: minimal runtime. ubuntu base + git + ca-certificates + the

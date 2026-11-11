@@ -8,7 +8,7 @@ recursively and uses each file's relative path as its key. Mounted as a volume,
 the directory structure is preserved verbatim.
 
 Only skill files mount here. The runner reads the model name from
-`OPENROUTER_MODEL` and calls the OpenRouter SDK in-process — there is
+`OPENROUTER_MODEL` and calls the model through the embedded OpenCode host — there is
 no LLM CLI in the runner image.
 
 ## Layout

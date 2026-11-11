@@ -1051,15 +1051,9 @@ func reviewJobEnvVars(v templateVars, jobToken string) []corev1.EnvVar {
 		// so a plan that buys Base never runs an Apex review.
 		// Empty = no cap (the runner's own choice stands).
 		{Name: "BOOP_REVIEW_MAX_DEPTH", Value: v.ReviewMaxDepth},
-		// QUB-94 / QUB-98: cluster-wide SDK flag. The
-		// runner's only invocation path is the in-process
-		// OpenRouter SDK, so the flag no longer selects
-		// between branches — it is preserved for the QUB-N
-		// rollout. New reviews on clusters that have not yet
-		// flipped the default to "1" still go through the
-		// in-process SDK; a future PR removes the flag
-		// entirely.
-		{Name: "BOOP_USE_OPENROUTER_SDK", Value: v.OpenRouterSDKEnabled},
+		// Model provider for the runner's embedded OpenCode host.
+		// "openrouter" (default) or "opencode".
+		{Name: "BOOP_LLM_PROVIDER", Value: v.LLMProvider},
 		// QUB-106: model id forwarded to the runner as
 		// OPENROUTER_MODEL. The runner reads it as
 		// ctx.openRouterModel and calls the OpenRouter SDK
@@ -1070,6 +1064,16 @@ func reviewJobEnvVars(v templateVars, jobToken string) []corev1.EnvVar {
 		// review instead of silently landing a Job that
 		// always fails.
 		{Name: "OPENROUTER_MODEL", Value: v.OpenRouterModel},
+		// Optional credential for BOOP_LLM_PROVIDER=opencode. The
+		// key is absent from boop-secrets by default; optional:true
+		// keeps the Job spec valid on clusters that never switch.
+		{Name: "OPENCODE_API_KEY", ValueFrom: &corev1.EnvVarSource{
+			SecretKeyRef: &corev1.SecretKeySelector{
+				LocalObjectReference: corev1.LocalObjectReference{Name: boopSecretsName},
+				Key:                  "OPENCODE_API_KEY",
+				Optional:             ptrBool(true),
+			},
+		}},
 		// App identity forwarded onto every runner Job. The
 		// runner's sdk.ts reads these via buildAppIdentity
 		// and passes the populated subset to new OpenRouter({...})

@@ -113,6 +113,12 @@ spec:
                 configMapKeyRef:
                   name: {{ include "boop.fullname" . }}-config
                   key: OPENROUTER_MODEL
+            - name: BOOP_LLM_PROVIDER
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "boop.fullname" . }}-config
+                  key: BOOP_LLM_PROVIDER
+                  optional: true
             {{- /* OpenRouter app identity. Forwarded onto every
                runner Job by the receiver's jobbuilder so the
                runner's sdk.ts can pass httpReferer/appTitle/

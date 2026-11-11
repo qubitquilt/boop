@@ -40,7 +40,7 @@ func newTestHandlerWithStoreAndKube(t *testing.T) *Handler {
 		cfg: Config{
 			TargetNamespace:      "dev-tools",
 			JobTokenSecret:       "test-job-token-secret",
-			OpenRouterSDKDefault: "1",
+			LLMProvider: "openrouter",
 			OpenRouterModel:      "test-model",
 			// QUB-<identity>: the app identity fields must
 			// survive the rerun path's handler.Config →
