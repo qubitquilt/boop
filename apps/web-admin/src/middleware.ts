@@ -33,7 +33,15 @@ async function hasValidAdminSession(token: string | undefined): Promise<boolean>
   if (!adminSecretKey || !token) return false;
   try {
     const { payload } = await jwtVerify(token, adminSecretKey, { algorithms: ["HS256"] });
-    return payload.platform_admin === true && typeof payload.sub === "string" && payload.sub !== "";
+    // The contract above says HS256 + unexpired, so an exp must exist:
+    // jose only checks a claim that is present. A token with no exp
+    // would otherwise verify forever.
+    return (
+      payload.platform_admin === true &&
+      typeof payload.sub === "string" &&
+      payload.sub !== "" &&
+      typeof payload.exp === "number"
+    );
   } catch {
     return false;
   }

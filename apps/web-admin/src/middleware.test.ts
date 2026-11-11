@@ -18,27 +18,45 @@ function request(pathname: string, cookie?: string): NextRequest {
   });
 }
 
-async function mintSession(claims: Record<string, unknown> = {}): Promise<string> {
-  return new SignJWT({ platform_admin: true, ...claims })
-    .setProtectedHeader({ alg: "HS256" })
-    .setSubject("user-1")
-    .setIssuedAt()
-    .setExpirationTime("1h")
-    .sign(TEST_KEY);
+/**
+ * Signs a token shaped like the receiver's mint. `subject: null` omits
+ * the sub claim, `expiration: null` omits exp, and `key` swaps the
+ * signing secret.
+ */
+async function sign(
+  claims: Record<string, unknown>,
+  options: {
+    subject?: string | null;
+    expiration?: string | null;
+    key?: Uint8Array;
+  } = {},
+): Promise<string> {
+  const { subject = "user-1", expiration = "1h", key = TEST_KEY } = options;
+  let token = new SignJWT(claims).setProtectedHeader({ alg: "HS256" }).setIssuedAt();
+  if (subject !== null) token = token.setSubject(subject);
+  if (expiration !== null) token = token.setExpirationTime(expiration);
+  return token.sign(key);
+}
+
+function mintSession(claims: Record<string, unknown> = {}): Promise<string> {
+  return sign({ platform_admin: true, ...claims });
 }
 
 function sessionCookie(token: string): string {
   return `boop_admin_session=${token}`;
 }
 
+function expectLoginBounce(res: Response, pathname: string): void {
+  expect(res.status).toBe(307);
+  expect(res.headers.get("location")).toBe(
+    `${ADMIN_URL}/login?return=${encodeURIComponent(pathname)}`,
+  );
+}
+
 describe("admin gate middleware", () => {
   test("no session bounces a gated path to /login?return=<path>", async () => {
     for (const pathname of ["/retrospectives", "/system", "/tenants/acme", "/settings/admins"]) {
-      const res = await middleware(request(pathname));
-      expect(res.status).toBe(307);
-      expect(res.headers.get("location")).toBe(
-        `${ADMIN_URL}/login?return=${encodeURIComponent(pathname)}`,
-      );
+      expectLoginBounce(await middleware(request(pathname)), pathname);
     }
   });
 
@@ -52,12 +70,33 @@ describe("admin gate middleware", () => {
     }
   });
 
-  test("a session without the platform_admin claim still bounces", async () => {
+  test("a token signed with a different secret bounces", async () => {
+    // Same claims, wrong key: proves the gate verifies the signature
+    // rather than decoding the payload.
+    const token = await sign(
+      { platform_admin: true },
+      { key: new TextEncoder().encode("some-other-secret-entirely") },
+    );
+    expectLoginBounce(
+      await middleware(request("/retrospectives", sessionCookie(token))),
+      "/retrospectives",
+    );
+  });
+
+  test("a session without the platform_admin claim bounces", async () => {
+    // Claim omitted, not false — an absent claim must not pass.
+    const token = await sign({});
+    expectLoginBounce(
+      await middleware(request("/retrospectives", sessionCookie(token))),
+      "/retrospectives",
+    );
+  });
+
+  test("a session with platform_admin false still bounces", async () => {
     const token = await mintSession({ platform_admin: false });
-    const res = await middleware(request("/retrospectives", sessionCookie(token)));
-    expect(res.status).toBe(307);
-    expect(res.headers.get("location")).toBe(
-      `${ADMIN_URL}/login?return=${encodeURIComponent("/retrospectives")}`,
+    expectLoginBounce(
+      await middleware(request("/retrospectives", sessionCookie(token))),
+      "/retrospectives",
     );
   });
 
@@ -68,8 +107,36 @@ describe("admin gate middleware", () => {
       .setIssuedAt(Math.floor(Date.now() / 1000) - 7200)
       .setExpirationTime(Math.floor(Date.now() / 1000) - 3600)
       .sign(TEST_KEY);
-    const res = await middleware(request("/retrospectives", sessionCookie(token)));
-    expect(res.status).toBe(307);
+    expectLoginBounce(
+      await middleware(request("/retrospectives", sessionCookie(token))),
+      "/retrospectives",
+    );
+  });
+
+  test("a correctly signed token with no exp bounces", async () => {
+    // jose only validates exp when present; the gate requires one, so
+    // an otherwise-valid token cannot live forever.
+    const token = await sign({ platform_admin: true }, { expiration: null });
+    expectLoginBounce(
+      await middleware(request("/retrospectives", sessionCookie(token))),
+      "/retrospectives",
+    );
+  });
+
+  test("a token with no sub bounces", async () => {
+    const token = await sign({ platform_admin: true }, { subject: null });
+    expectLoginBounce(
+      await middleware(request("/retrospectives", sessionCookie(token))),
+      "/retrospectives",
+    );
+  });
+
+  test("a token with an empty sub bounces", async () => {
+    const token = await sign({ platform_admin: true }, { subject: "" });
+    expectLoginBounce(
+      await middleware(request("/retrospectives", sessionCookie(token))),
+      "/retrospectives",
+    );
   });
 
   test("/login stays reachable without a session", async () => {
