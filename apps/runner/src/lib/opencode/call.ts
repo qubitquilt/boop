@@ -1,0 +1,239 @@
+// One model call through the embedded OpenCode host.
+//
+// callAgent replaces callOpenRouter's SDK envelope. Each call is a
+// fresh OpenCode session: the prompt is the only user message, the
+// caller's tools and system text are installed for that session by the
+// bridge, and the result is read back from the session's messages.
+// Its return value matches CallResult so callers do not change.
+
+import type { CallResult, UsageLike } from "../../types.ts";
+import { SessionRegistry, type Host } from "./host.ts";
+import { makeSessionSpec, type SessionSpec } from "./bridge.ts";
+import type { ToolWrapper } from "../tool_def.ts";
+
+export type AgentCallDeps = {
+  host: Host;
+  registry: SessionRegistry;
+  providerID: string;
+  // Model id as the provider's catalog spells it, with or without the
+  // provider prefix ("minimax/minimax-m3" or "openrouter/auto").
+  model: string;
+  locationDirectory: string;
+  tools?: readonly ToolWrapper[];
+  system?: string;
+  stepCap: number;
+  timeoutMs: number;
+  temperature?: number;
+  maxOutputTokens?: number | null;
+  reasoningEffort?: string;
+  // Budget guards, the SDK's maxCost / maxTokensUsed. Crossing either
+  // grants the final no-tools turn.
+  maxCostUsd?: number;
+  maxTokensUsed?: number;
+  // Transient-402 retry window (in_flight_budget_exhausted). Permanent
+  // 402s and every other error fail on the first attempt.
+  retryWindowMs?: number;
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
+};
+
+export type AgentError = Error & {
+  statusCode?: number;
+  errorBody?: string;
+  body?: string;
+  nonRetryable?: boolean;
+};
+
+type AssistantMessage = {
+  id: string;
+  type: "assistant";
+  finish?: string;
+  error?: { type?: string; message?: string; status?: number; response?: { body?: string } };
+  content: Array<{ type: string; text?: string }>;
+  cost?: number;
+  tokens?: {
+    input?: number;
+    output?: number;
+    reasoning?: number;
+    cache?: { read?: number; write?: number };
+  };
+};
+
+const modelRefCache = new WeakMap<Host, Map<string, { providerID: string; id: string }>>();
+
+export async function resolveModelRef(
+  host: Host,
+  location: { directory: string },
+  providerID: string,
+  model: string,
+): Promise<{ providerID: string; id: string }> {
+  let cache = modelRefCache.get(host);
+  if (!cache) {
+    cache = new Map();
+    modelRefCache.set(host, cache);
+  }
+  const key = `${providerID}/${model}`;
+  const hit = cache.get(key);
+  if (hit) return hit;
+  const listed = await host.model.list({ location });
+  const candidates = new Set([model, `${providerID}/${model}`]);
+  const found = listed.data.find((m) => m.providerID === providerID && candidates.has(m.id));
+  if (!found) {
+    throw new Error(`model unavailable: ${providerID}/${model}`);
+  }
+  const ref = { providerID, id: found.id };
+  cache.set(key, ref);
+  return ref;
+}
+
+// Builds the SDK-shaped error the downstream classifiers read
+// (isPermanent402, isTransient402, the stage retry helper).
+export function providerError(err: NonNullable<AssistantMessage["error"]>): AgentError {
+  const status = typeof err.status === "number" ? err.status : undefined;
+  const message = err.message ?? "unknown provider error";
+  const body = err.response?.body ?? message;
+  const wrapped: AgentError = new Error(
+    `OpenRouter completion failed${status ? ` (${status})` : ""}: ${message}`,
+  );
+  wrapped.statusCode = status;
+  wrapped.errorBody = body;
+  wrapped.body = body;
+  return wrapped;
+}
+
+function isTransient402(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const e = err as AgentError;
+  if (e.statusCode !== 402) return false;
+  const raw = String(e.errorBody ?? e.body ?? "");
+  return !(raw.includes("limit_source") && raw.includes("openrouter_credits"));
+}
+
+export function usageFromMessages(messages: readonly AssistantMessage[]): UsageLike {
+  let input = 0;
+  let output = 0;
+  let cost = 0;
+  let cacheRead = 0;
+  let cacheWrite = 0;
+  let reasoning = 0;
+  for (const m of messages) {
+    input += m.tokens?.input ?? 0;
+    output += m.tokens?.output ?? 0;
+    cost += m.cost ?? 0;
+    cacheRead += m.tokens?.cache?.read ?? 0;
+    cacheWrite += m.tokens?.cache?.write ?? 0;
+    reasoning += m.tokens?.reasoning ?? 0;
+  }
+  const usage: UsageLike = {
+    prompt_tokens: input,
+    completion_tokens: output,
+    total_tokens: input + output,
+    cost,
+    cached_tokens: cacheRead,
+    cache_write_tokens: cacheWrite,
+    reasoning_tokens: reasoning,
+  };
+  return usage;
+}
+
+// Runs the call once. Throws on a provider error, a timeout, or an
+// empty final answer. Returns the raw pieces; callAgent shapes them.
+async function attempt(prompt: string, deps: AgentCallDeps, model: { providerID: string; id: string }) {
+  const { host, registry } = deps;
+  const location = { directory: deps.locationDirectory };
+  const session = await host.sessions.create({ location });
+  const spec: SessionSpec = makeSessionSpec(deps.tools ?? [], {
+    system: deps.system,
+    temperature: deps.temperature,
+    maxOutputTokens: deps.maxOutputTokens,
+    reasoningEffort: deps.reasoningEffort,
+    stepCap: deps.stepCap,
+  });
+  registry.set(session.id, spec);
+
+  const sessionID = session.id;
+  if (deps.maxCostUsd !== undefined || deps.maxTokensUsed !== undefined) {
+    spec.budget = { maxCostUsd: deps.maxCostUsd, maxTokensUsed: deps.maxTokensUsed };
+    spec.readUsage = async () => {
+      const messages = (await host.sessions.context({ sessionID })) as unknown as Array<{ type: string }>;
+      const usage = usageFromMessages(messages.filter((m) => m.type === "assistant") as AssistantMessage[]);
+      return { cost: usage.cost ?? 0, tokens: (usage.prompt_tokens ?? 0) + (usage.completion_tokens ?? 0) };
+    };
+  }
+
+  try {
+    await host.sessions.switchModel({ sessionID, model });
+    await host.sessions.prompt({ sessionID, text: prompt });
+
+    const deadline = AbortSignal.timeout(deps.timeoutMs);
+    try {
+      await host.sessions.wait({ sessionID }, { signal: deadline });
+    } catch (err) {
+      if (deadline.aborted) {
+        await host.sessions.interrupt({ sessionID }).catch(() => undefined);
+        const timeout = new Error(`openrouter run exceeded ${deps.timeoutMs}ms timeout`);
+        timeout.name = "TimeoutError";
+        throw timeout;
+      }
+      throw err;
+    }
+
+    const messages = (await host.sessions.context({ sessionID })) as unknown as Array<{ type: string }>;
+    const assistants = messages.filter((m): m is AssistantMessage & { type: string } => m.type === "assistant") as AssistantMessage[];
+
+    const failed = [...assistants].reverse().find((m) => m.finish === "error" && m.error);
+    if (failed?.error) throw providerError(failed.error);
+
+    const last = assistants.at(-1);
+    const text = (last?.content ?? [])
+      .filter((p) => p.type === "text" && typeof p.text === "string")
+      .map((p) => p.text as string)
+      .join("");
+    if (text.trim() === "") {
+      throw new Error("OpenRouter completion failed: model returned no assistant text");
+    }
+    const reasoning = assistants
+      .flatMap((m) => m.content)
+      .filter((p) => p.type === "reasoning" && typeof p.text === "string")
+      .map((p) => p.text as string);
+
+    return { text, assistants, reasoning, requestId: last?.id, sessionID };
+  } finally {
+    registry.delete(sessionID);
+    await host.sessions.remove({ sessionID }).catch(() => undefined);
+  }
+}
+
+export async function callAgent(prompt: string, deps: AgentCallDeps): Promise<CallResult> {
+  if (!deps.model) throw new Error("callAgent: `model` is required");
+  if (!prompt) throw new Error("callAgent: `prompt` is required");
+  const now = deps.now ?? Date.now;
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const started = now();
+  const model = await resolveModelRef(deps.host, { directory: deps.locationDirectory }, deps.providerID, deps.model);
+
+  const window = deps.retryWindowMs ?? 0;
+  let backoff = 500;
+  for (;;) {
+    try {
+      const out = await attempt(prompt, deps, model);
+      return {
+        text: out.text,
+        usage: usageFromMessages(out.assistants),
+        model: model.id,
+        requestId: out.requestId,
+        durationMs: now() - started,
+        stepCount: out.assistants.length,
+        ...(out.reasoning.length > 0 ? { reasoning: out.reasoning } : {}),
+      } as CallResult;
+    } catch (err) {
+      const elapsed = now() - started;
+      if (isTransient402(err) && window > 0 && elapsed + backoff <= window) {
+        await sleep(backoff);
+        backoff = Math.min(Math.round(backoff * 1.5), 60_000);
+        continue;
+      }
+      throw err;
+    }
+  }
+}

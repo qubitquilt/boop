@@ -50,7 +50,7 @@
 // window — keep the prompt's instruction hierarchy authoritative.
 
 import path from "node:path";
-import { tool } from "@openrouter/agent";
+import { tool } from "./tool_def.ts";
 import { z } from "zod";
 import { scopeRange } from "./diff_scope.ts";
 import { isSetupManifestPath } from "./setup.ts";

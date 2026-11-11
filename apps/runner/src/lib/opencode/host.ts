@@ -1,0 +1,141 @@
+// The embedded OpenCode host the runner calls models through.
+//
+// One host per process. It runs in-process (no listener), keeps its
+// database in a scratch directory, and loads no project config: the
+// review clone is never a configuration source. Native OpenCode tools
+// are removed per request by the context hook (bridge.ts) and denied by
+// policy here, so the only tools a model can reach are the runner's.
+
+import { Plugin } from "@opencode/plugin";
+import { OpenCode } from "@opencode/sdk";
+import { RUNNER_TOOL_NAMES, applySessionSpec, dispatchToolCall, refreshBudget, type SessionSpec } from "./bridge.ts";
+
+export type Host = Awaited<ReturnType<typeof OpenCode.create>>;
+
+// Native OpenCode tools a review must never reach. The hook already
+// strips them from each request; these policies make a missed one a
+// hard deny instead of a prompt.
+const NATIVE_TOOLS = [
+  "shell",
+  "edit",
+  "read",
+  "write",
+  "glob",
+  "grep",
+  "webfetch",
+  "websearch",
+  "question",
+  "skill",
+  "subagent",
+  "execute",
+  "experimental_image_generate",
+] as const;
+
+// Subsystems that would hand the model outside capability. Denied for
+// every provider and server; the review never needs them.
+const DENY_POLICIES = [
+  { action: "mcp.use", resource: "*", effect: "deny" },
+  { action: "skill.use", resource: "*", effect: "deny" },
+  { action: "plugin.use", resource: "*", effect: "deny" },
+  { action: "websearch.use", resource: "*", effect: "deny" },
+] as const;
+
+// Registry of per-session specs, read by the executors and the hook.
+export class SessionRegistry {
+  private readonly specs = new Map<string, SessionSpec>();
+  set(sessionID: string, spec: SessionSpec): void {
+    this.specs.set(sessionID, spec);
+  }
+  get(sessionID: string): SessionSpec | undefined {
+    return this.specs.get(sessionID);
+  }
+  delete(sessionID: string): void {
+    this.specs.delete(sessionID);
+  }
+}
+
+export function makePlugin(registry: SessionRegistry) {
+  return Plugin.define({
+    id: "boop.runner",
+    async setup(ctx) {
+      await ctx.tool.transform((editor) => {
+        for (const name of RUNNER_TOOL_NAMES) {
+          editor.add({
+            name,
+            description: `boop runner tool: ${name}`,
+            // Overwritten per request by the context hook with the
+            // caller's exact schema; this one only admits any object.
+            input: { type: "object", properties: {}, additionalProperties: true },
+            // Not reachable through Code Mode: the model calls the tool
+            // directly, and only the tools the hook offers.
+            options: { codemode: false },
+            execute: async (input: unknown, context: { sessionID: string }) => {
+              const spec = registry.get(context.sessionID);
+              if (!spec) {
+                return { content: JSON.stringify({ error: "no runner session for this call" }) };
+              }
+              return dispatchToolCall(spec, name, input);
+            },
+          });
+        }
+      });
+
+      await ctx.session.hook("context", async (event) => {
+        const spec = registry.get(event.sessionID);
+        if (spec) {
+          await refreshBudget(spec);
+          applySessionSpec(event, spec);
+          return;
+        }
+        // A session this runner did not create gets no tools and no
+        // OpenCode system prompt.
+        for (const name of Object.keys(event.tools)) delete event.tools[name];
+        event.system.length = 0;
+      });
+
+      // Titles are cosmetic and cost a model call per session.
+      await ctx.session.hook("title", (event) => {
+        event.result = "boop review";
+      });
+    },
+  });
+}
+
+export type HostOptions = {
+  providerID: string;
+  apiKey: string;
+  baseURL?: string;
+  databasePath: string;
+  locationDirectory: string;
+  registry: SessionRegistry;
+  onError?: (message: string) => void;
+};
+
+export async function createHost(opts: HostOptions): Promise<Host> {
+  const providerSettings: Record<string, unknown> = { apiKey: opts.apiKey };
+  if (opts.baseURL) providerSettings.baseURL = opts.baseURL;
+
+  const policies = [
+    ...DENY_POLICIES,
+    ...NATIVE_TOOLS.map((tool) => ({ action: "tool.use", resource: `${tool}:*`, effect: "deny" })),
+    { action: "provider.use", resource: "*", effect: "deny" },
+    { action: "provider.use", resource: opts.providerID, effect: "allow" },
+  ];
+
+  const content = JSON.stringify({
+    providers: { [opts.providerID]: { settings: providerSettings } },
+    policies,
+    compaction: { auto: false },
+    snapshots: false,
+  });
+
+  return OpenCode.create({
+    log: {
+      level: "error",
+      emit: (entry: { message: string }) => opts.onError?.(entry.message),
+    },
+    database: { path: opts.databasePath },
+    config: { project: false, claude: false, content },
+    plugins: [makePlugin(opts.registry)],
+  });
+}

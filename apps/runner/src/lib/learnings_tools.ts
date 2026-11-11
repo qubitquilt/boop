@@ -8,7 +8,7 @@
 // lib/learnings.ts so that module stays pure text (parsers, TOC, caps,
 // the fetch adapter, the seed) with no agent-SDK import.
 
-import { tool } from "@openrouter/agent";
+import { tool } from "./tool_def.ts";
 import { z } from "zod";
 
 import {
