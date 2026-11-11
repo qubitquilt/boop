@@ -24,6 +24,7 @@ import {
   renderPriorAdjudicationsBlock,
 } from "./prior_findings.ts";
 import {
+  SKILLS,
   SKILL_NAMES,
   MAX_DISPATCH_SKILLS,
   configureResolvedSkills,
@@ -98,6 +99,12 @@ test("EXPERT_POOL exposes the experts pickExperts can return", () => {
   for (const name of seen) {
     assert.equal(typeof EXPERT_POOL[name], "function", `EXPERT_POOL[${name}] must be a function`);
   }
+});
+
+test("SKILLS is null-prototype so inherited names are not catalog entries", () => {
+  assert.equal(Object.getPrototypeOf(SKILLS), null);
+  assert.equal(SKILLS["constructor"], undefined);
+  assert.equal(SKILLS["__proto__"], undefined);
 });
 
 // --- runExperts --------------------------------------------------------

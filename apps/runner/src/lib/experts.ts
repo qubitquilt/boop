@@ -112,15 +112,15 @@ export function selectSkills(ranked: string[]): string[] {
 // BOOP_CUSTOM_SKILLS_JSON; the runner registers each as a
 // dispatchable skill without a file read.
 
-// This exported type alias marks null-prototype map intent; TypeScript's
+// This exported type alias marks null-prototype object intent; TypeScript's
 // structural Record type cannot enforce the runtime prototype. Construct maps
-// with newNullProtoRecord() to establish that runtime invariant.
-export type NullProtoRecordMap<T> = Record<string, T>;
+// with newNullProtoDict() to establish that runtime invariant.
+export type NullProtoDict<T> = Record<string, T>;
 
 // Lens and expert names are opaque dispatch keys, so `__proto__` is a
 // legitimate key that must not resolve through Object.prototype (GH-956).
-function newNullProtoRecord<T>(): NullProtoRecordMap<T> {
-  return Object.create(null) as NullProtoRecordMap<T>;
+function newNullProtoDict<T>(): NullProtoDict<T> {
+  return Object.create(null) as NullProtoDict<T>;
 }
 
 // parseCustomSkillsDoc decodes the custom-lens document: an
@@ -137,24 +137,24 @@ function newNullProtoRecord<T>(): NullProtoRecordMap<T> {
 // migrateV34 drops any that were stored before that rule.
 export function parseCustomSkillsDoc(
   raw: string | null | undefined,
-): { lenses: NullProtoRecordMap<CustomLens>; error: string } {
+): { lenses: NullProtoDict<CustomLens>; error: string } {
   if (typeof raw !== "string" || raw.trim() === "") {
-    return { lenses: newNullProtoRecord(), error: "" };
+    return { lenses: newNullProtoDict(), error: "" };
   }
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
-    return { lenses: newNullProtoRecord(), error: "not valid JSON" };
+    return { lenses: newNullProtoDict(), error: "not valid JSON" };
   }
   if (!Array.isArray(parsed)) {
-    return { lenses: newNullProtoRecord(), error: "not a JSON array of {name, prompt}" };
+    return { lenses: newNullProtoDict(), error: "not a JSON array of {name, prompt}" };
   }
   // GH-956: a null-prototype map keeps every lens name an ordinary
   // own key. With `{}`, a lens named `__proto__` goes through the
   // inherited setter, changes the map's prototype, and disappears
   // from Object.keys before dispatch.
-  const lenses: NullProtoRecordMap<CustomLens> = newNullProtoRecord();
+  const lenses: NullProtoDict<CustomLens> = newNullProtoDict();
   for (const entry of parsed) {
     if (!entry || typeof entry !== "object") continue;
     const name = (entry as { name?: unknown }).name;
@@ -1020,8 +1020,8 @@ export async function runExperts(
   const findings: Finding[] = [...snapshot.findings];
   const lensTelemetry: LensTelemetry[] = [...snapshot.lensTelemetry];
   const failed: Array<{ name: string; err: unknown }> = [...snapshot.failed];
-  // This is a null-prototype record at runtime; expert names may be `__proto__`.
-  const findingsByExpert: NullProtoRecordMap<Finding[]> = newNullProtoRecord();
+  // This is a null-prototype object at runtime; expert names may be `__proto__`.
+  const findingsByExpert: NullProtoDict<Finding[]> = newNullProtoDict();
   for (const [expert, rows] of Object.entries(snapshot.findingsByExpert || {})) {
     findingsByExpert[expert] = rows;
   }
@@ -1275,7 +1275,7 @@ export type DispatchSnapshot = {
   // re-filtering the flat list (which would silently
   // re-attribute findings without `f.expert`). Kept
   // alongside `findings` for backward compatibility.
-  findingsByExpert?: NullProtoRecordMap<Finding[]>;
+  findingsByExpert?: NullProtoDict<Finding[]>;
   // Per-expert cost rows. Same forward-compat as findings.
   lensTelemetry: LensTelemetry[];
   // Per-expert failures. Reshaped into the runExperts return
@@ -1290,7 +1290,7 @@ async function readDispatchSnapshot(deps: Deps): Promise<DispatchSnapshot> {
     const raw = await deps.fs.readFile(path, "utf8");
     if (typeof raw !== "string") return emptySnapshot();
     const parsed = JSON.parse(raw) as Partial<DispatchSnapshot>;
-    const findingsByExpert: NullProtoRecordMap<Finding[]> = newNullProtoRecord();
+    const findingsByExpert: NullProtoDict<Finding[]> = newNullProtoDict();
     if (parsed.findingsByExpert && typeof parsed.findingsByExpert === "object") {
       for (const [k, v] of Object.entries(parsed.findingsByExpert)) {
         if (Array.isArray(v)) findingsByExpert[k] = v as Finding[];
@@ -1363,7 +1363,7 @@ function emptySnapshot(): DispatchSnapshot {
   return {
     completed: [],
     findings: [],
-    findingsByExpert: newNullProtoRecord(),
+    findingsByExpert: newNullProtoDict(),
     lensTelemetry: [],
     failed: [],
   };

@@ -70,15 +70,13 @@ test("parseCustomSkillsDoc: decodes {name, prompt} entries and skips junk", () =
     "perf-sniffer": { name: "perf-sniffer", prompt: "check allocation paths" },
   });
 
-  const emptyDocs = [
-    parseCustomSkillsDoc("{bad"),
-    parseCustomSkillsDoc("{}"),
-    parseCustomSkillsDoc(null),
-  ];
-  assert.equal(emptyDocs[0]?.error, "not valid JSON");
-  assert.equal(emptyDocs[1]?.error, "not a JSON array of {name, prompt}");
-  assert.equal(emptyDocs[2]?.error, "");
-  for (const doc of emptyDocs) {
+  const badJson = parseCustomSkillsDoc("{bad");
+  const notArray = parseCustomSkillsDoc("{}");
+  const nullDoc = parseCustomSkillsDoc(null);
+  assert.equal(badJson.error, "not valid JSON");
+  assert.equal(notArray.error, "not a JSON array of {name, prompt}");
+  assert.equal(nullDoc.error, "");
+  for (const doc of [badJson, notArray, nullDoc]) {
     assert.equal(Object.getPrototypeOf(doc.lenses), null);
     assert.deepEqual(Object.keys(doc.lenses), []);
   }

@@ -140,6 +140,22 @@ test("workflow, custom experts, concurrent model calls and actual tool execution
   assert.ok(tools.every((tool) => !events.find((e) => e.span_id === tool.span_id && e.status === "failed")?.cost_usd));
 });
 
+test("a custom __proto__ lens is named as a custom expert event", async () => {
+  // SKILLS is a null-prototype catalog, so prototype names never look
+  // like built-in skills to expertEventName.
+  const { events, context } = recorder();
+  const deps = recordingDeps({
+    runEvents: context,
+    expertOverrides: {
+      ["__proto__"]: async () => ({ findings: [] }),
+    },
+  });
+  await runExperts(["__proto__"], fakeCtx, deps, {});
+  const expert = events.find((e) => e.kind === "expert" && e.status === "running");
+  assert.ok(expert, "the expert span was emitted");
+  assert.match(expert.name, /^custom-[0-9a-f]{16}$/);
+});
+
 test("macro and nested stages retain the exact workflow scope and stage pair", async () => {
   const { events, context } = recorder();
   const deps = recordingDeps({ runEvents: context });
