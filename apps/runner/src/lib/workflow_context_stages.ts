@@ -464,8 +464,11 @@ export async function rulesSubStage(
 
 // prNarrative, walkthrough, and classify all make model calls, so
 // they gate on the key the handshake minted.
-export async function apiKeyGate(state: State, _ctx: Ctx, _deps: Deps): Promise<GateResult> {
-  if (!state.providerApiKey) {
+export async function apiKeyGate(state: State, _ctx: Ctx, deps: Deps): Promise<GateResult> {
+  // A custom endpoint may legitimately have no key; the mounted
+  // provider config is the signal that a provider was configured.
+  const hasProfile = Boolean((deps.env?.BOOP_PROVIDER_CONFIG_PATH ?? "").trim());
+  if (!state.providerApiKey && !hasProfile) {
     return { ok: false, reason: "no model provider api key" };
   }
   return { ok: true };

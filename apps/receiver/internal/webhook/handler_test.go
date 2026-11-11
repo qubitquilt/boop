@@ -954,11 +954,11 @@ func TestBuildJobDeadlineFollowsReviewKind(t *testing.T) {
 		JobTokenSecret: "test-job-token-secret",
 	}
 	cases := []struct {
-		name           string
-		reviewNumber   string
+		name            string
+		reviewNumber    string
 		runnerResources string
-		want           int64
-		wantEnv        string
+		want            int64
+		wantEnv         string
 	}{
 		{"first review", "1", "", 1800, "1800"},
 		{"empty review number reads as first review", "", "", 1800, "1800"},
@@ -2554,5 +2554,48 @@ func TestSubmitJobCoreForwardsModelRoutingJSON(t *testing.T) {
 	}
 	if got != table {
 		t.Errorf("BOOP_MODEL_ROUTING_JSON = %q, want %q", got, table)
+	}
+}
+
+func TestBuildJobForwardsProviderBundle(t *testing.T) {
+	job, err := buildJob(templateVars{
+		Owner:              "o",
+		Repo:               "r",
+		Number:             "1",
+		SHA:                "0123456789abcdef",
+		SHA7:               "0123456",
+		BaseRef:            "main",
+		Image:              "img",
+		InstallationID:     "1",
+		ProviderConfigJSON: `{"provider":"openrouter","model":"minimax/minimax-m3"}`,
+		ProviderKey:        "sk-or-tenant",
+		JobTokenSecret:     "test-job-token-secret",
+	}, "dev-tools")
+	if err != nil {
+		t.Fatalf("buildJob: %v", err)
+	}
+	env := map[string]string{}
+	for _, e := range job.Spec.Template.Spec.Containers[0].Env {
+		env[e.Name] = e.Value
+	}
+	if got := env["BOOP_PROVIDER_CONFIG_PATH"]; got != providerMountPath+"/"+providerConfigFile {
+		t.Errorf("BOOP_PROVIDER_CONFIG_PATH = %q", got)
+	}
+	if got := env["BOOP_PROVIDER_KEY_PATH"]; got != providerMountPath+"/"+providerKeyFile {
+		t.Errorf("BOOP_PROVIDER_KEY_PATH = %q", got)
+	}
+	var mounted, sourced bool
+	for _, m := range job.Spec.Template.Spec.Containers[0].VolumeMounts {
+		if m.Name == providerVolume && m.MountPath == providerMountPath {
+			mounted = true
+		}
+	}
+	for _, v := range job.Spec.Template.Spec.Volumes {
+		if v.Name == providerVolume && v.Secret != nil && v.Secret.SecretName == tenantProviderSecretName(job.Name) {
+			sourced = true
+		}
+	}
+	if !mounted || !sourced {
+		t.Errorf("provider volume/mount missing (mount=%v sourced=%v)", mounted, sourced)
 	}
 }

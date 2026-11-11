@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
@@ -463,5 +465,40 @@ func TestParseLegacyIPv4(t *testing.T) {
 		if ip := parseLegacyIPv4(host); ip != nil {
 			t.Errorf("parseLegacyIPv4(%q) = %s, want nil", host, ip)
 		}
+	}
+}
+
+func TestTenantReviewProviderDecryptsTheSavedKey(t *testing.T) {
+	_, st, _ := newPhase12Fixture(t, phase12FixtureOpts{})
+	ctx := t.Context()
+	enc, err := kms.Seal(ctx, kms.NewNoop(), []byte("sk-tenant"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.UpsertProviderProfile(ctx, store.ProviderProfile{
+		TenantID: "acme", Slot: store.ProviderSlotReview, Provider: "openrouter",
+		Model: "minimax/minimax-m3", APIKeyEnc: enc, APIKeyFingerprint: "sha256:abc",
+		UpdatedBy: "github:1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h := &Handler{
+		store:       st,
+		kmsProvider: kms.NewNoop(),
+		logger:      slog.New(slog.NewJSONHandler(io.Discard, nil)),
+	}
+	bundle, err := h.TenantReviewProvider(ctx, "acme")
+	if err != nil {
+		t.Fatalf("bundle: %v", err)
+	}
+	if bundle.Key != "sk-tenant" {
+		t.Errorf("key = %q", bundle.Key)
+	}
+	var cfg map[string]string
+	if err := json.Unmarshal([]byte(bundle.ConfigJSON), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg["provider"] != "openrouter" || cfg["model"] != "minimax/minimax-m3" {
+		t.Errorf("config = %+v", cfg)
 	}
 }

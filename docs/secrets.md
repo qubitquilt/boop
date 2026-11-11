@@ -446,17 +446,20 @@ Tenant secrets are stored through an envelope: `boop:v2:` followed by
 the provider ciphertext. The receiver seals on every write and opens on
 every read; a blob without the envelope is legacy plaintext from the
 `noop` era. Tenant model-provider keys (`tenant_provider_profiles`) use
+`noop` era. Tenant model-provider keys (`tenant_provider_profiles`) use
 the same envelope and never leave the store on a read path. The startup
 backfill and the noop boot check cover that column too: a key written
 under `noop` is sealed on the next boot with a real provider, and a boot
 that would come up as `noop` over sealed profile keys fails like it does
-for sealed tenant secrets. Tenant input
-that already carries the `boop:v2:` prefix is rejected rather than passed
-through: `SealTenant` refuses it, because a stored blob is the only thing
-allowed to look sealed. `Seal` itself encrypts on every call, including a
-value that happens to begin with `boop:v2:`; sealed-ness is inferred only
-from the stored row during the one-time backfill, never from a
-caller-supplied value.
+for sealed tenant secrets. Tenant input that already carries the
+`boop:v2:` prefix is rejected rather than passed through: `SealTenant`
+refuses it, because a stored blob is the only thing allowed to look
+sealed. `Seal` itself encrypts on every call, including a value that
+happens to begin with `boop:v2:`; sealed-ness is inferred only from the
+stored row during the one-time backfill, never from a caller-supplied
+value. At submit time the receiver decrypts one profile and writes it to
+a per-Job Secret (`provider-config.json` + `provider-key`), mounted at
+`/secrets/provider`; the key never enters the Job spec or env values.
 
 Production uses OpenBao Transit:
 

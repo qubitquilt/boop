@@ -2027,14 +2027,26 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 	// surfaces the error) rather than silently downgrading
 	// the Job to the platform key while the tenant believes
 	// BYOK is active.
-	byokKey, byokErr := h.TenantOpenRouterKey(ctx, tenantID)
-	if byokErr != nil {
-		h.logger.Error("tenant BYOK key decrypted for job failed; refusing submit", "tenant", tenantID, "delivery", args.delivery, "err", byokErr)
-		// The run row is not yet written and no Job exists —
-		// the vectors are clean. GitHub's 5xx retry policy
-		// replays the delivery once the KMS issue clears; the
-		// on-demand POST answers 500 the same way.
-		return res, byokErr
+	// A saved review provider wins over the legacy platform/BYOK path.
+	// Its key is decrypted here; a failure fails the submission, never
+	// silently falling back.
+	providerBundle, providerErr := h.TenantReviewProvider(ctx, tenantID)
+	if providerErr != nil {
+		h.logger.Error("tenant provider decrypted for job failed; refusing submit", "tenant", tenantID, "delivery", args.delivery, "err", providerErr)
+		return res, providerErr
+	}
+	byokKey := ""
+	if providerBundle.ConfigJSON == "" {
+		var byokErr error
+		byokKey, byokErr = h.TenantOpenRouterKey(ctx, tenantID)
+		if byokErr != nil {
+			h.logger.Error("tenant BYOK key decrypted for job failed; refusing submit", "tenant", tenantID, "delivery", args.delivery, "err", byokErr)
+			// The run row is not yet written and no Job exists —
+			// the vectors are clean. GitHub's 5xx retry policy
+			// replays the delivery once the KMS issue clears; the
+			// on-demand POST answers 500 the same way.
+			return res, byokErr
+		}
 	}
 
 	job, err := buildJob(templateVars{
@@ -2146,6 +2158,8 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		// value is either "" (no stored key; the platform
 		// key applies) or the tenant's real key.
 		TenantOpenRouterKey: byokKey,
+		ProviderConfigJSON:  providerBundle.ConfigJSON,
+		ProviderKey:         providerBundle.Key,
 	}, h.cfg.TargetNamespace)
 	if err != nil {
 		// Base-ref or installation-id validation
@@ -2298,6 +2312,12 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 	// otherwise, and BOOP_OPENROUTER_API_KEY_PATH in the spec already
 	// points at whichever file applies. The write-and-rollback contract
 	// is shared with the rerun path (BOOP-294) — writeTenantKeySecretOrRollback.
+	if providerBundle.ConfigJSON != "" {
+		if err := h.writeTenantProviderSecretOrRollback(ctx, created, providerBundle.ConfigJSON, providerBundle.Key); err != nil {
+			h.logger.Error("create tenant provider secret", "delivery", args.delivery, "job", jobName, "err", err)
+			return res, err
+		}
+	}
 	if byokKey != "" {
 		if err := h.writeTenantKeySecretOrRollback(ctx, created, byokKey); err != nil {
 			h.logger.Error("create tenant key secret", "delivery", args.delivery, "job", jobName, "err", err)
@@ -2498,6 +2518,13 @@ type templateVars struct {
 	// but out of every rendered field is what makes that
 	// separation hold.
 	TenantOpenRouterKey string
+	// ProviderConfigJSON is the tenant's review provider profile
+	// ({provider, model, base_url, protocol}) and ProviderKey is its
+	// decrypted secret. Both ride a per-Job Secret; neither is rendered
+	// into the Job spec. Empty config keeps the legacy platform/BYOK
+	// path until the cutover.
+	ProviderConfigJSON string
+	ProviderKey        string
 }
 
 // resolveFeatureFlagsForSubmit resolves the tenant's

@@ -30,6 +30,9 @@ export type AgentCallDeps = {
   // OpenRouter request options (provider routing and the model
   // fallback chain), set only when the provider is openrouter.
   openRouterRequest?: OpenRouterRequest;
+  // A custom provider registers its model in the host config even when
+  // the catalog does not list it.
+  allowUnknownModel?: boolean;
   // Budget guards, the SDK's maxCost / maxTokensUsed. Crossing either
   // grants the final no-tools turn.
   maxCostUsd?: number;
@@ -73,6 +76,7 @@ export async function resolveModelRef(
   location: { directory: string },
   providerID: string,
   model: string,
+  allowUnknown = false,
 ): Promise<{ providerID: string; id: string }> {
   let cache = modelRefCache.get(host);
   if (!cache) {
@@ -85,10 +89,10 @@ export async function resolveModelRef(
   const listed = await host.model.list({ location });
   const candidates = new Set([model, `${providerID}/${model}`]);
   const found = listed.data.find((m) => m.providerID === providerID && candidates.has(m.id));
-  if (!found) {
+  if (!found && !allowUnknown) {
     throw new Error(`model unavailable: ${providerID}/${model}`);
   }
-  const ref = { providerID, id: found.id };
+  const ref = found ? { providerID, id: found.id } : { providerID, id: model };
   cache.set(key, ref);
   return ref;
 }
@@ -222,7 +226,13 @@ export async function callAgent(prompt: string, deps: AgentCallDeps): Promise<Ca
   const now = deps.now ?? Date.now;
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const started = now();
-  const model = await resolveModelRef(deps.host, { directory: deps.locationDirectory }, deps.providerID, deps.model);
+  const model = await resolveModelRef(
+    deps.host,
+    { directory: deps.locationDirectory },
+    deps.providerID,
+    deps.model,
+    deps.allowUnknownModel === true,
+  );
 
   const window = deps.retryWindowMs ?? 0;
   let backoff = 500;

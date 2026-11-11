@@ -18,6 +18,8 @@ export type ProviderConfig = {
   providerID: string;
   apiKey: string;
   baseURL?: string;
+  model?: string;
+  protocol?: string;
   label: string;
 };
 
@@ -31,11 +33,15 @@ export type Engine = {
 export function resolveProvider(env: Record<string, string | undefined>): ProviderConfig {
   const providerID = selectedProviderID(env);
   const baseURL = (env.BOOP_LLM_BASE_URL ?? "").trim() || undefined;
-  const apiKey = requireProviderKey(env, providerID);
+  // A custom endpoint may legitimately have no key; its mounted profile
+  // is the configuration signal.
+  const apiKey = requireProviderKey(env, providerID, providerID === "custom");
   return {
     providerID,
     apiKey,
     baseURL,
+    model: (env.OPENROUTER_MODEL ?? "").trim() || undefined,
+    protocol: (env.BOOP_LLM_PROTOCOL ?? "").trim() || undefined,
     label: providerID === "openrouter" ? "OpenRouter" : providerID === "opencode" ? "OpenCode" : providerID,
   };
 }
@@ -47,6 +53,8 @@ function keyOf(provider: ProviderConfig, env: Record<string, string | undefined>
   return [
     provider.providerID,
     provider.baseURL ?? "",
+    provider.model ?? "",
+    provider.protocol ?? "",
     provider.apiKey,
     env.BOOP_OPENCODE_DB ?? "",
     env.BOOP_OPENCODE_LOCATION ?? "",
@@ -70,6 +78,8 @@ async function build(provider: ProviderConfig, env: Record<string, string | unde
     providerID: provider.providerID,
     apiKey: provider.apiKey,
     baseURL: provider.baseURL,
+    model: provider.model,
+    protocol: provider.protocol,
     headers,
     databasePath,
     locationDirectory,

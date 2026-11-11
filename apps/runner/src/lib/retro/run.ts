@@ -118,10 +118,15 @@ export async function runRetroMode(deps: RetroRunDeps): Promise<void> {
   // file, any other provider from the env the Job injected.
   const providerID = selectedProviderID(deps.env);
   const providerEnv: Record<string, string | undefined> = { ...deps.env };
+  const hasProfile = (deps.env.BOOP_PROVIDER_CONFIG_PATH ?? "").trim() !== "";
   if (providerID === "openrouter") {
-    providerEnv.OPENROUTER_API_KEY = await readSecretFile("OPENROUTER_API_KEY", ctx.openrouterKeyPath, {
-      readFile: deps.readFileImpl ?? fsReadFile,
-    });
+    // A tenant provider profile already wrote the key into env during
+    // the handshake; the mounted file is the legacy path.
+    if (!hasProfile || !providerEnv.OPENROUTER_API_KEY) {
+      providerEnv.OPENROUTER_API_KEY = await readSecretFile("OPENROUTER_API_KEY", ctx.openrouterKeyPath, {
+        readFile: deps.readFileImpl ?? fsReadFile,
+      });
+    }
   } else {
     requireProviderKey(providerEnv, providerID);
   }

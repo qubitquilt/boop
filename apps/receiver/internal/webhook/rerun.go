@@ -435,11 +435,18 @@ func (h *Handler) CreateRerunJob(ctx context.Context, prior store.Run, reason st
 	// lookup errors) — resolves no key and keeps the platform key; the
 	// branch below surfaces when that downgrade is real.
 	var byokKey string
+	var providerBundle TenantProviderBundle
 	if prior.TenantID != "" {
 		var err error
-		byokKey, err = h.TenantOpenRouterKey(ctx, prior.TenantID)
+		providerBundle, err = h.TenantReviewProvider(ctx, prior.TenantID)
 		if err != nil {
-			return "", fmt.Errorf("tenant BYOK key for rerun: %w", err)
+			return "", fmt.Errorf("tenant provider for rerun: %w", err)
+		}
+		if providerBundle.ConfigJSON == "" {
+			byokKey, err = h.TenantOpenRouterKey(ctx, prior.TenantID)
+			if err != nil {
+				return "", fmt.Errorf("tenant BYOK key for rerun: %w", err)
+			}
 		}
 	} else if prior.InstallationID != 0 {
 		// BOOP-294 review O1: an empty tenant_id covers more than legacy
@@ -645,6 +652,8 @@ func (h *Handler) CreateRerunJob(ctx context.Context, prior store.Run, reason st
 		RunnerImage:         inlineRunnerImage(inline),
 		RunnerResources:     inlineRunnerResources(inline),
 		TenantOpenRouterKey: byokKey,
+		ProviderConfigJSON:  providerBundle.ConfigJSON,
+		ProviderKey:         providerBundle.Key,
 	}, h.cfg.TargetNamespace)
 	if err != nil {
 		return newName, fmt.Errorf("build rerun job: %w", err)
@@ -687,6 +696,12 @@ func (h *Handler) CreateRerunJob(ctx context.Context, prior store.Run, reason st
 	// not the env block. The write-and-rollback contract (fresh-context
 	// rollback included) is shared with the submit path — see
 	// writeTenantKeySecretOrRollback.
+	if providerBundle.ConfigJSON != "" {
+		if err := h.writeTenantProviderSecretOrRollback(ctx, created, providerBundle.ConfigJSON, providerBundle.Key); err != nil {
+			h.logger.Error("create tenant provider secret for rerun", "prior", prior.ID, "job", newName, "err", err)
+			return newName, err
+		}
+	}
 	if byokKey != "" {
 		if err := h.writeTenantKeySecretOrRollback(ctx, created, byokKey); err != nil {
 			h.logger.Error("create tenant key secret for rerun", "prior", prior.ID, "job", newName, "err", err)
