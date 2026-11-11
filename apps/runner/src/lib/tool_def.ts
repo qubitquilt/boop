@@ -2,7 +2,7 @@
 //
 // The agent tools (run_command, read_file, git_diff, code_search,
 // git_log, edit_file, read_learnings, edit_learnings) are defined here
-// instead of with the @openrouter/agent SDK. The shape is the one the
+// instead of with a provider SDK. The shape is the one the
 // SDK produced — `{ type: "function", function: { name, description,
 // inputSchema, execute, timeoutMs?, maxConcurrency? } }` — so
 // instrumentTools (run_events.ts) and the call adapter read it

@@ -158,7 +158,7 @@ export type Ctx = {
   // shape: an override that forwards just (ctx, deps) cannot
   // silently drop it.
   changedPaths?: readonly string[];
-  // stepCap → @openrouter/agent SDK stepCountIs() bound.
+  // stepCap → agent-loop step bound (lib/opencode/bridge.ts).
   stepCap: number;
   // STE polisher controls. Forwarded from loadConfig so the workflow
   // sub-stages can read them without re-parsing env. The polisher
@@ -564,7 +564,7 @@ export type Deps = {
   retries?: { skill: number; lens: number };
   // Per-call SDK overrides (Q1 2026 "let it fly"). The SDK
   // wrapper reads these off `deps` directly: `stepCap`
-  // caps the @openrouter/agent tool loop, `timeoutMs` is
+  // caps the agent tool loop, `timeoutMs` is
   // the per-call ceiling in ms. Surfaced as Deps fields so
   // a test can inject lower values without rebuilding the
   // env. Production wires them from ctx.stepCap /
@@ -1851,12 +1851,8 @@ export type CallDeps = {
   errlog?: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
 };
 
-// BOOP-56: aggregate usage across every model call in the
-// agent loop. Available on `@openrouter/agent` 0.9.0+ via
-// `ModelResult.getUsage()`. The local type catches up with
-// the SDK .d.ts so call sites don't need `as unknown as` casts.
-// Verified against `SessionUsageTotals` Zod schema in
-// `node_modules/@openrouter/agent/esm/lib/hooks-schemas.d.ts:87-95`.
+// BOOP-56: aggregate usage across every model call in the agent loop,
+// summed from the session's assistant messages (lib/opencode/call.ts).
 export type AggregateUsage = {
   inputTokens?: number;
   outputTokens?: number;

@@ -1,11 +1,9 @@
 // Agent tools for the boop reviewer.
 //
-// The SDK swap moved the runner from @openrouter/sdk's
-// single-shot chatSend to @openrouter/agent's callModel, which
-// natively auto-executes tools within the agent loop. The reviewer
-// gains the ability to run commands against the cloned PR (the
-// "running tests and whatnot" the team wanted) without the runner
-// hand-rolling a multi-turn tool loop.
+// The tools run inside the embedded OpenCode host: the model calls
+// them through a per-session tool set (lib/opencode/bridge.ts), and
+// the executors below are backend-neutral. The model can run the PR's
+// own tests and tooling without the runner hand-rolling a loop.
 //
 // Three tools are exposed to the experts and the narrator:
 //
