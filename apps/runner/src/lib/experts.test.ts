@@ -252,6 +252,50 @@ test("runExperts falls back to a real catalog entry for a caller-only non-functi
   }
 });
 
+test("runExperts ignores truthy non-function overrides instead of calling them", async () => {
+  const original = { ...EXPERT_POOL };
+  let catalogCalls = 0;
+  Object.assign(EXPERT_POOL, {
+    "truthy-fallback-entry": async () => {
+      catalogCalls++;
+      return { findings: [] };
+    },
+  });
+  const logs: string[] = [];
+  try {
+    const deps = {
+      expertOverrides: Object.fromEntries([
+        ["truthy-fallback-entry", "not-a-function"],
+        ["truthy-skip-entry", 42],
+      ]) as never,
+      log: (_stage: string, msg: string) => logs.push(msg),
+      errlog: () => {},
+    };
+    const result = await runExperts(
+      ["truthy-fallback-entry", "truthy-skip-entry"],
+      {},
+      deps,
+      {},
+    );
+
+    assert.equal(catalogCalls, 1, "the real catalog entry handles the fallback");
+    assert.deepEqual(result.freshRuns, ["truthy-fallback-entry"]);
+    assert.deepEqual(
+      result.failed.map((f) => f.name),
+      ["truthy-skip-entry"],
+    );
+    assert.ok(logs.includes("truthy-skip-entry skipped: no function in pool"));
+    assert.equal(
+      String((result.failed[0]?.err as Error)?.message).includes("is not a function"),
+      false,
+      "a truthy non-function override must never be invoked",
+    );
+  } finally {
+    for (const k of Object.keys(EXPERT_POOL)) delete EXPERT_POOL[k];
+    Object.assign(EXPERT_POOL, original);
+  }
+});
+
 test("runExperts concatenates findings from every expert", async () => {
   // The default experts are real LLM calls (QUB-95 +
   // multi-expert). For this test we inject canned experts

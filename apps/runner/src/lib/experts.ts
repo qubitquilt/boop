@@ -1099,6 +1099,7 @@ export async function runExperts(
     // Read both maps through own-key guards. A caller-only non-function
     // override for "__proto__" or "constructor" must skip/fall back, not
     // resolve an inherited Object.prototype member as the expert function.
+    // A truthy non-function override must also be ignored, never invoked.
     const override =
       deps.expertOverrides &&
       Object.prototype.hasOwnProperty.call(deps.expertOverrides, name)
@@ -1107,7 +1108,8 @@ export async function runExperts(
     const catalogFn = Object.prototype.hasOwnProperty.call(EXPERT_POOL, name)
       ? EXPERT_POOL[name]
       : undefined;
-    const fn = override || catalogFn;
+    const overrideFn = typeof override === "function" ? override : undefined;
+    const fn = overrideFn || catalogFn;
     if (!fn) {
       const err = new Error(`unknown expert: ${name}`);
       deps.log?.("expert", `${name} skipped: no function in pool`, { expert: name });
