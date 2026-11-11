@@ -2,6 +2,7 @@ import type { ExpertFn, ExpertOverrideValue } from "../types.ts";
 
 // callerEntries are merged caller names; tenantShadowed are non-function collisions kept as tenant functions.
 export type ExpertOverridesMerge = {
+  // Present maps have a null prototype so special names remain own keys.
   overrides: Record<string, ExpertOverrideValue> | undefined;
   tenant: string[];
   callerEntries: string[];

@@ -52,30 +52,29 @@ test("mergeExpertOverrides: a caller-only non-function keeps its own key for cat
   assert.deepEqual(merged.tenantShadowed, []);
 });
 
-test("mergeExpertOverrides: __proto__ keys stay own data keys", () => {
+test("mergeExpertOverrides: caller-only __proto__ is an own key on a null-prototype map", () => {
   const callerFn = fn();
-  const callerOnly = mergeExpertOverrides(undefined, {
-    ["__proto__"]: callerFn,
-  });
-  assert.ok(Object.keys(callerOnly.overrides || {}).includes("__proto__"));
-  assert.ok(Object.prototype.hasOwnProperty.call(callerOnly.overrides, "__proto__"));
-  assert.equal(callerOnly.overrides?.["__proto__"], callerFn);
-  assert.equal(Object.getPrototypeOf(callerOnly.overrides), null);
-  assert.deepEqual(callerOnly.callerEntries, ["__proto__"]);
+  const merged = mergeExpertOverrides(undefined, { ["__proto__"]: callerFn });
 
-  const tenantFn = fn();
-  const tenantOnly = mergeExpertOverrides(
-    { ["__proto__"]: tenantFn },
-    undefined,
-  );
-  assert.ok(Object.keys(tenantOnly.overrides || {}).includes("__proto__"));
-  assert.ok(Object.prototype.hasOwnProperty.call(tenantOnly.overrides, "__proto__"));
-  assert.equal(tenantOnly.overrides?.["__proto__"], tenantFn);
-  assert.equal(Object.getPrototypeOf(tenantOnly.overrides), null);
-  assert.deepEqual(tenantOnly.tenant, ["__proto__"]);
+  assert.ok(Object.keys(merged.overrides || {}).includes("__proto__"));
+  assert.ok(Object.prototype.hasOwnProperty.call(merged.overrides, "__proto__"));
+  assert.equal(merged.overrides?.["__proto__"], callerFn);
+  assert.equal(Object.getPrototypeOf(merged.overrides), null);
+  assert.deepEqual(merged.callerEntries, ["__proto__"]);
 });
 
-test("mergeExpertOverrides: a caller __proto__ function wins a tenant __proto__ collision", () => {
+test("mergeExpertOverrides: tenant-only __proto__ survives on a null-prototype map", () => {
+  const tenantFn = fn();
+  const merged = mergeExpertOverrides({ ["__proto__"]: tenantFn }, undefined);
+
+  assert.ok(Object.keys(merged.overrides || {}).includes("__proto__"));
+  assert.ok(Object.prototype.hasOwnProperty.call(merged.overrides, "__proto__"));
+  assert.equal(merged.overrides?.["__proto__"], tenantFn);
+  assert.equal(Object.getPrototypeOf(merged.overrides), null);
+  assert.deepEqual(merged.tenant, ["__proto__"]);
+});
+
+test("mergeExpertOverrides: caller __proto__ function wins tenant collision on a null-prototype map", () => {
   const tenantFn = fn();
   const callerFn = fn();
   const merged = mergeExpertOverrides(
@@ -85,7 +84,9 @@ test("mergeExpertOverrides: a caller __proto__ function wins a tenant __proto__ 
 
   assert.ok(Object.keys(merged.overrides || {}).includes("__proto__"));
   assert.ok(Object.prototype.hasOwnProperty.call(merged.overrides, "__proto__"));
+  // Identity proves caller assignment replaced the tenant function, not just retained an own key.
   assert.equal(merged.overrides?.["__proto__"], callerFn);
+  assert.notEqual(merged.overrides?.["__proto__"], tenantFn);
   assert.equal(Object.getPrototypeOf(merged.overrides), null);
   assert.deepEqual(merged.callerEntries, ["__proto__"]);
   assert.deepEqual(merged.tenantShadowed, []);
