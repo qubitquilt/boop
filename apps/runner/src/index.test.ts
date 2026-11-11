@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 
 import { run, buildOrchestratorLensRow } from "./index.ts";
 import { createCleanupRegistry, writeCredentialFile, writeGitconfig } from "./lib/git.ts";
-import type { FetchLike } from "./types.ts";
+import type { Ctx, FetchLike } from "./types.ts";
 
 // Integration tests for the runner pipeline.
 //
@@ -559,6 +559,52 @@ test("run: a caller-only non-function override is skipped, not rejected as unkno
     "the caller-only undefined entry is logged as a fallback-or-skip, not an override function",
   );
   assert.deepEqual(mergeLog.callerShadowedByTenant, []);
+});
+
+test("run: __proto__ tenant lens executes through production deps assembly (GH-956)", async () => {
+  const { calls, callOpenRouter } = recordingExpertCalls();
+  const logLines: string[] = [];
+  // Typed holder: generateWalkthrough assigns it during run().
+  let capturedCtx: Ctx | undefined = undefined;
+  const overrides = withoutInjectedExpertOverrides({
+    pickExperts: () => [],
+    callOpenRouter,
+    generateWalkthrough: async (ctx) => {
+      capturedCtx = ctx;
+      return { walkthrough: "(test fixture walkthrough)", telemetry: null };
+    },
+    logWriter: (line: string) => {
+      logLines.push(line);
+      return true;
+    },
+  });
+  const state = await run(
+    {
+      ...env,
+      BOOP_CUSTOM_SKILLS_JSON: JSON.stringify([
+        { name: "__proto__", prompt: "PROTO-LENS-PRODUCTION-BODY" },
+      ]),
+    },
+    overrides,
+  );
+
+  assert.ok(capturedCtx, "the real run reached walkthrough");
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(capturedCtx.customLenses, "__proto__"),
+    true,
+  );
+  assert.deepEqual(state.dispatchedExperts, ["__proto__"]);
+  const registered = logLines
+    .map((line) => JSON.parse(line))
+    .find((row) => row.msg === "custom lenses registered");
+  assert.deepEqual(registered?.names, ["__proto__"]);
+  const panel = logLines
+    .map((line) => JSON.parse(line))
+    .find((row) => row.msg === "picked experts");
+  assert.deepEqual(panel?.names, ["__proto__"]);
+  const expertCall = calls.find((call) => call.stage === "expert:__proto__");
+  assert.ok(expertCall, "the custom expert must execute through runReview's deps assembly");
+  assert.match(String(expertCall.system), /PROTO-LENS-PRODUCTION-BODY/);
 });
 
 // --- init mode ----------------------------------------------------------

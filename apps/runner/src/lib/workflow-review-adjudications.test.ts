@@ -369,7 +369,9 @@ test("dispatchSubStage drops unknown tenant skills with an errlog", async () => 
   const state: Record<string, unknown> = { openrouterApiKey: "fake" };
   const ctx = {
     ...fakeCtx,
-    defaultSkillSetJson: '["nope-1", "nope-2"]',
+    // "constructor" is inherited from Object.prototype on a plain
+    // SKILLS map; it must be dropped as unknown, not dispatched.
+    defaultSkillSetJson: '["nope-1", "nope-2", "constructor"]',
   };
   await runSubWorkflow(REVIEW_SUB_STAGES, ctx, deps, overrides as never, state as never);
   // Every requested name unknown → the classifier panel applies
@@ -377,7 +379,7 @@ test("dispatchSubStage drops unknown tenant skills with an errlog", async () => 
   assert.deepEqual(state.dispatchedExperts, ["classifier-pick"]);
   assert.equal(
     deps.calls.errlog.filter((l: { msg: string }) => l.msg === "unknown skill in tenant default set").length,
-    2,
+    3,
   );
 });
 

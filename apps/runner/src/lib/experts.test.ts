@@ -24,6 +24,7 @@ import {
   renderPriorAdjudicationsBlock,
 } from "./prior_findings.ts";
 import {
+  SKILLS,
   SKILL_NAMES,
   MAX_DISPATCH_SKILLS,
   configureResolvedSkills,
@@ -98,6 +99,12 @@ test("EXPERT_POOL exposes the experts pickExperts can return", () => {
   for (const name of seen) {
     assert.equal(typeof EXPERT_POOL[name], "function", `EXPERT_POOL[${name}] must be a function`);
   }
+});
+
+test("SKILLS is null-prototype so inherited names are not catalog entries", () => {
+  assert.equal(Object.getPrototypeOf(SKILLS), null);
+  assert.equal(SKILLS["constructor"], undefined);
+  assert.equal(SKILLS["__proto__"], undefined);
 });
 
 // --- runExperts --------------------------------------------------------
@@ -199,6 +206,101 @@ test("runExperts skips a caller-only __proto__ non-function instead of using Obj
     logEvents.includes("expert:__proto__ skipped: no function in pool"),
     "the skip branch must log the missing function; a reverted lookup would surface a TypeError",
   );
+});
+
+test("runExperts skips caller-only non-function __proto__ and constructor overrides", async () => {
+  // A plain-object pool lookup would return Object.prototype or Object
+  // for these names and try to call the inherited member as an expert.
+  for (const name of ["__proto__", "constructor"]) {
+    const logs: Array<{ msg: string }> = [];
+    const deps = {
+      expertOverrides: Object.fromEntries([[name, undefined]]),
+      log: (_stage: string, msg: string) => logs.push({ msg }),
+      errlog: () => {},
+    };
+    const result = await runExperts([name], {}, deps, {});
+
+    assert.deepEqual(result.failed.map((f) => f.name), [name]);
+    assert.equal(result.freshRuns.includes(name), false);
+    assert.ok(
+      logs.some((row) => row.msg === `${name} skipped: no function in pool`),
+      `${name} must be skipped before any call`,
+    );
+    assert.match(
+      String((result.failed[0]?.err as Error)?.message),
+      /unknown expert/,
+      `${name} must not resolve an inherited object as the expert function`,
+    );
+  }
+});
+
+test("runExperts falls back to a real catalog entry for a caller-only non-function override", async () => {
+  const original = { ...EXPERT_POOL };
+  let calls = 0;
+  Object.assign(EXPERT_POOL, {
+    "real-catalog-entry": async () => {
+      calls++;
+      return { findings: [] };
+    },
+  });
+  try {
+    const deps = {
+      expertOverrides: Object.fromEntries([["real-catalog-entry", undefined]]),
+      log: () => {},
+      errlog: () => {},
+    };
+    const result = await runExperts(["real-catalog-entry"], {}, deps, {});
+    assert.deepEqual(result.failed, []);
+    assert.equal(calls, 1, "the real catalog entry executes");
+    assert.ok(result.freshRuns.includes("real-catalog-entry"));
+  } finally {
+    for (const k of Object.keys(EXPERT_POOL)) delete EXPERT_POOL[k];
+    Object.assign(EXPERT_POOL, original);
+  }
+});
+
+test("runExperts ignores truthy non-function overrides instead of calling them", async () => {
+  const original = { ...EXPERT_POOL };
+  let catalogCalls = 0;
+  Object.assign(EXPERT_POOL, {
+    "truthy-fallback-entry": async () => {
+      catalogCalls++;
+      return { findings: [] };
+    },
+  });
+  const logs: string[] = [];
+  try {
+    const deps = {
+      expertOverrides: Object.fromEntries([
+        ["truthy-fallback-entry", "not-a-function"],
+        ["truthy-skip-entry", 42],
+      ]) as never,
+      log: (_stage: string, msg: string) => logs.push(msg),
+      errlog: () => {},
+    };
+    const result = await runExperts(
+      ["truthy-fallback-entry", "truthy-skip-entry"],
+      {},
+      deps,
+      {},
+    );
+
+    assert.equal(catalogCalls, 1, "the real catalog entry handles the fallback");
+    assert.deepEqual(result.freshRuns, ["truthy-fallback-entry"]);
+    assert.deepEqual(
+      result.failed.map((f) => f.name),
+      ["truthy-skip-entry"],
+    );
+    assert.ok(logs.includes("truthy-skip-entry skipped: no function in pool"));
+    assert.equal(
+      String((result.failed[0]?.err as Error)?.message).includes("is not a function"),
+      false,
+      "a truthy non-function override must never be invoked",
+    );
+  } finally {
+    for (const k of Object.keys(EXPERT_POOL)) delete EXPERT_POOL[k];
+    Object.assign(EXPERT_POOL, original);
+  }
 });
 
 test("runExperts concatenates findings from every expert", async () => {
@@ -1116,6 +1218,57 @@ test("runExperts writes the dispatch snapshot after each expert completes", asyn
     parsed.findings.map((f: { expert: string }) => f.expert).sort(),
     ["snap-a", "snap-b"],
   );
+});
+
+test("runExperts snapshots and resumes a __proto__ expert bucket", async () => {
+  // The expert name is an opaque key in findingsByExpert too. A plain
+  // `{}` starts with Object.prototype at that key, so the first finding
+  // cannot be appended; the null-prototype record must survive both
+  // snapshot serialization and the resume read.
+  const snapshotPath = "/snapshots/proto-expert.json";
+  const fsData: Record<string, string> = {};
+  let calls = 0;
+  const expertOverrides = Object.fromEntries([
+    ["__proto__", async () => {
+      calls++;
+      return {
+        findings: [{
+          id: "proto-snapshot-1",
+          expert: "__proto__",
+          severity: "info",
+          title: "prototype bucket",
+          body: "snapshot round-trip",
+        }],
+      };
+    }],
+  ]);
+  const deps = {
+    fs: {
+      readFile: async (path: string) => fsData[path] || "",
+      writeFile: async (path: string, body: string) => {
+        fsData[path] = typeof body === "string" ? body : body.toString("utf8");
+      },
+    },
+    log: () => {},
+    dispatchSnapshotPath: snapshotPath,
+    expertOverrides,
+  };
+
+  const first = await runExperts(["__proto__"], {}, deps, {});
+  const written = JSON.parse(fsData[snapshotPath] || "null");
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(written.findingsByExpert, "__proto__"),
+    true,
+    "snapshot JSON must contain an own __proto__ expert bucket",
+  );
+  assert.equal(written.findingsByExpert["__proto__"][0].id, "proto-snapshot-1");
+  assert.equal(first.findings.length, 1);
+
+  const resumed = await runExperts(["__proto__"], {}, deps, {});
+  assert.equal(calls, 1, "resume must use the completed snapshot, not rerun the expert");
+  assert.deepEqual(resumed.freshRuns, []);
+  assert.equal(resumed.findings[0]?.expert, "__proto__");
+  assert.equal(resumed.findings[0]?.id, "proto-snapshot-1");
 });
 
 test("runExperts skips experts already in the snapshot (in-flight-budget retry)", async (t) => {

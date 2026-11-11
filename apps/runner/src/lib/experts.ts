@@ -112,6 +112,17 @@ export function selectSkills(ranked: string[]): string[] {
 // BOOP_CUSTOM_SKILLS_JSON; the runner registers each as a
 // dispatchable skill without a file read.
 
+// This exported type alias marks null-prototype object intent; TypeScript's
+// structural Record type cannot enforce the runtime prototype. Construct
+// objects with newNullProtoDict() to establish that runtime invariant.
+export type NullProtoDict<T> = Record<string, T>;
+
+// Lens and expert names are opaque dispatch keys, so `__proto__` is a
+// legitimate key that must not resolve through Object.prototype (GH-956).
+function newNullProtoDict<T>(): NullProtoDict<T> {
+  return Object.create(null) as NullProtoDict<T>;
+}
+
 // parseCustomSkillsDoc decodes the custom-lens document: an
 // array of {name, prompt, model?, temperature?} objects.
 // Returns the lenses keyed by name, plus a non-empty `error`
@@ -126,20 +137,24 @@ export function selectSkills(ranked: string[]): string[] {
 // migrateV34 drops any that were stored before that rule.
 export function parseCustomSkillsDoc(
   raw: string | null | undefined,
-): { lenses: Record<string, CustomLens>; error: string } {
+): { lenses: NullProtoDict<CustomLens>; error: string } {
   if (typeof raw !== "string" || raw.trim() === "") {
-    return { lenses: {}, error: "" };
+    return { lenses: newNullProtoDict(), error: "" };
   }
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
-    return { lenses: {}, error: "not valid JSON" };
+    return { lenses: newNullProtoDict(), error: "not valid JSON" };
   }
   if (!Array.isArray(parsed)) {
-    return { lenses: {}, error: "not a JSON array of {name, prompt}" };
+    return { lenses: newNullProtoDict(), error: "not a JSON array of {name, prompt}" };
   }
-  const lenses: Record<string, CustomLens> = {};
+  // GH-956: a null-prototype map keeps every lens name an ordinary
+  // own key. With `{}`, a lens named `__proto__` goes through the
+  // inherited setter, changes the map's prototype, and disappears
+  // from Object.keys before dispatch.
+  const lenses: NullProtoDict<CustomLens> = newNullProtoDict();
   for (const entry of parsed) {
     if (!entry || typeof entry !== "object") continue;
     const name = (entry as { name?: unknown }).name;
@@ -369,6 +384,22 @@ export const EXPERT_POOL: Record<string, ExpertFn> = Object.fromEntries(
   SKILL_NAMES.map((name) => [name, ((ctx: Ctx, deps: Deps, shared?: ExpertShared) => defaultExpert(name, ctx, deps, shared)) as ExpertFn]),
 );
 
+type ResolvedExpert = { fn: ExpertFn | undefined; usesBuiltInSpanName: boolean };
+
+// resolveExpert is the one source of truth for dispatch and span naming.
+// An own function override wins; otherwise an own catalog entry is the
+// built-in; otherwise the caller skips the name.
+function resolveExpert(name: string, deps: Deps): ResolvedExpert {
+  const override = overrideExpert(name, deps);
+  const catalogExpert = Object.prototype.hasOwnProperty.call(EXPERT_POOL, name)
+    ? EXPERT_POOL[name]
+    : undefined;
+  return {
+    fn: override || catalogExpert,
+    usesBuiltInSpanName: Object.prototype.hasOwnProperty.call(SKILLS, name) && !override,
+  };
+}
+
 export function buildExpertPrompt(
   name: string,
   ctx: Ctx,
@@ -564,6 +595,17 @@ export function buildExpertPrompt(
   ].join("\n");
 }
 
+// Only an own function override replaces a catalog entry. Inherited
+// Object.prototype members and truthy non-functions are not experts.
+function overrideExpert(name: string, deps: Deps): ExpertFn | undefined {
+  const overrides = deps.expertOverrides;
+  if (!overrides || !Object.prototype.hasOwnProperty.call(overrides, name)) {
+    return undefined;
+  }
+  const value = overrides[name];
+  return typeof value === "function" ? value : undefined;
+}
+
 async function defaultExpert(
   name: string,
   ctx: Ctx,
@@ -575,8 +617,8 @@ async function defaultExpert(
   // skill has no catalog file, so the registry throw below must
   // not fire for it. Checked first also means a custom skill can
   // shadow a same-named catalog entry — tenant intent wins.
-  const override = deps.expertOverrides?.[name];
-  if (typeof override === "function") {
+  const override = overrideExpert(name, deps);
+  if (override) {
     return override(ctx, deps, shared);
   }
   const skillFileRel = skillFile(name);
@@ -1005,9 +1047,11 @@ export async function runExperts(
   const findings: Finding[] = [...snapshot.findings];
   const lensTelemetry: LensTelemetry[] = [...snapshot.lensTelemetry];
   const failed: Array<{ name: string; err: unknown }> = [...snapshot.failed];
-  const findingsByExpert: Record<string, Finding[]> = Object.fromEntries(
-    Object.entries(snapshot.findingsByExpert || {}),
-  );
+  // This is a null-prototype object at runtime; expert names may be `__proto__`.
+  const findingsByExpert: NullProtoDict<Finding[]> = newNullProtoDict();
+  for (const [expert, rows] of Object.entries(snapshot.findingsByExpert || {})) {
+    findingsByExpert[expert] = rows;
+  }
   for (const f of findings) {
     if (!f || !f.expert) continue;
     const bucket = findingsByExpert[f.expert] || [];
@@ -1079,10 +1123,7 @@ export async function runExperts(
       });
       continue;
     }
-    const catalogFn = Object.prototype.hasOwnProperty.call(EXPERT_POOL, name)
-      ? EXPERT_POOL[name]
-      : undefined;
-    const fn = deps.expertOverrides?.[name] || catalogFn;
+    const { fn, usesBuiltInSpanName } = resolveExpert(name, deps);
     if (!fn) {
       const err = new Error(`unknown expert: ${name}`);
       deps.log?.("expert", `${name} skipped: no function in pool`, { expert: name });
@@ -1104,7 +1145,7 @@ export async function runExperts(
     const expertSpan = startEventSpan(
       deps.runEvents,
       "expert",
-      expertEventName(name, Boolean(SKILLS[name]) && !deps.expertOverrides?.[name]),
+      expertEventName(name, usesBuiltInSpanName),
     );
     let expertFinished = false;
     try {
@@ -1248,7 +1289,7 @@ export type DispatchSnapshot = {
   // re-filtering the flat list (which would silently
   // re-attribute findings without `f.expert`). Kept
   // alongside `findings` for backward compatibility.
-  findingsByExpert?: Record<string, Finding[]>;
+  findingsByExpert?: NullProtoDict<Finding[]>;
   // Per-expert cost rows. Same forward-compat as findings.
   lensTelemetry: LensTelemetry[];
   // Per-expert failures. Reshaped into the runExperts return
@@ -1263,7 +1304,7 @@ async function readDispatchSnapshot(deps: Deps): Promise<DispatchSnapshot> {
     const raw = await deps.fs.readFile(path, "utf8");
     if (typeof raw !== "string") return emptySnapshot();
     const parsed = JSON.parse(raw) as Partial<DispatchSnapshot>;
-    const findingsByExpert: Record<string, Finding[]> = {};
+    const findingsByExpert: NullProtoDict<Finding[]> = newNullProtoDict();
     if (parsed.findingsByExpert && typeof parsed.findingsByExpert === "object") {
       for (const [k, v] of Object.entries(parsed.findingsByExpert)) {
         if (Array.isArray(v)) findingsByExpert[k] = v as Finding[];
@@ -1333,7 +1374,13 @@ async function writeDispatchSnapshot(deps: Deps, snapshot: DispatchSnapshot): Pr
 }
 
 function emptySnapshot(): DispatchSnapshot {
-  return { completed: [], findings: [], findingsByExpert: {}, lensTelemetry: [], failed: [] };
+  return {
+    completed: [],
+    findings: [],
+    findingsByExpert: newNullProtoDict(),
+    lensTelemetry: [],
+    failed: [],
+  };
 }
 
 export const defaultMetaReview: MetaReviewFn = async (

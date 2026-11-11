@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createRunEventSink, startEventSpan, type EventContext, type EventSink, type RunEvent } from "./run_events.ts";
 import { runStages, runSubWorkflow } from "./workflow.ts";
 import { runExperts } from "./experts.ts";
+import type { Deps } from "../types.ts";
 import { callOpenRouter } from "./openrouter/sdk.ts";
 import { buildAgentTools } from "./tools.ts";
 import { fakeCtx, fakeOctokit, fakeReview, recordingDeps } from "./workflow_test_helpers.ts";
@@ -138,6 +139,92 @@ test("workflow, custom experts, concurrent model calls and actual tool execution
     assert.ok(!payload.includes(sensitive), sensitive);
   }
   assert.ok(tools.every((tool) => !events.find((e) => e.span_id === tool.span_id && e.status === "failed")?.cost_usd));
+});
+
+test("a custom __proto__ lens is named as a custom expert event", async () => {
+  // SKILLS is a null-prototype catalog, so prototype names never look
+  // like built-in skills to expertEventName.
+  const { events, context } = recorder();
+  const deps = recordingDeps({
+    runEvents: context,
+    expertOverrides: {
+      ["__proto__"]: async () => ({ findings: [] }),
+    },
+  });
+  await runExperts(["__proto__"], fakeCtx, deps, {});
+  const expert = events.find((e) => e.kind === "expert" && e.status === "running");
+  assert.ok(expert, "the expert span was emitted");
+  assert.match(expert.name, /^custom-[0-9a-f]{16}$/);
+});
+
+test("a truthy non-function override on a built-in skill keeps its built-in event name", async () => {
+  // Dispatch ignores the non-function override and runs the real catalog
+  // expert; the span name must follow that same predicate.
+  const { events, context } = recorder();
+  const routerCalls: Array<{ stage?: unknown }> = [];
+  const deps = recordingDeps({
+    runEvents: context,
+    // Deliberately malformed runtime value: the cast models data that
+    // bypassed the typed seam, which is what the guard must reject.
+    expertOverrides: {
+      "silent-fallbacks": "not-a-function",
+    } as unknown as Deps["expertOverrides"],
+    callOpenRouter: async (_prompt: string, opts?: { stage?: unknown }) => {
+      routerCalls.push({ stage: opts?.stage });
+      return {
+        text: JSON.stringify({ findings: [] }),
+        model: "test-model",
+        usage: { prompt_tokens: 0, completion_tokens: 0, cost: 0 },
+      };
+    },
+  });
+  await runExperts(["silent-fallbacks"], fakeCtx, deps, {});
+  const expert = events.find((e) => e.kind === "expert" && e.status === "running");
+  const passed = events.find((e) => e.kind === "expert" && e.status === "passed");
+  assert.ok(expert, "the expert span was emitted");
+  assert.equal(expert.name, "silent-fallbacks");
+  assert.ok(passed, "the expert completed");
+  assert.equal(passed.name, "silent-fallbacks");
+  assert.deepEqual(routerCalls, [{ stage: "expert:silent-fallbacks" }]);
+  assert.equal(
+    events.some((e) => e.kind === "expert" && e.status === "failed"),
+    false,
+    "the malformed override did not fail the expert",
+  );
+});
+
+test("an inherited override does not replace the built-in catalog expert", async () => {
+  // A plain-object map can expose inherited entries. defaultExpert must
+  // ignore them just like dispatch does, even when the inherited value
+  // is a function.
+  const { events, context } = recorder();
+  let inheritedCalls = 0;
+  const inherited = async () => {
+    inheritedCalls++;
+    return { findings: [] };
+  };
+  const expertOverrides = Object.create({
+    "silent-fallbacks": inherited,
+  }) as Deps["expertOverrides"];
+  const routerCalls: Array<{ stage?: unknown }> = [];
+  const deps = recordingDeps({
+    runEvents: context,
+    expertOverrides,
+    callOpenRouter: async (_prompt: string, opts?: { stage?: unknown }) => {
+      routerCalls.push({ stage: opts?.stage });
+      return {
+        text: JSON.stringify({ findings: [] }),
+        model: "test-model",
+        usage: { prompt_tokens: 0, completion_tokens: 0, cost: 0 },
+      };
+    },
+  });
+  await runExperts(["silent-fallbacks"], fakeCtx, deps, {});
+  assert.equal(inheritedCalls, 0, "the inherited function must not be invoked");
+  assert.deepEqual(routerCalls, [{ stage: "expert:silent-fallbacks" }]);
+  const passed = events.find((e) => e.kind === "expert" && e.status === "passed");
+  assert.ok(passed, "the catalog expert completed");
+  assert.equal(passed.name, "silent-fallbacks");
 });
 
 test("macro and nested stages retain the exact workflow scope and stage pair", async () => {
