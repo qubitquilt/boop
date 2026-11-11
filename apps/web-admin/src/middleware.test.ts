@@ -11,6 +11,7 @@ const { middleware } = await import("./middleware");
 
 const TEST_KEY = new TextEncoder().encode(TEST_SECRET);
 const ADMIN_URL = "http://admin.test";
+const NOW = Math.floor(Date.now() / 1000);
 
 function request(pathname: string, cookie?: string): NextRequest {
   return new NextRequest(`${ADMIN_URL}${pathname}`, {
@@ -19,31 +20,33 @@ function request(pathname: string, cookie?: string): NextRequest {
 }
 
 /**
- * Signs a token shaped like the receiver's mint. `subject: null` omits
- * the sub claim, `expiration: null` omits exp, and `key` swaps the
- * signing secret.
+ * Signs exactly the claims it is given — no defaults. A claim the caller
+ * wants absent is simply left out of the object; there is no sentinel
+ * and no destructuring default to read as one. The receiver's mint
+ * always carries `sub` and `exp`, so the valid case passes both.
  */
 async function sign(
   claims: Record<string, unknown>,
-  options: {
-    subject?: string | null;
-    expiration?: string | null;
-    key?: Uint8Array;
-  } = {},
+  key: Uint8Array = TEST_KEY,
 ): Promise<string> {
-  const { subject = "user-1", expiration = "1h", key = TEST_KEY } = options;
-  let token = new SignJWT(claims).setProtectedHeader({ alg: "HS256" }).setIssuedAt();
-  if (subject !== null) token = token.setSubject(subject);
-  if (expiration !== null) token = token.setExpirationTime(expiration);
-  return token.sign(key);
+  return new SignJWT(claims).setProtectedHeader({ alg: "HS256" }).setIssuedAt().sign(key);
 }
 
 function mintSession(claims: Record<string, unknown> = {}): Promise<string> {
-  return sign({ platform_admin: true, ...claims });
+  return sign({
+    platform_admin: true,
+    sub: "user-1",
+    exp: NOW + 3600,
+    ...claims,
+  });
 }
 
 function sessionCookie(token: string): string {
   return `boop_admin_session=${token}`;
+}
+
+function base64url(value: unknown): string {
+  return Buffer.from(JSON.stringify(value)).toString("base64url");
 }
 
 function expectLoginBounce(res: Response, pathname: string): void {
@@ -74,9 +77,36 @@ describe("admin gate middleware", () => {
     // Same claims, wrong key: proves the gate verifies the signature
     // rather than decoding the payload.
     const token = await sign(
-      { platform_admin: true },
-      { key: new TextEncoder().encode("some-other-secret-entirely") },
+      { platform_admin: true, sub: "user-1", exp: NOW + 3600 },
+      new TextEncoder().encode("some-other-secret-entirely"),
     );
+    expectLoginBounce(
+      await middleware(request("/retrospectives", sessionCookie(token))),
+      "/retrospectives",
+    );
+  });
+
+  test("an unsigned alg:none token bounces", async () => {
+    // Hand-built because jose will not sign one. The payload is a
+    // perfectly valid admin session; only the algorithm is wrong.
+    const token = [
+      base64url({ alg: "none", typ: "JWT" }),
+      base64url({ platform_admin: true, sub: "user-1", exp: NOW + 3600 }),
+      "",
+    ].join(".");
+    expectLoginBounce(
+      await middleware(request("/retrospectives", sessionCookie(token))),
+      "/retrospectives",
+    );
+  });
+
+  test("an HS512 token signed with the right secret bounces", async () => {
+    // The gate pins HS256; a stronger algorithm is still not the one
+    // the receiver mints with.
+    const token = await new SignJWT({ platform_admin: true, sub: "user-1", exp: NOW + 3600 })
+      .setProtectedHeader({ alg: "HS512" })
+      .setIssuedAt()
+      .sign(TEST_KEY);
     expectLoginBounce(
       await middleware(request("/retrospectives", sessionCookie(token))),
       "/retrospectives",
@@ -85,7 +115,7 @@ describe("admin gate middleware", () => {
 
   test("a session without the platform_admin claim bounces", async () => {
     // Claim omitted, not false — an absent claim must not pass.
-    const token = await sign({});
+    const token = await sign({ sub: "user-1", exp: NOW + 3600 });
     expectLoginBounce(
       await middleware(request("/retrospectives", sessionCookie(token))),
       "/retrospectives",
@@ -101,12 +131,11 @@ describe("admin gate middleware", () => {
   });
 
   test("an expired session bounces", async () => {
-    const token = await new SignJWT({ platform_admin: true })
-      .setProtectedHeader({ alg: "HS256" })
-      .setSubject("user-1")
-      .setIssuedAt(Math.floor(Date.now() / 1000) - 7200)
-      .setExpirationTime(Math.floor(Date.now() / 1000) - 3600)
-      .sign(TEST_KEY);
+    const token = await sign({
+      platform_admin: true,
+      sub: "user-1",
+      exp: NOW - 3600,
+    });
     expectLoginBounce(
       await middleware(request("/retrospectives", sessionCookie(token))),
       "/retrospectives",
@@ -116,7 +145,7 @@ describe("admin gate middleware", () => {
   test("a correctly signed token with no exp bounces", async () => {
     // jose only validates exp when present; the gate requires one, so
     // an otherwise-valid token cannot live forever.
-    const token = await sign({ platform_admin: true }, { expiration: null });
+    const token = await sign({ platform_admin: true, sub: "user-1" });
     expectLoginBounce(
       await middleware(request("/retrospectives", sessionCookie(token))),
       "/retrospectives",
@@ -124,7 +153,7 @@ describe("admin gate middleware", () => {
   });
 
   test("a token with no sub bounces", async () => {
-    const token = await sign({ platform_admin: true }, { subject: null });
+    const token = await sign({ platform_admin: true, exp: NOW + 3600 });
     expectLoginBounce(
       await middleware(request("/retrospectives", sessionCookie(token))),
       "/retrospectives",
@@ -132,7 +161,7 @@ describe("admin gate middleware", () => {
   });
 
   test("a token with an empty sub bounces", async () => {
-    const token = await sign({ platform_admin: true }, { subject: "" });
+    const token = await sign({ platform_admin: true, sub: "", exp: NOW + 3600 });
     expectLoginBounce(
       await middleware(request("/retrospectives", sessionCookie(token))),
       "/retrospectives",
