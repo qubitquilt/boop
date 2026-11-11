@@ -8,7 +8,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-import { callAgent } from "./call.ts";
+import { callModel } from "./call.ts";
 import { closeEngine } from "./host.ts";
 import { startUpstream, type ModelRequest } from "../opencode/loop_upstream_test_helpers.ts";
 
@@ -16,7 +16,7 @@ test("a custom provider endpoint receives the profile's model", async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "boop-custom-"));
   const upstream = await startUpstream(() => ({ kind: "text", text: "DONE" }));
   try {
-    const result = await callAgent("review", {
+    const result = await callModel("review", {
       model: "my-model",
       env: {
         BOOP_LLM_PROVIDER: "custom",

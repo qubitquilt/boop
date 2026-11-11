@@ -61,7 +61,7 @@ import { parseFindingsRow } from "./table_row.ts";
 import { withStreamSink } from "./streams.ts";
 import { scanForSecrets } from "./decisions/new.ts";
 import { credentialEnvName, requireProviderKey, selectedProviderID } from "./llm/provider.ts";
-import { parseProviderProfile } from "./llm/profile.ts";
+import { applyProviderProfile } from "./llm/profile.ts";
 import { attachFindingCommentIds, computeInlineKeySet } from "./workflow_narrate_stages.ts";
 import type {
   Ctx,
@@ -179,55 +179,36 @@ export async function handshakeStage(ctx: Ctx, deps: Deps, overrides: Overrides,
     }
   }
   // A tenant provider profile (mounted by the receiver) wins over env.
-  // The config is public; the key is its sibling file.
-  const profilePath = (deps.env.BOOP_PROVIDER_CONFIG_PATH ?? "").trim();
-  if (profilePath) {
-    let raw: string;
-    try {
-      raw = String(await deps.fs.readFile(profilePath, "utf8"));
-    } catch (err) {
-      throw new Error(`read provider config at ${profilePath}: ${err instanceof Error ? err.message : String(err)}`);
-    }
-    const profile = parseProviderProfile(raw);
-    deps.env.BOOP_LLM_PROVIDER = profile.provider;
-    deps.env.OPENROUTER_MODEL = profile.model;
-    ctx.openrouterModel = profile.model;
-    if (profile.baseUrl) deps.env.BOOP_LLM_BASE_URL = profile.baseUrl;
-    else delete deps.env.BOOP_LLM_BASE_URL;
-    if (profile.protocol) deps.env.BOOP_LLM_PROTOCOL = profile.protocol;
-    else delete deps.env.BOOP_LLM_PROTOCOL;
+  // The helper fails closed on an unreadable config or key.
+  const applied = await applyProviderProfile({ env: deps.env, fs: deps.fs });
+  if (applied) {
+    ctx.openrouterModel = applied.model;
     deps.log("auth", "tenant provider profile", {
-      provider: profile.provider,
-      model: profile.model,
-      custom: profile.provider === "custom",
+      provider: applied.provider,
+      model: applied.model,
+      custom: applied.provider === "custom",
     });
   }
 
-  // The selected provider's credential. OpenRouter arrives as a
-  // mounted file (BOOP-40 / BOOP-293): the receiver picks WHICH file,
-  // the tenant's BYOK Secret or the platform one, and
+  // The selected provider's credential. Without a profile, OpenRouter
+  // arrives as a mounted file (BOOP-40 / BOOP-293): the receiver picks
+  // WHICH file, the tenant's BYOK Secret or the platform one, and
   // BOOP_OPENROUTER_API_KEY_PATH carries that pointer. There is no
   // env-var shortcut for it: a plaintext key in the Job spec lands in
-  // etcd. A provider profile mounts its key at BOOP_PROVIDER_KEY_PATH;
-  // a custom endpoint may have none.
+  // etcd.
   const providerID = selectedProviderID(deps.env);
-  const profileKeyPath = (deps.env.BOOP_PROVIDER_KEY_PATH ?? "").trim();
-  let providerKey: string;
-  if (providerID === "openrouter") {
-    providerKey = await readSecretFile(
-      "OPENROUTER_API_KEY",
-      profilePath ? profileKeyPath : ctx.openrouterKeyPath,
-      deps.fs,
-    );
-    deps.env.OPENROUTER_API_KEY = providerKey;
-  } else {
-    const varName = credentialEnvName(providerID);
-    if (profilePath && profileKeyPath) {
-      providerKey = await readSecretFile(varName, profileKeyPath, deps.fs);
+  let providerKey = applied?.key ?? "";
+  if (!applied) {
+    if (providerID === "openrouter") {
+      providerKey = await readSecretFile("OPENROUTER_API_KEY", ctx.openrouterKeyPath, deps.fs);
+      deps.env.OPENROUTER_API_KEY = providerKey;
     } else {
+      const varName = credentialEnvName(providerID);
       providerKey = requireProviderKey(deps.env, providerID, providerID === "custom");
+      if (providerKey) deps.env[varName] = providerKey;
     }
-    if (providerKey) deps.env[varName] = providerKey;
+  }
+  if (providerID !== "openrouter") {
     deps.log("auth", "model provider is not OpenRouter; Decisions and OpenRouter routing are off", {
       provider: providerID,
     });

@@ -10,7 +10,6 @@ import assert from "node:assert/strict";
 
 import { runRetroMode } from "./run.ts";
 import { buildRetroEvidenceOnline } from "./fetch.ts";
-import { loadConfig } from "../config.ts";
 import type { Ctx } from "../../types.ts";
 
 const DASH = "http://boop-receiver.test:8080";
@@ -231,7 +230,7 @@ describe("runRetroMode", () => {
         BOOP_OPENROUTER_API_KEY_PATH: path, OPENROUTER_API_KEY: "wrong-key",
       };
       const d = deps({
-        ctx: loadConfig(env),
+        ctx: ctx({ openrouterModel: "platform-default", openrouterKeyPath: path }),
         env,
         fetchImpl: stubFetch(fullRoutes(), []),
         readFileImpl: async (p: string) => { paths.push(p); return "mounted-key\n"; },
@@ -246,6 +245,58 @@ describe("runRetroMode", () => {
       assert.ok(keys.every((key) => key === "mounted-key"));
     });
   }
+
+  test("applies a mounted provider profile before selecting the key and model", async () => {
+    const reads: string[] = [];
+    const seen: Array<{ model: string; env: Record<string, string | undefined> }> = [];
+    const env = {
+      BOOP_RETRO_RUN_ID: "run-1",
+      OPENROUTER_MODEL: "platform-default",
+      BOOP_PROVIDER_CONFIG_PATH: "/secrets/provider/provider-config.json",
+      BOOP_PROVIDER_KEY_PATH: "/secrets/provider/provider-key",
+      BOOP_DASHBOARD_URL: DASH,
+      BOOP_DASHBOARD_TOKEN: TOKEN,
+    };
+    const d = deps({
+      ctx: ctx({ openrouterModel: "platform-default" }),
+      env,
+      fetchImpl: stubFetch(fullRoutes(), []),
+      readFileImpl: async (p: string) => {
+        reads.push(p);
+        if (p.endsWith("provider-config.json")) {
+          return JSON.stringify({ provider: "opencode", model: "opencode/jev-1.13" });
+        }
+        if (p.endsWith("provider-key")) return "oc-key";
+        throw new Error(`unexpected read ${p}`);
+      },
+      callModel: (async (_prompt: string, callDeps: { model: string; env: Record<string, string | undefined> }) => {
+        seen.push({ model: callDeps.model, env: callDeps.env });
+        return { text: '{"verdicts":[],"notes":{},"observations":[]}', usage: { inputTokens: 1, outputTokens: 1, cost: 0.01 }, model: callDeps.model, durationMs: 1, stepCount: 1 };
+      }) as never,
+    });
+    await runRetroMode(d.deps);
+    assert.ok(seen.length > 0);
+    assert.ok(seen.every((s) => s.model === "opencode/jev-1.13"), "profile model must win");
+    assert.ok(seen.every((s) => s.env.OPENCODE_API_KEY === "oc-key"), "profile key must be used");
+    assert.equal(reads.includes("/secrets/openrouter-api-key"), false, "platform key file must not be read");
+  });
+
+  test("fails closed when a mounted provider profile cannot be read", async () => {
+    const d = deps({
+      env: {
+        BOOP_RETRO_RUN_ID: "run-1",
+        BOOP_PROVIDER_CONFIG_PATH: "/secrets/provider/provider-config.json",
+        BOOP_DASHBOARD_URL: DASH,
+        BOOP_DASHBOARD_TOKEN: TOKEN,
+      },
+      fetchImpl: stubFetch(fullRoutes(), []),
+      readFileImpl: async (p: string) => {
+        if (p.endsWith("provider-config.json")) throw new Error("missing mount");
+        return "key";
+      },
+    });
+    await assert.rejects(runRetroMode(d.deps), /read provider config.*missing mount/);
+  });
 
   test("fails instead of falling back when the selected key cannot be read", async () => {
     const d = deps({

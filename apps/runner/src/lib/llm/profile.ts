@@ -1,3 +1,7 @@
+import { credentialEnvName } from "./provider.ts";
+import { readSecretFile } from "../security.ts";
+import type { FsLike } from "../../types.ts";
+
 // The tenant provider profile the receiver mounts for a Job.
 //
 // Shape (written by the receiver, never generated from env):
@@ -49,4 +53,49 @@ export function parseProviderProfile(raw: string): ProviderProfile {
     ...(baseUrl ? { baseUrl } : {}),
     ...(protocol ? { protocol } : {}),
   };
+}
+export type AppliedProviderProfile = {
+  provider: string;
+  model: string;
+  key: string;
+};
+
+/**
+ * Load and apply the mounted tenant profile to the run env. Returns null
+ * when the Job carries no profile (the legacy platform/BYOK path). A
+ * mounted profile that cannot be read, parsed, or keyed fails closed.
+ */
+export async function applyProviderProfile(args: {
+  env: Record<string, string | undefined>;
+  fs: Pick<FsLike, "readFile">;
+}): Promise<AppliedProviderProfile | null> {
+  const { env, fs } = args;
+  const configPath = (env.BOOP_PROVIDER_CONFIG_PATH ?? "").trim();
+  if (!configPath) return null;
+  let raw: string;
+  try {
+    raw = String(await fs.readFile(configPath, "utf8"));
+  } catch (err) {
+    throw new Error(
+      `read provider config at ${configPath}: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+  const profile = parseProviderProfile(raw);
+  env.BOOP_LLM_PROVIDER = profile.provider;
+  env.OPENROUTER_MODEL = profile.model;
+  if (profile.baseUrl) env.BOOP_LLM_BASE_URL = profile.baseUrl;
+  else delete env.BOOP_LLM_BASE_URL;
+  if (profile.protocol) env.BOOP_LLM_PROTOCOL = profile.protocol;
+  else delete env.BOOP_LLM_PROTOCOL;
+
+  const keyPath = (env.BOOP_PROVIDER_KEY_PATH ?? "").trim();
+  let key = "";
+  if (keyPath) {
+    key = await readSecretFile(credentialEnvName(profile.provider), keyPath, fs);
+  }
+  if (!key && profile.provider !== "custom") {
+    throw new Error(`${credentialEnvName(profile.provider)} is not set for the mounted provider profile`);
+  }
+  if (key) env[credentialEnvName(profile.provider)] = key;
+  return { provider: profile.provider, model: profile.model, key };
 }

@@ -438,15 +438,9 @@ func (h *Handler) CreateRerunJob(ctx context.Context, prior store.Run, reason st
 	var providerBundle TenantProviderBundle
 	if prior.TenantID != "" {
 		var err error
-		providerBundle, err = h.TenantReviewProvider(ctx, prior.TenantID)
+		providerBundle, byokKey, err = h.resolveReviewCredentials(ctx, prior.TenantID)
 		if err != nil {
 			return "", fmt.Errorf("tenant provider for rerun: %w", err)
-		}
-		if providerBundle.ConfigJSON == "" {
-			byokKey, err = h.TenantOpenRouterKey(ctx, prior.TenantID)
-			if err != nil {
-				return "", fmt.Errorf("tenant BYOK key for rerun: %w", err)
-			}
 		}
 	} else if prior.InstallationID != 0 {
 		// BOOP-294 review O1: an empty tenant_id covers more than legacy

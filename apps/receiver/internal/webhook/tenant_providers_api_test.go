@@ -477,7 +477,8 @@ func TestTenantReviewProviderDecryptsTheSavedKey(t *testing.T) {
 	}
 	if _, err := st.UpsertProviderProfile(ctx, store.ProviderProfile{
 		TenantID: "acme", Slot: store.ProviderSlotReview, Provider: "openrouter",
-		Model: "minimax/minimax-m3", APIKeyEnc: enc, APIKeyFingerprint: "sha256:abc",
+		Model: "minimax/minimax-m3", BaseURL: "https://llm.example/v1", Protocol: "openai-compatible",
+		APIKeyEnc: enc, APIKeyFingerprint: "sha256:abc",
 		UpdatedBy: "github:1",
 	}); err != nil {
 		t.Fatal(err)
@@ -498,7 +499,8 @@ func TestTenantReviewProviderDecryptsTheSavedKey(t *testing.T) {
 	if err := json.Unmarshal([]byte(bundle.ConfigJSON), &cfg); err != nil {
 		t.Fatal(err)
 	}
-	if cfg["provider"] != "openrouter" || cfg["model"] != "minimax/minimax-m3" {
+	if cfg["provider"] != "openrouter" || cfg["model"] != "minimax/minimax-m3" ||
+		cfg["base_url"] != "https://llm.example/v1" || cfg["protocol"] != "openai-compatible" {
 		t.Errorf("config = %+v", cfg)
 	}
 }

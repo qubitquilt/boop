@@ -30,6 +30,7 @@ import { callModel } from "../llm/call.ts";
 import { RETRO_RUBRIC_FILE } from "../config.ts";
 import { readSecretFile } from "../security.ts";
 import { requireProviderKey, selectedProviderID } from "../llm/provider.ts";
+import { applyProviderProfile } from "../llm/profile.ts";
 import type { Ctx, FetchLike } from "../../types.ts";
 
 export type RetroRunDeps = {
@@ -72,6 +73,21 @@ export async function runRetroMode(deps: RetroRunDeps): Promise<void> {
   };
 
   await postStatus("running");
+
+  // Retro does not run the review handshake; apply the mounted tenant
+  // profile here so the model, provider, and key match the Job.
+  const appliedProfile = await applyProviderProfile({
+    env: deps.env,
+    fs: { readFile: deps.readFileImpl ?? fsReadFile },
+  });
+  if (appliedProfile) {
+    deps.ctx.openrouterModel = appliedProfile.model;
+    log("retro", "tenant provider profile", {
+      provider: appliedProfile.provider,
+      model: appliedProfile.model,
+      custom: appliedProfile.provider === "custom",
+    });
+  }
 
   // --- fetch -------------------------------------------------------------
   let evidence: RetroEvidence;
@@ -128,7 +144,7 @@ export async function runRetroMode(deps: RetroRunDeps): Promise<void> {
       });
     }
   } else {
-    requireProviderKey(providerEnv, providerID);
+    requireProviderKey(providerEnv, providerID, providerID === "custom");
   }
 
   const analysis: RetroAnalysis = await analyzeRun(evidence, {

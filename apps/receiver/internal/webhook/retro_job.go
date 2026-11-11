@@ -305,16 +305,9 @@ func (h *Handler) submitRetrospectiveJob(ctx context.Context, v templateVars, c 
 	if h.kube == nil {
 		return fmt.Errorf("retro job: no kube client")
 	}
-	bundle, err := h.TenantReviewProvider(ctx, c.TenantID)
+	bundle, key, err := h.resolveReviewCredentials(ctx, c.TenantID)
 	if err != nil {
-		return fmt.Errorf("tenant provider for retro: %w", err)
-	}
-	key := ""
-	if bundle.ConfigJSON == "" {
-		key, err = h.TenantOpenRouterKey(ctx, c.TenantID)
-		if err != nil {
-			return fmt.Errorf("tenant BYOK key for retro: %w", err)
-		}
+		return fmt.Errorf("tenant provider credentials for retro: %w", err)
 	}
 	v.TenantOpenRouterKey = key
 	v.ProviderConfigJSON = bundle.ConfigJSON

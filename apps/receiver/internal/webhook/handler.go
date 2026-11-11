@@ -2030,23 +2030,14 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 	// A saved review provider wins over the legacy platform/BYOK path.
 	// Its key is decrypted here; a failure fails the submission, never
 	// silently falling back.
-	providerBundle, providerErr := h.TenantReviewProvider(ctx, tenantID)
+	providerBundle, byokKey, providerErr := h.resolveReviewCredentials(ctx, tenantID)
 	if providerErr != nil {
-		h.logger.Error("tenant provider decrypted for job failed; refusing submit", "tenant", tenantID, "delivery", args.delivery, "err", providerErr)
+		h.logger.Error("tenant provider credentials failed; refusing submit", "tenant", tenantID, "delivery", args.delivery, "err", providerErr)
+		// The run row is not yet written and no Job exists — the
+		// vectors are clean. GitHub's 5xx retry policy replays the
+		// delivery once the KMS issue clears; the on-demand POST
+		// answers 500 the same way.
 		return res, providerErr
-	}
-	byokKey := ""
-	if providerBundle.ConfigJSON == "" {
-		var byokErr error
-		byokKey, byokErr = h.TenantOpenRouterKey(ctx, tenantID)
-		if byokErr != nil {
-			h.logger.Error("tenant BYOK key decrypted for job failed; refusing submit", "tenant", tenantID, "delivery", args.delivery, "err", byokErr)
-			// The run row is not yet written and no Job exists —
-			// the vectors are clean. GitHub's 5xx retry policy
-			// replays the delivery once the KMS issue clears; the
-			// on-demand POST answers 500 the same way.
-			return res, byokErr
-		}
 	}
 
 	job, err := buildJob(templateVars{

@@ -564,3 +564,21 @@ func (h *Handler) TenantReviewProvider(ctx context.Context, tenantID string) (Te
 	}
 	return bundle, nil
 }
+
+// resolveReviewCredentials applies the profile-first / BYOK-fallback
+// precedence once for every submit surface. A profile key failure is
+// returned as-is; callers fail the submission.
+func (h *Handler) resolveReviewCredentials(ctx context.Context, tenantID string) (TenantProviderBundle, string, error) {
+	bundle, err := h.TenantReviewProvider(ctx, tenantID)
+	if err != nil {
+		return TenantProviderBundle{}, "", err
+	}
+	if bundle.ConfigJSON != "" {
+		return bundle, "", nil
+	}
+	key, err := h.TenantOpenRouterKey(ctx, tenantID)
+	if err != nil {
+		return TenantProviderBundle{}, "", err
+	}
+	return bundle, key, nil
+}
