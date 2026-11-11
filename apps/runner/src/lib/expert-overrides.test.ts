@@ -52,6 +52,45 @@ test("mergeExpertOverrides: a caller-only non-function keeps its own key for cat
   assert.deepEqual(merged.tenantShadowed, []);
 });
 
+test("mergeExpertOverrides: __proto__ keys stay own data keys", () => {
+  const callerFn = fn();
+  const callerOnly = mergeExpertOverrides(undefined, {
+    ["__proto__"]: callerFn,
+  });
+  assert.ok(Object.keys(callerOnly.overrides || {}).includes("__proto__"));
+  assert.ok(Object.prototype.hasOwnProperty.call(callerOnly.overrides, "__proto__"));
+  assert.equal(callerOnly.overrides?.["__proto__"], callerFn);
+  assert.equal(Object.getPrototypeOf(callerOnly.overrides), null);
+  assert.deepEqual(callerOnly.callerEntries, ["__proto__"]);
+
+  const tenantFn = fn();
+  const tenantOnly = mergeExpertOverrides(
+    { ["__proto__"]: tenantFn },
+    undefined,
+  );
+  assert.ok(Object.keys(tenantOnly.overrides || {}).includes("__proto__"));
+  assert.ok(Object.prototype.hasOwnProperty.call(tenantOnly.overrides, "__proto__"));
+  assert.equal(tenantOnly.overrides?.["__proto__"], tenantFn);
+  assert.equal(Object.getPrototypeOf(tenantOnly.overrides), null);
+  assert.deepEqual(tenantOnly.tenant, ["__proto__"]);
+});
+
+test("mergeExpertOverrides: a caller __proto__ function wins a tenant __proto__ collision", () => {
+  const tenantFn = fn();
+  const callerFn = fn();
+  const merged = mergeExpertOverrides(
+    { ["__proto__"]: tenantFn },
+    { ["__proto__"]: callerFn },
+  );
+
+  assert.ok(Object.keys(merged.overrides || {}).includes("__proto__"));
+  assert.ok(Object.prototype.hasOwnProperty.call(merged.overrides, "__proto__"));
+  assert.equal(merged.overrides?.["__proto__"], callerFn);
+  assert.equal(Object.getPrototypeOf(merged.overrides), null);
+  assert.deepEqual(merged.callerEntries, ["__proto__"]);
+  assert.deepEqual(merged.tenantShadowed, []);
+});
+
 test("mergeExpertOverrides: neither source keeps production's absent field", () => {
   const merged = mergeExpertOverrides(undefined, undefined);
   assert.equal(merged.overrides, undefined);

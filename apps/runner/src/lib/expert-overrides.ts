@@ -25,7 +25,12 @@ export function mergeExpertOverrides(
     return { overrides: undefined, tenant: [], callerEntries: [], tenantShadowed: [] };
   }
 
-  const overrides: Record<string, ExpertOverrideValue> = { ...tenantMap };
+  // Null-prototype map: assigning "__proto__" must create an own key,
+  // not mutate the prototype and silently drop the caller override.
+  const overrides: Record<string, ExpertOverrideValue> = Object.assign(
+    Object.create(null) as Record<string, ExpertOverrideValue>,
+    tenantMap,
+  );
   const callerEntries: string[] = [];
   const tenantShadowed = callerNames.filter((name) =>
     Object.prototype.hasOwnProperty.call(tenantMap, name) &&
