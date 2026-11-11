@@ -233,6 +233,98 @@ func TestFeedbackPost_BodyShape(t *testing.T) {
 	}
 }
 
+// GH-958: a malformed --finding must be a usage error before any
+// request reaches the receiver. The old fmt.Sscanf parse silently
+// coerced "3x" to 3 and dropped "abc", which recorded feedback
+// against the wrong finding or the whole run.
+func TestFeedbackPost_RejectsMalformedFinding(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("receiver got %s %s; a malformed --finding must not send a request", r.Method, r.URL.Path)
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer srv.Close()
+	t.Setenv("BOOP_API_URL", srv.URL)
+	newSessionFixture(t, "acme", "member")
+
+	for _, value := range []string{"abc", "3x", "0", "-1", "+3"} {
+		t.Run(value, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			c := &cli{stdout: &stdout, stderr: &stderr}
+			err := runMain(c, []string{"feedback", "post", "run-1",
+				"--rating", "2", "--category", "noisy", "--finding", value})
+			if err == nil {
+				t.Fatalf("--finding %q must be a usage error", value)
+			}
+			if !strings.Contains(err.Error(), "--finding") || !strings.Contains(err.Error(), value) {
+				t.Errorf("error = %v, want it to name --finding and %q", err, value)
+			}
+		})
+	}
+}
+
+// GH-958: the valid path still sends a single-element finding_pks.
+func TestFeedbackPost_SingleFinding(t *testing.T) {
+	var gotBody map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(b, &gotBody)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		fmt.Fprint(w, `{"id":"fb-7","run_id":"run-1","rating":2,"category":"noisy","submitted_by_user_id":4242,"tenant_id":"acme","created_at":"2026-09-22T10:00:00Z"}`)
+	}))
+	defer srv.Close()
+	t.Setenv("BOOP_API_URL", srv.URL)
+	newSessionFixture(t, "acme", "member")
+
+	var stdout, stderr bytes.Buffer
+	c := &cli{stdout: &stdout, stderr: &stderr}
+	if err := runMain(c, []string{"--json", "feedback", "post", "run-1",
+		"--rating", "2", "--category", "noisy", "--finding", "3"}); err != nil {
+		t.Fatalf("feedback post: %v (stderr: %s)", err, stderr.String())
+	}
+	pks, ok := gotBody["finding_pks"].([]any)
+	if !ok || len(pks) != 1 || pks[0] != float64(3) {
+		t.Errorf("finding_pks = %v, want [3]", gotBody["finding_pks"])
+	}
+}
+
+// GH-958: the PR number is parsed strictly too, so a stray suffix
+// cannot silently select a different PR.
+func TestParsePRRef_StrictNumber(t *testing.T) {
+	owner, repo, number, err := parsePRRef("o/r#191")
+	if err != nil || owner != "o" || repo != "r" || number != 191 {
+		t.Fatalf("parsePRRef(o/r#191) = %q, %q, %d, %v; want o, r, 191, nil", owner, repo, number, err)
+	}
+	for _, tc := range []struct{ ref, reason string }{
+		{"o/r#191x", "positive integer"},
+		{"o/r#0", "positive integer"},
+		{"o/r#-1", "positive integer"},
+		{"o/r#+191", "positive integer"},
+		{"o/r# 191", "contains whitespace"},
+		{"o/r#191 ", "contains whitespace"},
+		{"o /r#1", "contains whitespace"},
+		{"o/r#", "missing number"},
+		{"o/r191", "missing '#'"},
+		{"o/r#1#2", "extra '#' in owner/repo"},
+		{"o#191", "missing '/'"},
+		{"o#x", "missing '/'"},
+		{"o/#1", "missing repo"},
+		{"o/r/x#1", "owner contains '/'"},
+		{"/r#1", "missing owner"},
+		{"#1", "missing owner"},
+	} {
+		owner, repo, number, err := parsePRRef(tc.ref)
+		if err == nil ||
+			!strings.Contains(err.Error(), "expected <owner>/<repo>#<number>") ||
+			!strings.Contains(err.Error(), tc.reason) {
+			t.Errorf("parsePRRef(%q) error = %v, want the PR-ref context and %q", tc.ref, err, tc.reason)
+		}
+		if owner != "" || repo != "" || number != 0 {
+			t.Errorf("parsePRRef(%q) = %q, %q, %d on error; want zero values", tc.ref, owner, repo, number)
+		}
+	}
+}
+
 func TestRefusesDispatch_NoSession(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "missing-session.json")
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())

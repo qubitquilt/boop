@@ -11,7 +11,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/michaelruelas/boop-cli/internal/api"
 	"github.com/michaelruelas/boop-cli/internal/client"
@@ -193,31 +195,64 @@ func (c *cli) cmdPRsPrompt(ctx context.Context, args []string) error {
 
 // parsePRRef splits `owner/repo#123` into its three parts.
 func parsePRRef(ref string) (owner, repo string, number int, err error) {
-	var n int
-	hash := -1
+	if strings.IndexFunc(ref, unicode.IsSpace) >= 0 {
+		return "", "", 0, fmt.Errorf("expected <owner>/<repo>#<number>, got %q: contains whitespace", ref)
+	}
+	hashIdx := -1
 	for i := len(ref) - 1; i >= 0; i-- {
 		if ref[i] == '#' {
-			hash = i
+			hashIdx = i
 			break
 		}
 	}
-	if hash <= 0 || hash == len(ref)-1 {
-		return "", "", 0, fmt.Errorf("expected <owner>/<repo>#<number>, got %q", ref)
+	if hashIdx < 0 {
+		return "", "", 0, fmt.Errorf("expected <owner>/<repo>#<number>, got %q: missing '#'", ref)
 	}
-	if _, err := fmt.Sscanf(ref[hash+1:], "%d", &n); err != nil || n < 1 {
-		return "", "", 0, fmt.Errorf("expected <owner>/<repo>#<number>, got %q", ref)
+	if hashIdx == 0 {
+		return "", "", 0, fmt.Errorf("expected <owner>/<repo>#<number>, got %q: missing owner", ref)
+	}
+	if hashIdx == len(ref)-1 {
+		return "", "", 0, fmt.Errorf("expected <owner>/<repo>#<number>, got %q: missing number", ref)
+	}
+	if strings.Contains(ref[:hashIdx], "#") {
+		return "", "", 0, fmt.Errorf("expected <owner>/<repo>#<number>, got %q: extra '#' in owner/repo", ref)
 	}
 	slash := -1
-	for i := hash - 1; i >= 0; i-- {
+	for i := hashIdx - 1; i >= 0; i-- {
 		if ref[i] == '/' {
 			slash = i
 			break
 		}
 	}
-	if slash <= 0 || slash == len(ref) {
-		return "", "", 0, fmt.Errorf("expected <owner>/<repo>#<number>, got %q", ref)
+	if slash < 0 {
+		return "", "", 0, fmt.Errorf("expected <owner>/<repo>#<number>, got %q: missing '/'", ref)
 	}
-	return ref[:slash], ref[slash+1 : hash], n, nil
+	if slash == 0 {
+		return "", "", 0, fmt.Errorf("expected <owner>/<repo>#<number>, got %q: missing owner", ref)
+	}
+	if slash+1 >= hashIdx {
+		return "", "", 0, fmt.Errorf("expected <owner>/<repo>#<number>, got %q: missing repo", ref)
+	}
+	if strings.Contains(ref[:slash], "/") {
+		return "", "", 0, fmt.Errorf("expected <owner>/<repo>#<number>, got %q: owner contains '/'", ref)
+	}
+	n, parseErr := parsePositiveInt(ref[hashIdx+1:])
+	if parseErr != nil {
+		return "", "", 0, fmt.Errorf("expected <owner>/<repo>#<number>, got %q: %v", ref, parseErr)
+	}
+	return ref[:slash], ref[slash+1 : hashIdx], n, nil
+}
+
+// parsePositiveInt accepts only a whole base-10 integer with no
+// surrounding whitespace, suffix, or leading '+', and requires it to
+// be positive. fmt.Sscanf would silently accept "3x" as 3; a malformed
+// finding pk must be a usage error, not feedback against another row.
+func parsePositiveInt(v string) (int, error) {
+	n, err := strconv.Atoi(v)
+	if strings.HasPrefix(v, "+") || err != nil || n < 1 {
+		return 0, fmt.Errorf("must be a positive integer, got %q", v)
+	}
+	return n, nil
 }
 
 func deref(s *string) string {
@@ -277,11 +312,15 @@ func (c *cli) cmdFeedbackPost(ctx context.Context, args []string) error {
 	default:
 		return errUsage("boop feedback post: --category is required (wrong|noisy|missed|outdated|other)")
 	}
+	findingPks, err := findings.values()
+	if err != nil {
+		return errUsage("boop feedback post: " + err.Error())
+	}
 	req := api.FeedbackRequest{
 		Rating:     rating,
 		Category:   api.FeedbackRequestCategory(category),
 		Comment:    &comment,
-		FindingPks: findings.values(),
+		FindingPks: findingPks,
 	}
 
 	sc, err := c.loadSessionContext()
@@ -315,18 +354,19 @@ func (m *multiFlag) Set(v string) error {
 	return nil
 }
 
-func (m *multiFlag) values() *[]int {
+func (m *multiFlag) values() (*[]int, error) {
 	if len(*m) == 0 {
-		return nil
+		return nil, nil
 	}
 	out := make([]int, 0, len(*m))
 	for _, v := range *m {
-		var n int
-		if _, err := fmt.Sscanf(v, "%d", &n); err == nil {
-			out = append(out, n)
+		n, err := parsePositiveInt(v)
+		if err != nil {
+			return nil, fmt.Errorf("--finding %s", err)
 		}
+		out = append(out, n)
 	}
-	return &out
+	return &out, nil
 }
 
 var _ = json.Marshal
