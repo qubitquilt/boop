@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 54
+const currentSchemaVersion = 55
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -1215,6 +1215,15 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 54: %w", err)
 		}
 		v = 54
+	}
+	// Tenant-owned model provider profiles (review + classification).
+	// Secrets are KMS-sealed; the table carries only the ciphertext and
+	// a fingerprint, the same posture as tenant_secrets.
+	if v < 55 {
+		if err := applyBlock(ctx, db, 55, "migrateV55", migrateV55); err != nil {
+			return fmt.Errorf("migration 55: %w", err)
+		}
+		v = 55
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -3362,6 +3371,32 @@ func migrateV54(ctx context.Context, tx *sql.Tx) error {
 		`, rebound.prType, rebound.oldSeed, rebound.newSeed); err != nil {
 			return fmt.Errorf("migration v54: re-bind the %s pool: %w", rebound.prType, err)
 		}
+	}
+	return m.migrationError()
+}
+
+// migrateV55 creates the tenant-owned provider profiles. One row per
+// (tenant, slot): `review` is the model that runs the review, and
+// `classification` is the optional decision provider. A missing
+// classification row means Decisions are off for that tenant.
+func migrateV55(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v55")
+	if _, err := tx.ExecContext(ctx, `
+		CREATE TABLE IF NOT EXISTS tenant_provider_profiles (
+			tenant_id            TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+			slot                 TEXT NOT NULL CHECK (slot IN ('review', 'classification')),
+			provider             TEXT NOT NULL CHECK (provider IN ('openrouter', 'opencode', 'custom')),
+			model                TEXT NOT NULL,
+			base_url             TEXT NOT NULL DEFAULT '',
+			protocol             TEXT NOT NULL DEFAULT '' CHECK (protocol IN ('', 'openai-compatible', 'anthropic-compatible')),
+			api_key_enc          BYTEA,
+			api_key_fingerprint  TEXT NOT NULL DEFAULT '',
+			updated_at           TEXT NOT NULL,
+			updated_by           TEXT NOT NULL,
+			PRIMARY KEY (tenant_id, slot)
+		)
+	`); err != nil {
+		return fmt.Errorf("migration v55: create tenant_provider_profiles: %w", err)
 	}
 	return m.migrationError()
 }

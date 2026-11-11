@@ -448,6 +448,8 @@ every read; a blob without the envelope is legacy plaintext from the
 `noop` era. `Seal` encrypts on every call, including a value that happens
 to begin with `boop:v2:` — sealed-ness is inferred only from the stored
 row during the one-time backfill, never from a caller-supplied value.
+Tenant model-provider keys (`tenant_provider_profiles`) use the same
+envelope and never leave the store on a read path.
 
 Production uses OpenBao Transit:
 

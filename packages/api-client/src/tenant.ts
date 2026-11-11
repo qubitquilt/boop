@@ -43,6 +43,12 @@ export type SkillsResponse = components["schemas"]["SkillsResponse"];
 export type TenantSkillsResponse = operations["listTenantSkills"]["responses"][200]["content"]["application/json"];
 export type TenantSecretsResponse = components["schemas"]["TenantSecretsResponse"];
 export type TenantSecretStamp = components["schemas"]["TenantSecretStamp"];
+export type ProviderSlot = components["schemas"]["ProviderSlot"];
+export type ProviderKind = components["schemas"]["ProviderKind"];
+export type ProviderProtocol = components["schemas"]["ProviderProtocol"];
+export type TenantProviderProfileStamp = components["schemas"]["TenantProviderProfileStamp"];
+export type TenantProviderProfilesResponse = components["schemas"]["TenantProviderProfilesResponse"];
+export type TenantProviderProfilePutRequest = components["schemas"]["TenantProviderProfilePutRequest"];
 export type TenantReposResponse = components["schemas"]["TenantReposResponse"];
 export type TenantRepo = components["schemas"]["TenantRepo"];
 export type OnboardTenantRepoResponse = components["schemas"]["OnboardTenantRepoResponse"];
@@ -196,7 +202,36 @@ export class TenantApiClient extends BoopApiClient {
     )) as TenantSecretStamp;
   }
 
-  /** GET .../repos — rows + onboarding state. */
+  /** GET .../providers — masked provider profiles. */
+  async listTenantProviders(id: string): Promise<TenantProviderProfilesResponse> {
+    return (await this.dispatchJSON(
+      "GET",
+      `/api/tenants/${encodeURIComponent(id)}/providers`,
+    )) as TenantProviderProfilesResponse;
+  }
+
+  /** PUT .../providers/{slot} — create or replace one profile. */
+  async putTenantProvider(
+    id: string,
+    slot: ProviderSlot,
+    input: TenantProviderProfilePutRequest,
+  ): Promise<TenantProviderProfileStamp> {
+    return (await this.dispatchJSON(
+      "PUT",
+      `/api/tenants/${encodeURIComponent(id)}/providers/${encodeURIComponent(slot)}`,
+      input,
+    )) as TenantProviderProfileStamp;
+  }
+
+  /** DELETE .../providers/{slot} — remove one profile. */
+  async deleteTenantProvider(id: string, slot: ProviderSlot): Promise<void> {
+    await this.dispatchJSON(
+      "DELETE",
+      `/api/tenants/${encodeURIComponent(id)}/providers/${encodeURIComponent(slot)}`,
+    );
+  }
+
+  /** GET .../repos — rows and onboarding state. */
   async listTenantRepos(id: string): Promise<TenantReposResponse> {
     return (await this.dispatchJSON(
       "GET",
