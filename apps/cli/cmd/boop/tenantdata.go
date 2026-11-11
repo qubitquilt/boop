@@ -198,27 +198,27 @@ func parsePRRef(ref string) (owner, repo string, number int, err error) {
 	if strings.IndexFunc(ref, unicode.IsSpace) >= 0 {
 		return "", "", 0, fmt.Errorf("expected <owner>/<repo>#<number>, got %q: contains whitespace", ref)
 	}
-	hash := -1
+	hashIdx := -1
 	for i := len(ref) - 1; i >= 0; i-- {
 		if ref[i] == '#' {
-			hash = i
+			hashIdx = i
 			break
 		}
 	}
-	if hash < 0 {
+	if hashIdx < 0 {
 		return "", "", 0, fmt.Errorf("expected <owner>/<repo>#<number>, got %q: missing '#'", ref)
 	}
-	if hash == 0 {
+	if hashIdx == 0 {
 		return "", "", 0, fmt.Errorf("expected <owner>/<repo>#<number>, got %q: missing owner", ref)
 	}
-	if hash == len(ref)-1 {
+	if hashIdx == len(ref)-1 {
 		return "", "", 0, fmt.Errorf("expected <owner>/<repo>#<number>, got %q: missing number", ref)
 	}
-	if strings.Contains(ref[:hash], "#") {
+	if strings.Contains(ref[:hashIdx], "#") {
 		return "", "", 0, fmt.Errorf("expected <owner>/<repo>#<number>, got %q: extra '#' in owner/repo", ref)
 	}
 	slash := -1
-	for i := hash - 1; i >= 0; i-- {
+	for i := hashIdx - 1; i >= 0; i-- {
 		if ref[i] == '/' {
 			slash = i
 			break
@@ -230,17 +230,17 @@ func parsePRRef(ref string) (owner, repo string, number int, err error) {
 	if slash == 0 {
 		return "", "", 0, fmt.Errorf("expected <owner>/<repo>#<number>, got %q: missing owner", ref)
 	}
-	if slash+1 >= hash {
+	if slash+1 >= hashIdx {
 		return "", "", 0, fmt.Errorf("expected <owner>/<repo>#<number>, got %q: missing repo", ref)
 	}
 	if strings.Contains(ref[:slash], "/") {
 		return "", "", 0, fmt.Errorf("expected <owner>/<repo>#<number>, got %q: owner contains '/'", ref)
 	}
-	n, parseErr := parsePositiveInt(ref[hash+1:])
+	n, parseErr := parsePositiveInt(ref[hashIdx+1:])
 	if parseErr != nil {
 		return "", "", 0, fmt.Errorf("expected <owner>/<repo>#<number>, got %q: %v", ref, parseErr)
 	}
-	return ref[:slash], ref[slash+1 : hash], n, nil
+	return ref[:slash], ref[slash+1 : hashIdx], n, nil
 }
 
 // parsePositiveInt accepts only a whole base-10 integer with no
