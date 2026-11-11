@@ -1826,10 +1826,10 @@ export type CallDeps = {
   // each entry in order on a non-abort, non-credit failure. A single
   // provider request has no server-side fallback through OpenCode.
   models?: string[];
-  // BOOP-62: provider-routing preferences. Retired with the OpenRouter
-  // request shape: routing is now provider/model configuration, not a
-  // per-call field. Kept so existing deps bags type-check.
-  provider?: ProviderPreferences;
+  // BOOP-62: OpenRouter provider-routing preferences. callModel
+  // forwards these as the request's `provider` object on an OpenRouter
+  // run; other providers log them as inapplicable.
+  providerRouting?: ProviderPreferences;
   // BOOP-57/BOOP-386: per-call retry window (ms) for transient 402s.
   // The default is DEFAULT_OPENROUTER_RETRY_WINDOW_MS; 0 disables the
   // retry loop. The field keeps its name so call sites do not churn.
@@ -1840,7 +1840,7 @@ export type CallDeps = {
   // Retired with the OpenRouter request shape. The value is still
   // shared with the Decisions API, but no session_id goes on the wire.
   sessionId?: string;
-  // BOOP-65: per-stage stream sink. When present, callAgent records the
+  // BOOP-65: per-stage stream sink. When present, callModel records the
   // session's events as one JSON line each, then writes
   // `<stage>.summary.md` + `meta.json` on close. A failed or timed-out
   // call leaves the partial stream on disk.

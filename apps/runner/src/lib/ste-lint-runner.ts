@@ -53,7 +53,7 @@
 // (iterations + final drift) the dashboard's STE polish
 // panel can graph.
 
-import { callOpenRouter } from "./openrouter.ts";
+import { callModel } from "./openrouter.ts";
 import { stripOpenRouterPrefix } from "./openrouter/telemetry.ts";
 import { parseReviewOutput } from "./openrouter/parser.ts";
 import { countDrift as countHardDrift, lintReview } from "./ste-lint.ts";
@@ -234,7 +234,7 @@ async function callPolisher(
   ctx: Ctx,
   deps: Deps,
 ): Promise<{ text: string; usage: unknown; model: string; durationMs: number }> {
-  const callOpenRouterFn = deps.callOpenRouter || callOpenRouter;
+  const callModelFn = deps.callOpenRouter || callModel;
   const model = (ctx.agentSettings ? pickModel(ctx.agentSettings, "ste_polisher", ctx) : null)
     || stripOpenRouterPrefix(ctx.openrouterModel);
   if (!model) {
@@ -244,7 +244,7 @@ async function callPolisher(
     ? pickTemperature(ctx.agentSettings, "ste_polisher")
     : null;
   const startedAt = Date.now();
-  const result = await callOpenRouterFn(prompt, {
+  const result = await callModelFn(prompt, {
     ...deps,
     model,
     stage: "ste-polisher",

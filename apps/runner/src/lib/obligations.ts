@@ -242,12 +242,12 @@ export async function enumerateObligations(
   ctx: Ctx,
   deps: Deps,
 ): Promise<Obligation[]> {
-  const callOpenRouterFn = deps.callOpenRouter || (await import("./openrouter.ts")).callOpenRouter;
+  const callModelFn = deps.callOpenRouter || (await import("./openrouter.ts")).callModel;
   const tools = toolsAvailable(ctx, deps) ? buildAgentTools(ctx, deps) : [];
   const model = stripOpenRouterPrefix(ctx.openrouterModel);
   let result: { text?: string } | undefined;
   try {
-    result = await callOpenRouterFn(buildObligationScanPrompt(ctx, deps), {
+    result = await callModelFn(buildObligationScanPrompt(ctx, deps), {
       ...deps,
       model,
       stage: "obligations:scan",
@@ -283,7 +283,7 @@ export async function verifyObligation(
   ctx: Ctx,
   deps: Deps,
 ): Promise<ObligationVerdict> {
-  const callOpenRouterFn = deps.callOpenRouter || (await import("./openrouter.ts")).callOpenRouter;
+  const callModelFn = deps.callOpenRouter || (await import("./openrouter.ts")).callModel;
   const repoDir = deps.paths?.repoDir || ctx.paths?.repoDir || ctx.repoDir;
   const coverage = createReadCoverage();
   const verifierDeps = { ...deps, readCoverage: coverage } as Deps;
@@ -291,7 +291,7 @@ export async function verifyObligation(
   const model = stripOpenRouterPrefix(ctx.openrouterModel);
   let result: { text?: string } | undefined;
   try {
-    result = await callOpenRouterFn(
+    result = await callModelFn(
       buildObligationVerifyPrompt(obligation, ctx, deps),
       {
         // The verifier's own deps, so the call carries the same read

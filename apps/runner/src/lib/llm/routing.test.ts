@@ -4,7 +4,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-import { callAgent } from "./call.ts";
+import { callModel } from "./call.ts";
 import { closeEngine } from "./host.ts";
 import { toOpenRouterRouting } from "./routing.ts";
 import { startUpstream, type ModelRequest } from "../opencode/loop_upstream_test_helpers.ts";
@@ -42,7 +42,7 @@ test("the env-configured routing reaches the OpenRouter request body", async () 
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "boop-routing-"));
   const upstream = await startUpstream(() => ({ kind: "text", text: "DONE" }));
   try {
-    const result = await callAgent("review", {
+    const result = await callModel("review", {
       model: "minimax/minimax-m3",
       env: {
         OPENROUTER_API_KEY: "k",
@@ -72,7 +72,7 @@ test("an explicit provider preference wins over the env", async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "boop-routing-explicit-"));
   const upstream = await startUpstream(() => ({ kind: "text", text: "DONE" }));
   try {
-    await callAgent("review", {
+    await callModel("review", {
       model: "minimax/minimax-m3",
       env: {
         OPENROUTER_API_KEY: "k",
@@ -81,7 +81,7 @@ test("an explicit provider preference wins over the env", async () => {
         BOOP_OPENCODE_DB: path.join(dir, "db.sqlite"),
         BOOP_OPENROUTER_PROVIDER_DATA_COLLECTION: "allow",
       },
-      provider: { dataCollection: "deny" },
+      providerRouting: { dataCollection: "deny" },
       timeoutMs: 20_000,
       log: () => undefined,
       errlog: () => undefined,

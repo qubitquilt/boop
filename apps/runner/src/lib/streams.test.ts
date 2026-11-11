@@ -13,7 +13,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 
-import { callAgent } from "./llm/call.ts";
+import { callModel } from "./llm/call.ts";
 import { closeEngine } from "./llm/host.ts";
 import { startUpstream, type Reply } from "./opencode/loop_upstream_test_helpers.ts";
 import {
@@ -63,7 +63,7 @@ async function callWithSink(
     ? undefined
     : makeStreamSink({ streamsDir: path.join(tmp, "run-1"), runId: "run-1" }, stage);
   try {
-    const result = await callAgent("p", {
+    const result = await callModel("p", {
       model: "openrouter/auto",
       env: {
         OPENROUTER_API_KEY: "k",

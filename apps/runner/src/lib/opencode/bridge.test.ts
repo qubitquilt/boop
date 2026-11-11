@@ -45,7 +45,11 @@ test("OpenRouter request options are written by name and cannot clobber typed op
     openRouterRequest: {
       provider: { data_collection: "deny" },
       models: ["primary", "fallback"],
-    },
+      // A reintroduced generic spread would copy these onto options.
+      temperature: 0.9,
+      maxTokens: 999,
+      reasoningEffort: "high",
+    } as never,
   });
   const ev = ctxEvent([]);
   applySessionSpec(ev, spec);

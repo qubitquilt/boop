@@ -197,7 +197,7 @@ export async function generateWalkthrough(
     ? WALKTHROUGH_TIMEOUT_MS_WITH_TOOLS
     : WALKTHROUGH_TIMEOUT_MS_NO_TOOLS;
   const timeoutMs = ctx.walkthroughTimeoutMs || baseTimeout;
-  const callOpenRouterFn = deps.callOpenRouter || ((await import("./openrouter.ts")).callOpenRouter);
+  const callModelFn = deps.callOpenRouter || ((await import("./openrouter.ts")).callModel);
   const walkthroughModel = deps.walkthroughModel
     || (ctx.agentSettings ? pickModel(ctx.agentSettings, "walkthrough", ctx) : null)
     || stripOpenRouterPrefix(ctx.openrouterModel);
@@ -206,7 +206,7 @@ export async function generateWalkthrough(
     : null;
   let callResult: import("../types.ts").CallResult | undefined;
   try {
-    callResult = await callOpenRouterFn(prompt, {
+    callResult = await callModelFn(prompt, {
       ...deps,
       model: walkthroughModel,
       stage: "walkthrough",

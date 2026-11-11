@@ -77,6 +77,35 @@ func TestRetroJobOpenRouterKeyVolumeIsOptional(t *testing.T) {
 	t.Fatalf("no %s volume on the retro Job", openrouterKeyVolume)
 }
 
+// The production sampler builds retro vars through retroTemplateVars;
+// setting the field only in a test fixture let production stay empty.
+func TestRetroTemplateVarsCarriesLLMProvider(t *testing.T) {
+	h := &Handler{cfg: Config{
+		LLMProvider:     "opencode",
+		OpenRouterModel: "m",
+		JobTokenSecret:  "test-job-token-secret",
+		TargetNamespace: "dev-tools",
+		JobImage:        "img@sha256:test",
+	}}
+	vars := h.retroTemplateVars()
+	if vars.LLMProvider != "opencode" {
+		t.Fatalf("retroTemplateVars LLMProvider = %q, want %q", vars.LLMProvider, "opencode")
+	}
+	job, err := buildRetrospectiveJob(vars, "dev-tools", boop345Candidate(), "seed-1")
+	if err != nil {
+		t.Fatalf("buildRetrospectiveJob: %v", err)
+	}
+	var provider string
+	for _, e := range job.Spec.Template.Spec.Containers[0].Env {
+		if e.Name == "BOOP_LLM_PROVIDER" {
+			provider = e.Value
+		}
+	}
+	if provider != "opencode" {
+		t.Errorf("BOOP_LLM_PROVIDER = %q, want %q", provider, "opencode")
+	}
+}
+
 // The retro Job runs the same provider as a review Job: without the
 // provider and the optional key reference, every retro on an
 // OpenCode-only cluster ran as OpenRouter and failed on the missing key.

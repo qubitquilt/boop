@@ -28,7 +28,7 @@
 import { RUNNER_CALL_TIMEOUT_MS } from "../config.ts";
 import { shortSha } from "../security.ts";
 import { buildAgentTools } from "../tools.ts";
-import { callOpenRouter } from "../llm/call.ts";
+import { callModel } from "../llm/call.ts";
 import { isAbortError } from "../llm/errors.ts";
 import { buildBoopPrompt } from "./prompt.ts";
 import { parseReviewOutput } from "./parser.ts";
@@ -69,7 +69,7 @@ export async function runNarrator(
     toolCount: Array.isArray(tools) ? tools.length : 0,
     temperature: typeof narratorTemperature === "number" ? narratorTemperature : null,
   });
-  const callFn = deps.callOpenRouter || callOpenRouter;
+  const callFn = deps.callOpenRouter || callModel;
   let callResult;
   let killed = false;
   let timeoutMs = 0;

@@ -392,10 +392,10 @@ async function callNarrativeLlm(
     stripOpenRouterPrefix(ctx.openrouterModel || "");
   if (!model) return null;
   const toolsOn = toolsAvailable(ctx, deps);
-  const callOpenRouterFn =
-    deps.callOpenRouter || (await import("./openrouter.ts")).callOpenRouter;
+  const callModelFn =
+    deps.callOpenRouter || (await import("./openrouter.ts")).callModel;
   try {
-    const result = await callOpenRouterFn(prompt, {
+    const result = await callModelFn(prompt, {
       stage: "narrate",
       ...deps,
       model,

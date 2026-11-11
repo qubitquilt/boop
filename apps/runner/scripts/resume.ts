@@ -52,7 +52,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 
 import type { DispatchSnapshot } from "../src/lib/experts.ts";
-import { callOpenRouter } from "../src/lib/llm/call.ts";
+import { callModel } from "../src/lib/llm/call.ts";
 
 export type RerunMode = "resume" | "partial" | "full";
 
@@ -257,7 +257,7 @@ export async function applyResume(
 
 export type TriageCall = (
   prompt: string,
-  deps: Parameters<typeof callOpenRouter>[1],
+  deps: Parameters<typeof callModel>[1],
 ) => Promise<{ text: string }>;
 
 // Partial resume: one triage LLM call decides, at its
@@ -309,7 +309,7 @@ export async function applyPartialResume(
     JSON.stringify(evidence, null, 2),
   ].join("\n");
 
-  const call = opts.call ?? callOpenRouter;
+  const call = opts.call ?? callModel;
   try {
     const res = await call(prompt, {
       model: opts.model,

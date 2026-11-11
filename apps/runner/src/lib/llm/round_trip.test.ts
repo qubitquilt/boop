@@ -14,7 +14,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 
-import { callAgent } from "./call.ts";
+import { callModel } from "./call.ts";
 import { closeEngine } from "./host.ts";
 import { buildAgentTools } from "../tools.ts";
 import { parseReviewOutput } from "../openrouter/parser.ts";
@@ -72,7 +72,7 @@ test("a read-then-answer review round trips through the real tools and parser", 
       execFile: realExec,
       diffRange: "HEAD",
     } as never);
-    const result = await callAgent("review the change", {
+    const result = await callModel("review the change", {
       model: "openrouter/auto",
       env: {
         OPENROUTER_API_KEY: "k",

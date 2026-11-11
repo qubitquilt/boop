@@ -1,6 +1,6 @@
 // The runner's model call, backed by the embedded OpenCode host.
 //
-// callAgent is the one path every stage uses (walkthrough, classify,
+// callModel is the one path every stage uses (walkthrough, classify,
 // experts, narrator, polisher, autofix, reflection, retrospectives).
 // It keeps the call envelope the stages were built around — timeout,
 // transient-402 retry, usage/telemetry, artifacts, stream sink — and
@@ -60,13 +60,13 @@ function openRouterRequestFor(
   model: string,
   fallbacks: string[],
   env: Record<string, string | undefined>,
-  explicit: CallDeps["provider"],
+  explicit: CallDeps["providerRouting"],
 ): OpenRouterRequest | undefined {
   const request: OpenRouterRequest = {};
-  const provider = toOpenRouterRouting(
+  const providerPrefs = toOpenRouterRouting(
     explicit ?? parseProviderPreferences(env as NodeJS.ProcessEnv),
   );
-  if (provider) request.provider = provider;
+  if (providerPrefs) request.provider = providerPrefs;
   if (fallbacks.length > 0) request.models = [model, ...fallbacks];
   return request.provider || request.models ? request : undefined;
 }
@@ -79,15 +79,11 @@ function reasoningOptions(deps: CallDeps): Pick<AgentCallDeps, "reasoningEffort"
   return effort && effort !== "none" ? { reasoningEffort: effort } : {};
 }
 
-// The stage code and the local scripts import `callOpenRouter`. The
-// backend is OpenCode now; `callModel` is the neutral name for new
-// call sites, including the retro path that runs under any provider.
-// The OpenRouter alias retires with its last call site.
-export { callAgent as callModel, callAgent as callOpenRouter };
-
-export async function callAgent(prompt: string, deps: CallDeps): Promise<CallResult> {
-  if (!deps.model) throw new Error("callAgent: `model` is required");
-  if (!prompt) throw new Error("callAgent: `prompt` is required");
+// The one callable every stage and local script imports. The OpenRouter
+// backend name is gone; the function is provider-neutral.
+export async function callModel(prompt: string, deps: CallDeps): Promise<CallResult> {
+  if (!deps.model) throw new Error("callModel: `model` is required");
+  if (!prompt) throw new Error("callModel: `prompt` is required");
 
   const {
     env = process.env as Record<string, string>,
@@ -104,7 +100,7 @@ export async function callAgent(prompt: string, deps: CallDeps): Promise<CallRes
 
   const startedAt = Date.now();
   const engine = await getEngine(env as Record<string, string | undefined>);
-  const { provider } = engine;
+  const providerConfig = engine.provider;
   const modelSpan = startEventSpan(deps.runEvents, "model_call", "opencode");
 
   const promptTokens = estimatePromptTokensWithMeta(prompt, deps.model);
@@ -120,7 +116,7 @@ export async function callAgent(prompt: string, deps: CallDeps): Promise<CallRes
   ) as unknown as ToolWrapper[];
 
   log("opencode", "sending completion", {
-    provider: provider.providerID,
+    provider: providerConfig.providerID,
     model: deps.model,
     promptBytes: prompt.length,
     promptTokens,
@@ -150,13 +146,13 @@ export async function callAgent(prompt: string, deps: CallDeps): Promise<CallRes
   // one attempt is enough. Other providers keep the adapter-side chain,
   // and the OpenRouter-only controls are reported rather than dropped.
   const fallbacks = fallbackModels(deps);
-  const openRouter = provider.providerID === "openrouter";
+  const openRouter = providerConfig.providerID === "openrouter";
   const openRouterRequest = openRouter
-    ? openRouterRequestFor(deps.model, fallbacks, env as Record<string, string | undefined>, deps.provider)
+    ? openRouterRequestFor(deps.model, fallbacks, env as Record<string, string | undefined>, deps.providerRouting)
     : undefined;
-  if (!openRouter && (deps.provider || parseProviderPreferences(env as NodeJS.ProcessEnv))) {
+  if (!openRouter && (deps.providerRouting || parseProviderPreferences(env as NodeJS.ProcessEnv))) {
     log("opencode", "OpenRouter routing preferences do not apply to this provider; ignored", {
-      provider: provider.providerID,
+      provider: providerConfig.providerID,
     });
   }
   const candidates = openRouter ? [deps.model] : [deps.model, ...fallbacks];
@@ -173,7 +169,7 @@ export async function callAgent(prompt: string, deps: CallDeps): Promise<CallRes
         const result = await runSession(prompt, {
           host: engine.host,
           registry: engine.registry,
-          providerID: provider.providerID,
+          providerID: providerConfig.providerID,
           model: candidate,
           locationDirectory: engine.locationDirectory,
           tools,
@@ -325,7 +321,7 @@ export async function callAgent(prompt: string, deps: CallDeps): Promise<CallRes
     modelSpan?.transition("failed");
     if (isAbortError(err)) throw err;
     if (err instanceof Error && /^(\w+) completion failed/.test(err.message)) throw err;
-    throw wrapSdkError(err, startedAt, provider.label);
+    throw wrapSdkError(err, startedAt, providerConfig.label);
   } finally {
     if (sinkWriter) {
       try {

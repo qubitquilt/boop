@@ -7,7 +7,7 @@
 // prompt/parser/orchestrator stay under `./openrouter/`.
 //
 // New code should import from the focused module directly:
-//   - `./llm/call.ts`               callAgent, STEP_CAP
+//   - `./llm/call.ts`               callModel, STEP_CAP
 //   - `./llm/errors.ts`             isPermanent402, serializeExpertFailure
 //   - `./openrouter/usage.ts`       extractUsage
 //   - `./openrouter/telemetry.ts`   buildTelemetry, emptyTelemetry, stripOpenRouterPrefix
@@ -18,9 +18,7 @@
 
 export {
   STEP_CAP,
-  callAgent,
-  // Legacy name kept for the stage call sites; the backend is OpenCode.
-  callAgent as callOpenRouter,
+  callModel,
 } from "./llm/call.ts";
 export {
   isPermanent402,

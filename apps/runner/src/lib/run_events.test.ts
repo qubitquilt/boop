@@ -6,7 +6,7 @@ import path from "node:path";
 import { createRunEventSink, startEventSpan, type EventContext, type EventSink, type RunEvent } from "./run_events.ts";
 import { runStages, runSubWorkflow } from "./workflow.ts";
 import { runExperts } from "./experts.ts";
-import { callAgent } from "./llm/call.ts";
+import { callModel } from "./llm/call.ts";
 import { closeEngine } from "./llm/host.ts";
 import { startUpstream } from "./opencode/loop_upstream_test_helpers.ts";
 import type { Deps } from "../types.ts";
@@ -101,7 +101,7 @@ test("workflow, custom experts, concurrent model calls and actual tool execution
           fs: { readFile: async () => { throw new Error("private-file-contents"); } },
           execFile: async () => ({ stdout: "private-command-output", stderr: "", exitCode: 2 }),
         } as never);
-        const call = () => callAgent("private-prompt", {
+        const call = () => callModel("private-prompt", {
           ...expertDeps, model: "openrouter/auto", env, tools, timeoutMs: 10_000,
         });
         await Promise.all([call(), call()]);
@@ -277,7 +277,7 @@ test("failed model call is recorded without error text or invented usage", async
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "boop-re-fail-"));
   const { events, context } = recorder();
   try {
-    await assert.rejects(callAgent("prompt", {
+    await assert.rejects(callModel("prompt", {
       model: "openrouter/no-such-model",
       env: {
         OPENROUTER_API_KEY: "key",
