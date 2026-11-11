@@ -160,12 +160,11 @@ test("parseCustomSkillsDoc: keeps a __proto__-named lens as an own key", () => {
 });
 
 test("parseCustomSkillsDoc output dispatches through the expertOverrides seam", async () => {
-  // This is deliberately a seam test, not production runReview assembly:
-  // construct the deps.expertOverrides map from parser output and pass it
-  // directly to runExperts. Production index.ts wiring is GH-953 (#954),
-  // a separate PR; this test does not claim to cover it. Before GH-956
-  // the parser dropped the lens, so the map was empty and runExperts
-  // threw "unknown expert: __proto__".
+  // This isolates the parser-to-runExperts seam by constructing
+  // deps.expertOverrides directly. Production runReview assembly and
+  // execution are covered by the GH-956 run() test in index.test.ts,
+  // stacked on GH-953 (#954). Before GH-956 the parser dropped the lens,
+  // so the map was empty and runExperts threw "unknown expert: __proto__".
   const { lenses } = parseCustomSkillsDoc(
     JSON.stringify([{ name: "__proto__", prompt: "check the prototype chain" }]),
   );

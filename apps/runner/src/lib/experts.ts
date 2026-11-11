@@ -112,8 +112,10 @@ export function selectSkills(ranked: string[]): string[] {
 // BOOP_CUSTOM_SKILLS_JSON; the runner registers each as a
 // dispatchable skill without a file read.
 
-// NullProtoRecord marks records whose runtime prototype is null.
-type NullProtoRecord<T> = Record<string, T>;
+// This exported alias documents the record shape; TypeScript cannot encode
+// an object's runtime prototype. Use nullProtoRecord() to establish the
+// null-prototype invariant when constructing one.
+export type NullProtoRecord<T> = Record<string, T>;
 
 // Lens and expert names are opaque dispatch keys, so `__proto__` is a
 // legitimate key that must not resolve through Object.prototype (GH-956).

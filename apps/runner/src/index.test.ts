@@ -295,7 +295,6 @@ test("run: the chat deps the narrator receives carry the run's Broadcast session
   }
 });
 
-<<<<<<< HEAD
 // --- tenant custom skills (GH-953) --------------------------------------
 
 test("run: a tenant custom lens outside the shipped catalog executes through the production deps assembly", async () => {
@@ -304,30 +303,6 @@ test("run: a tenant custom lens outside the shipped catalog executes through the
   // threw `unknown expert: tenant-alloc-lens`.
   const { calls, callOpenRouter } = recordingExpertCalls();
   const overrides = withoutInjectedExpertOverrides({
-=======
-test("run: registers a __proto__ lens and passes it in the selected panel (GH-956)", async () => {
-  // A tenant can save a lens named __proto__ (the receiver's validator
-  // treats lens names as opaque, only checking non-empty/unique/≤64
-  // chars). The runner used to build its lens map with `{}`, so the
-  // assignment went through the inherited setter and Object.keys never
-  // listed the lens: no registration log and no panel entry. This pins
-  // registration + panel selection through run(), but runExperts is
-  // deliberately stubbed below. It does not cover production assembly
-  // of deps.expertOverrides; that is GH-953 (#954), not this PR. The
-  // parser-to-runExperts seam is tested separately beside the parser tests.
-  const customEnv = {
-    ...env,
-    BOOP_CUSTOM_SKILLS_JSON: JSON.stringify([
-      { name: "__proto__", prompt: "check the prototype chain" },
-    ]),
-  };
-  let capturedCtx = null;
-  let capturedNames = null;
-  const logLines = [];
-  const overrides = standardOverrides({
-    // Take the classifier pick out of the panel so the tenant lens is
-    // the only name dispatch can carry.
->>>>>>> 4918e08e (fix(runner): clarify __proto__ lens coverage (GH-956))
     pickExperts: () => [],
     callOpenRouter,
   });
