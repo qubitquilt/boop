@@ -118,7 +118,7 @@ spec:
                runner's sdk.ts can pass httpReferer/appTitle/
                appCategories to new OpenRouter({...}). All three
                are optional; missing keys are silently skipped
-               (configMapKeyRef.optional: true). */ -}}
+               (configMapKeyRef.optional: true). */}}
             - name: OPENROUTER_HTTP_REFERER
               valueFrom:
                 configMapKeyRef:
