@@ -217,10 +217,6 @@ func parsePRRef(ref string) (owner, repo string, number int, err error) {
 	if strings.Contains(ref[:hash], "#") {
 		return "", "", 0, fmt.Errorf("expected <owner>/<repo>#<number>, got %q: extra '#' in owner/repo", ref)
 	}
-	n, parseErr := parsePositiveInt(ref[hash+1:])
-	if parseErr != nil {
-		return "", "", 0, fmt.Errorf("expected <owner>/<repo>#<number>, got %q: %v", ref, parseErr)
-	}
 	slash := -1
 	for i := hash - 1; i >= 0; i-- {
 		if ref[i] == '/' {
@@ -239,6 +235,10 @@ func parsePRRef(ref string) (owner, repo string, number int, err error) {
 	}
 	if strings.Contains(ref[:slash], "/") {
 		return "", "", 0, fmt.Errorf("expected <owner>/<repo>#<number>, got %q: owner contains '/'", ref)
+	}
+	n, parseErr := parsePositiveInt(ref[hash+1:])
+	if parseErr != nil {
+		return "", "", 0, fmt.Errorf("expected <owner>/<repo>#<number>, got %q: %v", ref, parseErr)
 	}
 	return ref[:slash], ref[slash+1 : hash], n, nil
 }

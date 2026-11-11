@@ -307,6 +307,7 @@ func TestParsePRRef_StrictNumber(t *testing.T) {
 		{"o/r191", "missing '#'"},
 		{"o/r#1#2", "extra '#' in owner/repo"},
 		{"o#191", "missing '/'"},
+		{"o#x", "missing '/'"},
 		{"o/#1", "missing repo"},
 		{"o/r/x#1", "owner contains '/'"},
 		{"/r#1", "missing owner"},
