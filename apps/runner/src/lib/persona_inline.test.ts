@@ -70,10 +70,18 @@ test("parseCustomSkillsDoc: decodes {name, prompt} entries and skips junk", () =
     "perf-sniffer": { name: "perf-sniffer", prompt: "check allocation paths" },
   });
 
-  assert.equal(parseCustomSkillsDoc("{bad").error, "not valid JSON");
-  assert.equal(parseCustomSkillsDoc("{}").error, "not a JSON array of {name, prompt}");
-  assert.deepEqual(parseCustomSkillsDoc(null).lenses, {});
-  assert.equal(parseCustomSkillsDoc(null).error, "");
+  const emptyDocs = [
+    parseCustomSkillsDoc("{bad"),
+    parseCustomSkillsDoc("{}"),
+    parseCustomSkillsDoc(null),
+  ];
+  assert.equal(emptyDocs[0]?.error, "not valid JSON");
+  assert.equal(emptyDocs[1]?.error, "not a JSON array of {name, prompt}");
+  assert.equal(emptyDocs[2]?.error, "");
+  for (const doc of emptyDocs) {
+    assert.equal(Object.getPrototypeOf(doc.lenses), null);
+    assert.deepEqual(Object.keys(doc.lenses), []);
+  }
 });
 
 // BOOP-341: the v2 first-class per-lens model/temperature ride
@@ -151,12 +159,13 @@ test("parseCustomSkillsDoc: keeps a __proto__-named lens as an own key", () => {
   assert.equal(lenses["__proto__"].prompt, "second body");
 });
 
-test("parseCustomSkillsDoc: a __proto__ lens dispatches through runExperts", async () => {
-  // The narrow seam from the parser output to execution: build the
-  // name -> ExpertFn map the index assembly hands deps.expertOverrides
-  // once GH-953 attaches it, and run it through the real dispatch.
-  // Before GH-956 the parser dropped the lens, so the map was empty
-  // and runExperts threw "unknown expert: __proto__".
+test("parseCustomSkillsDoc output dispatches through the expertOverrides seam", async () => {
+  // This is deliberately a seam test, not production runReview assembly:
+  // construct the deps.expertOverrides map from parser output and pass it
+  // directly to runExperts. Production index.ts wiring is GH-953 (#954),
+  // a separate PR; this test does not claim to cover it. Before GH-956
+  // the parser dropped the lens, so the map was empty and runExperts
+  // threw "unknown expert: __proto__".
   const { lenses } = parseCustomSkillsDoc(
     JSON.stringify([{ name: "__proto__", prompt: "check the prototype chain" }]),
   );

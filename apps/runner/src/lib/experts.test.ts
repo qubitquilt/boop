@@ -1118,6 +1118,57 @@ test("runExperts writes the dispatch snapshot after each expert completes", asyn
   );
 });
 
+test("runExperts snapshots and resumes a __proto__ expert bucket", async () => {
+  // The expert name is an opaque key in findingsByExpert too. A plain
+  // `{}` starts with Object.prototype at that key, so the first finding
+  // cannot be appended; the null-prototype record must survive both
+  // snapshot serialization and the resume read.
+  const snapshotPath = "/snapshots/proto-expert.json";
+  const fsData: Record<string, string> = {};
+  let calls = 0;
+  const expertOverrides = Object.fromEntries([
+    ["__proto__", async () => {
+      calls++;
+      return {
+        findings: [{
+          id: "proto-snapshot-1",
+          expert: "__proto__",
+          severity: "info",
+          title: "prototype bucket",
+          body: "snapshot round-trip",
+        }],
+      };
+    }],
+  ]);
+  const deps = {
+    fs: {
+      readFile: async (path: string) => fsData[path] || "",
+      writeFile: async (path: string, body: string) => {
+        fsData[path] = typeof body === "string" ? body : body.toString("utf8");
+      },
+    },
+    log: () => {},
+    dispatchSnapshotPath: snapshotPath,
+    expertOverrides,
+  };
+
+  const first = await runExperts(["__proto__"], {}, deps, {});
+  const written = JSON.parse(fsData[snapshotPath] || "null");
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(written.findingsByExpert, "__proto__"),
+    true,
+    "snapshot JSON must contain an own __proto__ expert bucket",
+  );
+  assert.equal(written.findingsByExpert["__proto__"][0].id, "proto-snapshot-1");
+  assert.equal(first.findings.length, 1);
+
+  const resumed = await runExperts(["__proto__"], {}, deps, {});
+  assert.equal(calls, 1, "resume must use the completed snapshot, not rerun the expert");
+  assert.deepEqual(resumed.freshRuns, []);
+  assert.equal(resumed.findings[0]?.expert, "__proto__");
+  assert.equal(resumed.findings[0]?.id, "proto-snapshot-1");
+});
+
 test("runExperts skips experts already in the snapshot (in-flight-budget retry)", async (t) => {
   // Simulate: first attempt completed "snap-a", crashed on
   // "snap-b" (402 in_flight_budget_exhausted). The retry
