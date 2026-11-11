@@ -394,7 +394,7 @@ async function runReview(
       source: "BOOP_CUSTOM_SKILLS_JSON",
       tenant: mergedExpertOverrides.tenant,
       callerEntries: mergedExpertOverrides.callerEntries,
-      tenantShadowed: mergedExpertOverrides.tenantShadowed,
+      callerShadowedByTenant: mergedExpertOverrides.callerShadowedByTenant,
       // Own non-function entries are catalog fallbacks when a shipped
       // expert exists, otherwise runExperts skips that expert.
       callerFallbackOrSkip: mergedExpertOverrides.callerEntries.filter(

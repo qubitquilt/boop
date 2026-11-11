@@ -1,12 +1,12 @@
 import type { ExpertFn, ExpertOverrideValue } from "../types.ts";
 
-// callerEntries are merged caller names; tenantShadowed are non-function collisions kept as tenant functions.
+// callerEntries are merged caller names; callerShadowedByTenant are non-function collisions kept as tenant functions.
 export type ExpertOverridesMerge = {
   // Present maps have a null prototype so special names remain own keys.
   overrides: Record<string, ExpertOverrideValue> | undefined;
   tenant: string[];
   callerEntries: string[];
-  tenantShadowed: string[];
+  callerShadowedByTenant: string[];
 };
 
 // mergeExpertOverrides combines the tenant custom lenses with the
@@ -23,7 +23,7 @@ export function mergeExpertOverrides(
   const tenantNames = Object.keys(tenantMap);
   const callerNames = Object.keys(callerMap);
   if (tenantNames.length === 0 && callerNames.length === 0) {
-    return { overrides: undefined, tenant: [], callerEntries: [], tenantShadowed: [] };
+    return { overrides: undefined, tenant: [], callerEntries: [], callerShadowedByTenant: [] };
   }
 
   // Null-prototype map: assigning "__proto__" must create an own key,
@@ -33,7 +33,7 @@ export function mergeExpertOverrides(
     tenantMap,
   );
   const callerEntries: string[] = [];
-  const tenantShadowed = callerNames.filter((name) =>
+  const callerShadowedByTenant = callerNames.filter((name) =>
     Object.prototype.hasOwnProperty.call(tenantMap, name) &&
     typeof callerMap[name] !== "function",
   );
@@ -49,5 +49,5 @@ export function mergeExpertOverrides(
       callerEntries.push(name);
     }
   }
-  return { overrides, tenant: tenantNames, callerEntries, tenantShadowed };
+  return { overrides, tenant: tenantNames, callerEntries, callerShadowedByTenant };
 }

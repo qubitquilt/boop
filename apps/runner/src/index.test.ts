@@ -406,7 +406,7 @@ test("run: caller expert overrides merge with tenant lenses; the caller wins a c
   assert.ok(merged, "the merge is visible in the run log");
   assert.deepEqual(merged.tenant, ["tenant-keep-lens", "tenant-collision-lens"]);
   assert.deepEqual(merged.callerEntries, ["injected-lens", "tenant-collision-lens"]);
-  assert.deepEqual(merged.tenantShadowed, []);
+  assert.deepEqual(merged.callerShadowedByTenant, []);
   assert.deepEqual(merged.callerFallbackOrSkip, []);
 });
 
@@ -465,7 +465,7 @@ test("run: an undefined or null caller collision does not shadow the tenant lens
       "a filtered non-function collision is not a caller entry",
     );
     // This report assertion pins that the merge identifies the tenant-won collision.
-    assert.deepEqual(merged.tenantShadowed, ["silent-fallbacks"]);
+    assert.deepEqual(merged.callerShadowedByTenant, ["silent-fallbacks"]);
     assert.deepEqual(merged.callerFallbackOrSkip, []);
   }
 });
@@ -519,7 +519,7 @@ test("run: a caller-only non-function override is skipped, not rejected as unkno
     ["caller-skip-lens"],
     "the caller-only undefined entry is logged as a fallback-or-skip, not an override function",
   );
-  assert.deepEqual(mergeLog.tenantShadowed, []);
+  assert.deepEqual(mergeLog.callerShadowedByTenant, []);
 });
 
 // --- init mode ----------------------------------------------------------
