@@ -17,6 +17,11 @@ import {
 Feature("Admin gate");
 
 Scenario("gated routes bounce to login without a session", async ({ I }) => {
+  // Pinned here rather than imported: CodeceptJS specs stay plain JS and
+  // this loop is a cross-surface assertion, not a unit test. The list
+  // mirrors ADMIN_GATED_PREFIXES in apps/web-admin/src/lib/admin-gate.ts;
+  // admin-gate.test.ts fails when a route lands outside that list, and
+  // this scenario proves the redirect the route tree cannot.
   for (const path of [
     "/tenants",
     "/runs",
