@@ -906,6 +906,11 @@ func (s *Store) OffboardTenant(ctx context.Context, id, offboardedBy string) err
 
 // ListTenantIDs returns every tenant id, ascending. The KMS backfill
 // walks this list; it deliberately does not hydrate full tenant rows.
+//
+// This and the other migration accessors in this file and secrets.go
+// (TenantEncryptedBlobs, UpdateTenantEncryptedBlobs, ListTenantSecretEncs,
+// UpdateTenantSecretEnc) exist only for the one-time KMS backfill. Delete
+// them together once no deployment can still hold noop-era plaintext.
 func (s *Store) ListTenantIDs(ctx context.Context) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT id FROM tenants ORDER BY id ASC`)
 	if err != nil {
@@ -928,6 +933,7 @@ func (s *Store) ListTenantIDs(ctx context.Context) ([]string, error) {
 
 // TenantEncryptedBlobs returns the three legacy KMS columns for one
 // tenant. A tenant row that does not exist returns ErrUnknownTenant.
+// Migration accessor; see ListTenantIDs for the removal note.
 func (s *Store) TenantEncryptedBlobs(ctx context.Context, id string) (client, webhook, openrouter []byte, err error) {
 	row := s.db.QueryRowContext(ctx, `
 		SELECT github_app_client_secret_enc, webhook_secret_enc, openrouter_api_key_enc
@@ -942,11 +948,15 @@ func (s *Store) TenantEncryptedBlobs(ctx context.Context, id string) (client, we
 	return client, webhook, openrouter, nil
 }
 
-// UpdateTenantEncryptedBlobs rewrites the three legacy KMS columns
-// without touching updated_at: a KMS migration is not a tenant edit.
-func (s *Store) UpdateTenantEncryptedBlobs(ctx context.Context, id string, client, webhook, openrouter []byte) error {
+// UpdateTenantEncryptedBlobs replaces the three legacy KMS columns only
+// when they still hold the values the caller read, and reports whether a
+// row was written. A false return means a concurrent writer changed at
+// least one column first, so the caller's snapshot is stale and must not
+// be written. It deliberately does not touch updated_at: a KMS migration
+// is not a tenant edit. Migration accessor; see ListTenantIDs.
+func (s *Store) UpdateTenantEncryptedBlobs(ctx context.Context, id string, oldClient, oldWebhook, oldOpenRouter, client, webhook, openrouter []byte) (bool, error) {
 	if id == "" {
-		return errors.New("store: UpdateTenantEncryptedBlobs: empty tenant_id")
+		return false, errors.New("store: UpdateTenantEncryptedBlobs: empty tenant_id")
 	}
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE tenants
@@ -954,14 +964,17 @@ func (s *Store) UpdateTenantEncryptedBlobs(ctx context.Context, id string, clien
 		    webhook_secret_enc = $2,
 		    openrouter_api_key_enc = $3
 		WHERE id = $4
-	`, nullBytes(client), nullBytes(webhook), nullBytes(openrouter), id)
+		  AND github_app_client_secret_enc IS NOT DISTINCT FROM $5
+		  AND webhook_secret_enc IS NOT DISTINCT FROM $6
+		  AND openrouter_api_key_enc IS NOT DISTINCT FROM $7
+	`, nullBytes(client), nullBytes(webhook), nullBytes(openrouter), id,
+		nullBytes(oldClient), nullBytes(oldWebhook), nullBytes(oldOpenRouter))
 	if err != nil {
-		return fmt.Errorf("store: update tenant encrypted blobs: %w", err)
+		return false, fmt.Errorf("store: update tenant encrypted blobs: %w", err)
 	}
-	if n, err := res.RowsAffected(); err != nil {
-		return fmt.Errorf("store: update tenant encrypted blobs rows: %w", err)
-	} else if n == 0 {
-		return ErrUnknownTenant
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("store: update tenant encrypted blobs rows: %w", err)
 	}
-	return nil
+	return n > 0, nil
 }

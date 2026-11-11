@@ -96,15 +96,42 @@ func NewTransit(cfg TransitConfig) (*Transit, error) {
 	}
 
 	return &Transit{
-		addr:   addr,
-		mount:  mount,
-		key:    key,
-		token:  token,
-		client: &http.Client{Timeout: timeout, Transport: transport},
+		addr:  addr,
+		mount: mount,
+		key:   key,
+		token: token,
+		client: &http.Client{
+			Timeout:   timeout,
+			Transport: transport,
+			// The token rides X-Vault-Token, which Go does not strip
+			// on a cross-origin redirect the way it strips
+			// Authorization, and a 307/308 replays the request body
+			// (the base64 plaintext). Keep credentials and payload on
+			// the configured origin and never downgrade HTTPS.
+			CheckRedirect: checkRedirect,
+		},
 	}, nil
 }
 
+// checkRedirect allows only same-origin redirects that do not downgrade
+// the scheme, and caps the chain. Transit does not redirect in normal
+// operation, so anything else is treated as a misconfigured endpoint.
+func checkRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 3 {
+		return errors.New("kms openbao-transit: too many redirects")
+	}
+	first := via[0].URL
+	if req.URL.Host != first.Host || req.URL.Scheme != first.Scheme {
+		return fmt.Errorf("kms openbao-transit: refusing redirect to %s://%s", req.URL.Scheme, req.URL.Host)
+	}
+	return nil
+}
+
 func (t *Transit) Name() string { return "openbao-transit" }
+
+// Sealing reports true: OpenBao Transit returns authenticated
+// ciphertext, so every stored blob is wrapped in the envelope.
+func (t *Transit) Sealing() bool { return true }
 
 func (t *Transit) Encrypt(ctx context.Context, plaintext []byte) ([]byte, error) {
 	if len(plaintext) == 0 {
@@ -167,19 +194,17 @@ func (t *Transit) call(ctx context.Context, op string, in any, out any) error {
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("kms openbao-transit: %s: status %d: %s", op, resp.StatusCode, truncate(body, 300))
+		// Do not copy the upstream body into an error: these errors are
+		// logged at Warn/Error on the webhook and BYOK paths, and an
+		// unfiltered body from a proxy or a misconfigured mount has no
+		// guarantee about what it contains. Op and status are enough to
+		// act on.
+		return fmt.Errorf("kms openbao-transit: %s: status %d", op, resp.StatusCode)
 	}
 	if err := json.Unmarshal(body, out); err != nil {
 		return fmt.Errorf("kms openbao-transit: decode %s response: %w", op, err)
 	}
 	return nil
-}
-
-func truncate(b []byte, max int) string {
-	if len(b) <= max {
-		return string(b)
-	}
-	return string(b[:max]) + "...(truncated)"
 }
 
 func newTransitFromEnv() (*Transit, error) {

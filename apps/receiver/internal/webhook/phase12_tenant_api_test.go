@@ -833,7 +833,8 @@ func (failingKMS) Encrypt(context.Context, []byte) ([]byte, error) {
 func (failingKMS) Decrypt(context.Context, []byte) ([]byte, error) {
 	return nil, errors.New("kms down")
 }
-func (failingKMS) Name() string { return "failing" }
+func (failingKMS) Name() string  { return "failing" }
+func (failingKMS) Sealing() bool { return true }
 
 // TestJobEnvTenantOpenRouterKey pins the jobbuilder half of
 // BOOP-293: the BYOK key never appears as an env value, and

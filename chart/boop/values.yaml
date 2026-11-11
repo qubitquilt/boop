@@ -104,6 +104,9 @@ kms:
     addr: ""
     key: ""
     mount: transit
+    # Namespace the chart's NetworkPolicy allows egress to on port 8200.
+    # Only matters when transit is in-cluster; an external addr uses 443.
+    namespace: openbao
 
 # Model provider for the runner's embedded OpenCode host:
 # "openrouter" (default) or "opencode". Switching to "opencode"

@@ -85,7 +85,8 @@ leaves tenant secrets **plaintext**; production uses
 `openbao-transit`, with the transit key in OpenBao and the receiver
 holding an encrypt/decrypt token. See
 [secrets.md](./secrets.md#kms). A first boot on a real provider seals
-legacy plaintext rows before serving.
+legacy plaintext rows before serving, and a boot under `noop` fails when
+the database already holds sealed rows (they would be unreadable).
 
 ## What breaks when X is down
 

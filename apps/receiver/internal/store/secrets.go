@@ -135,74 +135,39 @@ func (s *Store) ListTenantSecrets(ctx context.Context, tenantID string) ([]Tenan
 	return out, nil
 }
 
-// ListTenantSecretsWithEnc returns the tenant's secret rows WITH the
-// ciphertext. Only the KMS backfill and the submit path may use it;
-// the tenant-facing list path strips Enc (ListTenantSecrets).
-func (s *Store) ListTenantSecretsWithEnc(ctx context.Context, tenantID string) ([]TenantSecret, error) {
-	if tenantID == "" {
-		return nil, errors.New("store: ListTenantSecretsWithEnc: empty tenant_id")
-	}
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT tenant_id, kind, enc, fingerprint, rotated_at, updated_by
-		FROM tenant_secrets
-		WHERE tenant_id = $1
-		ORDER BY kind ASC
-	`, tenantID)
-	if err != nil {
-		return nil, fmt.Errorf("store: list tenant secrets with enc: %w", err)
-	}
-	defer rows.Close()
-	var out []TenantSecret
-	for rows.Next() {
-		var (
-			sec       TenantSecret
-			kindStr   string
-			rotatedAt string
-		)
-		if err := rows.Scan(&sec.TenantID, &kindStr, &sec.Enc, &sec.Fingerprint, &rotatedAt, &sec.UpdatedBy); err != nil {
-			return nil, fmt.Errorf("store: scan tenant secret with enc: %w", err)
-		}
-		sec.Kind = SecretKind(kindStr)
-		if t, err := time.Parse(time.RFC3339Nano, rotatedAt); err == nil {
-			sec.RotatedAt = t
-		}
-		out = append(out, sec)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("store: list tenant secrets with enc rows: %w", err)
-	}
-	return out, nil
-}
-
-// UpdateTenantSecretEnc replaces only the ciphertext of one tenant
-// secret. The KMS backfill uses it; user-facing writes go through
-// UpsertTenantSecret with a new fingerprint and rotation stamp.
-func (s *Store) UpdateTenantSecretEnc(ctx context.Context, tenantID, kind string, enc []byte) error {
+// UpdateTenantSecretEnc replaces the ciphertext of one tenant secret only
+// when it still holds the bytes the caller read, and reports whether it
+// wrote. A false return means a concurrent PUT landed first, so the
+// backfill's snapshot is stale and must not overwrite the newer value.
+// User-facing writes go through UpsertTenantSecret with a new fingerprint
+// and rotation stamp. Migration accessor; see ListTenantIDs for the
+// removal note.
+func (s *Store) UpdateTenantSecretEnc(ctx context.Context, tenantID, kind string, oldEnc, enc []byte) (bool, error) {
 	if tenantID == "" || kind == "" {
-		return errors.New("store: UpdateTenantSecretEnc: empty tenant_id or kind")
+		return false, errors.New("store: UpdateTenantSecretEnc: empty tenant_id or kind")
 	}
 	if len(enc) == 0 {
-		return errors.New("store: UpdateTenantSecretEnc: empty enc blob")
+		return false, errors.New("store: UpdateTenantSecretEnc: empty enc blob")
 	}
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE tenant_secrets
 		SET enc = $1
-		WHERE tenant_id = $2 AND kind = $3
-	`, enc, tenantID, kind)
+		WHERE tenant_id = $2 AND kind = $3 AND enc IS NOT DISTINCT FROM $4
+	`, enc, tenantID, kind, nullBytes(oldEnc))
 	if err != nil {
-		return fmt.Errorf("store: update tenant secret enc: %w", err)
+		return false, fmt.Errorf("store: update tenant secret enc: %w", err)
 	}
-	if n, err := res.RowsAffected(); err != nil {
-		return fmt.Errorf("store: update tenant secret enc rows: %w", err)
-	} else if n == 0 {
-		return ErrUnknownTenantSecret
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("store: update tenant secret enc rows: %w", err)
 	}
-	return nil
+	return n > 0, nil
 }
 
 // ListTenantSecretEncs returns the kind and ciphertext of every tenant
 // secret. The KMS backfill needs only these two fields; keeping them
 // separate avoids leaking a maturity type (TenantSecret) into kms.
+// Migration accessor; see ListTenantIDs for the removal note.
 func (s *Store) ListTenantSecretEncs(ctx context.Context, tenantID string) ([]string, [][]byte, error) {
 	if tenantID == "" {
 		return nil, nil, errors.New("store: ListTenantSecretEncs: empty tenant_id")

@@ -1,6 +1,7 @@
 package kms
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -48,10 +49,27 @@ func TestSealOpenRoundTripAndLegacyPassthrough(t *testing.T) {
 		t.Fatal("noop opened a sealed blob")
 	}
 
-	// Sealing twice does not nest envelopes.
-	again, err := Seal(ctx, p, sealed)
-	if err != nil || string(again) != string(sealed) {
-		t.Fatalf("double seal = %q, %v", again, err)
+	// Sealing a plaintext that happens to begin with the envelope prefix
+	// must not pass it through: that shape-based check stored a
+	// user-supplied secret in cleartext and made Open fail later.
+	prefixed := []byte(EnvelopePrefix + "user-typed")
+	sealedPrefixed, err := Seal(ctx, p, prefixed)
+	if err != nil {
+		t.Fatalf("seal prefixed: %v", err)
+	}
+	if bytes.Equal(sealedPrefixed, prefixed) {
+		t.Fatalf("seal passed a prefixed plaintext through: %q", sealedPrefixed)
+	}
+	if !IsSealed(sealedPrefixed) {
+		t.Fatalf("prefixed plaintext not enveloped: %q", sealedPrefixed)
+	}
+	got, err = Open(ctx, p, sealedPrefixed)
+	if err != nil || string(got) != string(prefixed) {
+		t.Fatalf("open prefixed = %q, %v; want %q", got, err, prefixed)
+	}
+	// Noop stays an identity, but never wraps or unwraps an envelope.
+	if out, err := Seal(ctx, NewNoop(), prefixed); err != nil || string(out) != string(prefixed) {
+		t.Fatalf("noop seal prefixed = %q, %v", out, err)
 	}
 	if _, err := Seal(ctx, p, nil); err == nil {
 		t.Fatal("seal of empty plaintext should fail")
@@ -120,11 +138,54 @@ func TestTransitRejectsErrors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.Encrypt(context.Background(), []byte("x")); err == nil || !strings.Contains(err.Error(), "status 403") {
+	_, err = p.Encrypt(context.Background(), []byte("x"))
+	if err == nil || !strings.Contains(err.Error(), "status 403") {
 		t.Fatalf("encrypt error = %v", err)
+	}
+	if strings.Contains(err.Error(), "permission denied") {
+		t.Errorf("error copied the upstream body: %v", err)
 	}
 	if _, err := p.Decrypt(context.Background(), []byte("vault:v1:x")); err == nil {
 		t.Fatal("decrypt of a rejected request should fail")
+	}
+}
+
+func TestTransitRefusesCrossOriginRedirect(t *testing.T) {
+	var leaked bool
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Vault-Token") != "" {
+			leaked = true
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer target.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL+"/v1/transit/encrypt/boop", http.StatusTemporaryRedirect)
+	}))
+	defer srv.Close()
+
+	p, err := NewTransit(TransitConfig{Address: srv.URL, Key: "boop", Token: "secret-token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Encrypt(context.Background(), []byte("hello")); err == nil || !strings.Contains(err.Error(), "refusing redirect") {
+		t.Fatalf("redirect error = %v", err)
+	}
+	if leaked {
+		t.Fatal("X-Vault-Token reached the redirect target")
+	}
+}
+
+func TestTransitSealing(t *testing.T) {
+	p, err := NewTransit(TransitConfig{Address: "https://bao.example:8200", Key: "boop", Token: "t"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.Sealing() {
+		t.Error("transit must report Sealing() = true")
+	}
+	if NewNoop().Sealing() {
+		t.Error("noop must report Sealing() = false")
 	}
 }
 

@@ -411,11 +411,27 @@ func main() {
 		// BOOP: seal rows written before a real KMS was configured.
 		// Idempotent; a failure stops boot rather than serving
 		// plaintext beside a live transit key.
-		if kmsProvider.Name() != "noop" && os.Getenv("BOOP_KMS_BACKFILL") != "0" {
-			if _, err := kms.Backfill(context.Background(), h.Store(), kmsProvider, logger); err != nil {
-				logger.Error("kms backfill", "err", err)
-				os.Exit(1)
+		if kmsProvider.Sealing() {
+			if os.Getenv("BOOP_KMS_BACKFILL") != "0" {
+				if _, err := kms.Backfill(context.Background(), h.Store(), kmsProvider, logger); err != nil {
+					logger.Error("kms backfill failed; refusing to boot",
+						"provider", kmsProvider.Name(),
+						"err", err,
+						"hint", "check BOOP_KMS_TRANSIT_{ADDR,KEY,TOKEN}, that the transit key exists, and that OpenBao is reachable")
+					os.Exit(1)
+				}
 			}
+		} else if sealed, err := kms.SealedRows(context.Background(), h.Store()); err != nil {
+			logger.Error("kms provider check failed; refusing to boot", "provider", kmsProvider.Name(), "err", err)
+			os.Exit(1)
+		} else if sealed > 0 {
+			// kms.Open rejects a sealed blob under noop, so every row
+			// counted here would fail to decrypt. Fail the boot rather
+			// than come up with a broken tenant surface.
+			logger.Error("kms provider is the noop identity but stored rows are sealed; sealed tenant secrets cannot be read under noop",
+				"provider", kmsProvider.Name(), "sealed_rows", sealed,
+				"hint", "set BOOP_KMS_PROVIDER=openbao-transit with the key that sealed these rows")
+			os.Exit(1)
 		}
 	}
 	if h.Store() == nil {

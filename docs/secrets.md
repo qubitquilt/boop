@@ -445,7 +445,9 @@ cluster, so they are not part of the `boop-secrets` path:
 Tenant secrets are stored through an envelope: `boop:v2:` followed by
 the provider ciphertext. The receiver seals on every write and opens on
 every read; a blob without the envelope is legacy plaintext from the
-`noop` era.
+`noop` era. `Seal` encrypts on every call, including a value that happens
+to begin with `boop:v2:` — sealed-ness is inferred only from the stored
+row during the one-time backfill, never from a caller-supplied value.
 
 Production uses OpenBao Transit:
 
@@ -473,14 +475,25 @@ Secrets like the other receiver secrets; do not put it in a Job spec.
 On the first boot with a real provider, the receiver seals any legacy
 plaintext rows (`tenants.*_enc`, `tenant_secrets.enc`) before serving.
 The backfill is idempotent and safe to re-run; `BOOP_KMS_BACKFILL=0`
-skips it. A backfill error stops the boot instead of serving plaintext
-beside a live key.
+skips it. Each write is conditional on the bytes it read, so a receiver
+replica starting during a rollout cannot overwrite a newer tenant secret
+with its older snapshot; such a row is left for the next boot. A backfill
+error stops the boot instead of serving plaintext beside a live key.
 
 `noop` remains the dev/CI provider. It is identity encryption and leaves
 secrets readable in Postgres; never run it on a cluster with real tenant
 data. `kms.Open` refuses a sealed blob under `noop` and refuses an
 unsealed blob under a real provider, so a misconfigured provider fails
-loudly instead of downgrading to plaintext.
+loudly instead of downgrading to plaintext. The receiver also refuses to
+boot under `noop` when the database already holds sealed rows, because
+none of them could be read without the key that sealed them.
+
+Flip the provider with no noop writer running. The base Deployment is
+`replicas: 1` on the default RollingUpdate, so an old `noop` pod can keep
+writing plaintext after the new pod's backfill finishes; those rows fail
+`Open` until the next boot seals them. Roll the cutover with `Recreate`
+(or scale the old ReplicaSet to zero first), then restart once after the
+`noop` pod is gone so the backfill runs again.
 
 Rotate with `bao write -f transit/keys/boop-tenant/rotate`: OpenBao
 retains old key versions and the stored ciphertext names its version, so
