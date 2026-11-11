@@ -410,44 +410,96 @@ test("run: caller expert overrides merge with tenant lenses; the caller wins a c
   assert.equal(merged.precedence, "caller");
 });
 
-test("run: an undefined caller override does not shadow the tenant lens", async () => {
-  // GH-953 re-review #2 F1: a caller key present with an undefined
-  // value must be dropped before the merge. Otherwise it overwrites
-  // the tenant lens and the lookup falls through to the shipped
-  // catalog entry, the inverse of BOOP-30's precedence.
-  const callerCalls: string[] = [];
+test("run: an undefined or null caller collision does not shadow the tenant lens", async () => {
+  // GH-953 re-review #3 F1: a non-function caller collision must not
+  // erase the tenant function. If it did, the lookup would fall through
+  // to the shipped catalog entry, the inverse of BOOP-30's precedence.
+  for (const value of [undefined, null]) {
+    const callerCalls: string[] = [];
+    const logLines: string[] = [];
+    const { calls: expertCalls, callOpenRouter } = recordingExpertCalls();
+    const overrides = standardOverrides({
+      pickExperts: () => ["injected-lens"],
+      callOpenRouter,
+      logWriter: (line: string) => {
+        logLines.push(line);
+        return true;
+      },
+      expertOverrides: {
+        "injected-lens": async () => {
+          callerCalls.push("injected-lens");
+          return { findings: [] };
+        },
+        "silent-fallbacks": value,
+      },
+    });
+    await run(
+      {
+        ...env,
+        BOOP_CUSTOM_SKILLS_JSON: JSON.stringify([
+          { name: "silent-fallbacks", prompt: "TENANT-NONFUNCTION-SHADOW" },
+        ]),
+      },
+      overrides,
+    );
+    assert.deepEqual(
+      callerCalls,
+      ["injected-lens"],
+      "the disjoint caller expert still executes",
+    );
+    const lensCall = expertCalls.find((c) => c.stage === "expert:silent-fallbacks");
+    assert.ok(lensCall, `the tenant lens must execute despite the ${String(value)} caller entry`);
+    assert.match(
+      String(lensCall.system),
+      /TENANT-NONFUNCTION-SHADOW/,
+      "the tenant lens must not fall through to the same-named catalog entry",
+    );
+    const merged = logLines
+      .map((line) => JSON.parse(line))
+      .find((row) => row.msg === "custom lenses merged with caller expert overrides");
+    assert.ok(merged, "both raw maps are present, so the merge is logged");
+    assert.deepEqual(
+      merged.caller,
+      ["injected-lens"],
+      "a filtered non-function collision is not a caller entry",
+    );
+    assert.deepEqual(merged.collisions, [], "a non-function caller did not win a collision");
+  }
+});
+
+test("run: a caller-only non-function override is skipped, not rejected as unknown", async () => {
+  // GH-953 re-review #3 F1: the old per-expert skip depends on the
+  // caller's own key surviving the merge. Dropping it would make
+  // runExperts validation throw `unknown expert` and abort the run.
   const { calls: expertCalls, callOpenRouter } = recordingExpertCalls();
   const overrides = standardOverrides({
-    pickExperts: () => ["injected-lens"],
+    pickExperts: () => ["caller-skip-lens"],
     callOpenRouter,
     expertOverrides: {
-      "injected-lens": async () => {
-        callerCalls.push("injected-lens");
-        return { findings: [] };
-      },
-      "silent-fallbacks": undefined,
+      "caller-skip-lens": undefined,
     },
   });
-  await run(
+  const state = await run(
     {
       ...env,
+      // A tenant lens forces the merged map to replace the raw caller
+      // spread. A key-dropping filter would remove caller-skip-lens and
+      // runExperts would throw instead of skipping it.
       BOOP_CUSTOM_SKILLS_JSON: JSON.stringify([
-        { name: "silent-fallbacks", prompt: "TENANT-UNDEFINED-SHADOW" },
+        { name: "tenant-keep-lens", prompt: "TENANT-KEEP-BODY" },
       ]),
     },
     overrides,
   );
   assert.deepEqual(
-    callerCalls,
-    ["injected-lens"],
-    "the disjoint caller expert still executes",
+    (state.failedExperts || []).map((f) => f.name),
+    ["caller-skip-lens"],
+    "the non-function caller expert is skipped per expert, with no throw",
   );
-  const lensCall = expertCalls.find((c) => c.stage === "expert:silent-fallbacks");
-  assert.ok(lensCall, "the tenant lens must execute despite the undefined caller entry");
-  assert.match(
-    String(lensCall.system),
-    /TENANT-UNDEFINED-SHADOW/,
-    "the tenant lens must not fall through to the same-named catalog entry",
+  assert.equal(
+    expertCalls.some((c) => c.stage === "expert:caller-skip-lens"),
+    false,
+    "the skipped expert never reaches the model call",
   );
 });
 

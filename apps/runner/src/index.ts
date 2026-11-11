@@ -42,6 +42,7 @@ import {
   makeCustomExpert,
   parseCustomSkillsDoc,
 } from "./lib/experts.ts";
+import { mergeExpertOverrides } from "./lib/expert-overrides.ts";
 import {
   AUTOFIX_POSTING_HEADROOM_MS,
   STE_POLISHER_TIMEOUT_MS,
@@ -364,43 +365,36 @@ async function runReview(
   // catalog. A corrupt document logs through errlog and keeps the
   // run on the shipped catalog.
   const parsedLensDoc = parseCustomSkillsDoc(ctx.customSkillsJson);
-  const customExpertOverrides = Object.keys(parsedLensDoc.lenses).length > 0
+  const tenantExpertOverrides = Object.keys(parsedLensDoc.lenses).length > 0
     ? Object.fromEntries(
         Object.values(parsedLensDoc.lenses).map((lens) => [lens.name, makeCustomExpert(lens)]),
       )
     : undefined;
 
-  // GH-953 review F1: merge the two override sources explicitly.
-  // The caller's map wins per name — the same precedence the old
-  // last-spread position implied — but tenant lenses the caller did
-  // not name survive instead of being silently discarded.
-  //
-  // Drop undefined values from both maps before merging. A caller
-  // entry present but undefined must not shadow a tenant lens: the
-  // lookup would fall through to the shipped catalog entry, which is
-  // the inverse of BOOP-30's tenant-intent precedence.
-  const definedOverrides = (
-    map: Deps["expertOverrides"],
-  ): NonNullable<Deps["expertOverrides"]> =>
-    Object.fromEntries(
-      Object.entries(map ?? {}).filter(([, fn]) => fn !== undefined),
-    );
-  const tenantOverrides = definedOverrides(customExpertOverrides);
-  const callerOverrides = definedOverrides(overrides.expertOverrides);
-  const tenantNames = Object.keys(tenantOverrides);
-  const callerNames = Object.keys(callerOverrides);
-  const mergedExpertOverrides =
-    tenantNames.length > 0 || callerNames.length > 0
-      ? { ...tenantOverrides, ...callerOverrides }
-      : undefined;
-  if (tenantNames.length > 0 && callerNames.length > 0) {
+  // GH-953 re-review #3 F1/F2: the per-name merge lives in
+  // mergeExpertOverrides. Tenant entries seed the map; a caller
+  // function wins a same-named collision; a caller non-function never
+  // erases a tenant function, and a caller-only non-function keeps its
+  // own key so runExperts validation passes and the lookup skips just
+  // that expert. The helper owns the precedence, independent of the
+  // key's position in the deps literal.
+  // Keep the raw map out of the deps spread below: the merge is the
+  // only writer of deps.expertOverrides, so its precedence does not
+  // depend on where the field sits in the object literal.
+  const { expertOverrides: callerExpertOverrides, ...overridesForDeps } = overrides;
+  const mergedExpertOverrides = mergeExpertOverrides(
+    tenantExpertOverrides,
+    callerExpertOverrides,
+  );
+  if (
+    Object.keys(tenantExpertOverrides ?? {}).length > 0 &&
+    Object.keys(callerExpertOverrides ?? {}).length > 0
+  ) {
     log.log("skills", "custom lenses merged with caller expert overrides", {
       source: "BOOP_CUSTOM_SKILLS_JSON",
-      tenant: tenantNames,
-      caller: callerNames,
-      collisions: callerNames.filter((name) =>
-        Object.prototype.hasOwnProperty.call(tenantOverrides, name),
-      ),
+      tenant: mergedExpertOverrides.tenant,
+      caller: mergedExpertOverrides.caller,
+      collisions: mergedExpertOverrides.collisions,
       precedence: "caller",
     });
   }
@@ -440,12 +434,16 @@ async function runReview(
     // expert lens rows use, so a decision costs one dashboard
     // row and no new endpoint.
     decideLensTelemetry: overrides.decideLensTelemetry ?? decisionRows,
-    ...(overrides as Partial<Deps>),
+    // The raw caller expert map is intentionally absent from this
+    // spread; expertOverrides comes only from the helper's merge.
+    ...(overridesForDeps as Partial<Deps>),
     // BOOP-30 / GH-953: tenant custom skills join the dispatch pool
-    // via the expertOverrides seam. Placed after the caller spread so
-    // the explicit merge above wins over the raw override map: the
-    // caller's functions win per name, tenant-only lenses survive.
-    ...(mergedExpertOverrides ? { expertOverrides: mergedExpertOverrides } : {}),
+    // via the expertOverrides seam. Caller functions win per name,
+    // tenant-only lenses survive, and caller-only non-function keys
+    // stay own keys so runExperts can skip them.
+    ...(mergedExpertOverrides.overrides
+      ? { expertOverrides: mergedExpertOverrides.overrides as Deps["expertOverrides"] }
+      : {}),
     // Per-call timeout / step-cap overrides threaded into
     // the SDK wrapper, walkthrough, experts, and narrator.
     // The wrapper reads `stepCap` + `timeoutMs` off deps;
