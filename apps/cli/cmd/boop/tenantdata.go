@@ -215,8 +215,11 @@ func parsePRRef(ref string) (owner, repo string, number int, err error) {
 			break
 		}
 	}
-	if slash <= 0 || slash == len(ref) {
-		return "", "", 0, fmt.Errorf("expected <owner>/<repo>#<number>, got %q: missing '/'", ref)
+	if slash <= 0 || slash+1 >= hash {
+		return "", "", 0, fmt.Errorf("expected <owner>/<repo>#<number>, got %q: missing '/' or repo", ref)
+	}
+	if strings.Contains(ref[:slash], "/") {
+		return "", "", 0, fmt.Errorf("expected <owner>/<repo>#<number>, got %q: owner contains '/'", ref)
 	}
 	return ref[:slash], ref[slash+1 : hash], n, nil
 }

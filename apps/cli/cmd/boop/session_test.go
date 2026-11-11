@@ -304,13 +304,18 @@ func TestParsePRRef_StrictNumber(t *testing.T) {
 		{"o/r#191 ", "positive integer"},
 		{"o/r#", "missing '#' or number"},
 		{"o/r191", "missing '#' or number"},
-		{"o#191", "missing '/'"},
+		{"o#191", "missing '/' or repo"},
+		{"o/#1", "missing '/' or repo"},
+		{"o/r/x#1", "owner contains '/'"},
 	} {
-		_, _, _, err := parsePRRef(tc.ref)
+		owner, repo, number, err := parsePRRef(tc.ref)
 		if err == nil ||
 			!strings.Contains(err.Error(), "expected <owner>/<repo>#<number>") ||
 			!strings.Contains(err.Error(), tc.reason) {
 			t.Errorf("parsePRRef(%q) error = %v, want the PR-ref context and %q", tc.ref, err, tc.reason)
+		}
+		if owner != "" || repo != "" || number != 0 {
+			t.Errorf("parsePRRef(%q) = %q, %q, %d on error; want zero values", tc.ref, owner, repo, number)
 		}
 	}
 }
