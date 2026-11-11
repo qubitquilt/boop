@@ -206,7 +206,7 @@ func parsePRRef(ref string) (owner, repo string, number int, err error) {
 	}
 	n, parseErr := parsePositiveInt(ref[hash+1:])
 	if parseErr != nil {
-		return "", "", 0, fmt.Errorf("expected <owner>/<repo>#<number>, got %q", ref)
+		return "", "", 0, fmt.Errorf("expected <owner>/<repo>#<number>, got %q: %v", ref, parseErr)
 	}
 	slash := -1
 	for i := hash - 1; i >= 0; i-- {
@@ -222,12 +222,12 @@ func parsePRRef(ref string) (owner, repo string, number int, err error) {
 }
 
 // parsePositiveInt accepts only a whole base-10 integer with no
-// surrounding whitespace or suffix, and requires it to be positive.
-// fmt.Sscanf would silently accept "3x" as 3; a malformed finding pk
-// must be a usage error, not feedback against another row.
+// surrounding whitespace, suffix, or leading '+', and requires it to
+// be positive. fmt.Sscanf would silently accept "3x" as 3; a malformed
+// finding pk must be a usage error, not feedback against another row.
 func parsePositiveInt(v string) (int, error) {
 	n, err := strconv.Atoi(v)
-	if err != nil || n < 1 {
+	if strings.HasPrefix(v, "+") || err != nil || n < 1 {
 		return 0, fmt.Errorf("must be a positive integer, got %q", v)
 	}
 	return n, nil
