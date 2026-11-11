@@ -60,6 +60,7 @@ import {
 import { parseFindingsRow } from "./table_row.ts";
 import { withStreamSink } from "./streams.ts";
 import { scanForSecrets } from "./decisions/new.ts";
+import { credentialEnvName, selectedProviderID } from "./llm/provider.ts";
 import { attachFindingCommentIds, computeInlineKeySet } from "./workflow_narrate_stages.ts";
 import type {
   Ctx,
@@ -176,21 +177,30 @@ export async function handshakeStage(ctx: Ctx, deps: Deps, overrides: Overrides,
       deps.log("auth", "local-review mode (using BOOP_LOCAL_INSTALLATION_TOKEN; no App mint)");
     }
   }
-  // BOOP-40 / BOOP-293: the OpenRouter key always arrives
-  // as a mounted file. The receiver picks WHICH file —
-  // the tenant's own BYOK Secret or the platform one — and
-  // BOOP_OPENROUTER_API_KEY_PATH carries that pointer. There
-  // is deliberately no env-var shortcut: a plaintext key in
-  // the Job spec lands in etcd and is readable by anyone who
-  // can `kubectl get job -o yaml`.
-  const OPENROUTER_API_KEY = await readSecretFile(
-    "OPENROUTER_API_KEY",
-    ctx.openrouterKeyPath,
-    deps.fs,
-  );
+  // The selected provider's credential. OpenRouter arrives as a
+  // mounted file (BOOP-40 / BOOP-293): the receiver picks WHICH file,
+  // the tenant's BYOK Secret or the platform one, and
+  // BOOP_OPENROUTER_API_KEY_PATH carries that pointer. There is no
+  // env-var shortcut for it: a plaintext key in the Job spec lands in
+  // etcd. OpenCode and custom providers read their key from the env,
+  // which the Job injects from a Secret reference.
+  const providerID = selectedProviderID(deps.env);
+  let providerKey: string;
+  if (providerID === "openrouter") {
+    providerKey = await readSecretFile("OPENROUTER_API_KEY", ctx.openrouterKeyPath, deps.fs);
+    deps.env.OPENROUTER_API_KEY = providerKey;
+  } else {
+    const varName = credentialEnvName(providerID);
+    providerKey = deps.env[varName] ?? "";
+    if (!providerKey) {
+      throw new Error(`${varName} is not set (BOOP_LLM_PROVIDER=${providerID})`);
+    }
+    deps.log("auth", "model provider is not OpenRouter; Decisions and OpenRouter routing are off", {
+      provider: providerID,
+    });
+  }
   state.installationToken = installationToken;
-  state.openrouterApiKey = OPENROUTER_API_KEY;
-  deps.env.OPENROUTER_API_KEY = OPENROUTER_API_KEY;
+  state.openrouterApiKey = providerKey;
   state.octokit = overrides.makeOctokit
     ? overrides.makeOctokit(installationToken)
     : makeOctokit(installationToken);

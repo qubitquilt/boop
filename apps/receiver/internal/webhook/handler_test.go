@@ -165,16 +165,16 @@ func TestDuplicateReviewReply(t *testing.T) {
 
 func TestBuildJobForwardsLLMProvider(t *testing.T) {
 	job, err := buildJob(templateVars{
-		Owner:           "o",
-		Repo:            "r",
-		Number:          "1",
-		SHA:             "0123456789abcdef",
-		SHA7:            "0123456",
-		BaseRef:         "main",
-		Image:           "img",
-		InstallationID:  "1",
-		LLMProvider:     "opencode",
-		JobTokenSecret:  "test-job-token-secret",
+		Owner:          "o",
+		Repo:           "r",
+		Number:         "1",
+		SHA:            "0123456789abcdef",
+		SHA7:           "0123456",
+		BaseRef:        "main",
+		Image:          "img",
+		InstallationID: "1",
+		LLMProvider:    "opencode",
+		JobTokenSecret: "test-job-token-secret",
 	}, "dev-tools")
 	if err != nil {
 		t.Fatalf("buildJob: %v", err)
@@ -189,6 +189,37 @@ func TestBuildJobForwardsLLMProvider(t *testing.T) {
 	if got != "opencode" {
 		t.Errorf("BOOP_LLM_PROVIDER = %q, want %q", got, "opencode")
 	}
+}
+
+// The OpenRouter key is optional on the Job: a cluster that runs the
+// OpenCode provider has no OPENROUTER_API_KEY in boop-secrets, and a
+// required mount would keep the pod from starting at all.
+func TestBuildJobOpenRouterKeyVolumeIsOptional(t *testing.T) {
+	job, err := buildJob(templateVars{
+		Owner:          "o",
+		Repo:           "r",
+		Number:         "1",
+		SHA:            "0123456789abcdef",
+		SHA7:           "0123456",
+		BaseRef:        "main",
+		Image:          "img",
+		InstallationID: "1",
+		LLMProvider:    "opencode",
+		JobTokenSecret: "test-job-token-secret",
+	}, "dev-tools")
+	if err != nil {
+		t.Fatalf("buildJob: %v", err)
+	}
+	for _, v := range job.Spec.Template.Spec.Volumes {
+		if v.Name != openrouterKeyVolume {
+			continue
+		}
+		if v.Secret == nil || v.Secret.Optional == nil || !*v.Secret.Optional {
+			t.Errorf("%s volume must be optional so an OpenCode-only cluster can start", openrouterKeyVolume)
+		}
+		return
+	}
+	t.Fatalf("no %s volume on the review Job", openrouterKeyVolume)
 }
 
 func TestBuildJobForwardsOpenRouterModel(t *testing.T) {

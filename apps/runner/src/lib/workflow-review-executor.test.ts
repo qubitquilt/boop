@@ -585,7 +585,7 @@ test("a sub-stage gate failure surfaces as state.parseFailed (QUB-90)", async ()
   // The sub-stage gate's reason is the "failed" status.
   const last = deps.calls.postStatus[deps.calls.postStatus.length - 1];
   assert.equal(last.stage, "failed");
-  assert.equal(last.detail, "no openrouter api key");
+  assert.equal(last.detail, "no model provider api key");
 });
 
 test("gate failure is soft: a thrown run still propagates (QUB-90 boundary)", async () => {

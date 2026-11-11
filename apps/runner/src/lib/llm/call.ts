@@ -10,7 +10,9 @@ import {
   DEFAULT_MAX_OUTPUT_TOKENS,
   DEFAULT_OPENROUTER_RETRY_WINDOW_MS,
   RUNNER_CALL_TIMEOUT_MS,
+  parseProviderPreferences,
 } from "../config.ts";
+import { toOpenRouterRouting } from "./routing.ts";
 import { openStreamSink, type StreamSinkWriter } from "../streams.ts";
 import { estimatePromptTokensWithMeta } from "../openrouter/tokens.ts";
 import { instrumentTools, linkArtifact, startEventSpan } from "../run_events.ts";
@@ -49,6 +51,24 @@ function fallbackModels(deps: CallDeps): string[] {
       : [];
   const explicit = Array.isArray(deps.models) ? deps.models : [];
   return (explicit.length > 0 ? explicit : fromEnv).filter((m) => m && m !== deps.model);
+}
+
+// OpenRouter's routing request: the provider preferences (an explicit
+// deps value wins over the BOOP_OPENROUTER_PROVIDER_* env) and the
+// model chain, sent as one request so OpenRouter itself falls back.
+function openRouterRouting(
+  model: string,
+  fallbacks: string[],
+  env: Record<string, string | undefined>,
+  explicit: CallDeps["provider"],
+): Record<string, unknown> | undefined {
+  const routing: Record<string, unknown> = {};
+  const provider = toOpenRouterRouting(
+    explicit ?? parseProviderPreferences(env as NodeJS.ProcessEnv),
+  );
+  if (provider) routing.provider = provider;
+  if (fallbacks.length > 0) routing.models = [model, ...fallbacks];
+  return Object.keys(routing).length > 0 ? routing : undefined;
 }
 
 function reasoningOptions(deps: CallDeps): Pick<AgentCallDeps, "reasoningEffort"> {
@@ -124,7 +144,20 @@ export async function callAgent(prompt: string, deps: CallDeps): Promise<CallRes
     }
   }
 
-  const candidates = [deps.model, ...fallbackModels(deps)];
+  // OpenRouter gets the model chain and routing in its own request, so
+  // one attempt is enough. Other providers keep the adapter-side chain,
+  // and the OpenRouter-only controls are reported rather than dropped.
+  const fallbacks = fallbackModels(deps);
+  const openRouter = provider.providerID === "openrouter";
+  const routing = openRouter
+    ? openRouterRouting(deps.model, fallbacks, env as Record<string, string | undefined>, deps.provider)
+    : undefined;
+  if (!openRouter && (deps.provider || parseProviderPreferences(env as NodeJS.ProcessEnv))) {
+    log("opencode", "OpenRouter routing preferences do not apply to this provider; ignored", {
+      provider: provider.providerID,
+    });
+  }
+  const candidates = openRouter ? [deps.model] : [deps.model, ...fallbacks];
   let lastError: unknown;
   try {
     for (const candidate of candidates) {
@@ -148,6 +181,7 @@ export async function callAgent(prompt: string, deps: CallDeps): Promise<CallRes
           temperature,
           maxOutputTokens,
           ...reasoningOptions(deps),
+          ...(routing ? { routing } : {}),
           retryWindowMs:
             typeof deps.openrouterRetryWindowMs === "number"
               ? deps.openrouterRetryWindowMs

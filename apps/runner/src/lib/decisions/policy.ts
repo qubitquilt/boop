@@ -31,6 +31,8 @@
 // A noul answer carries no confidence field at all; `answerProbability`
 // below is what makes that difference explicit at each call site.
 
+import { selectedProviderID } from "../llm/provider.ts";
+
 /**
  * Every decision point in the runner. The union is the switch
  * namespace: `BOOP_DECISION_<NAME>` overrides the default below.
@@ -179,6 +181,11 @@ export function isDecisionEnabled(
   env: Record<string, string | undefined>,
 ): boolean {
   if (env.BOOP_DECISIONS_ENABLED === "0") return false;
+  // The Decisions client calls OpenRouter's API directly, so it is
+  // armed only when OpenRouter is the model provider. On any other
+  // provider it stays off even with a per-decision `=1`, and the
+  // handshake logs that once per run.
+  if (selectedProviderID(env) !== "openrouter") return false;
   const override = env[decisionEnvKey(name)];
   if (override === "1" || override === "true") return true;
   if (override === "0" || override === "false") return false;

@@ -26,6 +26,9 @@ export type AgentCallDeps = {
   temperature?: number;
   maxOutputTokens?: number | null;
   reasoningEffort?: string;
+  // OpenRouter routing (provider preferences, model fallbacks), set
+  // only when the provider is openrouter.
+  routing?: Record<string, unknown>;
   // Budget guards, the SDK's maxCost / maxTokensUsed. Crossing either
   // grants the final no-tools turn.
   maxCostUsd?: number;
@@ -150,6 +153,7 @@ async function attempt(prompt: string, deps: AgentCallDeps, model: { providerID:
     temperature: deps.temperature,
     maxOutputTokens: deps.maxOutputTokens,
     reasoningEffort: deps.reasoningEffort,
+    routing: deps.routing,
     stepCap: deps.stepCap,
   });
   registry.set(session.id, spec);

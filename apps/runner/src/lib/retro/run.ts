@@ -29,6 +29,7 @@ import { stripFrontmatter } from "../prompt_parts.ts";
 import { callOpenRouter } from "../llm/call.ts";
 import { RETRO_RUBRIC_FILE } from "../config.ts";
 import { readSecretFile } from "../security.ts";
+import { credentialEnvName, selectedProviderID } from "../llm/provider.ts";
 import type { Ctx, FetchLike } from "../../types.ts";
 
 export type RetroRunDeps = {
@@ -113,15 +114,23 @@ export async function runRetroMode(deps: RetroRunDeps): Promise<void> {
   if (!model) {
     throw new Error("retro mode needs OPENROUTER_MODEL");
   }
-  const key = await readSecretFile("OPENROUTER_API_KEY", ctx.openrouterKeyPath, {
-    readFile: deps.readFileImpl ?? fsReadFile,
-  });
+  // The selected provider's credential: OpenRouter from its mounted
+  // file, any other provider from the env the Job injected.
+  const providerID = selectedProviderID(deps.env);
+  const providerEnv: Record<string, string | undefined> = { ...deps.env };
+  if (providerID === "openrouter") {
+    providerEnv.OPENROUTER_API_KEY = await readSecretFile("OPENROUTER_API_KEY", ctx.openrouterKeyPath, {
+      readFile: deps.readFileImpl ?? fsReadFile,
+    });
+  } else if (!providerEnv[credentialEnvName(providerID)]) {
+    throw new Error(`${credentialEnvName(providerID)} is not set (BOOP_LLM_PROVIDER=${providerID})`);
+  }
 
   const analysis: RetroAnalysis = await analyzeRun(evidence, {
     callOpenRouter: (prompt, d) =>
       (deps.callOpenRouter ?? callOpenRouter)(prompt, d as never),
     model,
-    env: { ...deps.env, OPENROUTER_API_KEY: key } as { OPENROUTER_API_KEY: string } & Record<string, string>,
+    env: providerEnv as { OPENROUTER_API_KEY: string } & Record<string, string>,
     rubric,
     log,
   });

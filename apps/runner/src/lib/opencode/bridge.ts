@@ -32,6 +32,10 @@ export type SessionSpec = {
   temperature?: number;
   maxOutputTokens?: number | null;
   reasoningEffort?: string;
+  // Provider-specific request options applied verbatim to the
+  // request (OpenRouter `provider` routing and `models` fallbacks).
+  // Set only for the provider that understands them.
+  routing?: Record<string, unknown>;
   stepCap: number;
   tools: ReadonlyMap<string, ToolDefinition>;
   // Model requests issued so far for this session. The context hook
@@ -73,7 +77,7 @@ export function assertRegistered(names: Iterable<string>): void {
 
 export function makeSessionSpec(
   wrappers: readonly ToolWrapper[],
-  opts: Pick<SessionSpec, "system" | "temperature" | "maxOutputTokens" | "reasoningEffort" | "stepCap">,
+  opts: Pick<SessionSpec, "system" | "temperature" | "maxOutputTokens" | "reasoningEffort" | "routing" | "stepCap">,
 ): SessionSpec {
   const tools = new Map<string, ToolDefinition>();
   for (const wrapper of wrappers) {
@@ -124,6 +128,9 @@ export function applySessionSpec(event: ContextEvent, spec: SessionSpec): void {
     event.options.maxTokens = spec.maxOutputTokens;
   }
   if (spec.reasoningEffort) event.options.reasoningEffort = spec.reasoningEffort;
+  for (const [key, value] of Object.entries(spec.routing ?? {})) {
+    event.options[key] = value;
+  }
 }
 
 // --- execution ------------------------------------------------------

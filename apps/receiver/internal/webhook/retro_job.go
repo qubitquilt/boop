@@ -207,6 +207,7 @@ func buildRetrospectiveJob(v templateVars, namespace string, c store.RetroCandid
 								Secret: &corev1.SecretVolumeSource{
 									SecretName:  boopSecretsName,
 									DefaultMode: ptrInt32(secretFileMode),
+									Optional:    ptrBool(true),
 									Items: []corev1.KeyToPath{
 										{Key: "OPENROUTER_API_KEY", Path: "OPENROUTER_API_KEY"},
 									},
