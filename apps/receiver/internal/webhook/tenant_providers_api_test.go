@@ -286,7 +286,8 @@ func TestTenantProviderValidation(t *testing.T) {
 // is testable without a live database.
 type fakeSealer struct{ encryptions int }
 
-func (f *fakeSealer) Name() string { return "fake" }
+func (f *fakeSealer) Name() string  { return "fake" }
+func (f *fakeSealer) Sealing() bool { return true }
 func (f *fakeSealer) Encrypt(_ context.Context, plaintext []byte) ([]byte, error) {
 	f.encryptions++
 	return append([]byte("ct:"), plaintext...), nil
