@@ -266,5 +266,3 @@ func hasLabel(labels []string, name string) bool {
 	}
 	return false
 }
-
-

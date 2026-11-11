@@ -163,7 +163,6 @@ func TestDuplicateReviewReply(t *testing.T) {
 	}
 }
 
-func TestBuildJobForwardsOpenRouterModel(t *testing.T) {
 func TestBuildJobForwardsLLMProvider(t *testing.T) {
 	job, err := buildJob(templateVars{
 		Owner:           "o",
@@ -192,6 +191,7 @@ func TestBuildJobForwardsLLMProvider(t *testing.T) {
 	}
 }
 
+func TestBuildJobForwardsOpenRouterModel(t *testing.T) {
 	// QUB-106: the receiver's OPENROUTER_MODEL env var must
 	// land on the runner container as OPENROUTER_MODEL. The
 	// runner's openrouter.mjs reads it as ctx.openrouterModel

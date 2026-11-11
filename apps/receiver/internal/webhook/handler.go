@@ -2404,9 +2404,9 @@ type templateVars struct {
 	// repoMountPath (e.g. "acme/alpha/boop"). When
 	// PVCName is empty, the legacy EmptyDir work
 	// volume applies.
-	PVCName              string
-	PVCSubPath           string
-	LLMProvider          string // BOOP_LLM_PROVIDER: openrouter | opencode
+	PVCName     string
+	PVCSubPath  string
+	LLMProvider string // BOOP_LLM_PROVIDER: openrouter | opencode
 	// BOOP-329: the deepest review depth the tenant's plan buys,
 	// forwarded as BOOP_REVIEW_MAX_DEPTH. The runner caps its
 	// auto-selected depth with it. Empty = base, the tight end:

@@ -26,22 +26,22 @@ import (
 
 func boop345Vars() templateVars {
 	return templateVars{
-		Owner:                "acme",
-		Repo:                 "widgets",
-		Number:               "42",
-		SHA:                  "abcdef1234567890abcdef1234567890abcdef12",
-		BaseRef:              "main",
-		PreviousHeadSHA:      "",
-		Image:                "ghcr.io/qubitquilt/boop-runner@sha256:test",
-		JobTokenSecret:       "test-job-token-secret",
-		DashboardURL:         "http://boop-receiver.test:8080",
-		OpenRouterModel:      "z-ai/glm-5.3-flash",
-		InstallationID:       "12345",
-		ReviewNumber:         "2",
-		RunnerImage:          "",
-		RunnerResources:      "",
-		BotLogin:             "booppr[bot]",
-		LLMProvider:          "openrouter",
+		Owner:           "acme",
+		Repo:            "widgets",
+		Number:          "42",
+		SHA:             "abcdef1234567890abcdef1234567890abcdef12",
+		BaseRef:         "main",
+		PreviousHeadSHA: "",
+		Image:           "ghcr.io/qubitquilt/boop-runner@sha256:test",
+		JobTokenSecret:  "test-job-token-secret",
+		DashboardURL:    "http://boop-receiver.test:8080",
+		OpenRouterModel: "z-ai/glm-5.3-flash",
+		InstallationID:  "12345",
+		ReviewNumber:    "2",
+		RunnerImage:     "",
+		RunnerResources: "",
+		BotLogin:        "booppr[bot]",
+		LLMProvider:     "openrouter",
 	}
 }
 
