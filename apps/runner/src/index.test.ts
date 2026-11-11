@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 
 import { run, buildOrchestratorLensRow } from "./index.ts";
 import { createCleanupRegistry, writeCredentialFile, writeGitconfig } from "./lib/git.ts";
-import type { FetchLike } from "./types.ts";
+import type { Ctx, FetchLike } from "./types.ts";
 
 // Integration tests for the runner pipeline.
 //
@@ -564,7 +564,7 @@ test("run: a caller-only non-function override is skipped, not rejected as unkno
 test("run: __proto__ tenant lens executes through production deps assembly (GH-956)", async () => {
   const { calls, callOpenRouter } = recordingExpertCalls();
   const logLines: string[] = [];
-  let capturedCtx: import("./types.ts").Ctx | null = null;
+  let capturedCtx: Ctx | undefined;
   const overrides = withoutInjectedExpertOverrides({
     pickExperts: () => [],
     callOpenRouter,

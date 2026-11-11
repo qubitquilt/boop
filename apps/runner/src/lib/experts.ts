@@ -112,15 +112,15 @@ export function selectSkills(ranked: string[]): string[] {
 // BOOP_CUSTOM_SKILLS_JSON; the runner registers each as a
 // dispatchable skill without a file read.
 
-// This exported alias documents the record shape; TypeScript cannot encode
-// an object's runtime prototype. Use nullProtoRecord() to establish the
-// null-prototype invariant when constructing one.
-export type NullProtoRecord<T> = Record<string, T>;
+// This exported type alias marks null-prototype map intent; TypeScript's
+// structural Record type cannot enforce the runtime prototype. Construct maps
+// with newNullProtoRecord() to establish that runtime invariant.
+export type NullProtoRecordMap<T> = Record<string, T>;
 
 // Lens and expert names are opaque dispatch keys, so `__proto__` is a
 // legitimate key that must not resolve through Object.prototype (GH-956).
-function nullProtoRecord<T>(): NullProtoRecord<T> {
-  return Object.create(null) as NullProtoRecord<T>;
+function newNullProtoRecord<T>(): NullProtoRecordMap<T> {
+  return Object.create(null) as NullProtoRecordMap<T>;
 }
 
 // parseCustomSkillsDoc decodes the custom-lens document: an
@@ -139,22 +139,22 @@ export function parseCustomSkillsDoc(
   raw: string | null | undefined,
 ): { lenses: Record<string, CustomLens>; error: string } {
   if (typeof raw !== "string" || raw.trim() === "") {
-    return { lenses: nullProtoRecord(), error: "" };
+    return { lenses: newNullProtoRecord(), error: "" };
   }
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
-    return { lenses: nullProtoRecord(), error: "not valid JSON" };
+    return { lenses: newNullProtoRecord(), error: "not valid JSON" };
   }
   if (!Array.isArray(parsed)) {
-    return { lenses: nullProtoRecord(), error: "not a JSON array of {name, prompt}" };
+    return { lenses: newNullProtoRecord(), error: "not a JSON array of {name, prompt}" };
   }
   // GH-956: a null-prototype map keeps every lens name an ordinary
   // own key. With `{}`, a lens named `__proto__` goes through the
   // inherited setter, changes the map's prototype, and disappears
   // from Object.keys before dispatch.
-  const lenses: NullProtoRecord<CustomLens> = nullProtoRecord();
+  const lenses: NullProtoRecordMap<CustomLens> = newNullProtoRecord();
   for (const entry of parsed) {
     if (!entry || typeof entry !== "object") continue;
     const name = (entry as { name?: unknown }).name;
@@ -1021,7 +1021,7 @@ export async function runExperts(
   const lensTelemetry: LensTelemetry[] = [...snapshot.lensTelemetry];
   const failed: Array<{ name: string; err: unknown }> = [...snapshot.failed];
   // This is a null-prototype record at runtime; expert names may be `__proto__`.
-  const findingsByExpert: NullProtoRecord<Finding[]> = nullProtoRecord();
+  const findingsByExpert: NullProtoRecordMap<Finding[]> = newNullProtoRecord();
   for (const [expert, rows] of Object.entries(snapshot.findingsByExpert || {})) {
     findingsByExpert[expert] = rows;
   }
@@ -1265,7 +1265,7 @@ export type DispatchSnapshot = {
   // re-filtering the flat list (which would silently
   // re-attribute findings without `f.expert`). Kept
   // alongside `findings` for backward compatibility.
-  findingsByExpert?: NullProtoRecord<Finding[]>;
+  findingsByExpert?: NullProtoRecordMap<Finding[]>;
   // Per-expert cost rows. Same forward-compat as findings.
   lensTelemetry: LensTelemetry[];
   // Per-expert failures. Reshaped into the runExperts return
@@ -1280,7 +1280,7 @@ async function readDispatchSnapshot(deps: Deps): Promise<DispatchSnapshot> {
     const raw = await deps.fs.readFile(path, "utf8");
     if (typeof raw !== "string") return emptySnapshot();
     const parsed = JSON.parse(raw) as Partial<DispatchSnapshot>;
-    const findingsByExpert: NullProtoRecord<Finding[]> = nullProtoRecord();
+    const findingsByExpert: NullProtoRecordMap<Finding[]> = newNullProtoRecord();
     if (parsed.findingsByExpert && typeof parsed.findingsByExpert === "object") {
       for (const [k, v] of Object.entries(parsed.findingsByExpert)) {
         if (Array.isArray(v)) findingsByExpert[k] = v as Finding[];
@@ -1353,7 +1353,7 @@ function emptySnapshot(): DispatchSnapshot {
   return {
     completed: [],
     findings: [],
-    findingsByExpert: nullProtoRecord(),
+    findingsByExpert: newNullProtoRecord(),
     lensTelemetry: [],
     failed: [],
   };
