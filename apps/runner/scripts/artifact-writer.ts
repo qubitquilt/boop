@@ -59,7 +59,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { createHash } from "node:crypto";
 
-import { serializeExpertFailure } from "../src/lib/openrouter/sdk.ts";
+import { serializeExpertFailure } from "../src/lib/llm/errors.ts";
 import type { Finding, UnanchoredInline } from "../src/types.ts";
 import type {
   ArtifactRecorder,

@@ -28,7 +28,8 @@
 import { RUNNER_CALL_TIMEOUT_MS } from "../config.ts";
 import { shortSha } from "../security.ts";
 import { buildAgentTools } from "../tools.ts";
-import { callOpenRouter, isAbortError } from "./sdk.ts";
+import { callOpenRouter } from "../llm/call.ts";
+import { isAbortError } from "../llm/errors.ts";
 import { buildBoopPrompt } from "./prompt.ts";
 import { parseReviewOutput } from "./parser.ts";
 import { buildTelemetry } from "./telemetry.ts";

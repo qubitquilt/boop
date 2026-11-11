@@ -52,7 +52,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 
 import type { DispatchSnapshot } from "../src/lib/experts.ts";
-import { callOpenRouter } from "../src/lib/openrouter/sdk.ts";
+import { callOpenRouter } from "../src/lib/llm/call.ts";
 
 export type RerunMode = "resume" | "partial" | "full";
 

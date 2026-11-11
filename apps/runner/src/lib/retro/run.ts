@@ -26,7 +26,7 @@ import { buildRetroEvidenceOnline } from "./fetch.ts";
 import type { RetroEvidence } from "./evidence.ts";
 import { readWithRetry } from "../openrouter/read.ts";
 import { stripFrontmatter } from "../prompt_parts.ts";
-import { callOpenRouter } from "../openrouter/sdk.ts";
+import { callOpenRouter } from "../llm/call.ts";
 import { RETRO_RUBRIC_FILE } from "../config.ts";
 import { readSecretFile } from "../security.ts";
 import type { Ctx, FetchLike } from "../../types.ts";

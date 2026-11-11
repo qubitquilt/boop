@@ -1,35 +1,33 @@
-// OpenRouter pipeline (shim).
+// Review prompt + parser shim.
 //
 // RF-001 split: this file used to own five concerns — SDK call
 // wrapper, usage mapper, telemetry factory, prompt builder, and
-// narrator orchestrator. They now live in `./openrouter/` as
-// focused modules. This shim re-exports the public surface so
-// existing call sites (`experts.ts`, `walkthrough.ts`,
-// `workflow.ts`, and the tests) keep their import contract.
+// narrator orchestrator. The model call now lives in `./llm/` (the
+// OpenCode host), the OpenRouter request shape is gone, and the
+// prompt/parser/orchestrator stay under `./openrouter/`.
 //
 // New code should import from the focused module directly:
-//   - `./openrouter/sdk.ts`         callOpenRouter, STEP_CAP
+//   - `./llm/call.ts`               callAgent, STEP_CAP
+//   - `./llm/errors.ts`             isPermanent402, serializeExpertFailure
 //   - `./openrouter/usage.ts`       extractUsage
 //   - `./openrouter/telemetry.ts`   buildTelemetry, emptyTelemetry, stripOpenRouterPrefix
 //   - `./openrouter/prompt.ts`      buildBoopPrompt
 //   - `./openrouter/parser.ts`      parseReviewOutput
 //   - `./openrouter/orchestrator.ts` runNarrator
 //   - `./openrouter/read.ts`        readWithRetry
-//
-// readWithRetry is also re-exported from this shim so
-// `experts.ts` and `walkthrough.ts` can share the helper
-// without a deeper rewrite (RF-013).
 
 export {
   STEP_CAP,
-  callOpenRouter,
-  extractAssistantText,
+  callAgent,
+  // Legacy name kept for the stage call sites; the backend is OpenCode.
+  callAgent as callOpenRouter,
+} from "./llm/call.ts";
+export {
   isPermanent402,
   rethrowIfPermanent402,
-  parseEnvProvider,
   serializeExpertFailure,
   type SerializedExpertFailure,
-} from "./openrouter/sdk.ts";
+} from "./llm/errors.ts";
 export { extractUsage, extractAggregateUsage } from "./openrouter/usage.ts";
 export {
   buildTelemetry,

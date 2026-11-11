@@ -105,6 +105,7 @@ export type HostOptions = {
   providerID: string;
   apiKey: string;
   baseURL?: string;
+  headers?: Record<string, string>;
   databasePath: string;
   locationDirectory: string;
   registry: SessionRegistry;
@@ -114,6 +115,7 @@ export type HostOptions = {
 export async function createHost(opts: HostOptions): Promise<Host> {
   const providerSettings: Record<string, unknown> = { apiKey: opts.apiKey };
   if (opts.baseURL) providerSettings.baseURL = opts.baseURL;
+  const providerHeaders: Record<string, string> = { ...(opts.headers ?? {}) };
 
   const policies = [
     ...DENY_POLICIES,
@@ -123,7 +125,12 @@ export async function createHost(opts: HostOptions): Promise<Host> {
   ];
 
   const content = JSON.stringify({
-    providers: { [opts.providerID]: { settings: providerSettings } },
+    providers: {
+      [opts.providerID]: {
+        settings: providerSettings,
+        ...(Object.keys(providerHeaders).length > 0 ? { headers: providerHeaders } : {}),
+      },
+    },
     policies,
     compaction: { auto: false },
     snapshots: false,

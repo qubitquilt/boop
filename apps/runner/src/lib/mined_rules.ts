@@ -13,7 +13,7 @@
 
 import { fetchRunJson, postRunJson } from "./dashboard.ts";
 import { jsonFenceBody } from "./json_shape.ts";
-import { callOpenRouter } from "./openrouter/sdk.ts";
+import { callOpenRouter } from "./llm/call.ts";
 import type { Ctx, Deps, Finding } from "../types.ts";
 import { buildMinedRulesPrompt } from "./mined_rules_prompt.ts";
 import { shouldPromoteMinedRules } from "./decisions/new.ts";

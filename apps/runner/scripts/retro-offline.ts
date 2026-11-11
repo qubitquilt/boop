@@ -32,7 +32,7 @@ import {
 } from "../src/lib/retro/rubric_score.ts";
 import { makeLogger } from "../src/lib/log.ts";
 import { stripFrontmatter } from "../src/lib/prompt_parts.ts";
-import { callOpenRouter } from "../src/lib/openrouter/sdk.ts";
+import { callOpenRouter } from "../src/lib/llm/call.ts";
 import { RETRO_RUBRIC_FILE } from "../src/lib/config.ts";
 
 // --- Bundle discovery -----------------------------------------------------

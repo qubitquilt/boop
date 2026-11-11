@@ -41,7 +41,7 @@
 //     Retries share one wall-clock budget, not one per attempt.
 
 import type { Deps, FetchLike, LensTelemetry } from "../../types.ts";
-import { buildAppIdentity, broadcastSessionId } from "../openrouter/sdk.ts";
+import { buildAppIdentity, broadcastSessionId } from "../llm/identity.ts";
 import { startEventSpan, type EventContext } from "../run_events.ts";
 import { DECISION_POLICY, type DecisionName } from "./policy.ts";
 import type {

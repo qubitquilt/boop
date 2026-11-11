@@ -35,7 +35,7 @@ import { shipAutoFix } from "./autofix_ship.ts";
 import { availableTestsMessage } from "./setup.ts";
 import { AUTO_FIXER_FILE } from "./config.ts";
 import { stripOpenRouterPrefix } from "./openrouter/telemetry.ts";
-import { callOpenRouter as defaultCallOpenRouter } from "./openrouter/sdk.ts";
+import { callOpenRouter as defaultCallOpenRouter } from "./llm/call.ts";
 import type { CallResult } from "../types.ts";
 import type { Ctx, Deps, FixInstruction, State } from "../types.ts";
 

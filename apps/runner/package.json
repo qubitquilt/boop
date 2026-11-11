@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "type": "module",
   "private": true,
-  "description": "BoopPr runner: clones a PR, runs the multi-lens review via the OpenRouter SDK, and posts a friendly summary with inline comments",
+  "description": "BoopPr runner: clones a PR, runs the multi-lens review through the embedded OpenCode host, and posts a friendly summary with inline comments",
   "scripts": {
     "start": "node dist/index.js",
     "dev": "bun src/index.ts",
@@ -26,7 +26,6 @@
     "@octokit/rest": "22.0.1",
     "@opencode/plugin": "2.2.7",
     "@opencode/sdk": "2.2.7",
-    "@openrouter/agent": "1.0.1",
     "gpt-tokenizer": "^4.1.0",
     "jsonwebtoken": "9.0.3",
     "zod": "4.6.7"
@@ -36,8 +35,8 @@
     "@types/node": "^26.6.6",
     "typescript": "^7.0.2"
   },
-  "//": "allowScripts whitelists @openrouter/sdk's postinstall (a non-blocking type-staleness check). The agent SDK pulls the client SDK as a transitive dep, so this entry is required for npm's allowScripts gate. The check exits 0 even when types are stale, so it is safe to allow.",
-  "onlyBuiltDependencies": [
-    "@openrouter/sdk"
+  "//": "trustedDependencies lets bun run @parcel/watcher's install script, which builds from source only when a per-platform prebuild is unavailable. The OpenCode host uses it for filesystem events.",
+  "trustedDependencies": [
+    "@parcel/watcher"
   ]
 }

@@ -35,6 +35,9 @@ export type AgentCallDeps = {
   retryWindowMs?: number;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
+  // Observes the session created for each attempt. The returned
+  // cleanup runs when that attempt ends, whatever its outcome.
+  onSession?: (sessionID: string) => (() => void | Promise<void>) | void;
 };
 
 export type AgentError = Error & {
@@ -152,6 +155,7 @@ async function attempt(prompt: string, deps: AgentCallDeps, model: { providerID:
   registry.set(session.id, spec);
 
   const sessionID = session.id;
+  const cleanup = deps.onSession?.(sessionID);
   if (deps.maxCostUsd !== undefined || deps.maxTokensUsed !== undefined) {
     spec.budget = { maxCostUsd: deps.maxCostUsd, maxTokensUsed: deps.maxTokensUsed };
     spec.readUsage = async () => {
@@ -199,6 +203,9 @@ async function attempt(prompt: string, deps: AgentCallDeps, model: { providerID:
 
     return { text, assistants, reasoning, requestId: last?.id, sessionID };
   } finally {
+    // Await the observer's drain: the last text delta arrives with the
+    // final turn, and aborting without waiting drops it from the sink.
+    await cleanup?.();
     registry.delete(sessionID);
     await host.sessions.remove({ sessionID }).catch(() => undefined);
   }

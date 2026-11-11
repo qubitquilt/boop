@@ -1238,7 +1238,7 @@ function benchIntegrationOverrides(keyPath: string) {
     // is what makes the no-network claim true: every pass that runs
     // through callOpenRouter (validator, polisher, adversary) fails
     // locally instead of dialing OpenRouter and coming back 401.
-    callModel: async () => {
+    callOpenRouter: async () => {
       captured.transportCalls += 1;
       throw new Error("no network in the bench integration test");
     },
@@ -1294,7 +1294,7 @@ test("F1: the real pipeline consumes the adapter mapping and ends at a valid fin
     // The transport stub sits IN the call path: at least one pass
     // routed through callOpenRouter and failed locally — the
     // pre-F2 version dialed OpenRouter live here and returned 401.
-    assert.ok(captured.transportCalls > 0, "the SDK transport stub was never reached — LLM calls would have gone live");
+    assert.ok(captured.transportCalls > 0, "the model-call stub was never reached — LLM calls would have gone live");
 
     // B1, end to end: the pipeline's configured env never carried the
     // credential's source variable, and the working key arrived
@@ -1412,7 +1412,7 @@ test("BOOP-471: a demoted pre-existing finding is labeled in the summary and sti
       fetchImpl: async () => {
         throw new Error("no network in the bench integration test");
       },
-      callModel: async () => {
+      callOpenRouter: async () => {
         throw new Error("no network in the bench integration test");
       },
       execFile: async (_cmd: string, args: string[]) => {

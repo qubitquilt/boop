@@ -1,10 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { createRunEventSink, startEventSpan, type EventContext, type EventSink, type RunEvent } from "./run_events.ts";
 import { runStages, runSubWorkflow } from "./workflow.ts";
 import { runExperts } from "./experts.ts";
+import { callAgent } from "./llm/call.ts";
+import { closeEngine } from "./llm/host.ts";
+import { startUpstream } from "./opencode/loop_upstream_test_helpers.ts";
 import type { Deps } from "../types.ts";
-import { callOpenRouter } from "./openrouter/sdk.ts";
 import { buildAgentTools } from "./tools.ts";
 import { fakeCtx, fakeOctokit, fakeReview, recordingDeps } from "./workflow_test_helpers.ts";
 
@@ -59,6 +64,8 @@ test("reports dropped batches without including their contents", async () => {
 
 test("disabled sender does not call the receiver and a stuck receiver has bounded flush", async () => {
   let calls = 0;
+  let release: (() => void) | undefined;
+  const wait = new Promise<void>((resolve) => { release = resolve; });
   const fetcher = (() => { calls++; return new Promise(() => {}); }) as never;
   assert.equal(createRunEventSink({ ...dashboardCtx, dashboardToken: "" }, fetcher), undefined);
   assert.equal(createRunEventSink({ ...dashboardCtx, jobName: "" }, fetcher), undefined);
@@ -72,73 +79,71 @@ test("disabled sender does not call the receiver and a stuck receiver has bounde
 });
 
 test("workflow, custom experts, concurrent model calls and actual tool executions retain parentage", async () => {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "boop-re-"));
+  const upstream = await startUpstream((body) => {
+    const toolResults = (body.messages ?? []).filter((m) => m.role === "tool").length;
+    if (toolResults === 0) return { kind: "tool", name: "read_file", args: { path: "private-file" } };
+    if (toolResults === 1) return { kind: "tool", name: "run_command", args: { command: "private-command" } };
+    return { kind: "text", text: "private-response" };
+  });
   const { events, context } = recorder();
-  let release: (() => void) | undefined;
-  const wait = new Promise<void>((resolve) => { release = resolve; });
-  let arrived = 0;
-  const deps = recordingDeps({ runEvents: context, stageMaxAttempts: 1, expertOverrides: {
-    "custom-private-content": async (_ctx, expertDeps) => {
-      const tools = buildAgentTools({}, {
-        paths: { repoDir: "/work/repo" },
-        fs: { readFile: async () => { throw new Error("private-file-contents"); } },
-        execFile: async () => ({ stdout: "private-command-output", stderr: "", exitCode: 2 }),
-      } as never);
-      const call = () => callOpenRouter("private-prompt", {
-        ...expertDeps, model: "provider/requested", tools,
-        callModel: async (request) => {
-          const wrapped = (request as { tools: Array<{ function: { name: string; execute: (args: unknown) => Promise<unknown> } }> }).tools;
-          return {
-            getText: async () => {
-              arrived++;
-              if (arrived === 2) release!();
-              await wait;
-              const read = wrapped.find((t) => t.function.name === "read_file")!;
-              const run = wrapped.find((t) => t.function.name === "run_command")!;
-              await assert.rejects(() => read.function.execute({ path: "private-file" }));
-              await run.function.execute({ command: "private-command" });
-              return "private-response";
-            },
-            getResponse: async () => ({ model: "provider/actual", usage: { inputTokens: 12, outputTokens: 3, cost: 0.01 } }),
-          };
-        },
-      });
-      await Promise.all([call(), call()]);
-      return { findings: [] };
-    },
-  } });
-  const stage = {
-    id: "dispatch", retryable: false,
-    gate: async () => ({ ok: true as const }),
-    run: async (ctx, d) => { await runExperts(["custom-private-content"], ctx, d); },
+  const env = {
+    OPENROUTER_API_KEY: "k",
+    BOOP_LLM_BASE_URL: upstream.baseURL,
+    BOOP_OPENCODE_LOCATION: tmp,
+    BOOP_OPENCODE_DB: path.join(tmp, "db.sqlite"),
   };
-  await runSubWorkflow([stage] as never, fakeCtx, deps, {}, { _subWorkflowOf: "sniff" });
-  const starts = events.filter((e) => e.status === "running");
-  const stageStart = starts.find((e) => e.kind === "stage")!;
-  const expert = starts.find((e) => e.kind === "expert")!;
-  const models = starts.filter((e) => e.kind === "model_call");
-  const tools = starts.filter((e) => e.kind === "tool_call");
-  assert.equal(expert.parent_span_id, stageStart.span_id);
-  assert.equal(stageStart.scope, "sniff");
-  assert.ok(events.every((e) => e.scope === "sniff" && e.stage === "dispatch"));
-  assert.equal(models.length, 2);
-  assert.equal(tools.length, 4);
-  assert.equal(new Set(models.map((e) => e.span_id)).size, 2);
-  assert.ok(models.every((e) => e.parent_span_id === expert.span_id));
-  for (const model of models) {
-    assert.equal(tools.filter((e) => e.parent_span_id === model.span_id).length, 2);
-    const end = events.find((e) => e.span_id === model.span_id && e.status === "passed")!;
-    assert.equal(end.model, "provider/actual");
-    assert.equal(end.input_tokens, 12);
-    assert.equal(end.output_tokens, 3);
-    assert.equal(end.cost_usd, 0.01);
+  try {
+    const deps = recordingDeps({ runEvents: context, stageMaxAttempts: 1, expertOverrides: {
+      "custom-private-content": async (_ctx, expertDeps) => {
+        const tools = buildAgentTools({}, {
+          paths: { repoDir: "/work/repo" },
+          fs: { readFile: async () => { throw new Error("private-file-contents"); } },
+          execFile: async () => ({ stdout: "private-command-output", stderr: "", exitCode: 2 }),
+        } as never);
+        const call = () => callAgent("private-prompt", {
+          ...expertDeps, model: "openrouter/auto", env, tools, timeoutMs: 10_000,
+        });
+        await Promise.all([call(), call()]);
+        return { findings: [] };
+      },
+    } });
+    const stage = {
+      id: "dispatch", retryable: false,
+      gate: async () => ({ ok: true as const }),
+      run: async (ctx, d) => { await runExperts(["custom-private-content"], ctx, d); },
+    };
+    await runSubWorkflow([stage] as never, fakeCtx, deps, {}, { _subWorkflowOf: "sniff" });
+    const starts = events.filter((e) => e.status === "running");
+    const stageStart = starts.find((e) => e.kind === "stage")!;
+    const expert = starts.find((e) => e.kind === "expert")!;
+    const models = starts.filter((e) => e.kind === "model_call");
+    const tools = starts.filter((e) => e.kind === "tool_call");
+    assert.equal(expert.parent_span_id, stageStart.span_id);
+    assert.equal(stageStart.scope, "sniff");
+    assert.ok(events.every((e) => e.scope === "sniff" && e.stage === "dispatch"));
+    assert.equal(models.length, 2);
+    assert.equal(tools.length, 4);
+    assert.equal(new Set(models.map((e) => e.span_id)).size, 2);
+    assert.ok(models.every((e) => e.parent_span_id === expert.span_id));
+    for (const model of models) {
+      assert.equal(tools.filter((e) => e.parent_span_id === model.span_id).length, 2);
+      const end = events.find((e) => e.span_id === model.span_id && e.status === "passed")!;
+      assert.equal(end.model, "openrouter/auto");
+      assert.equal(end.input_tokens, 33);
+      assert.equal(end.output_tokens, 9);
+    }
+    assert.ok(tools.every((tool) => events.some((e) => e.span_id === tool.span_id && e.status === "failed")));
+    assert.equal(new Set(events.map((e) => e.event_id)).size, events.length);
+    const payload = JSON.stringify(events);
+    for (const sensitive of ["private-prompt", "private-response", "private-file", "private-command", "private-content", "private-token"]) {
+      assert.ok(!payload.includes(sensitive), sensitive);
+    }
+  } finally {
+    await upstream.close();
+    await closeEngine();
+    await fs.rm(tmp, { recursive: true, force: true });
   }
-  assert.ok(tools.every((tool) => events.some((e) => e.span_id === tool.span_id && e.status === "failed")));
-  assert.equal(new Set(events.map((e) => e.event_id)).size, events.length);
-  const payload = JSON.stringify(events);
-  for (const sensitive of ["private-prompt", "private-response", "private-file", "private-command", "private-content", "private-token"]) {
-    assert.ok(!payload.includes(sensitive), sensitive);
-  }
-  assert.ok(tools.every((tool) => !events.find((e) => e.span_id === tool.span_id && e.status === "failed")?.cost_usd));
 });
 
 test("a custom __proto__ lens is named as a custom expert event", async () => {
@@ -269,13 +274,24 @@ test("stage retries and expert failures are explicit without changing partial-re
 });
 
 test("failed model call is recorded without error text or invented usage", async () => {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "boop-re-fail-"));
   const { events, context } = recorder();
-  await assert.rejects(callOpenRouter("prompt", {
-    model: "provider/model", env: { OPENROUTER_API_KEY: "key" }, runEvents: context,
-    callModel: async () => { throw new Error("private error"); },
-  }));
-  assert.deepEqual(events.map((e) => e.status), ["running", "failed"]);
-  assert.equal(events[1]?.model, undefined);
-  assert.equal(events[1]?.input_tokens, undefined);
-  assert.ok(!JSON.stringify(events).includes("private error"));
+  try {
+    await assert.rejects(callAgent("prompt", {
+      model: "openrouter/no-such-model",
+      env: {
+        OPENROUTER_API_KEY: "key",
+        BOOP_OPENCODE_LOCATION: tmp,
+        BOOP_OPENCODE_DB: path.join(tmp, "db.sqlite"),
+      },
+      runEvents: context,
+    }));
+    assert.deepEqual(events.map((e) => e.status), ["running", "failed"]);
+    assert.equal(events[1]?.model, undefined);
+    assert.equal(events[1]?.input_tokens, undefined);
+    assert.ok(!JSON.stringify(events).includes("no-such-model"));
+  } finally {
+    await closeEngine();
+    await fs.rm(tmp, { recursive: true, force: true });
+  }
 });

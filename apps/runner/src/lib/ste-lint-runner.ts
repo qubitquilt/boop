@@ -53,11 +53,8 @@
 // (iterations + final drift) the dashboard's STE polish
 // panel can graph.
 
-import {
-  callOpenRouter,
-  extractAssistantText,
-  stripOpenRouterPrefix,
-} from "./openrouter.ts";
+import { callOpenRouter } from "./openrouter.ts";
+import { stripOpenRouterPrefix } from "./openrouter/telemetry.ts";
 import { parseReviewOutput } from "./openrouter/parser.ts";
 import { countDrift as countHardDrift, lintReview } from "./ste-lint.ts";
 import { STE_POLISHER_FILE, STE_POLISHER_TIMEOUT_MS } from "./config.ts";

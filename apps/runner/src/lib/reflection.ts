@@ -34,7 +34,7 @@ import {
 } from "./learnings.ts";
 import { buildReflectionTools } from "./learnings_tools.ts";
 import { buildTelemetry } from "./openrouter/telemetry.ts";
-import { callOpenRouter } from "./openrouter/sdk.ts";
+import { callOpenRouter } from "./llm/call.ts";
 import type { Ctx, Deps, Finding, Telemetry } from "../types.ts";
 
 /** REFLECTION_TIMEOUT_MS bounds the turn.

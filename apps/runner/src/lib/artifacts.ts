@@ -27,7 +27,7 @@
 
 import { setTimeout as sleep } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
-import { serializeExpertFailure } from "./openrouter/sdk.ts";
+import { serializeExpertFailure } from "./llm/errors.ts";
 import type { Deps, FetchLike, LogFn } from "../types.ts";
 
 const ARTIFACT_TIMEOUT_MS = 5000;
