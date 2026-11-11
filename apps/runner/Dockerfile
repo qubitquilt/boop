@@ -80,7 +80,12 @@
 # transformed on the way into the model, so no compression step sits on
 # that path.
 
-ARG TARGETARCH=arm64
+# GH-945: no `ARG TARGETARCH` in this global block. The `=arm64` default
+# this line used to carry made `--platform linux/amd64` still select arm64
+# Node / Bun / Tokenade assets, which then could not exec on the native
+# x86-64 builder (CI run 42923299830 at 23998b6a). Nothing before the
+# first FROM uses TARGETARCH, so it is declared per stage below instead,
+# where each `ARG TARGETARCH` reads the platform value.
 ARG TOKENADE_VERSION=2.0.9
 ARG TOKENADE_SHA256_ARM64=1b582e895bcd5a0d09f3fc314ad1e06941931012277671a9fadbb0e5777dcbaa
 ARG TOKENADE_SHA256_AMD64=e3d63c60f590e535566783b341a5ffa6271d69c4422754e71b777de8cfbd6bd2
