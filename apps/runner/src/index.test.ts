@@ -564,7 +564,8 @@ test("run: a caller-only non-function override is skipped, not rejected as unkno
 test("run: __proto__ tenant lens executes through production deps assembly (GH-956)", async () => {
   const { calls, callOpenRouter } = recordingExpertCalls();
   const logLines: string[] = [];
-  let capturedCtx: Ctx | undefined;
+  // Typed holder: generateWalkthrough assigns it during run().
+  let capturedCtx: Ctx | undefined = undefined;
   const overrides = withoutInjectedExpertOverrides({
     pickExperts: () => [],
     callOpenRouter,

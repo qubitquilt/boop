@@ -201,6 +201,57 @@ test("runExperts skips a caller-only __proto__ non-function instead of using Obj
   );
 });
 
+test("runExperts skips caller-only non-function __proto__ and constructor overrides", async () => {
+  // A plain-object pool lookup would return Object.prototype or Object
+  // for these names and try to call the inherited member as an expert.
+  for (const name of ["__proto__", "constructor"]) {
+    const logs: Array<{ msg: string }> = [];
+    const deps = {
+      expertOverrides: Object.fromEntries([[name, undefined]]),
+      log: (_stage: string, msg: string) => logs.push({ msg }),
+      errlog: () => {},
+    };
+    const result = await runExperts([name], {}, deps, {});
+
+    assert.deepEqual(result.failed.map((f) => f.name), [name]);
+    assert.equal(result.freshRuns.includes(name), false);
+    assert.ok(
+      logs.some((row) => row.msg === `${name} skipped: no function in pool`),
+      `${name} must be skipped before any call`,
+    );
+    assert.match(
+      String((result.failed[0]?.err as Error)?.message),
+      /unknown expert/,
+      `${name} must not resolve an inherited object as the expert function`,
+    );
+  }
+});
+
+test("runExperts falls back to a real catalog entry for a caller-only non-function override", async () => {
+  const original = { ...EXPERT_POOL };
+  let calls = 0;
+  Object.assign(EXPERT_POOL, {
+    "real-catalog-entry": async () => {
+      calls++;
+      return { findings: [] };
+    },
+  });
+  try {
+    const deps = {
+      expertOverrides: Object.fromEntries([["real-catalog-entry", undefined]]),
+      log: () => {},
+      errlog: () => {},
+    };
+    const result = await runExperts(["real-catalog-entry"], {}, deps, {});
+    assert.deepEqual(result.failed, []);
+    assert.equal(calls, 1, "the real catalog entry executes");
+    assert.ok(result.freshRuns.includes("real-catalog-entry"));
+  } finally {
+    for (const k of Object.keys(EXPERT_POOL)) delete EXPERT_POOL[k];
+    Object.assign(EXPERT_POOL, original);
+  }
+});
+
 test("runExperts concatenates findings from every expert", async () => {
   // The default experts are real LLM calls (QUB-95 +
   // multi-expert). For this test we inject canned experts
