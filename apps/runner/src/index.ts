@@ -42,6 +42,7 @@ import {
   makeCustomExpert,
   parseCustomSkillsDoc,
 } from "./lib/experts.ts";
+import { mergeExpertOverrides } from "./lib/expert-overrides.ts";
 import {
   AUTOFIX_POSTING_HEADROOM_MS,
   STE_POLISHER_TIMEOUT_MS,
@@ -86,7 +87,7 @@ const execFileAsync = promisify(execFile);
 
 type RunOverrides = Overrides & Partial<Pick<Deps,
   "fs" | "execFile" | "fetchImpl" | "jwt" | "spawnFn"
-  | "sleep" | "stageMaxAttempts" | "cloneRepo"
+  | "sleep" | "stageMaxAttempts" | "cloneRepo" | "expertOverrides"
   // BOOP-90: the decision test seams. `decide` injects canned
   // answers; `decideLensTelemetry` supplies the collector when a
   // caller (a test, the local review CLI) wants to read the rows
@@ -364,11 +365,40 @@ async function runReview(
   // catalog. A corrupt document logs through errlog and keeps the
   // run on the shipped catalog.
   const parsedLensDoc = parseCustomSkillsDoc(ctx.customSkillsJson);
-  const customExpertOverrides = Object.keys(parsedLensDoc.lenses).length > 0
+  const tenantExpertOverrides = Object.keys(parsedLensDoc.lenses).length > 0
     ? Object.fromEntries(
         Object.values(parsedLensDoc.lenses).map((lens) => [lens.name, makeCustomExpert(lens)]),
       )
     : undefined;
+
+  // GH-953 re-review #3 F1/F2: the per-name merge lives in
+  // mergeExpertOverrides. Tenant entries seed the map; a caller
+  // function wins a same-named collision; a caller non-function never
+  // erases a tenant function, and caller-only non-function keys remain
+  // own keys so runExperts validation preserves ExpertOverrideValue's
+  // fallback. The helper owns precedence, independent of key position
+  // in the deps literal.
+  // Keep the raw map out of the deps spread below: the merge is the
+  // only writer of deps.expertOverrides, so its precedence does not
+  // depend on where the field sits in the object literal.
+  const { expertOverrides: callerExpertOverrides, ...overridesForDeps } = overrides;
+  const mergedExpertOverrides = mergeExpertOverrides(
+    tenantExpertOverrides,
+    callerExpertOverrides,
+  );
+  if (
+    mergedExpertOverrides.tenant.length > 0 &&
+    (mergedExpertOverrides.callerEntries.length > 0 ||
+      mergedExpertOverrides.callerShadowedByTenant.length > 0)
+  ) {
+    log.log("skills", "custom lenses merged with caller expert overrides", {
+      source: "BOOP_CUSTOM_SKILLS_JSON",
+      tenant: mergedExpertOverrides.tenant,
+      callerEntries: mergedExpertOverrides.callerEntries,
+      callerNonFunctionWritten: mergedExpertOverrides.callerNonFunctionWritten,
+      callerShadowedByTenant: mergedExpertOverrides.callerShadowedByTenant,
+    });
+  }
 
   // BOOP-90: the per-run `decisions:<name>` lens rows. Every
   // stage that serves a decision pushes here; the end-of-run
@@ -376,12 +406,6 @@ async function runReview(
   const decisionRows: import("./types.ts").LensTelemetry[] = [];
   const deps: Deps = {
     ...makeDeps(ctx, log, cleanup, credentialPaths),
-    // BOOP-30: tenant custom skills join the dispatch pool via
-    // the expertOverrides seam — runExperts checks it before
-    // EXPERT_POOL, so a custom skill wins over a same-named
-    // catalog entry (tenant intent beats the shipped catalog).
-    ...(customExpertOverrides),
-
     // Merge the `env` argument into deps.env so seams that
     // read deps.env (workflow.ts's BOOP_LOCAL_INSTALLATION_TOKEN
     // gate, downstream SDK wrappers) see every BOOP_* var the
@@ -411,7 +435,16 @@ async function runReview(
     // expert lens rows use, so a decision costs one dashboard
     // row and no new endpoint.
     decideLensTelemetry: overrides.decideLensTelemetry ?? decisionRows,
-    ...(overrides as Partial<Deps>),
+    // The raw caller expert map is intentionally absent from this
+    // spread; expertOverrides comes only from the helper's merge.
+    ...(overridesForDeps as Partial<Deps>),
+    // BOOP-30 / GH-953: tenant custom skills join the dispatch pool
+    // via the expertOverrides seam. Caller functions win per name,
+    // tenant-only lenses survive, and caller-only non-function keys
+    // retain the ExpertOverrideValue fallback.
+    ...(mergedExpertOverrides.overrides
+      ? { expertOverrides: mergedExpertOverrides.overrides }
+      : {}),
     // Per-call timeout / step-cap overrides threaded into
     // the SDK wrapper, walkthrough, experts, and narrator.
     // The wrapper reads `stepCap` + `timeoutMs` off deps;

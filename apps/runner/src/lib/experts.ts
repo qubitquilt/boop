@@ -1079,7 +1079,10 @@ export async function runExperts(
       });
       continue;
     }
-    const fn = deps.expertOverrides?.[name] || EXPERT_POOL[name];
+    const catalogFn = Object.prototype.hasOwnProperty.call(EXPERT_POOL, name)
+      ? EXPERT_POOL[name]
+      : undefined;
+    const fn = deps.expertOverrides?.[name] || catalogFn;
     if (!fn) {
       const err = new Error(`unknown expert: ${name}`);
       deps.log?.("expert", `${name} skipped: no function in pool`, { expert: name });

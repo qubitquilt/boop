@@ -171,6 +171,36 @@ test("runExperts throws on an unknown expert name (registry guard)", async () =>
   );
 });
 
+test("runExperts skips a caller-only __proto__ non-function instead of using Object.prototype", async () => {
+  // A caller-only __proto__ own key passes validation. The catalog
+  // fallback must use an own-property check: EXPERT_POOL["__proto__"]
+  // resolves to Object.prototype, which is truthy but not a function.
+  const logEvents: string[] = [];
+  const { findings, failed } = await runExperts(
+    ["__proto__"],
+    {},
+    {
+      expertOverrides: { ["__proto__"]: null },
+      log: (stage: string, msg: string) => {
+        logEvents.push(`${stage}:${msg}`);
+      },
+      errlog: () => {},
+    },
+    {},
+  );
+  assert.equal(findings.length, 0);
+  assert.deepEqual(failed.map((f) => f.name), ["__proto__"]);
+  assert.equal(
+    (failed[0]?.err as Error | undefined)?.message,
+    "unknown expert: __proto__",
+    "the skip branch must run; a reverted lookup would surface a TypeError",
+  );
+  assert.ok(
+    logEvents.includes("expert:__proto__ skipped: no function in pool"),
+    "the skip branch must log the missing function; a reverted lookup would surface a TypeError",
+  );
+});
+
 test("runExperts concatenates findings from every expert", async () => {
   // The default experts are real LLM calls (QUB-95 +
   // multi-expert). For this test we inject canned experts
