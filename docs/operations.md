@@ -370,13 +370,19 @@ enough on its own.
      -o jsonpath='{.status.phase} {.spec.volumeName}{"\n"}'
    # The PV's backend, and whether it answers on 2049 from a pod
    kubectl get pv <pv> -o jsonpath='{.spec.nfs.server}:{.spec.nfs.path}{"\n"}'
-   kubectl -n dev-tools run --rm --restart=Never --image=alpine:3.20 -- \
-     sh -c 'timeout 3 nc -z -w3 <server> 2049 && echo reachable || echo unreachable'
+   kubectl -n dev-tools run probe-nfs --rm -i --restart=Never \
+     --image=python:3.12-alpine -- \
+     python3 -c "import socket; socket.create_connection(('<server>', 2049), 3).close()"
    # Nothing still mounts the claim; its finalizer holds a delete in
    # Terminating while a pod references it
    kubectl -n dev-tools get pods -o json | jq -r \
      '.items[] | select(.spec.volumes[]?.persistentVolumeClaim.claimName=="boop-<tenant>-<owner>-<name>") | .metadata.name'
    ```
+
+   `probe-nfs` exits 0 when the server accepts the connection and deletes
+   itself on exit. A traceback is the negative answer, and its type
+   (`ConnectionRefusedError`, `TimeoutError`, `OSError` for no route)
+   names why.
 
    A stuck init pod counts as a mount. Let its Job reach the 30-minute
    `ActiveDeadlineSeconds`, or delete the Job, before deleting the
