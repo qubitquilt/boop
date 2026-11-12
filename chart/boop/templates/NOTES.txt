@@ -6,7 +6,7 @@ Namespace:      {{ .Release.Namespace }}
 Receiver image:  {{ include "boop.receiverImage" . | quote }}
 Runner image:    {{ include "boop.runnerImage" . | quote }}
 Storage class:   {{ .Values.storage.class | default "<cluster default>" }}
-Storage size:    {{ .Values.storage.size }} (data) / {{ .Values.storage.backupSize }} (backups)
+Storage size:    {{ .Values.storage.backupSize }} (backups)
 Ingress type:    {{ .Values.ingress.type }}
 
 Verify the rollout:
@@ -39,11 +39,14 @@ Secrets the chart does NOT create (you need to):
   kubectl -n {{ .Release.Namespace }} create secret generic {{ include "boop.secretName" . }} \
     --from-literal=WEBHOOK_SECRET=... \
     --from-literal=GITHUB_APP_ID=... \
-    --from-literal=GITHUB_APP_INSTALLATION_ID=... \
     --from-literal=GITHUB_APP_PRIVATE_KEY="$(cat ~/gh-app.pem)" \
-    --from-literal=RUNNER_TOKEN=...
+    --from-literal=BOOP_JOB_TOKEN_SECRET="$(openssl rand -hex 32)" \
+    --from-literal=BOOP_SESSION_JWT_SECRET="$(openssl rand -hex 32)" \
+    --from-literal=boop-db-url='postgres://user:pass@host:5432/boop?sslmode=disable'
 
-Dashboard auth: BOOP_DASHBOARD_TOKEN reuses RUNNER_TOKEN.
+boop-db-url comes from the boop-db chart (chart/boop-db) or a managed
+Postgres instance.
+
 GitHub App webhook must be configured to POST to:
 
   https://{{ .Values.ingress.hosts.primary }}/webhook

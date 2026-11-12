@@ -47,7 +47,6 @@ ingress:
 storage:
   class: gp3                                # EKS GP3 example
   reclaimPolicy: Retain
-  size: 5Gi
   backupSize: 10Gi
 
 retention:

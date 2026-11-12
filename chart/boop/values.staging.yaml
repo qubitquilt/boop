@@ -22,7 +22,6 @@ ingress:
 storage:
   class: ""
   reclaimPolicy: Retain
-  size: 1Gi
   backupSize: 1Gi
 
 networkPolicy:
