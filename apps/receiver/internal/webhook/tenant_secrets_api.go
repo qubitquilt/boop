@@ -126,7 +126,7 @@ func (h *Handler) TenantSecretPut(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), storeQueryTimeout)
 	defer cancel()
-	enc, err := h.kmsProvider.Encrypt(ctx, value)
+	enc, err := kms.Seal(ctx, h.kmsProvider, value)
 	if err != nil {
 		h.logger.Warn("tenant secret encrypt", "tenant", id, "kind", kind, "err", err)
 		http.Error(w, "encrypt failed", http.StatusServiceUnavailable)
@@ -204,7 +204,7 @@ func (h *Handler) TenantOpenRouterKey(ctx context.Context, tenantID string) (str
 		h.logger.Warn("tenant secret get for job", "tenant", tenantID, "err", err)
 		return "", fmt.Errorf("%w: store read: %v", errTenantSecretDecrypt, err)
 	}
-	plain, err := h.kmsProvider.Decrypt(ctx, sec.Enc)
+	plain, err := kms.Open(ctx, h.kmsProvider, sec.Enc)
 	if err != nil {
 		if errors.Is(err, kms.ErrUnknownProvider) {
 			h.logger.Error("kms provider unavailable for tenant secret", "tenant", tenantID)

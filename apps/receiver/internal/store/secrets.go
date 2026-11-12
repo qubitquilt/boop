@@ -134,3 +134,64 @@ func (s *Store) ListTenantSecrets(ctx context.Context, tenantID string) ([]Tenan
 	}
 	return out, nil
 }
+
+// UpdateTenantSecretEnc replaces the ciphertext of one tenant secret only
+// when it still holds the bytes the caller read, and reports whether it
+// wrote. A false return means a concurrent PUT landed first, so the
+// backfill's snapshot is stale and must not overwrite the newer value.
+// User-facing writes go through UpsertTenantSecret with a new fingerprint
+// and rotation stamp. Migration accessor; see ListTenantIDs for the
+// removal note.
+func (s *Store) UpdateTenantSecretEnc(ctx context.Context, tenantID, kind string, oldEnc, enc []byte) (bool, error) {
+	if tenantID == "" || kind == "" {
+		return false, errors.New("store: UpdateTenantSecretEnc: empty tenant_id or kind")
+	}
+	if len(enc) == 0 {
+		return false, errors.New("store: UpdateTenantSecretEnc: empty enc blob")
+	}
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE tenant_secrets
+		SET enc = $1
+		WHERE tenant_id = $2 AND kind = $3 AND enc IS NOT DISTINCT FROM $4
+	`, enc, tenantID, kind, nullBytes(oldEnc))
+	if err != nil {
+		return false, fmt.Errorf("store: update tenant secret enc: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("store: update tenant secret enc rows: %w", err)
+	}
+	return n > 0, nil
+}
+
+// ListTenantSecretEncs returns the kind and ciphertext of every tenant
+// secret. The KMS backfill needs only these two fields; keeping them
+// separate avoids leaking a maturity type (TenantSecret) into kms.
+// Migration accessor; see ListTenantIDs for the removal note.
+func (s *Store) ListTenantSecretEncs(ctx context.Context, tenantID string) ([]string, [][]byte, error) {
+	if tenantID == "" {
+		return nil, nil, errors.New("store: ListTenantSecretEncs: empty tenant_id")
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT kind, enc FROM tenant_secrets WHERE tenant_id = $1 ORDER BY kind ASC
+	`, tenantID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("store: list tenant secret encs: %w", err)
+	}
+	defer rows.Close()
+	var kinds []string
+	var encs [][]byte
+	for rows.Next() {
+		var kind string
+		var enc []byte
+		if err := rows.Scan(&kind, &enc); err != nil {
+			return nil, nil, fmt.Errorf("store: scan tenant secret enc: %w", err)
+		}
+		kinds = append(kinds, kind)
+		encs = append(encs, enc)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, fmt.Errorf("store: list tenant secret encs rows: %w", err)
+	}
+	return kinds, encs, nil
+}

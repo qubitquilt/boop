@@ -33,6 +33,7 @@ import (
 	"net/http"
 
 	"github.com/michaelruelas/boop-receiver/internal/auth"
+	"github.com/michaelruelas/boop-receiver/internal/kms"
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
 
@@ -401,14 +402,14 @@ func (h *Handler) onboardTenantFromInstallation(ctx context.Context, meta instal
 	// existing blob.
 	var clientSecretEnc, webhookSecretEnc []byte
 	if meta.ClientSecret != "" {
-		ct, err := h.kmsProvider.Encrypt(ctx, []byte(meta.ClientSecret))
+		ct, err := kms.Seal(ctx, h.kmsProvider, []byte(meta.ClientSecret))
 		if err != nil {
 			return fmt.Errorf("onboard: encrypt client_secret: %w", err)
 		}
 		clientSecretEnc = ct
 	}
 	if meta.WebhookSecret != "" {
-		ct, err := h.kmsProvider.Encrypt(ctx, []byte(meta.WebhookSecret))
+		ct, err := kms.Seal(ctx, h.kmsProvider, []byte(meta.WebhookSecret))
 		if err != nil {
 			return fmt.Errorf("onboard: encrypt webhook_secret: %w", err)
 		}

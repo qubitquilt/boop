@@ -66,6 +66,16 @@ spec:
         - protocol: TCP
           port: 8080
   egress:
+    - # OpenBao Transit (KMS). Only used when kms.provider is
+      # openbao-transit and the transit key lives in-cluster; an unused
+      # rule is inert. Mirrors apps/k8s/base/network-policy.yaml.
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.kms.transit.namespace | default "openbao" }}
+      ports:
+        - protocol: TCP
+          port: 8200
     - to:
         - namespaceSelector: {}
       ports:

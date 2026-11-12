@@ -78,6 +78,21 @@ spec:
                   key: GITHUB_APP_PRIVATE_KEY
             - name: BOT_LOGIN
               value: {{ .Values.botLogin | quote }}
+            - name: BOOP_KMS_PROVIDER
+              value: {{ .Values.kms.provider | default "noop" | quote }}
+            {{- if eq (.Values.kms.provider | default "noop") "openbao-transit" }}
+            - name: BOOP_KMS_TRANSIT_ADDR
+              value: {{ required "kms.transit.addr is required for openbao-transit" .Values.kms.transit.addr | quote }}
+            - name: BOOP_KMS_TRANSIT_KEY
+              value: {{ required "kms.transit.key is required for openbao-transit" .Values.kms.transit.key | quote }}
+            - name: BOOP_KMS_TRANSIT_MOUNT
+              value: {{ .Values.kms.transit.mount | default "transit" | quote }}
+            - name: BOOP_KMS_TRANSIT_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "boop.secretName" . }}
+                  key: KMS_TRANSIT_TOKEN
+            {{- end }}
             - name: DB_PATH
               value: /data/boop.db
             - name: DB_RETENTION

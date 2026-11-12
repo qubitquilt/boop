@@ -78,6 +78,15 @@ spec:
         - protocol: TCP
           port: 8080
   egress:
+    - # OpenBao Transit (BOOP KMS). Only used when
+      # BOOP_KMS_PROVIDER=openbao-transit; an unused rule is inert.
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: openbao
+      ports:
+        - protocol: TCP
+          port: 8200
     - # K8s API. Both selectors are required: namespaceSelector
       # covers in-cluster pods; ipBlock covers the host-networked
       # API server, which no pod selector can match.

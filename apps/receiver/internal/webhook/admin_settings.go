@@ -508,12 +508,14 @@ func (h *Handler) AdminSecretRotation(w http.ResponseWriter, r *http.Request) {
 	// client secrets ride the provider; the provider name is
 	// the only introspectable state today).
 	kmsName := "none"
+	kmsConfigured := false
 	if p := h.kmsProvider; p != nil {
 		kmsName = p.Name()
+		kmsConfigured = p.Sealing()
 	}
 	out = append(out, SecretRotationEntry{
 		Name:        "KMS_ENVELOPE_KEYS",
-		Configured:  kmsName != "" && kmsName != "noop" && kmsName != "none",
+		Configured:  kmsConfigured,
 		LastRotated: nil,
 		Source:      "kms:" + kmsName,
 	})

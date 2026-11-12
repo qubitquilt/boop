@@ -94,6 +94,20 @@ backup:
   every: 24h
   keep: 30
 
+# KMS envelope encryption for tenant secrets. "noop" is dev/CI only;
+# production should use "openbao-transit". The transit key must exist
+# in OpenBao and the receiver needs a token allowed to encrypt/decrypt
+# it (boop-secrets key KMS_TRANSIT_TOKEN).
+kms:
+  provider: noop
+  transit:
+    addr: ""
+    key: ""
+    mount: transit
+    # Namespace the chart's NetworkPolicy allows egress to on port 8200.
+    # Only matters when transit is in-cluster; an external addr uses 443.
+    namespace: openbao
+
 # Model provider for the runner's embedded OpenCode host:
 # "openrouter" (default) or "opencode". Switching to "opencode"
 # also needs OPENCODE_API_KEY on the receiver Deployment, which the
