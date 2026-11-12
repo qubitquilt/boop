@@ -367,6 +367,16 @@ func TestOnboardTenantRepo_InitJobContract(t *testing.T) {
 		t.Fatalf("containers = %d, want 1", len(job.Spec.Template.Spec.Containers))
 	}
 	container := job.Spec.Template.Spec.Containers[0]
+	// The runner image has a CMD, not an ENTRYPOINT: Args without
+	// Command replaces the CMD and the runtime execs the first arg as
+	// the binary ("--init-mode": executable file not found — the init
+	// Job never started). Pin both halves of the process line.
+	if len(container.Command) != 2 || container.Command[0] != "node" || container.Command[1] != "dist/index.js" {
+		t.Errorf("init Job command = %v, want [node dist/index.js]", container.Command)
+	}
+	if len(container.Args) != 1 || container.Args[0] != "--init-mode" {
+		t.Errorf("init Job args = %v, want [--init-mode]", container.Args)
+	}
 	env := make(map[string]corev1.EnvVar, len(container.Env))
 	for _, e := range container.Env {
 		env[e.Name] = e

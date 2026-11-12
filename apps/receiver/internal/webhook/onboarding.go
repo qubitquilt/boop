@@ -366,17 +366,28 @@ func buildInitJobForTenantRepo(
 							Name:            "init",
 							Image:           image,
 							ImagePullPolicy: corev1.PullIfNotPresent,
+							// The runner image has a CMD, not an
+							// ENTRYPOINT. Setting Args without
+							// Command replaces the image CMD, and the
+							// runtime execs the first arg as the
+							// binary: "exec: \"--init-mode\":
+							// executable file not found in $PATH". The
+							// init container never started, which is
+							// why no tenant repo ever reached
+							// onboarding_state=ready. The command is
+							// explicit; the arg stays as the
+							// operator-readable mode marker.
+							Command: []string{"node", "dist/index.js"},
 							Args: []string{
 								"--init-mode",
 							},
 							Env: []corev1.EnvVar{
 								// BOOP_INIT_MODE=1 is the load-bearing
 								// gate the runner's index.ts checks at
-								// startup. The --init-mode arg is a
-								// belt-and-suspenders duplicate so an
-								// operator running the binary locally
-								// (without the env var) still gets the
-								// init path.
+								// startup. Nothing parses --init-mode
+								// from argv, so the arg documents the
+								// mode for anyone reading the Job
+								// rather than gating anything.
 								{Name: "BOOP_INIT_MODE", Value: "1"},
 								{Name: "PR_OWNER", Value: identity.Owner},
 								{Name: "PR_REPO", Value: identity.Name},
