@@ -105,6 +105,10 @@ export type HostOptions = {
   providerID: string;
   apiKey: string;
   baseURL?: string;
+  // Custom providers need a package and a model entry; built-in
+  // providers ignore both.
+  model?: string;
+  protocol?: string;
   headers?: Record<string, string>;
   databasePath: string;
   locationDirectory: string;
@@ -113,9 +117,25 @@ export type HostOptions = {
 };
 
 export async function createHost(opts: HostOptions): Promise<Host> {
-  const providerSettings: Record<string, unknown> = { apiKey: opts.apiKey };
+  const providerSettings: Record<string, unknown> = {};
+  if (opts.apiKey) providerSettings.apiKey = opts.apiKey;
   if (opts.baseURL) providerSettings.baseURL = opts.baseURL;
   const providerHeaders: Record<string, string> = { ...(opts.headers ?? {}) };
+  const providerEntry: Record<string, unknown> = {
+    settings: providerSettings,
+    ...(Object.keys(providerHeaders).length > 0 ? { headers: providerHeaders } : {}),
+  };
+  if (opts.providerID === "custom") {
+    if (!opts.model) {
+      throw new Error("opencode host: a custom provider needs a model id");
+    }
+    providerEntry.name = "Custom";
+    providerEntry.package =
+      opts.protocol === "anthropic-compatible"
+        ? "@opencode/ai/providers/anthropic-compatible"
+        : "@opencode/ai/providers/openai-compatible";
+    providerEntry.models = { [opts.model]: {} };
+  }
 
   const policies = [
     ...DENY_POLICIES,
@@ -126,10 +146,7 @@ export async function createHost(opts: HostOptions): Promise<Host> {
 
   const content = JSON.stringify({
     providers: {
-      [opts.providerID]: {
-        settings: providerSettings,
-        ...(Object.keys(providerHeaders).length > 0 ? { headers: providerHeaders } : {}),
-      },
+      [opts.providerID]: providerEntry,
     },
     policies,
     compaction: { auto: false },

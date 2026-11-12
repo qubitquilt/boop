@@ -40,6 +40,9 @@ const (
 	// BYOK OpenRouter key. The volume is only added when the
 	// tenant stored a key; see tenantKeyVolume.
 	tenantKeyVolume = "tenant-openrouter-key"
+	// Per-Job Secret carrying the tenant's provider config + key.
+	// Added only when the tenant has a saved review profile.
+	providerVolume = "tenant-provider"
 	// BOOP-15: tenant PVC volume. Mounted at the same
 	// /work path as the legacy EmptyDir work volume,
 	// but with a subPath that scopes the mount to a
@@ -59,6 +62,11 @@ const (
 	// platform key, and BOOP_OPENROUTER_API_KEY_PATH is what
 	// selects which one the runner reads.
 	tenantKeyMountPath = "/secrets/tenant-openrouter-api-key"
+	// Provider config + key mount. A directory so both files ride
+	// one Secret; env points at each file.
+	providerMountPath  = "/secrets/provider"
+	providerConfigFile = "provider-config.json"
+	providerKeyFile    = "provider-key"
 	// Data key inside the per-Job Secret. Matches the key
 	// name in boop-secrets so the runner's readSecretFile
 	// label and the mount's subPath read the same either way.
@@ -514,7 +522,28 @@ func buildJob(v templateVars, namespace string) (*batchv1.Job, error) {
 			},
 		},
 	}
+	// A saved provider profile adds one Secret-backed directory. Done
+	// after the literal so the legacy mount list stays untouched.
+	if v.ProviderConfigJSON != "" {
+		container := &job.Spec.Template.Spec.Containers[0]
+		container.VolumeMounts = append(container.VolumeMounts, providerMount(true)...)
+		job.Spec.Template.Spec.Volumes = append(job.Spec.Template.Spec.Volumes, providerVolumeFor(true, jobName)...)
+	}
 	return job, nil
+}
+
+func providerConfigPath(configJSON string) string {
+	if configJSON == "" {
+		return ""
+	}
+	return providerMountPath + "/" + providerConfigFile
+}
+
+func providerKeyPath(configJSON, key string) string {
+	if configJSON == "" || key == "" {
+		return ""
+	}
+	return providerMountPath + "/" + providerKeyFile
 }
 
 func ptrInt32(v int32) *int32 { return &v }
@@ -582,6 +611,40 @@ func tenantKeyVolumeFor(hasTenantKey bool, jobName string) []corev1.Volume {
 				DefaultMode: ptrInt32(secretFileMode),
 				Items: []corev1.KeyToPath{
 					{Key: tenantKeySecretKey, Path: tenantKeySecretKey},
+				},
+			},
+		},
+	}}
+}
+
+// providerMount returns the mount for the tenant's provider config +
+// key, or nil when the Job has no profile. 0400 files, same posture as
+// the BYOK key mount.
+func providerMount(hasProvider bool) []corev1.VolumeMount {
+	if !hasProvider {
+		return nil
+	}
+	return []corev1.VolumeMount{{
+		Name:      providerVolume,
+		ReadOnly:  true,
+		MountPath: providerMountPath,
+	}}
+}
+
+// providerVolumeFor is the matching volume declaration.
+func providerVolumeFor(hasProvider bool, jobName string) []corev1.Volume {
+	if !hasProvider {
+		return nil
+	}
+	return []corev1.Volume{{
+		Name: providerVolume,
+		VolumeSource: corev1.VolumeSource{
+			Secret: &corev1.SecretVolumeSource{
+				SecretName:  tenantProviderSecretName(jobName),
+				DefaultMode: ptrInt32(secretFileMode),
+				Items: []corev1.KeyToPath{
+					{Key: providerConfigFile, Path: providerConfigFile},
+					{Key: providerKeyFile, Path: providerKeyFile},
 				},
 			},
 		},
@@ -1133,6 +1196,10 @@ func reviewJobEnvVars(v templateVars, jobToken string) []corev1.EnvVar {
 		// model, when the `diff_size_routing` flag is on. Empty
 		// means no table: the run keeps its configured model.
 		{Name: "BOOP_MODEL_ROUTING_JSON", Value: v.ModelRoutingJSON},
+		// Tenant provider bundle. Empty paths keep the legacy
+		// platform/BYOK path until the cutover.
+		{Name: "BOOP_PROVIDER_CONFIG_PATH", Value: providerConfigPath(v.ProviderConfigJSON)},
+		{Name: "BOOP_PROVIDER_KEY_PATH", Value: providerKeyPath(v.ProviderConfigJSON, v.ProviderKey)},
 	}
 	// BOOP-30: per-tenant config inline. Each env var
 	// carries the JSON document verbatim; the runner parses

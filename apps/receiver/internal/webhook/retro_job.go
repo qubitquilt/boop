@@ -223,6 +223,11 @@ func buildRetrospectiveJob(v templateVars, namespace string, c store.RetroCandid
 			},
 		},
 	}
+	if v.ProviderConfigJSON != "" {
+		container := &job.Spec.Template.Spec.Containers[0]
+		container.VolumeMounts = append(container.VolumeMounts, providerMount(true)...)
+		job.Spec.Template.Spec.Volumes = append(job.Spec.Template.Spec.Volumes, providerVolumeFor(true, jobName)...)
+	}
 	return job, nil
 }
 
@@ -266,6 +271,8 @@ func retroJobEnv(v templateVars, c store.RetroCandidate, jobName, jobToken, seed
 			},
 		}},
 		{Name: "BOOP_OPENROUTER_API_KEY_PATH", Value: keyPath},
+		{Name: "BOOP_PROVIDER_CONFIG_PATH", Value: providerConfigPath(v.ProviderConfigJSON)},
+		{Name: "BOOP_PROVIDER_KEY_PATH", Value: providerKeyPath(v.ProviderConfigJSON, v.ProviderKey)},
 	}
 }
 
@@ -298,11 +305,13 @@ func (h *Handler) submitRetrospectiveJob(ctx context.Context, v templateVars, c 
 	if h.kube == nil {
 		return fmt.Errorf("retro job: no kube client")
 	}
-	key, err := h.TenantOpenRouterKey(ctx, c.TenantID)
+	bundle, key, err := h.resolveReviewCredentials(ctx, c.TenantID)
 	if err != nil {
-		return fmt.Errorf("tenant BYOK key for retro: %w", err)
+		return fmt.Errorf("tenant provider credentials for retro: %w", err)
 	}
 	v.TenantOpenRouterKey = key
+	v.ProviderConfigJSON = bundle.ConfigJSON
+	v.ProviderKey = bundle.Key
 	job, err := buildRetrospectiveJob(v, h.cfg.TargetNamespace, c, seed)
 	if err != nil {
 		return err
@@ -310,6 +319,11 @@ func (h *Handler) submitRetrospectiveJob(ctx context.Context, v templateVars, c 
 	created, err := h.createJob(ctx, job)
 	if err != nil {
 		return err
+	}
+	if bundle.ConfigJSON != "" {
+		if err := h.writeTenantProviderSecretOrRollback(ctx, created, bundle.ConfigJSON, bundle.Key); err != nil {
+			return err
+		}
 	}
 	if key != "" {
 		return h.writeTenantKeySecretOrRollback(ctx, created, key)

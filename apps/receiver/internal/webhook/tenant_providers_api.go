@@ -13,6 +13,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/url"
@@ -510,4 +511,74 @@ func (h *Handler) TenantProviderDelete(w http.ResponseWriter, r *http.Request) {
 		h.logger.Warn("audit provider.delete", "tenant", id, "err", err)
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// errTenantProviderKey is the sentinel the submit path surfaces when a
+// saved profile exists but its key cannot be decrypted. The submission
+// fails rather than silently running without the tenant's provider.
+var errTenantProviderKey = errors.New("tenant provider key decrypt failed")
+
+// TenantProviderBundle is what the submit paths hand to the Job
+// builder: the public config JSON and the decrypted key. Both ride a
+// per-Job Secret; neither is rendered into the Job spec.
+type TenantProviderBundle struct {
+	ConfigJSON string
+	Key        string
+}
+
+// TenantReviewProvider resolves the tenant's review profile. An absent
+// profile returns a zero bundle (the legacy platform/BYOK path).
+func (h *Handler) TenantReviewProvider(ctx context.Context, tenantID string) (TenantProviderBundle, error) {
+	if h.store == nil || h.kmsProvider == nil {
+		return TenantProviderBundle{}, nil
+	}
+	profile, err := h.store.GetProviderProfile(ctx, tenantID, store.ProviderSlotReview)
+	if err != nil {
+		if errors.Is(err, store.ErrUnknownProviderProfile) {
+			return TenantProviderBundle{}, nil
+		}
+		return TenantProviderBundle{}, fmt.Errorf("%w: store read: %v", errTenantProviderKey, err)
+	}
+	bundle := TenantProviderBundle{}
+	config := map[string]string{
+		"provider": profile.Provider,
+		"model":    profile.Model,
+	}
+	if profile.BaseURL != "" {
+		config["base_url"] = profile.BaseURL
+	}
+	if profile.Protocol != "" {
+		config["protocol"] = profile.Protocol
+	}
+	raw, err := json.Marshal(config)
+	if err != nil {
+		return TenantProviderBundle{}, fmt.Errorf("%w: encode config: %v", errTenantProviderKey, err)
+	}
+	bundle.ConfigJSON = string(raw)
+	if len(profile.APIKeyEnc) > 0 {
+		plain, err := kms.Open(ctx, h.kmsProvider, profile.APIKeyEnc)
+		if err != nil {
+			return TenantProviderBundle{}, fmt.Errorf("%w: tenant %s (%s): %v", errTenantProviderKey, tenantID, profile.APIKeyFingerprint, err)
+		}
+		bundle.Key = string(plain)
+	}
+	return bundle, nil
+}
+
+// resolveReviewCredentials applies the profile-first / BYOK-fallback
+// precedence once for every submit surface. A profile key failure is
+// returned as-is; callers fail the submission.
+func (h *Handler) resolveReviewCredentials(ctx context.Context, tenantID string) (TenantProviderBundle, string, error) {
+	bundle, err := h.TenantReviewProvider(ctx, tenantID)
+	if err != nil {
+		return TenantProviderBundle{}, "", err
+	}
+	if bundle.ConfigJSON != "" {
+		return bundle, "", nil
+	}
+	key, err := h.TenantOpenRouterKey(ctx, tenantID)
+	if err != nil {
+		return TenantProviderBundle{}, "", err
+	}
+	return bundle, key, nil
 }

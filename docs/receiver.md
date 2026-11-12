@@ -385,6 +385,16 @@ missing (main.go:202-216).
 | `RETRO_MAX_PER_WINDOW`                                                                       | `20`                                                                    | BOOP-99: hard per-window candidate cap. The five strata take a 60/15/10/10/5 split of it, each floored at one.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `RETRO_MONTHLY_BUDGET_USD`                                                                   | `5.00`                                                                  | BOOP-105: monthly spend ceiling. Checked at the top of every tick, BEFORE any candidate is selected; at or over it the tick logs and dispatches nothing until the calendar month rolls. A parse error falls back to the default, never to `0`.                                                                                                                                                                                                                                                                                                                                                           |
 
+## Provider handoff
+
+When a tenant has a `review` provider profile, the submit and rerun
+paths decrypt its key and write a per-Job Secret containing
+`provider-config.json` (provider, model, `base_url`, `protocol`) and
+`provider-key`. The Job mounts it at `/secrets/provider` and gets
+`BOOP_PROVIDER_CONFIG_PATH` / `BOOP_PROVIDER_KEY_PATH`; the runner
+treats the profile as authoritative. The legacy platform/BYOK path is
+only used when no profile exists and is removed in the cutover PR.
+
 ## Event handling
 
 ### `pull_request`

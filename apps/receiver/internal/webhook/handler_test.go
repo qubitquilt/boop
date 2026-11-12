@@ -954,11 +954,11 @@ func TestBuildJobDeadlineFollowsReviewKind(t *testing.T) {
 		JobTokenSecret: "test-job-token-secret",
 	}
 	cases := []struct {
-		name           string
-		reviewNumber   string
+		name            string
+		reviewNumber    string
 		runnerResources string
-		want           int64
-		wantEnv        string
+		want            int64
+		wantEnv         string
 	}{
 		{"first review", "1", "", 1800, "1800"},
 		{"empty review number reads as first review", "", "", 1800, "1800"},
@@ -2554,5 +2554,136 @@ func TestSubmitJobCoreForwardsModelRoutingJSON(t *testing.T) {
 	}
 	if got != table {
 		t.Errorf("BOOP_MODEL_ROUTING_JSON = %q, want %q", got, table)
+	}
+}
+
+func TestBuildJobForwardsProviderBundle(t *testing.T) {
+	job, err := buildJob(templateVars{
+		Owner:              "o",
+		Repo:               "r",
+		Number:             "1",
+		SHA:                "0123456789abcdef",
+		SHA7:               "0123456",
+		BaseRef:            "main",
+		Image:              "img",
+		InstallationID:     "1",
+		ProviderConfigJSON: `{"provider":"openrouter","model":"minimax/minimax-m3"}`,
+		ProviderKey:        "sk-or-tenant",
+		JobTokenSecret:     "test-job-token-secret",
+	}, "dev-tools")
+	if err != nil {
+		t.Fatalf("buildJob: %v", err)
+	}
+	env := map[string]string{}
+	for _, e := range job.Spec.Template.Spec.Containers[0].Env {
+		env[e.Name] = e.Value
+	}
+	if got := env["BOOP_PROVIDER_CONFIG_PATH"]; got != providerMountPath+"/"+providerConfigFile {
+		t.Errorf("BOOP_PROVIDER_CONFIG_PATH = %q", got)
+	}
+	if got := env["BOOP_PROVIDER_KEY_PATH"]; got != providerMountPath+"/"+providerKeyFile {
+		t.Errorf("BOOP_PROVIDER_KEY_PATH = %q", got)
+	}
+	var mounted, sourced bool
+	for _, m := range job.Spec.Template.Spec.Containers[0].VolumeMounts {
+		if m.Name == providerVolume && m.MountPath == providerMountPath {
+			mounted = true
+		}
+	}
+	for _, v := range job.Spec.Template.Spec.Volumes {
+		if v.Name == providerVolume && v.Secret != nil && v.Secret.SecretName == tenantProviderSecretName(job.Name) {
+			sourced = true
+		}
+	}
+	if !mounted || !sourced {
+		t.Errorf("provider volume/mount missing (mount=%v sourced=%v)", mounted, sourced)
+	}
+}
+
+func TestSubmitJobCore_ProfileWinsOverBYOK(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+	seedTenantWithByokKey(t, st, "acme", "byok-key")
+	enc, err := kms.Seal(ctx, kms.NewNoop(), []byte("profile-key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.UpsertProviderProfile(ctx, store.ProviderProfile{
+		TenantID: "acme", Slot: store.ProviderSlotReview, Provider: "openrouter",
+		Model: "minimax/minimax-m3", APIKeyEnc: enc, APIKeyFingerprint: "sha256:abc",
+		UpdatedBy: "test",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	kube := fake.NewSimpleClientset()
+	h := newSubmitCoreTestHandler(st, kube)
+	h.kmsProvider = kms.NewNoop()
+
+	res, err := h.submitJobCore(ctx, submitJobArgs{
+		delivery: "delivery-profile", owner: "qubitquilt", repo: "boop", number: 700,
+		headSHA: "cccccccccccccccccccccccccccccccccccccccc", baseRef: "main",
+		reason: "pull_request.opened", installationID: 999, reviewNumber: 1,
+		verifiedTenantID: "acme",
+	})
+	if err != nil {
+		t.Fatalf("submitJobCore: %v", err)
+	}
+	if res.Outcome != outcomeAccepted {
+		t.Fatalf("outcome = %v (%s)", res.Outcome, res.ResetReason)
+	}
+	jobName := store.BuildJobName("qubitquilt", "boop", 700, "cccccccccccccccccccccccccccccccccccccccc")
+	job, err := kube.BatchV1().Jobs("dev-tools").Get(ctx, jobName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get job: %v", err)
+	}
+	var configPath string
+	for _, e := range job.Spec.Template.Spec.Containers[0].Env {
+		if e.Name == "BOOP_PROVIDER_CONFIG_PATH" {
+			configPath = e.Value
+		}
+	}
+	if configPath == "" {
+		t.Error("profile config path missing from the Job")
+	}
+	for _, v := range job.Spec.Template.Spec.Volumes {
+		if v.Name == tenantKeyVolume {
+			t.Error("BYOK volume must be suppressed when a profile exists")
+		}
+	}
+	if _, err := kube.CoreV1().Secrets("dev-tools").Get(ctx, tenantProviderSecretName(jobName), metav1.GetOptions{}); err != nil {
+		t.Errorf("provider Secret: %v", err)
+	}
+	if _, err := kube.CoreV1().Secrets("dev-tools").Get(ctx, tenantKeySecretName(jobName), metav1.GetOptions{}); err == nil {
+		t.Error("BYOK Secret must not be created when a profile exists")
+	}
+}
+
+func TestSubmitJobCore_CorruptProfileKeyAborts(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+	seedTenantWithNoKey(t, st, "acme")
+	if _, err := st.UpsertProviderProfile(ctx, store.ProviderProfile{
+		TenantID: "acme", Slot: store.ProviderSlotReview, Provider: "openrouter",
+		Model: "minimax/minimax-m3", APIKeyEnc: []byte("boop:v2:broken"),
+		APIKeyFingerprint: "sha256:bad", UpdatedBy: "test",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	kube := fake.NewSimpleClientset()
+	h := newSubmitCoreTestHandler(st, kube)
+	h.kmsProvider = kms.NewNoop()
+
+	_, err := h.submitJobCore(ctx, submitJobArgs{
+		delivery: "delivery-corrupt", owner: "qubitquilt", repo: "boop", number: 701,
+		headSHA: "dddddddddddddddddddddddddddddddddddddddd", baseRef: "main",
+		reason: "pull_request.opened", installationID: 999, reviewNumber: 1,
+		verifiedTenantID: "acme",
+	})
+	if err == nil {
+		t.Fatal("corrupt profile key must abort the submission")
+	}
+	jobs, _ := kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{})
+	if len(jobs.Items) != 0 {
+		t.Errorf("created %d Jobs despite the corrupt key", len(jobs.Items))
 	}
 }

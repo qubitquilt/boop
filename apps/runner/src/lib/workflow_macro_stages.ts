@@ -60,7 +60,8 @@ import {
 import { parseFindingsRow } from "./table_row.ts";
 import { withStreamSink } from "./streams.ts";
 import { scanForSecrets } from "./decisions/new.ts";
-import { requireProviderKey, selectedProviderID } from "./llm/provider.ts";
+import { credentialEnvName, requireProviderKey, selectedProviderID } from "./llm/provider.ts";
+import { applyProviderProfile } from "./llm/profile.ts";
 import { attachFindingCommentIds, computeInlineKeySet } from "./workflow_narrate_stages.ts";
 import type {
   Ctx,
@@ -177,20 +178,37 @@ export async function handshakeStage(ctx: Ctx, deps: Deps, overrides: Overrides,
       deps.log("auth", "local-review mode (using BOOP_LOCAL_INSTALLATION_TOKEN; no App mint)");
     }
   }
-  // The selected provider's credential. OpenRouter arrives as a
-  // mounted file (BOOP-40 / BOOP-293): the receiver picks WHICH file,
-  // the tenant's BYOK Secret or the platform one, and
+  // A tenant provider profile (mounted by the receiver) wins over env.
+  // The helper fails closed on an unreadable config or key.
+  const applied = await applyProviderProfile({ env: deps.env, fs: deps.fs });
+  if (applied) {
+    ctx.openrouterModel = applied.model;
+    deps.log("auth", "tenant provider profile", {
+      provider: applied.provider,
+      model: applied.model,
+      custom: applied.provider === "custom",
+    });
+  }
+
+  // The selected provider's credential. Without a profile, OpenRouter
+  // arrives as a mounted file (BOOP-40 / BOOP-293): the receiver picks
+  // WHICH file, the tenant's BYOK Secret or the platform one, and
   // BOOP_OPENROUTER_API_KEY_PATH carries that pointer. There is no
   // env-var shortcut for it: a plaintext key in the Job spec lands in
-  // etcd. OpenCode and custom providers read their key from the env,
-  // which the Job injects from a Secret reference.
+  // etcd.
   const providerID = selectedProviderID(deps.env);
-  let providerKey: string;
-  if (providerID === "openrouter") {
-    providerKey = await readSecretFile("OPENROUTER_API_KEY", ctx.openrouterKeyPath, deps.fs);
-    deps.env.OPENROUTER_API_KEY = providerKey;
-  } else {
-    providerKey = requireProviderKey(deps.env, providerID);
+  let providerKey = applied?.key ?? "";
+  if (!applied) {
+    if (providerID === "openrouter") {
+      providerKey = await readSecretFile("OPENROUTER_API_KEY", ctx.openrouterKeyPath, deps.fs);
+      deps.env.OPENROUTER_API_KEY = providerKey;
+    } else {
+      const varName = credentialEnvName(providerID);
+      providerKey = requireProviderKey(deps.env, providerID, providerID === "custom");
+      if (providerKey) deps.env[varName] = providerKey;
+    }
+  }
+  if (providerID !== "openrouter") {
     deps.log("auth", "model provider is not OpenRouter; Decisions and OpenRouter routing are off", {
       provider: providerID,
     });

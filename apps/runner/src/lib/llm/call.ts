@@ -171,6 +171,7 @@ export async function callModel(prompt: string, deps: CallDeps): Promise<CallRes
           registry: engine.registry,
           providerID: providerConfig.providerID,
           model: candidate,
+          allowUnknownModel: providerConfig.providerID === "custom",
           locationDirectory: engine.locationDirectory,
           tools,
           system,

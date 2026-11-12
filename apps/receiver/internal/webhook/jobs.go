@@ -102,59 +102,7 @@ func (h *Handler) createTenantKeySecret(ctx context.Context, job *batchv1.Job, k
 	if key == "" || job == nil {
 		return nil
 	}
-	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      tenantKeySecretName(job.Name),
-			Namespace: h.cfg.TargetNamespace,
-			Labels: map[string]string{
-				"app": "boop",
-				// boop/job-name is how an operator finds the
-				// Secret for a Job whose UID they have not
-				// looked up. Label values cap at 63 chars,
-				// which is the Job-name ceiling.
-				"boop/job-name": sanitizeLabelValue(job.Name),
-			},
-			OwnerReferences: []metav1.OwnerReference{{
-				APIVersion:         "batch/v1",
-				Kind:               "Job",
-				Name:               job.Name,
-				UID:                job.UID,
-				Controller:         ptrBool(true),
-				BlockOwnerDeletion: ptrBool(true),
-			}},
-		},
-		Type: corev1.SecretTypeOpaque,
-		// StringData, not Data: the API server base64-encodes it
-		// on write, so no []byte(key) round-trip here.
-		StringData: map[string]string{tenantKeySecretKey: key},
-	}
-	_, err := h.kube.CoreV1().Secrets(h.cfg.TargetNamespace).Create(ctx, secret, metav1.CreateOptions{})
-	if err == nil {
-		return nil
-	}
-	if !isAlreadyExists(err) {
-		return err
-	}
-	// A Secret under this name is left over from the previous
-	// Job that carried the same (owner, repo, pr, sha) — the
-	// failed-Job replacement path reuses the Job name. Its
-	// ownerReference points at a deleted Job, so the GC has not
-	// reaped it yet.
-	//
-	// Delete then recreate rather than update-in-place: an
-	// update keeps the object's UID, and the GC's pending delete
-	// for the old owner is keyed on that UID, so it would reap
-	// the Secret the new Job is about to mount. A fresh create
-	// gets a new UID the GC's old delete cannot match.
-	delCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := h.kube.CoreV1().Secrets(h.cfg.TargetNamespace).Delete(delCtx, secret.Name, metav1.DeleteOptions{}); err != nil && !isNotFound(err) {
-		return fmt.Errorf("delete stale tenant key secret: %w", err)
-	}
-	if _, err := h.kube.CoreV1().Secrets(h.cfg.TargetNamespace).Create(ctx, secret, metav1.CreateOptions{}); err != nil {
-		return fmt.Errorf("recreate tenant key secret: %w", err)
-	}
-	return nil
+	return h.createOwnedJobSecret(ctx, job, tenantKeySecretName(job.Name), "tenant key", map[string]string{tenantKeySecretKey: key})
 }
 
 // writeTenantKeySecretOrRollback writes the tenant's BYOK key into the
@@ -265,4 +213,81 @@ func hasLabel(labels []string, name string) bool {
 		}
 	}
 	return false
+}
+
+// tenantProviderSecretName is the per-Job Secret carrying the tenant's
+// provider-config.json and (optional) provider key. Same lifecycle and
+// ownership as the BYOK key Secret.
+func tenantProviderSecretName(jobName string) string {
+	return jobName + "-provider"
+}
+
+// createTenantProviderSecret writes the profile JSON and key into the
+// per-Job Secret. The key may be empty for a custom endpoint; the file
+// is then omitted and the runner treats it as absent.
+func (h *Handler) createTenantProviderSecret(ctx context.Context, job *batchv1.Job, configJSON, key string) error {
+	if configJSON == "" || job == nil {
+		return nil
+	}
+	// The key file is always present so the volume Items resolve;
+	// an empty key is a valid custom endpoint.
+	data := map[string]string{providerConfigFile: configJSON, providerKeyFile: key}
+	return h.createOwnedJobSecret(ctx, job, tenantProviderSecretName(job.Name), "provider", data)
+}
+
+// writeTenantProviderSecretOrRollback shares the failure contract with
+// the BYOK secret: a failed write deletes the Job and fails the
+// submission.
+func (h *Handler) writeTenantProviderSecretOrRollback(ctx context.Context, createdJob *batchv1.Job, configJSON, key string) error {
+	if err := h.createTenantProviderSecret(ctx, createdJob, configJSON, key); err != nil {
+		rollbackCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if delErr := h.deleteJob(rollbackCtx, createdJob.Name); delErr != nil && !isNotFound(delErr) {
+			h.logger.Warn("rollback job delete after provider secret failure", "job", createdJob.Name, "err", delErr)
+		}
+		return fmt.Errorf("create provider secret: %w", err)
+	}
+	return nil
+}
+
+// createOwnedJobSecret writes a per-Job Secret with the Job as its
+// owner. A stale Secret (same Job name, prior failed Job) is deleted
+// and recreated so the old GC delete cannot reap the new mount.
+func (h *Handler) createOwnedJobSecret(ctx context.Context, job *batchv1.Job, name, label string, data map[string]string) error {
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      name,
+			Namespace: h.cfg.TargetNamespace,
+			Labels: map[string]string{
+				"app":           "boop",
+				"boop/job-name": sanitizeLabelValue(job.Name),
+			},
+			OwnerReferences: []metav1.OwnerReference{{
+				APIVersion:         "batch/v1",
+				Kind:               "Job",
+				Name:               job.Name,
+				UID:                job.UID,
+				Controller:         ptrBool(true),
+				BlockOwnerDeletion: ptrBool(true),
+			}},
+		},
+		Type:       corev1.SecretTypeOpaque,
+		StringData: data,
+	}
+	_, err := h.kube.CoreV1().Secrets(h.cfg.TargetNamespace).Create(ctx, secret, metav1.CreateOptions{})
+	if err == nil {
+		return nil
+	}
+	if !isAlreadyExists(err) {
+		return err
+	}
+	delCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := h.kube.CoreV1().Secrets(h.cfg.TargetNamespace).Delete(delCtx, secret.Name, metav1.DeleteOptions{}); err != nil && !isNotFound(err) {
+		return fmt.Errorf("delete stale %s secret: %w", label, err)
+	}
+	if _, err := h.kube.CoreV1().Secrets(h.cfg.TargetNamespace).Create(ctx, secret, metav1.CreateOptions{}); err != nil {
+		return fmt.Errorf("recreate %s secret: %w", label, err)
+	}
+	return nil
 }
