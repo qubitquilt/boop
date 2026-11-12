@@ -338,13 +338,7 @@ enough on its own.
    kubectl -n infrastructure get deploy nfs-client-provisioner \
      -o jsonpath='{range .spec.template.spec.containers[0].env[*]}{.name}={.value}{"\n"}{end}'
    ```
-2. Delete the Pending claim so the retry recreates it against the new
-   class. `createPVCForTenantRepo` treats already-exists as success, so
-   the stale claim would otherwise win and keep the bad spec.
-   ```
-   kubectl -n dev-tools delete pvc boop-<tenant>-<owner>-<name>
-   ```
-3. Confirm the receiver booted with the new class. It reads
+2. Confirm the receiver booted with the new class. It reads
    `TENANT_PVC_STORAGE_CLASS` once, at startup, so a ConfigMap sync
    without a rollout leaves the old value running. The overlay copies
    the value into the pod template, so a sync that carries the change
@@ -354,6 +348,47 @@ enough on its own.
      -o jsonpath='{.spec.template.metadata.annotations.boop\.qubit/tenant-pvc-storage-class}{"\n"}'
    kubectl -n dev-tools rollout status deploy/boop-receiver
    ```
+3. Replace the claim. `createPVCForTenantRepo` treats an existing claim
+   as success, so the class change never rewrites one; the claim has to
+   go for the retry to create it against the new class.
+
+   **Pending.** Nothing is mounted, so deleting it loses nothing:
+
+   ```
+   kubectl -n dev-tools delete pvc boop-<tenant>-<owner>-<name>
+   ```
+
+   **Bound, and its volume does not mount.** This is the one case where
+   deleting a Bound PVC is the recovery, and the exception to step 4 of
+   _Receiver cannot find tenant PVC + Lease_ above. That rule protects a
+   volume holding the clone, the LFS cache and the code graph; this
+   volume cannot be mounted, so it holds none of them. Check first:
+
+   ```
+   # The claim is Bound, and to which PV
+   kubectl -n dev-tools get pvc boop-<tenant>-<owner>-<name> \
+     -o jsonpath='{.status.phase} {.spec.volumeName}{"\n"}'
+   # The PV's backend, and whether it answers on 2049 from a pod
+   kubectl get pv <pv> -o jsonpath='{.spec.nfs.server}:{.spec.nfs.path}{"\n"}'
+   kubectl -n dev-tools run --rm --restart=Never --image=alpine:3.20 -- \
+     sh -c 'timeout 3 nc -z -w3 <server> 2049 && echo reachable || echo unreachable'
+   # Nothing still mounts the claim; its finalizer holds a delete in
+   # Terminating while a pod references it
+   kubectl -n dev-tools get pods -o json | jq -r \
+     '.items[] | select(.spec.volumes[]?.persistentVolumeClaim.claimName=="boop-<tenant>-<owner>-<name>") | .metadata.name'
+   ```
+
+   A stuck init pod counts as a mount. Let its Job reach the 30-minute
+   `ActiveDeadlineSeconds`, or delete the Job, before deleting the
+   claim, or `kubectl delete pvc` sits in `Terminating`.
+
+   What is lost is the clone, the LFS cache and the code graph, all
+   rebuilt by the init Job from the tenant's GitHub App on the next
+   resync. A PV whose `persistentVolumeReclaimPolicy` is `Retain`
+   (every statically provisioned one) keeps its directory and moves to
+   `Released`. Do not delete a PV you do not own; for one of the
+   `nfs-shared` static volumes that is `homelab-infra`'s call.
+
 4. Resync from the repos settings screen.
 
 **Related tickets.** BOOP-392; this was found while diagnosing a tenant

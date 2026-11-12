@@ -34,3 +34,11 @@ parameters:
   archiveOnDelete: "false"
 reclaimPolicy: Delete
 volumeBindingMode: Immediate
+#
+# Capacity is a request, not a quota. This provisioner creates a
+# directory on the export and copies the requested size into the
+# PV's capacity; it sets no filesystem limit on that directory.
+# Unless the export enforces its own limits (XFS project quotas),
+# a tenant repo can grow past its claim and fill the shared
+# export. The tenant's storage_quota_gb is therefore a scheduling
+# quantity, not a hard cap.
