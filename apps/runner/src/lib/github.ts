@@ -51,7 +51,7 @@ export {
   updateStatusChecklist,
   renderArtifactsBlock,
 } from "./github/comments.ts";
-export type { ReviewArtifacts } from "./github/comments.ts";
+export type { PostReviewOptions, ReviewArtifacts } from "./github/comments.ts";
 
 export {
   WORKFLOW_STATE_MARKER,

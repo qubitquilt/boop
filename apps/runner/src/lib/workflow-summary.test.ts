@@ -815,3 +815,39 @@ test("summary stage posts a TL;DR-named out-of-scope blocker as an Adjacent bull
   assert.match(adjacentLine, /^\s*-\s+`internal\/unchanged\.go`/);
   assert.equal(adjacentLine.trim().startsWith("|"), false);
 });
+
+test("summary stage records summaryLint report and appends unrepairable lint gaps to coverageGaps (BOOP-83)", async () => {
+  const octo = fakeOctokit();
+  const deps = recordingDeps();
+  const ctx: any = { ...fakeCtx };
+  const state: any = {
+    passed: [],
+    sub: {},
+    octokit: octo,
+    review: {
+      ...fakeReview(),
+      summary: "## TL;DR\nSupersede itself (``) is append-only, and legacy () shadows rows.",
+    },
+    coverageGaps: ["existing gap"],
+  };
+  const stage = STAGES.find((s) => s.id === "summary")!;
+  await stage.run(ctx, deps as never, {} as never, state);
+
+  const body = octo.calls.createComment[0]?.body as string;
+  assert.doesNotMatch(body, /\(``\)|\(\)/);
+  assert.equal(state.summaryLint?.hits, 2);
+  assert.equal(state.summaryLint?.unrepairable, 2);
+  assert.equal(state.summaryLint?.samples.length, 2);
+  assert.ok(
+    (state.coverageGaps as string[]).includes("existing gap"),
+    "existing coverage gaps must be preserved",
+  );
+  assert.ok(
+    (state.coverageGaps as string[]).some((g) => g.startsWith("summary lint:")),
+    "unrepairable lint hit must surface in state.coverageGaps",
+  );
+  assert.ok(
+    (deps.calls.errlog as Array<{ stage: string }>).some((e) => e.stage === "summary-lint"),
+    "unrepairable lint hit must log loudly to errlog",
+  );
+});

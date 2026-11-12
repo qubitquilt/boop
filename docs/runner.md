@@ -1165,6 +1165,7 @@ apps/runner/
 │       ├── adversary.ts            # BOOP-317 independent skeptical pass (drop/downgrade, fail-open)
 │       ├── adversary_traps.ts      # BOOP-380 the pass's additive half: bounded hidden-trap generation, dedupe, fail-open
 │       ├── summary_reconcile.ts    # summary Findings-table reconciler
+│       ├── summary_lint.ts         # BOOP-83 pre-post summary lint (empty husks, orphan ids, broken tables)
 │       ├── agents_config.ts        # per-stage model/temperature (agents.yaml + BOOP_AGENT_* + BOOP_MODELS_JSON)
 │       ├── persona_inline.ts       # persona rendering for the narrator prompt
 │       ├── checklist.ts            # status-comment checklist rows (monotonic merge)

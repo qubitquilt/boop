@@ -202,3 +202,25 @@ test("the summary carries the two degraded-budget facts apart", async () => {
   assert.equal(both.retry_budget_degraded, true);
   assert.equal(both.retry_budget_write_failed, true);
 });
+
+test("buildSummaryArtifact includes summary_lint when present on state (BOOP-83)", async () => {
+  const lint = {
+    hits: 2,
+    repaired: 1,
+    unrepairable: 1,
+    samples: [
+      { kind: "empty-code-span" as const, repaired: true, line: 3, text: "(``)", detail: "restored a.go:1" },
+      { kind: "empty-parens" as const, repaired: false, line: 5, text: "()", detail: "could not disambiguate" },
+    ],
+    gaps: ["summary lint: unrepairable empty-parens at line 5 (())"],
+  };
+  const withLint = await buildSummaryArtifact(
+    { summaryLint: lint } as never,
+    makeCtx(),
+    makeDeps(),
+  );
+  assert.deepEqual(withLint.summary_lint, lint);
+
+  const withoutLint = await buildSummaryArtifact({} as never, makeCtx(), makeDeps());
+  assert.equal("summary_lint" in withoutLint, false);
+});

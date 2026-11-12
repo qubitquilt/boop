@@ -769,11 +769,26 @@ export async function summaryStage(ctx: Ctx, deps: Deps, _overrides: Overrides, 
     ctx.reviewNumber,
     state.review.confidence,
     ctx,
-    { log: deps.log, errlog: deps.errlog } as { log: Deps["log"]; errlog: Deps["errlog"] },
+    { log: deps.log, errlog: deps.errlog },
     inlineKeys,
     artifacts,
     checkpointMarker,
     presented.verdict,
+    {
+      findings: state.findings,
+      onLintReport: (report) => {
+        state.summaryLint = report;
+        if (report.gaps.length > 0) {
+          state.coverageGaps = [...(state.coverageGaps || []), ...report.gaps];
+          if (state.review?.coverageGaps) {
+            state.review = {
+              ...state.review,
+              coverageGaps: [...state.review.coverageGaps, ...report.gaps],
+            };
+          }
+        }
+      },
+    },
   );
   // The cleanup stage reads this to exclude the current summary
   // from "prior artifact" retirement.
