@@ -43,7 +43,7 @@ Scenario("the tenant select narrows server-side", async ({ I }) => {
   I.waitForText("qubitquilt/boop#357", 20);
 
   await I.click({ role: "combobox", name: "Tenant" });
-  await I.click({ role: "option", name: "acme", exact: true });
+  await I.click({ role: "option", name: "Acme Corp", exact: true });
   I.click({ role: "button", name: "Filter", exact: true });
   await I.usePlaywrightTo("wait for the tenant filter", async ({ page }) => {
     await page.waitForURL(/tenant=acme/, { timeout: 15000 });
