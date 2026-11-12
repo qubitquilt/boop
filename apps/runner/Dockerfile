@@ -184,7 +184,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 RUN set -eux; \
     case "${TARGETARCH:-arm64}" in \
       arm64) NODE_ARCH="arm64"; NODE_SHA="${NODE_SHA256_ARM64}" ;; \
-      amd64) NODE_ARCH="amd64"; NODE_SHA="${NODE_SHA256_AMD64}" ;; \
+      amd64) NODE_ARCH="x64"; NODE_SHA="${NODE_SHA256_AMD64}" ;; \
       *) echo "unsupported TARGETARCH: $TARGETARCH" >&2; exit 1 ;; \
     esac; \
     curl -fsSLo /tmp/node.tar.xz "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${NODE_ARCH}.tar.xz"; \
