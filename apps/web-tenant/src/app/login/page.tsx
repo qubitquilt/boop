@@ -58,7 +58,7 @@ function LoginInner() {
 
   useEffect(() => {
     let alive = true;
-    (async () => {
+    void (async () => {
       try {
         const res = await fetch("/api/me/tenants", {
           headers: { accept: "application/json" },

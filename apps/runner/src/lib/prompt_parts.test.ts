@@ -45,7 +45,9 @@ const UNTRUSTED_FIXTURE = JSON.parse(
   }>;
 };
 
-assert.ok(UNTRUSTED_FIXTURE.cases.length > 0, "the shared fixture has no cases");
+test("the shared fixture has cases", () => {
+  assert.ok(UNTRUSTED_FIXTURE.cases.length > 0, "the shared fixture has no cases");
+});
 for (const c of UNTRUSTED_FIXTURE.cases) {
   test(`untrusted framing shared fixture: ${c.name}`, () => {
     assert.ok(c.bodies.length > 0, "the fixture case has no bodies");

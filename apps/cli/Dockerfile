@@ -14,6 +14,8 @@ RUN CGO_ENABLED=0 go build -trimpath \
     -ldflags "-s -w -X main.version=${VERSION}" \
     -o /out/boop ./cmd/boop
 
-FROM gcr.io/distroless/static-debian12
+FROM gcr.io/distroless/static-debian12:nonroot
+ENV HOME=/home/nonroot
+USER 65532:65532
 COPY --from=builder /out/boop /usr/local/bin/boop
 ENTRYPOINT ["boop"]

@@ -103,7 +103,7 @@ export default function PersonaSettingsPage(props: {
 
   useEffect(() => {
     let alive = true;
-    (async () => {
+    void (async () => {
       try {
         const [pickerData, config] = await Promise.all([
           tenantApi().tenantPersonas(slug),
@@ -241,6 +241,7 @@ export default function PersonaSettingsPage(props: {
                 return (
                   <label
                     key={p.id}
+                    aria-label={p.display_name}
                     className={cn(
                       "block cursor-pointer rounded-sm border p-3 transition-colors",
                       selected

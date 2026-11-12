@@ -43,6 +43,7 @@
 
 import type { Finding, InlineComment } from "./types.ts";
 import { parseNarratorTag, narratorTagIndex } from "./lib/summary_reconcile.ts";
+import { stripTrailingChars } from "./lib/strings.ts";
 
 // --- shapes ---------------------------------------------------------------
 
@@ -96,7 +97,7 @@ export function normalizeBenchPath(rawPath: string | undefined): string | null {
   while (p.startsWith("./")) p = p.slice(2);
   while (p.startsWith("/")) p = p.slice(1);
   p = p.replace(/\/{2,}/g, "/");
-  p = p.replace(/\/+$/, "");
+  p = stripTrailingChars(p, "/");
   if (!p || p === "." || p === "..") return null;
   return p;
 }

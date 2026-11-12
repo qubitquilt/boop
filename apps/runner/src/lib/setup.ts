@@ -242,8 +242,8 @@ function parseScalar(value: string): unknown {
   // schema uses block style for everything else).
   if (value === "[]") return [];
   if (value === "{}") return {};
-  if (/^-?\d+$/.test(value)) return parseInt(value, 10);
-  if (/^-?\d+\.\d+$/.test(value)) return parseFloat(value);
+  if (/^-?\d+$/.test(value)) return Number.parseInt(value, 10);
+  if (/^-?\d+\.\d+$/.test(value)) return Number.parseFloat(value);
   return value;
 }
 

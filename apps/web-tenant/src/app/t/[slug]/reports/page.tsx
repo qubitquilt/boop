@@ -127,7 +127,7 @@ function DimensionCard({
     let alive = true;
     setRows(null);
     setError(null);
-    (async () => {
+    void (async () => {
       try {
         const q = new URLSearchParams({
           from: new Date(range.from).toISOString(),

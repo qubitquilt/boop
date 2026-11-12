@@ -368,7 +368,7 @@ export const SELECTION_FOOTER_MARKER = "**Coverage:**";
  * swallowed either.
  */
 export function hasSelectionFooter(summary: string): boolean {
-  return /^\s*>\s*\*\*Coverage:\*\*/m.test(summary);
+  return /^[ \t]*>[ \t]*\*\*Coverage:\*\*/m.test(summary);
 }
 
 const FOOTER_MAX_FILES = 25;

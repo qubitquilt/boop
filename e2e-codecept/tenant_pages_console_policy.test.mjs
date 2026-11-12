@@ -52,7 +52,7 @@ const duplicateScenario = scenarios.get("a duplicate 409 keeps the View run link
 
 for (const [name, scenario] of [["title loop", titleScenario], ["duplicate trigger", duplicateScenario]]) {
   test(`${name} console gate accepts a clean console`, async () => {
-    await scenario({ I: harness() });
+    await assert.doesNotReject(() => scenario({ I: harness() }));
   });
 
   for (const input of [
@@ -86,7 +86,9 @@ for (const messages of [[], [resource(404, "Not Found")]]) {
 }
 
 test("the emission wait accepts an already delivered message", async () => {
-  await waitForChromium409([expectedChromium409], { timeoutMs: 0 });
+  await assert.doesNotReject(() =>
+    waitForChromium409([expectedChromium409], { timeoutMs: 0 }),
+  );
 });
 
 test("the emission wait accepts console delivery after the check starts", async () => {
@@ -94,5 +96,5 @@ test("the emission wait accepts console delivery after the check starts", async 
   const pending = waitForChromium409(messages);
   // The helper has yielded to wait for delivery, as the browser can do.
   messages.push(expectedChromium409);
-  await pending;
+  await assert.doesNotReject(() => pending);
 });

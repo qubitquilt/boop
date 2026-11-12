@@ -44,9 +44,11 @@ resources:
   requests:
     cpu: 50m
     memory: 64Mi
+    ephemeral-storage: 1Gi
   limits:
     cpu: 200m
     memory: 256Mi
+    ephemeral-storage: 2Gi
 
 # Probe timing is duplicated from apps/k8s/base/deployment.yaml.
 # Override per-cluster when the receiver host is slower than

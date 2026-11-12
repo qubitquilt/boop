@@ -151,7 +151,7 @@ export async function lfsPathsFromDiff(
       }
     }
   }
-  return Array.from(lfsSet).sort();
+  return Array.from(lfsSet).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
 // pullLfsPaths fetches the listed paths in parallel, capped at

@@ -111,7 +111,7 @@ export type TocEntry = {
 // deliberately: it is rare in generated knowledge, and a false
 // positive here puts a line range in front of a model that does
 // not exist, which is worse than a heading the TOC misses.
-const HEADING_RE = /^ {0,3}(#{1,6})[ \t]+(.+)$/;
+const HEADING_RE = /^ {0,3}(#{1,6})[ \t]+([^ \t].*)$/;
 
 /**
  * headingText strips a heading's closing `###` decoration and

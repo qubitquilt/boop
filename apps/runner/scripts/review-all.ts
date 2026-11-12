@@ -84,7 +84,7 @@ export function parseSearchResults(raw: string): QueuedPR[] {
       url?: unknown;
       repository?: { nameWithOwner?: unknown } | null;
     };
-    const number = typeof it.number === "number" ? it.number : NaN;
+    const number = typeof it.number === "number" ? it.number : Number.NaN;
     const nameWithOwner = it.repository?.nameWithOwner;
     const title = typeof it.title === "string" ? it.title : "";
     const url = typeof it.url === "string" ? it.url : "";
@@ -120,7 +120,7 @@ async function runOne(
 ): Promise<BatchResult> {
   let child: ChildProcess;
   try {
-    child = spawn("bun", [reviewScript, pr.ref, ...childArgs], {
+    child = spawn("bun", [reviewScript, pr.ref, ...childArgs], { // NOSONAR: resolves from the operator's PATH by design
       stdio: ["ignore", "pipe", "pipe"],
       env: process.env,
     });

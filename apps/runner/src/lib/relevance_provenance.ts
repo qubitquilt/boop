@@ -278,7 +278,9 @@ export async function recordRunProvenance(
 	findings: Finding[],
 ): Promise<{ written: number; skipped: number; failed: number }> {
 	const counts = { written: 0, skipped: 0, failed: 0 };
-	if (!ctx.dashboardUrl || !ctx.dashboardToken) return counts;
+	if (!ctx.dashboardUrl || !ctx.dashboardToken) {
+		return { written: 0, skipped: 0, failed: 0 };
+	}
 
 	for (const f of findings) {
 		const key = provenanceKey(f);

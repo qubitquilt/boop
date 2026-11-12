@@ -343,7 +343,7 @@ try {
             if (previousLayers.includes(layer)) return false;
             const color = layer.match(/(?:rgba?|oklab|oklch|color)\([^)]*\)/i)?.[0];
             if (!color || !colorVisible(color)) return false;
-            const lengths = layer.replace(color, "").match(/-?[\d.]+px/g) ?? [];
+            const lengths = layer.replace(color, "").match(/-?\d+(?:\.\d+)?px/g) ?? [];
             return lengths.some((length) => Number.parseFloat(length) !== 0);
           });
           const outlineChanged =

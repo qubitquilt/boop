@@ -39,7 +39,7 @@ const FILE_EXT_RE = new RegExp(
   "i",
 );
 // A path token: at least one slash, no spaces, no range/diff syntax.
-const BARE_PATH_RE = /(?<![\w./])(?:[\w.@+-]+\/)+[\w.@+-]+\.[A-Za-z0-9]+\b/g;
+const BARE_PATH_RE = /(?<![\w./])[\w.@+-]+(?:\/[\w.@+-]+)+\.[A-Za-z0-9]+\b/g;
 const BACKTICK_RE = /`([^`\n]+)`/g;
 
 /**

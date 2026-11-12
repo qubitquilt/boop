@@ -108,7 +108,7 @@ export default function SkillsSettingsPage(props: {
     let alive = true;
     setLoadState("loading");
     setLoadError(null);
-    (async () => {
+    void (async () => {
       try {
         const [list, config] = await Promise.all([
           tenantApi().tenantSkills(slug),
@@ -222,7 +222,7 @@ export default function SkillsSettingsPage(props: {
     } else {
       next.add(name);
     }
-    const nextList = [...next].sort();
+    const nextList = [...next].sort((a, b) => a.localeCompare(b));
     if (await patchSkillSet(nextList)) setAllowList(nextList);
   }
 

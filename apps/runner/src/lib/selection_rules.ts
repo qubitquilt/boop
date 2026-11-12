@@ -320,7 +320,7 @@ function parseScalar(v: string): unknown {
   if (v === "true") return true;
   if (v === "false") return false;
   if (v === "[]") return [];
-  if (/^-?\d+$/.test(v)) return parseInt(v, 10);
+  if (/^-?\d+$/.test(v)) return Number.parseInt(v, 10);
   return unquote(v);
 }
 

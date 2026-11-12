@@ -68,7 +68,7 @@ function buildJs(page: string, theme: string): string {
   const outfile = join(scratch, "app.js");
   try {
     execFileSync(
-      "bun",
+      "bun", // NOSONAR: resolves from the developer's PATH by design; local harness build
       [
         "build",
         entry,

@@ -373,7 +373,15 @@ export function buildExpertBrief(
   } else {
     const excerpt =
       wt.length > BRIEF_WALKTHROUGH_CHARS
-        ? wt.slice(0, BRIEF_WALKTHROUGH_CHARS).replace(/\s+\S*$/, "") + " …"
+        ? (() => {
+            const head = wt.slice(0, BRIEF_WALKTHROUGH_CHARS);
+            const trimmed = head.trimEnd();
+            // With trailing whitespace the cut already sits on a word
+            // boundary; otherwise drop the partial last token.
+            if (trimmed.length !== head.length) return `${trimmed} …`;
+            const lastSpace = trimmed.lastIndexOf(" ");
+            return `${lastSpace > 0 ? trimmed.slice(0, lastSpace) : trimmed} …`;
+          })()
         : wt;
     lines.push("Walkthrough excerpt (orientation only):", "", excerpt);
   }

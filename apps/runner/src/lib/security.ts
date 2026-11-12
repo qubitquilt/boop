@@ -146,7 +146,7 @@ export async function readSecretFile(
   // Secrets must be non-empty. A zero-byte file usually means the
   // mount is broken (SubPath typo, missing Secret, wrong key name)
   // — better to fail loud than to authenticate with an empty key.
-  const trimmed = String(raw).replace(/\s+$/u, "");
+  const trimmed = String(raw).trimEnd();
   if (trimmed.length === 0) {
     throw new Error(`empty ${label} at ${path}`);
   }

@@ -744,7 +744,7 @@ export async function postInlineComments(
 // is conservative: backtick-wrapped, or bare, or in
 // markdown link form. Anything that doesn't match is left
 // alone — the summary's prose should be unaffected.
-const PATH_LINE_PATTERN = /(`[^`\n]+`\s*:\d+|`[^`\n]+`\s*:?line\s*\d+|[a-zA-Z0-9_./-]+\.(?:ts|tsx|js|jsx|mjs|cjs|go|py|rs|java|rb|md|yaml|yml|json|toml|sql|sh|bash|zsh):\d+)/g;
+const PATH_LINE_PATTERN = /(`[^`\n]+`[ \t]*:\d+|`[^`\n]+`[ \t]*:?line[ \t]*\d+|[a-zA-Z0-9_./-]+\.(?:ts|tsx|js|jsx|mjs|cjs|go|py|rs|java|rb|md|yaml|yml|json|toml|sql|sh|bash|zsh):\d+)/g;
 
 // dropUnreferencedPathLineRefs removes path:line references
 // in the summary that have no matching inline comment.
@@ -771,7 +771,7 @@ const PATH_LINE_PATTERN = /(`[^`\n]+`\s*:\d+|`[^`\n]+`\s*:?line\s*\d+|[a-zA-Z0-9
 // alternative of the pattern strips the token but not its backtick
 // pair). Either way the cell would render a blank second line the
 // reader would read as a missing row.
-const EMPTY_LOCATION_RE = /<br\s*\/?>\s*<sub>\s*[`\s]*<\/sub>/gi;
+const EMPTY_LOCATION_RE = /<br[ \t]*\/?>[ \t]*<sub>[ \t`]*<\/sub>/gi;
 
 function dropEmptyLocations(text: string): string {
   return text.replace(EMPTY_LOCATION_RE, "");
@@ -927,7 +927,7 @@ function normalisePathLine(text: string): string {
   if (colon < 0) return t;
   const path = t.slice(0, colon);
   const linePart = t.slice(colon + 1).replace(/^\s*line\s+/i, "").trim();
-  const lineNum = parseInt(linePart, 10);
+  const lineNum = Number.parseInt(linePart, 10);
   if (!Number.isInteger(lineNum) || lineNum <= 0) return t;
   return `${path}:${lineNum}`;
 }

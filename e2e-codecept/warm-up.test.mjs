@@ -70,7 +70,9 @@ test("collects an unauthenticated landing and warms every remaining target", asy
 
 test("resolves when every target answers", async () => {
   const fetchImpl = async (url) => ok(url);
-  await warmUpTargets([["http://x/site", null]], { fetchImpl });
+  await assert.doesNotReject(() =>
+    warmUpTargets([["http://x/site", null]], { fetchImpl }),
+  );
 });
 
 test("passes the cookie and abort budget, and survives a rejecting cancel", async () => {

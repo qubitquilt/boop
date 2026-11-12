@@ -25,6 +25,7 @@ import path from "node:path";
 import type { Ctx, Deps, Finding } from "../types.ts";
 import { readRepoFileText } from "./line_anchor.ts";
 import { isSetupManifestPath } from "./setup.ts";
+import { stripLeadingChars, stripTrailingChars } from "./strings.ts";
 
 /** Hard cap on one finding's pack. */
 export const EVIDENCE_MAX_CHARS = 4_000;
@@ -240,7 +241,10 @@ export function extractIdentifiers(
   const out: string[] = [];
   const seen = new Set<string>();
   const add = (raw: string) => {
-    const token = raw.trim().replace(/^[`'"([{]+|[`'")\]},.;:]+$/g, "");
+    const token = stripTrailingChars(
+      stripLeadingChars(raw.trim(), "`'\"([{"),
+      "`'\")\]},.;:",
+    );
     if (!token || token.length < 3 || token.length > 80) return;
     if (!/^[A-Za-z_$][A-Za-z0-9_$.:>-]*$/.test(token)) return;
     const head = token.split(/[.:(]/)[0] ?? "";

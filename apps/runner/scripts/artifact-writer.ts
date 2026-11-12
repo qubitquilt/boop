@@ -736,7 +736,7 @@ export async function buildStreamsManifest(
     } catch {
       continue;
     }
-    for (const stage of stageDirs.sort()) {
+    for (const stage of stageDirs.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) {
       const stageDir = path.join(runDir, stage);
       const jsonl = path.join(stageDir, `${stage}.jsonl`);
       let stat: { size: number } | null = null;
@@ -1216,7 +1216,7 @@ async function listArtifactFiles(outDir: string): Promise<string[]> {
     }
   }
   await walk(outDir, "");
-  out.sort();
+  out.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   return out;
 }
 

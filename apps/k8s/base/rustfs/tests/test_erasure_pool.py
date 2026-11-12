@@ -24,7 +24,7 @@ class ErasurePoolTest(unittest.TestCase):
         endpoints = [volumes.replace("{0...3}", str(i)) for i in range(4)]
         self.assertEqual(len(set(endpoints)), 4)
         for i, endpoint in enumerate(endpoints):
-            self.assertEqual(endpoint, f"http://rustfs-ec-{i}.rustfs-ec-headless.rustfs.svc.cluster.local:9000/data")
+            self.assertEqual(endpoint, f"http://rustfs-ec-{i}.rustfs-ec-headless.rustfs.svc.cluster.local:9000/data")  # NOSONAR: the manifest's deliberate in-cluster HTTP endpoint
         self.assertIn('            - name: RUSTFS_STORAGE_CLASS_STANDARD\n              value: "EC:2"\n', self.pool)
         self.assertIn("          args:\n            - server\n          securityContext:\n", self.pool)
         self.assertNotIn("            - /data\n", self.pool)

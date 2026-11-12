@@ -1,5 +1,5 @@
 /** @type {import('next').NextConfig} */
-const receiverURL = process.env.BOOP_RECEIVER_URL ?? "http://boop-receiver:8080"  // cluster default; local dev overrides via .env.local (see docs/development.md);
+const receiverURL = process.env.BOOP_RECEIVER_URL ?? "http://boop-receiver:8080"  // cluster default; local dev overrides via .env.local (see docs/development.md); NOSONAR: in-cluster plain HTTP behind Traefik
 
 const nextConfig = {
   // Deployable bundle: node apps/web-tenant/.next/standalone/apps/web-tenant/server.js (BOOP-34 D5).

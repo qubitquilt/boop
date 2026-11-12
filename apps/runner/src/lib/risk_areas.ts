@@ -276,7 +276,9 @@ export async function recordRunRiskAreas(
 	findings: Finding[],
 ): Promise<{ written: number; skipped: number; failed: number }> {
 	const counts = { written: 0, skipped: 0, failed: 0 };
-	if (!ctx.dashboardUrl || !ctx.dashboardToken) return counts;
+	if (!ctx.dashboardUrl || !ctx.dashboardToken) {
+		return { written: 0, skipped: 0, failed: 0 };
+	}
 	if (!ctx.prOwner || !ctx.prRepo) return counts;
 
 	for (const f of findings) {

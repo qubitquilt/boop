@@ -150,7 +150,7 @@ export async function loadRuleCatalog(
     });
     return { files };
   }
-  for (const name of names.filter((n) => n.endsWith(".md")).sort()) {
+  for (const name of names.filter((n) => n.endsWith(".md")).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) {
     try {
       const raw = await fs.readFile(path.join(rulesDir, name), "utf8");
       const text = Buffer.isBuffer(raw) ? raw.toString("utf8") : String(raw);
@@ -206,7 +206,7 @@ export function resolveRules(
       language: f.language,
       source: f.source,
       body: f.body,
-      paths: [...won.get(f.source)!].sort(),
+      paths: [...won.get(f.source)!].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
     }));
 }
 

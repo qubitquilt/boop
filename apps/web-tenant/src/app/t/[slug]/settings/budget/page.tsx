@@ -64,7 +64,7 @@ export default function BudgetSettingsPage(props: {
 
   useEffect(() => {
     let alive = true;
-    (async () => {
+    void (async () => {
       try {
         const [config, kpis] = await Promise.all([
           tenantApi().tenantConfig(slug),

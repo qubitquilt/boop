@@ -178,7 +178,7 @@ test("settled resolves when nothing was intercepted", async () => {
   const held = holdDeletes(I, "**/repos/**");
 
   // No DELETE arrived; cleanup must not wait on a request that never was.
-  await held.settled();
+  await assert.doesNotReject(() => held.settled());
 });
 
 test("non-DELETE requests are never held", async () => {

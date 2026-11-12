@@ -275,7 +275,9 @@ function printAnalysis(bundle: BundleRef, analysis: RetroAnalysis, score: Rubric
       list.push(o);
       bySubsystem.set(o.subsystem, list);
     }
-    for (const [subsystem, list] of [...bySubsystem.entries()].sort()) {
+    for (const [subsystem, list] of [...bySubsystem.entries()].sort(([a], [b]) =>
+      a < b ? -1 : a > b ? 1 : 0,
+    )) {
       w(`\n${subsystem.toUpperCase()}`);
       for (const o of [...list].sort((a, b) => a.signature.localeCompare(b.signature))) {
         w(`  [${o.severity}] ${o.signature}`);

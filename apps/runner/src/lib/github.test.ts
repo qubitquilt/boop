@@ -366,10 +366,12 @@ test("updateStatusChecklist: skips the PATCH when the merged checklist is unchan
     getComment: async () => ({ data: { body } }),
     updateComment: async () => { throw new Error("must not PATCH"); },
   });
-  await updateStatusChecklist(
-    ctx,
-    { octokit, log: () => {}, errlog: () => {} },
-    { prepare: { state: "done" } },
+  await assert.doesNotReject(() =>
+    updateStatusChecklist(
+      ctx,
+      { octokit, log: () => {}, errlog: () => {} },
+      { prepare: { state: "done" } },
+    ),
   );
 });
 

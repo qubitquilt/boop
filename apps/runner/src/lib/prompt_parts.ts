@@ -49,7 +49,7 @@ export function parseFrontmatter(text: string | null | undefined): Frontmatter {
   if (!match) return { data: {}, body: raw };
   const data: Record<string, string> = {};
   for (const line of match[1]!.split("\n")) {
-    const kv = line.match(/^([A-Za-z_-]+):\s*(.*)$/);
+    const kv = line.match(/^([A-Za-z_-]+):[ \t]*(.*)$/);
     if (!kv) continue;
     const key = kv[1]!;
     data[key] = kv[2]!.trim().replace(/^["']|["']$/g, "").trim();

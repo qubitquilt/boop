@@ -344,7 +344,7 @@ const MAX_TIMER_DELAY_MS = 2_147_483_647;
  */
 export function adapterKillDeadlineMs(env: NodeJS.ProcessEnv): number {
   const raw = env.BOOP_BENCH_WALL_CLOCK_MS;
-  const parsed = raw === undefined || raw === "" ? NaN : Number(raw);
+  const parsed = raw === undefined || raw === "" ? Number.NaN : Number(raw);
   const budget =
     Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_ADAPTER_WALL_CLOCK_MS;
   return budget + ADAPTER_KILL_MARGIN_MS;

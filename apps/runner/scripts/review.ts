@@ -66,6 +66,7 @@ import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 import { run } from "../src/index.ts";
+import { stripTrailingChars } from "../src/lib/strings.ts";
 import { loadConfig } from "../src/lib/config.ts";
 import { REVIEW_CLONE_DEPTH } from "../src/lib/git.ts";
 import {
@@ -129,7 +130,7 @@ function parsePR(input: string): PRRef | null {
       owner: urlMatch[1],
       repo: urlMatch[2],
       number: Number(urlMatch[3]),
-      url: input.replace(/\/+$/, ""),
+      url: stripTrailingChars(input, "/"),
     };
   }
   // owner/repo#number form

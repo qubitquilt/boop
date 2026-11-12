@@ -38,7 +38,7 @@ const timeoutError = () => new Error("page.goto: Timeout 60000ms exceeded.");
 test("tolerates a committed navigation whose domcontentloaded stalls", async () => {
   const I = fakeI(timeoutError(), "http://localhost:3001/runs?status=failed");
   // Query strings are not part of the path comparison.
-  await gotoTolerant(I, "http://localhost:3001/runs");
+  await assert.doesNotReject(() => gotoTolerant(I, "http://localhost:3001/runs"));
 });
 
 test("rethrows when the timeout landed on a different path", async () => {
@@ -175,7 +175,9 @@ test("seeKpi accepts a timeout key", async () => {
 
 test("seeKpi accepts the card's value", async () => {
   const page = fakeKpiPage([{ label: "Reviews today", value: "7" }]);
-  await seeKpi(fakeIForPage(page), "Reviews today", "7", { timeoutMs: 30 });
+  await assert.doesNotReject(() =>
+    seeKpi(fakeIForPage(page), "Reviews today", "7", { timeoutMs: 30 }),
+  );
 });
 
 function fakeElementPage({ fail, within = false } = {}) {
@@ -259,7 +261,7 @@ test("dontSeeTextLoose resolves when the text stays absent", async () => {
     waitForTimeout: async () => {},
   };
   const I = { usePlaywrightTo: async (_description, fn) => fn({ page }) };
-  await dontSeeTextLoose(I, "model", { timeoutMs: 0 });
+  await assert.doesNotReject(() => dontSeeTextLoose(I, "model", { timeoutMs: 0 }));
 });
 
 test("dontSeeTextLoose fails when the scope is absent", async () => {

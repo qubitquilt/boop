@@ -256,7 +256,7 @@ function backoffDelay(attempt: number): number {
   // to 4s, with +/-1s jitter clamped at zero. The first delay is
   // [0, 1500)ms, not a guaranteed 500ms minimum. Preserve this
   // SDK-style jitter policy rather than silently changing its range.
-  const jitter = Math.random() * 2_000 - 1_000;
+  const jitter = Math.random() * 2_000 - 1_000; // NOSONAR: retry jitter is not security-sensitive; tests mock Math.random
   return Math.max(0, base + jitter);
 }
 
