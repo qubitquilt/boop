@@ -1714,7 +1714,11 @@ Maven/Gradle wrapper downloads are network (denied by the
 The runner hosts OpenCode in-process through `@opencode/sdk`. There is
 no listener, no sidecar, and no subprocess: `lib/opencode/host.ts`
 creates one embedded host per Job and every model call is one OpenCode
-session (`lib/llm/call.ts` → `lib/opencode/call.ts`).
+session (`lib/llm/call.ts` → `lib/opencode/call.ts`). `run()` awaits
+`closeEngine()` in `finally`, after mode-specific cleanup, on success
+and failure. The review's SIGTERM handler also closes the host before
+exiting. Closing sessions alone leaves the host's timers active and
+keeps a completed review's container alive until the Job deadline.
 
 The host's global directories (config, data, cache, state) are
 redirected to writable scratch through the XDG variables

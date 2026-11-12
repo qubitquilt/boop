@@ -81,6 +81,7 @@ import {
 } from "./lib/artifacts.ts";
 import { buildSummaryArtifact } from "./lib/summary_artifact.ts";
 import { createRunEventSink } from "./lib/run_events.ts";
+import { closeEngine } from "./lib/llm/host.ts";
 import type { Ctx, Deps, FetchLike, FsLike, OctokitLike, Overrides, State } from "./types.ts";
 
 const execFileAsync = promisify(execFile);
@@ -191,6 +192,16 @@ export async function run(
   env: NodeJS.ProcessEnv = process.env,
   overrides: RunOverrides = {},
 ): Promise<State> {
+  try {
+    return await runMode(env, overrides);
+  } finally {
+    // Session cleanup alone leaves the embedded host's timers alive.
+    // Release the process-wide host after any mode completes or fails.
+    await closeEngine();
+  }
+}
+
+async function runMode(env: NodeJS.ProcessEnv, overrides: RunOverrides): Promise<State> {
   // BOOP-14: tenant-repo onboarding init mode. The
   // receiver's onboarding helper (apps/receiver/internal/
   // webhook/onboarding.go) submits an init Job with
@@ -629,6 +640,8 @@ async function runReview(
         // Nothing left to fail into — the process is dying.
       }
       await cleanup.runAll();
+      // process.exit bypasses run()'s finally block on this path.
+      await closeEngine();
       process.exit(143);
     })();
   };

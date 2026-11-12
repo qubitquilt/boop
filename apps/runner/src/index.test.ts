@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 
 import { run, buildOrchestratorLensRow } from "./index.ts";
 import { createCleanupRegistry, writeCredentialFile, writeGitconfig } from "./lib/git.ts";
+import { getEngine, closeEngine } from "./lib/llm/host.ts";
 import type { Ctx, FetchLike } from "./types.ts";
 
 // Integration tests for the runner pipeline.
@@ -890,6 +891,48 @@ test("run: review threads private credential paths and cleans them on success an
     await assert.rejects(fsPromises.stat(dir), { code: "ENOENT" });
   }
   assert.notEqual(dirs[0], dirs[1]);
+});
+
+// A completed pipeline must release the real embedded host, not just its
+// per-call sessions. Otherwise the SDK's timers keep the Job alive until
+// activeDeadlineSeconds kills it. No model call or external server is needed.
+test("run: closes the embedded host on every exit path", async (t) => {
+  for (const outcome of ["success", "workflow failure", "setup failure", "retro failure"] as const) {
+    await t.test(outcome, async (t) => {
+      const scratch = await fsPromises.mkdtemp(join(tmpdir(), "boop-host-cleanup-"));
+      t.after(async () => {
+        await closeEngine();
+        await fsPromises.rm(scratch, { recursive: true, force: true });
+      });
+      const engine = await getEngine({
+        OPENROUTER_API_KEY: "test-key",
+        BOOP_OPENCODE_LOCATION: scratch,
+      });
+      const close = t.mock.method(engine.host, "close");
+      const overrides = standardOverrides({
+        ...recordingExpertCalls(),
+        logWriter: () => {},
+        runNarrator: async () => {
+          if (outcome === "workflow failure") throw new Error("workflow failed");
+          return fakeReview();
+        },
+      });
+      const task = run({
+        ...env,
+        ...(outcome === "setup failure" ? { PR_BASE_REF: "bad;ref" } : {}),
+        ...(outcome === "retro failure" ? { BOOP_RETRO_MODE: "1" } : {}),
+      }, overrides);
+      if (outcome === "success") {
+        const state = await task;
+        assert.ok(state.passed.includes("cleanup"), "the review completed before shutdown");
+      } else {
+        const message = outcome === "workflow failure" ? /workflow failed/
+          : outcome === "setup failure" ? /PR_BASE_REF/ : /BOOP_RETRO_RUN_ID/;
+        await assert.rejects(task, message);
+      }
+      assert.equal(close.mock.callCount(), 1, "run must close the host before settling");
+    });
+  }
 });
 
 // --- happy path ---------------------------------------------------------
