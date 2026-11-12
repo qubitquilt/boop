@@ -421,6 +421,7 @@ func (h *Handler) TenantOnDemandReview(w http.ResponseWriter, r *http.Request) {
 		labels:            nil,
 		jobName:           jobName,
 		parentRunID:       priorRunID,
+		explicitRerun:     true,
 		// The path tenant is the session-authorized identity for
 		// this POST — the same authoritative-attribution contract
 		// the webhook path gets from the HMAC-verified slug

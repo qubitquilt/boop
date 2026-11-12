@@ -29,6 +29,13 @@ import (
 )
 
 func newBOOP377Fixture(t *testing.T, jobStatus string) (*httptest.Server, *store.Store) {
+	return newBOOP377FixtureWithRun(t, jobStatus, store.StatusSucceeded)
+}
+
+// newBOOP377FixtureWithRun is the same fixture with the prior run's
+// status controllable: BOOP-510 needs a running row to prove the
+// guard leaves the crash-recovery resume alone.
+func newBOOP377FixtureWithRun(t *testing.T, jobStatus string, runStatus store.RunStatus) (*httptest.Server, *store.Store) {
 	t.Helper()
 	// The GitHub stub answers the three REST reads the on-demand
 	// path makes: the installation token, the PR fetch, and the
@@ -91,7 +98,7 @@ func newBOOP377Fixture(t *testing.T, jobStatus string) (*httptest.Server, *store
 	if _, err := st.UpsertRun(ctx, store.Run{
 		ID: "boop-acme-boop-7-aaaaaaa", Owner: "acme", Repo: "boop", PRNumber: 7,
 		CommitSHA: "aaaaaaa1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-		Status:    store.StatusSucceeded,
+		Status:    runStatus,
 		StartedAt: now, CreatedAt: now, UpdatedAt: now, TenantID: "acme",
 	}); err != nil {
 		t.Fatalf("seed prior run: %v", err)
@@ -180,6 +187,57 @@ func TestBOOP510_OnDemandRerunWhenPriorJobGone(t *testing.T) {
 	}
 	if got.ParentRunID != "boop-acme-boop-7-aaaaaaa" {
 		t.Errorf("parent_run_id = %q, want the prior run", got.ParentRunID)
+	}
+
+	// The audit row names the rerun and the prior run, same as the
+	// succeeded-Job path — the resolver is the submit guard here.
+	events, err := st.ListAuditEvents(context.Background(), 100)
+	if err != nil {
+		t.Fatalf("audit list: %v", err)
+	}
+	var audited bool
+	for _, e := range events {
+		if e.Action != "pr.review_now" {
+			continue
+		}
+		var d map[string]any
+		if err := json.Unmarshal([]byte(e.Details), &d); err != nil {
+			t.Fatalf("audit details: %v", err)
+		}
+		if d["rerun"] == true && d["prior_run"] == "boop-acme-boop-7-aaaaaaa" {
+			audited = true
+		}
+	}
+	if !audited {
+		t.Errorf("no pr.review_now audit row with rerun + prior_run: %+v", events)
+	}
+}
+
+// BOOP-510 (PR #979 F2): a running canonical row is the
+// crash-recovery path, not a completed prior review. The guard must
+// not rename it: the new pod resumes the same run id (BOOP-370), and
+// a -r{N} name would strand that resume on a run it never reads.
+func TestBOOP510_RunningRowKeepsTheCanonicalName(t *testing.T) {
+	srv, st := newBOOP377FixtureWithRun(t, "none", store.StatusRunning)
+	sessions, _ := auth.NewSessionManager("test-session-jwt-secret")
+	token := tokenFor(t, sessions, "acme", 4242, store.RoleAdmin)
+
+	code, body := boop377Post(t, srv, token)
+	if code != http.StatusAccepted {
+		t.Fatalf("status = %d, want 202; body=%v", code, body)
+	}
+	if body["status"] != "queued" {
+		t.Errorf("status = %v, want queued (no rerun for a running row)", body["status"])
+	}
+	if body["run_id"] != "boop-acme-boop-7-aaaaaaa" {
+		t.Errorf("run_id = %v, want the canonical name", body["run_id"])
+	}
+	got, err := st.GetRun(context.Background(), "boop-acme-boop-7-aaaaaaa")
+	if err != nil {
+		t.Fatalf("canonical row: %v", err)
+	}
+	if got.ParentRunID != "" {
+		t.Errorf("parent_run_id = %q, want empty (the resume keeps the same run)", got.ParentRunID)
 	}
 }
 

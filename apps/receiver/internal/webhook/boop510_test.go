@@ -57,6 +57,15 @@ func TestBOOP510_GatesRunBeforeTheRerunGuard(t *testing.T) {
 	if res.ParentRunID != "" {
 		t.Errorf("parent_run_id = %q, want empty (the guard must not run past a refusal)", res.ParentRunID)
 	}
+	// The sharpest ordering observable: a guard placed before the
+	// gates would rename the Job before the pause gate refuses, so
+	// res.JobName would carry the -r1 name even on this refusal. The
+	// canonical name proves the lookup was skipped, not just that no
+	// Job landed.
+	canonical := store.BuildJobName("acme", "boop", 7, "aaaaaaa1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+	if res.JobName != canonical {
+		t.Errorf("job name = %q, want the canonical %q (a rename means the guard ran before the gate)", res.JobName, canonical)
+	}
 	if jobs, _ := kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{}); len(jobs.Items) != 0 {
 		t.Fatalf("paused submit created %d Jobs, want none", len(jobs.Items))
 	}

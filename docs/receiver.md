@@ -460,17 +460,20 @@ This runs **before** posting the status comment. A duplicate delivery
 must not leave a stranded 👀.
 
 The Job probe is bounded by the Job's TTL: `TTLSecondsAfterFinished`
-reaps a finished Job an hour after it completes, and a redelivery or
-a deliberate re-review that arrives after that finds no Job. The
-`runs` table does not TTL, so `submitJobCore` also consults it: when
-the canonical name already has a run row, the submit takes the
-`-r{N}` re-review name with `parent_run_id` anchored on the prior
-run (BOOP-510), whatever trigger sent it. A first review (no row)
-keeps the canonical name; the dashboard re-run and the retrigger
-paths name their runs explicitly and are untouched. The new run id
-gives the runner's resume-on-start an empty stage state instead of
-the prior run's passed list, which it would otherwise read and
-refuse to review.
+reaps a finished Job an hour after it completes, and a deliberate
+re-review that arrives later finds no Job. The `runs` table does not
+TTL, so `submitJobCore` also consults it for the explicit re-review
+triggers only: the on-demand POST and the `@BoopPr review` comment
+take the `-r{N}` re-review name with `parent_run_id` anchored on the
+prior run (BOOP-510) when that prior run is terminal. An event-driven
+pull-request delivery is not a re-review request and keeps the
+canonical name, so a redelivery cannot become a second paid review; a
+running row is the crash-recovery path (the same run id resumes) and
+is never renamed. A first review (no row), the dashboard re-run, and
+the retrigger paths name their runs explicitly and are untouched. The
+new run id gives the runner's resume-on-start an empty stage state
+instead of the prior run's passed list, which it would otherwise read
+and refuse to review.
 
 ## Review Job (`jobbuilder.go`)
 

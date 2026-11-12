@@ -1489,7 +1489,10 @@ func (h *Handler) handleIssueComment(ctx context.Context, w http.ResponseWriter,
 		triggeredByUserID: ic.SenderID,
 		installationID:    installationID,
 		reviewNumber:      reviewNumber,
-		verifiedTenantID:  tenantID,
+		// BOOP-510: a human asked for this review on an
+		// already-reviewed SHA; it is a deliberate re-review.
+		explicitRerun:    true,
+		verifiedTenantID: tenantID,
 	})
 	if submitErr != nil || !jobCreated {
 		return
@@ -1791,6 +1794,15 @@ type submitJobArgs struct {
 	// re-review, stamped onto the run row's parent_run_id so the
 	// lineage chain stays readable. Empty on a first review.
 	parentRunID string
+	// BOOP-510: whether this submit is a deliberate same-SHA
+	// re-review — the on-demand POST and the @BoopPr review
+	// comment. Only a deliberate re-review takes the -r{N} name
+	// when the prior Job TTL-reaped and the prior run is terminal.
+	// An event-driven pull-request delivery is not a re-review
+	// request, and renaming it would turn a redelivery into a paid
+	// second review (PR #979 B1). The webhook and coalesce callers
+	// leave this false.
+	explicitRerun bool
 	// verifiedTenantID is the tenant whose webhook secret
 	// HMAC-verified this delivery: the slug-resolved tenant on
 	// the per-tenant /webhook/<slug> path, the
@@ -1800,6 +1812,16 @@ type submitJobArgs struct {
 	// id parsed from the body/header is attacker-influenced
 	// input and must never override it (2026-09-17 review F1/F2).
 	verifiedTenantID string
+}
+
+// runAllowsRerun reports whether a prior run row makes an explicit
+// same-SHA submit a re-review. Only terminal rows qualify: a running
+// row is the crash-recovery path (BOOP-370 resumes the same run id by
+// design), and renaming it would strand that resume on a run the new
+// pod never reads. rerun.go applies the same terminal-only rule to
+// the dashboard re-run.
+func runAllowsRerun(status store.RunStatus) bool {
+	return status == store.StatusSucceeded || status == store.StatusFailed || status == store.StatusCanceled
 }
 
 // submitJobCore does the work both the webhook path
@@ -2050,16 +2072,22 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 	// BOOP-510: a same-SHA re-review whose prior Job TTL-reaped.
 	// claimJobSlot and checkJobSlot probe the K8s namespace, where a
 	// Job lives exactly TTLSecondsAfterFinished (1h); the runs table
-	// does not. The on-demand and comment paths pass the canonical
-	// name, the webhook path passes none, so the guard keys on the
-	// canonical name itself: a prior row under it makes this submit a
-	// re-review whatever trigger sent it, and it takes the -r{N} name
-	// the dashboard re-run already uses. The run id, its
-	// run_stage_state rows, its artifacts, and its dashboard URL stay
-	// per-review, and the runner's resume-on-start reads the new
-	// run's own empty state instead of inheriting the prior run's
-	// passed list and refusing to review (the 2026-11-12 PR #973
-	// no-op: a Job that completed in 11s having reviewed nothing).
+	// does not. Only a deliberate re-review trigger takes the
+	// fallback (the on-demand POST, the @BoopPr review comment): an
+	// event-driven pull-request delivery is not a re-review request,
+	// and renaming it would turn a redelivery into a paid second
+	// review (PR #979 B1). Only a terminal prior row qualifies: a
+	// running row is the crash-recovery path (BOOP-370 resumes the
+	// same run id by design), and renaming it would strand that
+	// resume on a run the new pod never reads (PR #979 F2).
+	//
+	// When both hold, the submit takes the -r{N} name the dashboard
+	// re-run already uses: the run id, its run_stage_state rows, its
+	// artifacts, and its dashboard URL stay per-review, and the
+	// runner's resume-on-start reads the new run's own empty state
+	// instead of inheriting the prior run's passed list and refusing
+	// to review (the 2026-11-12 PR #973 no-op: a Job that completed
+	// in 11s having reviewed nothing).
 	//
 	// The placement is after the tenant, pause, and budget gates on
 	// purpose: a store outage must keep the gate's pause_unverified
@@ -2068,7 +2096,7 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 	// pins that). A first review (no row), a caller that already
 	// named and parented the run (the dashboard re-run, a retrigger),
 	// and a data-layer-disabled submit are untouched.
-	if h.store != nil && args.parentRunID == "" && jobName == canonicalName {
+	if h.store != nil && args.explicitRerun && args.parentRunID == "" && jobName == canonicalName {
 		prior, err := h.store.GetRun(ctx, canonicalName)
 		if err != nil && !errors.Is(err, store.ErrUnknownRun) {
 			// Fail closed: a store hiccup must not read as "no
@@ -2077,7 +2105,7 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 			// run's state.
 			return res, fmt.Errorf("prior run lookup: %w", err)
 		}
-		if err == nil {
+		if err == nil && runAllowsRerun(prior.Status) {
 			count, cerr := h.store.CountRerunJobsForSHA(ctx, args.owner, args.repo, args.number, store.ShortSHA(args.headSHA))
 			if cerr != nil {
 				return res, fmt.Errorf("count reruns: %w", cerr)
