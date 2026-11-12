@@ -37,6 +37,27 @@ test("applyOpencodeGlobalDirs redirects all four XDG variables under the root", 
   }
 });
 
+test("applyOpencodeGlobalDirs roots all four XDG paths at BOOP_OPENCODE_LOCATION", () => {
+  const env: Record<string, string | undefined> = {
+    BOOP_OPENCODE_LOCATION: "/scratch/opencode",
+  };
+  const expected = {
+    XDG_CONFIG_HOME: "/scratch/opencode/config",
+    XDG_DATA_HOME: "/scratch/opencode/data",
+    XDG_CACHE_HOME: "/scratch/opencode/cache",
+    XDG_STATE_HOME: "/scratch/opencode/state",
+  } as const;
+  const { root, dirs } = applyOpencodeGlobalDirs(env);
+  assert.equal(root, "/scratch/opencode");
+  // The configured root must reach the applied variables and the
+  // returned dirs, not just the resolver: a propagation regression
+  // falls back to the tmp root here and fails these assertions.
+  for (const name of Object.keys(expected) as (keyof typeof expected)[]) {
+    assert.equal(env[name], expected[name], `${name} sits under the configured root`);
+  }
+  assert.deepEqual(dirs, expected);
+});
+
 test("applyOpencodeGlobalDirs never overrides a preset XDG target", () => {
   // All four get a distinct non-empty preset, so overwriting any one
   // of them fails here rather than passing on an empty fixture.
