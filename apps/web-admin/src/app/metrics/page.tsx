@@ -46,57 +46,30 @@ export default async function MetricsPage() {
   }
   const successPct = kpis ? Math.round((kpis.success_rate ?? 0) * 100) : null;
   return (
-    <div
-      style={{
-        padding: "var(--boop-gutter)",
-        maxWidth: 1280,
-        display: "flex",
-        flexDirection: "column",
-        gap: "var(--boop-spacing-xl)",
-      }}
-    >
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: "var(--boop-spacing-md)",
-          color: "var(--boop-fg-muted)",
-          fontSize: "var(--boop-font-size-xs)",
-        }}
-      >
+    <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 p-[var(--boop-gutter)]">
+      <div className="flex flex-wrap items-center gap-4 text-xs text-muted-foreground">
         <span>Deep dives:</span>
         <Link
           href="/metrics/series"
-          style={{ color: "var(--boop-accent-on-soft)" }}
+          className="text-primary underline-offset-4 hover:underline"
         >
           series
         </Link>
         <span>·</span>
         <Link
           href="/metrics/errors"
-          style={{ color: "var(--boop-accent-on-soft)" }}
+          className="text-primary underline-offset-4 hover:underline"
         >
           errors
         </Link>
       </div>
       {error ? (
-        <p
-          style={{
-            color: "var(--boop-blocking)",
-            fontSize: "var(--boop-font-size-sm)",
-          }}
-        >
+        <p className="text-sm text-destructive">
           Failed to load: {error}
         </p>
       ) : null}
       {kpis ? (
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 220px), 1fr))",
-            gap: 10,
-          }}
-        >
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))] gap-2.5">
           <KpiCard
             label="Active tenants"
             value={String(kpis.active_tenants ?? 0)}

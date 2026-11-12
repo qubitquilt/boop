@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { RunStatusBadge, Surface, SurfaceHeaderTitle } from "@boop/ui";
+import { Card, RunStatusBadge, Surface, SurfaceHeaderTitle } from "@boop/ui";
 import type { TenantRunsResponse, TenantRun } from "@boop/api-client/tenant";
 import { fmtUSD } from "@/lib/client-api";
 import { serverGet } from "@/lib/server-api";
@@ -11,7 +11,13 @@ import { runHistoryPath } from "./_run-api";
  * PR's number and ordered by started_at, IS the lineage.
  * BOOP-479: the tab fetches that list itself when rendered.
  */
-export async function HistoryTab({ slug, run }: { slug: string; run: TenantRun }) {
+export async function HistoryTab({
+  slug,
+  run,
+}: {
+  slug: string;
+  run: TenantRun;
+}) {
   const recentRuns = await serverGet<TenantRunsResponse>(
     runHistoryPath(slug, run),
   );
@@ -24,14 +30,7 @@ export async function HistoryTab({ slug, run }: { slug: string; run: TenantRun }
 
   if (history.length === 0) {
     return (
-      <p
-        style={{
-          color: "var(--boop-fg-faint)",
-          fontSize: "var(--boop-font-size-sm)",
-        }}
-      >
-        No other runs on this PR.
-      </p>
+      <p className="text-sm text-muted-foreground">No other runs on this PR.</p>
     );
   }
   const idx = history.findIndex((r) => r.id === run.id);
@@ -44,18 +43,11 @@ export async function HistoryTab({ slug, run }: { slug: string; run: TenantRun }
         />
       }
     >
-      <p
-        style={{
-          color: "var(--boop-fg-muted)",
-          fontSize: "var(--boop-font-size-xs)",
-          margin: "0 0 var(--boop-spacing-md)",
-        }}
-      >
-        Earlier rows fed this run's context; later rows
-        superseded it. <code>review_number</code> disambiguates
-        re-reviews.
+      <p className="mb-4 mt-0 text-xs text-muted-foreground">
+        Earlier rows fed this run's context; later rows superseded it.{" "}
+        <code>review_number</code> disambiguates re-reviews.
       </p>
-      <div style={{ display: "flex", flexDirection: "column", gap: "var(--boop-spacing-sm)" }}>
+      <div className="flex flex-col gap-2">
         {history.map((r, i) => {
           const isCurrent = r.id === run.id;
           let relation = "";
@@ -66,50 +58,25 @@ export async function HistoryTab({ slug, run }: { slug: string; run: TenantRun }
             else if (i > idx) relation = "superseded by";
           }
           return (
-            <div
+            <Card
               key={r.id}
-              style={{
-                display: "flex",
-                gap: "var(--boop-spacing-md)",
-                alignItems: "center",
-                padding: "10px 14px",
-                border: "1px solid var(--boop-border)",
-                borderRadius: "var(--boop-radius)",
-                background: isCurrent ? "var(--boop-accent-soft)" : "var(--boop-surface-2)",
-                fontSize: "var(--boop-font-size-sm)",
-                color: "var(--boop-fg-soft)",
-              }}
+              className={`flex flex-wrap items-center gap-x-4 gap-y-2 p-3 text-sm text-muted-foreground ${isCurrent ? "border-primary/50 bg-accent/40" : ""}`}
             >
-              <span
-                style={{
-                  minWidth: 120,
-                  display: "inline-block",
-                  color: "var(--boop-fg-muted)",
-                  fontSize: "var(--boop-font-size-2xs)",
-                  textTransform: "uppercase",
-                  letterSpacing: "0.06em",
-                }}
-              >
+              <span className="inline-block min-w-30 text-xs tracking-wider text-muted-foreground uppercase">
                 {relation || "-"}
               </span>
               <Link
                 href={`/t/${encodeURIComponent(slug)}/runs/${encodeURIComponent(r.id)}`}
-                style={{ color: "var(--boop-fg)", textDecoration: "none" }}
+                className="font-medium text-foreground underline-offset-4 hover:underline"
               >
                 review #{r.review_number}
               </Link>
               <RunStatusBadge status={r.status} />
               <span>{fmtUSD(r.cost_usd)}</span>
-              <span
-                style={{
-                  marginLeft: "auto",
-                  color: "var(--boop-fg-faint)",
-                  fontSize: "var(--boop-font-size-2xs)",
-                }}
-              >
+              <span className="ms-auto text-xs text-muted-foreground">
                 {new Date(r.started_at).toLocaleString()}
               </span>
-            </div>
+            </Card>
           );
         })}
       </div>

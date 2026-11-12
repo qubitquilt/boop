@@ -21,7 +21,8 @@ Feature("Marketing site content");
 
 Scenario("the hero states the promise and points at the funnel", async ({ I }) => {
   I.amOnPage(`${SURFACES.site}/`);
-  await seeTextLoose(I, "reviews your pull requests");
+  await seeTextLoose(I, "Line-by-line review");
+  await seeTextLoose(I, "on every pull request.");
   // The eyebrow is uppercased by CSS, so read it through getByText
   // (rendered textContent) rather than I.see (visible innerText).
   await seeTextLoose(I, "AI PR Review");

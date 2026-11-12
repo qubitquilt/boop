@@ -27,24 +27,11 @@ export function OverviewTab({ tenantId }: { tenantId: string }) {
       ? budgetUsage(k.cost_this_month, k.monthly_budget_usd)
       : null;
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "var(--boop-spacing-xl)" }}>
+    <div className="flex flex-col gap-6">
       {kpis.error ? (
-        <p
-          style={{
-            color: "var(--boop-blocking)",
-            fontSize: "var(--boop-font-size-sm)",
-          }}
-        >
-          Failed to load KPIs: {kpis.error}
-        </p>
+        <p className="text-sm text-destructive">Failed to load KPIs: {kpis.error}</p>
       ) : null}
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 220px), 1fr))",
-          gap: 10,
-        }}
-      >
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))] gap-2.5">
         <KpiCard
           label="Reviews today"
           value={k ? String(k.reviews_today ?? 0) : "—"}
@@ -80,80 +67,35 @@ export function OverviewTab({ tenantId }: { tenantId: string }) {
       >
         <Bleed>
         {runs.error ? (
-          <p
-            style={{
-              color: "var(--boop-blocking)",
-              fontSize: "var(--boop-font-size-sm)",
-            }}
-          >
-            {runs.error}
-          </p>
+          <p className="px-4 text-sm text-destructive">{runs.error}</p>
         ) : null}
         {runs.data ? (
-          <div
-            style={{
-              display: "flex",
-              flexDirection: "column",
-            }}
-          >
+          <div className="flex flex-col">
             {runs.data.runs.map((r) => (
               <div
                 key={r.id}
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "90px 1fr 110px",
-                  alignItems: "center",
-                  gap: "var(--boop-spacing-md)",
-                  padding: "10px var(--boop-surface-inset)",
-                  borderBottom: "1px solid var(--boop-border-soft)",
-                  fontSize: "var(--boop-font-size-sm)",
-                  color: "var(--boop-fg-soft)",
-                }}
+                className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b px-4 py-2.5 text-sm text-muted-foreground"
               >
-                <code
-                  style={{
-                    color: "var(--boop-fg-soft)",
-                    fontFamily: "var(--boop-font-mono, ui-monospace, monospace)",
-                    fontSize: "var(--boop-font-size-2xs)",
-                  }}
-                >
+                <code className="font-mono text-xs">
                   {r.id}
                 </code>
                 <span>
                   <Link
                     href={`/tenants/${encodeURIComponent(tenantId)}/runs`}
-                    style={{ color: "inherit", textDecoration: "none" }}
+                    className="min-w-0 text-foreground hover:underline"
                   >
                     {r.owner}/{r.repo}#{r.pr_number}
                   </Link>
                   {r.model ? (
-                    <span
-                      style={{
-                        color: "var(--boop-fg-faint)",
-                        fontSize: "var(--boop-font-size-2xs)",
-                        marginLeft: 6,
-                      }}
-                    >
+                    <span className="ms-1.5 text-xs text-muted-foreground">
                       · {r.model}
                     </span>
                   ) : null}
                 </span>
-                <span
-                  style={{
-                    display: "inline-flex",
-                    gap: 6,
-                    alignItems: "center",
-                    justifyContent: "flex-end",
-                  }}
-                >
+                <span className="ms-auto inline-flex items-center justify-end gap-1.5">
                   <RunStatusBadge status={r.status} />
                   {r.cost_usd ? (
-                    <span
-                      style={{
-                        color: "var(--boop-fg-muted)",
-                        fontSize: "var(--boop-font-size-2xs)",
-                      }}
-                    >
+                    <span className="text-xs text-muted-foreground tabular-nums">
                       ${r.cost_usd.toFixed(4)}
                     </span>
                   ) : null}
@@ -161,16 +103,7 @@ export function OverviewTab({ tenantId }: { tenantId: string }) {
               </div>
             ))}
             {runs.data.runs.length === 0 ? (
-              <div
-                style={{
-                  padding: "var(--boop-spacing-xl)",
-                  color: "var(--boop-fg-faint)",
-                  fontSize: "var(--boop-font-size-sm)",
-                  textAlign: "center",
-                }}
-              >
-                No runs yet.
-              </div>
+              <div className="p-6 text-center text-sm text-muted-foreground">No runs yet.</div>
             ) : null}
           </div>
         ) : null}

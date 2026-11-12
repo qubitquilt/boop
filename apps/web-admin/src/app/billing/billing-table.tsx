@@ -17,14 +17,7 @@ function spendBar(row: Row) {
   const usage = budgetUsage(spend, budget);
   if (usage.state === "no-budget") {
     return (
-      <span
-        style={{
-          color: "var(--boop-fg-faint)",
-          fontSize: "var(--boop-font-size-2xs)",
-        }}
-      >
-        no budget
-      </span>
+      <span className="text-xs text-muted-foreground">no budget</span>
     );
   }
   const color =
@@ -34,25 +27,11 @@ function spendBar(row: Row) {
         ? "var(--boop-accent-warn)"
         : "var(--boop-accent-good)";
   return (
-    <div
-      style={{
-        display: "flex",
-        alignItems: "center",
-        gap: 6,
-        minWidth: 120,
-        justifyContent: "flex-end",
-      }}
-    >
-      <span
-        style={{
-          color: "var(--boop-fg-muted)",
-          fontSize: "var(--boop-font-size-2xs)",
-          fontFamily: "var(--boop-font-mono, ui-monospace, monospace)",
-        }}
-      >
+    <div className="flex min-w-30 items-center justify-end gap-1.5">
+      <span className="font-mono text-xs text-muted-foreground tabular-nums">
         ${(row.spend_this_month_usd ?? 0).toFixed(2)}
       </span>
-      <span style={{ width: 100 }}>
+      <span className="w-24">
         <SpendingBar
           value={usage.ratio ?? 0}
           color={color}
@@ -98,12 +77,12 @@ export function BillingTable({ rows }: { rows: Row[] }) {
                 href={`https://dashboard.stripe.com/customers/${encodeURIComponent(r.stripe_customer_id)}`}
                 target="_blank"
                 rel="noreferrer"
-                style={{ color: "var(--boop-accent-on-soft)" }}
+                className="text-primary underline-offset-4 hover:underline"
               >
                 {r.stripe_status || r.stripe_customer_id}
               </a>
             ) : (
-              <span style={{ color: "var(--boop-fg-faint)" }}>—</span>
+              <span className="text-muted-foreground">—</span>
             ),
         },
       ]}

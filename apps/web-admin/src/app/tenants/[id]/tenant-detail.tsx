@@ -47,42 +47,18 @@ export function TenantDetail({
   const [tab, setTab] = useState<TabKey>("overview");
   return (
     <AdminApiProvider>
-      <div
-        style={{
-          padding: "var(--boop-gutter)",
-          maxWidth: 1200,
-        }}
-      >
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: "var(--boop-spacing-md)",
-            marginBottom: "var(--boop-spacing-lg)",
-          }}
-        >
+      <div className="mx-auto w-full max-w-[1200px] p-[var(--boop-gutter)]">
+        <div className="mb-6 flex flex-wrap items-center gap-4">
           {/* This link is the page's only in-page way back to the list:
             the topbar's "Tenants" breadcrumb is a label, not a link. */}
           <Link
             href="/tenants"
-            style={{
-              color: "var(--boop-fg-muted)",
-              fontSize: "var(--boop-font-size-xs)",
-              textDecoration: "none",
-            }}
+            className="text-xs text-muted-foreground no-underline hover:text-foreground"
           >
             ← Tenants
           </Link>
-          <span style={{ color: "var(--boop-fg-faint)" }}>·</span>
-          <h2
-            style={{
-              margin: 0,
-              color: "var(--boop-fg-strong)",
-              fontSize: "var(--boop-font-size-2xl)",
-              fontWeight: 570,
-              letterSpacing: "-0.025em",
-            }}
-          >
+          <span className="text-muted-foreground">·</span>
+          <h2 className="m-0 text-2xl font-semibold tracking-tight text-foreground">
             {summary?.display_name || tenantId}
           </h2>
           {/* A tenant is active or paused — not a run status. Until
@@ -93,27 +69,13 @@ export function TenantDetail({
           />
         </div>
         {error ? (
-          <p
-            style={{
-              color: "var(--boop-blocking)",
-              fontSize: "var(--boop-font-size-sm)",
-            }}
-          >
-            Failed to load: {error}
-          </p>
+          <p className="text-sm text-destructive">Failed to load: {error}</p>
         ) : null}
         {summary ? (
-          <p
-            style={{
-              color: "var(--boop-fg-muted)",
-              fontSize: "var(--boop-font-size-xs)",
-              marginTop: 0,
-              marginBottom: "var(--boop-spacing-lg)",
-            }}
-          >
-            plan <strong style={{ color: "var(--boop-fg-soft)", fontWeight: 500 }}>{summary.plan}</strong> ·{" "}
+          <p className="mt-0 mb-6 text-xs text-muted-foreground">
+            plan <strong className="font-medium text-foreground">{summary.plan}</strong> ·{" "}
             {summary.repo_count} repos · priority{" "}
-            <strong style={{ color: "var(--boop-fg-soft)", fontWeight: 500 }}>
+            <strong className="font-medium text-foreground">
               {summary.plan_limits?.priority_class}
             </strong>{" "}
             · {summary.plan_limits?.storage_quota_gb} GB
@@ -129,7 +91,7 @@ export function TenantDetail({
           id={`boop-tabpanel-${tab}`}
           role="tabpanel"
           aria-labelledby={`boop-tab-${tab}`}
-          style={{ paddingTop: "var(--boop-spacing-lg)" }}
+          className="pt-6"
         >
           {renderTab(tab, tenantId, summary)}
         </div>

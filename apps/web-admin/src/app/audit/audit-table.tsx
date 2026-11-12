@@ -20,30 +20,17 @@ function detailsText(e: Event): string {
 function DetailsCell({ event }: { event: Event }) {
   const [open, setOpen] = useState(false);
   const full = detailsText(event);
-  if (!full) return <span style={{ color: "var(--boop-fg-faint)" }}>—</span>;
+  if (!full) return <span className="text-muted-foreground">—</span>;
   const oneLine = full.replace(/\s+/g, " ");
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 4, maxWidth: 420 }}>
+    <div className="flex max-w-[420px] flex-col gap-1">
       <button
         type="button"
         onClick={(e) => {
           e.stopPropagation();
           setOpen((v) => !v);
         }}
-        style={{
-          textAlign: "left",
-          border: 0,
-          background: "transparent",
-          color: "var(--boop-fg-soft)",
-          font: "inherit",
-          fontFamily: "var(--boop-font-mono, monospace)",
-          fontSize: "var(--boop-font-size-2xs)",
-          cursor: "pointer",
-          padding: 0,
-          overflow: "hidden",
-          textOverflow: "ellipsis",
-          whiteSpace: "nowrap",
-        }}
+        className="cursor-pointer overflow-hidden border-0 bg-transparent p-0 text-left font-mono text-xs text-ellipsis whitespace-nowrap text-muted-foreground hover:text-foreground"
         title={open ? "Hide details" : "Show details"}
       >
         {open ? "▾ " : "▸ "}
@@ -52,16 +39,7 @@ function DetailsCell({ event }: { event: Event }) {
       </button>
       {open ? (
         <pre
-          style={{
-            margin: 0,
-            maxHeight: 220,
-            overflow: "auto",
-            background: "var(--boop-surface-2, var(--boop-surface))",
-            border: "1px solid var(--boop-border)",
-            borderRadius: "var(--boop-radius-sm)",
-            padding: 8,
-            fontSize: "var(--boop-font-size-2xs)",
-          }}
+          className="m-0 max-h-[220px] overflow-auto rounded-sm border bg-muted p-2 text-xs"
         >
           {full}
         </pre>

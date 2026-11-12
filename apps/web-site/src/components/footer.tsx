@@ -7,7 +7,7 @@ export function CtaBand() {
       <div className="mascot-peek">🐾</div>
       <div className="wrap">
         <h2>Get Boop on your next PR.</h2>
-        <p style={{ marginBottom: 24 }}>
+        <p className="mb-6">
           <Link href={signupUrl} className="btn btn-dark">Get Boop</Link>
         </p>
         <small>
@@ -22,7 +22,7 @@ export function Footer() {
   return (
     <footer>
       <div className="wrap">
-        <div className="row" style={{ justifyContent: "space-between" }}>
+        <div className="row justify-between">
           <span>
             <b>BoopPr</b> · <Link href="https://github.com/qubitquilt/boop">Docs</Link> ·{" "}
             <Link href={loginUrl}>Sign in</Link> ·{" "}

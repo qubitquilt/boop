@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Bleed, CodeBlock, CodeBlockContent, EmptyState, Surface, SurfaceHeaderTitle } from "@boop/ui";
 import type { AdminRunWithDiagnostics } from "@boop/api-client/admin";
 
@@ -107,63 +107,25 @@ export function ArtifactsTab({
       }
     >
       <Bleed>
-      <div style={{ display: "grid", gridTemplateColumns: "minmax(220px, 300px) 1fr", minHeight: 420 }}>
+      <div className="grid min-h-[420px] grid-cols-[minmax(220px,300px)_1fr]">
         {/* File tree: one group per artifact kind, each row carries a
             download affordance. */}
-        <div
-          style={{
-            borderRight: "1px solid var(--boop-border)",
-            overflowY: "auto",
-            maxHeight: 620,
-            padding: "var(--boop-spacing-sm)",
-          }}
-        >
+        <div className="max-h-[620px] overflow-y-auto border-r p-2">
           {groups.map(([kind, list]) => (
-            <div key={kind} style={{ marginBottom: "var(--boop-spacing-md)" }}>
-              <div
-                style={{
-                  fontSize: "var(--boop-font-size-2xs)",
-                  color: "var(--boop-fg-faint)",
-                  textTransform: "uppercase",
-                  letterSpacing: "0.07em",
-                  padding: "2px 6px",
-                }}
-              >
+            <div key={kind} className="mb-4">
+              <div className="px-1.5 py-0.5 text-xs tracking-wider text-muted-foreground uppercase">
                 {kind} · {list.length}
               </div>
               {list.map((a) => {
                 const name = filenameOf(a.s3_key);
                 const active = a.id === selectedId;
                 return (
-                  <div
-                    key={a.id}
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 6,
-                      borderRadius: "var(--boop-radius-sm)",
-                      background: active ? "var(--boop-surface-hover, var(--boop-surface-2))" : "transparent",
-                    }}
-                  >
+                  <div key={a.id} className={`flex items-center gap-1.5 rounded-sm ${active ? "bg-accent" : ""}`}>
                     <button
                       type="button"
                       onClick={() => setSelectedId(a.id)}
                       title={a.s3_key}
-                      style={{
-                        flex: 1,
-                        minWidth: 0,
-                        textAlign: "left",
-                        border: 0,
-                        background: "transparent",
-                        color: a.uploaded ? "var(--boop-fg)" : "var(--boop-fg-faint)",
-                        font: "inherit",
-                        fontSize: "var(--boop-font-size-xs)",
-                        padding: "5px 6px",
-                        cursor: "pointer",
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                        whiteSpace: "nowrap",
-                      }}
+                      className={`min-w-0 flex-1 cursor-pointer overflow-hidden text-ellipsis whitespace-nowrap border-0 bg-transparent px-1.5 py-1 text-left text-xs ${a.uploaded ? "text-foreground" : "text-muted-foreground"}`}
                     >
                       {name}
                       {!a.uploaded ? " (pending)" : ""}
@@ -173,11 +135,7 @@ export function ArtifactsTab({
                         href={rawURL(runID, a.id)}
                         download={name}
                         title={`Download ${name}`}
-                        style={{
-                          fontSize: "var(--boop-font-size-2xs)",
-                          color: "var(--boop-fg-muted)",
-                          padding: "4px 6px",
-                        }}
+                        className="px-1.5 py-1 text-xs text-muted-foreground hover:text-foreground"
                       >
                         ↓
                       </a>
@@ -190,34 +148,25 @@ export function ArtifactsTab({
         </div>
 
         {/* Viewer. */}
-        <div style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
+        <div className="flex min-w-0 flex-col">
           {selected ? (
             <>
               <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: "var(--boop-spacing-md)",
-                  padding: "var(--boop-spacing-sm) var(--boop-spacing-md)",
-                  borderBottom: "1px solid var(--boop-border)",
-                  fontSize: "var(--boop-font-size-2xs)",
-                  color: "var(--boop-fg-muted)",
-                }}
+                className="flex items-center justify-between gap-4 border-b px-4 py-2 text-xs text-muted-foreground"
               >
-                <code style={{ fontFamily: "var(--boop-font-mono, monospace)", overflow: "hidden", textOverflow: "ellipsis" }}>
+                <code className="overflow-hidden font-mono text-ellipsis">
                   {selected.s3_key}
                 </code>
-                <span style={{ whiteSpace: "nowrap" }}>
+                <span className="whitespace-nowrap">
                   {fmtBytes(selected.size_bytes)} · {selected.sha256.slice(0, 12)}
                 </span>
               </div>
-              <div style={{ flex: 1, overflow: "auto", maxHeight: 560 }}>
+              <div className="max-h-[560px] flex-1 overflow-auto">
                 {renderViewer({ selected, content, error, loading, runID })}
               </div>
             </>
           ) : (
-            <p style={{ color: "var(--boop-fg-muted)", fontSize: "var(--boop-font-size-sm)", padding: "var(--boop-spacing-md)" }}>
+            <p className="p-4 text-sm text-muted-foreground">
               Select a file.
             </p>
           )}
@@ -243,36 +192,24 @@ function renderViewer({
 }): ReactNode {
   const name = filenameOf(selected.s3_key);
   if (!selected.uploaded) {
-    return <p style={viewerMuted}>This artifact was registered but never uploaded.</p>;
+    return <p className={VIEWER_MUTED}>This artifact was registered but never uploaded.</p>;
   }
   if (!isTextual(name)) {
     return (
-      <div style={{ padding: "var(--boop-spacing-md)", display: "flex", flexDirection: "column", gap: 8 }}>
-        <p style={viewerMuted}>No in-browser preview for this file type.</p>
+      <div className="flex flex-col gap-2 p-4">
+        <p className={VIEWER_MUTED}>No in-browser preview for this file type.</p>
         <a
           href={rawURL(runID, selected.id)}
           download={name}
-          style={{
-            alignSelf: "flex-start",
-            display: "inline-flex",
-            alignItems: "center",
-            height: 26,
-            padding: "0 9px",
-            borderRadius: "var(--boop-radius)",
-            border: "1px solid var(--boop-border-strong)",
-            background: "var(--boop-surface-3)",
-            color: "var(--boop-fg-soft)",
-            fontSize: "var(--boop-font-size-2xs)",
-            textDecoration: "none",
-          }}
+          className="inline-flex h-7 items-center self-start rounded-md border bg-muted px-2 text-xs text-muted-foreground no-underline hover:text-foreground"
         >
           Download {name}
         </a>
       </div>
     );
   }
-  if (loading) return <p style={viewerMuted}>Loading…</p>;
-  if (error) return <p style={{ ...viewerMuted, color: "var(--boop-blocking)" }}>{error}</p>;
+  if (loading) return <p className={VIEWER_MUTED}>Loading…</p>;
+  if (error) return <p className={`${VIEWER_MUTED} text-destructive`}>{error}</p>;
   return (
     <CodeBlock size="sm" className="rounded-none border-0">
       <CodeBlockContent data-testid="artifact-viewer" wrap>
@@ -282,11 +219,7 @@ function renderViewer({
   );
 }
 
-const viewerMuted: CSSProperties = {
-  color: "var(--boop-fg-muted)",
-  fontSize: "var(--boop-font-size-sm)",
-  padding: "var(--boop-spacing-md)",
-};
+const VIEWER_MUTED = "p-4 text-sm text-muted-foreground";
 
 // prettyIfJSON re-indents a whole-file or JSONL payload; a payload
 // that is not JSON renders verbatim.

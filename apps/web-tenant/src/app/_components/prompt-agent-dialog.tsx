@@ -3,6 +3,12 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   Button,
+  CodeBlock,
+  CodeBlockActions,
+  CodeBlockContent,
+  CodeBlockCopyButton,
+  CodeBlockHeader,
+  CodeBlockTitle,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -242,16 +248,21 @@ function PromptDialog({
               <p role="status" className="m-0 text-sm text-muted-foreground">
                 {promptCoverageText(prompt.counts, prompt.truncated)}
               </p>
-              {/* Focusable so a keyboard reader can scroll the prompt, not
-                  only reach the copy action. */}
-              <section
-                aria-label="Fix prompt"
-                tabIndex={0}
-                className="max-h-[45vh] overflow-auto rounded-md border bg-muted p-3 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-              >
-                <pre className="m-0 font-mono text-[length:var(--boop-font-size-2xs)] whitespace-pre-wrap break-words text-foreground">
-                  {prompt.text}
-                </pre>
+              {/* A labelled region around the block: the block's own
+                  `pre` is the tab stop, so the region must not add a
+                  second one. */}
+              <section aria-label="Fix prompt">
+                <CodeBlock size="sm">
+                  <CodeBlockHeader>
+                    <CodeBlockTitle>Findings prompt</CodeBlockTitle>
+                    <CodeBlockActions>
+                      <CodeBlockCopyButton value={prompt.text} />
+                    </CodeBlockActions>
+                  </CodeBlockHeader>
+                  <CodeBlockContent wrap className="max-h-[45vh]">
+                    {prompt.text}
+                  </CodeBlockContent>
+                </CodeBlock>
               </section>
               <p className="m-0 text-xs text-muted-foreground">
                 Or ask the CLI:{" "}

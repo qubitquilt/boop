@@ -68,17 +68,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         } as React.CSSProperties
       }
     >
-      <body
-        style={{
-          margin: 0,
-          fontFamily: "var(--boop-font-ui)",
-          fontSize: "var(--boop-font-size)",
-          lineHeight: 1.5,
-          color: "var(--boop-fg)",
-          background: "var(--boop-bg)",
-          WebkitFontSmoothing: "antialiased",
-        }}
-      >
+      <body className="m-0 bg-background font-sans text-sm leading-normal text-foreground antialiased">
         <AppProviders>
           <HydrationSignal />
           {children}

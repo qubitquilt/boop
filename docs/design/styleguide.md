@@ -8,7 +8,7 @@
 > themes — Alabaster Light and Obsidian Dark — both live on every
 > BoopPr surface (booppr.com, app.booppr.com, admin.booppr.com). The
 > identity is Boop Violet `#8B5CF6` plus PR Pass Mint `#10B981`. The
-> marketing site carries the photographic pug mascots; the apps carry
+> marketing site carries the rendered pug mascots; the apps carry
 > the vector pug.
 >
 > The token table in §3 is **generated**, not typed. `packages/ui/src/tokens.source.ts`
@@ -67,13 +67,13 @@ kit, and the tenant console, in both themes.
 
 ## 1. Brand
 
-|                |                                                                                                                 |
-| -------------- | --------------------------------------------------------------------------------------------------------------- |
-| Product name   | **BoopPr** (the GitHub App, the website, the wordmark)                                                          |
-| Internal name  | `boop` (repo, packages, images)                                                                                 |
-| Tagline        | A loyal little pug who reviews your pull requests.                                                              |
-| Mark           | The Boop pug, a flat line-art face (see §1.1). No emoji, paw prints included; the favicon uses the vector mark. |
-| One-line pitch | Boop reads your PR and leaves the findings on the table.                                                        |
+|                |                                                                                                                                                       |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Product name   | **BoopPr** (the GitHub App, the website, the wordmark)                                                                                                |
+| Internal name  | `boop` (repo, packages, images)                                                                                                                       |
+| Tagline        | Line-by-line review for every pull request.                                                                                                           |
+| Mark           | The Boop pug (see §1.1): the rendered art on the marketing site, the vector `head` in chrome. No emoji; the favicon uses the rendered `boop-default`. |
+| One-line pitch | Boop reads your PR and leaves the findings on the table.                                                                                              |
 
 ### 1.1 The mascot (Boop, the pug)
 
@@ -84,56 +84,54 @@ it, with rules.
 There are **two Boops**, and which one appears where is a rule, not a
 preference.
 
-- **The photographic pug** — flat vector sticker illustration, cream-fawn
-  coat, chocolate-brown floppy ears and muzzle mask, thick navy outlines,
-  big glossy eyes, chibi proportions. `assets/boop-default.jpeg` is the
-  character reference for every variation. It lives on the **marketing
-  site only**.
+- **The rendered pug** — a 3D low-poly render with real transparency:
+  cream-fawn coat, chocolate-brown ears and muzzle mask, a Boop Violet
+  collar, and a PR Pass Mint check medal. The set lives in
+  [`assets/`](./assets/), and `assets/boop-default.png` is the character
+  reference for every variation. It lives on the **marketing site only**.
 - **The vector pug** — geometric, resolution-independent, themeable. It is
   the **app** Boop: the workspace switcher mark, the nav lockup, the empty
   states, the brand kit. It ships as
   [`packages/ui/src/brand/mascot.tsx`](../../packages/ui/src/brand/mascot.tsx),
   not as a file.
 
-Why the split: the photographic set is baked JPEG with a white plate, which
-cannot sit on a light canvas without a matte and cannot theme at all. The
-vector has neither problem. The marketing site keeps the pug people already
-recognise; the consoles get one that is legible at 29px and correct in both
-themes.
+Why the split: the rendered set is display art — it cannot theme and is
+too heavy for chrome, where the vector is legible at 29px and correct in
+both themes. The marketing site keeps the pug people recognise; the
+consoles get one that is correct everywhere.
 
-- **Asset registry** — canonical file per state (alternates live in
-  [`assets/`](./assets/)):
+- **Asset registry** — canonical file per state:
 
-| State                         | Canonical file          | Alternates      | Ships in                                     |
-| ----------------------------- | ----------------------- | --------------- | -------------------------------------------- |
-| `hero` — PR bubble + wordmark | `boop-default.jpeg`     | —               | landing hero photo card                      |
-| `wag` — success               | `boop-happy-1.jpeg`     | `happy-2`       | save success, first-run toast                |
-| `sniff` — in progress         | `boop-search-1.jpeg`    | `search-2/3`    | loading, in-flight run, provisioning         |
-| `ears-down` — failure         | `boop-sad-1.jpeg`       | `sad-2`         | failed run, page error, 404                  |
-| `ears-down` — apologetic      | `boop-sad-3.jpeg`       | —               | admin 403, role-gated pages                  |
-| `peek` — empty states         | `boop-popup-3.jpeg`     | `popup-1/2/4`   | empty runs/PRs/invoices, CTA peek            |
-| `paw-shake` — welcome         | `boop-handshake-1.jpeg` | `handshake-2/3` | onboarding done, invite sent, tenant created |
-| `sleep` — paused              | `boop-sleep-1.jpeg`     | —               | paused tenant, daily-cap notice              |
-| `point` — CTA                 | `boop-point-2.jpeg`     | `point-3`       | "add a repo" nudges                          |
-| `magnify` — reviewing         | `boop-focus-1.jpeg`     | `focus-2/3`     | run detail in-flight, docs                   |
+| State                         | Canonical file          | Ships in                                     |
+| ----------------------------- | ----------------------- | -------------------------------------------- |
+| `hero` — PR bubble + wordmark | `boop-default.png`      | landing hero photo card, favicon             |
+| `wag` — success               | `boop-celebrate.png`    | save success, first-run toast                |
+| `sniff` — in progress         | `boop-search.png`       | loading, in-flight run, provisioning         |
+| `think` — synthesising        | `boop-thinking.png`     | queued states                                |
+| `scout` — sniffing around     | `boop-sniff.png`        | re-review in progress                        |
+| `ears-down` — failure         | `boop-sad.png`          | failed run, page error, 404                  |
+| `ears-down` — rough failure   | `boop-very-sad.png`     | destructive-action consequences              |
+| `ears-down` — worst failure   | `boop-ultimate-sad.png` | offboard / unrecoverable states              |
+| `peek` — empty states         | `boop-popup.png`        | empty runs/PRs/invoices, CTA peek            |
+| `paw-shake` — welcome         | `boop-wave.png`         | onboarding done, invite sent, tenant created |
+| `sleep` — paused              | `boop-sleep.png`        | paused tenant, daily-cap notice              |
+| `point` — CTA                 | `boop-point.png`        | "add a repo" nudges                          |
+| `magnify` — reviewing         | `boop-focused.png`      | run detail in-flight, docs                   |
 
-Do not use `boop-point-1.jpeg` — its background is baked dark,
-off-set from the rest. Generation prompts and the consistency
-workflow live in [mascot-prompts.md](./mascot-prompts.md). New
-states join this table explicitly — no ad-hoc art.
+Every state is one file — there are no alternates. Generation prompts and
+the consistency workflow live in [mascot-prompts.md](./mascot-prompts.md).
+New states join this table explicitly — no ad-hoc art.
 
-What ships today: `boop-default.jpeg` and `boop-popup-3.jpeg` are
-the only two copied into `apps/web-site/public/assets/`. The rest
-are registered for future states. Both apps use the **vector** pug
-instead (below).
+What ships today: `boop-default.png` (hero + favicon) and `boop-popup.png`
+are copied into `apps/web-site/public/assets/`; every other state is
+registered for when its page lands. The apps use the **vector** pug
+(below) and do not touch these files.
 
-- **Backgrounds:** the photographic set ships as JPEG with a baked white
-  background. Blend modes do not fix a baked white plate on a dark
-  canvas — `multiply` swallows the pug, `screen` keeps the plate — so
-  the marketing site frames each mascot in `.mascot-wrap`, a warm
-  cream (`#faf7f2`) matte that reads as a deliberate photo card
-  (`apps/web-site/src/app/globals.css`). The apps do not use these
-  JPEGs at all; they use the vector pug below.
+- **Serving:** the sources are 800×873 PNG. Ship the 600px derivative
+  (`boop-<state>-600.webp`, with `boop-<state>-600.png` as the fallback
+  format) — the hero's 300px slot then renders at 2x. The transparency
+  means the art sits straight on the canvas in both themes; there is no
+  plate and no matte to paint behind it.
 - **Usage caps:** hero gets one mascot. Each app view gets at
   most one, in empty/error/loading states. Mascot never appears inside
   tables, findings, forms, or next to pricing.
@@ -156,19 +154,24 @@ instead (below).
   `apps/web-tenant/public/boop-mark.png`, and
   `apps/web-site/public/boop-mark.png`.
 
-This governs alongside the voice rule "dog, lightly": the drawing is
-the lightness; the copy stays plain.
+This governs alongside the voice rule "dog, lightly": the drawing
+carries the character, so the copy does not have to. Nothing in the
+product claims warmth as a feature — a reader buys the findings, not
+the dog.
 
-Personality, in order of importance:
+What the copy is for, in order of importance:
 
-1. **Honest.** Boop says "probably breaks," never "definitely breaks."
-   The site makes the same kind of promises — specific and kept.
-2. **Plain.** Short words. Short sentences. No adjective does work a
+1. **Specific.** Every claim names a number or a mechanism: eight
+   inline comments, one to three minutes, a commit SHA. "Loyal,"
+   "friendly," and "best friend" describe an attitude and promise
+   nothing a reviewer can check.
+2. **Honest.** Say "probably breaks," never "definitely breaks." The
+   site makes the same kind of promises the review does — specific and
+   kept.
+3. **Plain.** Short words. Short sentences. No adjective does work a
    noun or a number could do.
-3. **Warm, in small doses.** A paw print on the loading state. A bone
-   on the done state. One flourish per screen, maximum.
-4. **Technical.** Boop's readers are developers. Show them the diff,
-   the table, the tokens. Decoration is noise.
+4. **Restrained.** One flourish per screen, maximum. The pug is a
+   signature on the work, not the argument for it.
 
 ## 2. Voice on the web surface
 
@@ -317,8 +320,8 @@ has no slot for, and they keep their names.
   The pairs above were measured; the test suite re-measures them so a
   future token change cannot silently break a badge.
 - `--input` clears 3:1 against its background (WCAG 1.4.11) — `#8F7AC4`
-  light, `#6A5CA8` dark. The pre-rebrand `--boop-border-strong` measured
-  1.44:1 and did not; the rebrand fixed it.
+  light, `#6A5CA8` dark. The pre-rebrand border token measured 1.44:1
+  and did not; the rebrand fixed it under the `--input` name.
 - `--ring` is violet in both themes. A focus indicator that changes colour
   when the theme toggles is a focus indicator that is not the same control
   any more.
@@ -521,7 +524,8 @@ Rules that hold at every width:
 the stock shadcn/ui components, restyled only through the token layer —
 they carry no Boop-specific colour of their own. button, card, input,
 badge, table, select, dialog, dropdown-menu, tooltip, alert, avatar,
-skeleton, toggle-group, label, checkbox.
+skeleton, toggle-group, label, checkbox, code-block, trace. The last two
+are vendored Radix compositions for review output and execution steps.
 
 **The domain primitives** live in `packages/ui/src/<domain>/` and are built
 on top of the registry. They carry the Boop-specific behaviour: the
@@ -599,7 +603,8 @@ what the product renders rather than what it once planned.
 ## 9. What we never ship
 
 - Gradient hero backgrounds, glassmorphism, floating cards at angles.
-- Stock photography or 3D mascot renders of a pug.
+- Stock photography. A rendered pug in a console — the app Boop is the
+  vector, and the rendered set ships on the marketing site only (§1.1).
 - Carousels. Anywhere.
 - Interstitials between signup and the product.
 - Cookie banners before consent tooling exists (no trackers on the

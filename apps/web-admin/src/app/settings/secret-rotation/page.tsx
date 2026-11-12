@@ -28,12 +28,7 @@ export default async function SecretRotationPage() {
     error = err instanceof Error ? err.message : String(err);
   }
   return (
-    <div
-      style={{
-        padding: "var(--boop-gutter)",
-        maxWidth: 980,
-      }}
-    >
+    <div className="mx-auto w-full max-w-[980px] p-[var(--boop-gutter)]">
       <Surface
         header={
           <SurfaceHeaderTitle
@@ -47,13 +42,7 @@ export default async function SecretRotationPage() {
         }
       >
         <SecretRotationTable secrets={secrets} />
-        <p
-          style={{
-            color: "var(--boop-fg-faint)",
-            fontSize: "var(--boop-font-size-2xs)",
-            margin: "var(--boop-spacing-md) 0 0",
-          }}
-        >
+        <p className="mt-4 mb-0 text-xs text-muted-foreground">
           Rotation runbooks live in docs/secrets.md. A secret that is
           not Configured means the receiver booted without it — check
           the boot logs.

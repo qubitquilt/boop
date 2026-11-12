@@ -13,7 +13,7 @@ export function SecretRotationTable({ secrets }: { secrets: SecretRotationEntry[
           key: "name",
           header: "Secret",
           render: (s) => (
-            <code style={{ fontFamily: "var(--boop-font-mono, ui-monospace, monospace)", color: "var(--boop-fg-soft)" }}>
+            <code className="font-mono text-muted-foreground">
               {s.name}
             </code>
           ),

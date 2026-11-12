@@ -20,6 +20,9 @@ import {
   AlertDescription,
   AlertTitle,
   Button,
+  Checkbox,
+  Input,
+  Label,
   PageContainer,
   Skeleton,
   Surface,
@@ -38,31 +41,6 @@ import { decodeUrlSegment } from "@boop/ui/lib/url";
  * plus an optional per-lens model / temperature.
  */
 
-const list: React.CSSProperties = {
-  display: "grid",
-  gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 220px), 1fr))",
-  gap: "0.5rem",
-};
-const item: React.CSSProperties = {
-  border: "1px solid var(--boop-border)",
-  borderRadius: "var(--boop-radius-md, 8px)",
-  padding: "0.5rem 0.7rem",
-  display: "flex",
-  gap: "0.5rem",
-  alignItems: "center",
-  fontSize: "0.875rem",
-};
-const input: React.CSSProperties = {
-  padding: "0.3rem 0.5rem",
-  border: "1px solid var(--boop-border)",
-  borderRadius: "var(--boop-radius-sm, 4px)",
-  background: "var(--boop-bg)",
-  color: "var(--boop-fg)",
-  width: "100%",
-  boxSizing: "border-box",
-  fontFamily: "ui-monospace, monospace",
-  fontSize: "0.875rem",
-};
 type Skill = {
   name: string;
   display_name: string;
@@ -417,34 +395,39 @@ export default function SkillsSettingsPage(props: {
                 These skills form the panel new reviews can draw from. Disabled
                 skills are skipped; the plan limit caps how many run.
               </p>
-              <div
-                style={{
-                  ...list,
-                  gridTemplateColumns:
-                    "repeat(auto-fill, minmax(min(100%, 280px), 1fr))",
-                }}
-              >
-                {resolved.map((s) => (
-                  <label key={s.name} style={item}>
-                    <input
-                      type="checkbox"
-                      checked={isEnabled(s.name)}
-                      disabled={!canEdit || saving}
-                      onChange={() => void toggle(s.name)}
-                    />
-                    <span>
-                      <strong>{s.display_name}</strong>{" "}
-                      {s.tier_min !== "solo" ? (
-                        <span className="rounded-sm border border-border px-1.5 py-0.5 text-xs text-muted-foreground">
-                          {s.tier_min}+
+              <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,280px),1fr))] gap-2">
+                {resolved.map((s) => {
+                  const id = `skill-${s.name}`;
+                  return (
+                    <div
+                      key={s.name}
+                      className="flex items-center gap-2.5 rounded-md border px-3 py-2 text-sm"
+                    >
+                      <Checkbox
+                        id={id}
+                        checked={isEnabled(s.name)}
+                        disabled={!canEdit || saving}
+                        onCheckedChange={() => void toggle(s.name)}
+                      />
+                      <Label
+                        htmlFor={id}
+                        className="flex flex-col gap-0.5 font-normal"
+                      >
+                        <span>
+                          <strong>{s.display_name}</strong>{" "}
+                          {s.tier_min !== "solo" ? (
+                            <span className="rounded-sm border border-border px-1.5 py-0.5 text-xs text-muted-foreground">
+                              {s.tier_min}+
+                            </span>
+                          ) : null}
                         </span>
-                      ) : null}
-                      <div className="text-sm text-muted-foreground">
-                        {s.description}
-                      </div>
-                    </span>
-                  </label>
-                ))}
+                        <span className="text-sm text-muted-foreground">
+                          {s.description}
+                        </span>
+                      </Label>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           </Surface>
@@ -472,35 +455,16 @@ export default function SkillsSettingsPage(props: {
                   </AlertDescription>
                 </Alert>
               ) : null}
-              <div
-                style={{
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: "0.5rem",
-                  maxWidth: 720,
-                }}
-              >
+              <div className="flex max-w-3xl flex-col gap-2">
                 {customs.map((c) => {
                   const draft = draftFor(c);
                   const dirty = isDirty(c);
                   return (
                     <div
                       key={c.name}
-                      style={{
-                        ...item,
-                        flexDirection: "column",
-                        alignItems: "stretch",
-                        gap: "0.4rem",
-                      }}
+                      className="flex flex-col items-stretch gap-1.5 rounded-md border px-3 py-2 text-sm"
                     >
-                      <div
-                        style={{
-                          display: "flex",
-                          justifyContent: "space-between",
-                          alignItems: "baseline",
-                          gap: "0.5rem",
-                        }}
-                      >
+                      <div className="flex flex-wrap items-baseline justify-between gap-2">
                         <span>
                           <strong>{c.name}</strong>
                           <div className="text-sm text-muted-foreground">
@@ -508,13 +472,7 @@ export default function SkillsSettingsPage(props: {
                             {c.prompt.length > 120 ? "…" : ""}
                           </div>
                         </span>
-                        <div
-                          style={{
-                            display: "flex",
-                            gap: "0.35rem",
-                            flexShrink: 0,
-                          }}
-                        >
+                        <div className="flex shrink-0 gap-1">
                           {dirty ? (
                             <Button
                               variant="primary"
@@ -535,16 +493,9 @@ export default function SkillsSettingsPage(props: {
                           </Button>
                         </div>
                       </div>
-                      <div
-                        style={{
-                          display: "grid",
-                          gridTemplateColumns:
-                            "repeat(auto-fit, minmax(min(100%, 180px), 1fr))",
-                          gap: "0.5rem",
-                        }}
-                      >
-                        <input
-                          style={input}
+                      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,180px),1fr))] gap-2">
+                        <Input
+                          className="font-mono"
                           aria-label={`model for ${c.name}`}
                           placeholder="model (blank = inherit)"
                           value={draft.model}
@@ -553,8 +504,8 @@ export default function SkillsSettingsPage(props: {
                             setDraft(c.name, { model: e.target.value })
                           }
                         />
-                        <input
-                          style={input}
+                        <Input
+                          className="font-mono"
                           aria-label={`temperature for ${c.name}`}
                           inputMode="decimal"
                           placeholder="temp 0-2"
@@ -568,24 +519,17 @@ export default function SkillsSettingsPage(props: {
                     </div>
                   );
                 })}
-                <div
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns:
-                      "repeat(auto-fit, minmax(min(100%, 180px), 1fr))",
-                    gap: "0.5rem",
-                  }}
-                >
-                  <input
-                    style={input}
+                <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,180px),1fr))] gap-2">
+                  <Input
+                    className="font-mono"
                     aria-label="New lens name"
                     placeholder="lens name"
                     value={newName}
                     disabled={!canEdit || saving}
                     onChange={(e) => setNewName(e.target.value)}
                   />
-                  <input
-                    style={input}
+                  <Input
+                    className="font-mono"
                     aria-label="New lens prompt"
                     placeholder="prompt (required)"
                     value={newPrompt}
@@ -593,16 +537,9 @@ export default function SkillsSettingsPage(props: {
                     onChange={(e) => setNewPrompt(e.target.value)}
                   />
                 </div>
-                <div
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns:
-                      "repeat(auto-fit, minmax(min(100%, 180px), 1fr))",
-                    gap: "0.5rem",
-                  }}
-                >
-                  <input
-                    style={input}
+                <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,180px),1fr))] gap-2">
+                  <Input
+                    className="font-mono"
                     aria-label="model for the new lens"
                     placeholder="model (blank = inherit)"
                     value={newDraft.model}
@@ -611,8 +548,8 @@ export default function SkillsSettingsPage(props: {
                       setNewDraft((d) => ({ ...d, model: e.target.value }))
                     }
                   />
-                  <input
-                    style={input}
+                  <Input
+                    className="font-mono"
                     aria-label="temperature for the new lens"
                     inputMode="decimal"
                     placeholder="temp 0-2"

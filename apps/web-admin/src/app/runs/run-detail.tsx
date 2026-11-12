@@ -68,7 +68,7 @@ export function navLink(router: ReturnType<typeof useRouter>, href: string, text
         e.preventDefault();
         router.push(href);
       }}
-      style={{ color: "var(--boop-accent)" }}
+      className="text-primary underline-offset-4 hover:underline"
     >
       {text}
     </a>
@@ -78,11 +78,7 @@ export function navLink(router: ReturnType<typeof useRouter>, href: string, text
 function MetaChip({ children }: { children: ReactNode }) {
   return (
     <span
-      style={{
-        border: "1px solid var(--boop-border)",
-        borderRadius: "var(--boop-radius-sm)",
-        padding: "1px 8px",
-      }}
+      className="rounded-sm border px-2 py-0.5"
     >
       {children}
     </span>
@@ -119,27 +115,19 @@ export function RunHeader({
       }
       actions={actions}
     >
-      <div style={{ display: "flex", flexDirection: "column", gap: "var(--boop-spacing-md)" }}>
-        <div
-          style={{
-            display: "flex",
-            gap: "var(--boop-spacing-lg)",
-            flexWrap: "wrap",
-            alignItems: "center",
-            fontSize: "var(--boop-font-size-sm)",
-          }}
-        >
+      <div className="flex flex-col gap-4">
+        <div className="flex flex-wrap items-center gap-6 text-sm">
           <RunStatusBadge status={run.status} />
           {run.tenant_id ? (
             navLink(router, `/tenants/${run.tenant_id}`, `tenant: ${run.tenant_id}`)
           ) : (
-            <span style={{ color: "var(--boop-fg-muted)" }}>legacy run</span>
+            <span className="text-muted-foreground">legacy run</span>
           )}
           <a
             href={`https://github.com/${run.owner}/${run.repo}/pull/${run.pr_number}`}
             target="_blank"
             rel="noreferrer"
-            style={{ color: "var(--boop-accent)" }}
+            className="text-primary underline-offset-4 hover:underline"
           >
             PR #{run.pr_number}
           </a>
@@ -162,13 +150,7 @@ export function RunHeader({
                 e.preventDefault();
                 router.push("/system");
               }}
-              style={{
-                padding: "1px 8px",
-                borderRadius: "var(--boop-radius-sm)",
-                border: "1px solid var(--boop-status-pending-fg)",
-                color: "var(--boop-status-pending-fg)",
-                fontSize: "var(--boop-font-size-xs)",
-              }}
+              className="rounded-sm border border-status-pending-fg px-2 py-0.5 text-xs text-status-pending-fg"
               title="No heartbeat for over 90s — the runner beats every 30s"
             >
               stalled?
@@ -176,38 +158,18 @@ export function RunHeader({
           )}
         </div>
         {(run.failure_class || run.error) && (
-          <div
-            style={{
-              border: "1px solid var(--boop-blocking-border)",
-              borderRadius: "var(--boop-radius-sm)",
-              padding: "var(--boop-spacing-sm) var(--boop-spacing-md)",
-              fontSize: "var(--boop-font-size-sm)",
-            }}
-          >
+          <div className="rounded-sm border border-tier-blocking-border px-4 py-2 text-sm">
             <strong>{run.failure_class || "failure"}</strong>
             {run.error ? (
-              <div
-                style={{
-                  fontFamily: "var(--boop-font-mono, monospace)",
-                  fontSize: "var(--boop-font-size-xs)",
-                  whiteSpace: "pre-wrap",
-                }}
-              >
+              <div className="font-mono text-xs whitespace-pre-wrap">
                 {run.error}
               </div>
             ) : null}
           </div>
         )}
         {(run.parent_run_id || run.superseded_by_id) && (
-          <div
-            style={{
-              display: "flex",
-              gap: "var(--boop-spacing-sm)",
-              alignItems: "center",
-              fontSize: "var(--boop-font-size-xs)",
-            }}
-          >
-            <span style={{ color: "var(--boop-fg-muted)" }}>Lineage:</span>
+          <div className="flex items-center gap-2 text-xs">
+            <span className="text-muted-foreground">Lineage:</span>
             {run.parent_run_id && (
               <MetaChip>
                 parent {navLink(router, `/runs/${encodeURIComponent(run.parent_run_id)}`, run.parent_run_id)}
@@ -222,7 +184,7 @@ export function RunHeader({
           </div>
         )}
         {run.tenant_id && (
-          <div style={{ fontSize: "var(--boop-font-size-sm)" }}>
+          <div className="text-sm">
             {navLink(router, `/tenants/${run.tenant_id}`, "Findings and feedback live on the tenant's run view")}
           </div>
         )}
@@ -289,7 +251,7 @@ export function TelemetryPanel({ run }: { run: AdminRunWithDiagnostics }) {
       }
     >
       {run.telemetry ? (
-        <div style={{ display: "flex", flexDirection: "column", gap: "var(--boop-spacing-lg)" }}>
+        <div className="flex flex-col gap-6">
           <Trace className="flex-row flex-wrap gap-x-6 gap-y-2">
             <TokenCell label="Input tokens" value={run.telemetry.input_tokens} />
             <TokenCell label="Output tokens" value={run.telemetry.output_tokens} />
@@ -304,15 +266,7 @@ export function TelemetryPanel({ run }: { run: AdminRunWithDiagnostics }) {
           </Trace>
           {run.lens_telemetry.length > 0 && (
             <div>
-              <div
-                style={{
-                  fontSize: "var(--boop-font-size-2xs)",
-                  color: "var(--boop-fg-muted)",
-                  textTransform: "uppercase",
-                  letterSpacing: "0.06em",
-                  marginBottom: 8,
-                }}
-              >
+              <div className="mb-2 text-xs tracking-wider text-muted-foreground uppercase">
                 Per-skill spend
               </div>
               <CostTable rows={lensCostRows(run.lens_telemetry)} />
@@ -320,7 +274,7 @@ export function TelemetryPanel({ run }: { run: AdminRunWithDiagnostics }) {
           )}
         </div>
       ) : (
-        <p style={{ color: "var(--boop-fg-muted)", fontSize: "var(--boop-font-size-sm)" }}>
+        <p className="text-sm text-muted-foreground">
           The runner has not posted telemetry for this run.
         </p>
       )}

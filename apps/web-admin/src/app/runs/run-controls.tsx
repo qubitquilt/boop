@@ -106,19 +106,19 @@ export function RunControls({ run, onChanged }: { run: { id: string; status: str
   const verb = terminal ? "re-run" : "cancel";
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "var(--boop-spacing-sm)" }}>
-      {done ? <p style={{ color: "var(--boop-accent-good)", fontSize: "var(--boop-font-size-sm)", margin: 0 }}>{done}</p> : null}
+    <div className="flex flex-col gap-2">
+      {done ? <p className="m-0 text-sm text-status-succeeded-fg">{done}</p> : null}
       {confirming ? (
-        <div style={{ display: "flex", flexDirection: "column", gap: "var(--boop-spacing-sm)" }}>
-          <label style={{ display: "flex", flexDirection: "column", gap: 4, maxWidth: 420 }}>
-            <span style={{ color: "var(--boop-fg-soft)", fontSize: "var(--boop-font-size-sm)" }}>
+        <div className="flex flex-col gap-2">
+          <label className="flex max-w-[420px] flex-col gap-1">
+            <span className="text-sm text-muted-foreground">
               {terminal
                 ? "Why is this run being re-run? The reason is recorded in the audit log."
                 : "Why is this run being canceled? The reason is recorded in the audit log."}
             </span>
             <Input value={reason} onChange={(e) => setReason(e.target.value)} id="run-reason-input" />
           </label>
-          <div style={{ display: "flex", gap: "var(--boop-spacing-sm)", alignItems: "center" }}>
+          <div className="flex items-center gap-2">
             <Button
               variant="primary"
               disabled={busy || reason.trim() === ""}
@@ -133,7 +133,7 @@ export function RunControls({ run, onChanged }: { run: { id: string; status: str
           </div>
         </div>
       ) : (
-        <div style={{ display: "flex", gap: "var(--boop-spacing-sm)" }}>
+        <div className="flex gap-2">
           {terminal ? (
             <Button onClick={() => setConfirming(true)} testId="rerun-start">
               Re-run
@@ -147,7 +147,7 @@ export function RunControls({ run, onChanged }: { run: { id: string; status: str
         </div>
       )}
       {err ? (
-        <p style={{ color: "var(--boop-blocking)", fontSize: "var(--boop-font-size-sm)", margin: 0 }} data-testid="run-control-error">
+        <p className="m-0 text-sm text-destructive" data-testid="run-control-error">
           {err}
         </p>
       ) : null}

@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { BoopMascot, Button, Surface, SurfaceHeaderTitle } from "@boop/ui";
+import { BoopMascot, Surface, SurfaceHeaderTitle } from "@boop/ui";
+import { buttonVariants } from "@boop/ui/components/ui/button";
 
 
 // Static page title. The page renders as "Sign in" via the root
@@ -18,18 +19,11 @@ export const metadata = { title: "Sign in" };
 // rejected by the sign-in flow itself, before this app renders
 // anything.
 
-// The sign-in page's frame. A definite column: an auto column takes
-// its width from the card inside it, so the card's max-width: 100%
-// resolves against an indefinite box and does nothing — a 420px card
-// stayed 420px wide on a 390px phone.
-const page: React.CSSProperties = {
-  minHeight: "100vh",
-  display: "grid",
-  gridTemplateColumns: "minmax(0, 1fr)",
-  placeItems: "center",
-  background: "var(--boop-bg)",
-  padding: "var(--boop-gutter)",
-};
+// The sign-in frame. A definite column: an auto column takes its width
+// from the card inside it, so the card's max-width: 100% would resolve
+// against an indefinite box and do nothing — a 420px card stayed 420px
+// wide on a 390px phone.
+const PAGE = "grid min-h-screen grid-cols-[minmax(0,1fr)] place-items-center bg-background p-[var(--boop-gutter)]";
 
 export default async function LoginPage(
   props: {
@@ -48,49 +42,21 @@ export default async function LoginPage(
   const target = `/auth/admin/login${safe ? `?return=${encodeURIComponent(safe)}` : ""}`;
 
   return (
-    <div style={page}>
+    <div className={PAGE}>
       {/* No page-level heading here: the admin root layout wraps every
           route — /login included — in AdminShell, whose Topbar title is
           the page's h1. A second h1 on this page announced "Boop admin"
           and then repeated the heading. */}
-      <div style={{ width: "100%", maxWidth: 420 }}>
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 10,
-            marginBottom: "var(--boop-spacing-xl)",
-            justifyContent: "center",
-          }}
-        >
-          <span
-            style={{
-              width: 36,
-              height: 36,
-              borderRadius: "var(--boop-radius-md)",
-              overflow: "hidden",
-              display: "grid",
-              placeItems: "center",
-            }}
-          >
+      <div className="w-full max-w-[420px]">
+        <div className="mb-6 flex items-center justify-center gap-2.5">
+          <span className="grid size-9 place-items-center overflow-hidden rounded-md">
             <BoopMascot variant="head" size={36} />
           </span>
-          <div style={{ display: "flex", flexDirection: "column" }}>
-            <strong
-              style={{
-                color: "var(--boop-fg)",
-                fontSize: "var(--boop-font-size-lg)",
-                fontWeight: 600,
-              }}
-            >
+          <div className="flex flex-col">
+            <strong className="text-lg font-semibold text-foreground">
               BoopPr admin
             </strong>
-            <span
-              style={{
-                color: "var(--boop-fg-faint)",
-                fontSize: "var(--boop-font-size-xs)",
-              }}
-            >
+            <span className="text-xs text-muted-foreground">
               Platform
             </span>
           </div>
@@ -104,27 +70,14 @@ export default async function LoginPage(
           }
           padding="var(--boop-spacing-xl)"
         >
-          <p
-            style={{
-              color: "var(--boop-fg-soft)",
-              fontSize: "var(--boop-font-size-sm)",
-              lineHeight: 1.55,
-              margin: 0,
-            }}
-          >
+          <p className="m-0 text-sm leading-relaxed text-muted-foreground">
             Use your GitHub account to sign in. You need to own the
             BoopPr organisation; anyone else is turned away by the
             sign-in flow itself.
           </p>
-          <div
-            style={{
-              display: "flex",
-              justifyContent: "flex-end",
-              marginTop: "var(--boop-spacing-lg)",
-            }}
-          >
-            <Link href={target} style={{ textDecoration: "none" }}>
-              <Button variant="primary">Sign in with GitHub</Button>
+          <div className="mt-6 flex justify-end">
+            <Link href={target} className={buttonVariants()}>
+              Sign in with GitHub
             </Link>
           </div>
         </Surface>

@@ -17,9 +17,14 @@ import { runSlicePath } from "./_run-api";
  * The GitHub thread remains the canonical review.
  */
 
-async function readSummary(slug: string, runID: string): Promise<TenantRunSummary | null> {
+async function readSummary(
+  slug: string,
+  runID: string,
+): Promise<TenantRunSummary | null> {
   try {
-    return await serverGet<TenantRunSummary>(runSlicePath(slug, runID, "summary"));
+    return await serverGet<TenantRunSummary>(
+      runSlicePath(slug, runID, "summary"),
+    );
   } catch (err) {
     if (err instanceof ServerApiError && err.status === 404) return null;
     throw err;
@@ -61,13 +66,7 @@ export async function SummaryTab({
   );
 
   return (
-    <div
-      style={{
-        display: "flex",
-        flexDirection: "column",
-        gap: "var(--boop-spacing-lg)",
-      }}
-    >
+    <div className="flex flex-col gap-4">
       <Surface
         header={
           <SurfaceHeaderTitle
@@ -82,36 +81,21 @@ export async function SummaryTab({
       >
         {/* The GitHub thread is the canonical copy; a plain link,
             not the card that used to be the tab's primary content. */}
-        <p
-          style={{
-            color: "var(--boop-fg-soft)",
-            fontSize: "var(--boop-font-size-sm)",
-            lineHeight: 1.55,
-            margin: 0,
-          }}
-        >
+        <p className="m-0 text-sm leading-relaxed text-muted-foreground">
           The full review comment lives on{" "}
           <a
             href={githubPullURL(run.owner, run.repo, run.pr_number)}
             target="_blank"
             rel="noreferrer"
-            style={{ color: "var(--boop-accent-on-soft)" }}
+            className="text-primary underline-offset-4 hover:underline"
           >
             {run.owner}/{run.repo}#{run.pr_number}
           </a>
-          . Reply there to give feedback, or use the Feedback tab for
-          the per-finding loop.
+          . Reply there to give feedback, or use the Feedback tab for the
+          per-finding loop.
         </p>
 
-        <dl
-          style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 200px), 1fr))",
-            gap: "var(--boop-spacing-md)",
-            marginTop: "var(--boop-spacing-md)",
-            marginBottom: 0,
-          }}
-        >
+        <dl className="mb-0 mt-4 grid grid-cols-[repeat(auto-fit,minmax(min(100%,200px),1fr))] gap-4">
           <SummaryStat label="Verdict" value={summary?.verdict || "-"} />
           <SummaryStat
             label="Classification"
@@ -136,33 +120,27 @@ export async function SummaryTab({
       {summary?.narrative ? (
         <Surface
           header={
-            <SurfaceHeaderTitle title="Narrative" subtitle="The review output, verbatim" />
+            <SurfaceHeaderTitle
+              title="Narrative"
+              subtitle="The review output, verbatim"
+            />
           }
         >
-          <pre
-            style={{
-              whiteSpace: "pre-wrap",
-              fontFamily: "var(--boop-font-mono, ui-monospace, monospace)",
-              fontSize: "var(--boop-font-size-sm)",
-              background: "var(--boop-surface-2)",
-              color: "var(--boop-fg)",
-              padding: "var(--boop-spacing-md)",
-              borderRadius: "var(--boop-radius)",
-              maxHeight: 480,
-              overflow: "auto",
-              margin: 0,
-              border: "1px solid var(--boop-border)",
-            }}
-          >
+          <pre className="m-0 max-h-[30rem] overflow-auto whitespace-pre-wrap rounded-md border bg-muted p-4 font-mono text-sm text-foreground">
             {summary.narrative}
           </pre>
         </Surface>
       ) : null}
 
       <Surface
-        header={<SurfaceHeaderTitle title="Coverage" subtitle="What this run actually saw" />}
+        header={
+          <SurfaceHeaderTitle
+            title="Coverage"
+            subtitle="What this run actually saw"
+          />
+        }
       >
-        <ul style={{ margin: 0, paddingLeft: 18, color: "var(--boop-fg-soft)", fontSize: "var(--boop-font-size-sm)", lineHeight: 1.7 }}>
+        <ul className="my-0 list-disc pl-5 text-sm leading-relaxed text-muted-foreground">
           <li>
             Lenses run:{" "}
             {(summary?.lenses?.run || lensesRun).join(", ") || "none recorded"}
@@ -189,9 +167,7 @@ export async function SummaryTab({
           {(summary?.failed_experts || []).length > 0 ? (
             <li>
               Failed experts:{" "}
-              {(summary?.failed_experts || [])
-                .map((e) => e.name)
-                .join("; ")}
+              {(summary?.failed_experts || []).map((e) => e.name).join("; ")}
             </li>
           ) : null}
         </ul>
@@ -203,25 +179,10 @@ export async function SummaryTab({
 function SummaryStat({ label, value }: { label: string; value: string }) {
   return (
     <div>
-      <dt
-        style={{
-          color: "var(--boop-fg-muted)",
-          fontSize: "var(--boop-font-size-2xs)",
-          textTransform: "uppercase",
-          letterSpacing: "0.07em",
-        }}
-      >
+      <dt className="text-xs tracking-wider text-muted-foreground uppercase">
         {label}
       </dt>
-      <dd
-        style={{
-          margin: "3px 0 0",
-          color: "var(--boop-fg)",
-          fontSize: "var(--boop-font-size-sm)",
-        }}
-      >
-        {value}
-      </dd>
+      <dd className="m-0 mt-1 text-sm font-semibold tabular-nums">{value}</dd>
     </div>
   );
 }

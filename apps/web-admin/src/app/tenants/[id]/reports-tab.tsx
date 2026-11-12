@@ -25,28 +25,8 @@ type ReportByRepo = components["schemas"]["ReportByRepo"];
 const DIMENSIONS = ["by-model", "by-skill", "by-user", "by-repo"] as const;
 type Dimension = (typeof DIMENSIONS)[number];
 
-const pillBase: React.CSSProperties = {
-  padding: "4px 10px",
-  borderRadius: "var(--boop-radius-sm)",
-  // Longhand border properties: pillActive overrides borderColor, and
-  // mixing the `border` shorthand with `borderColor` on rerender makes
-  // React warn (and can leave a stale color).
-  borderWidth: 1,
-  borderStyle: "solid",
-  borderColor: "var(--boop-border)",
-  background: "transparent",
-  color: "var(--boop-fg-soft)",
-  fontSize: "var(--boop-font-size-2xs)",
-  cursor: "pointer",
-  fontFamily: "inherit",
-};
-
-const pillActive: React.CSSProperties = {
-  ...pillBase,
-  background: "var(--boop-accent-soft)",
-  color: "var(--boop-accent-on-soft)",
-  borderColor: "var(--boop-accent)",
-};
+const PILL = "cursor-pointer rounded-sm border bg-transparent px-2.5 py-1 text-xs text-muted-foreground";
+const PILL_ACTIVE = "border-primary bg-accent text-accent-foreground";
 
 export function ReportsTab({ tenantId }: { tenantId: string }) {
   const [dimension, setDimension] = useState<Dimension>("by-model");
@@ -90,13 +70,13 @@ export function ReportsTab({ tenantId }: { tenantId: string }) {
         />
       }
       actions={
-        <div style={{ display: "flex", gap: 4 }}>
+        <div className="flex gap-1">
           {DIMENSIONS.map((d) => (
             <button
               key={d}
               type="button"
               onClick={() => setDimension(d)}
-              style={dimension === d ? pillActive : pillBase}
+              className={dimension === d ? `${PILL} ${PILL_ACTIVE}` : PILL}
             >
               {d}
             </button>
@@ -105,24 +85,13 @@ export function ReportsTab({ tenantId }: { tenantId: string }) {
       }
     >
       {report.error ? (
-        <p
-          style={{
-            color: "var(--boop-blocking)",
-            fontSize: "var(--boop-font-size-sm)",
-            margin: 0,
-          }}
-        >
+        <p className="m-0 text-sm text-destructive">
           {report.error}
         </p>
       ) : report.data ? (
         table()
       ) : (
-        <p
-          style={{
-            color: "var(--boop-fg-faint)",
-            fontSize: "var(--boop-font-size-sm)",
-          }}
-        >
+        <p className="text-sm text-muted-foreground">
           Loading report…
         </p>
       )}

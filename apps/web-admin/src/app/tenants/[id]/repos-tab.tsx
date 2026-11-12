@@ -16,12 +16,7 @@ export function ReposTab({ tenantId }: { tenantId: string }) {
   );
   if (repos.error) {
     return (
-      <p
-        style={{
-          color: "var(--boop-blocking)",
-          fontSize: "var(--boop-font-size-sm)",
-        }}
-      >
+      <p className="text-sm text-destructive">
         {repos.error}
       </p>
     );

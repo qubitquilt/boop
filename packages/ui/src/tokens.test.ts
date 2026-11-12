@@ -42,8 +42,8 @@ const scan = scanTokens(repoRoot);
  *  - One hue, three roles. White on the brand violet `#8B5CF6`
  *    measured 4.23:1, so the button fill is a darker step and the
  *    brand colour keeps the identity role.
- *  - The input border has to be visible. The pre-rebrand
- *    `--boop-border-strong` measured 1.44:1.
+ *  - The input border has to be visible. The pre-rebrand border
+ *    token measured 1.44:1.
  */
 
 type Surface = "page" | "card" | "muted";

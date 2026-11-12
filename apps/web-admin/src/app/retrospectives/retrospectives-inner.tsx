@@ -62,19 +62,19 @@ type StratumHealthAccumulator = {
  *  a broken analysis and the other is a deliberate no-signal skip, and
  *  conflating them would send an operator looking for a defect that was
  *  never a defect. */
-function statusStyle(status: string) {
+function statusClass(status: string) {
   switch (status) {
     case "succeeded":
-      return { color: "var(--boop-fg)", fontWeight: 600 };
+      return "font-semibold text-foreground";
     case "failed":
-      return { color: "var(--status-failed-fg)", fontWeight: 600 };
+      return "font-semibold text-status-failed-fg";
     case "skipped":
-      return { color: "var(--boop-fg-soft)", fontStyle: "italic" };
+      return "italic text-muted-foreground";
     case "running":
     case "pending":
-      return { color: "var(--boop-fg-soft)" };
+      return "text-muted-foreground";
     default:
-      return {};
+      return "";
   }
 }
 
@@ -166,7 +166,7 @@ function RetroInner() {
   }, [list.data]);
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "var(--boop-spacing-xl)" }}>
+    <div className="flex flex-col gap-6">
       <Surface
         header={
           <SurfaceHeaderTitle
@@ -175,18 +175,18 @@ function RetroInner() {
           />
         }
       >
-        <div style={{ display: "flex", gap: "var(--boop-spacing-sm)", flexWrap: "wrap" }}>
-          <span style={{ fontSize: "0.8125rem", color: "var(--boop-fg-soft)" }}>
+        <div className="flex flex-wrap gap-2">
+          <span className="text-sm text-muted-foreground">
             Stratum:
           </span>
           <button
             onClick={() => setStratum("")}
-            style={chipStyle(stratum === "")}
+            className={chipClass(stratum === "")}
           >
             all
           </button>
           {STRATA.map((s) => (
-            <button key={s} onClick={() => setStratum(s)} style={chipStyle(stratum === s)}>
+            <button key={s} onClick={() => setStratum(s)} className={chipClass(stratum === s)}>
               {s}
               {counts[s] != null ? ` (${counts[s]})` : ""}
             </button>
@@ -194,7 +194,7 @@ function RetroInner() {
         </div>
       </Surface>
 
-      <div style={{ display: "flex", gap: "var(--boop-spacing-xs)" }}>
+      <div className="flex gap-1">
         {(
           [
             ["runs", "Runs"],
@@ -202,7 +202,7 @@ function RetroInner() {
             ["health", "Stratum health"],
           ] as [Tab, string][]
         ).map(([key, label]) => (
-          <button key={key} onClick={() => setTab(key)} style={chipStyle(tab === key)}>
+          <button key={key} onClick={() => setTab(key)} className={chipClass(tab === key)}>
             {label}
           </button>
         ))}
@@ -222,7 +222,7 @@ function RetroInner() {
           }
         >
           {!populationOK && (
-            <p style={{ margin: "0 0 var(--boop-spacing-sm)", color: "var(--boop-fg-soft)", padding: "0 var(--boop-spacing-lg)" }}>
+            <p className="mb-2 mt-0 px-6 text-muted-foreground">
               {stratum
                 ? `Population figures are hidden: ${stratum} is over-sampled.`
                 : "Population figures are hidden for this unscoped read."}
@@ -234,13 +234,13 @@ function RetroInner() {
                 key: "stratum",
                 header: "Stratum",
                 render: (r) => (
-                  <code style={{ fontFamily: "var(--boop-font-mono, ui-monospace, monospace)" }}>
+                  <code className="font-mono">
                     {r.stratum}
                   </code>
                 ),
               },
               { key: "pr", header: "PR", render: (r) => `${r.reviewed_owner}/${r.reviewed_repo}#${r.reviewed_pr}` },
-              { key: "status", header: "Status", render: (r) => <span style={statusStyle(r.status)}>{r.status}</span> },
+              { key: "status", header: "Status", render: (r) => <span className={statusClass(r.status)}>{r.status}</span> },
               { key: "findings", header: "Findings", render: (r) => String(r.findings_total) },
               {
                 key: "verdicts",
@@ -273,7 +273,7 @@ function RetroInner() {
                 key: "subsystem",
                 header: "Subsystem",
                 render: (t) => (
-                  <code style={{ fontFamily: "var(--boop-font-mono, ui-monospace, monospace)" }}>
+                  <code className="font-mono">
                     {t.subsystem}
                   </code>
                 ),
@@ -287,15 +287,7 @@ function RetroInner() {
                       setSignatureFilter(t.signature);
                       setTab("runs");
                     }}
-                    style={{
-                      background: "none",
-                      border: "none",
-                      padding: 0,
-                      color: "var(--boop-accent, inherit)",
-                      cursor: "pointer",
-                      font: "inherit",
-                      textDecoration: "underline",
-                    }}
+                    className="cursor-pointer border-none bg-transparent p-0 font-[inherit] text-primary underline underline-offset-4"
                   >
                     {t.signature}
                   </button>
@@ -349,17 +341,12 @@ function RetroInner() {
   );
 }
 
-function chipStyle(active: boolean): React.CSSProperties {
-  return {
-    font: "inherit",
-    fontSize: "0.8125rem",
-    padding: "0.25rem 0.625rem",
-    borderRadius: "var(--boop-radius-sm)",
-    cursor: "pointer",
-    border: `1px solid ${active ? "var(--boop-fg)" : "var(--boop-border)"}`,
-    background: active ? "var(--boop-fg)" : "transparent",
-    color: active ? "var(--boop-bg)" : "var(--boop-fg-soft)",
-  };
+const CHIP = "cursor-pointer rounded-sm border px-2.5 py-1 text-sm";
+const CHIP_ACTIVE = "border-primary bg-primary text-primary-foreground font-medium";
+const CHIP_IDLE = "bg-transparent text-muted-foreground hover:text-foreground";
+
+function chipClass(active: boolean): string {
+  return `${CHIP} ${active ? CHIP_ACTIVE : CHIP_IDLE}`;
 }
 
 export function RetrospectivesPage() {

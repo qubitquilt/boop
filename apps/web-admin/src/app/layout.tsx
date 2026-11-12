@@ -71,32 +71,16 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         } as React.CSSProperties
       }
     >
-      <body
-        style={{
-          margin: 0,
-          fontFamily: "var(--boop-font-ui)",
-          fontSize: "var(--boop-font-size)",
-          lineHeight: 1.5,
-          color: "var(--boop-fg)",
-          background: "var(--boop-bg)",
-          WebkitFontSmoothing: "antialiased",
-        }}
-      >
+      <body className="m-0 bg-background font-sans text-sm leading-normal text-foreground antialiased">
         <AppProviders>
           <HydrationSignal />
           <AdminShell>
             <AdminTopbar />
             <div
-              style={{
-                flex: 1,
-                minHeight: 0,
-                // auto, not hidden — see the note in the tenant
-                // layout. A wide table scrolls inside this pane so
-                // the sidebar and topbar stay put.
-                overflow: "auto",
-                background: "var(--boop-bg)",
-                WebkitOverflowScrolling: "touch",
-              }}
+              // auto, not hidden — see the note in the tenant layout. A
+              // wide table scrolls inside this pane so the sidebar and
+              // topbar stay put.
+              className="min-h-0 flex-1 overflow-auto bg-background [-webkit-overflow-scrolling:touch]"
             >
               {children}
             </div>

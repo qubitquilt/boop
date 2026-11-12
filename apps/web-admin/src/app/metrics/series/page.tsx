@@ -16,7 +16,7 @@ export const metadata = { title: "Series explorer" };
 
 export default function SeriesPage() {
   return (
-    <div style={{ padding: "var(--boop-gutter)", maxWidth: 1280 }}>
+    <div className="mx-auto w-full max-w-7xl p-[var(--boop-gutter)]">
       <Surface
         header={
           <SurfaceHeaderTitle

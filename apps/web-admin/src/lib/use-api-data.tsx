@@ -44,6 +44,3 @@ export function useApiData<T>(path: string | null): {
 
   return { data, error, loading, reload: () => setTick((t) => t + 1) };
 }
-
-export const errorText: React.CSSProperties = { color: "var(--boop-accent-bad)" };
-export const mutedText: React.CSSProperties = { color: "var(--boop-fg-muted)" };

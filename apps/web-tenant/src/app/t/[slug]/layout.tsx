@@ -118,19 +118,10 @@ export default async function TenantLayout(props: {
       }}
     >
       <TenantTopbar />
-      <div
-        style={{
-          flex: 1,
-          minHeight: 0,
-          // auto, not hidden: the pane scrolls vertically AND any
-          // table that outgrows it scrolls horizontally inside the
-          // pane. overflow-x: hidden here would clip a table
-          // instead of letting the reader reach its columns.
-          overflow: "auto",
-          background: "var(--boop-bg)",
-          WebkitOverflowScrolling: "touch",
-        }}
-      >
+      {/* overflow-auto, not overflow-hidden: the pane scrolls vertically
+          AND any table that outgrows it scrolls horizontally inside the
+          pane, so a wide table stays reachable instead of clipped. */}
+      <div className="min-h-0 flex-1 overflow-auto bg-background [-webkit-overflow-scrolling:touch]">
         {props.children}
       </div>
     </TenantShell>

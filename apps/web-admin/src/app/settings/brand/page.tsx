@@ -18,8 +18,7 @@ export const metadata = { title: "Brand kit" };
 export default function BrandPage(): ReactNode {
   return (
     <div
-      className="flex flex-col gap-10"
-      style={{ padding: "var(--boop-gutter)" }}
+      className="flex flex-col gap-10 p-[var(--boop-gutter)]"
     >
       <div>
         {/* The topbar's page title is the page's h1. */}
@@ -106,13 +105,13 @@ export default function BrandPage(): ReactNode {
             >
               <div
                 className="flex h-24 w-full items-end justify-between p-3"
-                style={{ background: s.light, color: "#FFFFFF" }}
+                style={{ background: s.light }}
               >
                 <span className="font-code text-xs font-bold">{s.light}</span>
               </div>
               <div
                 className="flex h-24 w-full items-end justify-between p-3"
-                style={{ background: s.dark, color: "#FFFFFF" }}
+                style={{ background: s.dark }}
               >
                 <span className="font-code text-xs font-bold">{s.dark}</span>
               </div>

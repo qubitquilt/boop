@@ -44,16 +44,10 @@ export function RunDetailLive({ initial }: { initial: AdminRunWithDiagnostics })
 
   return (
     <div
-      style={{
-        padding: "var(--boop-gutter)",
-        margin: 0,
-        display: "flex",
-        flexDirection: "column",
-        gap: "var(--boop-spacing-lg)",
-      }}
+      className="m-0 flex flex-col gap-6 p-[var(--boop-gutter)]"
     >
       {polled.error ? (
-        <p style={{ color: "var(--boop-blocking)", fontSize: "var(--boop-font-size-xs)" }}>
+        <p className="text-xs text-destructive">
           Live refresh failed: {polled.error}
         </p>
       ) : null}
@@ -86,18 +80,11 @@ export function RunDetailLive({ initial }: { initial: AdminRunWithDiagnostics })
 
 function Stat({ label, value }: { label: string; value: string }) {
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-      <span
-        style={{
-          fontSize: "var(--boop-font-size-2xs)",
-          color: "var(--boop-fg-muted)",
-          textTransform: "uppercase",
-          letterSpacing: "0.06em",
-        }}
-      >
+    <div className="flex flex-col gap-0.5">
+      <span className="text-xs tracking-wider text-muted-foreground uppercase">
         {label}
       </span>
-      <span style={{ fontSize: "var(--boop-font-size-md)", fontWeight: 550 }}>{value}</span>
+      <span className="text-[15px] font-medium tabular-nums">{value}</span>
     </div>
   );
 }
@@ -114,13 +101,7 @@ function OverviewPanel({
   const t = run.telemetry;
   return (
     <Surface header={<SurfaceHeaderTitle title="Overview" subtitle="A run at a glance" />}>
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 160px), 1fr))",
-          gap: "var(--boop-spacing-lg)",
-        }}
-      >
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,160px),1fr))] gap-6">
         <Stat label="Duration" value={duration != null ? fmtDuration(duration) : "—"} />
         <Stat label="Model" value={t?.model ?? "—"} />
         <Stat label="Cost" value={t ? `$${t.cost_usd.toFixed(4)}` : "—"} />
@@ -132,40 +113,17 @@ function OverviewPanel({
         <Stat label="Attempt" value={run.parent_run_id ? "re-run" : "original"} />
       </div>
       {run.failure_class || run.error ? (
-        <div
-          style={{
-            marginTop: "var(--boop-spacing-lg)",
-            border: "1px solid var(--boop-blocking-border)",
-            borderRadius: "var(--boop-radius-sm)",
-            padding: "var(--boop-spacing-sm) var(--boop-spacing-md)",
-            fontSize: "var(--boop-font-size-sm)",
-          }}
-        >
+        <div className="mt-6 rounded-sm border border-tier-blocking-border px-4 py-2 text-sm">
           <strong>{run.failure_class || "failure"}</strong>
           {run.error ? (
-            <div
-              style={{
-                fontFamily: "var(--boop-font-mono, monospace)",
-                fontSize: "var(--boop-font-size-xs)",
-                whiteSpace: "pre-wrap",
-              }}
-            >
+            <div className="font-mono text-xs whitespace-pre-wrap">
               {run.error}
             </div>
           ) : null}
           <button
             type="button"
             onClick={onOpenStages}
-            style={{
-              marginTop: 8,
-              border: 0,
-              background: "transparent",
-              color: "var(--boop-accent)",
-              font: "inherit",
-              fontSize: "var(--boop-font-size-xs)",
-              cursor: "pointer",
-              padding: 0,
-            }}
+            className="mt-2 cursor-pointer border-0 bg-transparent p-0 text-xs text-primary hover:underline"
           >
             Open the stage waterfall →
           </button>

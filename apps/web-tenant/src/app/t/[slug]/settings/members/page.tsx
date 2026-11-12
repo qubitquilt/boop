@@ -195,18 +195,14 @@ export default function MembersSettingsPage(props: {
                 header: "Member",
                 render: (m) => (
                   <span
-                    style={{
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: 8,
-                    }}
+                    className="inline-flex items-center gap-2"
                   >
                     <Avatar
                       initials={m.login.slice(0, 2).toUpperCase()}
                       imageSrc={m.avatar_url}
                       size={24}
                     />
-                    <span style={{ color: "var(--boop-fg)" }}>@{m.login}</span>
+                    <span className="text-foreground">@{m.login}</span>
                   </span>
                 ),
               },

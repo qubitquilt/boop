@@ -26,61 +26,13 @@ import { CornerThemeToggle } from "@boop/ui";
 // layout's "%s · <app>" template.
 export const metadata = { title: "Install" };
 
-const page: React.CSSProperties = {
-  minHeight: "100vh",
-  display: "flex",
-  flexDirection: "column",
-  alignItems: "center",
-  justifyContent: "center",
-  gap: "1rem",
-  padding: "2rem",
-};
-
-const card: React.CSSProperties = {
-  border: "1px solid var(--boop-border)",
-  borderRadius: "var(--boop-radius-md, 8px)",
-  padding: "2rem",
-  maxWidth: 460,
-  display: "flex",
-  flexDirection: "column",
-  gap: "1rem",
-};
-
-const banner: React.CSSProperties = {
-  borderRadius: "var(--boop-radius-sm, 4px)",
-  border: "1px solid var(--boop-border)",
-  padding: "0.5rem 0.9rem",
-  fontSize: "0.875rem",
-  color: "var(--boop-fg-muted)",
-};
-
-const button: React.CSSProperties = {
-  display: "inline-block",
-  padding: "0.7rem 1.3rem",
-  borderRadius: "var(--boop-radius-md, 8px)",
-  background: "var(--boop-fg)",
-  color: "var(--boop-bg)",
-  textDecoration: "none",
-  fontWeight: 600,
-  textAlign: "center",
-};
-
-const ghostLink: React.CSSProperties = {
-  color: "var(--boop-fg-muted)",
-  marginTop: "-0.75rem",
-  textAlign: "center",
-  fontSize: "0.9375rem",
-};
-
-const steps: React.CSSProperties = {
-  margin: 0,
-  paddingLeft: "1.25rem",
-  display: "flex",
-  flexDirection: "column",
-  gap: "0.4rem",
-  color: "var(--boop-fg-muted)",
-  fontSize: "0.9375rem",
-};
+const PAGE = "flex min-h-screen flex-col items-center justify-center gap-4 p-8";
+const CARD = "flex max-w-[460px] flex-col gap-4 rounded-lg border bg-card p-8";
+const BANNER = "rounded-sm border px-3.5 py-2 text-sm text-muted-foreground";
+const CTA =
+  "inline-block rounded-lg bg-primary px-5 py-3 text-center font-semibold text-primary-foreground hover:opacity-90";
+const GHOST_LINK = "-mt-3 text-center text-sm text-muted-foreground hover:text-foreground";
+const STEPS = "m-0 flex list-decimal flex-col gap-1.5 pl-5 text-sm text-muted-foreground";
 
 export default function SignupPage() {
   // BOOP-114: installing IS the contact. The webhook provisions the
@@ -89,17 +41,17 @@ export default function SignupPage() {
   // (the sender itself is not wired yet). No env switch, no invite
   // list: the copy states the flow the receiver now runs.
   return (
-    <div style={page}>
+    <div className={PAGE}>
       <CornerThemeToggle />
-      <div style={card}>
-        <strong style={{ fontSize: "1.4rem" }}>boop</strong>
-        <div style={banner}>
+      <div className={CARD}>
+        <strong className="text-2xl">boop</strong>
+        <div className={BANNER}>
           Install the App and you&apos;re in the queue: your tenant is created
           right away, we review new installs by hand, and we email you when
           yours is live.
         </div>
-        <h1 style={{ margin: 0, fontSize: "1.5rem" }}>Install BoopPr.</h1>
-        <ol style={steps}>
+        <h1 className="m-0 text-2xl">Install BoopPr.</h1>
+        <ol className={STEPS}>
           <li>Install the BoopPr GitHub App and pick your org&apos;s repos.</li>
           <li>
             GitHub confirms the install; your tenant is created and queued for
@@ -107,13 +59,13 @@ export default function SignupPage() {
           </li>
           <li>You can sign in right away; we email you when your tenant goes live.</li>
         </ol>
-        <a href="https://github.com/apps/booppr/installations/new" target="_blank" rel="noopener noreferrer" style={button}>
+        <a href="https://github.com/apps/booppr/installations/new" target="_blank" rel="noopener noreferrer" className={CTA}>
           Install BoopPr on GitHub
         </a>
-        <a href="/signup/done" style={ghostLink}>
+        <a href="/signup/done" className={GHOST_LINK}>
           Already installed? Finish setup →
         </a>
-        <a href="/login" style={ghostLink}>
+        <a href="/login" className={GHOST_LINK}>
           Already a member? Sign in →
         </a>
       </div>

@@ -12,11 +12,7 @@ export const metadata = { title: "Persona preview" };
 // the browser's boop_admin_session cookie.
 export default function Page() {
   return (
-    <div
-      style={{
-        padding: "var(--boop-gutter)",
-      }}
-    >
+    <div className="p-[var(--boop-gutter)]">
       <AdminApiProvider>
         <PersonaPreviewInner />
       </AdminApiProvider>

@@ -20,7 +20,7 @@ export function DangerZone({
   paused: boolean;
 }) {
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "var(--boop-spacing-xl)" }}>
+    <div className="flex flex-col gap-6">
       <Surface
         header={
           <SurfaceHeaderTitle
@@ -76,14 +76,8 @@ function PauseControls({
   return (
     <div>
       {confirming ? (
-        <div
-          style={{
-            display: "flex",
-            gap: "var(--boop-spacing-sm)",
-            alignItems: "center",
-          }}
-        >
-          <span style={{ color: "var(--boop-fg-soft)" }}>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-muted-foreground">
             {state ? "Resume" : "Pause"} tenant {tenantId}?
           </span>
           <Button
@@ -103,14 +97,8 @@ function PauseControls({
         </Button>
       )}
       {err ? (
-        <p
-          style={{
-            color: "var(--boop-blocking)",
-            fontSize: "var(--boop-font-size-sm)",
-            margin: "var(--boop-spacing-md) 0 0",
-          }}
-        >
-          ⚠ {err}
+        <p role="alert" className="mt-4 text-sm text-destructive">
+          {err}
         </p>
       ) : null}
     </div>
@@ -157,31 +145,13 @@ function OffboardControls({
   return (
     <div>
       {done ? (
-        <p
-          style={{
-            color: "var(--boop-accent-good)",
-            fontSize: "var(--boop-font-size-sm)",
-            margin: 0,
-          }}
-        >
+        <p className="m-0 text-sm text-status-succeeded-fg">
           {result}
         </p>
       ) : (
         <>
-          <label
-            style={{
-              display: "flex",
-              flexDirection: "column",
-              gap: 4,
-              maxWidth: 420,
-            }}
-          >
-            <span
-              style={{
-                color: "var(--boop-fg-soft)",
-                fontSize: "var(--boop-font-size-sm)",
-              }}
-            >
+          <label className="flex max-w-[420px] flex-col gap-1">
+            <span className="text-sm text-muted-foreground">
               Type the tenant display name ({displayName}) to enable offboarding
             </span>
             <Input
@@ -191,15 +161,8 @@ function OffboardControls({
             />
           </label>
           {confirming ? (
-            <div
-              style={{
-                display: "flex",
-                gap: "var(--boop-spacing-sm)",
-                alignItems: "center",
-                marginTop: "var(--boop-spacing-sm)",
-              }}
-            >
-              <span style={{ color: "var(--boop-fg-soft)" }}>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <span className="text-muted-foreground">
                 This schedules the cleanup and cannot be undone here.
                 Proceed?
               </span>
@@ -215,7 +178,7 @@ function OffboardControls({
               </Button>
             </div>
           ) : (
-            <div style={{ marginTop: "var(--boop-spacing-sm)" }}>
+            <div className="mt-2">
               <Button
                 variant="danger"
                 disabled={!typedMatches || busy}
@@ -228,15 +191,8 @@ function OffboardControls({
         </>
       )}
       {err ? (
-        <p
-          role="alert"
-          style={{
-            color: "var(--boop-blocking)",
-            fontSize: "var(--boop-font-size-sm)",
-            margin: "var(--boop-spacing-sm) 0 0",
-          }}
-        >
-          ⚠ {err}
+        <p role="alert" className="mt-2 text-sm text-destructive">
+          {err}
         </p>
       ) : null}
     </div>

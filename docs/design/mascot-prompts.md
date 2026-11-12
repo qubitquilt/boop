@@ -3,32 +3,37 @@
 > Copy-paste prompts for generating Boop in each approved state.
 > Consistency comes from the **character anchor**: the same paragraph,
 > verbatim, at the head of every prompt. Only the pose block changes.
-> Base reference image: [`assets/boop-default.jpeg`](./assets/boop-default.jpeg).
+> Base reference image: [`assets/boop-default.png`](./assets/boop-default.png).
 >
 > Status: **generated**. Every state below has landed in
-> [`assets/`](./assets/) — canonical picks and alternates are
-> registered in [styleguide §1.1](./styleguide.md#11-the-mascot-boop-the-pug).
+> [`assets/`](./assets/) — one canonical file per state, registered in
+> [styleguide §1.1](./styleguide.md#11-the-mascot-boop-the-pug).
 > Keep these prompts for future states and re-rolls.
+>
+> The set was re-pinned from flat sticker art to the 3D low-poly render
+> in `assets/`; the anchor below describes that render. The pose blocks
+> describe poses, not styling — where a pose block still says "navy",
+> take the colour from the anchor.
 
 ## The character anchor (prepend to every prompt, verbatim)
 
 ```
-Flat vector sticker illustration of Boop, a cartoon pug dog. Cream-fawn
-coat (#E8D5B5), dark chocolate-brown floppy ears and muzzle mask
-(#4A3B34), big round glossy eyes with white catchlights, small closed
-smile. Thick navy-blue outlines (#22304A) with a soft gray offset
-shadow. Minimal cel shading, no gradients on the body. Chibi
-proportions: oversized round head, small compact body. Cheerful,
-friendly, a little goofy. Plain white or transparent background.
+A 3D low-poly render of Boop, a cartoon pug dog. Cream-fawn coat,
+dark chocolate-brown floppy ears and muzzle mask, big round glossy
+eyes with white catchlights. A Boop Violet collar with a small silver
+tag and a PR Pass Mint check-medal on it. Soft ambient occlusion, no
+photorealistic fur. Chibi proportions: oversized round head, small
+compact body. Cheerful, friendly, a little goofy. Fully transparent
+background; the subject is the whole image.
 ```
 
 ## Shared negative prompt (append to every prompt)
 
 ```
-photorealistic, 3D render, realistic fur texture, gradients on the
-body, extra limbs, multiple dogs, humans, collar, clothing, hats,
-background scenery, watermark, text other than "Boop", busy props,
-dark background
+photorealistic, realistic fur texture, thick outlines, flat sticker,
+cel shading, extra limbs, multiple dogs, humans, clothing other than
+the collar and tag, background scenery, watermark, text other than
+"Boop", busy props, white plate behind the subject
 ```
 
 ## The states
@@ -160,7 +165,7 @@ wordmark.
 ## Consistency workflow
 
 1. **Always attach the reference.** Send
-   [`assets/boop-default.jpeg`](./assets/boop-default.jpeg) as the
+   [`assets/boop-default.png`](./assets/boop-default.png) as the
    character-reference image with every prompt. Text alone drifts.
 2. **Anchor first, pose second.** The anchor paragraph must be
    byte-identical across prompts. If you edit the anchor, regenerate
@@ -168,9 +173,11 @@ wordmark.
 3. **Lock the seed when the tool allows it.** One seed per batch of
    states keeps the line weight identical.
 4. **Pick by checklist, not by taste.** A candidate passes only if:
-   ears are chocolate-brown and floppy (not pointed, not round),
-   eyes are round with white catchlights, outlines are navy (not
-   black), the muzzle mask is present, no collar or clothing.
+   ears are chocolate-brown and floppy (not pointed, not round), eyes
+   are round with white catchlights, the muzzle mask is present, the
+   collar is Boop Violet with the mint check-medal, and the background
+   is fully transparent (drop the subject onto a light and a dark
+   canvas and check that both read).
 5. **The 72px test.** Every state must stay readable at 72px — the
    empty-state size. If the pose reads as a blob, simplify the pose,
    not the character.

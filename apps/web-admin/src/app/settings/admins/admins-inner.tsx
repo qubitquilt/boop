@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import type { components } from "@boop/api-client";
-import { Button, DataTable, Input, Surface, SurfaceHeaderTitle } from "@boop/ui";
+import { Button, DataTable, Input, Label, Surface, SurfaceHeaderTitle } from "@boop/ui";
 import { AdminApiProvider, useAdminApi } from "../../../lib/admin-api-client";
 import { useApiData } from "../../../lib/use-api-data";
 
@@ -75,7 +75,7 @@ function AdminsInner() {
   };
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "var(--boop-spacing-xl)" }}>
+    <div className="flex flex-col gap-6">
       <Surface
         header={
           <SurfaceHeaderTitle
@@ -90,12 +90,7 @@ function AdminsInner() {
               key: "oidc_sub",
               header: "Subject",
               render: (a) => (
-                <code
-                  style={{
-                    fontFamily: "var(--boop-font-mono, ui-monospace, monospace)",
-                    color: "var(--boop-fg-soft)",
-                  }}
-                >
+                <code className="font-mono text-muted-foreground">
                   {a.oidc_sub || "(keyed on email)"}
                 </code>
               ),
@@ -138,81 +133,48 @@ function AdminsInner() {
       >
         <form
           onSubmit={grant}
-          style={{
-            display: "grid",
-            // Four fixed tracks (three fields + the button) overflow
-            // a phone pane. auto-fit drops the button onto its own
-            // row once the fields can no longer hold their share.
-            gridTemplateColumns:
-              "repeat(auto-fit, minmax(min(100%, 160px), 1fr))",
-            gap: "var(--boop-spacing-md)",
-            alignItems: "flex-end",
-          }}
+          className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,160px),1fr))] items-end gap-4"
         >
-          <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-            <span
-              style={{
-                fontSize: "var(--boop-font-size-2xs)",
-                color: "var(--boop-fg-muted)",
-                textTransform: "uppercase",
-                letterSpacing: "0.06em",
-              }}
-            >
+          <div className="flex flex-col gap-1">
+            <Label htmlFor="admin-sub" className="text-xs tracking-wider text-muted-foreground uppercase">
               Subject (optional — keyed on email when empty)
-            </span>
+            </Label>
             <Input
+              id="admin-sub"
               value={sub}
               onChange={(e) => setSub(e.target.value)}
               placeholder="GitHub user id"
             />
-          </label>
-          <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-            <span
-              style={{
-                fontSize: "var(--boop-font-size-2xs)",
-                color: "var(--boop-fg-muted)",
-                textTransform: "uppercase",
-                letterSpacing: "0.06em",
-              }}
-            >
+          </div>
+          <div className="flex flex-col gap-1">
+            <Label htmlFor="admin-email" className="text-xs tracking-wider text-muted-foreground uppercase">
               Email
-            </span>
+            </Label>
             <Input
+              id="admin-email"
               type="email"
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
             />
-          </label>
-          <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-            <span
-              style={{
-                fontSize: "var(--boop-font-size-2xs)",
-                color: "var(--boop-fg-muted)",
-                textTransform: "uppercase",
-                letterSpacing: "0.06em",
-              }}
-            >
+          </div>
+          <div className="flex flex-col gap-1">
+            <Label htmlFor="admin-name" className="text-xs tracking-wider text-muted-foreground uppercase">
               Display name
-            </span>
+            </Label>
             <Input
+              id="admin-name"
               value={name}
               onChange={(e) => setName(e.target.value)}
             />
-          </label>
+          </div>
           <Button type="submit" variant="primary" disabled={busy}>
             {busy ? "Granting…" : "Grant admin"}
           </Button>
         </form>
         {err ? (
-          <p
-            style={{
-              color: "var(--boop-blocking)",
-              fontSize: "var(--boop-font-size-sm)",
-              margin: "var(--boop-spacing-md) 0 0",
-            }}
-          >
-            ⚠ {err}
+          <p role="alert" className="mt-4 text-sm text-destructive">
+            {err}
           </p>
         ) : null}
       </Surface>
@@ -226,33 +188,14 @@ function AdminsInner() {
 function ToastHack({ text, onDismiss }: { text: string; onDismiss: () => void }) {
   return (
     <div
-      style={{
-        position: "fixed",
-        bottom: 20,
-        right: 22,
-        zIndex: 30,
-        background: "var(--boop-surface-3)",
-        border: "1px solid var(--boop-border)",
-        borderRadius: "var(--boop-radius-md)",
-        padding: 11,
-        display: "flex",
-        gap: 10,
-        alignItems: "center",
-        color: "var(--boop-fg)",
-      }}
+      role="status"
+      className="fixed right-5 bottom-5 z-30 flex items-center gap-3 rounded-md border bg-card px-3 py-2.5 text-foreground shadow-lg"
     >
       <span>{text}</span>
       <button
         type="button"
         onClick={onDismiss}
-        style={{
-          background: "transparent",
-          border: 0,
-          color: "var(--boop-accent)",
-          fontSize: "var(--boop-font-size-2xs)",
-          cursor: "pointer",
-          fontFamily: "inherit",
-        }}
+        className="cursor-pointer border-0 bg-transparent p-0 text-xs text-primary hover:underline"
       >
         Dismiss
       </button>
@@ -262,12 +205,7 @@ function ToastHack({ text, onDismiss }: { text: string; onDismiss: () => void })
 
 export function AdminsPage() {
   return (
-    <div
-      style={{
-        padding: "var(--boop-gutter)",
-        maxWidth: 1200,
-      }}
-    >
+    <div className="mx-auto w-full max-w-[1200px] p-[var(--boop-gutter)]">
       <AdminApiProvider>
         <AdminsInner />
       </AdminApiProvider>

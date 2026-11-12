@@ -34,15 +34,7 @@ export default async function AuditPage(
     error = err instanceof Error ? err.message : String(err);
   }
   return (
-    <div
-      style={{
-        padding: "var(--boop-gutter)",
-        maxWidth: 1280,
-        display: "flex",
-        flexDirection: "column",
-        gap: "var(--boop-spacing-xl)",
-      }}
-    >
+    <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 p-[var(--boop-gutter)]">
       <Surface
         header={
           <SurfaceHeaderTitle
@@ -51,51 +43,15 @@ export default async function AuditPage(
           />
         }
       >
-        <form
-          method="GET"
-          style={{
-            display: "flex",
-            gap: "var(--boop-spacing-md)",
-            flexWrap: "wrap",
-            alignItems: "flex-end",
-          }}
-        >
-          <label
-            style={{
-              display: "flex",
-              flexDirection: "column",
-              gap: 4,
-              minWidth: 180,
-            }}
-          >
-            <span
-              style={{
-                fontSize: "var(--boop-font-size-2xs)",
-                color: "var(--boop-fg-muted)",
-                textTransform: "uppercase",
-                letterSpacing: "0.06em",
-              }}
-            >
+        <form method="GET" className="flex flex-wrap items-end gap-4">
+          <label className="flex min-w-[180px] flex-col gap-1">
+            <span className="text-xs tracking-wider text-muted-foreground uppercase">
               Actor contains
             </span>
             <Input name="actor" defaultValue={sp.actor ?? ""} />
           </label>
-          <label
-            style={{
-              display: "flex",
-              flexDirection: "column",
-              gap: 4,
-              minWidth: 180,
-            }}
-          >
-            <span
-              style={{
-                fontSize: "var(--boop-font-size-2xs)",
-                color: "var(--boop-fg-muted)",
-                textTransform: "uppercase",
-                letterSpacing: "0.06em",
-              }}
-            >
+          <label className="flex min-w-[180px] flex-col gap-1">
+            <span className="text-xs tracking-wider text-muted-foreground uppercase">
               Action (exact)
             </span>
             <Input
@@ -104,22 +60,8 @@ export default async function AuditPage(
               placeholder="flag.update"
             />
           </label>
-          <label
-            style={{
-              display: "flex",
-              flexDirection: "column",
-              gap: 4,
-              minWidth: 180,
-            }}
-          >
-            <span
-              style={{
-                fontSize: "var(--boop-font-size-2xs)",
-                color: "var(--boop-fg-muted)",
-                textTransform: "uppercase",
-                letterSpacing: "0.06em",
-              }}
-            >
+          <label className="flex min-w-[180px] flex-col gap-1">
+            <span className="text-xs tracking-wider text-muted-foreground uppercase">
               Target id
             </span>
             <Input name="target" defaultValue={sp.target ?? ""} />

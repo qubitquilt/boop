@@ -23,7 +23,7 @@ export function SeriesChart({
   overlayErrors?: boolean;
 }) {
   if (points.length === 0) {
-    return <p style={{ color: "var(--boop-fg-muted)" }}>No data in this window.</p>;
+    return <p className="text-muted-foreground">No data in this window.</p>;
   }
   const width = 640;
   const pad = { top: 8, bottom: 18, left: 30, right: 8 };
@@ -78,19 +78,19 @@ export function MixBars({
 }) {
   const max = Math.max(1, ...rows.map((r) => r.value));
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+    <div className="flex flex-col gap-1.5">
       {rows.map((r) => (
-        <div key={r.label} style={{ display: "grid", gridTemplateColumns: "minmax(80px, 220px) 1fr auto", gap: 8, alignItems: "center" }}>
-          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.label}</span>
-          <div style={{ position: "relative", background: "var(--boop-border)", height: 10, borderRadius: "var(--boop-radius-sm)" }}>
-            <div style={{ position: "absolute", inset: 0, width: `${(r.value / max) * 100}%`, background: barColor, opacity: 0.8, borderRadius: "var(--boop-radius-sm)" }} />
+        <div key={r.label} className="grid grid-cols-[minmax(80px,220px)_1fr_auto] items-center gap-2">
+          <span className="truncate">{r.label}</span>
+          <div className="relative h-2.5 rounded-sm bg-border">
+            <div className="absolute inset-0 rounded-sm bg-foreground opacity-80" style={{ width: `${(r.value / max) * 100}%` }} />
           </div>
-          <span style={{ color: "var(--boop-fg-muted)", fontVariantNumeric: "tabular-nums" }}>
+          <span className="text-muted-foreground tabular-nums">
             {r.value} {unit}{r.caption ? ` · ${r.caption}` : ""}
           </span>
         </div>
       ))}
-      {rows.length === 0 ? <p style={{ color: "var(--boop-fg-muted)" }}>No data.</p> : null}
+      {rows.length === 0 ? <p className="text-muted-foreground">No data.</p> : null}
     </div>
   );
 }
@@ -109,10 +109,10 @@ export function BudgetBar({
   const color = clamped <= 25 ? "var(--boop-accent-bad)" : clamped <= 50 ? "var(--boop-accent-warn)" : "var(--boop-accent-good)";
   return (
     <div>
-      <div style={{ position: "relative", background: "var(--boop-border)", height: 12, borderRadius: "var(--boop-radius-sm)", maxWidth: 420 }}>
-        <div style={{ position: "absolute", inset: 0, width: `${clamped}%`, background: color, borderRadius: "var(--boop-radius-sm)" }} />
+      <div className="relative h-3 max-w-[420px] rounded-sm bg-border">
+        <div className="absolute inset-0 rounded-sm" style={{ width: `${clamped}%`, background: color }} />
       </div>
-      <p data-testid={`${testId}-caption`} style={{ color: "var(--boop-fg-muted)", fontSize: "var(--boop-font-size-sm)" }}>
+      <p data-testid={`${testId}-caption`} className="text-sm text-muted-foreground">
         {caption ?? `${clamped.toFixed(0)}% of the 95%-success error budget remains`}
       </p>
     </div>

@@ -1,8 +1,20 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Button, Input, TimeRangePicker } from "@boop/ui";
-import { cn } from "@boop/ui/lib/utils";
+import {
+  Button,
+  Input,
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  TimeRangePicker,
+  ToggleGroup,
+  ToggleGroupItem,
+} from "@boop/ui";
 import type { AdminTenantEntry } from "@boop/api-client/admin";
 
 // The /runs filter bar. Everything rides the URL query string
@@ -34,6 +46,11 @@ function labelFor(t: AdminTenantEntry): string {
 
 export function RunsFilters(props: RunsFiltersProps) {
   const router = useRouter();
+  const [tenant, setTenant] = useState(props.tenant || "all");
+
+  useEffect(() => {
+    setTenant(props.tenant || "all");
+  }, [props.tenant]);
 
   function push(patch: Record<string, string>) {
     const qs = new URLSearchParams();
@@ -62,27 +79,29 @@ export function RunsFilters(props: RunsFiltersProps) {
       data-testid="runs-filters"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1.5">
+        {/* One choice of five: a ToggleGroup, which is a named radio group
+            with arrow-key movement. The URL's empty status means "All",
+            and that is the "all" item because group values cannot be empty. */}
+        <ToggleGroup
+          type="single"
+          variant="outline"
+          size="sm"
+          value={props.status || "all"}
+          onValueChange={(value) => {
+            // Pressing the selected radio again should not clear the filter.
+            if (value) push({ status: value === "all" ? "" : value });
+          }}
+          aria-label="Run status"
+        >
           {STATUS_PILLS.map((p) => {
-            const active = props.status === p.key;
+            const item = p.key || "all";
             return (
-              <button
-                key={p.key}
-                type="button"
-                onClick={() => push({ status: p.key })}
-                data-testid={`runs-status-${p.key || "all"}`}
-                className={cn(
-                  "cursor-pointer rounded-sm px-3 py-1 text-[length:var(--boop-font-size-xs)] font-bold transition-colors",
-                  active
-                    ? "bg-primary text-primary-foreground shadow-md shadow-primary/30"
-                    : "border border-border bg-card text-muted-foreground hover:bg-accent hover:text-accent-foreground",
-                )}
-              >
+              <ToggleGroupItem key={item} value={item} data-testid={`runs-status-${item}`}>
                 {p.label}
-              </button>
+              </ToggleGroupItem>
             );
           })}
-        </div>
+        </ToggleGroup>
 
         <div className="flex items-center gap-2">
           <span className={caption}>Window</span>
@@ -101,21 +120,23 @@ export function RunsFilters(props: RunsFiltersProps) {
         {props.status ? <input type="hidden" name="status" value={props.status} /> : null}
         {props.from ? <input type="hidden" name="from" value={props.from} /> : null}
         {props.to ? <input type="hidden" name="to" value={props.to} /> : null}
-        <label className="flex min-w-40 flex-col gap-1">
-          <span className={caption}>Tenant</span>
-          <select
-            name="tenant"
-            defaultValue={props.tenant}
-            className="h-8 w-full rounded-md border border-input bg-background px-3 py-2 text-[length:var(--boop-font-size-xs)] font-code text-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
-          >
-            <option value="">All tenants</option>
-            {props.tenants.map((t) => (
-              <option key={t.id} value={t.id}>
-                {labelFor(t)}
-              </option>
-            ))}
-          </select>
-        </label>
+        <div className="flex min-w-40 flex-col gap-1">
+          <span id="runs-tenant-label" className={caption}>Tenant</span>
+          <Select value={tenant} onValueChange={setTenant}>
+            <SelectTrigger id="runs-tenant-filter" aria-labelledby="runs-tenant-label" size="sm" className="w-full">
+              <SelectValue placeholder="All tenants" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectItem value="all">All tenants</SelectItem>
+                {props.tenants.map((t) => (
+                  <SelectItem key={t.id} value={t.id}>{labelFor(t)}</SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+          {tenant !== "all" ? <input type="hidden" name="tenant" value={tenant} /> : null}
+        </div>
         <label className="flex min-w-40 flex-col gap-1">
           <span className={caption}>Owner</span>
           <Input name="owner" defaultValue={props.owner} placeholder="acme" />

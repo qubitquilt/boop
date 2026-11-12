@@ -23,7 +23,7 @@
  *     into a mint block.
  *  3. **The form-field boundary is visible.** `--input` clears 3:1
  *     against its background (WCAG 1.4.11). The pre-rebrand
- *     `--boop-border-strong` measured 1.44:1 and did not.
+ *     border token measured 1.44:1 and did not. That name is retired.
  */
 
 export type Theme = "light" | "dark";
@@ -199,9 +199,7 @@ export const aliases = {
   "--boop-surface": "card",
   "--boop-surface-2": "popover",
   "--boop-surface-3": "muted",
-  "--boop-surface-hover": "accent",
   "--boop-border": "border",
-  "--boop-border-strong": "input",
   "--boop-border-soft": "border-soft",
   "--boop-fg": "foreground",
   "--boop-fg-strong": "foreground",
@@ -215,8 +213,6 @@ export const aliases = {
   "--boop-accent-soft": "accent",
   "--boop-accent-on-soft": "accent-foreground",
   "--boop-blocking": "tier-blocking",
-  "--boop-blocking-bg": "tier-blocking-bg",
-  "--boop-blocking-border": "tier-blocking-border",
   "--boop-followup": "tier-followup",
   "--boop-optional": "tier-optional",
   "--boop-accent-good": "tier-optional",

@@ -6,7 +6,14 @@ import {
   AlertDescription,
   Button,
   Input,
+  Label,
   PageContainer,
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
   Skeleton,
   Surface,
   SurfaceHeaderTitle,
@@ -262,28 +269,45 @@ export default function ProvidersSettingsPage(props: {
                   )}
 
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <label className="flex flex-col gap-1 text-sm">
-                      <span className="text-muted-foreground">Provider</span>
-                      <select
-                        className="h-8 rounded-sm border border-input bg-muted px-2 text-sm"
-                        value={form.provider}
-                        onChange={(e) =>
-                          setField(slot, {
-                            provider: e.target.value as ProviderKind,
-                            protocol:
-                              e.target.value === "custom"
-                                ? "openai-compatible"
-                                : "",
-                            baseUrl:
-                              e.target.value === "custom" ? form.baseUrl : "",
-                          })
-                        }
+                    <div className="flex flex-col gap-1 text-sm">
+                      <Label
+                        htmlFor={`${slot}-provider`}
+                        className="font-normal text-muted-foreground"
                       >
-                        <option value="openrouter">OpenRouter</option>
-                        <option value="opencode">OpenCode</option>
-                        <option value="custom">Custom endpoint</option>
-                      </select>
-                    </label>
+                        Provider
+                      </Label>
+                      <Select
+                        value={form.provider}
+                        onValueChange={(value) => {
+                          const next = value as ProviderKind;
+                          setField(slot, {
+                            provider: next,
+                            protocol:
+                              next === "custom" ? "openai-compatible" : "",
+                            baseUrl: next === "custom" ? form.baseUrl : "",
+                          });
+                        }}
+                      >
+                        <SelectTrigger
+                          id={`${slot}-provider`}
+                          size="sm"
+                          className="w-full"
+                        >
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectGroup>
+                            <SelectItem value="openrouter">
+                              OpenRouter
+                            </SelectItem>
+                            <SelectItem value="opencode">OpenCode</SelectItem>
+                            <SelectItem value="custom">
+                              Custom endpoint
+                            </SelectItem>
+                          </SelectGroup>
+                        </SelectContent>
+                      </Select>
+                    </div>
                     <label className="flex flex-col gap-1 text-sm">
                       <span className="text-muted-foreground">Model</span>
                       <Input
@@ -312,25 +336,40 @@ export default function ProvidersSettingsPage(props: {
                   </label>
 
                   {custom ? (
-                    <label className="flex flex-col gap-1 text-sm">
-                      <span className="text-muted-foreground">Protocol</span>
-                      <select
-                        className="h-8 rounded-sm border border-input bg-muted px-2 text-sm"
+                    <div className="flex flex-col gap-1 text-sm">
+                      <Label
+                        htmlFor={`${slot}-protocol`}
+                        className="font-normal text-muted-foreground"
+                      >
+                        Protocol
+                      </Label>
+                      <Select
                         value={form.protocol || "openai-compatible"}
-                        onChange={(e) =>
+                        onValueChange={(value) =>
                           setField(slot, {
-                            protocol: e.target.value as ProviderProtocol,
+                            protocol: value as ProviderProtocol,
                           })
                         }
                       >
-                        <option value="openai-compatible">
-                          OpenAI-compatible
-                        </option>
-                        <option value="anthropic-compatible">
-                          Anthropic-compatible
-                        </option>
-                      </select>
-                    </label>
+                        <SelectTrigger
+                          id={`${slot}-protocol`}
+                          size="sm"
+                          className="w-full"
+                        >
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectGroup>
+                            <SelectItem value="openai-compatible">
+                              OpenAI-compatible
+                            </SelectItem>
+                            <SelectItem value="anthropic-compatible">
+                              Anthropic-compatible
+                            </SelectItem>
+                          </SelectGroup>
+                        </SelectContent>
+                      </Select>
+                    </div>
                   ) : null}
 
                   <label className="flex flex-col gap-1 text-sm">

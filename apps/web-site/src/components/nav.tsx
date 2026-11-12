@@ -7,17 +7,7 @@ export function Nav() {
     <header className="nav">
       <div className="nav-inner">
         <Link className="wordmark" href="/">
-          <span
-            style={{
-              width: 32,
-              height: 32,
-              borderRadius: 8,
-              overflow: "hidden",
-              display: "grid",
-              placeItems: "center",
-              flexShrink: 0,
-            }}
-          >
+          <span className="grid size-8 shrink-0 place-items-center overflow-hidden rounded-lg">
             <BoopMascot variant="head" size={32} />
           </span>
           BoopPr

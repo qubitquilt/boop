@@ -1,12 +1,21 @@
 import Link from "next/link";
-import type { CSSProperties } from "react";
-import { KpiCard, Surface, SurfaceHeaderTitle } from "@boop/ui";
+import type { ReactNode } from "react";
+import {
+  KpiCard,
+  Surface,
+  SurfaceHeaderTitle,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@boop/ui";
 import type { AdminRunsResponse, components } from "@boop/api-client/admin";
 import { adminRunsList, adminSystemHealth } from "@boop/api-client/admin";
 import { adminApi } from "../../lib/admin-api";
 import { BudgetBar } from "../../lib/charts";
 import { FailureClassTable } from "./failure-class-table";
-
 
 // Static page title. The page renders as "System" via the root
 // layout's "%s · <app>" template.
@@ -36,84 +45,105 @@ function fmtBytes(n: number): string {
   return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GiB`;
 }
 
+function percentile(v: number | null | undefined): string {
+  return v != null ? `${(v / 1000).toFixed(1)}s` : "insufficient data";
+}
+
+const LINK = "font-medium text-primary underline-offset-4 hover:underline";
+const EMPTY = "m-0 text-sm text-muted-foreground";
+
+/** A labelled figure: the caption above, the value below. */
+function Figure({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div>
+      <dt className="text-xs tracking-wider text-muted-foreground uppercase">{label}</dt>
+      <dd className="m-0 text-sm font-semibold tabular-nums">{children}</dd>
+    </div>
+  );
+}
+
 function StuckRunsPanel({ runs }: { runs: Run[] }) {
   if (runs.length === 0) {
-    return (
-      <p style={{ color: "var(--boop-fg-muted)", fontSize: "var(--boop-font-size-sm)", margin: 0 }}>
-        No runs are past the reconciler&apos;s orphan grace.
-      </p>
-    );
+    return <p className={EMPTY}>No runs are past the reconciler&apos;s orphan grace.</p>;
   }
   return (
-    <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "var(--boop-font-size-sm)" }}>
-      <thead>
-        <tr style={{ textAlign: "left", color: "var(--boop-fg-muted)", fontSize: "var(--boop-font-size-2xs)", textTransform: "uppercase", letterSpacing: "0.06em" }}>
-          <th style={{ padding: "6px 8px" }}>Run</th>
-          <th style={{ padding: "6px 8px" }}>Tenant</th>
-          <th style={{ padding: "6px 8px" }}>PR</th>
-          <th style={{ padding: "6px 8px" }}>Heartbeat</th>
-        </tr>
-      </thead>
-      <tbody>
+    <Table>
+      <TableHeader>
+        <TableRow>
+          <TableHead>Run</TableHead>
+          <TableHead>Tenant</TableHead>
+          <TableHead>PR</TableHead>
+          <TableHead>Heartbeat</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
         {runs.map((r) => (
-          <tr key={r.id} style={{ borderTop: "1px solid var(--boop-border)" }}>
-            <td style={{ padding: "6px 8px" }}>
-              <Link href={`/runs/${r.id}`} style={{ color: "var(--boop-accent)" }}>{r.id}</Link>
-            </td>
-            <td style={{ padding: "6px 8px" }}>
+          <TableRow key={r.id}>
+            <TableCell>
+              <Link href={`/runs/${r.id}`} className={LINK}>
+                {r.id}
+              </Link>
+            </TableCell>
+            <TableCell>
               {r.tenant_id ? (
-                <Link href={`/tenants/${r.tenant_id}`} style={{ color: "var(--boop-accent)" }}>{r.tenant_id}</Link>
+                <Link href={`/tenants/${r.tenant_id}`} className={LINK}>
+                  {r.tenant_id}
+                </Link>
               ) : (
-                <span style={{ color: "var(--boop-fg-muted)" }}>legacy</span>
+                <span className="text-muted-foreground">legacy</span>
               )}
-            </td>
-            <td style={{ padding: "6px 8px" }}>{r.owner}/{r.repo}#{r.pr_number}</td>
-            <td style={{ padding: "6px 8px", color: "var(--boop-blocking)" }}>
-              {r.last_heartbeat_at ? `${fmtAge((Date.now() - new Date(r.last_heartbeat_at).getTime()) / 1000)} ago` : "never"}
-            </td>
-          </tr>
+            </TableCell>
+            <TableCell>
+              {r.owner}/{r.repo}#{r.pr_number}
+            </TableCell>
+            <TableCell className="text-tier-blocking">
+              {r.last_heartbeat_at
+                ? `${fmtAge((Date.now() - new Date(r.last_heartbeat_at).getTime()) / 1000)} ago`
+                : "never"}
+            </TableCell>
+          </TableRow>
         ))}
-      </tbody>
-    </table>
+      </TableBody>
+    </Table>
   );
 }
 
 function FleetTable({ rows }: { rows: FleetRow[] }) {
   if (rows.length === 0) {
-    return (
-      <p style={{ color: "var(--boop-fg-muted)", fontSize: "var(--boop-font-size-sm)", margin: 0 }}>
-        No tenant activity in the last 24 hours.
-      </p>
-    );
+    return <p className={EMPTY}>No tenant activity in the last 24 hours.</p>;
   }
   return (
-    <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "var(--boop-font-size-sm)" }}>
-      <thead>
-        <tr style={{ textAlign: "left", color: "var(--boop-fg-muted)", fontSize: "var(--boop-font-size-2xs)", textTransform: "uppercase", letterSpacing: "0.06em" }}>
-          <th style={{ padding: "6px 8px" }}>Tenant</th>
-          <th style={{ padding: "6px 8px", textAlign: "right" }}>Runs 24h</th>
-          <th style={{ padding: "6px 8px", textAlign: "right" }}>Failures 24h</th>
-          <th style={{ padding: "6px 8px", textAlign: "right" }}>Stuck</th>
-        </tr>
-      </thead>
-      <tbody>
+    <Table>
+      <TableHeader>
+        <TableRow>
+          <TableHead>Tenant</TableHead>
+          <TableHead className="text-right">Runs 24h</TableHead>
+          <TableHead className="text-right">Failures 24h</TableHead>
+          <TableHead className="text-right">Stuck</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
         {rows.map((r) => (
-          <tr key={r.tenant_id} style={{ borderTop: "1px solid var(--boop-border)" }}>
-            <td style={{ padding: "6px 8px" }}>
-              <Link href={`/tenants/${r.tenant_id}`} style={{ color: "var(--boop-accent)" }}>{r.tenant_id}</Link>
-            </td>
-            <td style={{ padding: "6px 8px", textAlign: "right" }}>{r.runs_24h}</td>
-            <td style={{ padding: "6px 8px", textAlign: "right", color: r.failures_24h > 0 ? "var(--boop-blocking)" : undefined }}>{r.failures_24h}</td>
-            <td style={{ padding: "6px 8px", textAlign: "right", color: r.stuck > 0 ? "var(--boop-blocking)" : undefined }}>{r.stuck}</td>
-          </tr>
+          <TableRow key={r.tenant_id}>
+            <TableCell>
+              <Link href={`/tenants/${r.tenant_id}`} className={LINK}>
+                {r.tenant_id}
+              </Link>
+            </TableCell>
+            <TableCell className="text-right tabular-nums">{r.runs_24h}</TableCell>
+            <TableCell
+              className={`text-right tabular-nums ${r.failures_24h > 0 ? "text-tier-blocking" : ""}`}
+            >
+              {r.failures_24h}
+            </TableCell>
+            <TableCell className={`text-right tabular-nums ${r.stuck > 0 ? "text-tier-blocking" : ""}`}>
+              {r.stuck}
+            </TableCell>
+          </TableRow>
         ))}
-      </tbody>
-    </table>
+      </TableBody>
+    </Table>
   );
-}
-
-function percentile(v: number | null | undefined): string {
-  return v != null ? `${(v / 1000).toFixed(1)}s` : "insufficient data";
 }
 
 // RecentFailuresTable lists the newest failed runs with their
@@ -123,63 +153,49 @@ function percentile(v: number | null | undefined): string {
 // lives on the run, so this reads the runs feed.
 function RecentFailuresTable({ runs }: { runs: AdminRunsResponse["runs"] }) {
   if (runs.length === 0) {
-    return (
-      <p style={{ color: "var(--boop-fg-muted)", fontSize: "var(--boop-font-size-sm)", margin: 0 }}>
-        No failed runs in the window.
-      </p>
-    );
+    return <p className={EMPTY}>No failed runs in the window.</p>;
   }
   return (
-    <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "var(--boop-font-size-sm)" }}>
-      <thead>
-        <tr style={thRow}>
-          <th style={th}>When</th>
-          <th style={th}>Run</th>
-          <th style={th}>Tenant</th>
-          <th style={th}>Class</th>
-          <th style={th}>Error</th>
-        </tr>
-      </thead>
-      <tbody>
+    <Table>
+      <TableHeader>
+        <TableRow>
+          <TableHead>When</TableHead>
+          <TableHead>Run</TableHead>
+          <TableHead>Tenant</TableHead>
+          <TableHead>Class</TableHead>
+          <TableHead>Error</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
         {runs.map((r) => (
-          <tr key={r.id} style={{ borderTop: "1px solid var(--boop-border)" }}>
-            <td style={td}>{r.started_at.slice(0, 16).replace("T", " ")}</td>
-            <td style={td}>
-              <Link href={`/runs/${encodeURIComponent(r.id)}`} style={{ color: "var(--boop-accent)" }}>
+          <TableRow key={r.id}>
+            <TableCell className="tabular-nums">{r.started_at.slice(0, 16).replace("T", " ")}</TableCell>
+            <TableCell>
+              <Link href={`/runs/${encodeURIComponent(r.id)}`} className={LINK}>
                 {r.owner}/{r.repo}#{r.pr_number}
               </Link>
-            </td>
-            <td style={td}>
+            </TableCell>
+            <TableCell>
               {r.tenant_id ? (
-                <Link href={`/tenants/${r.tenant_id}`} style={{ color: "var(--boop-accent)" }}>
+                <Link href={`/tenants/${r.tenant_id}`} className={LINK}>
                   {r.tenant_id}
                 </Link>
               ) : (
-                <span style={{ color: "var(--boop-fg-muted)" }}>legacy</span>
+                <span className="text-muted-foreground">legacy</span>
               )}
-            </td>
-            <td style={td}>{r.failure_class || "—"}</td>
-            <td style={{ ...td, fontFamily: "var(--boop-font-mono, monospace)", fontSize: "var(--boop-font-size-2xs)" }}>
+            </TableCell>
+            <TableCell>{r.failure_class || "—"}</TableCell>
+            <TableCell className="font-mono text-xs">
               <span title={r.error ?? ""}>
                 {r.error ? (r.error.length > 90 ? `${r.error.slice(0, 90)}…` : r.error) : "—"}
               </span>
-            </td>
-          </tr>
+            </TableCell>
+          </TableRow>
         ))}
-      </tbody>
-    </table>
+      </TableBody>
+    </Table>
   );
 }
-
-const thRow: CSSProperties = {
-  textAlign: "left",
-  color: "var(--boop-fg-muted)",
-  fontSize: "var(--boop-font-size-2xs)",
-  textTransform: "uppercase",
-  letterSpacing: "0.06em",
-};
-const th: CSSProperties = { padding: "6px 8px" };
-const td: CSSProperties = { padding: "6px 8px" };
 
 export default async function SystemPage() {
   const api = await adminApi();
@@ -202,22 +218,11 @@ export default async function SystemPage() {
   const now = data?.now;
   const analysis = data?.analysis_conditions;
   return (
-    <div
-      style={{
-        padding: "var(--boop-gutter)",
-        maxWidth: 1280,
-        display: "flex",
-        flexDirection: "column",
-        gap: "var(--boop-spacing-xl)",
-      }}
-    >
-      {error ? (
-        <p style={{ color: "var(--boop-blocking)", fontSize: "var(--boop-font-size-sm)" }}>
-          Failed to load: {error}
-        </p>
-      ) : null}
+    <div className="mx-auto flex w-full max-w-7xl flex-col gap-8 p-[var(--boop-gutter)]">
+      {error ? <p className="text-sm text-tier-blocking">Failed to load: {error}</p> : null}
+
       {now ? (
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 200px), 1fr))", gap: 10 }}>
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,200px),1fr))] gap-2.5">
           <KpiCard label="Pending runs" value={String(now.pending_runs)} />
           <KpiCard label="Running runs" value={String(now.running_runs)} />
           <KpiCard label="Runs last hour" value={String(now.runs_last_hour)} />
@@ -233,41 +238,43 @@ export default async function SystemPage() {
         </div>
       ) : null}
 
-      <Surface header={<SurfaceHeaderTitle title="Stuck runs" subtitle="Running with no heartbeat past the reconciler's 1h orphan grace" />}>
+      <Surface
+        header={
+          <SurfaceHeaderTitle
+            title="Stuck runs"
+            subtitle="Running with no heartbeat past the reconciler's 1h orphan grace"
+          />
+        }
+      >
         <StuckRunsPanel runs={data?.stuck_runs ?? []} />
       </Surface>
 
-      <Surface header={<SurfaceHeaderTitle title="Performance" subtitle="Completed (succeeded | failed) runs only" />}>
-        <div style={{ display: "flex", flexDirection: "column", gap: "var(--boop-spacing-lg)" }}>
-          <div style={{ display: "flex", gap: "var(--boop-spacing-xl)", flexWrap: "wrap" }}>
-            <div>
-              <div style={{ fontSize: "var(--boop-font-size-2xs)", color: "var(--boop-fg-muted)", textTransform: "uppercase", letterSpacing: "0.06em" }}>7d p50 / p95</div>
-              <div style={{ fontSize: "var(--boop-font-size-sm)", fontWeight: 550 }}>
-                {percentile(data?.performance.window_7d.duration_p50_ms)} / {percentile(data?.performance.window_7d.duration_p95_ms)}
-              </div>
-            </div>
-            <div>
-              <div style={{ fontSize: "var(--boop-font-size-2xs)", color: "var(--boop-fg-muted)", textTransform: "uppercase", letterSpacing: "0.06em" }}>30d p50 / p95</div>
-              <div style={{ fontSize: "var(--boop-font-size-sm)", fontWeight: 550 }}>
-                {percentile(data?.performance.window_30d.duration_p50_ms)} / {percentile(data?.performance.window_30d.duration_p95_ms)}
-              </div>
-            </div>
-            <div>
-              <div style={{ fontSize: "var(--boop-font-size-2xs)", color: "var(--boop-fg-muted)", textTransform: "uppercase", letterSpacing: "0.06em" }}>Success rate 30d</div>
-              <div style={{ fontSize: "var(--boop-font-size-sm)", fontWeight: 550 }}>
-                {data?.performance.window_30d.completed_runs
-                  ? `${Math.round((data.performance.window_30d.success_rate ?? 0) * 100)}%`
-                  : "insufficient data"}
-              </div>
-            </div>
-          </div>
-          <p style={{ margin: 0, color: "var(--boop-fg-faint)", fontSize: "var(--boop-font-size-2xs)" }}>
+      <Surface
+        header={<SurfaceHeaderTitle title="Performance" subtitle="Completed (succeeded | failed) runs only" />}
+      >
+        <div className="flex flex-col gap-6">
+          <dl className="m-0 flex flex-wrap gap-8">
+            <Figure label="7d p50 / p95">
+              {percentile(data?.performance.window_7d.duration_p50_ms)} /{" "}
+              {percentile(data?.performance.window_7d.duration_p95_ms)}
+            </Figure>
+            <Figure label="30d p50 / p95">
+              {percentile(data?.performance.window_30d.duration_p50_ms)} /{" "}
+              {percentile(data?.performance.window_30d.duration_p95_ms)}
+            </Figure>
+            <Figure label="Success rate 30d">
+              {data?.performance.window_30d.completed_runs
+                ? `${Math.round((data.performance.window_30d.success_rate ?? 0) * 100)}%`
+                : "insufficient data"}
+            </Figure>
+          </dl>
+          <p className="m-0 text-xs text-muted-foreground">
             {data?.performance.window_7d.completed_runs ?? 0} completed runs (7d) ·{" "}
             {data?.performance.window_30d.completed_runs ?? 0} (30d) · percentiles need 10 completed runs and a
             recorded end
           </p>
           {data?.performance.window_30d.completed_runs ? (
-            <BudgetBar pct={Math.round(((data.performance.window_30d.success_rate ?? 0)) * 100)} />
+            <BudgetBar pct={Math.round((data.performance.window_30d.success_rate ?? 0) * 100)} />
           ) : null}
           <FailureClassTable rows={data?.performance.failure_classes ?? []} />
         </div>
@@ -297,30 +304,19 @@ export default async function SystemPage() {
         }
       >
         {analysis && analysis.sampled_runs > 0 ? (
-          <div style={{ display: "flex", gap: "var(--boop-spacing-xl)", flexWrap: "wrap" }}>
-            <div>
-              <div style={{ fontSize: "var(--boop-font-size-2xs)", color: "var(--boop-fg-muted)", textTransform: "uppercase", letterSpacing: "0.06em" }}>Median repo size</div>
-              <div style={{ fontSize: "var(--boop-font-size-sm)", fontWeight: 550 }}>
-                {analysis.median_repo_size_bytes != null ? fmtBytes(analysis.median_repo_size_bytes) : "—"}
-              </div>
-            </div>
-            <div>
-              <div style={{ fontSize: "var(--boop-font-size-2xs)", color: "var(--boop-fg-muted)", textTransform: "uppercase", letterSpacing: "0.06em" }}>Codegraph live</div>
-              <div style={{ fontSize: "var(--boop-font-size-sm)", fontWeight: 550 }}>
-                {Math.round(analysis.codegraph_initialized_rate * 100)}%
-              </div>
-            </div>
-            <div>
-              <div style={{ fontSize: "var(--boop-font-size-2xs)", color: "var(--boop-fg-muted)", textTransform: "uppercase", letterSpacing: "0.06em" }}>Median index time</div>
-              <div style={{ fontSize: "var(--boop-font-size-sm)", fontWeight: 550 }}>
-                {analysis.median_codegraph_index_ms != null ? `${(analysis.median_codegraph_index_ms / 1000).toFixed(1)}s` : "—"}
-              </div>
-            </div>
-          </div>
+          <dl className="m-0 flex flex-wrap gap-8">
+            <Figure label="Median repo size">
+              {analysis.median_repo_size_bytes != null ? fmtBytes(analysis.median_repo_size_bytes) : "—"}
+            </Figure>
+            <Figure label="Codegraph live">{Math.round(analysis.codegraph_initialized_rate * 100)}%</Figure>
+            <Figure label="Median index time">
+              {analysis.median_codegraph_index_ms != null
+                ? `${(analysis.median_codegraph_index_ms / 1000).toFixed(1)}s`
+                : "—"}
+            </Figure>
+          </dl>
         ) : (
-          <p style={{ color: "var(--boop-fg-muted)", fontSize: "var(--boop-font-size-sm)", margin: 0 }}>
-            {"Greyed: no runs have posted run_stats yet, so there is nothing honest to show."}
-          </p>
+          <p className={EMPTY}>Greyed: no runs have posted run_stats yet, so there is nothing honest to show.</p>
         )}
       </Surface>
 

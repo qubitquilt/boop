@@ -3,8 +3,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Button,
+  Checkbox,
   CodeBlock,
   CodeBlockContent,
+  Label,
   ScrollTextIcon,
   Select,
   SelectContent,
@@ -194,7 +196,7 @@ export function RunLogViewer({ runId, running }: { runId: string; running: boole
 
   if (mode === "poll-fallback") {
     return (
-      <p style={{ color: "var(--boop-fg-muted)", fontSize: "var(--boop-font-size-sm)" }} data-testid="log-fallback">
+      <p className="text-sm text-muted-foreground" data-testid="log-fallback">
         Live log stream unavailable in this environment - run progress keeps polling; the persisted log appears here
         when the run ends.
       </p>
@@ -203,8 +205,8 @@ export function RunLogViewer({ runId, running }: { runId: string; running: boole
 
   if (error) {
     return (
-      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-        <p style={{ color: "var(--boop-fg-muted)", fontSize: "var(--boop-font-size-sm)" }}>{error}</p>
+      <div className="flex flex-col gap-2">
+        <p className="text-sm text-muted-foreground">{error}</p>
         <Button size="sm" onClick={loadArtifact}>
           Retry
         </Button>
@@ -214,7 +216,7 @@ export function RunLogViewer({ runId, running }: { runId: string; running: boole
 
   if (mode === "stream" && lines.length === 0) {
     return (
-      <p style={{ color: "var(--boop-fg-muted)", fontSize: "var(--boop-font-size-sm)" }} data-testid="log-live">
+      <p className="text-sm text-muted-foreground" data-testid="log-live">
         {streamWaiting ? "Waiting for the Job's pod to schedule…" : "Streaming live output…"}
       </p>
     );
@@ -250,10 +252,12 @@ export function RunLogViewer({ runId, running }: { runId: string; running: boole
               </SelectContent>
             </Select>
             <span className="text-xs text-muted-foreground">{live ? "live" : `${filtered.length} lines`}</span>
-            <label className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-              <input type="checkbox" checked={follow} onChange={(event) => setFollow(event.target.checked)} />
-              Follow
-            </label>
+            <div className="inline-flex items-center gap-1.5">
+              <Checkbox id="log-follow" checked={follow} onCheckedChange={(v) => setFollow(v === true)} />
+              <Label htmlFor="log-follow" className="text-xs text-muted-foreground">
+                Follow
+              </Label>
+            </div>
             {visibleStart > 0 && (
               <Button size="sm" onClick={() => setShown((shownCount) => shownCount + RENDER_CAP)}>
                 Load earlier ({visibleStart} hidden)
@@ -266,12 +270,8 @@ export function RunLogViewer({ runId, running }: { runId: string; running: boole
                 line.kind === "json" ? (
                   <span
                     key={visibleStart + index}
-                    className="block"
-                    style={{
-                      color: line.level === "ERROR" ? "var(--boop-blocking)" : "var(--boop-fg-soft)",
-                      fontWeight: line.level === "ERROR" ? 600 : 400,
-                      background: line.level === "ERROR" ? "var(--boop-blocking-bg)" : undefined,
-                    }}
+                    data-level={line.level}
+                    className="block text-muted-foreground data-[level=ERROR]:bg-tier-blocking-bg data-[level=ERROR]:font-semibold data-[level=ERROR]:text-tier-blocking"
                   >
                     <span className="text-muted-foreground">[{line.stage || "??"}] </span>
                     {line.msg}
