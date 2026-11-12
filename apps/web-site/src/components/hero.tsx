@@ -31,7 +31,7 @@ export function Hero() {
               src="/assets/boop-default-600.png"
               alt="Boop, the pug, holding a PR check"
               width={600}
-              height={654}
+              height={655}
             />
           </picture>
         </div>
