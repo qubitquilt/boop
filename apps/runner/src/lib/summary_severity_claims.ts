@@ -36,6 +36,7 @@
 // shipping a false presence claim.
 
 import type { Finding } from "../types.ts";
+import { stripLeadingChars, stripTrailingChars } from "./strings.ts";
 
 // The number words the count grammar accepts. `both` is here because a
 // TL;DR often says "both blocking bugs"; the noun still has to follow,
@@ -72,7 +73,7 @@ const COUNT_CLAIM_RE = new RegExp(
 );
 
 const CONFIDENCE_LINE_RE =
-  /^([^\p{L}\p{N}\n*]*)(\*{0,2})\s*Confidence\s*:\s*(high|medium|low)(\*{0,2})(.*)$/iu;
+  /^([^\p{L}\p{N}\n*]*)(\*{0,2})[ \t]*Confidence[ \t]*:[ \t]*(high|medium|low)(\*{0,2})(.*)$/iu;
 
 const BLOCKING_ASSERTION_RE =
   /blocking\s+finding|\bblockers?\b|not safe to merge|changes requested/i;
@@ -267,7 +268,7 @@ function stripBlockingAssertion(rest: string): string {
   // (`compile.go:88`) is followed by `g`, not whitespace, so it stays
   // inside its clause instead of becoming a stray fragment.
   const parts = rest
-    .split(/\s*[—–]\s*|;\s+|,\s+|(?<=[.!?])\s+/)
+    .split(/[—–]|;[ \t\n]+|,[ \t\n]+|(?<=[.!?])[ \t\n]+/)
     .map((part) => part.trim())
     .filter(Boolean)
     .filter((part) => !BLOCKING_ASSERTION_RE.test(part));
@@ -347,7 +348,8 @@ function splitSentences(text: string): string[] {
 }
 
 function parsePathReference(raw: string): { path: string; line: number | null } | null {
-  const cleaned = raw.trim().replace(/^`|`$/g, "").replace(/[.,;:!?]+$/, "");
+  let cleaned = stripTrailingChars(stripLeadingChars(raw.trim(), "`"), "`");
+  cleaned = stripTrailingChars(cleaned, ".,;:!?");
   if (!cleaned) return null;
   const lineMatch = /^(.*):(\d+)$/.exec(cleaned);
   const path = lineMatch?.[1] ?? cleaned;

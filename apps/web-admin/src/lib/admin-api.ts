@@ -24,7 +24,7 @@ import { createAdminApi } from "@boop/api-client/admin";
 // http://localhost:8080 for local dev — see
 // docs/development.md.
 export const receiverOrigin =
-  process.env.BOOP_API_PROXY_URL ?? "http://boop-receiver:8080";
+  process.env.BOOP_API_PROXY_URL ?? "http://boop-receiver:8080"; // NOSONAR: in-cluster plain HTTP behind Traefik
 
 export async function adminApi() {
   const cookie = (await headers()).get("cookie") ?? "";

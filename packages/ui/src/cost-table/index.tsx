@@ -67,7 +67,12 @@ export const fromReportByRepo = (r: ReportByRepo): CostRow[] =>
     totalCost: b.cost_usd ?? 0,
   }));
 
-const money = (n: number) => `$${n.toFixed(4).replace(/\.?0+$/, "")}`;
+const money = (n: number) => {
+  let text = n.toFixed(4);
+  while (text.endsWith("0")) text = text.slice(0, -1);
+  if (text.endsWith(".")) text = text.slice(0, -1);
+  return `$${text}`;
+};
 const columns: {
   key: CostTableColumn;
   header: string;

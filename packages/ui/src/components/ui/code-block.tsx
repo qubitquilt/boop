@@ -198,6 +198,11 @@ const CodeBlockNumberedContext = React.createContext(false);
  * A string child is split into lines when `lineNumbers` is set. A child
  * list of `CodeBlockLine` is numbered too: the counter advances once per
  * line, so a wrapped line keeps a single number.
+ *
+ * The `pre` is a scrollable region, so it keeps a tab stop and carries
+ * the `region` role for keyboard users (WCAG 2.1.1). Callers name it
+ * with `aria-label` or `aria-labelledby`: an unnamed region is not a
+ * landmark, and a fixed name on every block would be indistinguishable.
  */
 function CodeBlockContent({
   className,
@@ -218,6 +223,7 @@ function CodeBlockContent({
       data-wrap={wrap || undefined}
       data-numbered={lineNumbers || undefined}
       dir="ltr"
+      role="region"
       tabIndex={0}
       style={{ counterReset: `line ${startLine - 1}`, ...style }}
       className={cn(

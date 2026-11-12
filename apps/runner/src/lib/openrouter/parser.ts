@@ -53,6 +53,7 @@
 //      identical to a genuinely empty completion.
 
 import type { Review } from "../../types.ts";
+import { stripLeadingChars, stripTrailingChars } from "../strings.ts";
 
 /**
  * parseReviewOutput extracts the structured SUMMARY / INLINE
@@ -601,7 +602,7 @@ function digitPrefix(s: string): number {
 // fence a "one-liner".
 function parseInlineJsonLine(raw: string): Review["inlineComments"][number] | null {
   let s = raw.trim();
-  s = s.replace(/^`+/, "").replace(/`+$/, "").trim();
+  s = stripTrailingChars(stripLeadingChars(s, "`"), "`").trim();
   // Absorb a stray markdown bullet (`- {...}` / `* {...}`); a model that
   // formats the list loses the comment otherwise.
   s = s.replace(/^[-*]\s+/, "").trim();
@@ -697,13 +698,13 @@ function looksLikeReviewShape(s: string): { ok: true } | { ok: false; reason: st
   if (!s) {
     return { ok: false, reason: "summary empty" };
   }
-  if (/\\n"\s*\+\s*\n/.test(s) || /^\s*\+[ \t]+"/m.test(s)) {
+  if (/\\n"\s*\+\s*\n/.test(s) || /^[ \t]*\+[ \t]+"/m.test(s)) {
     return { ok: false, reason: "JS string-concat echo" };
   }
-  if (/^\s*\$ git /m.test(s) && !/^##/m.test(s)) {
+  if (/^[ \t]*\$ git /m.test(s) && !/^##/m.test(s)) {
     return { ok: false, reason: "shell transcript (no markdown heading)" };
   }
-  if (/^\s*Error: /m.test(s) && !/^##/m.test(s)) {
+  if (/^[ \t]*Error: /m.test(s) && !/^##/m.test(s)) {
     return { ok: false, reason: "raw error string (no markdown heading)" };
   }
   if (/^>\s*build\s*·/m.test(s) && !/^##/m.test(s)) {

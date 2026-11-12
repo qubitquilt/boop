@@ -95,6 +95,24 @@ describe("code block", () => {
     expect(html).not.toContain("counter-increment");
     expect(html).not.toContain('aria-hidden="true"');
   });
+
+  test("names the scrollable region from the caller", () => {
+    const html = renderToStaticMarkup(
+      <CodeBlockContent aria-label="Run log">line</CodeBlockContent>,
+    );
+
+    expect(html).toContain('role="region"');
+    expect(html).toContain('aria-label="Run log"');
+  });
+
+  test("does not attach a shared default region name", () => {
+    // The trailing props spread would mask a restored default when a
+    // caller supplies its own label, so this case omits the label.
+    const html = renderToStaticMarkup(<CodeBlockContent>line</CodeBlockContent>);
+
+    expect(html).toContain('role="region"');
+    expect(html).not.toContain("aria-label=");
+  });
 });
 
 // The copy control has three ways to fail, and only one of them arrives

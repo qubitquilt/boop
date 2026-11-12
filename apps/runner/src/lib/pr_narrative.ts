@@ -388,7 +388,6 @@ async function callNarrativeLlm(
 ): Promise<string | null> {
   const model =
     deps.walkthroughModel ||
-    (ctx.agentSettings ? null : null) ||
     stripOpenRouterPrefix(ctx.openrouterModel || "");
   if (!model) return null;
   const toolsOn = toolsAvailable(ctx, deps);

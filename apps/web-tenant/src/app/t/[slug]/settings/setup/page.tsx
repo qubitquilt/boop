@@ -66,7 +66,7 @@ export default function SetupSettingsPage(props: {
 
   useEffect(() => {
     let alive = true;
-    (async () => {
+    void (async () => {
       try {
         const config = await tenantApi().tenantConfig(slug);
         if (!alive) return;

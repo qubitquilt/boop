@@ -133,7 +133,9 @@ export async function loadRepoContext(
     });
   }
 
-  const candidates = listed.filter(isRepoSkillPath).sort();
+  const candidates = listed
+    .filter(isRepoSkillPath)
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   const skills: RepoContext["skills"] = [];
   let omitted = 0;
   let budget = REPO_CONTEXT_MAX_CHARS - (agentsMd?.length ?? 0);

@@ -97,11 +97,7 @@ describe("tenant page metadata coverage", () => {
     const stale = Object.keys(EXPECTED_TITLE).filter(
       (route) => !routes.has(route),
     );
-    if (stale.length > 0) {
-      throw new Error(
-        `Remove expectations for deleted routes: ${stale.join(", ")}`,
-      );
-    }
+    expect(stale.length === 0 ? "none" : stale.join(", ")).toBe("none");
   });
 
   test("the fallback is only reachable for paths the shell does not own", () => {

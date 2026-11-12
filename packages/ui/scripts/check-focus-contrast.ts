@@ -214,7 +214,7 @@ async function paintedRingWidth(control: Locator): Promise<number | null> {
     layers.push(shadow.slice(start).trim());
     let width = 0;
     for (const layer of layers) {
-      const lengths = layer.replace(/(?:rgba?|oklab|oklch|color)\([^)]*\)/gi, "").match(/-?[\d.]+px/g) ?? [];
+      const lengths = layer.replace(/(?:rgba?|oklab|oklch|color)\([^)]*\)/gi, "").match(/-?\d+(?:\.\d+)?px/g) ?? [];
       if (lengths.length < 4) continue;
       const spread = Number.parseFloat(lengths[3] ?? "0");
       if (spread > width) width = spread;

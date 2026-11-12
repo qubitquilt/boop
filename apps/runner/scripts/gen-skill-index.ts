@@ -103,7 +103,7 @@ function parseFrontmatter(raw: string): Record<string, string> {
       out[key] += " " + line.trim();
       continue;
     }
-    const kv = line.match(/^([a-zA-Z_-]+):\s*(.*)$/);
+    const kv = line.match(/^([a-zA-Z_-]+):[ \t]*(.*)$/);
     if (kv) {
       key = kv[1];
       out[key] = kv[2].trim().replace(/^["'>]+|["']$/g, "").trim();

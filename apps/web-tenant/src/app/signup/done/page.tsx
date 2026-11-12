@@ -98,7 +98,7 @@ function DoneInner() {
         }
       }
     };
-    tick();
+    void tick();
     return () => {
       cancelled = true;
       controller.abort();

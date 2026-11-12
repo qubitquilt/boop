@@ -270,7 +270,7 @@ export function proseLines(text: string): string[] {
     if (inFence) continue;
     const masked = raw
       .replace(/`[^`]*`/g, " CODE ")
-      .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+      .replace(/(?:!\[|\[)([^\]]*)\]\([^)]*\)/g, "$1")
       .replace(/https?:\/\/\S+/g, " URL ");
     out.push(masked);
   }

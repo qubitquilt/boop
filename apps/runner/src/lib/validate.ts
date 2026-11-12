@@ -70,7 +70,7 @@ import type {
 // The revision note applyVerdicts appends to a revised finding's
 // body. Stripped before re-appending so a finding that passes
 // through two meta-review passes does not accumulate notes.
-const REVISION_ANNOTATION = /\n*\(severity revised by challenge pass:[^\n]*\)\s*$/;
+const REVISION_ANNOTATION = /\n*\(severity revised by challenge pass:[^\n]*\)[ \t]*$/;
 function stripRevisionAnnotation(body: string): string {
   return body.replace(REVISION_ANNOTATION, "");
 }

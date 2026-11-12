@@ -55,6 +55,7 @@ import { isSetupManifestPath } from "./setup.ts";
 import { tokenadeLookup, type TokenadeCaller, type TokenadeSymbolRef } from "./tokenade_index.ts";
 import { callerView, type CallersStatus } from "./tokenade_callers.ts";
 import { FLAG_CODE_HISTORY, isEnabled } from "./flags.ts";
+import { stripLeadingChars, stripTrailingChars } from "./strings.ts";
 import { buildReadLearningsTool } from "./learnings_tools.ts";
 import { markAllRead, markPathOpened, markPathRead } from "./reading_coverage.ts";
 import { deniedFixPathReason } from "./autofix_select.ts";
@@ -323,14 +324,17 @@ function assertFixerGitSurface(cmd: string): void {
     const tokens = tokenizeForGuard(segment);
     for (let i = 0; i < tokens.length; i++) {
       const raw = tokens[i]!;
-      const stripped = raw.replace(/^[$(`&|;)'"]+/, "").replace(/[$(`&|;)'"]+$/, "");
+      const stripped = stripTrailingChars(
+        stripLeadingChars(raw, "$(`&|;)'\""),
+        "$(`&|;)'\"",
+      );
       if (stripped !== "git") continue;
       // The verb candidate: the next token that is not a flag
       // (`git -c foo=bar status` is refused at `-c`'s value — the
       // fixer needs no one-shot config).
       let verb: string | null = null;
       for (let j = i + 1; j < tokens.length; j++) {
-        const t = tokens[j]!.replace(/^["']+/, "").replace(/["']+$/, "");
+        const t = stripTrailingChars(stripLeadingChars(tokens[j]!, "\"'"), "\"'");
         if (t.startsWith("-")) continue;
         verb = t;
         break;
@@ -615,9 +619,9 @@ function scopePaths(
   const clean = scope.filter((s) => typeof s === "string" && s.length > 0);
   if (clean.length === 0) return null;
   if (!requested) return [...clean];
-  const wanted = requested.replace(/\/+$/, "");
+  const wanted = stripTrailingChars(requested, "/");
   return clean.filter((s) => {
-    const candidate = s.replace(/\/+$/, "");
+    const candidate = stripTrailingChars(s, "/");
     if (candidate === wanted) return true;
     // The request is a directory holding the scope entry.
     if (candidate.startsWith(`${wanted}/`)) return true;

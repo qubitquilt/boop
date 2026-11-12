@@ -340,6 +340,11 @@ function menuRankedForType(
 // so the walkthrough only needs orientation, not the full prose.
 const BRIEF_WALKTHROUGH_CHARS = 1200;
 
+// The boundary for the excerpt cut is any whitespace, not only a
+// space: a walkthrough that lists paths one per line would otherwise
+// keep a token sliced in half at the 1,200-character mark.
+const WHITESPACE_RE = /\s/;
+
 // buildExpertBrief produces the deterministic per-skill
 // handoff: the facet tap (the skill's one-line description from
 // the registry), the skill's priority in the panel, and a
@@ -373,9 +378,33 @@ export function buildExpertBrief(
   } else {
     const excerpt =
       wt.length > BRIEF_WALKTHROUGH_CHARS
-        ? wt.slice(0, BRIEF_WALKTHROUGH_CHARS).replace(/\s+\S*$/, "") + " …"
+        ? (() => {
+            const head = wt.slice(0, BRIEF_WALKTHROUGH_CHARS);
+            const trimmed = head.trimEnd();
+            // With trailing whitespace the cut already sits on a word
+            // boundary; otherwise drop the partial last token.
+            if (trimmed.length !== head.length) return `${trimmed} …`;
+            let boundary = -1;
+            for (let i = trimmed.length - 1; i >= 0; i -= 1) {
+              if (WHITESPACE_RE.test(trimmed[i]!)) {
+                boundary = i;
+                break;
+              }
+            }
+            // No boundary means the whole head is one token. A cut
+            // token is worse than no excerpt: the expert would read a
+            // path or identifier that does not exist as if it did.
+            if (boundary <= 0) return "";
+            return `${trimmed.slice(0, boundary)} …`;
+          })()
         : wt;
-    lines.push("Walkthrough excerpt (orientation only):", "", excerpt);
+    if (excerpt) {
+      lines.push("Walkthrough excerpt (orientation only):", "", excerpt);
+    } else {
+      lines.push(
+        "Walkthrough: excerpt omitted (no token boundary within the first 1,200 characters); read the diff directly for orientation.",
+      );
+    }
   }
   return lines.join("\n");
 }

@@ -383,7 +383,7 @@ function parseEslint(stdout: string, rebase?: (p: string) => string): Finding[] 
   ESLINT_COMPACT_RE.lastIndex = 0;
   while ((m = ESLINT_COMPACT_RE.exec(stdout)) !== null) {
     const [, rawPath, lineStr, colStr, severity, message, rule] = m;
-    const line = parseInt(lineStr ?? "", 10);
+    const line = Number.parseInt(lineStr ?? "", 10);
     if (!rawPath || !severity || !message || !Number.isInteger(line) || line <= 0) continue;
     const path = rebase ? rebase(rawPath) : rawPath;
     findings.push({

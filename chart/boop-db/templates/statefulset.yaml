@@ -46,6 +46,9 @@ spec:
       labels:
         app: boop-db
     spec:
+      # Postgres never calls the Kubernetes API; a mounted token would
+      # only be a credential a compromise could steal.
+      automountServiceAccountToken: false
       containers:
         - name: postgres
           image: {{ .Values.image }}

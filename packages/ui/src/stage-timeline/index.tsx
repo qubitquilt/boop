@@ -118,7 +118,7 @@ function stageMs(stage: StageTimelineStage): number | null {
   if (typeof stage.duration_ms === "number") return stage.duration_ms;
   const start = Date.parse(stage.started_at);
   if (Number.isNaN(start)) return null;
-  const end = stage.ended_at ? Date.parse(stage.ended_at) : NaN;
+  const end = stage.ended_at ? Date.parse(stage.ended_at) : Number.NaN;
   if (Number.isNaN(end)) return null;
   return end - start;
 }
@@ -325,7 +325,7 @@ export function StageTimeline({
         const stageEnd = stage.ended_at
           ? Date.parse(stage.ended_at)
           : terminal
-            ? NaN
+            ? Number.NaN
             : t1;
         const elapsed =
           Number.isNaN(start) || Number.isNaN(stageEnd) ? null : Math.max(0, stageEnd - start);
@@ -455,7 +455,7 @@ export function StageTimeline({
                   </TraceCollapsibleTrigger>
                   <TraceCollapsibleContent>
                     <CodeBlock size="sm">
-                      <CodeBlockContent wrap className="max-h-60">
+                      <CodeBlockContent wrap className="max-h-60" aria-label={`${stage.stage} meta`}>
                         {prettyMeta(stage.meta)}
                       </CodeBlockContent>
                     </CodeBlock>

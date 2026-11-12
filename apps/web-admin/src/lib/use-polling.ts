@@ -83,7 +83,7 @@ export function usePolling<T>(
         timer = setTimeout(tick, intervalMs * 2);
       }
     };
-    tick();
+    void tick();
 
     return () => {
       cancelled = true;

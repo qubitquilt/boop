@@ -23,6 +23,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 
 import type { Deps, StreamSink } from "../types.ts";
+import { stripTrailingChars } from "./strings.ts";
 
 // The summary digest's hard cap (ticket scope 1). When the rendered
 // markdown exceeds it, the file is cut and a truncation marker is
@@ -49,7 +50,7 @@ function capUtf8Bytes(text: string, max: number): string {
   if (buf.length <= max) return text;
   const marker = Buffer.from(TRUNCATION_MARKER, "utf8");
   const keep = buf.subarray(0, Math.max(0, max - marker.length));
-  const cut = keep.toString("utf8").replace(/\uFFFD+$/, "");
+  const cut = stripTrailingChars(keep.toString("utf8"), "\uFFFD");
   return cut + TRUNCATION_MARKER;
 }
 

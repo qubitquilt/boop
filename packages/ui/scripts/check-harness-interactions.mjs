@@ -25,7 +25,10 @@ try {
     if (!reached || !focusEvents.includes("toggle-group")) throw new Error(`${theme}: Tab did not forward focus through group to first item`);
     await page.keyboard.press("ArrowRight");
     await items.nth(1).waitFor({ state: "visible" });
-    await page.waitForFunction(() => document.activeElement === document.querySelectorAll('[data-slot="toggle-group-item"]')[1]);
+    await page.waitForFunction(() => {
+      const second = document.querySelectorAll('[data-slot="toggle-group-item"]')[1];
+      return document.activeElement === second;
+    });
     await page.keyboard.press("Space");
     await page.waitForFunction(() => document.querySelectorAll('[data-slot="toggle-group-item"]')[1]?.getAttribute("aria-checked") === "true");
     console.log(`${theme}: Tab root -> first radio; ArrowRight -> second radio; Space -> aria-checked=true`);

@@ -18,6 +18,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { assertSafeRef, assertSafeSha } from "./security.ts";
 import { lfsPathsFromDiff, pullLfsPaths, pullLfsAll } from "./lfs.ts";
+import { stripTrailingChars } from "./strings.ts";
 import type { Ctx, CleanupRegistry, Deps, FsLike, ExecFileLike, ReviewDeltaStatus } from "../types.ts";
 
 export function createCleanupRegistry(opts: { errlog: (stage: string, msg: string, extra?: Record<string, unknown>) => void }): CleanupRegistry {
@@ -587,7 +588,7 @@ export function postProcessRangeDiff(raw: string): string {
     // its file/hunk header but the outer marker is not part of the
     // path.
     if (isFileHeader || isHunkHeader) {
-      out.push(line.replace(/^\s*[-+ ]?\s*(##|@@)/, "$1").trimStart());
+      out.push(line.replace(/^[ \t]*[-+ ]?[ \t]*(##|@@)/, "$1").trimStart());
       continue;
     }
     // A diff-of-diffs line has a four-column status prefix and then
@@ -743,7 +744,7 @@ export function normalizeRepoPath(path: string): string {
   let p = (path || "").trim();
   while (p.startsWith("./")) p = p.slice(2);
   while (p.startsWith("/")) p = p.slice(1);
-  return p.replace(/\/+$/, "");
+  return stripTrailingChars(p, "/");
 }
 
 // reviewDelta computes the range-diff described above. It is

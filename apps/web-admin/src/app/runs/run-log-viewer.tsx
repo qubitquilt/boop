@@ -165,11 +165,17 @@ export function RunLogViewer({ runId, running }: { runId: string; running: boole
   }, [running, mode, runId, streamEpoch, loadArtifact]);
 
   const stages = useMemo(
-    () => [...new Set(lines.map((l) => (l.kind === "json" ? l.stage : "")).filter(Boolean))].sort(),
+    () =>
+      [...new Set(lines.map((l) => (l.kind === "json" ? l.stage : "")).filter(Boolean))].sort(
+        (a, b) => a.localeCompare(b),
+      ),
     [lines],
   );
   const levels = useMemo(
-    () => [...new Set(lines.map((l) => (l.kind === "json" ? l.level : "")).filter(Boolean))].sort(),
+    () =>
+      [...new Set(lines.map((l) => (l.kind === "json" ? l.level : "")).filter(Boolean))].sort(
+        (a, b) => a.localeCompare(b),
+      ),
     [lines],
   );
 
@@ -265,7 +271,7 @@ export function RunLogViewer({ runId, running }: { runId: string; running: boole
             )}
           </div>
           <CodeBlock size="sm">
-            <CodeBlockContent ref={bodyRef} data-testid="log-lines" wrap className="max-h-120 bg-background text-xs">
+            <CodeBlockContent ref={bodyRef} data-testid="log-lines" wrap className="max-h-120 bg-background text-xs" aria-label="Run log">
               {visible.map((line, index) =>
                 line.kind === "json" ? (
                   <span

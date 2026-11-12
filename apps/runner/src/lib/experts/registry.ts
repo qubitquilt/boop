@@ -214,5 +214,5 @@ export function skillsForBucket(bucket: "correctness" | "pattern"): string[] {
   return SKILL_INDEX
     .filter((s) => s.bucket === bucket)
     .map((s) => s.name)
-    .sort();
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }

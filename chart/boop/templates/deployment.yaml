@@ -23,6 +23,10 @@ spec:
         app.kubernetes.io/component: receiver
     spec:
       serviceAccountName: {{ include "boop.serviceAccountName" . }}
+      # The receiver creates a Job per webhook, so it needs the
+      # projected token. The chart's ServiceAccount, Role, and
+      # RoleBinding scope what that token may do.
+      automountServiceAccountToken: true
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
@@ -191,9 +195,11 @@ spec:
             requests:
               cpu: {{ .Values.resources.requests.cpu }}
               memory: {{ .Values.resources.requests.memory }}
+              ephemeral-storage: {{ index .Values.resources.requests "ephemeral-storage" }}
             limits:
               cpu: {{ .Values.resources.limits.cpu }}
               memory: {{ .Values.resources.limits.memory }}
+              ephemeral-storage: {{ index .Values.resources.limits "ephemeral-storage" }}
       volumes:
         - name: data
           persistentVolumeClaim:

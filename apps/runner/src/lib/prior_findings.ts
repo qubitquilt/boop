@@ -863,9 +863,9 @@ function parseDiffForTouchedLines(diff: string): number[] {
     if (!m) continue;
     const startStr = m[1] ?? "";
     const lenStr = m[2] ?? "";
-    const start = parseInt(startStr, 10);
+    const start = Number.parseInt(startStr, 10);
     if (Number.isNaN(start)) continue;
-    const len = lenStr ? parseInt(lenStr, 10) : 1;
+    const len = lenStr ? Number.parseInt(lenStr, 10) : 1;
     for (let i = 0; i < len; i++) lines.push(start + i);
   }
   return lines;

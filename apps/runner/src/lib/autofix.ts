@@ -31,6 +31,7 @@ import {
   type Numstat,
 } from "./autofix_select.ts";
 import { runGuardedShellCommand, buildAgentTools } from "./tools.ts";
+import { stripLeadingChars, stripTrailingChars } from "./strings.ts";
 import { shipAutoFix } from "./autofix_ship.ts";
 import { availableTestsMessage } from "./setup.ts";
 import { AUTO_FIXER_FILE } from "./config.ts";
@@ -105,7 +106,11 @@ export type AutofixReport = {
 export function hasAutoFixTrailer(commitMessage: string): boolean {
   return commitMessage
     .split("\n")
-    .some((line) => line.replace(/^[ \t]+|[ \t]+$/g, "").toLowerCase() === AUTOFIX_TRAILER.toLowerCase());
+    .some(
+      (line) =>
+        stripTrailingChars(stripLeadingChars(line, " \t"), " \t").toLowerCase() ===
+        AUTOFIX_TRAILER.toLowerCase(),
+    );
 }
 
 // parseFixerReply: extract the ```boop-fix-report fenced JSON block

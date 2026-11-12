@@ -32,6 +32,7 @@ import {
 import { ALSO_FLAGGED_HEADING } from "./summary_reconcile.ts";
 import { parseAlsoFlaggedRow, parseFindingsRow } from "./table_row.ts";
 import { preExistingStampedIds } from "./preexisting.ts";
+import { stripTrailingChars } from "./strings.ts";
 import type { Finding, Review, State } from "../types.ts";
 
 export type { ReviewVerdict };
@@ -65,10 +66,12 @@ export function stripEmojiFromProse(text: string): string {
     // Trailing spaces only for the leading edge — list continuation
     // lines carry leading indentation that must survive. Mid-line
     // doubles left by a removed emoji collapse to one space.
-    return line
-      .replace(EMOJI_RE, "")
-      .replace(/(\S)[ \t]{2,}(\S)/g, "$1 $2")
-      .replace(/[ \t]+$/, "");
+    return stripTrailingChars(
+      line
+        .replace(EMOJI_RE, "")
+        .replace(/(\S)[ \t]{2,}(\S)/g, "$1 $2"),
+      " \t",
+    );
   });
   return out.join("\n");
 }
@@ -437,7 +440,7 @@ function splitSections(body: string): { preamble: string[]; sections: Section[] 
   const sections: Section[] = [];
   let current: Section | null = null;
   for (const line of lines) {
-    const m = /^##\s+(.+)$/.exec(line);
+    const m = /^##[ \t]+(.*)$/.exec(line);
     if (m?.[1] && m[1].trim() !== "") {
       current = { heading: m[1].trim(), lines: [line] };
       sections.push(current);
@@ -454,7 +457,7 @@ function joinSections(preamble: string[], sections: Section[]): string {
   const pre = preamble.join("\n").trim();
   if (pre) parts.push(pre);
   for (const s of sections) {
-    const text = s.lines.join("\n").replace(/^\n+/, "").replace(/\s+$/, "");
+    const text = s.lines.join("\n").replace(/^\n+/, "").trimEnd();
     if (text) parts.push(text);
   }
   return parts.join("\n\n");
@@ -469,7 +472,7 @@ function collapseNonIssues(section: Section): string {
     .slice(1)
     .join("\n")
     .replace(/^\n+/, "")
-    .replace(/\s+$/, "");
+    .trimEnd();
   if (!content) return "";
   return [
     "<details>",
@@ -627,7 +630,7 @@ export function unanchoredBullet(
 // the rewrite: a half-rendered table is worse than the list.
 const UNANCHORED_HEADING_RE = /^Findings without a resolved anchor$/i;
 
-const UNANCHORED_BULLET_RE = /^-\s+(.*)$/;
+const UNANCHORED_BULLET_RE = /^-[ \t]+(.*)$/;
 const UNANCHORED_ID_RE = /^`([^`]+)`\s+/;
 const UNANCHORED_PATH_RE = /^\(([^)]*)\)\s?/;
 
