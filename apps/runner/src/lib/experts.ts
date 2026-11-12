@@ -340,6 +340,11 @@ function menuRankedForType(
 // so the walkthrough only needs orientation, not the full prose.
 const BRIEF_WALKTHROUGH_CHARS = 1200;
 
+// The boundary for the excerpt cut is any whitespace, not only a
+// space: a walkthrough that lists paths one per line would otherwise
+// keep a token sliced in half at the 1,200-character mark.
+const WHITESPACE_RE = /\s/;
+
 // buildExpertBrief produces the deterministic per-skill
 // handoff: the facet tap (the skill's one-line description from
 // the registry), the skill's priority in the panel, and a
@@ -379,8 +384,14 @@ export function buildExpertBrief(
             // With trailing whitespace the cut already sits on a word
             // boundary; otherwise drop the partial last token.
             if (trimmed.length !== head.length) return `${trimmed} …`;
-            const lastSpace = trimmed.lastIndexOf(" ");
-            return `${lastSpace > 0 ? trimmed.slice(0, lastSpace) : trimmed} …`;
+            let boundary = -1;
+            for (let i = trimmed.length - 1; i >= 0; i -= 1) {
+              if (WHITESPACE_RE.test(trimmed[i]!)) {
+                boundary = i;
+                break;
+              }
+            }
+            return `${boundary > 0 ? trimmed.slice(0, boundary) : trimmed} …`;
           })()
         : wt;
     lines.push("Walkthrough excerpt (orientation only):", "", excerpt);

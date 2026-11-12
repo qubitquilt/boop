@@ -212,7 +212,7 @@ function renderViewer({
   if (error) return <p className={`${VIEWER_MUTED} text-destructive`}>{error}</p>;
   return (
     <CodeBlock size="sm" className="rounded-none border-0">
-      <CodeBlockContent data-testid="artifact-viewer" wrap>
+      <CodeBlockContent data-testid="artifact-viewer" wrap aria-label={`${name} artifact`}>
         {content}
       </CodeBlockContent>
     </CodeBlock>

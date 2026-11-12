@@ -1777,6 +1777,15 @@ test("buildExpertBrief omits the priority line when the ranked list is absent", 
   assert.match(brief, /misread/i);
 });
 
+test("buildExpertBrief cuts a newline-separated walkthrough at a token boundary", () => {
+  // 239 path lines are 1,195 characters; the 1,200-character cut lands
+  // inside the next token. A space-only boundary check kept "parti".
+  const walkthrough = `${"path\n".repeat(239)}partial-token-name`;
+  const brief = buildExpertBrief("naming-clarity", walkthrough, undefined);
+  assert.match(brief, /path …/);
+  assert.ok(!brief.includes("parti"), "the cut token is dropped whole");
+});
+
 // --- selectSkills (top-3 from the ranked skill list) -----------------------
 
 test("selectSkills caps the panel at three skills", () => {

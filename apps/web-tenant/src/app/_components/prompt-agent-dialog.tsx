@@ -259,7 +259,7 @@ function PromptDialog({
                       <CodeBlockCopyButton value={prompt.text} />
                     </CodeBlockActions>
                   </CodeBlockHeader>
-                  <CodeBlockContent wrap className="max-h-[45vh]">
+                  <CodeBlockContent wrap className="max-h-[45vh]" aria-label="Findings prompt">
                     {prompt.text}
                   </CodeBlockContent>
                 </CodeBlock>

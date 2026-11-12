@@ -95,6 +95,16 @@ describe("code block", () => {
     expect(html).not.toContain("counter-increment");
     expect(html).not.toContain('aria-hidden="true"');
   });
+
+  test("names the scrollable region from the caller, with no shared default", () => {
+    const html = renderToStaticMarkup(
+      <CodeBlockContent aria-label="Run log">line</CodeBlockContent>,
+    );
+
+    expect(html).toContain('role="region"');
+    expect(html).toContain('aria-label="Run log"');
+    expect(html).not.toContain('aria-label="Code"');
+  });
 });
 
 // The copy control has three ways to fail, and only one of them arrives

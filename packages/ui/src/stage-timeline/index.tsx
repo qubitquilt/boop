@@ -455,7 +455,7 @@ export function StageTimeline({
                   </TraceCollapsibleTrigger>
                   <TraceCollapsibleContent>
                     <CodeBlock size="sm">
-                      <CodeBlockContent wrap className="max-h-60">
+                      <CodeBlockContent wrap className="max-h-60" aria-label={`${stage.stage} meta`}>
                         {prettyMeta(stage.meta)}
                       </CodeBlockContent>
                     </CodeBlock>
