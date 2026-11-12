@@ -44,8 +44,9 @@ Secrets the chart does NOT create (you need to):
     --from-literal=BOOP_SESSION_JWT_SECRET="$(openssl rand -hex 32)" \
     --from-literal=boop-db-url='postgres://user:pass@host:5432/boop?sslmode=disable'
 
-boop-db-url comes from the boop-db chart (chart/boop-db) or a managed
-Postgres instance.
+boop-db-url above uses sslmode=disable for the in-cluster boop-db chart
+(chart/boop-db) on a trusted cluster network; for a managed Postgres
+instance, use its TLS mode (sslmode=require or stronger).
 
 GitHub App webhook must be configured to POST to:
 

@@ -33,7 +33,7 @@ chart/
         ├── pvc.yaml                    # backups PVC (templated storageClass)
         ├── deployment.yaml             # receiver Deployment + Service
         ├── ingress.yaml                # modes: none / traefik
-        ├── networkpolicy.yaml          # default-deny + allow-{dns,receiver,runner}
+        ├── networkpolicy.yaml          # default-deny + allow-{dns,receiver,runner,boop-db}
         ├── runner.yaml                 # optional long-lived runner
         └── NOTES.txt                   # post-install help
 ```
@@ -158,17 +158,26 @@ the cluster default. The `/backups` PVC (which stores daily
 `pg_dump` snapshots) pins to `ReadWriteOnce` and Retain
 reclaim (annotation, portable across K8s versions). Bump
 `backupSize` for very busy clusters where daily snapshots
-exceed 50MiB.
+exceed 50MiB. An existing SQLite deployment must migrate its
+data to Postgres before upgrading (see BOOP-398), as the
+receiver reads `BOOP_DATABASE_URL` and the chart no longer
+mounts `/data`.
 
 ## Network policy
 
 `apps/k8s/base/network-policy.yaml`'s layered default-deny +
-allow-{dns,receiver,runner} set is rendered when
+allow-{dns,receiver,runner} set and `apps/k8s/base/boop-db-netpol.yaml`'s
+`allow-boop-db-{egress,ingress}` (TCP 5432) pair are rendered when
 `.Values.networkPolicy.enabled=true`. Set `false` only on
 clusters without NetworkPolicy support (K8s < 1.8, which
 is unsupported upstream). Operators on clusters with their
 own policies can disable these and ship their own
 NetworkPolicy manifest via a separate release.
+
+`.Values.networkPolicy.dbPodLabels` defaults to `{app: boop-db}`
+to select the in-cluster `chart/boop-db` Postgres pods for
+5432 egress/ingress; set it to `{}` (or `null`) when pointing
+at a managed Postgres instance outside the cluster.
 
 The IMDS exclusion (`169.254.0.0/16 except`) in the
 allow-runner egress is the **one MUST-HAVE** — every cloud

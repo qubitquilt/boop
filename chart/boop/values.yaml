@@ -206,6 +206,11 @@ ingress:
 # only on clusters without NetworkPolicy support (pre-1.8).
 networkPolicy:
   enabled: true
+  # Pod selector labels for the in-cluster boop-db Postgres pods
+  # (mirrors apps/k8s/base/boop-db-netpol.yaml, TCP 5432). Set to {}
+  # or null when pointing at a managed Postgres instance.
+  dbPodLabels:
+    app: boop-db
 
 # Runner-on-Job. The receiver submits a per-PR Job from the
 # Job template below. Long-lived runner pods are an
