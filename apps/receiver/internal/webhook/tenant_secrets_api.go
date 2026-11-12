@@ -126,8 +126,12 @@ func (h *Handler) TenantSecretPut(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), storeQueryTimeout)
 	defer cancel()
-	enc, err := kms.Seal(ctx, h.kmsProvider, value)
+	enc, err := kms.SealTenant(ctx, h.kmsProvider, value)
 	if err != nil {
+		if errors.Is(err, kms.ErrTenantEnvelopeInput) {
+			writeValidationError(w, "value", "value must not start with "+kms.EnvelopePrefix)
+			return
+		}
 		h.logger.Warn("tenant secret encrypt", "tenant", id, "kind", kind, "err", err)
 		http.Error(w, "encrypt failed", http.StatusServiceUnavailable)
 		return

@@ -15,10 +15,12 @@ type Health struct {
 	Status string `json:"status"`
 }
 
-// Review is one row in the /api/reviews response. The receiver's
+// ReviewRow is one row in the /api/reviews response. The receiver's
 // reviews.go Review struct is the source of truth; the CLI mirrors it
-// via json tags so the names stay aligned.
-type Review struct {
+// via json tags so the names stay aligned. Named ReviewRow (not Review)
+// so it does not collide with the generated ProviderSlot constant
+// `Review`, the same way RunTelemetry avoids the generated `Telemetry`.
+type ReviewRow struct {
 	Name           string `json:"name"`
 	Namespace      string `json:"namespace"`
 	Owner          string `json:"owner,omitempty"`
@@ -37,9 +39,9 @@ type Review struct {
 
 // ReviewsResponse is the body of GET /api/reviews.
 type ReviewsResponse struct {
-	Active []Review `json:"active"`
-	Recent []Review `json:"recent"`
-	Failed []Review `json:"failed"`
+	Active []ReviewRow `json:"active"`
+	Recent []ReviewRow `json:"recent"`
+	Failed []ReviewRow `json:"failed"`
 }
 
 // Installation is one row in the /api/installations response. Mirrors

@@ -22,12 +22,15 @@ type EnvelopeStore interface {
 	UpdateTenantEncryptedBlobs(ctx context.Context, tenantID string, oldClient, oldWebhook, oldOpenRouter, client, webhook, openrouter []byte) (bool, error)
 	ListTenantSecretEncs(ctx context.Context, tenantID string) (kinds []string, encs [][]byte, err error)
 	UpdateTenantSecretEnc(ctx context.Context, tenantID, kind string, oldEnc, enc []byte) (bool, error)
+	ListProviderProfileEncs(ctx context.Context, tenantID string) (slots []string, encs [][]byte, err error)
+	UpdateProviderProfileEnc(ctx context.Context, tenantID, slot string, oldEnc, enc []byte) (bool, error)
 }
 
 // BackfillCounts is what the startup log reports.
 type BackfillCounts struct {
-	Tenants       int
-	TenantSecrets int
+	Tenants         int
+	TenantSecrets   int
+	ProviderProfile int
 }
 
 // Backfill seals every legacy plaintext blob with the active provider.
@@ -102,9 +105,34 @@ func Backfill(ctx context.Context, store EnvelopeStore, p Provider, log *slog.Lo
 				log.Warn("kms backfill: tenant secret changed concurrently; left untouched", "tenant", id, "kind", kinds[i])
 			}
 		}
+
+		slots, profEncs, err := store.ListProviderProfileEncs(ctx, id)
+		if err != nil {
+			return counts, fmt.Errorf("kms backfill: read provider profiles %s: %w", id, err)
+		}
+		for i, enc := range profEncs {
+			sealed, ok, err := sealLegacy(ctx, p, enc)
+			if err != nil {
+				return counts, fmt.Errorf("kms backfill: seal provider profile %s/%s: %w", id, slots[i], err)
+			}
+			if !ok {
+				continue
+			}
+			updated, err := store.UpdateProviderProfileEnc(ctx, id, slots[i], enc, sealed)
+			if err != nil {
+				return counts, fmt.Errorf("kms backfill: update provider profile %s/%s: %w", id, slots[i], err)
+			}
+			if updated {
+				counts.ProviderProfile++
+			} else {
+				log.Warn("kms backfill: provider profile changed concurrently; left untouched", "tenant", id, "slot", slots[i])
+			}
+		}
 	}
-	if counts.Tenants > 0 || counts.TenantSecrets > 0 {
-		log.Info("kms backfill sealed legacy plaintext", "tenants", counts.Tenants, "tenant_secrets", counts.TenantSecrets, "provider", p.Name())
+	if counts.Tenants > 0 || counts.TenantSecrets > 0 || counts.ProviderProfile > 0 {
+		log.Info("kms backfill sealed legacy plaintext",
+			"tenants", counts.Tenants, "tenant_secrets", counts.TenantSecrets,
+			"provider_profiles", counts.ProviderProfile, "provider", p.Name())
 	}
 	return counts, nil
 }
@@ -150,6 +178,18 @@ func SealedRows(ctx context.Context, store EnvelopeStore) (int, error) {
 			return 0, fmt.Errorf("kms: read tenant secrets %s: %w", id, err)
 		}
 		for _, enc := range encs {
+			if IsSealed(enc) {
+				n++
+			}
+		}
+		// Provider profile keys share the envelope, so they share the
+		// noop boot check: a sealed profile key is unreadable under noop
+		// exactly like a sealed tenant secret.
+		_, profileEncs, err := store.ListProviderProfileEncs(ctx, id)
+		if err != nil {
+			return 0, fmt.Errorf("kms: read provider profiles %s: %w", id, err)
+		}
+		for _, enc := range profileEncs {
 			if IsSealed(enc) {
 				n++
 			}

@@ -66,6 +66,22 @@ func Seal(ctx context.Context, p Provider, plaintext []byte) ([]byte, error) {
 	return out, nil
 }
 
+// ErrTenantEnvelopeInput is returned by SealTenant when tenant-supplied
+// plaintext already carries the envelope prefix.
+var ErrTenantEnvelopeInput = errors.New("kms: tenant plaintext carries the envelope prefix")
+
+// SealTenant seals tenant-supplied plaintext. Seal's IsSealed
+// short-circuit exists for stored blobs (never double-wrap a row), and
+// it would store a tenant value that merely starts with the prefix
+// verbatim. Tenant input therefore never takes that path: a value that
+// looks sealed is an error, not a blob to pass through.
+func SealTenant(ctx context.Context, p Provider, plaintext []byte) ([]byte, error) {
+	if IsSealed(plaintext) {
+		return nil, ErrTenantEnvelopeInput
+	}
+	return Seal(ctx, p, plaintext)
+}
+
 // Open reverses Seal. Under noop, a legacy blob is returned as-is so
 // dev/CI fixtures keep working. Under a real provider an unprefixed
 // blob is an error, not a silent plaintext read: the startup backfill

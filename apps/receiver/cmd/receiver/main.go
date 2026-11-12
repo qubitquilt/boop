@@ -660,6 +660,14 @@ func main() {
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleAdmin, h.TenantSecretsGet))))
 	mux.HandleFunc("PUT /api/tenants/{id}/secrets/{kind}",
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleAdmin, h.TenantSecretPut)))
+	// Tenant-owned model providers: review + optional classification.
+	// Tenant-admin only; keys are sealed before the store sees them.
+	mux.HandleFunc("GET /api/tenants/{id}/providers", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleAdmin, h.TenantProvidersGet))))
+	mux.HandleFunc("PUT /api/tenants/{id}/providers/{slot}",
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleAdmin, h.TenantProviderPut)))
+	mux.HandleFunc("DELETE /api/tenants/{id}/providers/{slot}",
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleAdmin, h.TenantProviderDelete)))
 	// BOOP-41: repos + members management. Tenant-admin
 	// only; repos reuse the onboarding core, members guard
 	// the last admin in the store (409 on the block).

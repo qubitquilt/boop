@@ -626,6 +626,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tenants/{id}/providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The tenant's model provider profiles (review and optional
+         *     classification; tenant admin). Keys are never returned — only a
+         *     fingerprint.
+         */
+        get: operations["listTenantProviders"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tenants/{id}/providers/{slot}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Create or replace one provider profile (tenant admin). The key is
+         *     encrypted before storage and never echoed. Omitting `api_key` on
+         *     an update keeps the stored key; changing the provider, base URL,
+         *     or protocol requires a new key. Profiles are stored here but not
+         *     yet consumed by review jobs (see docs/receiver.md).
+         */
+        put: operations["putTenantProvider"];
+        post?: never;
+        /** Remove one provider profile (tenant admin). */
+        delete: operations["deleteTenantProvider"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tenants/{id}/repos": {
         parameters: {
             query?: never;
@@ -2898,6 +2943,48 @@ export interface components {
             /** @description The plaintext secret; encrypted server-side (KMS envelope), never echoed back. */
             value: string;
         };
+        /** @enum {string} */
+        ProviderSlot: "review" | "classification";
+        /** @enum {string} */
+        ProviderKind: "openrouter" | "opencode" | "custom";
+        /** @enum {string} */
+        ProviderProtocol: "openai-compatible" | "anthropic-compatible";
+        TenantProviderProfileStamp: {
+            slot: components["schemas"]["ProviderSlot"];
+            provider: components["schemas"]["ProviderKind"];
+            /** @description Provider model id (for example minimax/minimax-m3 or jev-latest). */
+            model: string;
+            /** @description Custom endpoint (HTTPS, no credentials or query). */
+            base_url?: string;
+            protocol?: components["schemas"]["ProviderProtocol"];
+            /** @description Short verifiable hash of the stored key (sha256, first 12 hex); absent when the profile has no key. */
+            api_key_fingerprint?: string;
+            /** Format: date-time */
+            updated_at: string;
+            updated_by: string;
+        };
+        TenantProviderProfilesResponse: {
+            profiles: components["schemas"]["TenantProviderProfileStamp"][];
+        };
+        TenantProviderProfilePutRequest: {
+            provider: components["schemas"]["ProviderKind"];
+            /** @description Provider model id. */
+            model: string;
+            /** @description Required for a custom provider; optional endpoint override otherwise. */
+            base_url?: string;
+            /** @description Only for a custom provider; defaults to openai-compatible. */
+            protocol?: components["schemas"]["ProviderProtocol"];
+            /**
+             * @description Write-only. Encrypted server-side and never returned. Three
+             *     states: omitted keeps the stored key (required to be present
+             *     for a new openrouter/opencode profile, and whenever provider,
+             *     base_url, or protocol changes); a value encrypts and replaces
+             *     it; an empty string clears a custom endpoint's optional key
+             *     and is rejected for openrouter/opencode. Values beginning
+             *     with `boop:v2:` are rejected as a reserved envelope prefix.
+             */
+            api_key?: string;
+        };
         /** @description One tenant_repos row + onboarding state (BOOP-41). */
         TenantRepo: {
             owner: string;
@@ -4665,6 +4752,88 @@ export interface operations {
                 };
             };
             403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationFailed"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    listTenantProviders: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The provider profile stamps. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantProviderProfilesResponse"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    putTenantProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+                slot: components["schemas"]["ProviderSlot"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TenantProviderProfilePutRequest"];
+            };
+        };
+        responses: {
+            /** @description The stored profile stamp. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantProviderProfileStamp"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationFailed"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    deleteTenantProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+                slot: components["schemas"]["ProviderSlot"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             422: components["responses"]["ValidationFailed"];
             503: components["responses"]["DataLayerDisabled"];
         };

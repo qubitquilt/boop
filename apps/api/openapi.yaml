@@ -871,6 +871,66 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/providers:
+    get:
+      tags: [tenant]
+      operationId: listTenantProviders
+      summary: |
+        The tenant's model provider profiles (review and optional
+        classification; tenant admin). Keys are never returned — only a
+        fingerprint.
+      security: [{ boopSession: [] }]
+      parameters: [{ $ref: "#/components/parameters/TenantID" }]
+      responses:
+        "200":
+          description: The provider profile stamps.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantProviderProfilesResponse" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/providers/{slot}:
+    put:
+      tags: [tenant]
+      operationId: putTenantProvider
+      summary: |
+        Create or replace one provider profile (tenant admin). The key is
+        encrypted before storage and never echoed. Omitting `api_key` on
+        an update keeps the stored key; changing the provider, base URL,
+        or protocol requires a new key. Profiles are stored here but not
+        yet consumed by review jobs (see docs/receiver.md).
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { name: slot, in: path, required: true, schema: { $ref: "#/components/schemas/ProviderSlot" } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TenantProviderProfilePutRequest" }
+      responses:
+        "200":
+          description: The stored profile stamp.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantProviderProfileStamp" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+    delete:
+      tags: [tenant]
+      operationId: deleteTenantProvider
+      summary: Remove one provider profile (tenant admin).
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { name: slot, in: path, required: true, schema: { $ref: "#/components/schemas/ProviderSlot" } }
+      responses:
+        "204": { description: Deleted. }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
   /api/tenants/{id}/repos:
     get:
       tags: [tenant]
@@ -4049,6 +4109,65 @@ components:
         value:
           type: string
           description: The plaintext secret; encrypted server-side (KMS envelope), never echoed back.
+    ProviderSlot:
+      type: string
+      enum: [review, classification]
+    ProviderKind:
+      type: string
+      enum: [openrouter, opencode, custom]
+    ProviderProtocol:
+      type: string
+      enum: [openai-compatible, anthropic-compatible]
+    TenantProviderProfileStamp:
+      type: object
+      required: [slot, provider, model, updated_at, updated_by]
+      properties:
+        slot: { $ref: "#/components/schemas/ProviderSlot" }
+        provider: { $ref: "#/components/schemas/ProviderKind" }
+        model:
+          type: string
+          description: Provider model id (for example minimax/minimax-m3 or jev-latest).
+        base_url:
+          type: string
+          description: Custom endpoint (HTTPS, no credentials or query).
+        protocol: { $ref: "#/components/schemas/ProviderProtocol" }
+        api_key_fingerprint:
+          type: string
+          description: Short verifiable hash of the stored key (sha256, first 12 hex); absent when the profile has no key.
+        updated_at: { type: string, format: date-time }
+        updated_by: { type: string }
+    TenantProviderProfilesResponse:
+      type: object
+      required: [profiles]
+      properties:
+        profiles:
+          type: array
+          items: { $ref: "#/components/schemas/TenantProviderProfileStamp" }
+    TenantProviderProfilePutRequest:
+      type: object
+      required: [provider, model]
+      properties:
+        provider: { $ref: "#/components/schemas/ProviderKind" }
+        model:
+          type: string
+          description: Provider model id.
+        base_url:
+          type: string
+          description: Required for a custom provider; optional endpoint override otherwise.
+        protocol:
+          allOf:
+            - { $ref: "#/components/schemas/ProviderProtocol" }
+          description: Only for a custom provider; defaults to openai-compatible.
+        api_key:
+          type: string
+          description: |
+            Write-only. Encrypted server-side and never returned. Three
+            states: omitted keeps the stored key (required to be present
+            for a new openrouter/opencode profile, and whenever provider,
+            base_url, or protocol changes); a value encrypts and replaces
+            it; an empty string clears a custom endpoint's optional key
+            and is rejected for openrouter/opencode. Values beginning
+            with `boop:v2:` are rejected as a reserved envelope prefix.
     TenantRepo:
       type: object
       required: [owner, name, default_branch, lfs_enabled, onboarding_state]

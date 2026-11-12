@@ -139,3 +139,27 @@ func TestNewFromEnv_UnknownProvider(t *testing.T) {
 		t.Errorf("err = %v, want ErrUnknownProvider", err)
 	}
 }
+
+// Seal passes an already-enveloped blob through unchanged so a stored
+// row is never double-wrapped. Tenant input must not take that path: a
+// key that merely starts with the prefix would be stored verbatim.
+func TestSealTenant_RejectsEnvelopePrefix(t *testing.T) {
+	ctx := context.Background()
+	p := &Noop{}
+	if _, err := SealTenant(ctx, p, []byte(EnvelopePrefix+"sk-or-tenant")); !errors.Is(err, ErrTenantEnvelopeInput) {
+		t.Fatalf("err = %v, want ErrTenantEnvelopeInput", err)
+	}
+	if p.EncryptCount != 0 {
+		t.Errorf("encrypt count = %d, want 0", p.EncryptCount)
+	}
+
+	enc, err := SealTenant(ctx, p, []byte("sk-or-tenant"))
+	if err != nil {
+		t.Fatalf("seal: %v", err)
+	}
+	// Under noop, Seal returns the plaintext without calling Encrypt,
+	// so the counter stays where the rejected input left it.
+	if !bytes.Equal(enc, []byte("sk-or-tenant")) || p.EncryptCount != 0 {
+		t.Errorf("enc = %q, count = %d", enc, p.EncryptCount)
+	}
+}

@@ -123,6 +123,9 @@ func newPhase12Fixture(t *testing.T, opts phase12FixtureOpts) (*httptest.Server,
 	mux.HandleFunc("POST /api/tenants/{id}/models/test", authH.RequireSession(authH.RequireTenantRole(store.RoleAdmin, wh.TenantModelTest)))
 	mux.HandleFunc("GET /api/tenants/{id}/secrets", authH.RequireSession(authH.RequireTenantRole(store.RoleAdmin, wh.TenantSecretsGet)))
 	mux.HandleFunc("PUT /api/tenants/{id}/secrets/{kind}", authH.RequireSession(authH.RequireTenantRole(store.RoleAdmin, wh.TenantSecretPut)))
+	mux.HandleFunc("GET /api/tenants/{id}/providers", authH.RequireSession(authH.RequireTenantRole(store.RoleAdmin, wh.TenantProvidersGet)))
+	mux.HandleFunc("PUT /api/tenants/{id}/providers/{slot}", authH.RequireSession(authH.RequireTenantRole(store.RoleAdmin, wh.TenantProviderPut)))
+	mux.HandleFunc("DELETE /api/tenants/{id}/providers/{slot}", authH.RequireSession(authH.RequireTenantRole(store.RoleAdmin, wh.TenantProviderDelete)))
 	mux.HandleFunc("GET /api/tenants/{id}/repos", authH.RequireSession(authH.RequireTenantRole(store.RoleAdmin, wh.TenantReposGet)))
 	mux.HandleFunc("DELETE /api/tenants/{id}/repos/{owner}/{name}", authH.RequireSession(authH.RequireTenantRole(store.RoleAdmin, wh.TenantRepoRemove)))
 	mux.HandleFunc("GET /api/tenants/{id}/members", authH.RequireSession(authH.RequireTenantRole(store.RoleAdmin, wh.TenantMembersGet)))
@@ -564,6 +567,24 @@ func TestTenantSecretsEndpoints(t *testing.T) {
 		code, _ := phase12Do(t, srv, admin, http.MethodPut, "/api/tenants/acme/secrets/openrouter", `{"value":""}`)
 		if code != http.StatusUnprocessableEntity {
 			t.Fatalf("status = %d, want 422", code)
+		}
+	})
+
+	// A value that carries the KMS envelope prefix would pass Seal
+	// unchanged and land in the column as plaintext, so the handler
+	// rejects it instead.
+	t.Run("envelope-prefixed value is 422", func(t *testing.T) {
+		code, _ := phase12Do(t, srv, admin, http.MethodPut, "/api/tenants/acme/secrets/openrouter",
+			`{"value":"`+kms.EnvelopePrefix+`sk-or-v1-abcdef0123456789"}`)
+		if code != http.StatusUnprocessableEntity {
+			t.Fatalf("status = %d, want 422", code)
+		}
+		sec, err := st.GetTenantSecret(ctx, "acme", store.SecretOpenRouter)
+		if err != nil {
+			t.Fatalf("store read: %v", err)
+		}
+		if strings.HasPrefix(string(sec.Enc), kms.EnvelopePrefix) {
+			t.Errorf("stored blob = %q, want the earlier sealed row untouched", sec.Enc)
 		}
 	})
 }
