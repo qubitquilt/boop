@@ -38,14 +38,27 @@ test("applyOpencodeGlobalDirs redirects all four XDG variables under the root", 
 });
 
 test("applyOpencodeGlobalDirs never overrides a preset XDG target", () => {
-  const env: Record<string, string | undefined> = {
+  // All four get a distinct non-empty preset, so overwriting any one
+  // of them fails here rather than passing on an empty fixture.
+  const presets = {
     XDG_CONFIG_HOME: "/existing/config",
-    XDG_DATA_HOME: "",
-  };
-  const { dirs } = applyOpencodeGlobalDirs(env);
-  assert.equal(env.XDG_CONFIG_HOME, "/existing/config");
+    XDG_DATA_HOME: "/existing/data",
+    XDG_CACHE_HOME: "/existing/cache",
+    XDG_STATE_HOME: "/existing/state",
+  } as const;
+  const env: Record<string, string | undefined> = { ...presets };
+  applyOpencodeGlobalDirs(env);
+  for (const name of Object.keys(presets) as (keyof typeof presets)[]) {
+    assert.equal(env[name], presets[name], `${name} kept its preset target`);
+  }
+});
+
+test("applyOpencodeGlobalDirs fills a variable set to the empty string", () => {
   // An empty string reads as unset and is filled, like the others.
+  const env: Record<string, string | undefined> = { XDG_DATA_HOME: "" };
+  const { dirs } = applyOpencodeGlobalDirs(env);
   assert.equal(env.XDG_DATA_HOME, dirs.XDG_DATA_HOME);
+  assert.equal(env.XDG_CONFIG_HOME, dirs.XDG_CONFIG_HOME);
   assert.equal(env.XDG_CACHE_HOME, dirs.XDG_CACHE_HOME);
   assert.equal(env.XDG_STATE_HOME, dirs.XDG_STATE_HOME);
 });
