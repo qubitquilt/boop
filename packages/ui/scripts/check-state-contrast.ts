@@ -38,6 +38,7 @@ import axe from "axe-core";
 import { chromium, type ElementHandle, type Page } from "playwright";
 
 import { AA_LARGE_TEXT, AA_TEXT, installMath } from "./contrast-math.ts";
+import { pixelLengths } from "./pixel-lengths.ts";
 
 const targets = process.argv.slice(2);
 if (!targets.length || targets.some((target) => !existsSync(target))) {
@@ -343,7 +344,7 @@ try {
             if (previousLayers.includes(layer)) return false;
             const color = layer.match(/(?:rgba?|oklab|oklch|color)\([^)]*\)/i)?.[0];
             if (!color || !colorVisible(color)) return false;
-            const lengths = layer.replace(color, "").match(/-?\d+(?:\.\d+)?px/g) ?? [];
+            const lengths = pixelLengths(layer.replace(color, ""));
             return lengths.some((length) => Number.parseFloat(length) !== 0);
           });
           const outlineChanged =

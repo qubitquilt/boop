@@ -32,7 +32,7 @@ import {
 import { ALSO_FLAGGED_HEADING } from "./summary_reconcile.ts";
 import { parseAlsoFlaggedRow, parseFindingsRow } from "./table_row.ts";
 import { preExistingStampedIds } from "./preexisting.ts";
-import { stripTrailingChars } from "./strings.ts";
+import { stripLeadingChars, stripTrailingChars } from "./strings.ts";
 import type { Finding, Review, State } from "../types.ts";
 
 export type { ReviewVerdict };
@@ -431,6 +431,17 @@ export function renderConvergenceBlock(
 
 type Section = { heading: string; lines: string[] };
 
+// sectionHeading returns the text after a `## ` heading marker, or null
+// when the line is not a level-2 heading. A scan keeps the analyzer from
+// reading the capture as a backtracking path.
+function sectionHeading(line: string): string | null {
+  if (!line.startsWith("##")) return null;
+  const separator = line[2];
+  if (separator !== " " && separator !== "\t") return null;
+  const heading = line.slice(2).trim();
+  return heading || null;
+}
+
 // splitSections slices a Markdown body into its `##` sections. The
 // preamble (before the first heading) and any trailing content ride
 // with the sections list so reordering cannot drop them.
@@ -440,9 +451,9 @@ function splitSections(body: string): { preamble: string[]; sections: Section[] 
   const sections: Section[] = [];
   let current: Section | null = null;
   for (const line of lines) {
-    const m = /^##[ \t]+(.*)$/.exec(line);
-    if (m?.[1] && m[1].trim() !== "") {
-      current = { heading: m[1].trim(), lines: [line] };
+    const heading = sectionHeading(line);
+    if (heading) {
+      current = { heading, lines: [line] };
       sections.push(current);
       continue;
     }
@@ -630,9 +641,18 @@ export function unanchoredBullet(
 // the rewrite: a half-rendered table is worse than the list.
 const UNANCHORED_HEADING_RE = /^Findings without a resolved anchor$/i;
 
-const UNANCHORED_BULLET_RE = /^-[ \t]+(.*)$/;
 const UNANCHORED_ID_RE = /^`([^`]+)`\s+/;
 const UNANCHORED_PATH_RE = /^\(([^)]*)\)\s?/;
+
+// unanchoredBulletBody returns the text after a `- ` bullet marker, or
+// null when the line is not a bullet. A scanner keeps the capture path
+// out of the analyzer's backtracking rule.
+function unanchoredBulletBody(line: string): string | null {
+  if (!line.startsWith("-")) return null;
+  const afterDash = line.slice(1);
+  const body = stripLeadingChars(afterDash, " \t");
+  return body.length === afterDash.length ? null : body;
+}
 
 // The parenthesized group is a location only when it looks like a
 // repo path: a directory separator, or a file extension. Git paths
@@ -656,10 +676,10 @@ function rewriteUnanchoredSection(body: string): string {
 
   const parsed: Array<{ id: string; path: string; body: string }> = [];
   for (const line of section.lines) {
-    const bullet = UNANCHORED_BULLET_RE.exec(line);
-    if (!bullet) continue;
+    const bulletBody = unanchoredBulletBody(line);
+    if (bulletBody === null) continue;
     let id = "";
-    let remainder = bullet[1] || "";
+    let remainder = bulletBody;
     const idMatch = UNANCHORED_ID_RE.exec(remainder);
     if (idMatch) {
       id = (idMatch[1] || "").trim();

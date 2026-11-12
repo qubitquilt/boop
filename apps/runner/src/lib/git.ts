@@ -541,6 +541,19 @@ export type ReviewDelta = {
 // the block cannot dominate four expert prompts and the narrator's.
 export const REVIEW_DELTA_MAX_CHARS = 60_000;
 
+// normalizePatchHeader strips the outer diff marker and indent from a
+// file or hunk header, leaving the `##` / `@@` marker at column zero.
+// It scans instead of matching: the regex with two optional groups was
+// super-linear on a long header line.
+function normalizePatchHeader(line: string): string {
+  let i = 0;
+  while (line[i] === " " || line[i] === "\t") i += 1;
+  if (line[i] === "-" || line[i] === "+" || line[i] === " ") i += 1;
+  while (line[i] === " " || line[i] === "\t") i += 1;
+  if (line.startsWith("##", i) || line.startsWith("@@", i)) return line.slice(i);
+  return line.trimStart();
+}
+
 export function postProcessRangeDiff(raw: string): string {
   const lines = String(raw).replace(/\r\n/g, "\n").split("\n");
   const out: string[] = [];
@@ -588,7 +601,7 @@ export function postProcessRangeDiff(raw: string): string {
     // its file/hunk header but the outer marker is not part of the
     // path.
     if (isFileHeader || isHunkHeader) {
-      out.push(line.replace(/^[ \t]*[-+ ]?[ \t]*(##|@@)/, "$1").trimStart());
+      out.push(normalizePatchHeader(line));
       continue;
     }
     // A diff-of-diffs line has a four-column status prefix and then

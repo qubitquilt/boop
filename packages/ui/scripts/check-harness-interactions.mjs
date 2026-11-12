@@ -27,7 +27,7 @@ try {
     await items.nth(1).waitFor({ state: "visible" });
     await page.waitForFunction(() => {
       const second = document.querySelectorAll('[data-slot="toggle-group-item"]')[1];
-      return document.activeElement === second;
+      return second?.matches(":focus") ?? false;
     });
     await page.keyboard.press("Space");
     await page.waitForFunction(() => document.querySelectorAll('[data-slot="toggle-group-item"]')[1]?.getAttribute("aria-checked") === "true");
