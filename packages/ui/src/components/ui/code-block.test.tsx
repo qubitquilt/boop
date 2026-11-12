@@ -10,6 +10,7 @@ import {
   CodeBlockHeader,
   CodeBlockLine,
   CodeBlockTitle,
+  writeClipboard,
 } from "./code-block";
 
 // The registry ships Code Block for Base UI. This is the Radix
@@ -92,5 +93,36 @@ describe("code block", () => {
 
     expect(html).not.toContain("counter-increment");
     expect(html).not.toContain('aria-hidden="true"');
+  });
+});
+
+// The copy control has three ways to fail, and only one of them arrives
+// as a rejected promise. A runtime with no clipboard at all (an insecure
+// context) leaves navigator.clipboard undefined, so the call throws before
+// any promise exists. These cases are why writeClipboard exists as a
+// function rather than a chain on the click handler.
+describe("code block clipboard", () => {
+  test("reports success when the write resolves", async () => {
+    expect(await writeClipboard({ writeText: async () => {} }, "SELECT 1")).toBe(true);
+  });
+
+  test("reports failure when no clipboard exists", async () => {
+    expect(await writeClipboard(undefined, "SELECT 1")).toBe(false);
+  });
+
+  test("reports failure when the write rejects", async () => {
+    const clipboard = {
+      writeText: () => Promise.reject(new Error("denied")),
+    };
+    expect(await writeClipboard(clipboard, "SELECT 1")).toBe(false);
+  });
+
+  test("reports failure when the write throws synchronously", async () => {
+    const clipboard = {
+      writeText: () => {
+        throw new TypeError("clipboard is not available");
+      },
+    };
+    expect(await writeClipboard(clipboard, "SELECT 1")).toBe(false);
   });
 });

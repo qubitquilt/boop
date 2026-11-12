@@ -84,9 +84,32 @@ function CodeBlockActions({ className, ...props }: React.ComponentProps<"div">) 
 }
 
 /**
+ * Copy `value`, reporting success as a boolean.
+ *
+ * Split out from the button because the interesting cases have no DOM:
+ * a runtime with no clipboard at all (an insecure context leaves
+ * `navigator.clipboard` undefined), a `writeText` that throws
+ * synchronously, and one that rejects. `try`/`await` covers all three,
+ * which a bare `.catch` on the call did not.
+ */
+export async function writeClipboard(
+  clipboard: Pick<Clipboard, "writeText"> | undefined,
+  value: string,
+): Promise<boolean> {
+  if (!clipboard) return false;
+  try {
+    await clipboard.writeText(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * A ghost icon button that copies `value`. The label flips to "Copied"
- * for two seconds, and a polite live region announces it so a screen
- * reader hears the result the icon colour would otherwise carry alone.
+ * for two seconds, or to "Copy failed" when the write does not land, and
+ * a polite live region announces either result so a screen reader hears
+ * what the icon colour would otherwise carry alone.
  */
 function CodeBlockCopyButton({
   value,
@@ -104,6 +127,15 @@ function CodeBlockCopyButton({
     return () => clearTimeout(timeout);
   }, [copyState]);
 
+  // A rejected write is not a copy, and neither is a runtime with no
+  // clipboard at all: in an insecure context `navigator.clipboard` is
+  // undefined, so the property access throws before a promise exists and
+  // no `.catch` could run. The async body turns that throw into a
+  // rejection the same try/catch already handles.
+  async function copyValue() {
+    setCopyState((await writeClipboard(navigator.clipboard, value)) ? "copied" : "failed");
+  }
+
   return (
     <>
       <Button
@@ -117,12 +149,7 @@ function CodeBlockCopyButton({
         className={cn(copyState === "failed" && "text-destructive", className)}
         onClick={(event) => {
           onClick?.(event);
-          // A rejected write is not a copy: say so instead of leaving the
-          // button labelled "Copy" with no explanation.
-          navigator.clipboard
-            .writeText(value)
-            .then(() => setCopyState("copied"))
-            .catch(() => setCopyState("failed"));
+          void copyValue();
         }}
         {...props}
       >
