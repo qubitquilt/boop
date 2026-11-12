@@ -1786,6 +1786,15 @@ test("buildExpertBrief cuts a newline-separated walkthrough at a token boundary"
   assert.ok(!brief.includes("parti"), "the cut token is dropped whole");
 });
 
+test("buildExpertBrief omits an excerpt with no token boundary", () => {
+  // One unbroken token gives the scanner nothing to cut back to. The
+  // fallback must not ship the first 1,200 characters as a token.
+  const walkthrough = "x".repeat(1_300);
+  const brief = buildExpertBrief("naming-clarity", walkthrough, undefined);
+  assert.ok(!brief.includes("x".repeat(100)), "no sliced token reaches the brief");
+  assert.match(brief, /no token boundary within the first 1,200 characters/);
+});
+
 // --- selectSkills (top-3 from the ranked skill list) -----------------------
 
 test("selectSkills caps the panel at three skills", () => {

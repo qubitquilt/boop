@@ -391,10 +391,20 @@ export function buildExpertBrief(
                 break;
               }
             }
-            return `${boundary > 0 ? trimmed.slice(0, boundary) : trimmed} …`;
+            // No boundary means the whole head is one token. A cut
+            // token is worse than no excerpt: the expert would read a
+            // path or identifier that does not exist as if it did.
+            if (boundary <= 0) return "";
+            return `${trimmed.slice(0, boundary)} …`;
           })()
         : wt;
-    lines.push("Walkthrough excerpt (orientation only):", "", excerpt);
+    if (excerpt) {
+      lines.push("Walkthrough excerpt (orientation only):", "", excerpt);
+    } else {
+      lines.push(
+        "Walkthrough: excerpt omitted (no token boundary within the first 1,200 characters); read the diff directly for orientation.",
+      );
+    }
   }
   return lines.join("\n");
 }

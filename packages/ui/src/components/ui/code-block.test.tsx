@@ -96,14 +96,22 @@ describe("code block", () => {
     expect(html).not.toContain('aria-hidden="true"');
   });
 
-  test("names the scrollable region from the caller, with no shared default", () => {
+  test("names the scrollable region from the caller", () => {
     const html = renderToStaticMarkup(
       <CodeBlockContent aria-label="Run log">line</CodeBlockContent>,
     );
 
     expect(html).toContain('role="region"');
     expect(html).toContain('aria-label="Run log"');
-    expect(html).not.toContain('aria-label="Code"');
+  });
+
+  test("does not attach a shared default region name", () => {
+    // The trailing props spread would mask a restored default when a
+    // caller supplies its own label, so this case omits the label.
+    const html = renderToStaticMarkup(<CodeBlockContent>line</CodeBlockContent>);
+
+    expect(html).toContain('role="region"');
+    expect(html).not.toContain("aria-label=");
   });
 });
 
