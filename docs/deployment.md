@@ -571,7 +571,10 @@ apps/k8s/
     └── pugquilt/                  home cluster
         ├── kustomization.yaml     namespace: dev-tools, image digests
         ├── ingressroute.yaml      Traefik IngressRoute
-        └── middlewares.yaml       Traefik rate-limit + body-limit middlewares used by ingressroute.yaml
+        ├── middlewares.yaml       Traefik rate-limit + body-limit middlewares used by ingressroute.yaml
+        └── tenant-pvc-storageclass.yaml  StorageClass: boop-tenant-nfs, the
+                                          RWX class the onboarding PVCs bind
+                                          through
 ```
 
 ### `base/`
@@ -594,6 +597,8 @@ apps/k8s/
 - **Service:** `boop-receiver` ClusterIP on port 8080.
 - **ConfigMap `boop-config`:** `LOG_LEVEL`, `PORT`, `JOB_IMAGE`
   (pinned to a `@sha256:` digest), `TARGET_NAMESPACE`,
+  `TENANT_PVC_STORAGE_CLASS` (empty in base, so the cluster default
+  applies; each overlay names its own class),
   `OPENROUTER_HTTP_REFERER`, `OPENROUTER_APP_TITLE`,
   `OPENROUTER_APP_CATEGORIES` (config.yaml:18-23). Plain text values;
   nothing secret here.
@@ -606,6 +611,18 @@ pin a specific digest by hand. Sets `namespace: dev-tools` and adds the
 `cluster: pugquilt` label (non-selector). Ingress: Traefik
 `IngressRoute` for `Host(hooks.booppr.com) && PathPrefix(/webhook)`
 → `boop-receiver:http` on `websecure`.
+
+It also declares `boop-tenant-nfs`, the StorageClass the onboarding
+PVCs bind through, and points `TENANT_PVC_STORAGE_CLASS` at it. The
+class is served by the cluster's `nfs-client-provisioner`. It is kept
+separate from `nfs-shared` because that class also carries six
+statically provisioned RWX volumes whose NFS backends are
+unreachable, and a claim there can bind one of them instead of
+provisioning. The receiver reads the value once at boot, so a
+kustomize replacement copies it into the pod template annotation
+`boop.qubit/tenant-pvc-storage-class`: changing the class changes the
+template, which rolls the receiver. Any other `boop-config` value
+still needs its own rollout, because env vars are not re-read.
 
 To add a new cluster:
 

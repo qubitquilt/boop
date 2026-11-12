@@ -280,12 +280,13 @@ operator run passes.
 
 **Related tickets.** BOOP-14, BOOP-16, BOOP-393.
 
-### Onboarding PVC never binds (wrong access mode for the StorageClass)
+### Onboarding PVC never binds (wrong StorageClass for the cluster)
 
 **Background.** Every onboarding PVC requests `ReadWriteMany`, because
 review pods for one repo may land on different nodes and the LFS cache
-sits beside the working tree. A StorageClass that cannot bind RWX leaves
-the claim `Pending` forever.
+sits beside the working tree. A StorageClass that cannot serve RWX
+leaves the claim `Pending` forever; one whose volumes cannot be mounted
+leaves it `Bound` and the init pod stuck.
 
 **Symptoms.**
 
@@ -294,6 +295,12 @@ the claim `Pending` forever.
 - `kubectl describe pvc <claim>` carries
   `failed to provision volume with StorageClass "<class>": ... only
 supports ReadWriteOnce`.
+- `kubectl describe pvc <claim>` carries `ExternalProvisioning`, naming
+  a provisioner no Deployment announces (the dead `nfs-client` class
+  does this).
+- The claim is `Bound` but the init pod never starts:
+  `kubectl describe pod` shows `FailedMount` with an NFS timeout,
+  because the bound PV points at a backend that no longer answers.
 - In the console the repo shows `running`/`provisioning` and "never"
   under Last synced. After the grace it flips to `failed`; the receiver
   log line `reconcile onboarding: marked failed ... init job is gone` is
@@ -306,21 +313,51 @@ the common case. `local-path` additionally raises the
 has picked a node, so the claim looks "in progress" rather than
 rejected.
 
+A class that names a provisioner id no Deployment announces never gets a
+volume. A class that also carries statically provisioned PVs can bind one
+of them before dynamic provisioning runs, so a healthy provisioner is not
+enough on its own.
+
 **Recovery.**
 
-1. Name an RWX-capable class. On pugquilt that is `nfs-client`
-   (`nfs-shared` has no running provisioner): the overlay already sets
-   `boop-config.TENANT_PVC_STORAGE_CLASS`.
+1. Confirm the class the cluster actually serves. On pugquilt that is
+   `boop-tenant-nfs`
+   (`apps/k8s/overlays/pugquilt/tenant-pvc-storageclass.yaml`), served
+   by the running `infrastructure/nfs-client-provisioner`, which
+   announces `k8s-sigs.io/nfs-subdir-external-provisioner`. Two
+   neighbouring classes look right and are not. `nfs-client`
+   references provisioner id `nfs-client`, which no deployment
+   announces, so claims on it sit in `ExternalProvisioning` forever.
+   `nfs-shared` has the right provisioner id but also carries six
+   statically provisioned RWX volumes whose NFS backends
+   (`192.168.10.7`, `192.168.10.10`) do not answer, so a claim on it
+   can bind one of those and hang on mount instead of provisioning.
+   ```
+   kubectl get storageclass \
+     -o custom-columns='NAME:.metadata.name,PROVISIONER:.provisioner'
+   kubectl -n infrastructure get deploy nfs-client-provisioner \
+     -o jsonpath='{range .spec.template.spec.containers[0].env[*]}{.name}={.value}{"\n"}{end}'
+   ```
 2. Delete the Pending claim so the retry recreates it against the new
    class. `createPVCForTenantRepo` treats already-exists as success, so
    the stale claim would otherwise win and keep the bad spec.
    ```
    kubectl -n dev-tools delete pvc boop-<tenant>-<owner>-<name>
    ```
-3. Resync from the repos settings screen.
+3. Confirm the receiver booted with the new class. It reads
+   `TENANT_PVC_STORAGE_CLASS` once, at startup, so a ConfigMap sync
+   without a rollout leaves the old value running. The overlay copies
+   the value into the pod template, so a sync that carries the change
+   also rolls the pod; after a manual ConfigMap edit, roll it yourself.
+   ```
+   kubectl -n dev-tools get deploy boop-receiver \
+     -o jsonpath='{.spec.template.metadata.annotations.boop\.qubit/tenant-pvc-storage-class}{"\n"}'
+   kubectl -n dev-tools rollout status deploy/boop-receiver
+   ```
+4. Resync from the repos settings screen.
 
-**Related tickets.** none; this was found while diagnosing a tenant whose
-`qubitquilt/boop` onboarding sat `provisioning` for 19 days.
+**Related tickets.** BOOP-392; this was found while diagnosing a tenant
+whose `qubitquilt/boop` onboarding sat `provisioning` for 19 days.
 
 ### OpenRouter account out of credits (BOOP-387)
 

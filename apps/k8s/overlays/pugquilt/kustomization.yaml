@@ -6,6 +6,7 @@ resources:
   - ../../base
   - ingressroute.yaml
   - middlewares.yaml
+  - tenant-pvc-storageclass.yaml
 # Pin the receiver image to a digest. The sync-image-digests workflow
 # updates this whenever a new image is pushed, so the deployed
 # Deployment references the exact bytes that the most recent build
@@ -43,15 +44,20 @@ labels:
 # rejects the claim with "NodePath only supports ReadWriteOnce", the
 # claim sits Pending forever, and every onboarded repo reads "never
 # synced" with no init Job left to explain it. The served RWX class
-# here is nfs-shared: the running provisioner
-# (infrastructure/nfs-client-provisioner) announces
-# k8s-sigs.io/nfs-subdir-external-provisioner, which is nfs-shared's
-# provisioner id. The nfs-client class references a provisioner id
-# ("nfs-client") that no running deployment announces, so claims on it
-# sit in ExternalProvisioning forever. Stale Pending PVCs created on
-# the wrong class must be deleted before a resync binds: a PVC's
-# storageClassName is immutable, and the receiver treats an existing
-# claim as success.
+# is boop-tenant-nfs, declared in tenant-pvc-storageclass.yaml and
+# served by the running provisioner
+# (infrastructure/nfs-client-provisioner), which announces
+# k8s-sigs.io/nfs-subdir-external-provisioner.
+#
+# It is not nfs-shared, even though that class has the same
+# provisioner id: nfs-shared also holds six statically provisioned
+# RWX PVs whose NFS backends are unreachable, so a claim on it can
+# bind one of those and hang on mount. The class file spells out the
+# details.
+#
+# Stale Pending PVCs created on the wrong class must be deleted
+# before a resync binds: a PVC's storageClassName is immutable, and
+# the receiver treats an existing claim as success.
 patches:
   - target:
       kind: ConfigMap
@@ -59,4 +65,23 @@ patches:
     patch: |-
       - op: replace
         path: /data/TENANT_PVC_STORAGE_CLASS
-        value: nfs-shared
+        value: boop-tenant-nfs
+# The receiver reads this value once, at boot: a ConfigMap sync
+# alone leaves the running pod on the previous class. The
+# replacement below copies the rendered value into the pod template,
+# so changing the class changes the template and K8s rolls the
+# receiver. Without it the fix lands silently in the ConfigMap and
+# nothing takes effect until an unrelated rollout.
+replacements:
+  - source:
+      kind: ConfigMap
+      name: boop-config
+      fieldPath: data.TENANT_PVC_STORAGE_CLASS
+    targets:
+      - select:
+          kind: Deployment
+          name: boop-receiver
+        fieldPaths:
+          - spec.template.metadata.annotations.boop\.qubit/tenant-pvc-storage-class
+        options:
+          create: true
