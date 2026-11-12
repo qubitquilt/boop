@@ -741,6 +741,141 @@ func TestBOOP303_ReconcilerDispatchesWhenNoReviewIsInFlight(t *testing.T) {
 	}
 }
 
+// A pending follow-up must not wait on a terminal Job's own Lease.
+// All terminal releases must run before any dispatch, including one
+// triggered by an older (possibly already settled) Job listed first.
+func TestReconcileJobsOnce_ReleasesTerminalLeasesBeforePendingDispatch(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		olderJob       bool
+		olderIsSettled bool
+	}{
+		{name: "holder only"},
+		{name: "older terminal first", olderJob: true},
+		{name: "older settled first", olderJob: true, olderIsSettled: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			holder := succeededReviewJob("acme", "boop", 7, coalesceOldSHA)
+			jobs := []*batchv1.Job{holder}
+			if tc.olderJob {
+				older := succeededReviewJob("acme", "boop", 7, "0000000111111111111111111111111111111111")
+				jobs = append([]*batchv1.Job{older}, jobs...)
+			}
+			h := coalesceHandler(t, jobs...)
+			run := seedCoalesceRun(t, h)
+			leaseName := "boop-acme-acme-boop-lock"
+			if _, err := h.store.UpsertTenantRepo(ctx, store.TenantRepo{
+				TenantID:        "acme",
+				Owner:           "acme",
+				Name:            "boop",
+				PVCName:         "boop-acme-acme-boop",
+				LeaseName:       leaseName,
+				OnboardingState: store.OnboardingReady,
+			}); err != nil {
+				t.Fatalf("seed tenant_repo: %v", err)
+			}
+			if _, err := h.kube.CoordinationV1().Leases("dev-tools").Create(ctx, &coordinationv1.Lease{
+				ObjectMeta: metav1.ObjectMeta{Name: leaseName, Namespace: "dev-tools"},
+				Spec:       coordinationv1.LeaseSpec{HolderIdentity: &holder.Name},
+			}, metav1.CreateOptions{}); err != nil {
+				t.Fatalf("seed lease: %v", err)
+			}
+			ordered := &batchv1.JobList{}
+			for _, job := range jobs {
+				ordered.Items = append(ordered.Items, *job)
+				if _, err := h.kube.CoreV1().Pods("dev-tools").Create(ctx, completedPod(job), metav1.CreateOptions{}); err != nil {
+					t.Fatalf("seed completed pod: %v", err)
+				}
+				if job.Name != holder.Name {
+					olderRun := run
+					olderRun.ID = job.Name
+					olderRun.CommitSHA = job.Labels["sha"]
+					olderRun.Status = store.StatusSucceeded
+					if _, err := h.store.UpsertRun(ctx, olderRun); err != nil {
+						t.Fatalf("seed older run: %v", err)
+					}
+					if tc.olderIsSettled {
+						h.markJobSettled(settledJobKey(job))
+					}
+				}
+			}
+			kube := h.kube.(*fake.Clientset)
+			// Do not rely on the fake tracker's List order: the older
+			// Job must precede the current holder to expose starvation.
+			kube.PrependReactor("list", "jobs", func(ktesting.Action) (bool, runtime.Object, error) {
+				return true, ordered.DeepCopy(), nil
+			})
+
+			// A held Lease exhausts this budget in the broken ordering,
+			// rather than sleeping through the production 30-second tick.
+			tickCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+			defer cancel()
+			h.reconcileJobsOnce(tickCtx)
+			if err := tickCtx.Err(); err != nil {
+				t.Errorf("reconcile exhausted its budget waiting on a terminal holder: %v", err)
+			}
+
+			released := false
+			for _, action := range kube.Actions() {
+				if action.GetVerb() == "update" && action.GetResource().Resource == "leases" {
+					lease := action.(ktesting.UpdateAction).GetObject().(*coordinationv1.Lease)
+					if lease.Spec.HolderIdentity == nil {
+						released = true
+					}
+				}
+			}
+			if !released {
+				t.Error("the terminal Job's Lease was not released")
+			}
+			followup := store.BuildJobName("acme", "boop", 7, coalesceNewSHA)
+			if _, err := h.kube.BatchV1().Jobs("dev-tools").Get(ctx, followup, metav1.GetOptions{}); err != nil {
+				t.Errorf("the pending head must create follow-up Job %q in the same tick: %v", followup, err)
+			}
+			lease, err := h.kube.CoordinationV1().Leases("dev-tools").Get(ctx, leaseName, metav1.GetOptions{})
+			if err != nil {
+				t.Fatalf("get lease: %v", err)
+			}
+			if lease.Spec.HolderIdentity == nil || *lease.Spec.HolderIdentity != followup {
+				t.Errorf("holder = %v, want the follow-up %q", lease.Spec.HolderIdentity, followup)
+			}
+			if _, err := h.store.GetPendingReview(ctx, "acme", "boop", 7); !errors.Is(err, store.ErrUnknownPendingReview) {
+				t.Errorf("the dispatched head must clear the pending row, got %v", err)
+			}
+		})
+	}
+}
+
+func TestReleaseLeaseForJob_RunLookupLogLevel(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		cancel  bool
+		level   string
+		settled bool
+	}{
+		{name: "pruned run", level: "DEBUG", settled: true},
+		{name: "transient lookup failure", cancel: true, level: "WARN"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := coalesceHandler(t)
+			var logs bytes.Buffer
+			h.logger = slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if tc.cancel {
+				cancel()
+			}
+			job := succeededReviewJob("acme", "boop", 7, coalesceOldSHA)
+			if settled := h.releaseLeaseForJob(ctx, job.Name, job); settled != tc.settled {
+				t.Errorf("release settled = %v, want %v", settled, tc.settled)
+			}
+			if !strings.Contains(logs.String(), `"level":"`+tc.level+`"`) {
+				t.Errorf("want %s log for the run lookup, got: %s", tc.level, logs.String())
+			}
+		})
+	}
+}
+
 // BOOP-438: a terminal Job whose concerns are all closed
 // (failure class classified, run status terminal, Lease
 // released) settles: the release happens exactly once for

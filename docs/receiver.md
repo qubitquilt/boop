@@ -965,9 +965,15 @@ token or private-key value enters the Job spec. Init mode does not mount
 `boop-runner-config`, because it never reads the skill registry.
 
 At submitJob time the Lease serializes concurrent reviews of the same
-repo; the reconciler's terminal-Job pass releases it with a
-compare-and-set on `holderIdentity`. A repo without a Lease
-(pre-BOOP-14) runs on the legacy EmptyDir work volume.
+repo. The reconciler's terminal-Job pass releases it with a
+compare-and-set on `holderIdentity`, preserving a newer live holder.
+It finishes terminal reconciliation and Lease releases across the Job
+list before dispatching any pending heads, including dispatches from
+already-settled Jobs. Otherwise a follow-up can exhaust the tick waiting
+on a terminal holder whose release has not run yet. Transient run lookup
+failures warn and retry next tick; a pruned run stays at Debug.
+A repo without a Lease (pre-BOOP-14) runs on the legacy EmptyDir work
+volume.
 
 The reconciler also walks onboarding. Every tick it reads the rows still
 in `provisioning` (`ListProvisioningTenantRepos`) and classifies each by

@@ -439,6 +439,10 @@ func (h *Handler) reconcileJobsOnce(ctx context.Context) {
 			activePRs[key] = true
 		}
 	}
+	// Finish terminal concerns across the whole list before dispatching.
+	// A follow-up can otherwise exhaust the shared tick context waiting
+	// on a Lease whose terminal holder has not reached its release yet.
+	pendingDispatch := make([]*batchv1.Job, 0, len(jobs.Items))
 	for i := range jobs.Items {
 		job := &jobs.Items[i]
 		if !jobIsTerminal(job) {
@@ -449,7 +453,7 @@ func (h *Handler) reconcileJobsOnce(ctx context.Context) {
 		// BOOP-438: a settled Job's concerns are all closed; only
 		// the BOOP-303 pending-head dispatch keeps firing for it.
 		if h.jobSettled(key) {
-			h.dispatchPendingHeadIfIdle(ctx, job, activePRs)
+			pendingDispatch = append(pendingDispatch, job)
 			continue
 		}
 		// proceed, not "classified": a pod-less tick or a failed
@@ -464,7 +468,6 @@ func (h *Handler) reconcileJobsOnce(ctx context.Context) {
 		if !statusProceed {
 			continue
 		}
-		h.dispatchPendingHeadIfIdle(ctx, job, activePRs)
 
 		// BOOP-16: release the per-repo Lease. The
 		// holderIdentity is the Job name (set by
@@ -496,11 +499,15 @@ func (h *Handler) reconcileJobsOnce(ctx context.Context) {
 		if failureClassDone && statusDone && leaseSettled {
 			h.markJobSettled(key)
 		}
+		pendingDispatch = append(pendingDispatch, job)
 	}
 	// BOOP-438: drop entries for Jobs the namespace no longer
 	// lists (the K8s TTL reaped them). A Job that somehow
 	// re-appears simply re-reconciles once.
 	h.pruneSettledJobs(listed)
+	for _, job := range pendingDispatch {
+		h.dispatchPendingHeadIfIdle(ctx, job, activePRs)
+	}
 }
 
 // settledJobKey names a settled entry by object identity, not by Job
@@ -741,12 +748,12 @@ func (h *Handler) releaseLeaseForJob(ctx context.Context, jobName string, job *b
 		// a long-dead run whose Lease should already have
 		// been released by an earlier reconciler pass —
 		// the concern is closed. Anything else is
-		// transient: log at Debug and retry next tick.
+		// transient: log at Warn and retry next tick.
 		if errors.Is(err, store.ErrUnknownRun) {
 			h.logger.Debug("reconcile release lease: run pruned", "job", jobName)
 			return true
 		}
-		h.logger.Debug("reconcile release lease: run not found", "job", jobName, "err", err)
+		h.logger.Warn("reconcile release lease: run lookup", "job", jobName, "err", err)
 		return false
 	}
 	tenant, err := h.store.LookupTenantByInstallation(ctx, run.InstallationID)
