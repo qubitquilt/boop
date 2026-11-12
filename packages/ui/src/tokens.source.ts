@@ -23,7 +23,7 @@
  *     into a mint block.
  *  3. **The form-field boundary is visible.** `--input` clears 3:1
  *     against its background (WCAG 1.4.11). The pre-rebrand
- *     `--boop-border-strong` measured 1.44:1 and did not.
+ *     border token measured 1.44:1 and did not. That name is retired.
  */
 
 export type Theme = "light" | "dark";

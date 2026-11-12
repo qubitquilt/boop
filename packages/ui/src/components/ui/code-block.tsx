@@ -106,6 +106,23 @@ export async function writeClipboard(
 }
 
 /**
+ * Tracks which of several overlapping async calls is the newest.
+ *
+ * Rapid clicks leave several clipboard writes pending, and they can
+ * settle out of order: an older write that finishes last would otherwise
+ * overwrite the newest result, announcing "Copied" for a copy the reader
+ * had already replaced. Callers take an id before awaiting and check it
+ * before publishing a result.
+ */
+export function createLatestOnly() {
+  let latest = 0;
+  return {
+    next: () => ++latest,
+    isLatest: (id: number) => id === latest,
+  };
+}
+
+/**
  * A ghost icon button that copies `value`. The label flips to "Copied"
  * for two seconds, or to "Copy failed" when the write does not land, and
  * a polite live region announces either result so a screen reader hears
@@ -120,6 +137,9 @@ function CodeBlockCopyButton({
   ...props
 }: React.ComponentProps<typeof Button> & { value: string }) {
   const [copyState, setCopyState] = React.useState<"idle" | "copied" | "failed">("idle");
+  // One gate per button, created once. A lazy initialiser beats a ref
+  // here because the array destructure gives a non-null value.
+  const [gate] = React.useState(createLatestOnly);
 
   React.useEffect(() => {
     if (copyState === "idle") return;
@@ -130,10 +150,13 @@ function CodeBlockCopyButton({
   // A rejected write is not a copy, and neither is a runtime with no
   // clipboard at all: in an insecure context `navigator.clipboard` is
   // undefined, so the property access throws before a promise exists and
-  // no `.catch` could run. The async body turns that throw into a
-  // rejection the same try/catch already handles.
+  // no `.catch` could run. `writeClipboard` covers that, and the gate
+  // keeps a slower earlier click from publishing over a newer one.
   async function copyValue() {
-    setCopyState((await writeClipboard(navigator.clipboard, value)) ? "copied" : "failed");
+    const id = gate.next();
+    const ok = await writeClipboard(navigator.clipboard, value);
+    if (!gate.isLatest(id)) return;
+    setCopyState(ok ? "copied" : "failed");
   }
 
   return (

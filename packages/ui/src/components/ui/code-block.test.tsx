@@ -10,6 +10,7 @@ import {
   CodeBlockHeader,
   CodeBlockLine,
   CodeBlockTitle,
+  createLatestOnly,
   writeClipboard,
 } from "./code-block";
 
@@ -103,7 +104,19 @@ describe("code block", () => {
 // function rather than a chain on the click handler.
 describe("code block clipboard", () => {
   test("reports success when the write resolves", async () => {
-    expect(await writeClipboard({ writeText: async () => {} }, "SELECT 1")).toBe(true);
+    let written: string | undefined;
+    const ok = await writeClipboard(
+      {
+        writeText: async (text: string) => {
+          written = text;
+        },
+      },
+      "SELECT 1",
+    );
+    expect(ok).toBe(true);
+    // The helper must forward the caller's value unchanged; a stub that
+    // ignores its argument would let a wrong value through.
+    expect(written).toBe("SELECT 1");
   });
 
   test("reports failure when no clipboard exists", async () => {
@@ -124,5 +137,26 @@ describe("code block clipboard", () => {
       },
     };
     expect(await writeClipboard(clipboard, "SELECT 1")).toBe(false);
+  });
+});
+
+describe("code block copy ordering", () => {
+  test("treats only the newest request as current", () => {
+    const gate = createLatestOnly();
+    const first = gate.next();
+    const second = gate.next();
+    expect(gate.isLatest(first)).toBe(false);
+    expect(gate.isLatest(second)).toBe(true);
+  });
+
+  test("keeps the newest request current after it settles", () => {
+    const gate = createLatestOnly();
+    const only = gate.next();
+    expect(gate.isLatest(only)).toBe(true);
+    // A later click still supersedes it, which is the case that matters:
+    // two writes in flight, the earlier one landing last.
+    const later = gate.next();
+    expect(gate.isLatest(only)).toBe(false);
+    expect(gate.isLatest(later)).toBe(true);
   });
 });
