@@ -1,0 +1,44 @@
+---
+# The StorageClass the per-tenant-repo onboarding PVCs bind through.
+#
+# It is its own class rather than nfs-shared even though both are
+# served by the same provisioner. nfs-shared also carries six
+# statically provisioned RWX volumes (pv-affine, pv-frigate,
+# pv-gitea, pv-postgres, pv-redis, pv-rustfs). None of them has a
+# claimRef, so all six sit Available, and an onboarding claim that
+# asks for RWX can bind the smallest one that fits its quota before
+# dynamic provisioning runs. Their NFS backends (192.168.10.7 and
+# 192.168.10.10) do not answer from the cluster, so a claim that
+# lands on one binds and then hangs on mount instead of
+# provisioning: the init Job burns its deadline and the repo stays
+# unsynced, with a Bound claim that looks healthy in `kubectl get
+# pvc`.
+#
+# No static PV carries this class, so every claim here is served by
+# dynamic provisioning and gets a fresh directory on the
+# provisioner's export (192.168.50.14:/mnt/2TBA/homelab).
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: boop-tenant-nfs
+# Must match PROVISIONER_NAME on the running
+# infrastructure/nfs-client-provisioner Deployment. If that value
+# changes, claims here stop provisioning and sit in
+# ExternalProvisioning, exactly like the dead nfs-client class
+# does today. Verified against the live cluster 2026-11-12.
+provisioner: k8s-sigs.io/nfs-subdir-external-provisioner
+# Same parameters as nfs-shared. A tenant-repo claim is disposable
+# by design (the init Job re-clones), and archiving a directory per
+# deleted repo would grow without bound.
+parameters:
+  archiveOnDelete: "false"
+reclaimPolicy: Delete
+volumeBindingMode: Immediate
+#
+# Capacity is a request, not a quota. This provisioner creates a
+# directory on the export and copies the requested size into the
+# PV's capacity; it sets no filesystem limit on that directory.
+# Unless the export enforces its own limits (XFS project quotas),
+# a tenant repo can grow past its claim and fill the shared
+# export. The tenant's storage_quota_gb is therefore a scheduling
+# quantity, not a hard cap.

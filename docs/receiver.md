@@ -926,6 +926,13 @@ dies at its 30-minute deadline, and `TTLSecondsAfterFinished` deletes
 the only evidence an hour later. Nothing in the row or the Job history
 would then name the cause.
 
+The requested size is a request, not a quota. The NFS subdir provisioner
+creates a directory and copies the requested size into the PV's
+capacity; it sets no filesystem limit on that directory, so a repo can
+grow past its claim and fill the shared export unless the export
+enforces its own limits. `tenant_repos.storage_quota_gb` is therefore a
+scheduling quantity, not a hard cap.
+
 Re-onboarding is the recovery path, and it does not take
 already-exists at face value for the Job. A **running** init Job means
 an onboarding is genuinely in flight and is left alone; a **finished**
