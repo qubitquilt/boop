@@ -72,8 +72,64 @@ const COUNT_CLAIM_RE = new RegExp(
   "gi",
 );
 
-const CONFIDENCE_LINE_RE =
-  /^([^\p{L}\p{N}\n*]*)(\*{0,2})[ \t]*Confidence[ \t]*:[ \t]*(high|medium|low)(\*{0,2})(.*)$/iu;
+const LETTER_OR_DIGIT_RE = /\p{L}|\p{N}/u;
+
+type ConfidenceHeader = {
+  prefix: string;
+  boldOpen: string;
+  level: string;
+  boldClose: string;
+  rest: string;
+};
+
+// parseConfidenceHeader reads the legacy `Confidence: high` line. It is
+// a scanner rather than one regex: the capture pattern mixed a Unicode
+// class, optional bold markers, and a trailing `.*$`, which the analyzer
+// read as a backtracking path.
+function parseConfidenceHeader(line: string): ConfidenceHeader | null {
+  let i = 0;
+  while (
+    i < line.length &&
+    line[i] !== "\n" &&
+    line[i] !== "*" &&
+    !LETTER_OR_DIGIT_RE.test(line[i]!)
+  ) {
+    i += 1;
+  }
+  const prefix = line.slice(0, i);
+  let boldOpen = "";
+  while (boldOpen.length < 2 && line[i] === "*") {
+    boldOpen += "*";
+    i += 1;
+  }
+  while (line[i] === " " || line[i] === "\t") i += 1;
+  if (line.slice(i, i + 10).toLowerCase() !== "confidence") return null;
+  i += 10;
+  while (line[i] === " " || line[i] === "\t") i += 1;
+  if (line[i] !== ":") return null;
+  i += 1;
+  while (line[i] === " " || line[i] === "\t") i += 1;
+  const word = line.slice(i, i + 6).toLowerCase();
+  let level: string;
+  if (word.startsWith("medium")) {
+    level = "medium";
+    i += 6;
+  } else if (word.startsWith("high")) {
+    level = "high";
+    i += 4;
+  } else if (word.startsWith("low")) {
+    level = "low";
+    i += 3;
+  } else {
+    return null;
+  }
+  let boldClose = "";
+  while (boldClose.length < 2 && line[i] === "*") {
+    boldClose += "*";
+    i += 1;
+  }
+  return { prefix, boldOpen, level, boldClose, rest: line.slice(i) };
+}
 
 const BLOCKING_ASSERTION_RE =
   /blocking\s+finding|\bblockers?\b|not safe to merge|changes requested/i;
@@ -382,13 +438,9 @@ function repairConfidenceHeader(
   line: string,
   canonicalBlocking: number,
 ): { line: string; changed: boolean } {
-  const match = CONFIDENCE_LINE_RE.exec(line);
-  if (!match) return { line, changed: false };
-  const prefix = match[1] ?? "";
-  const boldOpen = match[2] ?? "";
-  const level = (match[3] ?? "").toLowerCase();
-  const boldClose = match[4] ?? "";
-  const rest = match[5] ?? "";
+  const parsed = parseConfidenceHeader(line);
+  if (!parsed) return { line, changed: false };
+  const { prefix, boldOpen, level, boldClose, rest } = parsed;
   const assertsBlocking = BLOCKING_ASSERTION_RE.test(rest);
 
   if (canonicalBlocking > 0) {

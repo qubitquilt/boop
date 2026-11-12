@@ -49,6 +49,7 @@ import { pathToFileURL } from "node:url";
 import { chromium, type Locator, type Page } from "playwright";
 
 import { AA_INDICATOR, installMath, math, type Rgb } from "./contrast-math.ts";
+import { pixelLengths } from "./pixel-lengths.ts";
 
 const THRESHOLD = AA_INDICATOR;
 const SELECTOR =
@@ -214,7 +215,9 @@ async function paintedRingWidth(control: Locator): Promise<number | null> {
     layers.push(shadow.slice(start).trim());
     let width = 0;
     for (const layer of layers) {
-      const lengths = layer.replace(/(?:rgba?|oklab|oklch|color)\([^)]*\)/gi, "").match(/-?\d+(?:\.\d+)?px/g) ?? [];
+      const lengths = pixelLengths(
+        layer.replace(/(?:rgba?|oklab|oklch|color)\([^)]*\)/gi, ""),
+      );
       if (lengths.length < 4) continue;
       const spread = Number.parseFloat(lengths[3] ?? "0");
       if (spread > width) width = spread;

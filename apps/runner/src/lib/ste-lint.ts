@@ -254,6 +254,40 @@ export type LintReport = {
 
 const FENCE_RE = /^\s*(?:```|~~~)/;
 
+// maskMarkdownLinks leaves each link's label and drops its destination.
+// A scanner rather than a regex: the link pattern had nested quantifiers
+// and the analyzer read it as super-linear. Brackets do not nest in the
+// shapes the narrator writes, so the first `]` and `)` close the span.
+function maskMarkdownLinks(line: string): string {
+  let out = "";
+  let i = 0;
+  while (i < line.length) {
+    let start = -1;
+    if (line[i] === "!" && line[i + 1] === "[") start = i + 1;
+    else if (line[i] === "[") start = i;
+    if (start < 0) {
+      out += line[i];
+      i += 1;
+      continue;
+    }
+    const closeBracket = line.indexOf("]", start + 1);
+    if (closeBracket < 0 || line[closeBracket + 1] !== "(") {
+      out += line[i];
+      i += 1;
+      continue;
+    }
+    const closeParen = line.indexOf(")", closeBracket + 2);
+    if (closeParen < 0) {
+      out += line[i];
+      i += 1;
+      continue;
+    }
+    out += line.slice(start + 1, closeBracket);
+    i = closeParen + 1;
+  }
+  return out;
+}
+
 // proseLines returns each line that carries prose, with the Markdown
 // that must not be linted masked out. A fenced block is skipped
 // entirely. Inline code, link targets, and URLs become placeholders,
@@ -268,10 +302,10 @@ export function proseLines(text: string): string[] {
       continue;
     }
     if (inFence) continue;
-    const masked = raw
-      .replace(/`[^`]*`/g, " CODE ")
-      .replace(/(?:!\[|\[)([^\]]*)\]\([^)]*\)/g, "$1")
-      .replace(/https?:\/\/\S+/g, " URL ");
+    const masked = maskMarkdownLinks(raw.replace(/`[^`]*`/g, " CODE ")).replace(
+      /https?:\/\/\S+/g,
+      " URL ",
+    );
     out.push(masked);
   }
   return out;
