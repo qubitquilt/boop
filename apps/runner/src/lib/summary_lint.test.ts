@@ -141,7 +141,7 @@ test("lintSummary strips unrepairable and ambiguous husks with dangling punctuat
     "Supersede itself (``) is append-only.",
     "It would shadow any tenant ever slugged legacy ().",
     "It treats an unparsable prior value as no prior row ().",
-    "Check (foo, ``) and (``): fails on null.",
+    "Check (foo, ````) and (``): fails on null.",
     "- ()",
   ].join("\n");
 
@@ -230,6 +230,56 @@ test("lintSummary repairs malformed table shapes: missing separator, unclosed pi
   assert.equal(lines[3], "| --- | --- | --- | --- |");
   assert.equal(lines[4], "| B1 | 🔴 Blocking | `a.ts:1` | Missing check |");
   assert.ok(report.hits >= 3);
+  assert.equal(report.unrepairable, 0);
+});
+
+test("lintSummary leaves legitimate paired multi-backtick spans untouched (PR #998 TRAP-1)", () => {
+  // A paired multi-backtick span WITH content is ordinary Markdown. Reading
+  // its two delimiters as separate empty spans and stripping them rewrites
+  // valid prose and can splice a ledger reference into the delimiter gaps.
+  const clean = [
+    "## TL;DR",
+    "",
+    "Use ``foo`` and ````a``b```` and `` `x` `` inside prose without losing them.",
+    "An empty pair `` stays a husk.",
+  ].join("\n");
+
+  const { summary, report } = lintSummary(clean, {
+    findings: [finding()],
+  });
+
+  assert.match(summary, /Use ``foo`` and ````a``b```` and `` `x` `` inside prose/);
+  assert.doesNotMatch(summary, /`` stays a husk/);
+  assert.equal(report.hits, 1, "only the empty pair is a hit");
+  assert.equal(report.unrepairable, 1);
+});
+
+test("lintSummary aligns a separator's column count to its header (PR #998 F2)", () => {
+  const broken = [
+    "| ID | Tier | File : Line | Summary |",
+    "| --- | --- |",
+    "| B1 | 🔴 Blocking | `a.ts:1` | Missing check |",
+  ].join("\n");
+
+  const { summary, report } = lintSummary(broken);
+  const lines = summary.split("\n");
+  assert.equal(lines[1], "| --- | --- | --- | --- |");
+  assert.equal(lines[2], "| B1 | 🔴 Blocking | `a.ts:1` | Missing check |");
+  assert.equal(report.repaired, 1);
+  assert.equal(report.unrepairable, 0);
+});
+
+test("lintSummary pads a short table row to the header's column count (PR #998 F2)", () => {
+  const broken = [
+    "| ID | Tier | File : Line | Summary |",
+    "| --- | --- | --- | --- |",
+    "| B1 | 🔴 Blocking |",
+  ].join("\n");
+
+  const { summary, report } = lintSummary(broken);
+  const lines = summary.split("\n");
+  assert.equal(lines[2], "| B1 | 🔴 Blocking | | |");
+  assert.equal(report.repaired, 1);
   assert.equal(report.unrepairable, 0);
 });
 

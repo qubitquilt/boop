@@ -793,12 +793,27 @@ function findHusksInLine(line: string): HuskMatch[] {
       const runLen = j - i;
 
       if (runLen === 2 || runLen === 4) {
-        const close = runLen === 2 ? findClosingBackticks(line, j, 2) : -1;
-        if (close > j && line.slice(j, close).includes("`")) {
-          // Legitimate double-backtick span wrapping a literal single backtick.
-          i = close + 2;
+        // A paired multi-backtick span is only a husk when its content is
+        // empty (` `` ` / ` ```` `). A paired span WITH content (``foo``,
+        // ````a``b````) is ordinary Markdown: skip past it untouched so
+        // the delimiters are never mistaken for two empty spans.
+        const close = findClosingBackticks(line, j, runLen);
+        if (close > j) {
+          const inner = line.slice(j, close);
+          if (/^[ \t]*$/.test(inner)) {
+            husks.push({
+              start: i,
+              end: close + runLen,
+              kind: "empty-code-span",
+              wrappedInParens: false,
+              raw: line.slice(i, close + runLen),
+            });
+          }
+          i = close + runLen;
           continue;
         }
+        // Unpaired delimiters: the residue a stripped reference leaves
+        // behind (a standalone ` `` ` at the end of a clause).
         husks.push({
           start: i,
           end: j,

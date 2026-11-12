@@ -390,7 +390,15 @@ export async function ensureStatusComment(
 }
 
 export type PostReviewOptions = {
+  // The canonical findings ledger the lint repairs against. Absent (older
+  // callers, a caller with no ledger) degrades to strip-only: husks are
+  // removed and orphan ids dropped, but nothing is restored or rewritten
+  // from a guess. The one production caller (summaryStage) passes
+  // state.findings.
   findings?: Finding[] | null;
+  // Receives the merged report (pre-strip + post-strip) after the lint
+  // runs and before the GitHub call, so the stage can put the findings
+  // and any unrepairable gaps on State and the run artifact.
   onLintReport?: (report: SummaryLintReport) => void;
 };
 

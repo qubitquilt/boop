@@ -2907,6 +2907,93 @@ test("postReview: orphan B2 prose reference is resolved or dropped and never shi
   assert.match(posted, /Missing null check in token parser must be addressed before merging/);
 });
 
+test("postReview: one call runs the pre-strip and post-strip lint passes together (PR #998)", async () => {
+  // The pre pass restores the ledger-backed husk; dropUnreferencedPathLineRefs
+  // then strips the unreferenced prose path:line, and the post pass removes
+  // the husk that stripping left behind. Both reports merge into one.
+  let captured;
+  let reportSeen = null;
+  const octokit = makeFakeOctokit({
+    createComment: async (args) => { captured = args; return { data: {} }; },
+  });
+  const body = [
+    "## TL;DR",
+    "",
+    "Supersede itself (``) is append-only. The stale path is (`src/gone.ts`:12).",
+  ].join("\n");
+
+  await postReview(
+    octokit,
+    body,
+    1,
+    "low",
+    ctx,
+    recordingLogger(),
+    new Set(["internal/compile/supersede.go:42"]),
+    null,
+    null,
+    null,
+    {
+      findings: [
+        {
+          id: "supersede-1",
+          expert: "correctness",
+          severity: "blocking",
+          title: "Supersede is append-only in compiler",
+          body: "Supersede drops old nodes.",
+          path: "internal/compile/supersede.go",
+          line: 42,
+        },
+      ],
+      onLintReport: (r) => { reportSeen = r; },
+    },
+  );
+
+  const posted = String(captured.body);
+  assert.match(posted, /Supersede itself \(`internal\/compile\/supersede\.go:42`\) is append-only/);
+  assert.doesNotMatch(posted, /src\/gone\.ts|\(\)/);
+  assert.equal(reportSeen.hits, 2, "one restored husk and one stripped husk");
+  assert.equal(reportSeen.repaired, 1);
+  assert.equal(reportSeen.unrepairable, 1);
+});
+
+test("postReview without a findings ledger degrades to strip-only, never restoring or rewriting (PR #998 F1)", async () => {
+  // The option is optional so an older caller cannot fail the post. With no
+  // ledger the lint must not invent a reference or a title fragment: it
+  // strips the husk and drops the orphan id, and says so in the report.
+  let captured;
+  let reportSeen = null;
+  const octokit = makeFakeOctokit({
+    createComment: async (args) => { captured = args; return { data: {} }; },
+  });
+  const body = [
+    "## TL;DR",
+    "",
+    "Supersede itself (``) is append-only, and B2 is the main concern.",
+  ].join("\n");
+
+  await postReview(
+    octokit,
+    body,
+    1,
+    "low",
+    ctx,
+    recordingLogger(),
+    new Set(),
+    null,
+    null,
+    null,
+    { onLintReport: (r) => { reportSeen = r; } },
+  );
+
+  const posted = String(captured.body);
+  assert.match(posted, /Supersede itself is append-only, and is the main concern\./);
+  assert.doesNotMatch(posted, /\(``\)|\bB2\b/);
+  assert.equal(reportSeen.hits, 2);
+  assert.equal(reportSeen.repaired, 0);
+  assert.equal(reportSeen.unrepairable, 2);
+});
+
 test("postReview: clean summary passes untouched with zero lint hits (BOOP-83)", async () => {
   let captured;
   let reportSeen = null;
