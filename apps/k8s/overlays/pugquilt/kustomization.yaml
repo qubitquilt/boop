@@ -42,10 +42,16 @@ labels:
 # StorageClass (local-path) is ReadWriteOnce-only: the provisioner
 # rejects the claim with "NodePath only supports ReadWriteOnce", the
 # claim sits Pending forever, and every onboarded repo reads "never
-# synced" with no init Job left to explain it. nfs-client is the
-# RWX-capable class here (the nfs-client-provisioner Deployment in the
-# infrastructure namespace serves it; nfs-shared has no running
-# provisioner).
+# synced" with no init Job left to explain it. The served RWX class
+# here is nfs-shared: the running provisioner
+# (infrastructure/nfs-client-provisioner) announces
+# k8s-sigs.io/nfs-subdir-external-provisioner, which is nfs-shared's
+# provisioner id. The nfs-client class references a provisioner id
+# ("nfs-client") that no running deployment announces, so claims on it
+# sit in ExternalProvisioning forever. Stale Pending PVCs created on
+# the wrong class must be deleted before a resync binds: a PVC's
+# storageClassName is immutable, and the receiver treats an existing
+# claim as success.
 patches:
   - target:
       kind: ConfigMap
@@ -53,4 +59,4 @@ patches:
     patch: |-
       - op: replace
         path: /data/TENANT_PVC_STORAGE_CLASS
-        value: nfs-client
+        value: nfs-shared
