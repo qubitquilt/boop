@@ -1716,6 +1716,13 @@ no listener, no sidecar, and no subprocess: `lib/opencode/host.ts`
 creates one embedded host per Job and every model call is one OpenCode
 session (`lib/llm/call.ts` → `lib/opencode/call.ts`).
 
+The host's global directories (config, data, cache, state) are
+redirected to writable scratch through the XDG variables
+(`lib/opencode/global-dirs.ts`, imported before any `@opencode/*`
+module): the Job's root filesystem is read-only, so OpenCode's default
+`$HOME` roots cannot be created there. The database and the session
+location already live in scratch; the globals join them.
+
 Each call keeps the envelope the stages were built around:
 
 1. **One session per call.** `session.prompt` admits the assembled

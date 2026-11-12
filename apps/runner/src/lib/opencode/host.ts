@@ -6,6 +6,11 @@
 // are removed per request by the context hook (bridge.ts) and denied by
 // policy here, so the only tools a model can reach are the runner's.
 
+// The first import is load-bearing: global-dirs.ts redirects the
+// host's XDG global directories to writable scratch before
+// @opencode/util snapshots them at module load (the Job's rootfs is
+// read-only, so the default $HOME roots cannot be created).
+import "./global-dirs.ts";
 import { Plugin } from "@opencode/plugin";
 import { OpenCode } from "@opencode/sdk";
 import { RUNNER_TOOL_NAMES, applySessionSpec, dispatchToolCall, refreshBudget, type SessionSpec } from "./bridge.ts";
