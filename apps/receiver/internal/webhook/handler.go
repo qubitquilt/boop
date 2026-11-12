@@ -1726,7 +1726,7 @@ var errEmptySkillSet = errors.New("submitJobCore: empty skill set")
 
 const (
 	outcomeAccepted    submitJobOutcome = iota
-	outcomeDuplicate                    // a Job already exists for this head SHA
+	outcomeDuplicate                    // a Job already exists for this head SHA, or a terminal canonical run row does (BOOP-511)
 	outcomeRateLimited                  // tenant_paused, pause_unverified, or monthly_budget
 	outcomeRefused                      // repo_not_allowed / tenant_mismatch / no_tenant — policy refusals, never a retry
 )
