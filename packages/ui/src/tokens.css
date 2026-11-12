@@ -85,9 +85,7 @@
   --boop-surface: var(--card);
   --boop-surface-2: var(--popover);
   --boop-surface-3: var(--muted);
-  --boop-surface-hover: var(--accent);
   --boop-border: var(--border);
-  --boop-border-strong: var(--input);
   --boop-border-soft: var(--border-soft);
   --boop-fg: var(--foreground);
   --boop-fg-strong: var(--foreground);
@@ -101,8 +99,6 @@
   --boop-accent-soft: var(--accent);
   --boop-accent-on-soft: var(--accent-foreground);
   --boop-blocking: var(--tier-blocking);
-  --boop-blocking-bg: var(--tier-blocking-bg);
-  --boop-blocking-border: var(--tier-blocking-border);
   --boop-followup: var(--tier-followup);
   --boop-optional: var(--tier-optional);
   --boop-accent-good: var(--tier-optional);

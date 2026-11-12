@@ -1,6 +1,6 @@
 "use client";
 
-import { CornerThemeToggle } from "@boop/ui";
+import { Button, CornerThemeToggle } from "@boop/ui";
 
 /**
  * F4: the app-level error boundary. Server pages that hit
@@ -16,16 +16,6 @@ import { CornerThemeToggle } from "@boop/ui";
  * (BOOP-474 review).
  */
 
-const shell: React.CSSProperties = {
-  minHeight: "60vh",
-  display: "flex",
-  flexDirection: "column",
-  alignItems: "center",
-  justifyContent: "center",
-  gap: "0.75rem",
-  padding: "2rem",
-};
-
 export default function TenantAppError({
   error,
   retry,
@@ -34,27 +24,20 @@ export default function TenantAppError({
   retry: () => void;
 }) {
   return (
-    <div style={shell} role="alert">
+    <div
+      role="alert"
+      className="flex min-h-[60vh] flex-col items-center justify-center gap-3 p-8"
+    >
       <CornerThemeToggle />
-      <strong style={{ fontSize: "1.1rem" }}>Something went sideways loading this page</strong>
-      <p style={{ color: "var(--boop-fg-muted)", fontSize: "0.875rem", textAlign: "center", maxWidth: 420 }}>
+      <strong className="text-lg">Something went sideways loading this page</strong>
+      <p className="max-w-[420px] text-center text-sm text-muted-foreground">
         The receiver answered with an error the page could not render. This is usually temporary. Retry, and if it
         keeps failing the audit log screen will show recent receiver activity.
-        {error.digest ? <span style={{ display: "block", marginTop: "0.35rem" }}>ref: {error.digest}</span> : null}
+        {error.digest ? <span className="mt-1 block">ref: {error.digest}</span> : null}
       </p>
-      <button
-        onClick={retry}
-        style={{
-          padding: "0.45rem 0.9rem",
-          border: "1px solid var(--boop-border)",
-          borderRadius: "var(--boop-radius-md, 8px)",
-          background: "var(--boop-fg)",
-          color: "var(--boop-bg)",
-          cursor: "pointer",
-        }}
-      >
+      <Button variant="primary" onClick={retry}>
         Try again
-      </button>
+      </Button>
     </div>
   );
 }

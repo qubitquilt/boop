@@ -25,12 +25,7 @@ export default async function BillingPage() {
     error = err instanceof Error ? err.message : String(err);
   }
   return (
-    <div
-      style={{
-        padding: "var(--boop-gutter)",
-        maxWidth: 1280,
-      }}
-    >
+    <div className="mx-auto w-full max-w-7xl p-[var(--boop-gutter)]">
       <Surface
         header={
           <SurfaceHeaderTitle

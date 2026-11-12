@@ -2,7 +2,7 @@
 
 import type { TenantSummary } from "@boop/api-client/admin-tenant";
 import type { components } from "@boop/api-client";
-import { Surface, SurfaceHeaderTitle, SpendingBar, budgetUsage } from "@boop/ui";
+import { Alert, AlertDescription, Surface, SurfaceHeaderTitle, SpendingBar, budgetUsage } from "@boop/ui";
 import { useApiData } from "../../../lib/use-api-data";
 
 // BOOP-43: the billing tab. The per-tenant row comes from
@@ -20,12 +20,7 @@ function SpendVsBudget({ row }: { row: BillingRow }) {
   const usage = budgetUsage(spend, budget);
   if (usage.state === "no-budget") {
     return (
-      <span
-        style={{
-          color: "var(--boop-fg-faint)",
-          fontSize: "var(--boop-font-size-2xs)",
-        }}
-      >
+      <span className="text-xs text-muted-foreground">
         no budget
       </span>
     );
@@ -35,24 +30,11 @@ function SpendVsBudget({ row }: { row: BillingRow }) {
       : usage.state === "warning" ? "var(--boop-accent-warn)"
       : "var(--boop-accent-good)";
   return (
-    <div
-      style={{
-        display: "flex",
-        alignItems: "center",
-        gap: 8,
-        minWidth: 160,
-      }}
-    >
-      <span
-        style={{
-          color: "var(--boop-fg-soft)",
-          fontSize: "var(--boop-font-size-2xs)",
-          fontFamily: "var(--boop-font-mono, ui-monospace, monospace)",
-        }}
-      >
+    <div className="flex min-w-40 items-center gap-2">
+      <span className="whitespace-nowrap font-mono text-xs text-muted-foreground tabular-nums">
         ${spend.toFixed(2)} / ${budget.toFixed(2)}
       </span>
-      <span style={{ width: 100 }}>
+      <span className="w-24">
         <SpendingBar
           value={usage.ratio ?? 0}
           color={color}
@@ -75,14 +57,9 @@ export function BillingTab({
   const row = billing.data?.tenants?.find((r) => r.tenant_id === tenantId) ?? null;
   if (billing.error) {
     return (
-      <p
-        style={{
-          color: "var(--boop-blocking)",
-          fontSize: "var(--boop-font-size-sm)",
-        }}
-      >
-        {billing.error}
-      </p>
+      <Alert variant="destructive" role="alert">
+        <AlertDescription>{billing.error}</AlertDescription>
+      </Alert>
     );
   }
   return (
@@ -94,43 +71,32 @@ export function BillingTab({
         />
       }
     >
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "180px 1fr",
-          rowGap: "var(--boop-spacing-sm)",
-          columnGap: "var(--boop-spacing-md)",
-          fontSize: "var(--boop-font-size-sm)",
-        }}
-      >
-        <span style={{ color: "var(--boop-fg-muted)" }}>Plan</span>
-        <span style={{ color: "var(--boop-fg)" }}>
+      <div className="grid grid-cols-[minmax(8rem,0.7fr)_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm">
+        <span className="text-muted-foreground">Plan</span>
+        <span className="text-foreground">
           {row ? row.plan_display_name : summary?.plan ?? "—"}
         </span>
-        <span style={{ color: "var(--boop-fg-muted)" }}>Monthly price</span>
-        <span style={{ color: "var(--boop-fg)" }}>
+        <span className="text-muted-foreground">Monthly price</span>
+        <span className="text-foreground">
           {row ? `$${row.monthly_price_usd}` : "—"}
         </span>
-        <span style={{ color: "var(--boop-fg-muted)" }}>Reviews today</span>
-        <span style={{ color: "var(--boop-fg)" }}>
+        <span className="text-muted-foreground">Reviews today</span>
+        <span className="text-foreground">
           {row ? row.reviews_today : "—"}
         </span>
-        <span style={{ color: "var(--boop-fg-muted)" }}>Monthly limit</span>
-        <span style={{ color: "var(--boop-fg)" }}>
+        <span className="text-muted-foreground">Monthly limit</span>
+        <span className="text-foreground">
           {row
             ? row.monthly_review_limit
             : summary?.plan_limits?.monthly_review_limit ?? "—"}
         </span>
-        <span style={{ color: "var(--boop-fg-muted)" }}>Spend vs budget</span>
+        <span className="text-muted-foreground">Spend vs budget</span>
         <span>{row ? <SpendVsBudget row={row} /> : "—"}</span>
-        <span style={{ color: "var(--boop-fg-muted)" }}>Stripe customer</span>
-        <span style={{ color: "var(--boop-fg)" }}>
+        <span className="text-muted-foreground">Stripe customer</span>
+        <span className="text-foreground">
           {row?.stripe_customer_id ? (
             <code
-              style={{
-                fontFamily: "var(--boop-font-mono, ui-monospace, monospace)",
-                color: "var(--boop-fg-soft)",
-              }}
+              className="font-mono text-muted-foreground"
             >
               {row.stripe_customer_id}
             </code>
@@ -138,16 +104,11 @@ export function BillingTab({
             "—"
           )}
         </span>
-        <span style={{ color: "var(--boop-fg-muted)" }}>Stripe subscription</span>
-        <span style={{ color: "var(--boop-fg)" }}>
+        <span className="text-muted-foreground">Stripe subscription</span>
+        <span className="text-foreground">
           {row?.stripe_subscription_id ? (
             <>
-              <code
-                style={{
-                  fontFamily: "var(--boop-font-mono, ui-monospace, monospace)",
-                  color: "var(--boop-fg-soft)",
-                }}
-              >
+              <code className="font-mono text-muted-foreground">
                 {row.stripe_subscription_id}
               </code>
               {row.stripe_status ? ` (${row.stripe_status})` : ""}
@@ -157,13 +118,7 @@ export function BillingTab({
           )}
         </span>
       </div>
-      <p
-        style={{
-          color: "var(--boop-fg-faint)",
-          fontSize: "var(--boop-font-size-2xs)",
-          margin: "var(--boop-spacing-lg) 0 0",
-        }}
-      >
+      <p className="mt-6 text-xs text-muted-foreground">
         Stripe integration is stubbed; link-outs appear when the customer
         ids land.
       </p>

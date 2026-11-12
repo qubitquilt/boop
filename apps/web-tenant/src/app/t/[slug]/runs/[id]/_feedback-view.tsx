@@ -2,6 +2,8 @@
 
 import { useState } from "react";
 import {
+  Alert,
+  AlertDescription,
   FeedbackForm,
   Surface,
   SurfaceHeaderTitle,
@@ -74,14 +76,7 @@ export function FeedbackView({
   }
 
   return (
-    <div
-      style={{
-        display: "flex",
-        flexDirection: "column",
-        gap: "var(--boop-spacing-xl)",
-        maxWidth: 720,
-      }}
-    >
+    <div className="flex max-w-3xl flex-col gap-6">
       <FeedbackForm
         findings={findings
           .filter((f) => f.posted)
@@ -94,27 +89,17 @@ export function FeedbackView({
         onSubmit={submit}
       />
       {saved ? (
-        <p
-          style={{
-            color: "var(--boop-accent-good)",
-            fontSize: "var(--boop-font-size-sm)",
-            margin: 0,
-          }}
+        <Alert
+          role="status"
+          className="border-status-succeeded-bg bg-status-succeeded-bg text-status-succeeded-fg"
         >
-          Feedback recorded. Thank you.
-        </p>
+          <AlertDescription>Feedback recorded. Thank you.</AlertDescription>
+        </Alert>
       ) : null}
       {error ? (
-        <p
-          role="alert"
-          style={{
-            color: "var(--boop-blocking)",
-            fontSize: "var(--boop-font-size-sm)",
-            margin: 0,
-          }}
-        >
-          {error}
-        </p>
+        <Alert variant="destructive" role="alert">
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
       ) : null}
 
       <Surface
@@ -125,57 +110,28 @@ export function FeedbackView({
           />
         }
       >
-        <div style={{ display: "flex", flexDirection: "column", gap: "var(--boop-spacing-sm)" }}>
+        <div className="flex flex-col gap-2">
           {rows.map((f) => (
-            <div
+            <article
               key={f.id}
-              style={{
-                padding: "10px 14px",
-                border: "1px solid var(--boop-border-soft)",
-                borderRadius: "var(--boop-radius)",
-                background: "var(--boop-surface-2)",
-                fontSize: "var(--boop-font-size-sm)",
-                color: "var(--boop-fg-soft)",
-              }}
+              className="rounded-md border bg-muted p-3 text-sm text-muted-foreground"
             >
-              <strong style={{ color: "var(--boop-fg)" }}>
+              <strong className="text-foreground">
                 {f.rating}/5 · {f.category}
               </strong>
               {f.comment ? (
-                <p
-                  style={{
-                    margin: "4px 0 0",
-                    color: "var(--boop-fg-soft)",
-                    fontSize: "var(--boop-font-size-xs)",
-                    lineHeight: 1.5,
-                  }}
-                >
-                  {f.comment}
-                </p>
+                <p className="mb-0 mt-1 text-sm leading-relaxed">{f.comment}</p>
               ) : null}
-              <div
-                style={{
-                  color: "var(--boop-fg-faint)",
-                  fontSize: "var(--boop-font-size-2xs)",
-                  marginTop: 4,
-                }}
-              >
+              <p className="mb-0 mt-1 text-xs text-muted-foreground">
                 {fmtDateTime(f.created_at)}
                 {f.finding_pks?.length
                   ? ` · findings ${f.finding_pks.join(", ")}`
                   : ""}
-              </div>
-            </div>
+              </p>
+            </article>
           ))}
           {rows.length === 0 ? (
-            <p
-              style={{
-                color: "var(--boop-fg-faint)",
-                fontSize: "var(--boop-font-size-sm)",
-              }}
-            >
-              No feedback yet.
-            </p>
+            <p className="text-sm text-muted-foreground">No feedback yet.</p>
           ) : null}
         </div>
       </Surface>

@@ -6,13 +6,9 @@
  * and maps the tokens into Tailwind's namespace. The `@source` below
  * scans this app's own source; the package carries its own.
  *
- * Mascots (boop-default.jpeg etc.) are baked JPEG with a white
- * background. Blend modes cannot fix that on a dark canvas —
- * multiply swallows the pug into the background, screen keeps the
- * white plate — so the photographic mascots sit in `.mascot-wrap`, a
- * warm cream matte that frames the white plate as a deliberate photo
- * card. (The vector mark used in the nav has no plate and needs no
- * matte.)
+ * Mascots (boop-<state>.png) ship as transparent renders, so the art
+ * sits straight on the canvas in both themes — no plate and no matte.
+ * (The vector mark used in the nav is unrelated and needs neither.)
  */
 
 @import "@boop/ui/tokens.css";
@@ -137,22 +133,12 @@ code { font: 400 14px/1.5 var(--boop-font-mono); }
 .hero-mascot { display: none; justify-self: center; }
 @media (min-width: 1024px) { .hero-mascot { display: block; } }
 
-/* ---- mascot photo card ----
- * The JPEG mascots carry a baked white plate. On this canvas they sit
- * in a warm cream matte (the paper theme's bg) so the plate reads as
- * the photo's own background instead of a render bug. The matte is
- * the same in both themes: it is the photo's own paper, not a
- * surface, and a themed one would fight the JPEG. The nav's mark is
- * the vector pug, which has no plate and needs no matte. */
-.mascot-wrap {
-  display: inline-block;
-  padding: 20px;
-  background: #faf7f2;
-  border: 1px solid var(--boop-border);
-  border-radius: var(--boop-radius-lg);
-  box-shadow: var(--boop-shadow-lg);
-}
-.mascot-img { width: 300px; max-width: 100%; height: auto; display: block; border-radius: var(--boop-radius-md); }
+/* ---- mascot art ----
+ * The rendered Boop ships with transparency, so no matte: the same
+ * image reads on both themes. The 600px derivative serves the 300px
+ * hero slot at 2x. The nav's mark is the vector pug — it does not
+ * touch these files. */
+.mascot-img { width: 300px; max-width: 100%; height: auto; display: block; }
 
 /* ---- sections ---- */
 section.block { padding: 72px 0; }

@@ -251,9 +251,12 @@ Scenario("the persona preview renders the receiver's finding", async ({ I }) => 
   await openAdmin(I, "/settings/persona-preview");
   await seeTextLoose(I, "Compose a fake walkthrough");
   // Personas load into the select; the first is selected automatically.
+  // The picker is the Radix Select (role=combobox), so a native
+  // `select option` query no longer applies: the trigger renders the
+  // chosen persona's name once the list arrives.
   await I.usePlaywrightTo("the persona picker is populated", async ({ page }) => {
     await page.waitForFunction(
-      () => document.querySelectorAll("select option").length >= 2,
+      () => (document.querySelector("#preview-persona")?.textContent ?? "").trim().length > 0,
       { timeout: 15000 },
     );
   });

@@ -66,12 +66,12 @@ export function RunsTable({ runs, selectedId = null, onSelect }: RunsTableProps)
                   e.preventDefault();
                   router.push(`/tenants/${r.tenant_id}`);
                 }}
-                style={{ color: "var(--boop-accent)" }}
+                className="text-primary underline-offset-4 hover:underline"
               >
                 {r.tenant_id}
               </a>
             ) : (
-              <span style={{ color: "var(--boop-fg-muted)" }}>legacy</span>
+              <span className="text-muted-foreground">legacy</span>
             ),
         },
         {
@@ -83,7 +83,7 @@ export function RunsTable({ runs, selectedId = null, onSelect }: RunsTableProps)
               href={`https://github.com/${r.owner}/${r.repo}/pull/${r.pr_number}`}
               target="_blank"
               rel="noreferrer"
-              style={{ color: "var(--boop-accent)" }}
+              className="text-primary underline-offset-4 hover:underline"
             >
               {r.owner}/{r.repo}#{r.pr_number}
             </a>
@@ -103,7 +103,7 @@ export function RunsTable({ runs, selectedId = null, onSelect }: RunsTableProps)
             const ms = runDurationMs(r);
             if (ms != null) return fmtDuration(ms);
             if (r.status === "running") {
-              return <span style={{ color: "var(--boop-fg-muted)" }}>{runningAge(r.started_at, now)}</span>;
+              return <span className="text-muted-foreground">{runningAge(r.started_at, now)}</span>;
             }
             return "—";
           },

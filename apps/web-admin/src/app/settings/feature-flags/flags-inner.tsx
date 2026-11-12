@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import type { components } from "@boop/api-client";
-import { Button, DataTable, Input, Surface, SurfaceHeaderTitle, downloadCsvFile, toCsvMatrix } from "@boop/ui";
+import { Alert, AlertDescription, Button, Checkbox, DataTable, Input, Label, Surface, SurfaceHeaderTitle, downloadCsvFile, toCsvMatrix } from "@boop/ui";
 import { AdminApiProvider, useAdminApi } from "../../../lib/admin-api-client";
 import { useApiData } from "../../../lib/use-api-data";
 
@@ -16,10 +16,7 @@ type FeatureFlag = components["schemas"]["FeatureFlag"];
 // recognise. The write stays free-form (the runner owns the key
 // contract); `known_keys` is a warning source only.
 
-const mono: React.CSSProperties = {
-  fontFamily: "var(--boop-font-mono, ui-monospace, monospace)",
-  color: "var(--boop-fg-soft)",
-};
+const MONO = "font-mono text-muted-foreground";
 
 const scopeLabel = (f: FeatureFlag) =>
   f.repo_full_name === "" ? "tenant-wide" : f.repo_full_name;
@@ -172,7 +169,7 @@ function FlagsInner() {
   }, [flagRows]);
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "var(--boop-spacing-xl)" }}>
+    <div className="flex flex-col gap-6">
       <Surface
         header={
           <SurfaceHeaderTitle
@@ -181,71 +178,41 @@ function FlagsInner() {
           />
         }
       >
-        <div
-          style={{
-            display: "flex",
-            flexWrap: "wrap",
-            gap: "var(--boop-spacing-sm)",
-            alignItems: "flex-end",
-            marginBottom: "var(--boop-spacing-lg)",
-          }}
-        >
-          <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-            <span style={labelStyle}>Tenant</span>
-            <Input
-              placeholder="acme"
-              value={tenant}
-              onChange={(e) => setTenant(e.target.value)}
-              style={{ width: 150 }}
-            />
-          </label>
-          <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-            <span style={labelStyle}>Repo (optional)</span>
-            <Input
-              placeholder="owner/name"
-              value={repo}
-              onChange={(e) => setRepo(e.target.value)}
-              style={{ width: 190 }}
-            />
-          </label>
-          <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-            <span style={labelStyle}>Flag key</span>
-            <Input
-              placeholder="code_graph"
-              value={key}
-              onChange={(e) => setKey(e.target.value)}
-              style={{ width: 170 }}
-            />
-          </label>
-          <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-            <span style={labelStyle}>Rollout %</span>
-            <Input
-              type="number"
-              min={0}
-              max={100}
-              value={rollout}
-              onChange={(e) => setRollout(Number(e.target.value))}
-              style={{ width: 90 }}
-            />
-          </label>
-          <label style={{ display: "flex", alignItems: "center", gap: 6, paddingBottom: 8 }}>
-            <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
-            <span style={labelStyle}>Enabled</span>
-          </label>
+        <div className="mb-6 flex flex-wrap items-end gap-3">
+          <div className="flex w-36 flex-col gap-1">
+            <Label htmlFor="flag-tenant" className="text-xs text-muted-foreground">Tenant</Label>
+            <Input id="flag-tenant" placeholder="acme" value={tenant} onChange={(e) => setTenant(e.target.value)} />
+          </div>
+          <div className="flex w-48 flex-col gap-1">
+            <Label htmlFor="flag-repo" className="text-xs text-muted-foreground">Repo (optional)</Label>
+            <Input id="flag-repo" placeholder="owner/name" value={repo} onChange={(e) => setRepo(e.target.value)} />
+          </div>
+          <div className="flex w-44 flex-col gap-1">
+            <Label htmlFor="flag-key" className="text-xs text-muted-foreground">Flag key</Label>
+            <Input id="flag-key" placeholder="code_graph" value={key} onChange={(e) => setKey(e.target.value)} />
+          </div>
+          <div className="flex w-24 flex-col gap-1">
+            <Label htmlFor="flag-rollout" className="text-xs text-muted-foreground">Rollout %</Label>
+            <Input id="flag-rollout" type="number" min={0} max={100} value={rollout} onChange={(e) => setRollout(Number(e.target.value))} />
+          </div>
+          <div className="flex items-center gap-2 pb-2">
+            <Checkbox id="flag-enabled" checked={enabled} onCheckedChange={(v) => setEnabled(v === true)} />
+            <Label htmlFor="flag-enabled">Enabled</Label>
+          </div>
           <Button variant="primary" onClick={createFlag} disabled={busy}>
             {busy ? "Saving…" : "Create / update"}
           </Button>
         </div>
 
         {notice ? (
-          <p style={{ color: "var(--boop-fg-soft)", fontSize: "var(--boop-font-size-sm)", margin: "0 0 var(--boop-spacing-sm)" }}>
-            {notice}
-          </p>
+          <Alert role="status" className="mb-3">
+            <AlertDescription>{notice}</AlertDescription>
+          </Alert>
         ) : null}
         {err ? (
-          <p style={{ color: "var(--boop-blocking)", fontSize: "var(--boop-font-size-sm)", margin: "0 0 var(--boop-spacing-sm)" }}>
-            ⚠ {err}
-          </p>
+          <Alert variant="destructive" role="alert" className="mb-3">
+            <AlertDescription>{err}</AlertDescription>
+          </Alert>
         ) : null}
 
         <DataTable<FeatureFlag>
@@ -253,23 +220,23 @@ function FlagsInner() {
             // Rendered identity columns — the row must be
             // self-describing (tenant + scope + key), so these
             // are NOT filter dimensions.
-            { key: "tenant_id", header: "Tenant", render: (f) => <code style={mono}>{f.tenant_id}</code> },
+            { key: "tenant_id", header: "Tenant", render: (f) => <code className={MONO}>{f.tenant_id}</code> },
             {
               key: "repo_full_name",
               header: "Scope",
               value: (f) => scopeLabel(f),
-              render: (f) => <code style={mono}>{scopeLabel(f)}</code>,
+              render: (f) => <code className={MONO}>{scopeLabel(f)}</code>,
             },
             {
               key: "flag_key",
               header: "Flag",
               render: (f) => (
-                <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                  <code style={mono}>{f.flag_key}</code>
+                <span className="inline-flex items-center gap-1.5">
+                  <code className={MONO}>{f.flag_key}</code>
                   {showUnknown && !known.has(f.flag_key) ? (
                     <span
                       title="The runner does not recognise this key; it gates nothing."
-                      style={{ color: "var(--boop-blocking)", fontSize: "var(--boop-font-size-2xs)" }}
+                      className="text-xs text-destructive"
                     >
                       ⚠ unknown
                     </span>
@@ -293,7 +260,7 @@ function FlagsInner() {
                     setRolloutDrafts((d) => ({ ...d, [rowId(f)]: n }));
                   }}
                   onBlur={(e) => setRolloutPct(f, Number(e.target.value))}
-                  style={{ width: 70 }}
+                  className="w-[70px]"
                 />
               ),
             },
@@ -306,7 +273,7 @@ function FlagsInner() {
               key: "actions",
               header: "",
               render: (f) => (
-                <span style={{ display: "inline-flex", gap: 6 }}>
+                <span className="inline-flex gap-1.5">
                   <Button size="sm" onClick={() => toggle(f)}>
                     {f.enabled ? "Disable" : "Enable"}
                   </Button>
@@ -349,7 +316,7 @@ function FlagsInner() {
           }
         />
         {flags.error ? (
-          <p style={{ color: "var(--boop-blocking)", fontSize: "var(--boop-font-size-sm)", margin: "var(--boop-spacing-md) 0 0" }}>
+          <p className="mt-4 text-sm text-destructive">
             {flags.error}
           </p>
         ) : null}
@@ -364,33 +331,27 @@ function FlagsInner() {
         }
       >
         {rollup.length === 0 ? (
-          <p style={{ color: "var(--boop-fg-soft)", fontSize: "var(--boop-font-size-sm)", margin: 0 }}>
+          <p className="m-0 text-sm text-muted-foreground">
             No flags yet.
           </p>
         ) : (
-          <div style={{ display: "flex", flexDirection: "column", gap: "var(--boop-spacing-md)" }}>
+          <div className="flex flex-col gap-4">
             {rollup.map(([flagKey, carriers]) => (
-              <div key={flagKey} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-                  <code style={{ ...mono, fontSize: "var(--boop-font-size-sm)" }}>{flagKey}</code>
+              <div key={flagKey} className="flex flex-col gap-1">
+                <span className="inline-flex items-center gap-2">
+                  <code className={`${MONO} text-sm`}>{flagKey}</code>
                   {showUnknown && !known.has(flagKey) ? (
-                    <span style={{ color: "var(--boop-blocking)", fontSize: "var(--boop-font-size-2xs)" }}>⚠ unknown</span>
+                    <span className="text-xs text-destructive">⚠ unknown</span>
                   ) : null}
-                  <span style={{ color: "var(--boop-fg-soft)", fontSize: "var(--boop-font-size-2xs)" }}>
+                  <span className="text-xs text-muted-foreground">
                     {carriers.length} {carriers.length === 1 ? "assignment" : "assignments"}
                   </span>
                 </span>
-                <span style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                <span className="flex flex-wrap gap-1.5">
                   {carriers.map((f) => (
                     <span
                       key={`${f.tenant_id}/${f.repo_full_name}`}
-                      style={{
-                        border: "1px solid var(--boop-border)",
-                        borderRadius: "var(--boop-radius-sm)",
-                        padding: "2px 8px",
-                        fontSize: "var(--boop-font-size-2xs)",
-                        color: f.enabled ? "var(--boop-fg)" : "var(--boop-fg-soft)",
-                      }}
+                      className={`rounded-sm border px-2 py-0.5 text-xs ${f.enabled ? "text-foreground" : "text-muted-foreground"}`}
                     >
                       {f.tenant_id} · {scopeLabel(f)} · {f.enabled ? `on @ ${f.rollout_pct}%` : "off"}
                     </span>
@@ -405,19 +366,9 @@ function FlagsInner() {
   );
 }
 
-const labelStyle: React.CSSProperties = {
-  fontSize: "var(--boop-font-size-2xs)",
-  color: "var(--boop-fg-soft)",
-};
-
 export function FeatureFlagsPage() {
   return (
-    <div
-      style={{
-        padding: "var(--boop-gutter)",
-        maxWidth: 1200,
-      }}
-    >
+    <div className="mx-auto w-full max-w-[1200px] p-[var(--boop-gutter)]">
       <AdminApiProvider>
         <FlagsInner />
       </AdminApiProvider>

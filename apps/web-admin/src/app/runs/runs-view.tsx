@@ -44,10 +44,7 @@ export function RunsView({ runs, tenants, limit, filters, error }: RunsViewProps
   const selected = runs.find((r) => r.id === selectedId) ?? null;
 
   return (
-    <div
-      className="flex flex-col gap-6"
-      style={{ padding: "var(--boop-gutter)" }}
-    >
+    <div className="flex flex-col gap-6 p-[var(--boop-gutter)]">
       <RunsKpis runs={runs} limit={limit} />
 
       <Surface

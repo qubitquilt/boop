@@ -26,8 +26,8 @@ see [README.md design principle 5](./README.md#design-principles).)
 ├──────────────────────────────────────────────────────────┤
 │ HERO (violet radial wash, mascot photo card right)     │
 │   eyebrow: AI PR REVIEW                                  │
-│   A loyal little pug who                                 │
-│   reviews your pull requests.          (accent line)     │
+│   Line-by-line review                                    │
+│   on every pull request.               (accent line)     │
 │   subline                    [Get Boop] [sample review]  │
 ├──────────────────────────────────────────────────────────┤
 │ THE PROOF — ARTIFACT CAROUSEL   (#artifact)              │
@@ -80,8 +80,8 @@ sitting on the right at ≥1024px, wash behind everything.
   wide tracking, `--boop-fg-muted`.
 - **Headline:** two-tone lock (Qodo's second-line-in-accent pattern):
 
-  > A loyal little pug who
-  > reviews your pull requests.
+  > Line-by-line review
+  > on every pull request.
 
   line 1 in `--boop-fg-strong`, line 2 in `--boop-accent`. Display
   size: 46px desktop, 34px below 768px. The lock is left-aligned
@@ -94,8 +94,8 @@ sitting on the right at ≥1024px, wash behind everything.
 - **CTAs:** `Get Boop` (violet gradient pill → the signup funnel) +
   `Read a sample review ↓` (`--boop-surface-3` pill with a
   `--boop-border-strong` edge → §artifact).
-- **Mascot:** `assets/boop-default.jpeg` at 300px inside the cream
-  photo matte (see [styleguide §1.1](./styleguide.md#11-the-mascot-boop-the-pug)).
+- **Mascot:** the rendered `boop-default` at 300px (its 600px WebP
+  derivative, PNG fallback — see [styleguide §1.1](./styleguide.md#11-the-mascot-boop-the-pug)).
   Below 1024px the mascot column drops out entirely and the headline
   runs full width — the wordmark carries the character.
 
@@ -201,10 +201,13 @@ left, `© 2026 Qubitquilt · Terms · Privacy · Status` on the right.
   funnel on `app.booppr.com`. Swapping it for **Open the app** when a
   `boop_session` cookie is present is specced but not built; the site
   does not read auth.
-- **SEO:** title `BoopPr — a loyal little pug who reviews your pull
-requests`; description is the hero subline verbatim (the metadata
-  block in `src/app/layout.tsx`); favicon points at
-  `/assets/boop-default.jpeg`. No OG image is configured yet.
+- **SEO:** title `BoopPr — line-by-line review for every pull request`;
+  description is the hero subline verbatim (the metadata block in
+  `src/app/layout.tsx`). Icons are the 32/192/512 PNG set cut from
+  `boop-default`, plus a 180px Apple touch icon on the canvas. The
+  Open Graph and Twitter card is `/assets/og-image.png` (1200×630),
+  rendered from [`assets/og-image.svg`](./assets/og-image.svg) — edit
+  the SVG and re-render rather than editing the PNG.
 - **Performance budget:** <100KB fonts (two variable fonts, subset),
   no client JS framework on the landing page beyond the accordion and
   the carousel. The sample review is server-rendered HTML.

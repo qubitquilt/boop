@@ -23,11 +23,7 @@ import { cn } from "@boop/ui/lib/utils";
 import { PromptAgentDialog } from "@/app/_components/prompt-agent-dialog";
 import { SortableFeedList } from "@/app/_components/sortable-feed-list";
 
-const mono: React.CSSProperties = {
-  fontFamily: "var(--boop-font-mono, ui-monospace, monospace)",
-  color: "var(--boop-fg-soft)",
-  fontSize: "var(--boop-font-size-2xs)",
-};
+const MONO = "font-mono text-xs text-muted-foreground";
 
 type FindingStateFilter = "all" | "open" | "resolved";
 
@@ -316,7 +312,7 @@ function FindingsTable({
           header: "Location",
           render: (f) =>
             f.path ? (
-              <span style={mono}>
+              <span className={MONO}>
                 {f.path}
                 {f.line ? `:${f.line}` : ""}
               </span>

@@ -1,6 +1,6 @@
 "use client";
 
-import { CornerThemeToggle, ThemeProvider } from "@boop/ui";
+import { Button, CornerThemeToggle, ThemeProvider } from "@boop/ui";
 
 // global-error replaces the root layout, so it carries the document and
 // the stylesheet itself: without this import the page renders with no
@@ -24,16 +24,6 @@ import "./globals.css";
  * default and the stored theme lands as soon as the provider mounts.
  */
 
-const shell: React.CSSProperties = {
-  minHeight: "100vh",
-  display: "flex",
-  flexDirection: "column",
-  alignItems: "center",
-  justifyContent: "center",
-  gap: "0.75rem",
-  padding: "2rem",
-};
-
 export default function TenantGlobalError({
   error,
   reset,
@@ -42,56 +32,26 @@ export default function TenantGlobalError({
   reset: () => void;
 }) {
   return (
-    <html
-      lang="en"
-      suppressHydrationWarning
-      style={{ background: "var(--boop-bg)" }}
-    >
-      <body
-        style={{
-          margin: 0,
-          background: "var(--boop-bg)",
-          color: "var(--boop-fg)",
-          fontFamily: "var(--boop-font-ui)",
-          fontSize: "var(--boop-font-size)",
-        }}
-      >
+    <html lang="en" suppressHydrationWarning className="bg-background">
+      <body className="m-0 bg-background font-sans text-sm text-foreground">
         <ThemeProvider>
-          <div style={shell} role="alert">
+          <div
+            role="alert"
+            className="flex min-h-screen flex-col items-center justify-center gap-3 p-8"
+          >
             <CornerThemeToggle />
-            <strong style={{ fontSize: "1.1rem" }}>
-              Something went sideways loading the app
-            </strong>
-            <p
-              style={{
-                color: "var(--boop-fg-muted)",
-                fontSize: "0.875rem",
-                textAlign: "center",
-                maxWidth: 420,
-              }}
-            >
+            <strong className="text-lg">Something went sideways loading the app</strong>
+            <p className="max-w-[420px] text-center text-sm text-muted-foreground">
               The console could not start. This is usually temporary. Retry,
               and if it keeps failing the audit log screen will show recent
               receiver activity.
               {error.digest ? (
-                <span style={{ display: "block", marginTop: "0.35rem" }}>
-                  ref: {error.digest}
-                </span>
+                <span className="mt-1 block">ref: {error.digest}</span>
               ) : null}
             </p>
-            <button
-              onClick={reset}
-              style={{
-                padding: "0.45rem 0.9rem",
-                border: "1px solid var(--boop-border)",
-                borderRadius: "var(--boop-radius-md, 8px)",
-                background: "var(--boop-fg)",
-                color: "var(--boop-bg)",
-                cursor: "pointer",
-              }}
-            >
+            <Button variant="primary" onClick={reset}>
               Try again
-            </button>
+            </Button>
           </div>
         </ThemeProvider>
       </body>

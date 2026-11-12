@@ -27,12 +27,7 @@ export default async function TenantsPage() {
     error = err instanceof Error ? err.message : String(err);
   }
   return (
-    <div
-      style={{
-        padding: "var(--boop-gutter)",
-        maxWidth: 1200,
-      }}
-    >
+    <div className="mx-auto w-full max-w-[1200px] p-[var(--boop-gutter)]">
       <Surface
         header={
           <SurfaceHeaderTitle
@@ -42,12 +37,7 @@ export default async function TenantsPage() {
         }
       >
         {error ? (
-          <p
-            style={{
-              color: "var(--boop-blocking)",
-              fontSize: "var(--boop-font-size-sm)",
-            }}
-          >
+          <p className="text-sm text-destructive">
             Failed to load tenants: {error}
           </p>
         ) : (

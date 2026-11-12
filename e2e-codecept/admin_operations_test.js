@@ -42,7 +42,8 @@ Scenario("the tenant select narrows server-side", async ({ I }) => {
   await openAdmin(I, "/runs");
   I.waitForText("qubitquilt/boop#357", 20);
 
-  I.selectOption('select[name="tenant"]', "acme");
+  await I.click({ role: "combobox", name: "Tenant" });
+  await I.click({ role: "option", name: "acme", exact: true });
   I.click({ role: "button", name: "Filter", exact: true });
   await I.usePlaywrightTo("wait for the tenant filter", async ({ page }) => {
     await page.waitForURL(/tenant=acme/, { timeout: 15000 });

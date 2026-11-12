@@ -194,12 +194,7 @@ export default function ReposSettingsPage(props: {
                 header: "Repo",
                 render: (r) => (
                   <code
-                    style={{
-                      fontFamily:
-                        "var(--boop-font-mono, ui-monospace, monospace)",
-                      color: "var(--boop-fg-soft)",
-                      fontSize: "var(--boop-font-size-2xs)",
-                    }}
+                    className="font-mono text-xs text-muted-foreground"
                   >
                     {r.owner}/{r.name}
                   </code>
@@ -224,17 +219,12 @@ export default function ReposSettingsPage(props: {
                 render: (r) =>
                   r.last_synced_sha ? (
                     <code
-                      style={{
-                        fontFamily:
-                          "var(--boop-font-mono, ui-monospace, monospace)",
-                        color: "var(--boop-fg-soft)",
-                        fontSize: "var(--boop-font-size-2xs)",
-                      }}
+                      className="font-mono text-xs text-muted-foreground"
                     >
                       {r.last_synced_sha.slice(0, 7)}
                     </code>
                   ) : (
-                    <span style={{ color: "var(--boop-fg-faint)" }}>-</span>
+                    <span className="text-muted-foreground">-</span>
                   ),
               },
               {
@@ -246,7 +236,7 @@ export default function ReposSettingsPage(props: {
                 key: "actions",
                 header: "",
                 render: (r) => (
-                  <div style={{ display: "flex", gap: 4 }}>
+                  <div className="flex gap-1">
                     <Button
                       size="sm"
                       disabled={busy !== null}

@@ -32,31 +32,8 @@ const FIELDS = [
 
 type FieldName = (typeof FIELDS)[number];
 
-const pillBase: React.CSSProperties = {
-  padding: "4px 10px",
-  borderRadius: "var(--boop-radius-sm)",
-  // Longhand border properties: pillActive overrides borderColor, and
-  // mixing the `border` shorthand with `borderColor` on rerender makes
-  // React warn (and can leave a stale color).
-  borderWidth: 1,
-  borderStyle: "solid",
-  borderColor: "var(--boop-border)",
-  background: "transparent",
-  color: "var(--boop-fg-soft)",
-  fontSize: "var(--boop-font-size-2xs)",
-  cursor: "pointer",
-  fontFamily: "inherit",
-  display: "inline-flex",
-  alignItems: "center",
-  gap: 4,
-};
-
-const pillActive: React.CSSProperties = {
-  ...pillBase,
-  background: "var(--boop-accent-soft)",
-  color: "var(--boop-accent-on-soft)",
-  borderColor: "var(--boop-accent)",
-};
+const PILL = "inline-flex cursor-pointer items-center gap-1 rounded-sm border bg-transparent px-2.5 py-1 text-xs text-muted-foreground";
+const PILL_ACTIVE = "border-primary bg-accent text-accent-foreground";
 
 export function ConfigTab({ tenantId }: { tenantId: string }) {
   const config = useApiData<TenantConfig>(
@@ -95,26 +72,12 @@ export function ConfigTab({ tenantId }: { tenantId: string }) {
 
   if (config.error) {
     return (
-      <p
-        style={{
-          color: "var(--boop-blocking)",
-          fontSize: "var(--boop-font-size-sm)",
-        }}
-      >
-        Failed to load config: {config.error}
-      </p>
+      <p className="text-sm text-destructive">Failed to load config: {config.error}</p>
     );
   }
   if (!config.data) {
     return (
-      <p
-        style={{
-          color: "var(--boop-fg-faint)",
-          fontSize: "var(--boop-font-size-sm)",
-        }}
-      >
-        Loading config…
-      </p>
+      <p className="text-sm text-muted-foreground">Loading config…</p>
     );
   }
   const raw = (config.data as Record<string, unknown>)[field];
@@ -129,43 +92,24 @@ export function ConfigTab({ tenantId }: { tenantId: string }) {
         />
       }
     >
-      <div
-        style={{
-          display: "flex",
-          gap: 4,
-          flexWrap: "wrap",
-          marginBottom: "var(--boop-spacing-md)",
-        }}
-      >
+      <div className="mb-4 flex flex-wrap gap-1">
         {FIELDS.map((f) => (
           <button
             key={f}
             type="button"
             onClick={() => setField(f)}
-            style={field === f ? pillActive : pillBase}
+            className={field === f ? `${PILL} ${PILL_ACTIVE}` : PILL}
           >
             <span>{f}</span>
             {overrides.has(f) ? (
-              <span
-                style={{
-                  color: "var(--boop-accent)",
-                  fontSize: "var(--boop-font-size-2xs)",
-                }}
-                title="Platform override is the newest write"
-              >
+              <span className="text-xs text-primary" title="Platform override is the newest write">
                 ◆
               </span>
             ) : null}
           </button>
         ))}
       </div>
-      <p
-        style={{
-          color: "var(--boop-fg-muted)",
-          fontSize: "var(--boop-font-size-2xs)",
-          margin: "0 0 var(--boop-spacing-md)",
-        }}
-      >
+      <p className="mb-4 mt-0 text-xs text-muted-foreground">
         Last write by <code>{String(updatedBy ?? "—")}</code> at{" "}
         {String(updatedAt ?? "—")}.
       </p>
@@ -239,29 +183,9 @@ function FieldEditor({
 
   return (
     <form onSubmit={save}>
-      <label
-        style={{
-          display: "flex",
-          flexDirection: "column",
-          gap: 4,
-          maxWidth: 640,
-        }}
-      >
-        <span
-          style={{
-            fontSize: "var(--boop-font-size-2xs)",
-            color: "var(--boop-fg-muted)",
-            textTransform: "uppercase",
-            letterSpacing: "0.06em",
-          }}
-        >
-          <code
-            style={{
-              fontFamily: "var(--boop-font-mono, ui-monospace, monospace)",
-              textTransform: "none",
-              letterSpacing: 0,
-            }}
-          >
+      <label className="flex max-w-2xl flex-col gap-1">
+        <span className="text-xs tracking-wider text-muted-foreground uppercase">
+          <code className="font-mono normal-case tracking-normal">
             {field}
           </code>{" "}
           document (JSON)
@@ -274,36 +198,11 @@ function FieldEditor({
             setSaved(false);
           }}
           spellCheck={false}
-          style={{
-            background: "var(--boop-surface-3)",
-            border: "1px solid var(--boop-border)",
-            borderRadius: "var(--boop-radius-sm)",
-            color: "var(--boop-fg)",
-            padding: "10px 12px",
-            fontSize: "var(--boop-font-size-sm)",
-            fontFamily: "var(--boop-font-mono, ui-monospace, monospace)",
-            resize: "vertical",
-            minHeight: 220,
-          }}
+          className="min-h-[220px] resize-y rounded-sm border bg-muted px-3 py-2.5 font-mono text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
         />
       </label>
-      <label
-        style={{
-          display: "flex",
-          flexDirection: "column",
-          gap: 4,
-          maxWidth: 640,
-          marginTop: "var(--boop-spacing-md)",
-        }}
-      >
-        <span
-          style={{
-            fontSize: "var(--boop-font-size-2xs)",
-            color: "var(--boop-fg-muted)",
-            textTransform: "uppercase",
-            letterSpacing: "0.06em",
-          }}
-        >
+      <label className="mt-4 flex max-w-2xl flex-col gap-1">
+        <span className="text-xs tracking-wider text-muted-foreground uppercase">
           Override reason (required — audited with the change)
         </span>
         <Input
@@ -316,35 +215,16 @@ function FieldEditor({
         />
       </label>
       {err ? (
-        <p
-          role="alert"
-          style={{
-            color: "var(--boop-blocking)",
-            fontSize: "var(--boop-font-size-sm)",
-            margin: "var(--boop-spacing-md) 0 0",
-          }}
-        >
-          ⚠ {err}
+        <p role="alert" className="mt-4 text-sm text-destructive">
+          {err}
         </p>
       ) : null}
       {saved ? (
-        <p
-          style={{
-            color: "var(--boop-accent-good)",
-            fontSize: "var(--boop-font-size-sm)",
-            margin: "var(--boop-spacing-md) 0 0",
-          }}
-        >
+        <p className="mt-4 text-sm text-status-succeeded-fg">
           Saved — the override is audited as admin.config.{field}.override.
         </p>
       ) : null}
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "flex-end",
-          marginTop: "var(--boop-spacing-md)",
-        }}
-      >
+      <div className="mt-4 flex justify-end">
         <Button type="submit" variant="primary" disabled={saving}>
           {saving ? "Saving…" : `Override ${field}`}
         </Button>

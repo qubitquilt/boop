@@ -116,14 +116,7 @@ export function FindingsTable({
             header: "Location",
             render: (f) =>
               f.path ? (
-                <code
-                  style={{
-                    fontFamily:
-                      "var(--boop-font-mono, ui-monospace, monospace)",
-                    color: "var(--boop-fg-soft)",
-                    fontSize: "var(--boop-font-size-2xs)",
-                  }}
-                >
+                <code className="font-mono text-xs text-muted-foreground">
                   {f.path}
                   {f.line != null ? `:${f.line}` : ""}
                 </code>

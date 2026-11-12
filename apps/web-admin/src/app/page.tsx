@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { KpiCard, Surface, SurfaceHeaderTitle, Button } from "@boop/ui";
+import { KpiCard, Surface, SurfaceHeaderTitle } from "@boop/ui";
+import { buttonVariants } from "@boop/ui/components/ui/button";
 import type { KpiBlock } from "@boop/api-client/admin";
 import { adminApi } from "../lib/admin-api";
 
@@ -50,69 +51,33 @@ export default async function Page() {
   ];
 
   return (
-    <div
-      style={{
-        padding: "var(--boop-gutter)",
-        maxWidth: 1080,
-      }}
-    >
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          // wrap + gap: at phone width the action button cannot sit
-          // beside the title block without squeezing the lead copy
-          // into a two-word-per-line column. It drops below instead.
-          flexWrap: "wrap",
-          gap: "var(--boop-spacing-md)",
-          marginBottom: "var(--boop-spacing-xl)",
-        }}
-      >
-        <div style={{ minWidth: 0, flex: "1 1 240px" }}>
-          <h2
-            style={{
-              margin: 0,
-              color: "var(--boop-fg-strong)",
-              fontSize: "var(--boop-font-size-2xl)",
-              fontWeight: 570,
-              letterSpacing: "-0.025em",
-            }}
-          >
+    <div className="mx-auto w-full max-w-[1080px] p-[var(--boop-gutter)]">
+      {/* wrap: at phone width the action cannot sit beside the title
+          block without squeezing the lead copy into a two-word-per-line
+          column, so it drops below instead. */}
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
+        <div className="min-w-0 flex-[1_1_240px]">
+          <h2 className="m-0 text-2xl font-semibold tracking-tight text-foreground">
             Welcome
           </h2>
-          <p
-            style={{
-              color: "var(--boop-fg-muted)",
-              fontSize: "var(--boop-font-size-sm)",
-              marginTop: 5,
-            }}
-          >
+          <p className="mt-1 text-sm text-muted-foreground">
             Platform overview. The system page watches the review fleet.
           </p>
         </div>
-        <Link href="/system" style={{ textDecoration: "none" }}>
-          <Button variant="primary">Open system health</Button>
+        <Link href="/system" className={buttonVariants()}>
+          Open system health
         </Link>
       </div>
 
-      <div
-        style={{
-          display: "grid",
-          // auto-fit, not repeat(4, …): four KPI cards across a phone pane
-          // means four ~60px slivers. minmax(min(100%, 220px), 1fr))
-          // keeps each card readable and drops to 2x2 then 1-up.
-          gridTemplateColumns:
-            "repeat(auto-fit, minmax(min(100%, 220px), 1fr))",
-          gap: 10,
-          marginBottom: "var(--boop-spacing-xl)",
-        }}
-      >
+      {/* auto-fit, not repeat(4, …): four cards across a phone pane means
+          four ~60px slivers. minmax(min(100%, 220px), 1fr) keeps each card
+          readable and drops to 2x2 then 1-up. */}
+      <div className="mb-6 grid grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))] gap-2.5">
         {cards.map((c) => (
           <Link
             key={c.label}
             href={c.href}
-            style={{ textDecoration: "none", color: "inherit" }}
+            className="text-inherit no-underline"
           >
             <KpiCard label={c.label} value={c.value} />
           </Link>
@@ -128,13 +93,7 @@ export default async function Page() {
         }
         padding="var(--boop-spacing-lg)"
       >
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 220px), 1fr))",
-            gap: "var(--boop-spacing-md)",
-          }}
-        >
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))] gap-4">
           {[
             { href: "/tenants", title: "Tenants", detail: "List, drill in, configure." },
             { href: "/runs", title: "Runs", detail: "Every run, cross-tenant." },
@@ -147,31 +106,12 @@ export default async function Page() {
             <Link
               key={link.href}
               href={link.href}
-              style={{
-                textDecoration: "none",
-                color: "inherit",
-                border: "1px solid var(--boop-border)",
-                borderRadius: "var(--boop-radius)",
-                padding: "var(--boop-spacing-md)",
-                background: "var(--boop-surface-2)",
-              }}
+              className="rounded-md border bg-muted p-4 text-inherit no-underline transition-colors hover:bg-accent"
             >
-              <strong
-                style={{
-                  color: "var(--boop-fg)",
-                  fontSize: "var(--boop-font-size-sm)",
-                  fontWeight: 550,
-                }}
-              >
+              <strong className="text-sm font-medium text-foreground">
                 {link.title}
               </strong>
-              <p
-                style={{
-                  color: "var(--boop-fg-muted)",
-                  fontSize: "var(--boop-font-size-2xs)",
-                  margin: "4px 0 0",
-                }}
-              >
+              <p className="mt-1 mb-0 text-xs text-muted-foreground">
                 {link.detail}
               </p>
             </Link>

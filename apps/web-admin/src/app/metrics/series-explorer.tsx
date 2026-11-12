@@ -4,7 +4,7 @@ import { useState } from "react";
 import { TimeRangePicker, type TimeRangeValue } from "@boop/ui";
 import type { components } from "@boop/api-client";
 
-import { useApiData, errorText } from "../../lib/use-api-data";
+import { useApiData } from "../../lib/use-api-data";
 import { SeriesChart } from "../../lib/charts";
 
 // BOOP-44: the /metrics/series deep dive — the same
@@ -24,10 +24,10 @@ export function SeriesExplorer({ overlayErrors = false }: { overlayErrors?: bool
   return (
     <div>
       <TimeRangePicker value={range} onChange={setRange} />
-      {series.error ? <p style={errorText}>{series.error}</p> : null}
+      {series.error ? <p className="text-sm text-destructive">{series.error}</p> : null}
       {series.data ? <SeriesChart points={series.data.points ?? []} overlayErrors={overlayErrors} /> : null}
       {series.data ? (
-        <p style={{ color: "var(--boop-fg-muted)" }}>
+        <p className="text-muted-foreground">
           {series.data.points?.length ?? 0} buckets · {series.data.bucket} · window{" "}
           {series.data.from?.slice(0, 10)} → {series.data.to?.slice(0, 10)}
         </p>

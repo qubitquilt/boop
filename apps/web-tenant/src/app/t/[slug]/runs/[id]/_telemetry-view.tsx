@@ -20,12 +20,6 @@ import type { TenantRunTelemetry } from "@boop/api-client/tenant";
  * server half (`telemetry-tab.tsx`) fetches the telemetry block.
  */
 
-const kpiGrid: React.CSSProperties = {
-  display: "grid",
-  gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
-  gap: 10,
-};
-
 export function TelemetryView({
   telemetry,
 }: {
@@ -41,13 +35,7 @@ export function TelemetryView({
   else if (cacheRatio >= 0.2) cacheAccent = "warn";
 
   return (
-    <div
-      style={{
-        display: "flex",
-        flexDirection: "column",
-        gap: "var(--boop-spacing-xl)",
-      }}
-    >
+    <div className="flex flex-col gap-6">
       {total === 0 ? (
         <Surface
           header={
@@ -57,13 +45,7 @@ export function TelemetryView({
             />
           }
         >
-          <p
-            style={{
-              color: "var(--boop-fg-muted)",
-              fontSize: "var(--boop-font-size-sm)",
-              margin: 0,
-            }}
-          >
+          <p className="m-0 text-sm text-muted-foreground">
             The run is queued or running.
           </p>
         </Surface>
@@ -81,7 +63,7 @@ export function TelemetryView({
               "prompt / completion") into card-sized boxes; the
               headline numbers get the cards and the compound
               values read as plain stat lines beneath. */}
-          <div style={kpiGrid}>
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-2.5">
             <KpiCard
               label="Total tokens"
               value={total.toLocaleString()}
@@ -116,19 +98,13 @@ export function TelemetryView({
             </TraceLine>
           </Trace>
           {telemetry.cost_usd > 0 ? (
-            <div style={{ marginTop: "var(--boop-spacing-md)" }}>
+            <div className="mt-4">
               <SpendingBar
                 value={promptShare}
                 color="var(--boop-accent)"
                 height={6}
               />
-              <div
-                style={{
-                  color: "var(--boop-fg-faint)",
-                  fontSize: "var(--boop-font-size-2xs)",
-                  marginTop: 4,
-                }}
-              >
+              <div className="mt-1 text-xs text-muted-foreground">
                 {Math.round(promptShare * 100)}% of spend is prompt tokens
                 {telemetry.cost_upstream_usd > 0
                   ? ` (upstream ${telemetry.cost_upstream_usd.toFixed(4)})`
@@ -154,14 +130,7 @@ export function TelemetryView({
               key: "model",
               header: "Model",
               render: (l) => (
-                <code
-                  style={{
-                    fontFamily:
-                      "var(--boop-font-mono, ui-monospace, monospace)",
-                    fontSize: "var(--boop-font-size-2xs)",
-                    color: "var(--boop-fg-soft)",
-                  }}
-                >
+                <code className="font-mono text-xs text-muted-foreground">
                   {l.model}
                 </code>
               ),

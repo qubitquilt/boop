@@ -1,0 +1,92 @@
+import { describe, expect, test } from "bun:test";
+import { renderToStaticMarkup } from "react-dom/server";
+
+import {
+  CodeBlock,
+  CodeBlockActions,
+  CodeBlockContent,
+  CodeBlockCopyButton,
+  CodeBlockFooter,
+  CodeBlockHeader,
+  CodeBlockLine,
+  CodeBlockTitle,
+} from "./code-block";
+
+// The registry ships Code Block for Base UI. This is the Radix
+// composition, so the guards below cover the parts a Base UI example
+// would otherwise prove: the header survives, a string child is split
+// into numbered lines, and a diff line says what changed in text.
+
+describe("code block", () => {
+  test("renders a header with a title and actions", () => {
+    const html = renderToStaticMarkup(
+      <CodeBlock>
+        <CodeBlockHeader>
+          <CodeBlockTitle>src/db/pool.go</CodeBlockTitle>
+          <CodeBlockActions>
+            <CodeBlockCopyButton value="SELECT 1" />
+          </CodeBlockActions>
+        </CodeBlockHeader>
+        <CodeBlockContent>SELECT 1</CodeBlockContent>
+        <CodeBlockFooter>3 lines</CodeBlockFooter>
+      </CodeBlock>,
+    );
+
+    expect(html).toContain('data-slot="code-block-header"');
+    expect(html).toContain('data-slot="code-block-title"');
+    expect(html).toContain("src/db/pool.go");
+    expect(html).toContain('aria-label="Copy"');
+    expect(html).toContain('data-slot="code-block-footer"');
+  });
+
+  test("splits a string child into numbered lines from startLine", () => {
+    const html = renderToStaticMarkup(
+      <CodeBlockContent lineNumbers startLine={142}>
+        {"first\nsecond\n"}
+      </CodeBlockContent>,
+    );
+
+    expect(html.match(/data-slot="code-block-line"/g)).toHaveLength(2);
+    // A trailing newline is not a line.
+    expect(html).not.toContain("third");
+    expect(html).toContain("counter-reset:line 141");
+    expect(html).toContain("[counter-increment:line]");
+    expect(html).toContain("first");
+    expect(html).toContain("second");
+  });
+
+  test("keeps the line as one element when it wraps", () => {
+    const html = renderToStaticMarkup(
+      <CodeBlockContent lineNumbers wrap>
+        {"a very long line\nshort"}
+      </CodeBlockContent>,
+    );
+
+    // One counter per line, not one per visual row.
+    expect(html.match(/counter-increment:line/g)).toHaveLength(2);
+    expect(html).toContain("whitespace-pre-wrap");
+  });
+
+  test("marks an added and a removed line in text, not only in colour", () => {
+    const added = renderToStaticMarkup(
+      <CodeBlockContent>
+        <CodeBlockLine variant="added">return null</CodeBlockLine>
+      </CodeBlockContent>,
+    );
+    const removed = renderToStaticMarkup(
+      <CodeBlockContent>
+        <CodeBlockLine variant="removed">return 0</CodeBlockLine>
+      </CodeBlockContent>,
+    );
+
+    expect(added).toContain(">+<");
+    expect(removed).toContain(">−<");
+  });
+
+  test("does not number a line rendered on its own", () => {
+    const html = renderToStaticMarkup(<CodeBlockLine>standalone</CodeBlockLine>);
+
+    expect(html).not.toContain("counter-increment");
+    expect(html).not.toContain('aria-hidden="true"');
+  });
+});

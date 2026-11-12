@@ -38,10 +38,45 @@ const sourceCode = Source_Code_Pro({
 });
 
 export const metadata: Metadata = {
-  title: "BoopPr — a loyal little pug who reviews your pull requests",
+  // metadataBase is what makes a relative OG/icon path resolve to an
+  // absolute URL. Without it the tags ship relative and most scrapers
+  // drop them.
+  metadataBase: new URL("https://booppr.com"),
+  title: "BoopPr — line-by-line review for every pull request",
   description:
     "Boop reads every PR, posts the findings as line comments, and sums up what matters in one review.",
-  icons: "/assets/boop-default.jpeg",
+  alternates: { canonical: "/" },
+  icons: {
+    icon: [
+      { url: "/assets/icon-32.png", sizes: "32x32", type: "image/png" },
+      { url: "/assets/icon-192.png", sizes: "192x192", type: "image/png" },
+      { url: "/assets/icon-512.png", sizes: "512x512", type: "image/png" },
+    ],
+    apple: [{ url: "/assets/apple-icon-180.png", sizes: "180x180", type: "image/png" }],
+  },
+  openGraph: {
+    type: "website",
+    url: "/",
+    siteName: "BoopPr",
+    title: "BoopPr — line-by-line review for every pull request",
+    description:
+      "Boop reads every PR, posts the findings as line comments, and sums up what matters in one review.",
+    images: [
+      {
+        url: "/assets/og-image.png",
+        width: 1200,
+        height: 630,
+        alt: "BoopPr — line-by-line review for every pull request.",
+      },
+    ],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "BoopPr — line-by-line review for every pull request",
+    description:
+      "Boop reads every PR, posts the findings as line comments, and sums up what matters in one review.",
+    images: ["/assets/og-image.png"],
+  },
 };
 
 export default function RootLayout({

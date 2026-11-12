@@ -29,7 +29,7 @@ export default async function ErrorsPage() {
     // The chart is the page's job; the table degrades to empty.
   }
   return (
-    <div style={{ padding: "var(--boop-gutter)", maxWidth: 1280, display: "flex", flexDirection: "column", gap: "var(--boop-spacing-xl)" }}>
+    <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 p-[var(--boop-gutter)]">
       <Surface
         header={
           <SurfaceHeaderTitle

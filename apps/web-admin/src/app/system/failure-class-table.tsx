@@ -1,3 +1,4 @@
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@boop/ui";
 import type { components } from "@boop/api-client/admin";
 
 // BOOP-141: the failure-class breakdown table, shared by the
@@ -8,30 +9,26 @@ type FailureClass = components["schemas"]["SystemHealthFailureClass"];
 export function FailureClassTable({ rows }: { rows: FailureClass[] }) {
   const total = rows.reduce((sum, r) => sum + r.count, 0);
   if (total === 0) {
-    return (
-      <p style={{ color: "var(--boop-fg-muted)", fontSize: "var(--boop-font-size-sm)", margin: 0 }}>
-        No failed runs in the last 30 days.
-      </p>
-    );
+    return <p className="m-0 text-sm text-muted-foreground">No failed runs in the last 30 days.</p>;
   }
   return (
-    <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "var(--boop-font-size-sm)" }}>
-      <thead>
-        <tr style={{ textAlign: "left", color: "var(--boop-fg-muted)", fontSize: "var(--boop-font-size-2xs)", textTransform: "uppercase", letterSpacing: "0.06em" }}>
-          <th style={{ padding: "6px 8px" }}>Failure class</th>
-          <th style={{ padding: "6px 8px", textAlign: "right" }}>Count</th>
-          <th style={{ padding: "6px 8px", textAlign: "right" }}>Share</th>
-        </tr>
-      </thead>
-      <tbody>
+    <Table>
+      <TableHeader>
+        <TableRow>
+          <TableHead>Failure class</TableHead>
+          <TableHead className="text-right">Count</TableHead>
+          <TableHead className="text-right">Share</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
         {rows.map((r) => (
-          <tr key={r.failure_class || "(unclassified)"} style={{ borderTop: "1px solid var(--boop-border)" }}>
-            <td style={{ padding: "6px 8px", fontWeight: 550 }}>{r.failure_class || "(unclassified)"}</td>
-            <td style={{ padding: "6px 8px", textAlign: "right" }}>{r.count}</td>
-            <td style={{ padding: "6px 8px", textAlign: "right" }}>{Math.round((r.count / total) * 100)}%</td>
-          </tr>
+          <TableRow key={r.failure_class || "(unclassified)"}>
+            <TableCell className="font-medium">{r.failure_class || "(unclassified)"}</TableCell>
+            <TableCell className="text-right tabular-nums">{r.count}</TableCell>
+            <TableCell className="text-right tabular-nums">{Math.round((r.count / total) * 100)}%</TableCell>
+          </TableRow>
         ))}
-      </tbody>
-    </table>
+      </TableBody>
+    </Table>
   );
 }

@@ -192,8 +192,9 @@ proxy, no env vars. One route, `/`. Implements
 [design/styleguide.md](./design/styleguide.md); it imports
 `@boop/ui/tokens.css` and its own `globals.css` layers the site rules
 on top. Mascot art is copied into `apps/web-site/public/assets/` from
-`docs/design/assets/` (registry in styleguide §1.1) — only
-`boop-default.jpeg` and `boop-popup-3.jpeg` today. The square
+`docs/design/assets/` (registry in styleguide §1.1) — every state as a
+600px WebP derivative, with a PNG fallback for the two that ship
+(`boop-default`, `boop-popup`). The square
 `boop-mark.png` in the nav lockup ships from
 `apps/web-site/public/`. Links to the funnel point at
 `app.booppr.com` (`src/components/site.ts`) — no signup flow lives in

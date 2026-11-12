@@ -15,12 +15,7 @@ export function RunsTab({ tenantId }: { tenantId: string }) {
   );
   if (runs.error) {
     return (
-      <p
-        style={{
-          color: "var(--boop-blocking)",
-          fontSize: "var(--boop-font-size-sm)",
-        }}
-      >
+      <p className="text-sm text-destructive">
         {runs.error}
       </p>
     );

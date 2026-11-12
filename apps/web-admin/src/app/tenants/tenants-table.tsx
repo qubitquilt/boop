@@ -20,27 +20,12 @@ export function TenantsTable({ tenants }: { tenants: AdminTenantEntry[] }) {
           render: (t) => (
             <Link
               href={`/tenants/${encodeURIComponent(t.id)}`}
-              style={{
-                color: "var(--boop-fg)",
-                textDecoration: "none",
-              }}
+              className="text-foreground no-underline hover:underline"
             >
-              <strong
-                style={{
-                  color: "var(--boop-fg)",
-                  fontWeight: 540,
-                }}
-              >
+              <strong className="font-[540] text-foreground">
                 {t.display_name || t.id}
               </strong>
-              <div
-                style={{
-                  color: "var(--boop-fg-faint)",
-                  fontSize: "var(--boop-font-size-2xs)",
-                  marginTop: 2,
-                  fontFamily: "var(--boop-font-mono, ui-monospace, monospace)",
-                }}
-              >
+              <div className="mt-0.5 font-mono text-xs text-muted-foreground">
                 {t.id}
               </div>
             </Link>

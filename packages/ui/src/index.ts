@@ -72,7 +72,16 @@ export {
   CardContent,
 } from "./components/ui/card";
 export { Checkbox } from "./components/ui/checkbox";
-export { CodeBlock, CodeBlockContent } from "./components/ui/code-block";
+export {
+  CodeBlock,
+  CodeBlockActions,
+  CodeBlockContent,
+  CodeBlockCopyButton,
+  CodeBlockFooter,
+  CodeBlockHeader,
+  CodeBlockLine,
+  CodeBlockTitle,
+} from "./components/ui/code-block";
 export {
   Trace,
   TraceLine,

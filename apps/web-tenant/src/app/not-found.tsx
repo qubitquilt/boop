@@ -18,18 +18,9 @@ import { CornerThemeToggle, EmptyState, Surface } from "@boop/ui";
  */
 export default function TenantNotFound() {
   return (
-    <div
-      style={{
-        minHeight: "100vh",
-        display: "grid",
-        gridTemplateColumns: "minmax(0, 1fr)",
-        placeItems: "center",
-        background: "var(--boop-bg)",
-        padding: "var(--boop-gutter)",
-      }}
-    >
+    <div className="grid min-h-screen grid-cols-[minmax(0,1fr)] place-items-center bg-background p-[var(--boop-gutter)]">
       <h1 className="sr-only">Page not found</h1>
-      <div style={{ width: "100%", maxWidth: 420 }}>
+      <div className="w-full max-w-[420px]">
         <CornerThemeToggle />
         <Surface>
           <EmptyState

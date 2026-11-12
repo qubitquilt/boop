@@ -17,12 +17,7 @@ export function AuditTab({ tenantId }: { tenantId: string }) {
   );
   if (audit.error) {
     return (
-      <p
-        style={{
-          color: "var(--boop-blocking)",
-          fontSize: "var(--boop-font-size-sm)",
-        }}
-      >
+      <p className="text-sm text-destructive">
         {audit.error}
       </p>
     );

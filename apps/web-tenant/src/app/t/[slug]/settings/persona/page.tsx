@@ -259,7 +259,7 @@ export default function PersonaSettingsPage(props: {
                           setSaved(false);
                           setServerError(null);
                         }}
-                        className="mt-1"
+                        className="mt-1 accent-primary focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-ring"
                       />
                       <span className="min-w-0">
                         <strong className="text-sm font-medium text-foreground">
@@ -409,8 +409,7 @@ export default function PersonaSettingsPage(props: {
                           },
                         })
                       }
-                      className="mt-1 w-full"
-                      style={{ accentColor: "var(--primary)" }}
+                      className="mt-1 w-full accent-primary"
                     />
                   </label>
                 );

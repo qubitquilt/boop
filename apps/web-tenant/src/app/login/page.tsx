@@ -4,13 +4,15 @@ import { Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { tenantLoginURL, type MeTenantsResponse } from "@boop/api-client/tenant";
 import {
+  Alert,
+  AlertDescription,
   BoopMascot,
-  Button,
   CornerThemeToggle,
   Surface,
   SurfaceHeaderTitle,
 } from "@boop/ui";
 import Link from "next/link";
+import { Button as ShadcnButton } from "@boop/ui/components/ui/button";
 
 /**
  * BOOP-37 login page. Three states:
@@ -20,19 +22,6 @@ import Link from "next/link";
  *   - signed in with memberships → links to each tenant home.
  *   - signed in with NO memberships → the "no tenants" message.
  */
-
-const page: React.CSSProperties = {
-  minHeight: "100vh",
-  display: "grid",
-  // A definite column. An auto column takes its width from the card
-  // inside it, so the card's max-width: 100% resolves against an
-  // indefinite box and does nothing: a 420px card stayed 420px wide
-  // on a 390px phone and the page scrolled sideways.
-  gridTemplateColumns: "minmax(0, 1fr)",
-  placeItems: "center",
-  background: "var(--boop-bg)",
-  padding: "var(--boop-gutter)",
-};
 
 /**
  * The login page's frame.
@@ -44,13 +33,13 @@ const page: React.CSSProperties = {
  */
 function LoginFrame({ children }: { children: React.ReactNode }) {
   return (
-    <div style={page}>
+    <div className="grid min-h-screen grid-cols-[minmax(0,1fr)] place-items-center bg-background p-[var(--boop-gutter)]">
       {/* Standalone page: no topbar renders here, so the page's h1
           lives on this frame and is visual-hidden: the card's "Sign
           in" title is the visible heading, and the outline needs the
           h1 root above it. */}
       <h1 className="sr-only">Sign in to your workspace</h1>
-      <div style={{ width: "100%", maxWidth: 420 }}>
+      <div className="w-full max-w-[420px]">
         <CornerThemeToggle />
         {children}
       </div>
@@ -105,45 +94,13 @@ function LoginInner() {
 
   return (
     <LoginFrame>
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 10,
-          marginBottom: "var(--boop-spacing-xl)",
-          justifyContent: "center",
-        }}
-      >
-        <span
-          style={{
-            width: 36,
-            height: 36,
-            borderRadius: "var(--boop-radius-md)",
-            overflow: "hidden",
-            display: "grid",
-            placeItems: "center",
-          }}
-        >
+      <div className="mb-6 flex items-center justify-center gap-2.5">
+        <span className="grid size-9 place-items-center overflow-hidden rounded-md">
           <BoopMascot variant="head" size={36} />
         </span>
-        <div style={{ display: "flex", flexDirection: "column" }}>
-          <strong
-            style={{
-              color: "var(--boop-fg)",
-              fontSize: "var(--boop-font-size-lg)",
-              fontWeight: 600,
-            }}
-          >
-            BoopPr
-          </strong>
-          <span
-            style={{
-              color: "var(--boop-fg-faint)",
-              fontSize: "var(--boop-font-size-xs)",
-            }}
-          >
-            Sign in to your workspace
-          </span>
+        <div className="flex flex-col">
+          <strong className="text-lg font-semibold text-foreground">BoopPr</strong>
+          <span className="text-xs text-muted-foreground">Sign in to your workspace</span>
         </div>
       </div>
       <Surface
@@ -151,113 +108,51 @@ function LoginInner() {
         padding="var(--boop-spacing-xl)"
       >
         {state === "loading" ? (
-          <p
-            style={{
-              color: "var(--boop-fg-soft)",
-              fontSize: "var(--boop-font-size-sm)",
-              margin: 0,
-            }}
-          >
+          <p role="status" className="m-0 text-sm text-muted-foreground">
             Checking your session…
           </p>
         ) : null}
         {state === "unavailable" ? (
-          <p
-            role="alert"
-            style={{
-              color: "var(--boop-blocking)",
-              fontSize: "var(--boop-font-size-sm)",
-              margin: 0,
-            }}
-          >
-            Could not check your session right now. The receiver is not
-            answering. Try again shortly.
-          </p>
+          <Alert variant="destructive" role="alert">
+            <AlertDescription>
+              Could not check your session right now. The receiver is not
+              answering. Try again shortly.
+            </AlertDescription>
+          </Alert>
         ) : null}
 
         {state === "signed-out" ? (
-          <div
-            style={{
-              display: "flex",
-              flexDirection: "column",
-              gap: "var(--boop-spacing-md)",
-            }}
-          >
-            <p
-              style={{
-                color: "var(--boop-fg-soft)",
-                fontSize: "var(--boop-font-size-sm)",
-                margin: 0,
-              }}
-            >
+          <div className="flex flex-col gap-4">
+            <p className="m-0 text-sm text-muted-foreground">
               Sign in with GitHub to review your tenant&apos;s runs.
             </p>
             {slug ? (
-              <div
-                style={{
-                  display: "flex",
-                  justifyContent: "flex-end",
-                }}
-              >
-                <Link
-                  href={tenantLoginURL(slug)}
-                  style={{ textDecoration: "none" }}
-                >
-                  <Button variant="primary">Sign in with GitHub</Button>
-                </Link>
+              <div className="flex justify-end">
+                <ShadcnButton asChild variant="default">
+                  <Link href={tenantLoginURL(slug)}>Sign in with GitHub</Link>
+                </ShadcnButton>
               </div>
             ) : (
-              <p
-                style={{
-                  color: "var(--boop-fg-faint)",
-                  fontSize: "var(--boop-font-size-2xs)",
-                  margin: 0,
-                }}
-              >
+              <p className="m-0 text-xs text-muted-foreground">
                 Open your tenant&apos;s URL (like /t/&lt;slug&gt;/home)
                 and you&apos;ll be asked to sign in.
               </p>
             )}
-            <p
-              style={{
-                color: "var(--boop-fg-faint)",
-                fontSize: "var(--boop-font-size-2xs)",
-                margin: 0,
-              }}
-            >
+            <p className="m-0 text-xs text-muted-foreground">
               Signing in returns you to {returnTo}
             </p>
           </div>
         ) : null}
 
         {state === "no-tenants" ? (
-          <div
-            style={{
-              display: "flex",
-              flexDirection: "column",
-              gap: "var(--boop-spacing-sm)",
-            }}
-          >
-            <p
-              style={{
-                color: "var(--boop-fg)",
-                fontSize: "var(--boop-font-size-sm)",
-                margin: 0,
-              }}
-            >
+          <div className="flex flex-col gap-2">
+            <p className="m-0 text-sm text-foreground">
               <strong>
                 You&apos;re signed in, but you&apos;re not a member of any
                 tenant yet.
               </strong>
             </p>
-            <p
-              style={{
-                color: "var(--boop-fg-soft)",
-                fontSize: "var(--boop-font-size-sm)",
-                lineHeight: 1.55,
-                margin: 0,
-              }}
-            >
+            <p className="m-0 text-sm leading-relaxed text-muted-foreground">
               Ask a tenant admin to invite you by your GitHub login
               (Members screen), or install the BoopPr GitHub App on
               your own repositories to start a tenant.
@@ -266,52 +161,18 @@ function LoginInner() {
         ) : null}
 
         {state === "has-tenants" ? (
-          <div
-            style={{
-              display: "flex",
-              flexDirection: "column",
-              gap: "var(--boop-spacing-sm)",
-            }}
-          >
-            <p
-              style={{
-                color: "var(--boop-fg-soft)",
-                fontSize: "var(--boop-font-size-sm)",
-                margin: 0,
-              }}
-            >
-              Your tenants:
-            </p>
-            <div
-              style={{
-                display: "flex",
-                flexDirection: "column",
-                gap: "var(--boop-spacing-sm)",
-              }}
-            >
+          <div className="flex flex-col gap-2">
+            <p className="m-0 text-sm text-muted-foreground">Your tenants:</p>
+            <div className="flex flex-col gap-2">
               {tenants.map((t) => (
-                <Link
+                <ShadcnButton
                   key={t.id}
-                  href={`/t/${encodeURIComponent(t.id)}/home`}
-                  style={{ textDecoration: "none" }}
+                  asChild
+                  variant="secondary"
+                  className="w-full justify-start"
                 >
-                  <Button
-                    variant="secondary"
-                    fullWidth
-                    icon={
-                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none">
-                        <path
-                          d="M3 7h18M3 12h18M3 17h18"
-                          stroke="currentColor"
-                          strokeWidth="1.7"
-                          strokeLinecap="round"
-                        />
-                      </svg>
-                    }
-                  >
-                    {t.id}
-                  </Button>
-                </Link>
+                  <Link href={`/t/${encodeURIComponent(t.id)}/home`}>{t.id}</Link>
+                </ShadcnButton>
               ))}
             </div>
           </div>
@@ -326,14 +187,7 @@ export default function LoginPage() {
     <Suspense
       fallback={
         <LoginFrame>
-          <p
-            style={{
-              color: "var(--boop-fg-faint)",
-              fontSize: "var(--boop-font-size-sm)",
-            }}
-          >
-            Loading…
-          </p>
+          <p className="text-sm text-muted-foreground">Loading…</p>
         </LoginFrame>
       }
     >

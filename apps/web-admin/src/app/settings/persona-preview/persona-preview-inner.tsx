@@ -8,6 +8,13 @@ import {
 } from "@boop/api-client";
 import {
   Button,
+  Label,
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
   Surface,
   SurfaceHeaderTitle,
 } from "@boop/ui";
@@ -43,19 +50,10 @@ type PreviewResponse = {
   rendered: string;
 };
 
-const labelStyle = {
-  display: "flex",
-  flexDirection: "column" as const,
-  gap: 4,
-  marginBottom: "var(--boop-spacing-md)",
-};
-
-const labelTextStyle = {
-  fontSize: "var(--boop-font-size-2xs)",
-  color: "var(--boop-fg-muted)",
-  textTransform: "uppercase" as const,
-  letterSpacing: "0.06em",
-};
+const FIELD = "flex flex-col gap-1";
+const LABEL_TEXT = "text-xs tracking-wider text-muted-foreground uppercase";
+const TEXTAREA =
+  "resize-y rounded-sm border bg-muted px-2.5 py-1.5 text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50";
 
 export function PersonaPreviewInner() {
   const api = useAdminApi();
@@ -109,14 +107,7 @@ export function PersonaPreviewInner() {
   }
 
   return (
-    <div
-      style={{
-        display: "flex",
-        flexDirection: "column",
-        gap: "var(--boop-spacing-xl)",
-        maxWidth: 880,
-      }}
-    >
+    <div className="flex max-w-[880px] flex-col gap-6">
       <Surface
         header={
           <SurfaceHeaderTitle
@@ -126,107 +117,63 @@ export function PersonaPreviewInner() {
         }
       >
         {loadError ? (
-          <p
-            role="alert"
-            style={{
-              color: "var(--boop-blocking)",
-              fontSize: "var(--boop-font-size-sm)",
-            }}
-          >
+          <p role="alert" className="text-sm text-destructive">
             {loadError}
           </p>
         ) : null}
 
-        <label style={labelStyle}>
-          <span style={labelTextStyle}>Persona</span>
-          <select
-            value={selected}
-            onChange={(e) => setSelected(e.target.value)}
-            style={{
-              background: "var(--boop-surface-3)",
-              border: "1px solid var(--boop-border)",
-              borderRadius: "var(--boop-radius-sm)",
-              color: "var(--boop-fg)",
-              padding: "6px 10px",
-              fontSize: "var(--boop-font-size-sm)",
-              fontFamily: "inherit",
-            }}
-          >
-            {personas.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.display_name} ({p.tier_min}+)
-              </option>
-            ))}
-          </select>
-        </label>
+        <div className={FIELD}>
+          <Label htmlFor="preview-persona" className={LABEL_TEXT}>Persona</Label>
+          <Select value={selected} onValueChange={setSelected}>
+            <SelectTrigger id="preview-persona" size="sm" className="w-full max-w-sm">
+              <SelectValue placeholder="Choose a persona" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                {personas.map((p) => (
+                  <SelectItem key={p.id} value={p.id}>
+                    {p.display_name} ({p.tier_min}+)
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+        </div>
 
-        <label style={labelStyle}>
-          <span style={labelTextStyle}>Walkthrough</span>
+        <div className={FIELD}>
+          <Label htmlFor="preview-walkthrough" className={LABEL_TEXT}>Walkthrough</Label>
           <textarea
             value={walkthrough}
             onChange={(e) => setWalkthrough(e.target.value)}
             rows={4}
-            style={{
-              background: "var(--boop-surface-3)",
-              border: "1px solid var(--boop-border)",
-              borderRadius: "var(--boop-radius-sm)",
-              color: "var(--boop-fg)",
-              padding: "6px 10px",
-              fontSize: "var(--boop-font-size-sm)",
-              fontFamily: "inherit",
-              resize: "vertical",
-              minHeight: 90,
-            }}
+            id="preview-walkthrough"
+            className={`${TEXTAREA} min-h-[90px]`}
           />
-        </label>
+        </div>
 
-        <label style={labelStyle}>
-          <span style={labelTextStyle}>Diff summary</span>
+        <div className={FIELD}>
+          <Label htmlFor="preview-diff" className={LABEL_TEXT}>Diff summary</Label>
           <textarea
             value={diffSummary}
             onChange={(e) => setDiffSummary(e.target.value)}
             rows={3}
-            style={{
-              background: "var(--boop-surface-3)",
-              border: "1px solid var(--boop-border)",
-              borderRadius: "var(--boop-radius-sm)",
-              color: "var(--boop-fg)",
-              padding: "6px 10px",
-              fontSize: "var(--boop-font-size-sm)",
-              fontFamily: "inherit",
-              resize: "vertical",
-              minHeight: 70,
-            }}
+            id="preview-diff"
+            className={`${TEXTAREA} min-h-[70px]`}
           />
-        </label>
+        </div>
 
-        <label style={labelStyle}>
-          <span style={labelTextStyle}>Addendum (JSON, optional)</span>
+        <div className={FIELD}>
+          <Label htmlFor="preview-addendum" className={LABEL_TEXT}>Addendum (JSON, optional)</Label>
           <textarea
             value={addendum}
             onChange={(e) => setAddendum(e.target.value)}
             rows={2}
-            style={{
-              background: "var(--boop-surface-3)",
-              border: "1px solid var(--boop-border)",
-              borderRadius: "var(--boop-radius-sm)",
-              color: "var(--boop-fg)",
-              padding: "6px 10px",
-              fontSize: "var(--boop-font-size-sm)",
-              fontFamily: "var(--boop-font-mono, ui-monospace, monospace)",
-              resize: "vertical",
-              minHeight: 50,
-            }}
+            id="preview-addendum"
+            className={`${TEXTAREA} min-h-[50px] font-mono`}
           />
-        </label>
+        </div>
 
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "flex-end",
-            marginTop: "var(--boop-spacing-md)",
-          }}
-        >
+        <div className="mt-4 flex justify-end">
           <Button
             variant="primary"
             onClick={runPreview}
@@ -237,14 +184,7 @@ export function PersonaPreviewInner() {
         </div>
 
         {error ? (
-          <p
-            role="alert"
-            style={{
-              color: "var(--boop-blocking)",
-              fontSize: "var(--boop-font-size-sm)",
-              margin: "var(--boop-spacing-md) 0 0",
-            }}
-          >
+          <p role="alert" className="mt-4 text-sm text-destructive">
             {error}
           </p>
         ) : null}
@@ -259,61 +199,23 @@ export function PersonaPreviewInner() {
             />
           }
         >
-          <p style={{ color: "var(--boop-fg)", margin: 0 }}>
+          <p className="m-0 text-foreground">
             <strong>{preview.finding.title}</strong> —{" "}
-            <span
-              style={{
-                color: "var(--boop-fg-muted)",
-                fontSize: "var(--boop-font-size-xs)",
-              }}
-            >
+            <span className="text-xs text-muted-foreground">
               {preview.finding.severity} @ {preview.finding.path}:
               {preview.finding.line}
             </span>
           </p>
-          <p
-            style={{
-              color: "var(--boop-fg-soft)",
-              fontSize: "var(--boop-font-size-sm)",
-              lineHeight: 1.55,
-              margin: "var(--boop-spacing-sm) 0",
-            }}
-          >
+          <p className="my-2 text-sm leading-relaxed text-muted-foreground">
             {preview.finding.body}
           </p>
-          <p
-            style={{
-              color: "var(--boop-fg-faint)",
-              fontSize: "var(--boop-font-size-2xs)",
-              margin: 0,
-            }}
-          >
+          <p className="m-0 text-xs text-muted-foreground">
             Rationale: {preview.finding.rationale}
           </p>
-          <h3
-            style={{
-              margin: "var(--boop-spacing-lg) 0 var(--boop-spacing-sm)",
-              fontSize: "var(--boop-font-size-sm)",
-              color: "var(--boop-fg)",
-              fontWeight: 560,
-            }}
-          >
+          <h3 className="mt-6 mb-2 text-sm font-semibold text-foreground">
             Rendered
           </h3>
-          <pre
-            style={{
-              whiteSpace: "pre-wrap",
-              fontFamily: "var(--boop-font-ui, system-ui, sans-serif)",
-              border: "1px solid var(--boop-border)",
-              borderRadius: "var(--boop-radius)",
-              padding: "var(--boop-spacing-md)",
-              background: "var(--boop-surface-2)",
-              color: "var(--boop-fg)",
-              fontSize: "var(--boop-font-size-sm)",
-              lineHeight: 1.55,
-              margin: 0,
-            }}
-          >
+          <pre className="m-0 rounded-md border bg-muted p-4 font-sans text-sm leading-relaxed whitespace-pre-wrap text-foreground">
             {preview.rendered}
           </pre>
         </Surface>

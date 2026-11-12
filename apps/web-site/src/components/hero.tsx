@@ -8,8 +8,8 @@ export function Hero() {
         <div>
           <div className="eyebrow">AI PR Review</div>
           <h1>
-            <span>A loyal little pug who</span>
-            <span className="accent-line">reviews your pull requests.</span>
+            <span>Line-by-line review</span>
+            <span className="accent-line">on every pull request.</span>
           </h1>
           <p className="sub">
             Boop reads every PR, posts the findings as line comments, and
@@ -21,13 +21,19 @@ export function Hero() {
           </div>
         </div>
         <div className="hero-mascot">
-          <div className="mascot-wrap">
+          {/* The rendered Boop ships with transparency, so it sits straight
+              on the canvas: no photo matte behind it. WebP first, the PNG
+              only for readers whose browsers lack WebP. */}
+          <picture>
+            <source srcSet="/assets/boop-default-600.webp" type="image/webp" />
             <img
               className="mascot-img"
-              src="/assets/boop-default.jpeg"
+              src="/assets/boop-default-600.png"
               alt="Boop, the pug, holding a PR check"
+              width={600}
+              height={654}
             />
-          </div>
+          </picture>
         </div>
       </div>
     </section>
