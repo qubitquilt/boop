@@ -65,10 +65,9 @@ not the authority.
   Below 900px it collapses to a 60px icon rail with the labels,
   section header, and usage card hidden — see
   [styleguide §5.1](./styleguide.md#51-breakpoints).
-- **Active item:** `--boop-surface-2` fill with a 1px inset
-  `--boop-border-strong` ring and `--boop-fg-strong` text. The active
-  key is derived from the path, so the sidebar tracks the URL without
-  per-page wiring.
+- **Active item:** `--popover` fill with a 1px `--input` ring and
+  `--foreground` text. The active key is derived from the path, so the
+  sidebar tracks the URL without per-page wiring.
 - **Usage card:** pinned above the user row — monthly reviews as a
   percentage, a `SpendingBar`, and a detail line. Omitted when the
   layout has no usage figure to report.

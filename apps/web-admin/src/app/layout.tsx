@@ -80,7 +80,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
               // auto, not hidden — see the note in the tenant layout. A
               // wide table scrolls inside this pane so the sidebar and
               // topbar stay put.
-              className="min-h-0 flex-1 overflow-auto bg-background [webkit-overflow-scrolling:touch]"
+              className="min-h-0 flex-1 overflow-auto bg-background [-webkit-overflow-scrolling:touch]"
             >
               {children}
             </div>

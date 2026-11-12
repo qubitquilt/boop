@@ -51,6 +51,10 @@ describe("code block", () => {
     expect(html).not.toContain("third");
     expect(html).toContain("counter-reset:line 141");
     expect(html).toContain("[counter-increment:line]");
+    // The counter advances, but nothing displays it without this
+    // utility. The reset and increment checks above stay green if this
+    // class is deleted, so assert it explicitly.
+    expect(html).toContain("before:content-[counter(line)]");
     expect(html).toContain("first");
     expect(html).toContain("second");
   });

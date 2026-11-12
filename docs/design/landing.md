@@ -92,8 +92,8 @@ sitting on the right at ≥1024px, wash behind everything.
   findings as line comments, and sums up what matters in one review.
   Your human reviewers start where Boop leaves off."
 - **CTAs:** `Get Boop` (violet gradient pill → the signup funnel) +
-  `Read a sample review ↓` (`--boop-surface-3` pill with a
-  `--boop-border-strong` edge → §artifact).
+  `Read a sample review ↓` (`--muted` pill with a `--input` edge →
+  §artifact).
 - **Mascot:** the rendered `boop-default` at 300px (its 600px WebP
   derivative, PNG fallback — see [styleguide §1.1](./styleguide.md#11-the-mascot-boop-the-pug)).
   Below 1024px the mascot column drops out entirely and the headline

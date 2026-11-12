@@ -96,36 +96,40 @@ function CodeBlockCopyButton({
   onClick,
   ...props
 }: React.ComponentProps<typeof Button> & { value: string }) {
-  const [copied, setCopied] = React.useState(false);
+  const [copyState, setCopyState] = React.useState<"idle" | "copied" | "failed">("idle");
 
   React.useEffect(() => {
-    if (!copied) return;
-    const timeout = setTimeout(() => setCopied(false), 2000);
+    if (copyState === "idle") return;
+    const timeout = setTimeout(() => setCopyState("idle"), 2000);
     return () => clearTimeout(timeout);
-  }, [copied]);
+  }, [copyState]);
 
   return (
     <>
       <Button
         data-slot="code-block-copy-button"
-        data-copied={copied || undefined}
+        data-copy-state={copyState === "idle" ? undefined : copyState}
         variant={variant}
         size={size}
-        aria-label={copied ? "Copied" : "Copy"}
-        className={className}
+        aria-label={
+          copyState === "copied" ? "Copied" : copyState === "failed" ? "Copy failed" : "Copy"
+        }
+        className={cn(copyState === "failed" && "text-destructive", className)}
         onClick={(event) => {
           onClick?.(event);
+          // A rejected write is not a copy: say so instead of leaving the
+          // button labelled "Copy" with no explanation.
           navigator.clipboard
             .writeText(value)
-            .then(() => setCopied(true))
-            .catch(() => {});
+            .then(() => setCopyState("copied"))
+            .catch(() => setCopyState("failed"));
         }}
         {...props}
       >
-        {copied ? <CheckIcon /> : <CopyIcon />}
+        {copyState === "copied" ? <CheckIcon /> : <CopyIcon />}
       </Button>
       <span aria-live="polite" className="sr-only">
-        {copied ? "Copied" : ""}
+        {copyState === "copied" ? "Copied" : copyState === "failed" ? "Copy failed" : ""}
       </span>
     </>
   );

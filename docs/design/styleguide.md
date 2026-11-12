@@ -320,8 +320,8 @@ has no slot for, and they keep their names.
   The pairs above were measured; the test suite re-measures them so a
   future token change cannot silently break a badge.
 - `--input` clears 3:1 against its background (WCAG 1.4.11) — `#8F7AC4`
-  light, `#6A5CA8` dark. The pre-rebrand `--boop-border-strong` measured
-  1.44:1 and did not; the rebrand fixed it.
+  light, `#6A5CA8` dark. The pre-rebrand border token measured 1.44:1
+  and did not; the rebrand fixed it under the `--input` name.
 - `--ring` is violet in both themes. A focus indicator that changes colour
   when the theme toggles is a focus indicator that is not the same control
   any more.
