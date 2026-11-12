@@ -1687,8 +1687,14 @@ const (
 // writeAck; the on-demand POST maps it onto a
 // JSON 202 (or 429/409 depending on outcome).
 type submitJobResult struct {
-	Outcome     submitJobOutcome
-	JobName     string
+	Outcome submitJobOutcome
+	JobName string
+	// ParentRunID is the prior run this submit chains from: the
+	// -r{N} re-review's parent (BOOP-126, BOOP-510). Empty for a
+	// first review. Echoed here so the on-demand audit row and
+	// response read the name submitJobCore settled on, not the
+	// caller's guess at it.
+	ParentRunID string
 	ResetAt     time.Time // populated for outcome == outcomeRateLimited; zero for tenant_paused (an operator resumes the tenant, so no reset is promised)
 	ResetReason string    // populated for outcome == outcomeRateLimited
 	Detail      string    // populated for outcome == outcomeDuplicate
@@ -1806,9 +1812,10 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 	// BOOP-126: a re-review supplies its own -r{N} Job name so a
 	// completed SHA can run again; everything else builds the
 	// canonical name.
+	canonicalName := store.BuildJobName(args.owner, args.repo, args.number, args.headSHA)
 	jobName := args.jobName
 	if jobName == "" {
-		jobName = store.BuildJobName(args.owner, args.repo, args.number, args.headSHA)
+		jobName = canonicalName
 	}
 	res := submitJobResult{JobName: jobName}
 
@@ -2039,6 +2046,50 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		// answers 500 the same way.
 		return res, providerErr
 	}
+
+	// BOOP-510: a same-SHA re-review whose prior Job TTL-reaped.
+	// claimJobSlot and checkJobSlot probe the K8s namespace, where a
+	// Job lives exactly TTLSecondsAfterFinished (1h); the runs table
+	// does not. The on-demand and comment paths pass the canonical
+	// name, the webhook path passes none, so the guard keys on the
+	// canonical name itself: a prior row under it makes this submit a
+	// re-review whatever trigger sent it, and it takes the -r{N} name
+	// the dashboard re-run already uses. The run id, its
+	// run_stage_state rows, its artifacts, and its dashboard URL stay
+	// per-review, and the runner's resume-on-start reads the new
+	// run's own empty state instead of inheriting the prior run's
+	// passed list and refusing to review (the 2026-11-12 PR #973
+	// no-op: a Job that completed in 11s having reviewed nothing).
+	//
+	// The placement is after the tenant, pause, and budget gates on
+	// purpose: a store outage must keep the gate's pause_unverified
+	// classification instead of surfacing first as a naming lookup
+	// failure (TestSubmitJobCore_StoreOutageFailsClosedAtPauseGate
+	// pins that). A first review (no row), a caller that already
+	// named and parented the run (the dashboard re-run, a retrigger),
+	// and a data-layer-disabled submit are untouched.
+	if h.store != nil && args.parentRunID == "" && jobName == canonicalName {
+		prior, err := h.store.GetRun(ctx, canonicalName)
+		if err != nil && !errors.Is(err, store.ErrUnknownRun) {
+			// Fail closed: a store hiccup must not read as "no
+			// prior run" and hand the colliding canonical name
+			// to a submit that would then inherit the prior
+			// run's state.
+			return res, fmt.Errorf("prior run lookup: %w", err)
+		}
+		if err == nil {
+			count, cerr := h.store.CountRerunJobsForSHA(ctx, args.owner, args.repo, args.number, store.ShortSHA(args.headSHA))
+			if cerr != nil {
+				return res, fmt.Errorf("count reruns: %w", cerr)
+			}
+			args.parentRunID = canonicalName
+			jobName = store.BuildRerunJobName(args.owner, args.repo, args.number, args.headSHA, count+1)
+			h.logger.Info("same-SHA submit takes the rerun name",
+				"delivery", args.delivery, "prior", prior.ID, "job", jobName)
+		}
+	}
+	res.JobName = jobName
+	res.ParentRunID = args.parentRunID
 
 	job, err := buildJob(templateVars{
 		Owner:             args.owner,

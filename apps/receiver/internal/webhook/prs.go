@@ -442,6 +442,12 @@ func (h *Handler) TenantOnDemandReview(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "submit job: "+submitErr.Error(), http.StatusInternalServerError)
 		return
 	}
+	// BOOP-510: the submit guard names a same-SHA re-review whose
+	// prior Job TTL-reaped (-r{N} plus the parent run). Read the
+	// parent off the result so the response status and the audit
+	// flag cover both naming paths, not only the slot check's.
+	isRerun = res.ParentRunID != ""
+
 	switch res.Outcome {
 	case outcomeDuplicate:
 		// A duplicate fired between claimJobSlot and
@@ -478,7 +484,9 @@ func (h *Handler) TenantOnDemandReview(w http.ResponseWriter, r *http.Request) {
 		}
 		if isRerun {
 			details["rerun"] = true
-			details["prior_run"] = priorRunID
+			// BOOP-510: the resolved parent — the slot check's name
+			// or the submit guard's, whichever named this run.
+			details["prior_run"] = res.ParentRunID
 		}
 		if _, err := h.store.RecordAuditEvent(r.Context(), store.AuditEvent{
 			Action:   "pr.review_now",

@@ -395,7 +395,12 @@ diagnostic then survives only in the runner log line below.
 
 **What to do with runs that died.** The receiver deduplicates by SHA
 — a re-push of the same commit does **not** re-trigger a review.
-To re-trigger a specific run, first confirm the prior run reached
+A deliberate re-review of an already-reviewed SHA takes its own
+`-r{N}` run id from every trigger (dashboard re-run, on-demand
+Review now, `@BoopPr review`), so it never inherits the prior run's
+stage state nor overwrites its row (BOOP-510). Within the prior
+Job's first hour the comment path still acks duplicate; delete the
+Job to force the re-review. To re-trigger a specific run, first confirm the prior run reached
 `failed` (check `GET /api/admin/runs/{id}`), then POST to the admin
 API with a body that includes `confirm: true` and a `reason` for the
 audit trail:

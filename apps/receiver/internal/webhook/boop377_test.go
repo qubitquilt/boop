@@ -98,13 +98,18 @@ func newBOOP377Fixture(t *testing.T, jobStatus string) (*httptest.Server, *store
 	}
 
 	// The kube fake holds the original Job in the requested state.
-	orig := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{
-		Name: "boop-acme-boop-7-aaaaaaa", Namespace: "dev-tools",
-	}}
-	if jobStatus == "succeeded" {
-		orig.Status = batchv1.JobStatus{Succeeded: 1}
+	// "none" holds no Job at all: the TTL-reaped prior run a
+	// same-SHA re-review walks into (BOOP-510).
+	kube := fake.NewSimpleClientset()
+	if jobStatus != "none" {
+		orig := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{
+			Name: "boop-acme-boop-7-aaaaaaa", Namespace: "dev-tools",
+		}}
+		if jobStatus == "succeeded" {
+			orig.Status = batchv1.JobStatus{Succeeded: 1}
+		}
+		kube = fake.NewSimpleClientset(orig)
 	}
-	kube := fake.NewSimpleClientset(orig)
 
 	h := &Handler{
 		cfg:                    Config{JobTokenSecret: "test-job-token-secret", TargetNamespace: "dev-tools"},
@@ -145,6 +150,37 @@ func boop377Post(t *testing.T, srv *httptest.Server, token string) (int, map[str
 	var body map[string]any
 	_ = json.NewDecoder(res.Body).Decode(&body)
 	return res.StatusCode, body
+}
+
+// BOOP-510: the prior review's Job TTL-reaped, so the slot check
+// finds nothing — but the runs row does. The on-demand re-review
+// must still take the -r1 name and anchor the parent; otherwise the
+// runner resumes the prior run's passed stages and refuses to review
+// (the 2026-11-12 PR #973 no-op).
+func TestBOOP510_OnDemandRerunWhenPriorJobGone(t *testing.T) {
+	srv, st := newBOOP377Fixture(t, "none")
+	sessions, _ := auth.NewSessionManager("test-session-jwt-secret")
+	token := tokenFor(t, sessions, "acme", 4242, store.RoleAdmin)
+
+	code, body := boop377Post(t, srv, token)
+	if code != http.StatusAccepted {
+		t.Fatalf("status = %d, want 202; body=%v", code, body)
+	}
+	if body["status"] != "rerun" {
+		t.Errorf("status = %v, want rerun", body["status"])
+	}
+	if body["run_id"] != "boop-acme-boop-7-aaaaaaa-r1" {
+		t.Errorf("run_id = %v, want the -r1 name", body["run_id"])
+	}
+
+	// The new run row carries parent_run_id anchored on the prior.
+	got, err := st.GetRun(context.Background(), "boop-acme-boop-7-aaaaaaa-r1")
+	if err != nil {
+		t.Fatalf("rerun row: %v", err)
+	}
+	if got.ParentRunID != "boop-acme-boop-7-aaaaaaa" {
+		t.Errorf("parent_run_id = %q, want the prior run", got.ParentRunID)
+	}
 }
 
 func TestBOOP377_RereviewSucceededSHA(t *testing.T) {

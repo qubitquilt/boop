@@ -657,3 +657,78 @@ func TestHandleIssueComment_TracksPRForVerifiedTenant(t *testing.T) {
 		t.Errorf("run.TenantID = %q, want acme (verified tenant, not the installation lookup)", run.TenantID)
 	}
 }
+
+// BOOP-510: an @BoopPr review on a SHA whose prior review's Job
+// TTL-reaped. The slot check finds no Job, but the runs row does:
+// the comment trigger must take the -r1 name and anchor the parent,
+// or the runner inherits the prior run's passed stages and refuses
+// (the 2026-11-12 PR #973 silent no-op: a Job that completed in 11s
+// having reviewed nothing).
+func TestBOOP510_IssueCommentRerunWhenPriorJobGone(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+	upsertSeedTenantForHooks(t, st, "acme")
+	appID := int64(12345)
+	if _, err := st.UpsertTenant(ctx, store.Tenant{
+		ID: "acme", DisplayName: "acme", Plan: store.PlanSolo,
+		GitHubAppID: &appID, StorageQuotaGB: 5,
+	}); err != nil {
+		t.Fatalf("seed tenant app id: %v", err)
+	}
+	now := time.Now().UTC()
+	if _, err := st.UpsertRun(ctx, store.Run{
+		ID: "boop-acme-boop-7-aaaaaaa", Owner: "acme", Repo: "boop", PRNumber: 7,
+		CommitSHA: "aaaaaaa1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		Status:    store.StatusSucceeded, StartedAt: now, CreatedAt: now, UpdatedAt: now,
+		TenantID: "acme",
+	}); err != nil {
+		t.Fatalf("seed prior run: %v", err)
+	}
+
+	rt, mgr := newRecordingHandlerForTest(t, recordingOpts{
+		prOwner: "acme", prRepo: "boop", prNumber: 7,
+		prHeadSHA: "aaaaaaa", prBaseRef: "main",
+		senderLogin: "alice", commentID: 7001,
+	})
+	_ = rt
+	kube := kubefake.NewSimpleClientset() // no Job: the prior review's TTL reaped it
+	h := newHandlerWithKubeAndGH(t, kube, mgr)
+	h.store = st
+
+	body := issueCommentBody(t, "acme", "boop", 7, "alice", "@BoopPr review")
+	w := httptest.NewRecorder()
+	h.handleIssueComment(ctx, w, "delivery-boop-510", 12345, "acme", []byte(body))
+	if w.Code != 202 {
+		t.Fatalf("status = %d, want 202; body = %s", w.Code, w.Body.String())
+	}
+
+	// The Job the comment created carries the -r1 name, not the
+	// canonical name the prior run's durable rows still live under.
+	jobs, err := kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("list jobs: %v", err)
+	}
+	if len(jobs.Items) != 1 {
+		t.Fatalf("jobs = %d, want 1", len(jobs.Items))
+	}
+	want := store.BuildRerunJobName("acme", "boop", 7, "aaaaaaa", 1)
+	if jobs.Items[0].Name != want {
+		t.Errorf("job name = %q, want %q", jobs.Items[0].Name, want)
+	}
+
+	run, rerr := st.GetRun(ctx, want)
+	if rerr != nil {
+		t.Fatalf("rerun row: %v", rerr)
+	}
+	if run.ParentRunID != "boop-acme-boop-7-aaaaaaa" {
+		t.Errorf("parent_run_id = %q, want the prior run", run.ParentRunID)
+	}
+
+	got, gerr := st.GetPR(ctx, "acme", "acme", "boop", 7)
+	if gerr != nil {
+		t.Fatalf("tracked pr: %v", gerr)
+	}
+	if got.LastReviewRunID != want {
+		t.Errorf("last_review_run_id = %q, want %q", got.LastReviewRunID, want)
+	}
+}
