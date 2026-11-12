@@ -334,13 +334,13 @@ export async function runTrapsPass(
     });
     return noTraps(false);
   }
-  const callOpenRouterFn =
-    deps.callOpenRouter || (await import("./openrouter.ts")).callOpenRouter;
+  const callModelFn =
+    deps.callOpenRouter || (await import("./openrouter.ts")).callModel;
   const tools = toolsAvailable(ctx, deps) ? buildAgentTools(ctx, deps) : [];
   const model = stripOpenRouterPrefix(ctx.openrouterModel);
   let result: { text?: string } | undefined;
   try {
-    result = await callOpenRouterFn(buildTrapPrompt(existing, ctx, deps), {
+    result = await callModelFn(buildTrapPrompt(existing, ctx, deps), {
       ...deps,
       model,
       stage: "adversary-traps",

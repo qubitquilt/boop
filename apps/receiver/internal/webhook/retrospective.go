@@ -591,6 +591,10 @@ func (h *Handler) retroTemplateVars() templateVars {
 		DashboardURL:    h.receiverServiceURL(),
 		JobTokenSecret:  h.cfg.JobTokenSecret,
 		OpenRouterModel: h.cfg.OpenRouterModel,
+		// The retro Job selects the same provider as a review Job.
+		// Leaving this empty made selectedProviderID() default to
+		// OpenRouter on an OpenCode-only cluster.
+		LLMProvider: h.cfg.LLMProvider,
 	}
 }
 

@@ -203,15 +203,10 @@ type Config struct {
 	BackupDir   string
 	BackupEvery time.Duration
 	BackupKeep  int
-	// QUB-94 / QUB-98: cluster-wide default for the OpenRouter SDK
-	// feature flag. The runner's only invocation path is the
-	// in-process OpenRouter SDK; the flag is preserved for the
-	// QUB-N rollout, where a cluster that has not yet flipped
-	// the default to "1" still routes through the SDK in the
-	// runner (the flag is now informational). Per-PR overrides
-	// win over this default (see sdkEnabledLabel). A future PR
-	// removes the flag entirely.
-	OpenRouterSDKDefault string
+	// LLMProvider selects the runner's model provider: "openrouter"
+	// (the default) or "opencode". Forwarded to every runner Job as
+	// BOOP_LLM_PROVIDER.
+	LLMProvider string
 	// QUB-106: model id forwarded to every runner Job as
 	// OPENROUTER_MODEL. Sourced from the receiver's own
 	// OPENROUTER_MODEL env var (typically pinned in the
@@ -1817,13 +1812,6 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 	}
 	res := submitJobResult{JobName: jobName}
 
-	// QUB-94: resolve the BOOP_USE_OPENROUTER_SDK value for this
-	// PR. The cluster default + the per-PR label form the value;
-	// the decision is logged so a job landing on either path is
-	// traceable from the webhook handler logs.
-	sdkEnabled := h.resolveSDKEnabled(args.labels)
-	h.logger.Info("sdk flag resolved", "delivery", args.delivery, "value", sdkEnabled, "label_present", hasLabel(args.labels, sdkEnabledLabel), "cluster_default", h.cfg.OpenRouterSDKDefault)
-
 	// Resolve JOB_IMAGE fresh from the boop-config ConfigMap instead
 	// of using the env-var snapshot captured at startup. ArgoCD
 	// updates the ConfigMap digest without redeploying the receiver
@@ -2106,12 +2094,9 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		// referencing one the API server may not
 		// recognise at startup time.
 		PriorityClass: priorityClass,
-		// QUB-94 / QUB-98: forwarded into BOOP_USE_OPENROUTER_SDK.
-		// The runner's only invocation path is the in-process
-		// OpenRouter SDK; the flag is preserved for the QUB-N
-		// rollout. Per-PR labels (boop:openrouter-sdk) override
-		// this for a single review.
-		OpenRouterSDKEnabled: sdkEnabled,
+		// Forwarded into BOOP_LLM_PROVIDER. The runner selects its
+		// provider from this value; empty means openrouter.
+		LLMProvider: h.cfg.LLMProvider,
 		// QUB-106: forwarded into OPENROUTER_MODEL. The
 		// receiver's Config.OpenRouterModel is sourced from
 		// the OPENROUTER_MODEL env var on the receiver
@@ -2419,9 +2404,9 @@ type templateVars struct {
 	// repoMountPath (e.g. "acme/alpha/boop"). When
 	// PVCName is empty, the legacy EmptyDir work
 	// volume applies.
-	PVCName              string
-	PVCSubPath           string
-	OpenRouterSDKEnabled string // QUB-94: BOOP_USE_OPENROUTER_SDK value
+	PVCName     string
+	PVCSubPath  string
+	LLMProvider string // BOOP_LLM_PROVIDER: openrouter | opencode
 	// BOOP-329: the deepest review depth the tenant's plan buys,
 	// forwarded as BOOP_REVIEW_MAX_DEPTH. The runner caps its
 	// auto-selected depth with it. Empty = base, the tight end:

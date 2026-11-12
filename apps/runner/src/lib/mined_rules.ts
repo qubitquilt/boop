@@ -13,7 +13,7 @@
 
 import { fetchRunJson, postRunJson } from "./dashboard.ts";
 import { jsonFenceBody } from "./json_shape.ts";
-import { callOpenRouter } from "./openrouter/sdk.ts";
+import { callModel } from "./llm/call.ts";
 import type { Ctx, Deps, Finding } from "../types.ts";
 import { buildMinedRulesPrompt } from "./mined_rules_prompt.ts";
 import { shouldPromoteMinedRules } from "./decisions/new.ts";
@@ -281,10 +281,10 @@ export async function runMinedRulesMiner(
 	// `deps.callOpenRouter` is a TEST SEAM — production never
 	// assigns it. Resolving it the way every other LLM stage does
 	// is what keeps this turn reachable at all.
-	const callOpenRouterFn = deps.callOpenRouter || callOpenRouter;
+	const callModelFn = deps.callOpenRouter || callModel;
 	let raw: string;
 	try {
-		const result = await callOpenRouterFn(buildMinedRulesPrompt(addressed), {
+		const result = await callModelFn(buildMinedRulesPrompt(addressed), {
 			...deps,
 			model,
 			stage: "mined-rules",

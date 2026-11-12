@@ -207,6 +207,7 @@ func buildRetrospectiveJob(v templateVars, namespace string, c store.RetroCandid
 								Secret: &corev1.SecretVolumeSource{
 									SecretName:  boopSecretsName,
 									DefaultMode: ptrInt32(secretFileMode),
+									Optional:    ptrBool(true),
 									Items: []corev1.KeyToPath{
 										{Key: "OPENROUTER_API_KEY", Path: "OPENROUTER_API_KEY"},
 									},
@@ -251,6 +252,19 @@ func retroJobEnv(v templateVars, c store.RetroCandidate, jobName, jobToken, seed
 		{Name: "BOOP_DASHBOARD_TOKEN", Value: jobToken},
 		{Name: "BOOP_JOB_NAME", Value: jobName},
 		{Name: "OPENROUTER_MODEL", Value: v.OpenRouterModel},
+		// The same provider choice the review Job gets. Without it a
+		// retro always ran as OpenRouter and failed reading a missing
+		// key file on an OpenCode-only cluster.
+		{Name: "BOOP_LLM_PROVIDER", Value: v.LLMProvider},
+		// Optional credential for BOOP_LLM_PROVIDER=opencode. Absent
+		// from boop-secrets by default, so the reference is optional.
+		{Name: "OPENCODE_API_KEY", ValueFrom: &corev1.EnvVarSource{
+			SecretKeyRef: &corev1.SecretKeySelector{
+				LocalObjectReference: corev1.LocalObjectReference{Name: boopSecretsName},
+				Key:                  "OPENCODE_API_KEY",
+				Optional:             ptrBool(true),
+			},
+		}},
 		{Name: "BOOP_OPENROUTER_API_KEY_PATH", Value: keyPath},
 	}
 }

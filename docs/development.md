@@ -458,7 +458,7 @@ The wrapper stubs `cloneRepo` so it doesn't try to re-clone over
 the pre-staged repo (the production flow uses the App's installation
 token for the clone, which doesn't work for a workstation clone
 via `gh repo clone`). Everything else is real: the narrator calls
-the OpenRouter SDK, the GitHub side effects PATCH the status
+the model through the embedded OpenCode host, the GitHub side effects PATCH the status
 comment + POST the summary + inlines against the actual PR. A
 local run is a real review of a real PR.
 
@@ -595,75 +595,57 @@ This pushes `stable`, `v0.2.0`, `0.2`, `0`. The default overlay pins
 `latest` (main HEAD); override to a specific tag for reproducible
 rollouts.
 
-## OpenRouter agent invocation (post PR #191)
+## Model invocation
 
-The runner calls
-[`@openrouter/agent`](https://github.com/openrouterteam/typescript-sdk)
-in-process via `client.callModel`. There is no subprocess, no
-`script(1)` PTY wrap, and no model template file. The model
-name comes from the `OPENROUTER_MODEL` Job env var; the API key
-comes from the `boop-secrets` mounted file. Telemetry is captured
-from the SDK
-response directly (`prompt_tokens`, `completion_tokens`, `cost`).
+The runner hosts [OpenCode](https://opencode.ai) in-process through
+`@opencode/sdk`. There is no subprocess, no sidecar, and no model
+template file. The model name comes from the `OPENROUTER_MODEL` Job env
+var; the provider and its credential come from `BOOP_LLM_PROVIDER`
+(`openrouter` by default). Telemetry is read from the session messages
+(`prompt_tokens`, `completion_tokens`, `cost`).
 
-Model fallbacks and provider routing are env-tunable per Job
-(BOOP-62, parsed in `apps/runner/src/lib/config.ts:482-526`):
-`BOOP_OPENROUTER_MODEL_FALLBACKS` is a comma-separated list of full
-model ids tried in order when the primary fails, and
-`BOOP_OPENROUTER_PROVIDER_ORDER` / `BOOP_OPENROUTER_PROVIDER_ONLY`
-are comma-separated provider lists mapped onto the SDK request's
-`provider` preferences. All three are empty/unset by default.
+Model fallback (BOOP-62, parsed in `apps/runner/src/lib/config.ts`):
+`BOOP_OPENROUTER_MODEL_FALLBACKS` is a comma-separated list of model
+ids. On an OpenRouter run the chain rides the same request as `models`
+so OpenRouter itself falls back; on any other provider the adapter
+tries each id in order. `BOOP_OPENROUTER_PROVIDER_*` routing
+preferences map to OpenRouter's `provider` object on OpenRouter runs
+and are logged as inapplicable on other providers.
 
-The SDK rollout's receiver-side `BOOP_USE_OPENROUTER_SDK` flag
-is preserved for staged rollouts but the runner is now
-SDK-only; the legacy subprocess code path is gone.
+### Provider selection
 
-### Cluster-wide default
-
-Set on the receiver Deployment as an env var:
+The runner's model provider is a cluster-wide setting:
 
 ```yaml
 env:
-  - name: BOOP_USE_OPENROUTER_SDK
-    value: "1" # post-cutover default; the flag is informational now
+  - name: BOOP_LLM_PROVIDER
+    value: openrouter # or "opencode"
 ```
 
-A flag flip back to `0` is a no-op for the runner (the subprocess
-code is gone). To re-enable a real fallback path, ship a runner
-image that includes it and redeploy.
-
-### Per-PR override
-
-Add the label `boop:openrouter-sdk` to a PR to opt it into the
-SDK path. After the cluster default flipped to `1`, the label is
-redundant. The override applies to the next review only — push a
-new commit and the flag re-resolves.
-
-The label is honored on the `pull_request` webhook path. The
-`issue_comment` (`@BoopPr review`) path uses the cluster
-default; per-PR overrides from comments land in a follow-up.
+The receiver forwards it to every review Job. `openrouter` (the
+default) reads `OPENROUTER_API_KEY`; `opencode` reads
+`OPENCODE_API_KEY`; a custom provider id reads `BOOP_LLM_API_KEY`.
+`BOOP_LLM_BASE_URL` overrides the endpoint for a gateway or a local
+test. There is no per-PR override: switching providers for one review
+means a one-off Job with the env set.
 
 ### Smoke testing a single PR
 
 1. Push a commit to a test PR.
 2. Within a few seconds, a status comment with a progress checklist appears. Within
    1-3 minutes, a `## Boop review` summary appears.
-3. Verify the runner logs include `path: "openrouter-sdk"` in
-   the `narrator/starting` log line (the log tag is the stage
-   that called the SDK). The `narrator/exit` line carries
-   `mode: "openrouter-sdk"` and the telemetry block
-   (`tokens_in`, `tokens_out`, `cost_usd`, `step_count`).
+3. Verify the runner logs include `stage: "opencode"` in the
+   `narrator/starting` log line. The narrator's exit line carries
+   `mode: "opencode"` and the telemetry block (`tokens_in`,
+   `tokens_out`, `cost_usd`, `step_count`).
 
 ### Diagnostic queries
 
 ```
-# Show the BOOP_USE_OPENROUTER_SDK value the Job was launched with
-kubectl get job -n dev-tools <job-name> -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="BOOP_USE_OPENROUTER_SDK")].value}'
+# Show the provider the Job was launched with
+kubectl get job -n dev-tools <job-name> -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="BOOP_LLM_PROVIDER")].value}'
 
-# Show the path the runner took (SDK is the only path)
-kubectl logs -n dev-tools -l app=boop,pr-number=<N> --tail=200 | grep '"stage":"narrator"'
-
-# Show the SDK call's telemetry
+# Show the narrator's exit telemetry
 kubectl logs -n dev-tools -l app=boop,pr-number=<N> --tail=200 | grep '"stage":"narrator".*"msg":"exit"'
 ```
 
@@ -784,7 +766,7 @@ kubectl describe pod -n dev-tools -l job-name=boop-<owner>-<repo>-<N>-<sha7>
 ```
 
 If the runner is timing out at 25 min, the Job is hung inside
-the OpenRouter SDK call. Re-push to clear (a new head SHA → new
+the model call. Re-push to clear (a new head SHA → new
 Job). If the Job is hitting the 30-min `activeDeadlineSeconds`,
 the SDK call finished but a post-review step is stuck — check
 the runner logs for the last `stage` JSON field.
@@ -814,7 +796,7 @@ the cluster does not match the GitHub App config. Compare
 | Change which secret a Job carries          | No key value may ride the Job spec — `kubectl get job -o yaml` is readable by anyone with Job read access, and etcd stores env values unencrypted. The contract is a pointer: `reviewJobEnvVars` sets `BOOP_OPENROUTER_API_KEY_PATH`, `jobbuilder.go`'s `tenantKeyMount` / `tenantKeyVolumeFor` add the mount, `jobs.go`'s `createTenantKeySecret` writes the Secret with an `ownerReference` so the Job's TTL reaps it, and the runner's `handshakeStage` reads the file with no env fallback (`apps/runner/src/lib/workflow.ts`). A key that needs to reach a pod also needs an RBAC grant in `apps/k8s/base/role.yaml` and a `tools.ts` `SECRET_TOKENS` entry. `apps/receiver/internal/webhook/boop417_test.go` asserts the rendered Job carries no key value.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | Tune the auto-fix budget                   | The four `BOOP_AUTOFIX_*` knobs (`BOOP-157`) are Job-template env, not `reviewJobEnvVars` — the receiver needs no code when a tenant raises them, but `runner_resources.active_deadline_seconds` must cover the review ceiling + the fixer slice (see the runner's boot `runner-budget` line), and a longer fixer slice holds the repo Lease longer (BOOP-16). See [operations.md](./operations.md#auto-fix-lease-queueing).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | Tune which files a review covers           | `apps/runner/src/lib/selection.ts` owns the pure selector + the built-in default/secret/extension lists. A repo tunes itself with `.boop/review.yaml` (`include` / `exclude` / `max_lines_per_file`); a run overrides with `BOOP_REVIEW_INCLUDE` / `BOOP_REVIEW_EXCLUDE` / `BOOP_SELECT_MAX_LINES`. See [runner.md](./runner.md#deterministic-file-selection-boop-297).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| Bump the OpenRouter SDK version            | `apps/runner/package.json`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| Bump the OpenCode SDK version              | `apps/runner/package.json`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | Add a new cluster overlay                  | [deployment.md](./deployment.md#to-add-a-new-cluster)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | Change a status row / wording              | The checklist rows and their stage mapping live in `apps/runner/src/lib/checklist.ts` and `checklistUpdatesForStage` in `apps/runner/src/lib/workflow.ts`. The status comment is rendered by the runner; the receiver only creates the Job. There is no receiver-side status template.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | Add a run status                           | The enum lives in `apps/api/openapi.yaml` (`RunStatus`) + `apps/receiver/internal/store/runs.go` (`Status*` constants) — regenerate both type targets in the same commit. Then sweep every switch that reads it: the receiver's status-filter validation (`tenant_api.go`, `admin_runs.go`), the reconciler's terminal write + tracked-PR completion (`k8s_reconcile.go`), the daily-cap counter (`tenants.go CountTenantReviewsToday`) and the success-rate queries (`admin.go`, `kpi.go`) whose denominators the new status must either join or be excluded from — decide and write the exclusion down. The web apps' badges (`packages/ui` RunStatusBadge) accept statuses permissively.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |

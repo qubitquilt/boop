@@ -146,7 +146,7 @@ test("every stage id is unique inside its list", () => {
  */
 function satisfyingState(): State {
   return {
-    openrouterApiKey: "sk-test",
+    providerApiKey: "sk-test",
     octokit: {} as State["octokit"],
     review: { summary: "a review", inlineComments: [], confidence: "high" },
     steDriftCount: 0,
@@ -169,8 +169,8 @@ function violatingState(): State {
 function stateMissing(requirement: string): State {
   const state = satisfyingState();
   switch (requirement) {
-    case "openrouterApiKey":
-      delete state.openrouterApiKey;
+    case "providerApiKey":
+      delete state.providerApiKey;
       return state;
     case "octokit":
       delete state.octokit;

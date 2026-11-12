@@ -94,7 +94,13 @@ backup:
   every: 24h
   keep: 30
 
-# OpenRouter config. PINNED_TO_OPENROUTER_MODEL pins every
+# Model provider for the runner's embedded OpenCode host:
+# "openrouter" (default) or "opencode". Switching to "opencode"
+# also needs OPENCODE_API_KEY on the receiver Deployment, which the
+# receiver forwards to every runner Job.
+llmProvider: openrouter
+
+# Model config. PINNED_TO_OPENROUTER_MODEL pins every
 # review Job's OPENROUTER_MODEL env. Per-run overrides go
 # through a per-Job OPENROUTER_MODEL env (not exposed in this
 # chart; future).

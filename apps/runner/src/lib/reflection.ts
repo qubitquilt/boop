@@ -34,7 +34,7 @@ import {
 } from "./learnings.ts";
 import { buildReflectionTools } from "./learnings_tools.ts";
 import { buildTelemetry } from "./openrouter/telemetry.ts";
-import { callOpenRouter } from "./openrouter/sdk.ts";
+import { callModel } from "./llm/call.ts";
 import type { Ctx, Deps, Finding, Telemetry } from "../types.ts";
 
 /** REFLECTION_TIMEOUT_MS bounds the turn.
@@ -194,7 +194,7 @@ export async function runReflection(
   // is what keeps this turn reachable at all; short-circuiting on its
   // absence meant the stage logged "skipping" on every production run
   // and the feature never ran outside tests.
-  const callOpenRouterFn = deps.callOpenRouter || callOpenRouter;
+  const callModelFn = deps.callOpenRouter || callModel;
   const fs = deps.fs;
   if (!fs) {
     deps.errlog?.("reflection", "no fs seam; skipping", {});
@@ -229,7 +229,7 @@ export async function runReflection(
   const startedAt = Date.now();
   let result: Awaited<ReturnType<NonNullable<Deps["callOpenRouter"]>>>;
   try {
-    result = await callOpenRouterFn(buildReflectionPrompt(input), {
+    result = await callModelFn(buildReflectionPrompt(input), {
       ...deps,
       model,
       stage: "reflection",

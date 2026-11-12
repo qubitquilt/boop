@@ -335,7 +335,7 @@ async function runDefaultNarrator(
   //      mode and a low confidence rating.
   try {
     state.review = await defaultRunNarrator(
-      state.openrouterApiKey || "",
+      state.providerApiKey || "",
       plan.narrateCtx,
       plan.narrateDeps,
     );
@@ -380,7 +380,7 @@ async function produceNarrateReview(
   if (typeof overrides.runNarrator === "function") {
     const skillFn = overrides.runNarrator;
     state.review = await skillFn(
-      state.openrouterApiKey || "",
+      state.providerApiKey || "",
       plan.narrateCtx,
       plan.narrateDeps,
     );

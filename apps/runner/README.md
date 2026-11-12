@@ -112,7 +112,9 @@ pinned SHA-256 verifies the download.
 | `GITHUB_APP_PRIVATE_KEY` | `boop-secrets` |
 | `PR_OWNER`, `PR_REPO`, `PR_NUMBER` | Job template |
 | `PR_HEAD_SHA`, `PR_BASE_REF` | Job template |
-| `OPENROUTER_API_KEY` | `boop-secrets` |
+| `BOOP_LLM_PROVIDER` | Job template; `openrouter` (default) or `opencode` |
+| `OPENROUTER_API_KEY` | `boop-secrets`; credential for the OpenRouter provider |
+| `OPENCODE_API_KEY` | optional; credential when `BOOP_LLM_PROVIDER=opencode` |
 | `OPENROUTER_MODEL` | Job template (model id, e.g. `minimax/minimax-m3`) |
 | `BOOP_REACTION_COMMENT_ID` | issue_comment trigger; attribution/telemetry only |
 | `BOOP_JOB_DEADLINE_SECS` | Job template; the Job's `activeDeadlineSeconds` so the runner can budget its remaining wall time (BOOP-455). The adversary-traps pass and the STE polisher loop skip when the budget runs low and the pipeline goes straight to narrate + the summary POST. Unset/zero (local runs) = no budget signal, every stage runs |

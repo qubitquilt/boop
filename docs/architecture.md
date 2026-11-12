@@ -91,11 +91,11 @@ See [receiver.md](./receiver.md).
 ### boop-runner (`apps/runner/`)
 
 Short-lived. One pod per PR review. Clones the PR, runs the
-multi-expert review pipeline via the OpenRouter Agent SDK
+multi-expert review pipeline through the embedded OpenCode host
 in-process, posts the result.
 
 - **Image:** `ghcr.io/qubitquilt/boop-runner` (Ubuntu 24.04, Node 26,
-  `@openrouter/agent` 0.11 from npm, `tokenade` 2.0.9 binary, BOOP-9
+  `@opencode/sdk` 2.2.7 from npm, `tokenade` 2.0.9 binary, BOOP-9
   toolchains — Go, Python, Ruby, Java, Rust, arm64-only). The image is
   ~250 MB; the tokenade binary is one static file of about 53 MB,
   uncompressed.

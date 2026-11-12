@@ -99,7 +99,7 @@ Full documentation lives in [`docs/`](./docs/README.md):
   [secrets.md](./docs/secrets.md); optional via
   `BOOP_DATABASE_URL`).
 - `apps/runner/` — Node.js one-shot worker. Clones the PR, runs the
-  multi-expert pipeline via the OpenRouter SDK in-process, posts the
+  multi-expert pipeline through the embedded OpenCode host in-process, posts the
   result. File reads go through the
   [structural index](./docs/runner.md#structural-index-tokenade).
 - `apps/cli/` — Go single-binary client for the receiver API

@@ -642,7 +642,7 @@ test("defaultExpert strips the openrouter/ prefix from ctx.openrouterModel (QUB-
 
 // QUB-120: the multi-expert dispatch must forward
 // OPENROUTER_API_KEY to callOpenRouter. The runner loads the
-// key from a mounted Secret file into state.openrouterApiKey
+// key from a mounted Secret file into state.providerApiKey
 // (workflow.ts:590) and threads it through deps.env
 // (workflow.ts:591-600). The expert dispatch spreads ...deps
 // into callOpenRouter (experts.ts:233), so deps.env lands in

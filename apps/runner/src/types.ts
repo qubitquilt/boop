@@ -158,7 +158,7 @@ export type Ctx = {
   // shape: an override that forwards just (ctx, deps) cannot
   // silently drop it.
   changedPaths?: readonly string[];
-  // stepCap → @openrouter/agent SDK stepCountIs() bound.
+  // stepCap → agent-loop step bound (lib/opencode/bridge.ts).
   stepCap: number;
   // STE polisher controls. Forwarded from loadConfig so the workflow
   // sub-stages can read them without re-parsing env. The polisher
@@ -564,7 +564,7 @@ export type Deps = {
   retries?: { skill: number; lens: number };
   // Per-call SDK overrides (Q1 2026 "let it fly"). The SDK
   // wrapper reads these off `deps` directly: `stepCap`
-  // caps the @openrouter/agent tool loop, `timeoutMs` is
+  // caps the agent tool loop, `timeoutMs` is
   // the per-call ceiling in ms. Surfaced as Deps fields so
   // a test can inject lower values without rebuilding the
   // env. Production wires them from ctx.stepCap /
@@ -658,14 +658,17 @@ export type Deps = {
  *
  * The orchestrator owns the State object; the stages read and
  * write fields on it. The fields are populated lazily (the
- * handshake stage writes installationToken + openrouterApiKey +
+ * handshake stage writes installationToken + providerApiKey +
  * octokit; the walkthrough sub-stage writes walkthrough; etc.)
  * so any given stage reads only a subset.
  */
 export type State = {
   // Auth
   installationToken?: string;
-  openrouterApiKey?: string;
+  // The selected provider's credential (openrouter, opencode, or a
+  // custom BOOP_LLM_PROVIDER). Named for the role, not the vendor:
+  // apiKeyGate and every model call read it whichever provider runs.
+  providerApiKey?: string;
   octokit?: OctokitLike;
 
   // Walkthrough
@@ -1780,7 +1783,10 @@ export type StreamSink = {
 export type CallDeps = {
   runEvents?: import("./lib/run_events.ts").EventContext;
   model: string;
-  env: { OPENROUTER_API_KEY: string } & Record<string, string>;
+  // Provider credentials and routing knobs. The provider is selected
+  // by BOOP_LLM_PROVIDER (default openrouter); OPENROUTER_API_KEY is
+  // required for that provider only.
+  env: Record<string, string | undefined>;
   // BOOP-19: the per-Job artifact runtime. When present, the
   // SDK wrapper records every call's prompt + response + usage
   // (and the sender passes stage metadata alongside). Built
@@ -1788,8 +1794,6 @@ export type CallDeps = {
   // call sites already use; absent on talk-to-disk_disabled
   // runs (no dashboard credentials) and on tests.
   artifacts?: import("./lib/artifacts.ts").ArtifactsRuntime;
-  client?: unknown;
-  callModel?: (req: unknown, opts: unknown) => Promise<ModelResult>;
   // BOOP-386: injectable sleep for the runner-owned transient-402
   // retry loop inside callOpenRouter. Production uses the default
   // (real setTimeout); tests inject an immediate resolve (or a
@@ -1803,69 +1807,44 @@ export type CallDeps = {
   // default applies. Sourced from agents.yaml per-agent overrides
   // or from explicit deps overrides.
   temperature?: number;
-// Q3 2026: per-call output-token cap. The ResponsesRequest
-    // surfaces this as `maxOutputTokens` (camelCase) on the top
-    // level. `null` disables the cap; a number caps it. Default
-    // lives in DEFAULT_MAX_OUTPUT_TOKENS (100k).
-    maxOutputTokens?: number | null;
-   // OpenRouter `reasoning` parameter, passed through to the
-   // SDK request verbatim. Cheap one-shot calls (classifier,
-   // findings validator, STE polisher) set
-   // `{ effort: "low", exclude: true }` so a reasoning model
-   // (deepseek-v4-flash et al.) does not burn the call's whole
-   // timeout emitting thinking tokens for a job that needs
-   // almost none — the 2026-09-08 run saw classify abort at
-   // 30s and the polisher abort twice at 60s for exactly this
-   // reason. Omit for the walkthrough / experts / narrator
-   // (they benefit from full reasoning). See
-   // https://openrouter.ai/docs/best-practices/reasoning-tokens
-reasoning?: {
+  // Per-call output-token cap, applied as the request's semantic
+  // maxTokens. `null` disables the cap; a number caps it. Default
+  // lives in DEFAULT_MAX_OUTPUT_TOKENS (100k).
+  maxOutputTokens?: number | null;
+  // Reasoning effort for models that expose it. Cheap one-shot calls
+  // (classifier, findings validator, STE polisher) set "low" so a
+  // reasoning model does not burn the call's whole timeout emitting
+  // thinking tokens for a job that needs almost none. Omit for the
+  // walkthrough / experts / narrator.
+  reasoning?: {
     effort?: "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "none";
     max_tokens?: number;
     exclude?: boolean;
     enabled?: boolean;
   };
-  // BOOP-62: model fallback array. OpenRouter tries the
-  // primary, then each entry in order on error / moderation /
-  // rate-limit / downtime. Verified to be a passthrough on
-  // `ResponsesRequest` (works on Chat AND Responses).
+  // BOOP-62: model fallback array. The adapter tries the primary, then
+  // each entry in order on a non-abort, non-credit failure. A single
+  // provider request has no server-side fallback through OpenCode.
   models?: string[];
-  // BOOP-62: provider-routing preferences. Forwarded to
-  // OpenRouter verbatim. Operators set these via env
-  // (BOOP_OPENROUTER_PROVIDER_*) or per-call via deps.
-  provider?: ProviderPreferences;
-  // BOOP-57: per-call override of the retry window (ms). The
-  // SDK's `RequestOptions.retries` is bounded by elapsed time,
-  // not attempt count. The default lives in
-  // DEFAULT_OPENROUTER_RETRY_WINDOW_MS; operators tighten via
-  // BOOP_OPENROUTER_RETRY_WINDOW_MS on the Job. A value of 0
-  // disables retries entirely for the call (`strategy: "none"`).
+  // BOOP-62: OpenRouter provider-routing preferences. callModel
+  // forwards these as the request's `provider` object on an OpenRouter
+  // run; other providers log them as inapplicable.
+  providerRouting?: ProviderPreferences;
+  // BOOP-57/BOOP-386: per-call retry window (ms) for transient 402s.
+  // The default is DEFAULT_OPENROUTER_RETRY_WINDOW_MS; 0 disables the
+  // retry loop. The field keeps its name so call sites do not churn.
   openrouterRetryWindowMs?: number;
-   // BOOP-59: per-call prompt-cache key. Forwarded verbatim
-   // to `ResponsesRequest.promptCacheKey`. OpenRouter uses the
-   // key to (a) reuse cached prompt prefixes across turns and
-   // (b) sticky-route the same provider after a cache hit to
-   // protect the cache. The workflow pins a per-run default
-   // (`boop-<jobName>`) so all dispatch stages in a Job share
-   // the same cache prefix. Per-stage keys (e.g. narrator
-   // vs. expert) are layered on top so the cache granularity
-   // matches the cache-stability of each stage's prefix.
-   promptCacheKey?: string;
-   // Broadcast session id for the call. Forwarded verbatim to
-   // `ResponsesRequest.session_id` (truncated to the
-   // documented 256-char cap, same guard the decisions client
-   // applies). Grouped with the run's decision calls under one
-   // OpenRouter Broadcast session.
-   sessionId?: string;
-   // BOOP-65: per-stage stream sink. When present, callOpenRouter
-    // drains `getFullResponsesStream()` concurrently with
-    // getText/getResponse and appends one JSON line per SDK event to
-    // `path`, then writes `<stage>.summary.md` + `meta.json` next to
-    // it on close. Opened in the call's try block, closed in the
-    // corresponding finally — a thrown SDK error, AbortError,
-    // maxCost stop, or maxTokensUsed stop leaves the partial stream
-    // on disk (the Failure-4 smoking-gun case).
-    streamSink?: StreamSink;
+  // Retired with the OpenRouter request shape. OpenCode caches through
+  // the provider; there is no per-request cache key.
+  promptCacheKey?: string;
+  // Retired with the OpenRouter request shape. The value is still
+  // shared with the Decisions API, but no session_id goes on the wire.
+  sessionId?: string;
+  // BOOP-65: per-stage stream sink. When present, callModel records the
+  // session's events as one JSON line each, then writes
+  // `<stage>.summary.md` + `meta.json` on close. A failed or timed-out
+  // call leaves the partial stream on disk.
+  streamSink?: StreamSink;
   // BOOP-19: the stage name the artifact capture annotates every
   // prompt/response bundle with (walkthrough, classify, the expert
   // name, narrate, the STE polisher iterations). Unset callers get
@@ -1875,12 +1854,8 @@ reasoning?: {
   errlog?: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
 };
 
-// BOOP-56: aggregate usage across every model call in the
-// agent loop. Available on `@openrouter/agent` 0.9.0+ via
-// `ModelResult.getUsage()`. The local type catches up with
-// the SDK .d.ts so call sites don't need `as unknown as` casts.
-// Verified against `SessionUsageTotals` Zod schema in
-// `node_modules/@openrouter/agent/esm/lib/hooks-schemas.d.ts:87-95`.
+// BOOP-56: aggregate usage across every model call in the agent loop,
+// summed from the session's assistant messages (lib/opencode/call.ts).
 export type AggregateUsage = {
   inputTokens?: number;
   outputTokens?: number;
@@ -2014,7 +1989,7 @@ export type CallResult = {
 // --- OpenRouter orchestrator result -------------------------------------
 
 export type RunNarratorFn = (
-  openrouterApiKey: string,
+  providerApiKey: string,
   ctx: Ctx,
   deps: Deps,
 ) => Promise<Review>;

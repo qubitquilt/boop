@@ -26,22 +26,22 @@ import (
 
 func boop345Vars() templateVars {
 	return templateVars{
-		Owner:                "acme",
-		Repo:                 "widgets",
-		Number:               "42",
-		SHA:                  "abcdef1234567890abcdef1234567890abcdef12",
-		BaseRef:              "main",
-		PreviousHeadSHA:      "",
-		Image:                "ghcr.io/qubitquilt/boop-runner@sha256:test",
-		JobTokenSecret:       "test-job-token-secret",
-		DashboardURL:         "http://boop-receiver.test:8080",
-		OpenRouterModel:      "z-ai/glm-5.3-flash",
-		InstallationID:       "12345",
-		ReviewNumber:         "2",
-		RunnerImage:          "",
-		RunnerResources:      "",
-		BotLogin:             "booppr[bot]",
-		OpenRouterSDKEnabled: "1",
+		Owner:           "acme",
+		Repo:            "widgets",
+		Number:          "42",
+		SHA:             "abcdef1234567890abcdef1234567890abcdef12",
+		BaseRef:         "main",
+		PreviousHeadSHA: "",
+		Image:           "ghcr.io/qubitquilt/boop-runner@sha256:test",
+		JobTokenSecret:  "test-job-token-secret",
+		DashboardURL:    "http://boop-receiver.test:8080",
+		OpenRouterModel: "z-ai/glm-5.3-flash",
+		InstallationID:  "12345",
+		ReviewNumber:    "2",
+		RunnerImage:     "",
+		RunnerResources: "",
+		BotLogin:        "booppr[bot]",
+		LLMProvider:     "openrouter",
 	}
 }
 
@@ -55,6 +55,89 @@ func boop345Candidate() store.RetroCandidate {
 		HeadSHA:    "abcdef1234567890abcdef1234567890abcdef12",
 		Stratum:    store.RetroStratumBaseline,
 		WindowSeed: "2026-10-09T14",
+	}
+}
+
+// The OpenRouter key volume is optional so a retro Job can start on a
+// cluster that provisions only the OpenCode credential.
+func TestRetroJobOpenRouterKeyVolumeIsOptional(t *testing.T) {
+	job, err := buildRetrospectiveJob(boop345Vars(), "dev-tools", boop345Candidate(), "seed-1")
+	if err != nil {
+		t.Fatalf("buildRetrospectiveJob: %v", err)
+	}
+	for _, v := range job.Spec.Template.Spec.Volumes {
+		if v.Name != openrouterKeyVolume {
+			continue
+		}
+		if v.Secret == nil || v.Secret.Optional == nil || !*v.Secret.Optional {
+			t.Errorf("%s volume must be optional so an OpenCode-only cluster can start", openrouterKeyVolume)
+		}
+		return
+	}
+	t.Fatalf("no %s volume on the retro Job", openrouterKeyVolume)
+}
+
+// The production sampler builds retro vars through retroTemplateVars;
+// setting the field only in a test fixture let production stay empty.
+func TestRetroTemplateVarsCarriesLLMProvider(t *testing.T) {
+	h := &Handler{cfg: Config{
+		LLMProvider:     "opencode",
+		OpenRouterModel: "m",
+		JobTokenSecret:  "test-job-token-secret",
+		TargetNamespace: "dev-tools",
+		JobImage:        "img@sha256:test",
+	}}
+	vars := h.retroTemplateVars()
+	if vars.LLMProvider != "opencode" {
+		t.Fatalf("retroTemplateVars LLMProvider = %q, want %q", vars.LLMProvider, "opencode")
+	}
+	job, err := buildRetrospectiveJob(vars, "dev-tools", boop345Candidate(), "seed-1")
+	if err != nil {
+		t.Fatalf("buildRetrospectiveJob: %v", err)
+	}
+	var provider string
+	for _, e := range job.Spec.Template.Spec.Containers[0].Env {
+		if e.Name == "BOOP_LLM_PROVIDER" {
+			provider = e.Value
+		}
+	}
+	if provider != "opencode" {
+		t.Errorf("BOOP_LLM_PROVIDER = %q, want %q", provider, "opencode")
+	}
+}
+
+// The retro Job runs the same provider as a review Job: without the
+// provider and the optional key reference, every retro on an
+// OpenCode-only cluster ran as OpenRouter and failed on the missing key.
+func TestRetroJobForwardsLLMProvider(t *testing.T) {
+	vars := boop345Vars()
+	vars.LLMProvider = "opencode"
+	job, err := buildRetrospectiveJob(vars, "dev-tools", boop345Candidate(), "seed-1")
+	if err != nil {
+		t.Fatalf("buildRetrospectiveJob: %v", err)
+	}
+	var provider string
+	var opencodeKey *corev1.EnvVar
+	for i, e := range job.Spec.Template.Spec.Containers[0].Env {
+		switch e.Name {
+		case "BOOP_LLM_PROVIDER":
+			provider = e.Value
+		case "OPENCODE_API_KEY":
+			opencodeKey = &job.Spec.Template.Spec.Containers[0].Env[i]
+		}
+	}
+	if provider != "opencode" {
+		t.Errorf("BOOP_LLM_PROVIDER = %q, want %q", provider, "opencode")
+	}
+	if opencodeKey == nil || opencodeKey.ValueFrom == nil || opencodeKey.ValueFrom.SecretKeyRef == nil {
+		t.Fatalf("OPENCODE_API_KEY must be a Secret reference, got %+v", opencodeKey)
+	}
+	ref := opencodeKey.ValueFrom.SecretKeyRef
+	if ref.Name != boopSecretsName || ref.Key != "OPENCODE_API_KEY" {
+		t.Errorf("OPENCODE_API_KEY ref = %s/%s, want %s/OPENCODE_API_KEY", ref.Name, ref.Key, boopSecretsName)
+	}
+	if ref.Optional == nil || !*ref.Optional {
+		t.Error("OPENCODE_API_KEY must be optional so an OpenRouter-only cluster still starts")
 	}
 }
 

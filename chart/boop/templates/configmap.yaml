@@ -16,6 +16,7 @@ data:
   {{- end }}
   TARGET_NAMESPACE: {{ .Values.namespace | quote }}
   OPENROUTER_MODEL: {{ .Values.openrouterModel | quote }}
+  BOOP_LLM_PROVIDER: {{ .Values.llmProvider | default "openrouter" | quote }}
   {{- /* App identity forwarded to every runner Job. The runner's
      sdk.ts reads OPENROUTER_HTTP_REFERER / OPENROUTER_APP_TITLE
      / OPENROUTER_APP_CATEGORIES via buildAppIdentity and passes

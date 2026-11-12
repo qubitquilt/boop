@@ -163,48 +163,18 @@ func TestDuplicateReviewReply(t *testing.T) {
 	}
 }
 
-func TestResolveSDKEnabled(t *testing.T) {
-	makeH := func(clusterDefault string) *Handler {
-		return &Handler{cfg: Config{OpenRouterSDKDefault: clusterDefault}}
-	}
-	cases := []struct {
-		name           string
-		clusterDefault string
-		labels         []string
-		want           string
-	}{
-		{"cluster default 0, no label", "0", nil, "0"},
-		{"cluster default 0, unrelated label", "0", []string{"bug", "feature"}, "0"},
-		{"cluster default 0, sdk label opts in", "0", []string{"boop:openrouter-sdk"}, "1"},
-		{"cluster default 0, sdk label case-insensitive", "0", []string{"Boop:OpenRouter-SDK"}, "1"},
-		{"cluster default 1, no label", "1", nil, "1"},
-		{"cluster default 1, unrelated label", "1", []string{"bug"}, "1"},
-		{"cluster default 1, sdk label is redundant", "1", []string{"boop:openrouter-sdk"}, "1"},
-		{"cluster default unset, no label", "", nil, "0"},
-		{"cluster default unset, sdk label opts in", "", []string{"boop:openrouter-sdk"}, "1"},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			h := makeH(c.clusterDefault)
-			if got := h.resolveSDKEnabled(c.labels); got != c.want {
-				t.Errorf("resolveSDKEnabled(%q, %v) = %q, want %q", c.clusterDefault, c.labels, got, c.want)
-			}
-		})
-	}
-}
-
-func TestBuildJobForwardsOpenRouterSDKEnabled(t *testing.T) {
+func TestBuildJobForwardsLLMProvider(t *testing.T) {
 	job, err := buildJob(templateVars{
-		Owner:                "o",
-		Repo:                 "r",
-		Number:               "1",
-		SHA:                  "0123456789abcdef",
-		SHA7:                 "0123456",
-		BaseRef:              "main",
-		Image:                "img",
-		InstallationID:       "1",
-		OpenRouterSDKEnabled: "1",
-		JobTokenSecret:       "test-job-token-secret",
+		Owner:          "o",
+		Repo:           "r",
+		Number:         "1",
+		SHA:            "0123456789abcdef",
+		SHA7:           "0123456",
+		BaseRef:        "main",
+		Image:          "img",
+		InstallationID: "1",
+		LLMProvider:    "opencode",
+		JobTokenSecret: "test-job-token-secret",
 	}, "dev-tools")
 	if err != nil {
 		t.Fatalf("buildJob: %v", err)
@@ -212,13 +182,44 @@ func TestBuildJobForwardsOpenRouterSDKEnabled(t *testing.T) {
 	env := job.Spec.Template.Spec.Containers[0].Env
 	var got string
 	for _, e := range env {
-		if e.Name == "BOOP_USE_OPENROUTER_SDK" {
+		if e.Name == "BOOP_LLM_PROVIDER" {
 			got = e.Value
 		}
 	}
-	if got != "1" {
-		t.Errorf("BOOP_USE_OPENROUTER_SDK = %q, want %q", got, "1")
+	if got != "opencode" {
+		t.Errorf("BOOP_LLM_PROVIDER = %q, want %q", got, "opencode")
 	}
+}
+
+// The OpenRouter key is optional on the Job: a cluster that runs the
+// OpenCode provider has no OPENROUTER_API_KEY in boop-secrets, and a
+// required mount would keep the pod from starting at all.
+func TestBuildJobOpenRouterKeyVolumeIsOptional(t *testing.T) {
+	job, err := buildJob(templateVars{
+		Owner:          "o",
+		Repo:           "r",
+		Number:         "1",
+		SHA:            "0123456789abcdef",
+		SHA7:           "0123456",
+		BaseRef:        "main",
+		Image:          "img",
+		InstallationID: "1",
+		LLMProvider:    "opencode",
+		JobTokenSecret: "test-job-token-secret",
+	}, "dev-tools")
+	if err != nil {
+		t.Fatalf("buildJob: %v", err)
+	}
+	for _, v := range job.Spec.Template.Spec.Volumes {
+		if v.Name != openrouterKeyVolume {
+			continue
+		}
+		if v.Secret == nil || v.Secret.Optional == nil || !*v.Secret.Optional {
+			t.Errorf("%s volume must be optional so an OpenCode-only cluster can start", openrouterKeyVolume)
+		}
+		return
+	}
+	t.Fatalf("no %s volume on the review Job", openrouterKeyVolume)
 }
 
 func TestBuildJobForwardsOpenRouterModel(t *testing.T) {

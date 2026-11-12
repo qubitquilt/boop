@@ -92,7 +92,7 @@ export type RetroCallFn = (
   prompt: string,
   deps: {
     model: string;
-    env: { OPENROUTER_API_KEY: string } & Record<string, string>;
+    env: Record<string, string | undefined>;
     stage: string;
     timeoutMs: number;
     reasoning: { effort: "low"; exclude: true };
@@ -101,9 +101,9 @@ export type RetroCallFn = (
 ) => Promise<{ text?: string; usage?: RetroUsage | null } | null | undefined>;
 
 export type RetroDeps = {
-  callOpenRouter: RetroCallFn;
+  callModel: RetroCallFn;
   model: string;
-  env: { OPENROUTER_API_KEY: string } & Record<string, string>;
+  env: Record<string, string | undefined>;
   /** Loaded rubric body. Callers read the file (the harness from the repo,
    *  the Job from the ConfigMap mount) so this module stays fs-free. */
   rubric: string;
@@ -524,7 +524,7 @@ async function call(
   prompt: string,
 ): Promise<string | null> {
   try {
-    const result = await deps.callOpenRouter(prompt, {
+    const result = await deps.callModel(prompt, {
       model: deps.model,
       env: deps.env,
       stage,

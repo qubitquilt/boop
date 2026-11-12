@@ -95,7 +95,7 @@ test("narrate resolves inline snippet anchors against the diff and folds the una
     metaReview: async () => ({ reDispatch: [] }),
     runNarrator: async () => parseReviewOutput(block),
   };
-  const state: { openrouterApiKey?: string } = { openrouterApiKey: "fake" };
+  const state: { providerApiKey?: string } = { providerApiKey: "fake" };
   await runSubWorkflow(REVIEW_SUB_STAGES, { ...fakeCtx }, deps, overrides, state);
   const review = (state as { review?: { inlineComments: Array<{ path: string; line: number; narratorId?: string; existingCode?: string }>; summary: string } }).review;
   assert.ok(review, "state.review must be set");
@@ -403,7 +403,7 @@ test("narrate hides verified non-issues from the narrator and renders them under
       return parseReviewOutput(block);
     },
   };
-  const state: Record<string, unknown> = { openrouterApiKey: "fake" };
+  const state: Record<string, unknown> = { providerApiKey: "fake" };
   await runSubWorkflow(REVIEW_SUB_STAGES, { ...fakeCtx }, deps, overrides, state);
   // The narrator's source list is findings-only: the non-issue is not
   // in it, and it was not silently renumbered around either.
@@ -492,7 +492,7 @@ test("the challenge and adversary passes cannot erase a verified non-issue (BOOP
     },
     runNarrator: async () => parseReviewOutput(block),
   };
-  const state: Record<string, unknown> = { openrouterApiKey: "fake" };
+  const state: Record<string, unknown> = { providerApiKey: "fake" };
   await runSubWorkflow(REVIEW_SUB_STAGES, { ...fakeCtx }, deps, overrides, state);
   // Neither gate was shown the non-issue.
   assert.deepEqual(

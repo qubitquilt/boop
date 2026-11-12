@@ -103,7 +103,7 @@ function deps(over: Record<string, unknown> = {}) {
       cleanup: { register: () => {} },
       readRubric: async () => "rubric",
       readFileImpl: async () => "test-key\n",
-      callOpenRouter: (async () => ({
+      callModel: (async () => ({
         text: '{"verdicts":[],"notes":{},"observations":[]}',
         usage: { inputTokens: 1, outputTokens: 1, cost: 0.01 },
         model: "m",
@@ -235,7 +235,7 @@ describe("runRetroMode", () => {
         env,
         fetchImpl: stubFetch(fullRoutes(), []),
         readFileImpl: async (p: string) => { paths.push(p); return "mounted-key\n"; },
-        callOpenRouter: (async (_prompt: string, callDeps: { env: { OPENROUTER_API_KEY: string } }) => {
+        callModel: (async (_prompt: string, callDeps: { env: { OPENROUTER_API_KEY: string } }) => {
           keys.push(callDeps.env.OPENROUTER_API_KEY);
           return { text: '{"verdicts":[],"notes":{},"observations":[]}' };
         }) as never,
@@ -293,7 +293,7 @@ describe("runRetroMode", () => {
     const posts: Array<{ url: string; body: unknown }> = [];
     const d = deps({
       fetchImpl: stubFetch(fullRoutes(), posts),
-      callOpenRouter: (async () => ({
+      callModel: (async () => ({
         text: JSON.stringify({
           verdicts: [{ id: "B-1", verdict: "true_positive", rationale: "real" }],
           notes: { narrate: "ok" },
@@ -330,7 +330,7 @@ describe("runRetroMode", () => {
   test("a failed analysis throws rather than skipping", async () => {
     const d = deps({
       fetchImpl: stubFetch(fullRoutes(), []),
-      callOpenRouter: (async () => {
+      callModel: (async () => {
         throw new Error("provider is down");
       }) as never,
     });
@@ -342,7 +342,7 @@ describe("runRetroMode", () => {
     const posts: Array<{ url: string; body: unknown }> = [];
     const d2 = deps({
       fetchImpl: stubFetch(fullRoutes(), posts),
-      callOpenRouter: (async () => {
+      callModel: (async () => {
         throw new Error("provider is down");
       }) as never,
     });
@@ -384,7 +384,7 @@ describe("runRetroMode", () => {
     const seen: string[] = [];
     const d = deps({
       fetchImpl: stubFetch(fullRoutes(), []),
-      callOpenRouter: (async (_prompt: string, callDeps: Record<string, unknown>) => {
+      callModel: (async (_prompt: string, callDeps: Record<string, unknown>) => {
         seen.push(String(callDeps.stage));
         if (callDeps.tools !== undefined) {
           throw new Error("a retro call must never carry tools");

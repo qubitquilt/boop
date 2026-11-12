@@ -215,9 +215,9 @@ test("runStages threads state between stages (handshake → fetch → sniff)", a
   assert.ok(state.octokit, "handshake must populate state.octokit");
   assert.equal(state.octokit.token, "ghs_token");
   assert.equal(typeof state.installationToken, "string");
-  assert.equal(state.openrouterApiKey, "fake");
+  assert.equal(state.providerApiKey, "fake");
   assert.ok(state.review, "sniff must populate state.review");
-  assert.equal(receivedOpenrouterKey, "fake", "sniff must read openrouterApiKey from state");
+  assert.equal(receivedOpenrouterKey, "fake", "sniff must read providerApiKey from state");
 });
 
 test("local-mode handshake uses BOOP_LOCAL_INSTALLATION_TOKEN when set (review.ts --mode=runner-clone)", async () => {
@@ -296,7 +296,7 @@ test("runSubWorkflow walks every sub-stage in order", async () => {
   // sub-stages; QUB-96 inserted meta-review between
   // gather and narrate.
   //
-  // The sub-stage gates require state.openrouterApiKey; the
+  // The sub-stage gates require state.providerApiKey; the
   // macro handshake stage populates it, so we set it here for
   // the direct runSubWorkflow call.
   const sequence = [];
@@ -347,7 +347,7 @@ test("runSubWorkflow walks every sub-stage in order", async () => {
     },
   };
   await runSubWorkflow(REVIEW_SUB_STAGES, { ...fakeCtx }, deps, overrides, {
-    openrouterApiKey: "fake",
+    providerApiKey: "fake",
   });
   assert.deepEqual(sequence, [
     "classify",
@@ -570,7 +570,7 @@ test("a sub-stage gate failure surfaces as state.parseFailed (QUB-90)", async ()
   //
   // Direct test: call runSubWorkflow on REVIEW_SUB_STAGES
   // with an empty state. The sub-stage gate fails on the
-  // missing openrouterApiKey; the executor sets
+  // missing providerApiKey; the executor sets
   // state.parseFailed and returns.
   const deps = recordingDeps();
   const state = {};
@@ -585,7 +585,7 @@ test("a sub-stage gate failure surfaces as state.parseFailed (QUB-90)", async ()
   // The sub-stage gate's reason is the "failed" status.
   const last = deps.calls.postStatus[deps.calls.postStatus.length - 1];
   assert.equal(last.stage, "failed");
-  assert.equal(last.detail, "no openrouter api key");
+  assert.equal(last.detail, "no model provider api key");
 });
 
 test("gate failure is soft: a thrown run still propagates (QUB-90 boundary)", async () => {
@@ -769,7 +769,7 @@ test("a permanent 402 through the real narrator fails the narrate stage — no p
   const state = {
     passed: [],
     sub: {},
-    openrouterApiKey: "fake",
+    providerApiKey: "fake",
     findings: [{ id: "B-1", body: "a valid finding", path: "src/foo.ts", line: 1 }],
     walkthrough: "(walkthrough unavailable — experts are reading the diff directly)",
   };

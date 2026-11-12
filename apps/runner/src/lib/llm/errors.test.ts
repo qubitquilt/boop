@@ -1,15 +1,17 @@
-// Tests for the BOOP-63 helper that serializes a thrown
-// expert failure into a JSON-safe shape for the artifact.
-// Lives in apps/runner/src/lib/openrouter/ to colocate with
-// the helper itself.
+// Tests for the error-shaping helpers shared by every model call:
+// the BOOP-63 failure serializer, the BOOP-386 402 classification,
+// the fail-fast guard, and abort detection.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  isAbortError,
+  isPermanent402,
+  rethrowIfPermanent402,
   serializeExpertFailure,
   type SerializedExpertFailure,
-} from "./sdk.ts";
+} from "./errors.ts";
 
 test("serializeExpertFailure: round-trips a wrapped SDK Error with every field populated", () => {
   // wrapSdkError stamps statusCode, errorContentType,
@@ -146,4 +148,37 @@ test("serializeExpertFailure: parses retry-after as HTTP-date", () => {
       out.error.retryAfterMs <= 65_000,
     `retryAfterMs must be a positive delta ≤ 65s, got ${out.error.retryAfterMs}`,
   );
+});
+
+test("isPermanent402 separates exhausted credits from a transient budget", () => {
+  assert.equal(
+    isPermanent402({ statusCode: 402, errorBody: '{"error":{"limit_source":"openrouter_credits"}}' }),
+    true,
+  );
+  assert.equal(
+    isPermanent402({ statusCode: 402, errorBody: '{"error":{"limit_source":"openrouter_in_flight_budget"}}' }),
+    false,
+  );
+  assert.equal(isPermanent402({ statusCode: 500, errorBody: "openrouter_credits" }), false);
+  assert.equal(isPermanent402(null), false);
+});
+
+test("rethrowIfPermanent402 stamps nonRetryable and only rethrows permanent 402s", () => {
+  const logged: string[] = [];
+  const transient = { statusCode: 402, errorBody: "in_flight_budget" };
+  rethrowIfPermanent402(transient, () => logged.push("log"), "expert");
+  assert.deepEqual(logged, []);
+
+  const permanent = { statusCode: 402, errorBody: "limit_source: openrouter_credits" } as { nonRetryable?: boolean };
+  assert.throws(() => rethrowIfPermanent402(permanent, () => logged.push("log"), "expert"), (err: unknown) => err === permanent);
+  assert.equal(permanent.nonRetryable, true);
+  assert.deepEqual(logged, ["log"]);
+});
+
+test("isAbortError recognises abort and timeout error names", () => {
+  for (const name of ["AbortError", "TimeoutError", "RequestTimeoutError"]) {
+    assert.equal(isAbortError(Object.assign(new Error("x"), { name })), true);
+  }
+  assert.equal(isAbortError(new Error("plain")), false);
+  assert.equal(isAbortError("AbortError"), false);
 });

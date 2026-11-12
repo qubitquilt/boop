@@ -1,14 +1,11 @@
-// Tests for the BOOP-65 stream sinks: the JSONL written by
-// callOpenRouter when deps.streamSink is set, the partial stream
-// that survives a thrown / aborted call, the summary digest, and
-// the no-sink no-op path.
+// Tests for the BOOP-65 stream sinks: the JSONL written by the model
+// call when deps.streamSink is set, the partial stream that survives a
+// thrown / timed-out call, the summary digest, and the no-sink path.
 //
-// The fake callModel mirrors the @openrouter/agent 0.11 ModelResult
-// surface the sink drains: getFullResponsesStream() yields the raw
-// SDK events (response.created, output_item.added/done, reasoning
-// and text deltas, tool.call_output, turn.start/end,
-// response.completed) while getText()/getResponse() resolve (or
-// throw, for the failure cases).
+// The call-path tests run the real embedded OpenCode host against a
+// local OpenAI-compatible upstream (see
+// lib/opencode/loop_upstream_test_helpers.ts), so the events are the
+// ones production writes.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -16,7 +13,9 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 
-import { callOpenRouter } from "./openrouter.ts";
+import { callModel } from "./llm/call.ts";
+import { closeEngine } from "./llm/host.ts";
+import { startUpstream, type Reply } from "./opencode/loop_upstream_test_helpers.ts";
 import {
   buildStreamSummary,
   makeStreamSink,
@@ -26,231 +25,149 @@ import {
   withStreamSink,
   type StreamMetaFile,
 } from "./streams.ts";
-import type { CallDeps, Deps } from "../types.ts";
+import type { Deps } from "../types.ts";
 
 async function freshDir(prefix: string): Promise<string> {
   return fs.mkdtemp(path.join(os.tmpdir(), `boop-streams-${prefix}-`));
 }
 
-// A representative slice of the SDK's StreamEvents union plus the
-// agent SDK's own turn + tool-result events (the shapes verified in
-// node_modules/@openrouter/agent/esm/lib/tool-types.d.ts).
+// Digest fixture: one tool call, one reasoning block, one message.
 const SDK_EVENTS: unknown[] = [
-  { type: "response.created", sequenceNumber: 0, response: { id: "resp_1", model: "m" } },
   { type: "turn.start", turnNumber: 0, timestamp: 1 },
   {
     type: "response.output_item.added",
-    outputIndex: 0,
-    sequenceNumber: 1,
-    item: { type: "function_call", callId: "call_1", name: "read_file", arguments: '{"path":"src/x.ts"}' },
+    item: { type: "function_call", callId: "call_1", name: "read_file", arguments: "" },
   },
-  { type: "response.function_call_arguments.delta", delta: '"path":"src/x.ts"', itemId: "call_1", sequenceNumber: 2 },
   {
     type: "response.output_item.done",
-    outputIndex: 0,
-    sequenceNumber: 3,
     item: { type: "function_call", callId: "call_1", name: "read_file", arguments: '{"path":"src/x.ts"}' },
   },
-  {
-    type: "tool.call_output",
-    timestamp: 2,
-    output: { type: "function_call_output", callId: "call_1", output: "file contents here" },
-  },
-  { type: "response.output_item.added", outputIndex: 1, sequenceNumber: 4, item: { type: "reasoning", itemId: "r_1" } },
-  { type: "response.reasoning_text.delta", itemId: "r_1", delta: "I should read the file first", sequenceNumber: 5 },
-  { type: "response.output_item.added", outputIndex: 2, sequenceNumber: 6, item: { type: "message", itemId: "m_1", role: "assistant" } },
-  { type: "response.output_text.delta", itemId: "m_1", delta: "The diff looks fine to me", sequenceNumber: 7 },
-  { type: "response.completed", sequenceNumber: 8, response: { id: "resp_1", usage: {} } },
+  { type: "tool.call_output", output: { callId: "call_1", output: "file contents here" } },
+  { type: "response.reasoning_text.delta", itemId: "r_1", delta: "I should read the file first" },
+  { type: "response.output_text.delta", itemId: "m_1", delta: "The diff looks fine to me" },
   { type: "turn.end", turnNumber: 0, timestamp: 3 },
 ];
 
-// makeStreamingFakeCallModel returns a deps.callModel fake whose
-// ModelResult yields `events` from getFullResponsesStream() and then
-// optionally throws (streamThrows), while getText()/getResponse()
-// either resolve with `text` or throw `textError`. This mirrors the
-// three outcomes the sink must survive: clean completion, mid-stream
-// SDK error, and abort.
-function makeStreamingFakeCallModel({
-  events = SDK_EVENTS,
-  text = "final answer",
-  textError = null as Error | null,
-  streamThrowsAfter,
-}: {
-  events?: unknown[];
-  text?: string;
-  textError?: Error | null;
-  streamThrowsAfter?: number;
-} = {}) {
-  const sent: Array<{ request: unknown; options: unknown }> = [];
-  const fn = (request: unknown, options: unknown) => {
-    sent.push({ request, options });
-    async function* stream() {
-      const limit =
-        typeof streamThrowsAfter === "number" ? streamThrowsAfter : events.length;
-      for (let i = 0; i < limit; i++) {
-        yield events[i];
-      }
-      if (typeof streamThrowsAfter === "number") {
-        throw new Error("stream blew up mid-flight");
-      }
-    }
-    return {
-      getText: async () => {
-        if (textError) throw textError;
-        return text;
+// One real model call against the local upstream. The engine is
+// process-wide, so every test gets its own location + database and
+// closes it afterwards.
+async function callWithSink(
+  tmp: string,
+  stage: string,
+  script: (body: never, index: number) => Reply,
+  opts: { streamSink?: boolean; timeoutMs?: number } = {},
+) {
+  const upstream = await startUpstream(script as never);
+  const location = path.join(tmp, "loc");
+  const sink = opts.streamSink === false
+    ? undefined
+    : makeStreamSink({ streamsDir: path.join(tmp, "run-1"), runId: "run-1" }, stage);
+  try {
+    const result = await callModel("p", {
+      model: "openrouter/auto",
+      env: {
+        OPENROUTER_API_KEY: "k",
+        BOOP_LLM_BASE_URL: upstream.baseURL,
+        BOOP_OPENCODE_LOCATION: location,
+        BOOP_OPENCODE_DB: path.join(location, "db.sqlite"),
       },
-      getResponse: async () => {
-        if (textError) throw textError;
-        return {
-          id: "resp_1",
-          model: "m",
-          output: [{ type: "message", content: [{ type: "output_text", text }] }],
-        };
-      },
-      getFullResponsesStream: stream,
-    };
-  };
-  return { fn, sent };
+      stage,
+      timeoutMs: opts.timeoutMs ?? 5000,
+      log: () => {},
+      errlog: () => {},
+      ...(sink ? { streamSink: sink } : {}),
+    });
+    return { result, upstream };
+  } finally {
+    await upstream.close();
+    await closeEngine();
+  }
 }
 
-function sinkDeps(opts: {
-  streamsDir: string;
-  runId?: string;
-  stage?: string;
-  callModel: CallDeps["callModel"];
-}): CallDeps {
-  return {
-    model: "test-model",
-    env: { OPENROUTER_API_KEY: "k" },
-    callModel: opts.callModel,
-    log: () => {},
-    errlog: () => {},
-    streamSink: makeStreamSink(
-      { streamsDir: opts.streamsDir, runId: opts.runId ?? "run-1" },
-      opts.stage ?? "walkthrough",
-    )!,
-  };
-}
-
-test("streams: jsonl written on success — one line per SDK event, plus summary + meta", async () => {
+test("streams: a successful call writes JSONL, a digest, and meta", async () => {
   const tmp = await freshDir("success");
   try {
-    const fake = makeStreamingFakeCallModel();
-    const result = await callOpenRouter("p", sinkDeps({ streamsDir: path.join(tmp, "run-1"), callModel: fake.fn }));
-    assert.equal(result.text, "final answer");
+    await callWithSink(tmp, "walkthrough", (_b, i) =>
+      i === 0
+        ? { kind: "tool", name: "run_command", args: { command: "echo hi" } }
+        : { kind: "text", text: "final answer" },
+    );
     const jsonlPath = path.join(tmp, "run-1", "walkthrough", "walkthrough.jsonl");
     const raw = await fs.readFile(jsonlPath, "utf8");
-    const lines = raw.split("\n").filter((l) => l.trim().length > 0);
-    assert.equal(lines.length, SDK_EVENTS.length, "one JSONL line per SDK event");
-    // Each line: { t, event } with the raw SDK shape intact.
     const parsed = parseStreamLines(raw);
-    assert.equal(parsed.length, SDK_EVENTS.length);
-    assert.equal(parsed[0]!.event.type, "response.created");
-    assert.equal(typeof parsed[0]!.t, "number");
-    // The raw event fields survive verbatim (no schema invention).
-    const added = parsed.find((r) => r.event.type === "response.output_item.added");
-    const item = added?.event.item as { type: string; name: string } | undefined;
-    assert.equal(item?.type, "function_call");
-    assert.equal(item?.name, "read_file");
-    // Summary + meta exist next to the JSONL.
+    assert.ok(parsed.length > 0, "the call wrote at least one event");
+    assert.ok(parsed.some((r) => r.event.type === "tool.call_output"), "the tool result is recorded");
+    assert.ok(parsed.some((r) => r.event.type === "response.output_text.delta"), "the answer text is recorded");
+
     const summary = await fs.readFile(
       path.join(tmp, "run-1", "walkthrough", "walkthrough.summary.md"),
       "utf8",
     );
     assert.match(summary, /# walkthrough — stream summary/);
     assert.match(summary, /Tool calls \(1\)/);
-    const metaRaw = await fs.readFile(
-      path.join(tmp, "run-1", "walkthrough", "meta.json"),
-      "utf8",
-    );
-    const meta = JSON.parse(metaRaw) as StreamMetaFile;
+    const meta = JSON.parse(
+      await fs.readFile(path.join(tmp, "run-1", "walkthrough", "meta.json"), "utf8"),
+    ) as StreamMetaFile;
     assert.equal(meta.schema, "boop-stream-meta/v1");
     assert.equal(meta.stage, "walkthrough");
-    assert.equal(meta.events, SDK_EVENTS.length);
+    assert.equal(meta.events, parsed.length);
     assert.equal(meta.bytes, Buffer.byteLength(raw));
-    assert.equal(meta.summaryTruncated, undefined);
-    assert.equal(meta.overCap, undefined);
   } finally {
     await fs.rm(tmp, { recursive: true, force: true });
   }
 });
 
-test("streams: partial stream preserved when the SDK throws after N events", async () => {
+test("streams: a failed call keeps the events it already wrote", async () => {
   const tmp = await freshDir("throw");
   try {
-    const N = 5;
-    // Mirror the real SDK's mid-loop failure: the event stream dies
-    // after N events AND the call itself fails (getText rejects).
-    const fake = makeStreamingFakeCallModel({
-      streamThrowsAfter: N,
-      textError: new Error("stream blew up mid-flight"),
-    });
-    // The SDK error surfaces normally (wrapped shape).
     await assert.rejects(
-      callOpenRouter("p", sinkDeps({ streamsDir: path.join(tmp, "run-1"), stage: "scenario-walk", callModel: fake.fn })),
-      /OpenRouter completion failed|stream blew up/,
+      callWithSink(tmp, "scenario-walk", (_b, i) =>
+        i === 0
+          ? { kind: "tool", name: "run_command", args: { command: "echo hi" } }
+          : { kind: "status", status: 400, body: JSON.stringify({ error: { message: "boom" } }) },
+      ),
+      /completion failed|boom/,
     );
     const jsonlPath = path.join(tmp, "run-1", "scenario-walk", "scenario-walk.jsonl");
     const raw = await fs.readFile(jsonlPath, "utf8");
-    const lines = raw.split("\n").filter((l) => l.trim().length > 0);
-    assert.equal(lines.length, N, "N events → N JSONL lines survive the throw");
+    const parsed = parseStreamLines(raw);
+    assert.ok(parsed.length > 0, "the tool events before the failure survived");
+    assert.ok(parsed.some((r) => r.event.type === "tool.call_output"));
     const meta = JSON.parse(
       await fs.readFile(path.join(tmp, "run-1", "scenario-walk", "meta.json"), "utf8"),
     ) as StreamMetaFile;
-    assert.equal(meta.events, N);
-    // The digest still renders from the partial stream.
-    const summary = await fs.readFile(
-      path.join(tmp, "run-1", "scenario-walk", "scenario-walk.summary.md"),
-      "utf8",
-    );
-    assert.match(summary, /events: 5/);
+    assert.equal(meta.events, parsed.length);
   } finally {
     await fs.rm(tmp, { recursive: true, force: true });
   }
 });
 
-test("streams: AbortError leaves the partial stream and propagates unchanged", async () => {
+test("streams: a timed-out call propagates the timeout and still writes meta", async () => {
   const tmp = await freshDir("abort");
   try {
-    const abortErr = new Error("aborted");
-    abortErr.name = "AbortError";
-    const fake = makeStreamingFakeCallModel({ streamThrowsAfter: 3, textError: abortErr });
-    // AbortErrors propagate unchanged (the orchestrator recognises
-    // the timeout-kill shape by name).
     await assert.rejects(
-      callOpenRouter("p", sinkDeps({ streamsDir: path.join(tmp, "run-1"), stage: "narrate", callModel: fake.fn })),
-      (err: unknown) => (err as Error).name === "AbortError",
+      callWithSink(tmp, "narrate", () => ({ kind: "hang" }), { timeoutMs: 400 }),
+      (err: unknown) => (err as Error).name === "TimeoutError",
     );
-    const raw = await fs.readFile(
-      path.join(tmp, "run-1", "narrate", "narrate.jsonl"),
-      "utf8",
-    );
-    const lines = raw.split("\n").filter((l) => l.trim().length > 0);
-    assert.equal(lines.length, 3, "partial stream preserved on abort");
     const meta = JSON.parse(
       await fs.readFile(path.join(tmp, "run-1", "narrate", "meta.json"), "utf8"),
     ) as StreamMetaFile;
-    assert.equal(meta.events, 3);
+    assert.equal(meta.stage, "narrate");
     assert.ok(meta.finishedAt >= meta.startedAt);
   } finally {
     await fs.rm(tmp, { recursive: true, force: true });
   }
 });
 
-test("streams: streamSink absent — no files, no errors, call succeeds", async () => {
+test("streams: no sink writes nothing", async () => {
   const tmp = await freshDir("nosink");
   try {
-    const fake = makeStreamingFakeCallModel();
-    const result = await callOpenRouter("p", {
-      model: "test-model",
-      env: { OPENROUTER_API_KEY: "k" },
-      callModel: fake.fn,
-      log: () => {},
-      errlog: () => {},
+    const { result } = await callWithSink(tmp, "walkthrough", () => ({ kind: "text", text: "final answer" }), {
+      streamSink: false,
     });
     assert.equal(result.text, "final answer");
     const entries = await fs.readdir(tmp);
-    assert.deepEqual(entries, [], "nothing written when no sink is configured");
+    assert.deepEqual(entries.filter((e) => e !== "loc"), [], "nothing written when no sink is configured");
   } finally {
     await fs.rm(tmp, { recursive: true, force: true });
   }

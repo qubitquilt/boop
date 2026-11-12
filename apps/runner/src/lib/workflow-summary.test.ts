@@ -612,7 +612,7 @@ test("a stamped finding the resolver folded renders once, unlabeled (BOOP-471)",
   const state: any = {
     passed: [],
     sub: {},
-    openrouterApiKey: "fake",
+    providerApiKey: "fake",
     octokit: octo,
   };
   await runSubWorkflow(REVIEW_SUB_STAGES, { ...fakeCtx }, deps, overrides as never, state);

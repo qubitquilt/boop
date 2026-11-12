@@ -234,12 +234,10 @@ func main() {
 		BackupDir:   getenv("BACKUP_DIR", "/backups"),
 		BackupEvery: parseDurationEnv("BACKUP_EVERY", 0),
 		BackupKeep:  parseIntEnv("BACKUP_KEEP", 0),
-		// QUB-94 / QUB-98: cluster-wide default for the OpenRouter
-		// SDK feature flag. The runner's only invocation path is
-		// the in-process OpenRouter SDK; the flag is preserved
-		// for the QUB-N rollout. Per-PR labels (boop:openrouter-sdk)
-		// override this for a single review.
-		OpenRouterSDKDefault: getenv("BOOP_USE_OPENROUTER_SDK", "0"),
+		// LLMProvider selects the runner's model provider. The
+		// default keeps OpenRouter; "opencode" switches the runner's
+		// embedded host to the OpenCode provider.
+		LLMProvider: getenv("BOOP_LLM_PROVIDER", "openrouter"),
 		// QUB-106: model id forwarded to every runner Job as
 		// OPENROUTER_MODEL. Sourced from the receiver's own
 		// env (typically set in the receiver Deployment

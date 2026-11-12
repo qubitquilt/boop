@@ -32,7 +32,7 @@
 // across retries), so re-attempts are safe.
 
 import {
-  callOpenRouter,
+  callModel,
   emptyTelemetry,
   serializeExpertFailure,
   stripOpenRouterPrefix,
@@ -209,7 +209,7 @@ export function makeCustomExpert(lens: CustomLens): ExpertFn {
     const brief = buildExpertBrief(name, walkthrough, shared.ranked);
     const userPrompt = buildExpertPrompt(name, ctx, deps, brief);
     const EXPERT_TIMEOUT_MS = ctx.expertTimeoutMs || DEFAULT_EXPERT_TIMEOUT_MS;
-    const callOpenRouterFn = deps.callOpenRouter || callOpenRouter;
+    const callModelFn = deps.callOpenRouter || callModel;
     const expertTools = buildAgentTools(ctx, deps);
     const settings = ctx.agentSettings;
     const expertModel = lensModel
@@ -217,7 +217,7 @@ export function makeCustomExpert(lens: CustomLens): ExpertFn {
       || stripOpenRouterPrefix(ctx.openrouterModel);
     const inheritedTemperature = settings ? pickExpertTemperature(settings, name) : null;
     const expertTemperature = lensTemperature ?? inheritedTemperature;
-    const callResult = await callOpenRouterFn(userPrompt, {
+    const callResult = await callModelFn(userPrompt, {
       ...deps,
       model: expertModel,
       stage: `expert:${name}`,
@@ -700,7 +700,7 @@ async function defaultExpert(
   // sequentially (for-await in runExperts), so wall time is
   // bounded by the sum of all skill times.
   const EXPERT_TIMEOUT_MS = ctx.expertTimeoutMs || DEFAULT_EXPERT_TIMEOUT_MS;
-  const callOpenRouterFn = deps.callOpenRouter || callOpenRouter;
+  const callModelFn = deps.callOpenRouter || callModel;
   // BOOP-300: in a chunked review the diff tool is scoped to the
   // chunk's files, so the expert reads the chunk and not the whole
   // change set. An unscoped review passes no scope and behaves
@@ -714,7 +714,7 @@ async function defaultExpert(
   const expertTemperature = settings ? pickExpertTemperature(settings, name) : null;
   let callResult;
   try {
-    callResult = await callOpenRouterFn(userPrompt, {
+    callResult = await callModelFn(userPrompt, {
       ...deps,
       model: expertModel,
       stage: `expert:${name}`,

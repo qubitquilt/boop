@@ -315,7 +315,7 @@ test("generateWalkthrough strips the openrouter/ prefix from ctx.openrouterModel
 
 // QUB-120: the walkthrough call must forward
 // OPENROUTER_API_KEY to callOpenRouter. The runner loads the
-// key from a mounted Secret file into state.openrouterApiKey
+// key from a mounted Secret file into state.providerApiKey
 // (workflow.ts:590) and threads it through deps.env
 // (workflow.ts:601). The walkthrough spreads ...deps into
 // callOpenRouter (walkthrough.ts:131), so deps.env lands in

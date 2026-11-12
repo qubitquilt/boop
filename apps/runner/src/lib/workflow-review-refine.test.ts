@@ -89,7 +89,7 @@ test("refine re-pass with a snapshot-skipped expert merges nothing and stops the
       telemetry: [],
     }),
   };
-  const state: Record<string, unknown> = { openrouterApiKey: "fake" };
+  const state: Record<string, unknown> = { providerApiKey: "fake" };
   await runSubWorkflow(REVIEW_SUB_STAGES, { ...fakeCtx }, deps, overrides as never, state as never);
 
   // One validator call: pass 2 was not funded by the empty
@@ -217,7 +217,7 @@ test("refine re-pass merge re-gates fresh findings through the kill filter (BOOP
     }),
   };
   const state: Record<string, unknown> = {
-    openrouterApiKey: "fake",
+    providerApiKey: "fake",
     // Hand-seeded (BOOP-68): the refine ctx assertion below needs the
     // block on state without seeding a ledger.
     priorAdjudicationsBlock:
@@ -339,7 +339,7 @@ test("after a refine merge the ledger reconciles: posted − unanchored == comme
       telemetry: [],
     }),
   };
-  const state: Record<string, unknown> = { openrouterApiKey: "fake" };
+  const state: Record<string, unknown> = { providerApiKey: "fake" };
   await runSubWorkflow(REVIEW_SUB_STAGES, { ...fakeCtx }, deps, overrides as never, state as never);
 
   const posted = state.findings as Array<{ id: string; path?: string; line?: number }>;
@@ -397,7 +397,7 @@ test("a validator repeating the same revision stops the loop (BOOP-70)", async (
     narrate: async () => ({ summary: "s", inlineComments: [], confidence: "medium", telemetry: null }),
   };
   const ctx = { ...fakeCtx, metaReviewPasses: 3 };
-  const state: Record<string, unknown> = { openrouterApiKey: "fake" };
+  const state: Record<string, unknown> = { providerApiKey: "fake" };
   await runSubWorkflow(REVIEW_SUB_STAGES, ctx, deps, overrides as never, state as never);
 
   assert.equal(validatorCalls, 2, "pass 3 must not run: pass 2 repeated pass 1's verdicts");
@@ -451,7 +451,7 @@ test("kill-filter flags sibling test-gap findings as one cluster for the narrato
       return { summary: "s", inlineComments: [], confidence: "medium", telemetry: null };
     },
   };
-  const state: Record<string, unknown> = { openrouterApiKey: "fake" };
+  const state: Record<string, unknown> = { providerApiKey: "fake" };
   await runSubWorkflow(REVIEW_SUB_STAGES, { ...fakeCtx }, deps, overrides as never, state as never);
 
   // The cluster log line fires with the exact run-log shape.
@@ -486,7 +486,7 @@ test("two test-gap siblings do not cluster (BOOP-73)", async () => {
     gather: (f: unknown[]) => f,
     narrate: async () => ({ summary: "s", inlineComments: [], confidence: "medium", telemetry: null }),
   };
-  const state: Record<string, unknown> = { openrouterApiKey: "fake" };
+  const state: Record<string, unknown> = { providerApiKey: "fake" };
   await runSubWorkflow(REVIEW_SUB_STAGES, { ...fakeCtx }, deps, overrides as never, state as never);
   assert.equal(
     deps.calls.log.some((l: { stage: string; msg: string }) => /test-gap cluster/.test(l.msg)),
@@ -532,7 +532,7 @@ test("a genuinely new revision in pass 2 still loops (BOOP-70)", async () => {
     narrate: async () => ({ summary: "s", inlineComments: [], confidence: "medium", telemetry: null }),
   };
   const ctx = { ...fakeCtx, metaReviewPasses: 3 };
-  const state: Record<string, unknown> = { openrouterApiKey: "fake" };
+  const state: Record<string, unknown> = { providerApiKey: "fake" };
   await runSubWorkflow(REVIEW_SUB_STAGES, ctx, deps, overrides as never, state as never);
 
   assert.equal(validatorCalls, 3, "genuine revisions must keep the loop running to the budget");

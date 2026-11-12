@@ -576,13 +576,8 @@ func (h *Handler) CreateRerunJob(ctx context.Context, prior store.Run, reason st
 		// runner continues from where the prior run stopped.
 		RetriggerScope: target.Scope,
 		RetriggerStage: target.Stage,
-		// QUB-94: re-runs reuse the cluster-wide SDK
-		// default. Per-PR label overrides (boop:openrouter-sdk)
-		// are not honored on a re-run because the
-		// webhook handler is no longer in the loop; a
-		// future "rerun with override" endpoint can
-		// add a per-rerun flag.
-		OpenRouterSDKEnabled: h.cfg.OpenRouterSDKDefault,
+		// Re-runs reuse the receiver's configured provider.
+		LLMProvider: h.cfg.LLMProvider,
 		// QUB-106: forward the receiver's OPENROUTER_MODEL
 		// to the rerun Job. The runner reads it as
 		// ctx.openrouterModel and calls the OpenRouter SDK

@@ -32,7 +32,7 @@ import {
 } from "../src/lib/retro/rubric_score.ts";
 import { makeLogger } from "../src/lib/log.ts";
 import { stripFrontmatter } from "../src/lib/prompt_parts.ts";
-import { callOpenRouter } from "../src/lib/openrouter/sdk.ts";
+import { callModel } from "../src/lib/llm/call.ts";
 import { RETRO_RUBRIC_FILE } from "../src/lib/config.ts";
 
 // --- Bundle discovery -----------------------------------------------------
@@ -363,9 +363,9 @@ async function main() {
     });
 
     const analysis = await analyzeRun(evidence, {
-      callOpenRouter: (prompt, d) => callOpenRouter(prompt, d as never),
+      callModel: (prompt, d) => callModel(prompt, d as never),
       model,
-      env: process.env as { OPENROUTER_API_KEY: string } & Record<string, string>,
+      env: process.env,
       rubric,
       log: log.log,
     });

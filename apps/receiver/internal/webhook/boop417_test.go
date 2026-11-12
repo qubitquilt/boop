@@ -107,17 +107,17 @@ func TestBOOP443OpenRouterEnvContract(t *testing.T) {
 func byokJob(t *testing.T, withKey bool) *batchv1.Job {
 	t.Helper()
 	v := templateVars{
-		Owner:                "acme",
-		Repo:                 "boop",
-		Number:               "42",
-		SHA:                  "abcdef1234567890",
-		BaseRef:              "main",
-		InstallationID:       "12345",
-		JobTokenSecret:       "k",
-		JobName:              "boop-acme-boop-42-abcdef1",
-		DashboardURL:         "http://x",
-		OpenRouterSDKEnabled: "1",
-		OpenRouterModel:      "openai/gpt-5",
+		Owner:           "acme",
+		Repo:            "boop",
+		Number:          "42",
+		SHA:             "abcdef1234567890",
+		BaseRef:         "main",
+		InstallationID:  "12345",
+		JobTokenSecret:  "k",
+		JobName:         "boop-acme-boop-42-abcdef1",
+		DashboardURL:    "http://x",
+		LLMProvider:     "openrouter",
+		OpenRouterModel: "openai/gpt-5",
 	}
 	if withKey {
 		v.TenantOpenRouterKey = boop417Key

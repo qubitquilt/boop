@@ -52,8 +52,8 @@ export const DEFAULT_OPENROUTER_KEY_PATH = "/secrets/openrouter-api-key";
 export const RUNNER_CALL_TIMEOUT_MS = 25 * 60 * 1000;
 export const DEFAULT_RUNNER_CALL_TIMEOUT_MS = RUNNER_CALL_TIMEOUT_MS;
 
-// Default STEP_CAP. The @openrouter/agent SDK uses
-// stepCountIs(STEP_CAP) as the agent-loop bound: a model that
+// Default STEP_CAP. The OpenCode session loop uses
+// the step cap as the agent-loop bound (lib/llm/call.ts): a model that
 // doesn't reach a final response after STEP_CAP tool turns
 // gets the response cut off. 25 is generous — pre-fix the
 // default was 10, which truncated agents that wanted to
