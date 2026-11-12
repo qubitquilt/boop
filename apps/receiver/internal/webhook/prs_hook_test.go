@@ -733,12 +733,268 @@ func TestBOOP510_IssueCommentRerunWhenPriorJobGone(t *testing.T) {
 	}
 }
 
-// BOOP-510 (PR #979 B1): the durable-row fallback is for explicit
-// re-review triggers only. A pull-request webhook delivery is not a
-// re-review request: with a terminal canonical row and no K8s Job
-// (the TTL reaped it), the webhook still submits the canonical name,
-// so a redelivery cannot become a surprise paid review.
-func TestBOOP510_WebhookKeepsCanonicalNameAfterTTL(t *testing.T) {
+// BOOP-511 (webhook half of BOOP-510): a pull_request webhook delivery
+// for a SHA with a terminal canonical run row (succeeded, failed, or
+// canceled) and no K8s Job (TTL-reaped) acks duplicate, creates no Job,
+// makes no GitHub review-counting calls, and leaves the prior run row
+// untouched.
+func TestBOOP511_WebhookAcksDuplicateAfterTTL(t *testing.T) {
+	for _, status := range []store.RunStatus{store.StatusSucceeded, store.StatusFailed, store.StatusCanceled} {
+		t.Run(string(status), func(t *testing.T) {
+			ctx := context.Background()
+			st := openTestStore(t)
+			upsertSeedTenantForHooks(t, st, "acme")
+			appID := int64(12345)
+			if _, err := st.UpsertTenant(ctx, store.Tenant{
+				ID: "acme", DisplayName: "acme", Plan: store.PlanSolo,
+				GitHubAppID: &appID, StorageQuotaGB: 5,
+			}); err != nil {
+				t.Fatalf("seed tenant app id: %v", err)
+			}
+			now := time.Now().UTC().Truncate(time.Millisecond)
+			ended := now.Add(time.Minute)
+			prior, err := st.UpsertRun(ctx, store.Run{
+				ID: "boop-acme-boop-7-aaaaaaa", Owner: "acme", Repo: "boop", PRNumber: 7,
+				CommitSHA: "aaaaaaa1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+				Status:    status, StartedAt: now, EndedAt: &ended, Error: "prior-err",
+				CreatedAt: now, UpdatedAt: now, TenantID: "acme",
+			})
+			if err != nil {
+				t.Fatalf("seed prior run: %v", err)
+			}
+
+			rt, mgr := newRecordingHandlerForTest(t, recordingOpts{
+				prOwner: "acme", prRepo: "boop", prNumber: 7,
+				prHeadSHA: "aaaaaaa", prBaseRef: "main",
+			})
+			kube := kubefake.NewSimpleClientset() // no Job: the prior review's TTL reaped it
+			h := newHandlerWithKubeAndGH(t, kube, mgr)
+			h.store = st
+
+			body := pullRequestBody(t, "acme", "boop", 7, "aaaaaaa", "main", "opened", nil)
+			w := httptest.NewRecorder()
+			h.handlePullRequest(ctx, w, "delivery-boop-511-webhook", 12345, "acme", []byte(body))
+			if w.Code != http.StatusAccepted {
+				t.Fatalf("status = %d, want 202; body = %s", w.Code, w.Body.String())
+			}
+
+			var ack struct {
+				Status   string `json:"status"`
+				Detail   string `json:"detail"`
+				Delivery string `json:"delivery"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &ack); err != nil {
+				t.Fatalf("decode ack: %v", err)
+			}
+			want := store.BuildJobName("acme", "boop", 7, "aaaaaaa")
+			if ack.Status != "duplicate" || ack.Detail != want || ack.Delivery != "delivery-boop-511-webhook" {
+				t.Fatalf("ack = %+v, want duplicate/%s/delivery-boop-511-webhook", ack, want)
+			}
+
+			jobs, err := kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{})
+			if err != nil {
+				t.Fatalf("list jobs: %v", err)
+			}
+			if len(jobs.Items) != 0 {
+				t.Fatalf("jobs = %d, want 0 (terminal canonical row must not create a Job)", len(jobs.Items))
+			}
+			if calls := len(rt.snapshot()); calls != 0 {
+				t.Errorf("github calls = %d, want 0 (claimWebhookJobSlot must short-circuit before CountPriorReviews)", calls)
+			}
+			got, err := st.GetRun(ctx, want)
+			if err != nil {
+				t.Fatalf("get prior run: %v", err)
+			}
+			if got.Status != prior.Status || got.Error != prior.Error || !got.UpdatedAt.Equal(prior.UpdatedAt) {
+				t.Errorf("prior run mutated: got (%q, %q, %v), want (%q, %q, %v)",
+					got.Status, got.Error, got.UpdatedAt, prior.Status, prior.Error, prior.UpdatedAt)
+			}
+		})
+	}
+}
+
+// BOOP-511: a running or pending canonical run row with no K8s Job
+// keeps the crash-resume path untouched — no -r{N} rename and no
+// duplicate ack.
+func TestBOOP511_WebhookRunningRowKeepsCrashResumePath(t *testing.T) {
+	for _, status := range []store.RunStatus{store.StatusRunning, store.StatusPending} {
+		t.Run(string(status), func(t *testing.T) {
+			ctx := context.Background()
+			st := openTestStore(t)
+			upsertSeedTenantForHooks(t, st, "acme")
+			appID := int64(12345)
+			if _, err := st.UpsertTenant(ctx, store.Tenant{
+				ID: "acme", DisplayName: "acme", Plan: store.PlanSolo,
+				GitHubAppID: &appID, StorageQuotaGB: 5,
+			}); err != nil {
+				t.Fatalf("seed tenant app id: %v", err)
+			}
+			now := time.Now().UTC()
+			if _, err := st.UpsertRun(ctx, store.Run{
+				ID: "boop-acme-boop-7-aaaaaaa", Owner: "acme", Repo: "boop", PRNumber: 7,
+				CommitSHA: "aaaaaaa1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+				Status:    status, StartedAt: now, CreatedAt: now, UpdatedAt: now,
+				TenantID: "acme",
+			}); err != nil {
+				t.Fatalf("seed prior run: %v", err)
+			}
+
+			_, mgr := newRecordingHandlerForTest(t, recordingOpts{
+				prOwner: "acme", prRepo: "boop", prNumber: 7,
+				prHeadSHA: "aaaaaaa", prBaseRef: "main",
+			})
+			kube := kubefake.NewSimpleClientset()
+			h := newHandlerWithKubeAndGH(t, kube, mgr)
+			h.store = st
+
+			body := pullRequestBody(t, "acme", "boop", 7, "aaaaaaa", "main", "opened", nil)
+			w := httptest.NewRecorder()
+			h.handlePullRequest(ctx, w, "delivery-boop-511-running", 12345, "acme", []byte(body))
+			if w.Code != http.StatusAccepted {
+				t.Fatalf("status = %d, want 202; body = %s", w.Code, w.Body.String())
+			}
+
+			var ack struct {
+				Status string `json:"status"`
+				Detail string `json:"detail"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &ack); err != nil {
+				t.Fatalf("decode ack: %v", err)
+			}
+			want := store.BuildJobName("acme", "boop", 7, "aaaaaaa")
+			if ack.Status != "accepted" || ack.Detail != want {
+				t.Fatalf("ack = %+v, want accepted/%s", ack, want)
+			}
+
+			jobs, err := kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{})
+			if err != nil {
+				t.Fatalf("list jobs: %v", err)
+			}
+			if len(jobs.Items) != 1 || jobs.Items[0].Name != want {
+				t.Fatalf("jobs = %v, want 1 canonical Job %q", jobs.Items, want)
+			}
+			got, err := st.GetRun(ctx, want)
+			if err != nil {
+				t.Fatalf("get resumed run: %v", err)
+			}
+			if got.ParentRunID != "" {
+				t.Errorf("parent_run_id = %q, want empty (crash resume keeps the same run)", got.ParentRunID)
+			}
+		})
+	}
+}
+
+// BOOP-511: a store error during the canonical run-row check must
+// fail closed (500 and no Job), never read as "no prior row".
+func TestBOOP511_WebhookStoreErrorFailsClosed(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+	_, mgr := newRecordingHandlerForTest(t, recordingOpts{
+		prOwner: "acme", prRepo: "boop", prNumber: 7,
+		prHeadSHA: "aaaaaaa", prBaseRef: "main",
+	})
+	kube := kubefake.NewSimpleClientset()
+	h := newHandlerWithKubeAndGH(t, kube, mgr)
+	h.store = st
+
+	if err := st.DB().Close(); err != nil {
+		t.Fatalf("close store db: %v", err)
+	}
+
+	body := pullRequestBody(t, "acme", "boop", 7, "aaaaaaa", "main", "opened", nil)
+	w := httptest.NewRecorder()
+	// Empty verifiedTenantID exercises the legacy path past pausedReason
+	// directly into claimWebhookJobSlot's GetRun lookup.
+	h.handlePullRequest(ctx, w, "delivery-boop-511-err", 12345, "", []byte(body))
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500 on store error; body = %s", w.Code, w.Body.String())
+	}
+	jobs, err := kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("list jobs: %v", err)
+	}
+	if len(jobs.Items) != 0 {
+		t.Fatalf("jobs = %d, want 0 (store error must fail closed)", len(jobs.Items))
+	}
+}
+
+// BOOP-511: submitJobCore itself enforces the same terminal-row
+// duplicate rule for non-explicit-rerun callers (coalesced dispatch,
+// synchronize) while keeping the crash-resume path for running rows.
+func TestBOOP511_SubmitJobCoreNonExplicitTerminalAcksDuplicate(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+	upsertSeedTenantForHooks(t, st, "acme")
+	now := time.Now().UTC()
+	canonical := store.BuildJobName("acme", "boop", 7, "aaaaaaa1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+	if _, err := st.UpsertRun(ctx, store.Run{
+		ID: canonical, Owner: "acme", Repo: "boop", PRNumber: 7,
+		CommitSHA: "aaaaaaa1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		Status:    store.StatusFailed, StartedAt: now, CreatedAt: now, UpdatedAt: now,
+		TenantID: "acme",
+	}); err != nil {
+		t.Fatalf("seed terminal run: %v", err)
+	}
+
+	kube := kubefake.NewSimpleClientset()
+	h := newSubmitCoreTestHandler(st, kube)
+	res, err := h.submitJobCore(ctx, submitJobArgs{
+		delivery:         "delivery-boop-511-core-dup",
+		owner:            "acme",
+		repo:             "boop",
+		number:           7,
+		headSHA:          "aaaaaaa1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		baseRef:          "main",
+		reason:           "pull_request.synchronize.coalesced",
+		installationID:   999,
+		reviewNumber:     1,
+		verifiedTenantID: "acme",
+	})
+	if err != nil {
+		t.Fatalf("submitJobCore: %v", err)
+	}
+	if res.Outcome != outcomeDuplicate || res.JobName != canonical || res.Detail != canonical {
+		t.Fatalf("res = %+v, want outcomeDuplicate/%s", res, canonical)
+	}
+	if jobs, _ := kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{}); len(jobs.Items) != 0 {
+		t.Fatalf("jobs = %d, want 0", len(jobs.Items))
+	}
+
+	// Running row keeps the canonical name and creates the Job.
+	canonical2 := store.BuildJobName("acme", "boop", 8, "bbbbbbb1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+	if _, err := st.UpsertRun(ctx, store.Run{
+		ID: canonical2, Owner: "acme", Repo: "boop", PRNumber: 8,
+		CommitSHA: "bbbbbbb1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		Status:    store.StatusRunning, StartedAt: now, CreatedAt: now, UpdatedAt: now,
+		TenantID: "acme",
+	}); err != nil {
+		t.Fatalf("seed running run: %v", err)
+	}
+	res2, err := h.submitJobCore(ctx, submitJobArgs{
+		delivery:         "delivery-boop-511-core-run",
+		owner:            "acme",
+		repo:             "boop",
+		number:           8,
+		headSHA:          "bbbbbbb1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		baseRef:          "main",
+		reason:           "pull_request.synchronize.coalesced",
+		installationID:   999,
+		reviewNumber:     1,
+		verifiedTenantID: "acme",
+	})
+	if err != nil {
+		t.Fatalf("submitJobCore running: %v", err)
+	}
+	if res2.Outcome != outcomeAccepted || res2.JobName != canonical2 || res2.ParentRunID != "" {
+		t.Fatalf("res2 = %+v, want outcomeAccepted/%s/no parent", res2, canonical2)
+	}
+}
+
+// BOOP-511: when a failed K8s Job is still within its TTL and the
+// canonical run row is already terminal (failed), a pull_request
+// webhook acks duplicate without deleting the failed Job or creating
+// a replacement.
+func TestBOOP511_WebhookFailedJobWithTerminalRowDoesNotDeleteJob(t *testing.T) {
 	ctx := context.Background()
 	st := openTestStore(t)
 	upsertSeedTenantForHooks(t, st, "acme")
@@ -750,40 +1006,47 @@ func TestBOOP510_WebhookKeepsCanonicalNameAfterTTL(t *testing.T) {
 		t.Fatalf("seed tenant app id: %v", err)
 	}
 	now := time.Now().UTC()
+	jobName := store.BuildJobName("acme", "boop", 7, "aaaaaaa")
 	if _, err := st.UpsertRun(ctx, store.Run{
-		ID: "boop-acme-boop-7-aaaaaaa", Owner: "acme", Repo: "boop", PRNumber: 7,
+		ID: jobName, Owner: "acme", Repo: "boop", PRNumber: 7,
 		CommitSHA: "aaaaaaa1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-		Status:    store.StatusSucceeded, StartedAt: now, CreatedAt: now, UpdatedAt: now,
+		Status:    store.StatusFailed, StartedAt: now, CreatedAt: now, UpdatedAt: now,
 		TenantID: "acme",
 	}); err != nil {
 		t.Fatalf("seed prior run: %v", err)
 	}
 
-	rt, mgr := newRecordingHandlerForTest(t, recordingOpts{
+	failedJob := newJob(jobName, "acme", "boop", 7, "aaaaaaa", time.Hour)
+	failedJob.Status.Failed = 1
+	kube := kubefake.NewSimpleClientset(failedJob)
+	_, mgr := newRecordingHandlerForTest(t, recordingOpts{
 		prOwner: "acme", prRepo: "boop", prNumber: 7,
 		prHeadSHA: "aaaaaaa", prBaseRef: "main",
 	})
-	_ = rt
-	kube := kubefake.NewSimpleClientset() // no Job: the prior review's TTL reaped it
 	h := newHandlerWithKubeAndGH(t, kube, mgr)
 	h.store = st
 
 	body := pullRequestBody(t, "acme", "boop", 7, "aaaaaaa", "main", "opened", nil)
 	w := httptest.NewRecorder()
-	h.handlePullRequest(ctx, w, "delivery-boop-510-webhook", 12345, "acme", []byte(body))
-	if w.Code != 202 {
+	h.handlePullRequest(ctx, w, "delivery-boop-511-failed-job", 12345, "acme", []byte(body))
+	if w.Code != http.StatusAccepted {
 		t.Fatalf("status = %d, want 202; body = %s", w.Code, w.Body.String())
 	}
-
+	var ack struct {
+		Status string `json:"status"`
+		Detail string `json:"detail"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &ack); err != nil {
+		t.Fatalf("decode ack: %v", err)
+	}
+	if ack.Status != "duplicate" || ack.Detail != jobName {
+		t.Fatalf("ack = %+v, want duplicate/%s", ack, jobName)
+	}
 	jobs, err := kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{})
 	if err != nil {
 		t.Fatalf("list jobs: %v", err)
 	}
-	if len(jobs.Items) != 1 {
-		t.Fatalf("jobs = %d, want 1", len(jobs.Items))
-	}
-	want := store.BuildJobName("acme", "boop", 7, "aaaaaaa")
-	if jobs.Items[0].Name != want {
-		t.Errorf("job name = %q, want the canonical %q (a webhook delivery is not a re-review)", jobs.Items[0].Name, want)
+	if len(jobs.Items) != 1 || jobs.Items[0].Status.Failed != 1 {
+		t.Fatalf("jobs = %+v, want the original failed Job preserved", jobs.Items)
 	}
 }

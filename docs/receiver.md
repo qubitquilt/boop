@@ -11,8 +11,8 @@ See also: [README](../apps/receiver/README.md), [architecture](./architecture.md
 2. Filter to `pull_request` events with reviewable actions and to
    `issue_comment` events that ask for a review with `@BoopPr review`.
 3. Dedupe two ways — by GitHub delivery ID (1h FIFO ring) and by head
-   SHA via the K8s Job API — so re-deliveries and duplicate heads are
-   no-ops.
+   SHA via the K8s Job API plus the `runs` table — so re-deliveries and
+   duplicate heads are no-ops.
 4. Submit the K8s Job; the runner creates the status comment and advances its progress checklist.
 5. Submit a K8s Job that runs `boop-runner` against the PR head.
 6. Number every review (`#1`, `#2`, …) so re-reviews get their own header
@@ -446,34 +446,42 @@ great") do **not** trigger.
 
 ## Dedup (`claimJobSlot`)
 
-The Job name encodes the head SHA. The K8s API is the source of truth for
-"is there already a run for this head":
+The Job name encodes the head SHA. Both the K8s API and the durable
+`runs` table decide whether a run already exists for this head:
 
-| Existing Job status        | Action                                                                                 |
-| -------------------------- | -------------------------------------------------------------------------------------- |
-| `missing` (no Job)         | Submit a new Job.                                                                      |
-| `active` (running)         | Ack `duplicate`. Do not re-submit.                                                     |
-| `succeeded` (already done) | Ack `duplicate`. For `issue_comment` triggers, post a "Already sniffed `<sha>`" reply. |
-| `failed`                   | Delete the failed Job (background propagation), submit a new one.                      |
+| Existing Job status        | Action                                                                                                                                                          |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `missing` (no Job)         | Check the canonical `runs` row: submit a new Job when absent or `running`/`pending`; for `pull_request` webhooks, ack `duplicate` when terminal (BOOP-511).     |
+| `active` (running)         | Ack `duplicate`. Do not re-submit.                                                                                                                              |
+| `succeeded` (already done) | Ack `duplicate`. For `issue_comment` triggers, post a "Already sniffed `<sha>`" reply.                                                                          |
+| `failed`                   | Ack `duplicate` for `pull_request` webhooks when the canonical `runs` row is terminal; otherwise delete the failed Job (background propagation) and submit new. |
 
 This runs **before** posting the status comment. A duplicate delivery
 must not leave a stranded 👀.
 
 The Job probe is bounded by the Job's TTL: `TTLSecondsAfterFinished`
-reaps a finished Job an hour after it completes, and a deliberate
-re-review that arrives later finds no Job. The `runs` table does not
-TTL, so `submitJobCore` also consults it for the explicit re-review
-triggers only: the on-demand POST and the `@BoopPr review` comment
-take the `-r{N}` re-review name with `parent_run_id` anchored on the
-prior run (BOOP-510) when that prior run is terminal. An event-driven
-pull-request delivery is not a re-review request and keeps the
-canonical name, so a redelivery cannot become a second paid review; a
-running row is the crash-recovery path (the same run id resumes) and
-is never renamed. A first review (no row), the dashboard re-run, and
-the retrigger paths name their runs explicitly and are untouched. The
-new run id gives the runner's resume-on-start an empty stage state
-instead of the prior run's passed list, which it would otherwise read
-and refuse to review.
+reaps a finished Job an hour after it completes, whereas the `runs`
+table does not TTL. Both webhook and explicit re-review paths consult
+the canonical `runs` row, failing closed on a store error:
+
+- **Explicit re-review triggers** (`POST .../review` and `@BoopPr review`)
+  take the `-r{N}` re-review name with `parent_run_id` anchored on the
+  prior run (BOOP-510) when that prior run is terminal (`succeeded`,
+  `failed`, or `canceled`). The new run id gives the runner's
+  resume-on-start an empty stage state instead of the prior run's passed
+  list, which it would otherwise read and refuse to review.
+- **Event-driven `pull_request` webhook deliveries** (and coalesced
+  follow-ups) are not re-review requests: when the canonical `runs` row
+  is terminal, `claimWebhookJobSlot` / `submitJobCore` ack `duplicate`
+  and create no Job (BOOP-511), so a late redelivery or a reopened PR
+  whose head did not move neither re-enters the runner nor overwrites
+  the prior run row.
+- **Crash recovery** keeps the canonical name on every path: a
+  `running` or `pending` row has no duplicate ack and no `-r{N}` rename,
+  so the replacement pod resumes the same run id.
+
+A first review (no row), the dashboard re-run, and the retrigger paths
+name their runs explicitly and are untouched.
 
 ## Review Job (`jobbuilder.go`)
 
