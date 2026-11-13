@@ -309,6 +309,18 @@ type tenantRepoReader interface {
 	GetTenantRepo(ctx context.Context, tenantID, owner, name string) (store.TenantRepo, error)
 }
 
+// runReader is the read half of the runs store the same-SHA dedupe
+// consults (BOOP-510/511). Same shape as pendingReviewReader: a seam in
+// the store shape, not an abstraction — *store.Store satisfies it
+// directly, production leaves the Handler field nil and reads through
+// store, and only the tests that pin the fail-closed arms substitute
+// anything. The write half of the dedupe path (UpsertRun,
+// CountRerunJobsForSHA) stays on the concrete store: a failed write is
+// already fatal to the submission.
+type runReader interface {
+	GetRun(ctx context.Context, id string) (store.Run, error)
+}
+
 type Handler struct {
 	cfg      Config
 	logger   *slog.Logger
@@ -342,6 +354,11 @@ type Handler struct {
 	// empty-means-no-change guard, not the seam, decides what a
 	// conflicting row keeps.
 	tenantRepoReads tenantRepoReader
+	// runReads is the read seam over runs for the same-SHA dedupe
+	// (BOOP-510/511). nil falls back to store, same contract as
+	// pendingReads; a faulting reader pins the fail-closed arms
+	// without closing the database the handler's other reads share.
+	runReads runReader
 	// sessions mints the BOOP-23 / BOOP-24 session
 	// JWTs. Must be the same instance the auth package's
 	// handlers + middleware hold: the logout revocation
@@ -1226,7 +1243,7 @@ func (h *Handler) handlePullRequest(ctx context.Context, w http.ResponseWriter, 
 	client := h.ghClient.ClientFor(installationID)
 	// Check for duplicate before submitting a Job — otherwise a
 	// re-delivery of the same head SHA can schedule a second K8s Job.
-	if claimed, _ := h.claimJobSlot(ctx, delivery, pr.Owner, pr.Repo, pr.Number, pr.HeadSHA, w); !claimed {
+	if !h.claimWebhookJobSlot(ctx, delivery, pr.Owner, pr.Repo, pr.Number, pr.HeadSHA, w) {
 		return
 	}
 	reviewNumber, previousHeadSHA, err := h.computeReviewNumber(ctx, client, pr.Owner, pr.Repo, pr.Number)
@@ -1576,26 +1593,95 @@ func (h *Handler) checkJobSlot(ctx context.Context, jobName string) jobSlotStatu
 // status "error". A failed job is deleted so a fresh
 // one can be created.
 //
+// Used by issue_comment triggers (@BoopPr review), where a missing
+// K8s Job (TTL-reaped) with a terminal runs row must still reach
+// submitJobCore so BOOP-510 can assign the -r{N} rerun name.
+//
 // New callers (the BOOP-31 on-demand POST) prefer
-// checkJobSlot + their own response shape; this
-// wrapper stays for the webhook path's existing tests.
+// checkJobSlot + their own response shape.
 func (h *Handler) claimJobSlot(ctx context.Context, delivery, owner, repo string, number int, headSHA string, w http.ResponseWriter) (bool, string) {
+	return h.claimJobSlotMode(ctx, delivery, owner, repo, number, headSHA, false, w)
+}
+
+// claimWebhookJobSlot is the pull_request webhook sibling of
+// claimJobSlot (BOOP-511). When the K8s Job is missing (or failed),
+// it also consults the durable runs table under the canonical name:
+// a terminal canonical run row acks duplicate without creating a
+// Job, while a running or pending row keeps the crash-resume path
+// and a store error fails closed with 500.
+func (h *Handler) claimWebhookJobSlot(ctx context.Context, delivery, owner, repo string, number int, headSHA string, w http.ResponseWriter) bool {
+	claimed, _ := h.claimJobSlotMode(ctx, delivery, owner, repo, number, headSHA, true, w)
+	return claimed
+}
+
+func (h *Handler) claimJobSlotMode(ctx context.Context, delivery, owner, repo string, number int, headSHA string, checkRunRow bool, w http.ResponseWriter) (bool, string) {
 	jobName := store.BuildJobName(owner, repo, number, headSHA)
-	switch h.checkJobSlot(ctx, jobName) {
-	case jobSlotActive:
-		h.logger.Info("duplicate delivery, job still active", "delivery", delivery, "job", jobName)
-		writeAck(w, "duplicate", jobName, delivery)
-		return false, "active"
-	case jobSlotSucceeded:
-		h.logger.Info("duplicate delivery, job already succeeded", "delivery", delivery, "job", jobName)
-		writeAck(w, "duplicate", jobName, delivery)
-		return false, "succeeded"
-	case jobSlotError:
-		h.logger.Error("check job", "delivery", delivery, "job", jobName)
+	jobStatus, err := h.jobStatus(ctx, jobName)
+	if err != nil {
+		h.logger.Error("check job", "delivery", delivery, "job", jobName, "err", err)
 		http.Error(w, "kube error", http.StatusInternalServerError)
 		return false, "error"
 	}
+	switch jobStatus {
+	case "active":
+		h.logger.Info("duplicate delivery, job still active", "delivery", delivery, "job", jobName)
+		writeAck(w, "duplicate", jobName, delivery)
+		return false, "active"
+	case "succeeded":
+		h.logger.Info("duplicate delivery, job already succeeded", "delivery", delivery, "job", jobName)
+		writeAck(w, "duplicate", jobName, delivery)
+		return false, "succeeded"
+	}
+	// The durable row check runs before the failed-Job delete on
+	// purpose: a terminal canonical row means the delivery is a
+	// duplicate, and deleting the failed Job would discard the only
+	// pod-side evidence for a run whose row is already finished.
+	if checkRunRow && h.store != nil {
+		read, _ := h.runRead()
+		prior, err := read.GetRun(ctx, jobName)
+		if err != nil && !errors.Is(err, store.ErrUnknownRun) {
+			// Fail closed: a store hiccup must not read as "no
+			// prior run" and let a late redelivery submit over
+			// a terminal canonical run.
+			h.logger.Error("check prior run", "delivery", delivery, "job", jobName, "err", err)
+			http.Error(w, "store error", http.StatusInternalServerError)
+			return false, "error"
+		}
+		if err == nil && runAllowsRerun(prior.Status) {
+			h.logger.Info("duplicate delivery, canonical run already terminal",
+				"delivery", delivery, "job", jobName, "status", prior.Status)
+			writeAck(w, "duplicate", jobName, delivery)
+			return false, string(prior.Status)
+		}
+	}
+	if jobStatus == "failed" {
+		// A failed Job is replaced by a fresh one;
+		// delete the dead row so the new Job can
+		// claim the name. Best-effort (the pre-existing
+		// contract): a delete failure surfaces as the
+		// createJob AlreadyExists race below, which the
+		// caller maps to its own wire shape. Logged so a
+		// sustained RBAC or API failure is visible
+		// instead of only inferable from that race line.
+		if err := h.deleteJob(ctx, jobName); err != nil {
+			h.logger.Warn("delete failed job before replacement",
+				"delivery", delivery, "job", jobName, "err", err)
+		}
+	}
 	return true, ""
+}
+
+// runRead resolves the same-SHA dedupe's run read: the injected reader
+// when one is wired, otherwise the concrete store. The bool reports
+// whether a reader is WIRED, not whether a read succeeded.
+func (h *Handler) runRead() (runReader, bool) {
+	if h.runReads != nil {
+		return h.runReads, true
+	}
+	if h.store == nil {
+		return nil, false
+	}
+	return h.store, true
 }
 
 // replyDuplicateReview posts a short PR comment explaining why a same-SHA
@@ -1680,7 +1766,7 @@ var errEmptySkillSet = errors.New("submitJobCore: empty skill set")
 
 const (
 	outcomeAccepted    submitJobOutcome = iota
-	outcomeDuplicate                    // a Job already exists for this head SHA
+	outcomeDuplicate                    // a Job already exists for this head SHA, or a terminal canonical run row does (BOOP-511)
 	outcomeRateLimited                  // tenant_paused, pause_unverified, or monthly_budget
 	outcomeRefused                      // repo_not_allowed / tenant_mismatch / no_tenant — policy refusals, never a retry
 )
@@ -1814,12 +1900,12 @@ type submitJobArgs struct {
 	verifiedTenantID string
 }
 
-// runAllowsRerun reports whether a prior run row makes an explicit
-// same-SHA submit a re-review. Only terminal rows qualify: a running
+// runAllowsRerun reports whether a prior run row is terminal
+// (succeeded, failed, or canceled). Explicit re-review triggers rename
+// a terminal canonical run to -r{N} (BOOP-510); non-explicit webhook
+// submits ack duplicate against it (BOOP-511). A running or pending
 // row is the crash-recovery path (BOOP-370 resumes the same run id by
-// design), and renaming it would strand that resume on a run the new
-// pod never reads. rerun.go applies the same terminal-only rule to
-// the dashboard re-run.
+// design): neither path renames it nor acks it as a duplicate.
 func runAllowsRerun(status store.RunStatus) bool {
 	return status == store.StatusSucceeded || status == store.StatusFailed || status == store.StatusCanceled
 }
@@ -2069,25 +2155,24 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		return res, providerErr
 	}
 
-	// BOOP-510: a same-SHA re-review whose prior Job TTL-reaped.
+	// BOOP-510 + BOOP-511: a same-SHA submit whose prior Job TTL-reaped.
 	// claimJobSlot and checkJobSlot probe the K8s namespace, where a
 	// Job lives exactly TTLSecondsAfterFinished (1h); the runs table
-	// does not. Only a deliberate re-review trigger takes the
-	// fallback (the on-demand POST, the @BoopPr review comment): an
-	// event-driven pull-request delivery is not a re-review request,
-	// and renaming it would turn a redelivery into a paid second
-	// review (PR #979 B1). Only a terminal prior row qualifies: a
-	// running row is the crash-recovery path (BOOP-370 resumes the
-	// same run id by design), and renaming it would strand that
-	// resume on a run the new pod never reads (PR #979 F2).
-	//
-	// When both hold, the submit takes the -r{N} name the dashboard
-	// re-run already uses: the run id, its run_stage_state rows, its
-	// artifacts, and its dashboard URL stay per-review, and the
-	// runner's resume-on-start reads the new run's own empty state
-	// instead of inheriting the prior run's passed list and refusing
-	// to review (the 2026-11-12 PR #973 no-op: a Job that completed
-	// in 11s having reviewed nothing).
+	// does not. When a canonical run row already exists in a terminal
+	// state:
+	//   - explicit re-review triggers (the on-demand POST, the @BoopPr
+	//     review comment) take the -r{N} name with parent_run_id
+	//     anchored on the prior run (BOOP-510), so the runner's
+	//     resume-on-start reads an empty stage state instead of the
+	//     prior run's passed list (the 2026-11-12 PR #973 no-op).
+	//   - non-explicit webhook submits (pull_request redeliveries,
+	//     reopened PRs with an unchanged head, or coalesced dispatches)
+	//     ack duplicate and create no Job (BOOP-511), instead of
+	//     re-submitting under the prior run's id and overwriting it.
+	// Only a terminal prior row qualifies: a running or pending row is
+	// the crash-recovery path (BOOP-370 resumes the same run id by
+	// design) and keeps the canonical name with no duplicate ack
+	// (PR #979 F2).
 	//
 	// The placement is after the tenant, pause, and budget gates on
 	// purpose: a store outage must keep the gate's pause_unverified
@@ -2096,8 +2181,9 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 	// pins that). A first review (no row), a caller that already
 	// named and parented the run (the dashboard re-run, a retrigger),
 	// and a data-layer-disabled submit are untouched.
-	if h.store != nil && args.explicitRerun && args.parentRunID == "" && jobName == canonicalName {
-		prior, err := h.store.GetRun(ctx, canonicalName)
+	if h.store != nil && args.parentRunID == "" && jobName == canonicalName {
+		read, _ := h.runRead()
+		prior, err := read.GetRun(ctx, canonicalName)
 		if err != nil && !errors.Is(err, store.ErrUnknownRun) {
 			// Fail closed: a store hiccup must not read as "no
 			// prior run" and hand the colliding canonical name
@@ -2106,6 +2192,18 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 			return res, fmt.Errorf("prior run lookup: %w", err)
 		}
 		if err == nil && runAllowsRerun(prior.Status) {
+			if !args.explicitRerun {
+				h.logger.Info("duplicate submit, canonical run already terminal",
+					"delivery", args.delivery, "prior", prior.ID, "status", prior.Status)
+				res.Outcome = outcomeDuplicate
+				// Name the run explicitly: submitJob renders the
+				// duplicate ack from JobName, not Detail, and this
+				// branch must not depend on the constructor line
+				// above staying put.
+				res.JobName = canonicalName
+				res.Detail = canonicalName
+				return res, nil
+			}
 			count, cerr := h.store.CountRerunJobsForSHA(ctx, args.owner, args.repo, args.number, store.ShortSHA(args.headSHA))
 			if cerr != nil {
 				return res, fmt.Errorf("count reruns: %w", cerr)
