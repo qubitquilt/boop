@@ -414,6 +414,8 @@ export type CallDecisionsDeps = {
   /** Test seam for observing backoff without real sleeps. */
   sleep?: (ms: number) => Promise<void>;
   log?: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
+  /** #1004: refuse the Decisions API path; #1003 does not record its responses. */
+  replay?: import("../replay.ts").ReplayRuntime;
 };
 
 /**
@@ -428,6 +430,14 @@ export async function callDecisions(
   req: Omit<DecisionsRequest, "model">,
   deps: CallDecisionsDeps,
 ): Promise<DecisionsResponse> {
+  if (deps.replay) {
+    return deps.replay.decision({
+      decision: deps.decisionName ?? null,
+      questions: req.questions,
+      state: req.state,
+      model: deps.model ?? null,
+    });
+  }
   const apiKey = deps.env?.OPENROUTER_API_KEY;
   if (!apiKey) {
     throw new DecisionCallError("callDecisions: OPENROUTER_API_KEY is not set");
@@ -763,14 +773,14 @@ export type DeciderConfig = {
  * not pulled into a run that never makes a decision.
  */
 export async function resolveDecider(
-  deps: Pick<Deps, "decide" | "runEvents">,
+  deps: Pick<Deps, "decide" | "runEvents" | "replay">,
   config: DeciderConfig,
   fetchImpl?: FetchLike,
 ): Promise<(
   req: Omit<DecisionsRequest, "model">,
   callDeps?: Partial<CallDecisionsDeps>,
 ) => Promise<DecisionsResponse>> {
-  if (deps.decide) return deps.decide;
+  if (deps.decide && !deps.replay) return deps.decide;
   const fetchForCall = fetchImpl ?? ((globalThis.fetch as FetchLike | undefined) ?? undefined);
   const envForCall = process.env as Record<string, string | undefined>;
   // Precedence is `callDeps`, then `config`, then — inside
@@ -787,6 +797,7 @@ export async function resolveDecider(
     callDecisions(req, {
       ...callDeps,
       runEvents: deps.runEvents,
+      replay: callDeps.replay ?? deps.replay,
       fetch: callDeps.fetch ?? fetchForCall,
       env: callDeps.env ?? envForCall,
       // `||`, not `??`, so an empty-string model is treated as unset

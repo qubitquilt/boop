@@ -89,6 +89,10 @@ const execFileAsync = promisify(execFile);
 type RunOverrides = Overrides & Partial<Pick<Deps,
   "fs" | "execFile" | "fetchImpl" | "jwt" | "spawnFn"
   | "sleep" | "stageMaxAttempts" | "cloneRepo" | "expertOverrides"
+  // #1004: a recorded replay reaches callModel and the tool executors
+  // through the shared deps bag. A caller supplies it only for a
+  // benchmark/dev replay; the Job path never sets it.
+  | "replay"
   // BOOP-90: the decision test seams. `decide` injects canned
   // answers; `decideLensTelemetry` supplies the collector when a
   // caller (a test, the local review CLI) wants to read the rows

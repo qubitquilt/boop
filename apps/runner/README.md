@@ -86,6 +86,27 @@ mapping is in [../../docs/runner.md](../../docs/runner.md). BOOP-460
 builds the amd64 image on a dedicated native x86-64 runner; no QEMU
 emulation is used.
 
+### Replay (BOOP-384 comparisons, #1004)
+
+`bun run bench --replay <dir>` runs the same loop against a recording
+instead of a provider. `<dir>` holds one recording per findings key
+(`<nwo>_<pr>-<head8>/`), each with `model-calls.jsonl`,
+`tool-calls.jsonl`, and the artifact bodies those rows name. Model
+requests are matched by canonical request hash and tool inputs by
+`args_sha256`; a miss, a missing-byte flag, or a digest mismatch throws
+`ReplayMissError` and fails that pull request. No live model, decision,
+or tool call is made, and `OPENROUTER_API_KEY` is not read. The
+Decisions API is not recorded by #1003, so an enabled decision attempt
+is a replay miss; carry the original `BOOP_DECISIONS_ENABLED=0` setting
+when the recorded attempt had decisions disabled.
+
+`bun run replay:verify [sample-dir]` replays the fixed sample under
+`benchmark/replay/pure-stage-sample` and compares the posted output byte
+for byte. The sample, its evidence, and the recording shape are in
+[benchmark/replay/README.md](../../benchmark/replay/README.md). Replay
+is a benchmark/dev surface only: no Job mode, runner env flag, or
+product default was added.
+
 ## Build
 
 ```

@@ -623,6 +623,13 @@ export type Deps = {
   // flushes it via postRunnerArtifactsIfAny.
   artifacts?: import("./lib/artifacts.ts").ArtifactsRuntime;
 
+  // #1004: serve model and recorded tool calls from a recording instead
+  // of the provider. Every stage spreads `...deps` into CallDeps, so a
+  // replay runtime reaches callModel without a per-stage override. A
+  // lookup miss throws ReplayMissError; nothing falls back to a live
+  // call.
+  replay?: import("./lib/replay.ts").ReplayRuntime;
+
   // Test seam — callOpenRouter override for the SDK call
   callOpenRouter?: (prompt: string, deps: CallDeps) => Promise<CallResult>;
 
@@ -1806,6 +1813,10 @@ export type CallDeps = {
   // call sites already use; absent on talk-to-disk_disabled
   // runs (no dashboard credentials) and on tests.
   artifacts?: import("./lib/artifacts.ts").ArtifactsRuntime;
+  // #1004: serve this call from a recording. callModel consults it
+  // before resolving the provider host, so a replay never reaches the
+  // network; a miss throws ReplayMissError.
+  replay?: import("./lib/replay.ts").ReplayRuntime;
   // BOOP-386: injectable sleep for the runner-owned transient-402
   // retry loop inside callOpenRouter. Production uses the default
   // (real setTimeout); tests inject an immediate resolve (or a

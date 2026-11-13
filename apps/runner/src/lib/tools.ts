@@ -749,6 +749,11 @@ function codeSearchTool(
     // them in one round should not spawn ten children at once.
     maxConcurrency: 2,
     execute: async ({ symbol }: { symbol: string }) => {
+      // #1004: a recorded code_search replays its capped JSON payload;
+      // no index lookup or child process runs.
+      if (deps.replay) {
+        return deps.replay.tool("code_search", { symbol });
+      }
       const lookup = await tokenadeLookup(execFile, repoDir, symbol, caps.timeoutMs);
       const rel = lookup.status === "ok" ? lookup.relation : null;
       // One shared rule with the briefing: an ambiguous name withholds
@@ -817,6 +822,15 @@ function editFileTool(
     // full-file writes to the same path is merge noise by definition.
     maxConcurrency: 1,
     execute: async ({ path: p, content }: { path: string; content: string }) => {
+      // #1004: return the recorded SDK-visible result without writing
+      // the file. Later reads in the replay are themselves served from
+      // their recorded tool outputs; no filesystem fallback is allowed.
+      if (deps.replay) {
+        return deps.replay.tool<{ path: string; bytes: number; ok: true }>(
+          "edit_file",
+          { path: p, content },
+        );
+      }
       const resolved = resolveInsideRepo(repoDir, p);
       const denied = deniedFixPathReason(p);
       if (denied) {
@@ -906,6 +920,15 @@ export function buildAgentTools(
       // lint) without exhausting the runner pod.
       maxConcurrency: 2,
       execute: async ({ command }: { command: string }) => {
+        // #1004: a recorded replay serves the invocation and never
+        // spawns a shell. A missing recording is a ReplayMissError, not
+        // a live retry — the tool must not run commands in a replay.
+        if (deps.replay) {
+          return deps.replay.tool<Awaited<ReturnType<typeof runGuardedShellCommand>>>(
+            "run_command",
+            { command },
+          );
+        }
         const result = await runGuardedShellCommand(
           execFile,
           repoDir,
@@ -947,6 +970,17 @@ export function buildAgentTools(
       timeoutMs: 10_000,
       maxConcurrency: 4,
       execute: async ({ path: p }: { path: string }) => {
+        if (deps.replay) {
+          const out = await deps.replay.tool<Awaited<ReturnType<typeof readRepoFile>>>(
+            "read_file",
+            { path: p },
+          );
+          if (deps.readCoverage) {
+            markPathOpened(deps.readCoverage, p, repoDir);
+            if (!out.truncated) markPathRead(deps.readCoverage, p, repoDir);
+          }
+          return out;
+        }
         // BOOP-308: a read_file call is the clearest coverage signal
         // the runner has. Record the path before returning; the
         // narrate stage reads the gaps once.
@@ -987,6 +1021,19 @@ export function buildAgentTools(
       // matches run_command's parallel ceiling.
       maxConcurrency: 2,
       execute: async ({ path: p }: { path?: string }) => {
+        if (deps.replay) {
+          const out = await deps.replay.tool<Awaited<ReturnType<typeof runGitDiff>>>(
+            "git_diff",
+            { path: p },
+          );
+          if (!out.error && !out.truncated && deps.readCoverage) {
+            if (p) markPathRead(deps.readCoverage, p, repoDir);
+            else if (pathScope) {
+              for (const scoped of pathScope) markPathRead(deps.readCoverage, scoped, repoDir);
+            } else markAllRead(deps.readCoverage);
+          }
+          return out;
+        }
         if (!range) {
           return {
             diff: "",
@@ -1076,7 +1123,7 @@ export function buildAgentTools(
     // the surface means a future stage that reorders the sub-workflow
     // cannot silently change who can read the document.
     ...(surface === "review" && ctx?.learningsAvailable && ctx?.learningsFile
-      ? [buildReadLearningsTool(fs, ctx.learningsFile)]
+      ? [buildReadLearningsTool(fs, ctx.learningsFile, deps.replay)]
       : []),
   ];
 }
@@ -1141,6 +1188,10 @@ function gitLogTool(
       const args = ["log", "--follow", `-n${n}`, "--no-color"];
       if (patch) args.push("-p");
       args.push("--", p);
+      // #1004: replay the recorded SDK-visible result; no git subprocess.
+      if (deps.replay) {
+        return deps.replay.tool("git_log", { path: p, count, patch });
+      }
       let stdout = "";
       let exitCode = 0;
       let error: string | null = null;

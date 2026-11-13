@@ -233,7 +233,7 @@ export async function runReflection(
       ...deps,
       model,
       stage: "reflection",
-      tools: buildReflectionTools(fs, input.filePath),
+      tools: buildReflectionTools(fs, input.filePath, deps.replay),
       stepCap: REFLECTION_MAX_ROUNDS,
       timeoutMs: REFLECTION_TIMEOUT_MS,
       reasoning: { effort: "low", exclude: true },

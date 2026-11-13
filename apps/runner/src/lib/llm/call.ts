@@ -99,6 +99,33 @@ export async function callModel(prompt: string, deps: CallDeps): Promise<CallRes
   } = deps;
 
   const startedAt = Date.now();
+  // #1004: a replay serves the call from the recording and returns
+  // before the provider host is resolved, so no key, catalog query, or
+  // network request happens. A miss throws ReplayMissError, whose
+  // message names the request hash; there is deliberately no live
+  // fallback.
+  if (deps.replay) {
+    const promptTokens = estimatePromptTokensWithMeta(prompt, deps.model);
+    const systemTokens = system
+      ? estimatePromptTokensWithMeta(system, deps.model)
+      : { tokens: 0, encodingName: promptTokens.encodingName, isExactMatch: promptTokens.isExactMatch };
+    const totalPromptTokens = promptTokens.tokens + systemTokens.tokens;
+    const result = await deps.replay.model({
+      model: deps.model,
+      prompt,
+      ...(system !== undefined ? { system } : {}),
+      ...(typeof temperature === "number" ? { temperature } : {}),
+      stage: streamSink?.stage ?? deps.stage ?? "llm",
+    });
+    log("opencode", "replay completion", {
+      model: result.model,
+      stage: streamSink?.stage ?? deps.stage ?? "llm",
+      inputTokens: result.usage.prompt_tokens,
+      outputTokens: result.usage.completion_tokens,
+      costUsd: result.usage.cost,
+    });
+    return { ...result, promptTokens: totalPromptTokens };
+  }
   const engine = await getEngine(env as Record<string, string | undefined>);
   const providerConfig = engine.provider;
   const modelSpan = startEventSpan(deps.runEvents, "model_call", "opencode");

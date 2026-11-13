@@ -1441,6 +1441,64 @@ The proof is `lib/prompt_inputs.test.ts` plus `lib/freeze.test.ts` and
 `lib/artifacts.test.ts`; they run with the rest of the runner suite
 (`make -C apps/runner test`).
 
+### Replay (recorded attempts, #1004)
+
+Replay re-runs a recorded attempt without provider traffic. It consumes
+the #1003 ledgers and their artifact bodies; `lib/replay.ts` is the
+lookup, and `Deps.replay` is the seam every stage already spreads into
+its model calls.
+
+**Matching.** A model call is looked up by a canonical request hash over
+the values the recorder stored: the model, the system prompt, the user
+prompt (or the `{system, user}` object `recordPromptResponse` stored),
+and a numeric temperature. The hash is `sha256(canonicalJson(...))`, so
+key order cannot change it. A tool call is looked up by the tool name
+plus the ledger's `args_sha256` (`sha256(canonicalJson(args))`). Two
+identical requests are served in recording order: the first call gets
+the first recorded response, the second the second; a third is a miss,
+never a repeat of the last answer.
+
+**What serves.** `callModel` checks `deps.replay` before it resolves the
+provider engine, so a replay never reads a key, queries the model
+catalog, or opens a session. The recorded response carries its text,
+usage, model, request id, and reasoning. The recorded tool executors
+(`run_command`, `read_file`, `git_diff`, `code_search`, `git_log`,
+`edit_file`, `read_learnings`, and `edit_learnings`) check `deps.replay`
+before they touch a shell, the index, the tree, git, or the learnings
+file. Their SDK-visible results come from the #1003 tool artifacts;
+there is no live-tool fallback.
+
+**Failure behaviour.** A lookup miss throws `ReplayMissError` and is
+counted in the replay report. So does a ledger row whose
+`request_missing` / `response_missing` / `missing_bytes` flag is set, an
+absent artifact, and an artifact whose SHA-256 does not match the
+ledger. There is no live fallback on any of those paths. The replay
+adapter refuses to write a findings file when the report shows a miss,
+because a silently degraded replay is a wrong comparison.
+
+**Scope and modes.** Recording is always on (#1003); replay is opt-in
+and has no Job mode, no runner env flag, and no default for a product
+run. The bench loop is the caller: `bun run bench --replay <dir>` runs
+`src/replay-adapter.ts` per pull request, with `RB_REPLAY_DIR` naming
+that pull request's recording (`model-calls.jsonl`, `tool-calls.jsonl`,
+`artifacts/`). The Decisions API is not captured by #1003. Replay does
+not change its switch: any enabled decision attempt is counted as an
+unrecorded decision miss and fails the replay before a findings file is
+written. Replay the attempt with the same decision brake/configuration;
+for a run that had `BOOP_DECISIONS_ENABLED=0`, carry that value through.
+A replay run reports served calls and recorded rows it did not consume;
+an unused row is a control-flow change, not a failure by itself.
+
+**Comparison evidence.** `bun run replay:verify [sample-dir]` replays the
+fixed sample in `benchmark/replay/pure-stage-sample`, re-parses the
+narrate response through the real parser, and compares the posted shape
+byte for byte. `apps/runner/scripts/replay-verify.test.ts` pins both
+halves: the sample reproduces its digest, and a changed posted field is
+reported as a difference. The sample is a fixed recording in the #1003
+ledger/artifact shape, not a captured corpus byte stream; see
+[benchmark/replay/README.md](../benchmark/replay/README.md) for what it
+does and does not prove.
+
 ## Lifecycle (`main`)
 
 `run()` walks seven macro stages (`STAGES` in `lib/workflow.ts`):

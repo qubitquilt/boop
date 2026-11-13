@@ -121,6 +121,49 @@ clears 2× the baseline's finding count on the same 25-PR set is the
 live measurement BOOP-466's A/B takes; the machinery alone does not
 prove the number.
 
+## Replay (#1004)
+
+Replay is how a pure-stage change is compared without paying for a new
+model run. A recorded attempt (#1003) carries the canonical request and
+response digests plus the artifact bodies for every model call, and the
+args/output digests plus bodies for every recorded tool call. Replay
+serves those bytes back when the request hash matches; a miss, a
+missing-byte flag, or a digest mismatch fails the pull request. No live
+provider or tool call is made, so a replay that cannot be reproduced is
+loud rather than silently re-derived. The Decisions API is not captured
+by #1003; an enabled decision attempt is a counted replay miss. Preserve
+`BOOP_DECISIONS_ENABLED=0` when the original attempt had decisions
+disabled.
+
+```sh
+cd apps/runner
+bun run bench --replay <recording-root> [--pr 3] [--concurrency 5]
+bun run replay:verify                    # the fixed sample
+```
+
+`<recording-root>` holds one directory per pull request, named with the
+same findings key the loop writes (`<nwo>_<pr>-<head8>`). Each directory
+has:
+
+```
+model-calls.jsonl    #1003 model-call ledger rows
+tool-calls.jsonl     #1003 tool-call ledger rows
+artifacts/<filename> the prompt/response/tool bodies the rows name
+```
+
+Export the ledgers from the receiver's admin run detail (or
+`ListModelCalls` / `ListToolCalls`) and copy the artifact bodies out of
+the run's object-storage prefix. The recording is the run's own bytes;
+replay never invents a prompt or a response.
+
+The fixed sample and the comparison check live in
+[replay/README.md](./replay/README.md). It is a recorded narrate call
+and tool invocation in the #1003 shape, not a raw BOOP-384 corpus
+stream: the repository holds no captured corpus bytes. What it proves is
+the replay contract and the comparison's sensitivity — the same call
+returns the recorded text and the same posted digest, and a changed
+posted field is reported as a difference.
+
 ## The local loop
 
 ```sh
