@@ -826,9 +826,11 @@ function editFileTool(
       // the file. Later reads in the replay are themselves served from
       // their recorded tool outputs; no filesystem fallback is allowed.
       if (deps.replay) {
+        // The recorder stores only the path for edit_file; the content
+        // is the post-edit truth in the recorded result.
         return deps.replay.tool<{ path: string; bytes: number; ok: true }>(
           "edit_file",
-          { path: p, content },
+          { path: p },
         );
       }
       const resolved = resolveInsideRepo(repoDir, p);
@@ -1190,7 +1192,7 @@ function gitLogTool(
       args.push("--", p);
       // #1004: replay the recorded SDK-visible result; no git subprocess.
       if (deps.replay) {
-        return deps.replay.tool("git_log", { path: p, count, patch });
+        return deps.replay.tool("git_log", { path: p, count: n, patch: patch === true });
       }
       let stdout = "";
       let exitCode = 0;

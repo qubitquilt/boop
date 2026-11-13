@@ -460,7 +460,8 @@ test("edit_file and learnings tools replay their results without writing", async
       await addToolCall(dir, {
         callId: "edit-file-1",
         tool: "edit_file",
-        args: editArgs,
+        // #1003 records only the path for edit_file.
+        args: { path: editArgs.path },
         stdout: JSON.stringify(editResult),
       }),
       await addToolCall(dir, {
@@ -602,6 +603,66 @@ test("a tool output digest mismatch is a miss, not an answer", async () => {
       (err: unknown) =>
         err instanceof ReplayMissError && /output_sha256/.test(err.message),
     );
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("git_log replay normalizes omitted count and patch to the recorder shape", async () => {
+  const dir = await makeRecordingDir();
+  try {
+    const result = {
+      path: "src/a.ts",
+      exitCode: 0,
+      stdout: "abc123 first\n",
+      truncated: false,
+      error: null,
+    };
+    await writeToolLedger(dir, [
+      await addToolCall(dir, {
+        callId: "git-log-1",
+        tool: "git_log",
+        args: { path: "src/a.ts", count: 20, patch: false },
+        stdout: JSON.stringify(result),
+      }),
+    ]);
+    const replay = await openReplayRuntime(dir);
+    const deps = toolDeps(replay, async () => {
+      throw new Error("live git must not run during replay");
+    });
+    const tools = buildAgentTools(
+      { toolsEnabled: true, featureFlags: { code_history: true } } as never,
+      deps,
+    );
+    assert.deepEqual(
+      await findTool(tools, "git_log").execute({ path: "src/a.ts" }),
+      result,
+    );
+    assert.equal(replay.report().tool_hits, 1);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("a malformed tool artifact counts as a replay miss", async () => {
+  const dir = await makeRecordingDir();
+  try {
+    const row = await addToolCall(dir, {
+      callId: "tool-1",
+      tool: "run_command",
+      args: { command: "echo hi" },
+      stdout: JSON.stringify({ exitCode: 0, stdout: "hi\n" }),
+    });
+    const bad = encoder.encode("{not json");
+    await fs.writeFile(path.join(dir, "artifacts", row.output_filename), bad);
+    await writeToolLedger(dir, [{ ...row, output_sha256: sha256(bad) }]);
+    const replay = await openReplayRuntime(dir);
+    await assert.rejects(
+      () => replay.tool("run_command", { command: "echo hi" }),
+      (err: unknown) =>
+        err instanceof ReplayMissError && /not usable JSON/.test(err.message),
+    );
+    assert.equal(replay.report().tool_misses, 1);
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }

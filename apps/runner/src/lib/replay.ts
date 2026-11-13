@@ -562,7 +562,18 @@ export function createReplayRuntime(recording: ReplayRecording): ReplayRuntime {
       }
       entry.used += 1;
       if (entry.output === undefined) {
-        const bytes = await readArtifactBytes(recording.dir, entry.ledger.output_filename);
+        let bytes: Uint8Array | null;
+        try {
+          bytes = await readArtifactBytes(recording.dir, entry.ledger.output_filename);
+        } catch (err) {
+          report.tool_misses += 1;
+          throw new ReplayMissError({
+            kind: "tool",
+            reason: `the recorded output artifact ${entry.ledger.output_filename} could not be read: ${err instanceof Error ? err.message : String(err)}`,
+            key,
+            tool,
+          });
+        }
         if (!bytes) {
           report.tool_misses += 1;
           throw new ReplayMissError({
@@ -581,7 +592,18 @@ export function createReplayRuntime(recording: ReplayRecording): ReplayRuntime {
             tool,
           });
         }
-        const artifact = parseArtifact<ToolArtifact>(bytes, entry.ledger.output_filename);
+        let artifact: ToolArtifact;
+        try {
+          artifact = parseArtifact<ToolArtifact>(bytes, entry.ledger.output_filename);
+        } catch (err) {
+          report.tool_misses += 1;
+          throw new ReplayMissError({
+            kind: "tool",
+            reason: `the recorded output artifact ${entry.ledger.output_filename} is not usable JSON: ${err instanceof Error ? err.message : String(err)}`,
+            key,
+            tool,
+          });
+        }
         const output = replayToolOutput(artifact, entry.ledger);
         if (!output) {
           report.tool_misses += 1;

@@ -868,7 +868,11 @@ export async function runBenchAdapter(
     // #1004: the replay key is a marker, not a credential; do not leave
     // one behind per replayed pull request.
     if (opts.replay) {
-      await fsImpl.rm(keyPath, { force: true }).catch(() => {});
+      await fsImpl.rm(keyPath, { force: true }).catch((err: unknown) => {
+        console.error(
+          `[bench] replay key cleanup failed (${keyPath}): ${err instanceof Error ? err.message : err}`,
+        );
+      });
     }
   }
 }
