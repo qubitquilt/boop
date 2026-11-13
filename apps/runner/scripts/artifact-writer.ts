@@ -60,6 +60,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 
 import { serializeExpertFailure } from "../src/lib/llm/errors.ts";
+import type { SummaryLintReport } from "../src/lib/summary_lint.ts";
 import type { Finding, UnanchoredInline } from "../src/types.ts";
 import type {
   ArtifactRecorder,
@@ -190,6 +191,8 @@ export type ArtifactMeta = {
   // the invariant's visible term, `folded`'s hidden one. Conditional
   // like `folded`: omitted when empty.
   overflowRows?: import("../src/types.ts").OverflowRow[];
+  // BOOP-83: pre-post summary lint findings (hit count, samples).
+  summaryLint?: SummaryLintReport;
   // Output dir (so the manifest is self-describing)
   outDir: string;
   // Run id (randomUUID from run())
@@ -599,6 +602,7 @@ export async function writeArtifact(
     gaps: walkthroughCoverageGaps,
     walkthrough_sha256: createHash("sha256").update(walkthrough || "").digest("hex"),
     walkthrough_excerpt: (walkthrough || "").slice(0, 400),
+    ...(meta.summaryLint ? { summary_lint: meta.summaryLint } : {}),
   });
 
   // Telemetry
@@ -677,6 +681,7 @@ export async function writeArtifact(
     fileCount: files.length,
     files: files.map((f) => path.relative(outDir, f)),
     ...(streams ? { streams } : {}),
+    ...(meta.summaryLint ? { summaryLint: meta.summaryLint } : {}),
     snippets: {
       cap: SNIPPET_CAP,
       written: snippetsWritten,

@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import { CHECKLIST_ROWS } from "./checklist.ts";
 import { formatReviewComment, unanchoredBullet } from "./summary_format.ts";
 import { appendAlsoFlaggedSection } from "./summary_reconcile.ts";
+import type { SummaryLintReport } from "./summary_lint.ts";
+import type { Finding } from "../types.ts";
 import {
   postStatus,
   postReview,
@@ -2746,4 +2748,262 @@ test("dropUnreferencedPathLineRefs: a case-varied heading earns no exemption (BO
   ].join("\n");
   const out = dropUnreferencedPathLineRefs(body, new Set());
   assert.doesNotMatch(out, /src\/overflow\.ts:95/, "the case variant's anchors strip as narrator prose");
+});
+
+// --- BOOP-83: pre-post summary lint inside postReview ------------------
+
+// postReviewForLint names the positional tail of postReview once, so the lint
+// tests say which inline keys, ledger, and report sink they pass rather than
+// counting commas (PR #998 re-review, clarity findings).
+function postReviewForLint(
+  octokit: Parameters<typeof postReview>[0],
+  body: string,
+  opts: {
+    inlineKeys?: ReadonlySet<string>;
+    findings?: Finding[];
+    onLintReport?: (report: SummaryLintReport) => void;
+    log?: ReturnType<typeof recordingLogger>;
+    confidence?: "high" | "medium" | "low";
+  } = {},
+): Promise<number | null> {
+  return postReview(
+    octokit,
+    body,
+    1,
+    opts.confidence ?? "low",
+    ctx,
+    opts.log ?? recordingLogger(),
+    opts.inlineKeys,
+    null,
+    null,
+    null,
+    { findings: opts.findings, onLintReport: opts.onLintReport },
+  );
+}
+
+test("postReview: canon#5 e7a4e3f husks restore from ledger when inline-backed or strip cleanly before posting (BOOP-83)", async () => {
+  let captured;
+  let reportSeen = null;
+  const octokit = makeFakeOctokit({
+    createComment: async (args) => { captured = args; return { data: {} }; },
+  });
+  const log = recordingLogger();
+  const findings = [
+    {
+      id: "supersede-1",
+      expert: "correctness",
+      severity: "blocking",
+      title: "Supersede is append-only in compiler",
+      body: "Supersede drops old nodes.",
+      path: "internal/compile/supersede.go",
+      line: 42,
+    },
+    {
+      id: "stale-2",
+      expert: "correctness",
+      severity: "follow-up",
+      title: "StaleNodes merge semantics drop deletes",
+      body: "StaleNodes fails on delete.",
+      path: "internal/graph/stale.go",
+      line: 117,
+    },
+  ];
+  const seeded = [
+    "## TL;DR",
+    "",
+    "Supersede itself (``) is append-only, and StaleNodes merge semantics (``) handle both paths.",
+    "",
+    "Also checked legacy (), prior row (), and ````.",
+  ].join("\n");
+
+  await postReviewForLint(octokit, seeded, {
+    log,
+    inlineKeys: new Set([
+      "internal/compile/supersede.go:42",
+      "internal/graph/stale.go:117",
+    ]),
+    findings: findings as never,
+    onLintReport: (r) => { reportSeen = r; },
+  });
+
+  const posted = String(captured.body);
+  assert.match(posted, /Supersede itself \(`internal\/compile\/supersede\.go:42`\) is append-only/);
+  assert.match(posted, /StaleNodes merge semantics \(`internal\/graph\/stale\.go:117`\) handle both paths/);
+  assert.match(posted, /Also checked legacy, prior row, and\./);
+  assert.doesNotMatch(posted, /\(``\)|\(\)|````/);
+  assert.equal(reportSeen.hits, 5);
+  assert.equal(reportSeen.repaired, 2);
+  assert.equal(reportSeen.unrepairable, 3);
+  assert.ok(log.out.some((e) => e.level === "ERROR" && e.stage === "summary-lint"));
+});
+
+test("postReview: boop#233 937dac9 replay shape strips unreferenced prose refs without leaving () husks (BOOP-83)", async () => {
+  let captured;
+  let reportSeen = null;
+  const octokit = makeFakeOctokit({
+    createComment: async (args) => { captured = args; return { data: {} }; },
+  });
+  const log = recordingLogger();
+  const body = [
+    "## TL;DR",
+    "",
+    "This would shadow any tenant ever slugged legacy (`internal/store/tenants.go`:12) and treats an unparsable prior value as no prior row (`internal/store/prior.go`:34).",
+  ].join("\n");
+
+  await postReviewForLint(octokit, body, {
+    confidence: "medium",
+    log,
+    inlineKeys: new Set(),
+    onLintReport: (r) => { reportSeen = r; },
+  });
+
+  const posted = String(captured.body);
+  assert.doesNotMatch(posted, /\(\)/);
+  assert.match(posted, /slugged legacy and treats an unparsable prior value as no prior row\./);
+  assert.equal(reportSeen.hits, 2);
+  assert.equal(reportSeen.unrepairable, 2);
+});
+
+test("postReview: orphan B2 prose reference is resolved or dropped and never ships dangling (BOOP-83)", async () => {
+  let captured;
+  const octokit = makeFakeOctokit({
+    createComment: async (args) => { captured = args; return { data: {} }; },
+  });
+  const body = [
+    "## TL;DR",
+    "",
+    "B2 must be addressed before merging, while F9 is unknown.",
+    "",
+    "## Findings",
+    "",
+    "| ID | Tier | File : Line | Summary |",
+    "|----|------|-------------|---------|",
+    "| B1 | 🔴 Blocking | `src/a.ts:1` | First bug |",
+  ].join("\n");
+
+  await postReviewForLint(octokit, body, {
+    inlineKeys: new Set(["src/a.ts:1"]),
+    findings: [
+      {
+        id: "b-1",
+        expert: "correctness",
+        severity: "blocking",
+        title: "First bug",
+        body: "b",
+        path: "src/a.ts",
+        line: 1,
+      },
+      {
+        id: "b-2",
+        expert: "correctness",
+        severity: "blocking",
+        title: "Missing null check in token parser",
+        body: "b",
+        path: "src/b.ts",
+        line: 9,
+      },
+    ],
+  });
+
+  const posted = String(captured.body);
+  assert.doesNotMatch(posted, /\bB2\b/);
+  assert.doesNotMatch(posted, /\bF9\b/);
+  assert.match(posted, /Missing null check in token parser must be addressed before merging/);
+});
+
+test("postReview: one call runs the pre-strip and post-strip lint passes together (PR #998)", async () => {
+  // The pre pass restores the ledger-backed husk; dropUnreferencedPathLineRefs
+  // then strips the unreferenced prose path:line, and the post pass removes
+  // the husk that stripping left behind. Both reports merge into one.
+  let captured;
+  let reportSeen = null;
+  const octokit = makeFakeOctokit({
+    createComment: async (args) => { captured = args; return { data: {} }; },
+  });
+  const body = [
+    "## TL;DR",
+    "",
+    "Supersede itself (``) is append-only. The stale path is (`src/gone.ts`:12).",
+  ].join("\n");
+
+  await postReviewForLint(octokit, body, {
+    inlineKeys: new Set(["internal/compile/supersede.go:42"]),
+    findings: [
+      {
+        id: "supersede-1",
+        expert: "correctness",
+        severity: "blocking",
+        title: "Supersede is append-only in compiler",
+        body: "Supersede drops old nodes.",
+        path: "internal/compile/supersede.go",
+        line: 42,
+      },
+    ],
+    onLintReport: (r) => { reportSeen = r; },
+  });
+
+  const posted = String(captured.body);
+  assert.match(posted, /Supersede itself \(`internal\/compile\/supersede\.go:42`\) is append-only/);
+  assert.doesNotMatch(posted, /src\/gone\.ts|\(\)/);
+  assert.equal(reportSeen.hits, 2, "one restored husk and one stripped husk");
+  assert.equal(reportSeen.repaired, 1);
+  assert.equal(reportSeen.unrepairable, 1);
+});
+
+test("postReview without a findings ledger degrades to strip-only, never restoring or rewriting (PR #998 F1)", async () => {
+  // The option is optional so an older caller cannot fail the post. With no
+  // ledger the lint must not invent a reference or a title fragment: it
+  // strips the husk and drops the orphan id, and says so in the report.
+  let captured;
+  let reportSeen = null;
+  const octokit = makeFakeOctokit({
+    createComment: async (args) => { captured = args; return { data: {} }; },
+  });
+  const body = [
+    "## TL;DR",
+    "",
+    "Supersede itself (``) is append-only, and B2 is the main concern.",
+  ].join("\n");
+
+  await postReviewForLint(octokit, body, {
+    inlineKeys: new Set(),
+    onLintReport: (r) => { reportSeen = r; },
+  });
+
+  const posted = String(captured.body);
+  assert.match(posted, /Supersede itself is append-only, and is the main concern\./);
+  assert.doesNotMatch(posted, /\(``\)|\bB2\b/);
+  assert.equal(reportSeen.hits, 2);
+  assert.equal(reportSeen.repaired, 0);
+  assert.equal(reportSeen.unrepairable, 2);
+});
+
+test("postReview: clean summary passes untouched with zero lint hits (BOOP-83)", async () => {
+  let captured;
+  let reportSeen = null;
+  const octokit = makeFakeOctokit({
+    createComment: async (args) => { captured = args; return { data: {} }; },
+  });
+  const clean = [
+    "## TL;DR",
+    "",
+    "Calling render() is safe. See `src/kept.ts:10`.",
+    "",
+    "## Findings",
+    "",
+    "| ID | Finding |",
+    "| -- | ------- |",
+    "| ![B1 Blocking](https://shieldcn.dev/group/badge/B1-grey+badge/Blocking-critical.svg?size=xs) | **Keep this**<br><sub>`src/kept.ts:10`</sub> |",
+  ].join("\n");
+
+  await postReviewForLint(octokit, clean, {
+    confidence: "high",
+    inlineKeys: new Set(["src/kept.ts:10"]),
+    onLintReport: (r) => { reportSeen = r; },
+  });
+
+  const posted = String(captured.body);
+  assert.ok(posted.includes(clean), "clean summary body must remain byte-identical");
+  assert.equal(reportSeen.hits, 0);
+  assert.deepEqual(reportSeen.samples, []);
 });

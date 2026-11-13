@@ -908,6 +908,11 @@ export type State = {
   // and the run log; this flag is the machine-readable mark.
   severityClaimDegraded?: boolean;
 
+  // BOOP-83: pre-post summary lint report (hit count, repaired vs
+  // unrepairable, samples, gaps). Recorded inside postReview before any
+  // GitHub call and surfaced in the run artifact + coverageGaps.
+  summaryLint?: import("./lib/summary_lint.ts").SummaryLintReport;
+
   // BOOP-297: the deterministic file-selection result. Populated by
   // the select sub-stage (the first sniff sub-stage). Read by the
   // summary stage to append the coverage footer, and by the progress

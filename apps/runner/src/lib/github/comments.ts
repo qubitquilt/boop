@@ -28,6 +28,7 @@ import { reviewHeader } from "../../review-header.ts";
 import { statusCommentKey, withCommentWrite } from "./comment_queue.ts";
 import { confidenceBadge, inlineTierBadge, verdictBadge, type ReviewVerdict } from "../badges.ts";
 import { stripEmojiFromProse } from "../summary_format.ts";
+import { lintSummary, mergeLintReports, type SummaryLintReport } from "../summary_lint.ts";
 import { ALSO_FLAGGED_HEADING, parseNarratorTag } from "../summary_reconcile.ts";
 import {
   applyChecklistToBody,
@@ -47,7 +48,7 @@ import {
   renderHeadShaMarker,
   renderReviewIdMarker,
 } from "./markers.ts";
-import type { Ctx, Deps, LogFn, OctokitLike, Review } from "../../types.ts";
+import type { Ctx, Deps, Finding, LogFn, OctokitLike, Review } from "../../types.ts";
 
 // ReviewArtifacts: the evidence pointers the summary comment
 // surfaces above the git-hash footer (2026-09-16 retro, action
@@ -388,6 +389,19 @@ export async function ensureStatusComment(
   }
 }
 
+export type PostReviewOptions = {
+  // The canonical findings ledger the lint repairs against. Absent (older
+  // callers, a caller with no ledger) degrades to strip-only: husks are
+  // removed and orphan ids dropped, but nothing is restored or rewritten
+  // from a guess. The one production caller (summaryStage) passes
+  // state.findings.
+  findings?: Finding[] | null;
+  // Receives the merged report (pre-strip + post-strip) after the lint
+  // runs and before the GitHub call, so the stage can put the findings
+  // and any unrepairable gaps on State and the run artifact.
+  onLintReport?: (report: SummaryLintReport) => void;
+};
+
 // postReview returns the comment id the summary landed on. The
 // cleanup stage reads it so it can exclude the current summary from
 // "prior" retirement.
@@ -397,7 +411,7 @@ export async function postReview(
   reviewNumber: number,
   confidence: string,
   ctx: Ctx,
-  deps: { log?: Deps["log"] } = {},
+  deps: { log?: Deps["log"]; errlog?: Deps["errlog"] } = {},
   inlineKeys?: ReadonlySet<string>,
   artifacts?: ReviewArtifacts | null,
   // BOOP-301: the checkpoint marker the next re-review's gate reads.
@@ -408,8 +422,18 @@ export async function postReview(
   // mix (summary_format.ts). Rendered as a badge beside confidence;
   // null keeps the confidence badge alone (older callers).
   verdict?: ReviewVerdict | null,
+  options?: PostReviewOptions,
 ): Promise<number | null> {
   const max = 65000;
+  // BOOP-83: pre-post summary lint runs before dropUnreferencedPathLineRefs
+  // so repairable husks/ids restore against the ledger before stripping;
+  // a post-strip husk pass catches any empty code span or empty parens
+  // left behind when dropUnreferencedPathLineRefs stripped an unreferenced
+  // path:line token from prose.
+  const preLint = lintSummary(body, {
+    findings: options?.findings,
+    inlineKeys,
+  });
   // QUB-146: enforce the inline-only rule mechanically.
   // The summary may reference inline findings, but it
   // must not introduce a path:line that has no matching
@@ -420,12 +444,38 @@ export async function postReview(
   // source of truth for which findings are posted, but
   // the runner is the gate for which findings survive.
   const sanitized = inlineKeys
-    ? dropUnreferencedPathLineRefs(body, inlineKeys)
-    : body;
+    ? dropUnreferencedPathLineRefs(preLint.summary, inlineKeys)
+    : preLint.summary;
+  const postLint =
+    sanitized !== preLint.summary
+      ? lintSummary(sanitized, {
+          findings: options?.findings,
+          inlineKeys,
+          husksOnly: true,
+        })
+      : null;
+  const lintReport = mergeLintReports(preLint.report, postLint?.report);
+  const linted = postLint ? postLint.summary : sanitized;
+  if (lintReport.hits > 0) {
+    deps.log?.("summary-lint", "summary lint inspected", {
+      hits: lintReport.hits,
+      repaired: lintReport.repaired,
+      unrepairable: lintReport.unrepairable,
+      samples: lintReport.samples.slice(0, 10),
+    });
+  }
+  if (lintReport.unrepairable > 0) {
+    (deps.errlog || deps.log)?.("summary-lint", "unrepairable summary lint hit(s)", {
+      unrepairable: lintReport.unrepairable,
+      gaps: lintReport.gaps,
+      samples: lintReport.samples.filter((s) => !s.repaired).slice(0, 10),
+    });
+  }
+  options?.onLintReport?.(lintReport);
   // Emoji never ships: the chrome is badges, and any emoji the
   // narrator (or an older path) carried is stripped here. Idempotent
   // with the summary formatter's scrub.
-  const cleaned = stripEmojiFromProse(sanitized)
+  const cleaned = stripEmojiFromProse(linted)
     .replace(/\n{3,}/g, "\n\n")
     .trim();
   const trimmed = cleaned.length > max ? cleaned.slice(0, max - 50) + "\n\n…(truncated)" : cleaned;

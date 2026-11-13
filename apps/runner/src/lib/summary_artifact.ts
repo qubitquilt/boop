@@ -15,6 +15,7 @@
 
 import type { Ctx, Deps, State } from "../types.ts";
 import { scopeDepsFrom, scopeForRun } from "./diff_scope.ts";
+import type { SummaryLintReport } from "./summary_lint.ts";
 
 export type SummaryArtifact = {
   head_sha: string;
@@ -48,6 +49,8 @@ export type SummaryArtifact = {
   // That case is `retry_budget_write_failed`.
   retry_budget_degraded?: boolean;
   retry_budget_write_failed?: boolean;
+  // BOOP-83: pre-post summary lint findings (hit count, samples).
+  summary_lint?: SummaryLintReport;
   recorded_at: string;
 };
 
@@ -109,6 +112,7 @@ export async function buildSummaryArtifact(
     })),
     ...(state.retryBudgetDegraded ? { retry_budget_degraded: true } : {}),
     ...(state.retryBudgetWriteFailed ? { retry_budget_write_failed: true } : {}),
+    ...(state.summaryLint ? { summary_lint: state.summaryLint } : {}),
     recorded_at: new Date().toISOString(),
   };
 }

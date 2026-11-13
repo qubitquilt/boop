@@ -972,6 +972,8 @@ async function main() {
       // marker (State.unanchoredInlines). The artifact writer emits
       // them as findings.json's `unanchored` array.
       unanchoredInlines: finalState?.unanchoredInlines,
+      // BOOP-83: pre-post summary lint findings (hit count, samples).
+      summaryLint: finalState?.summaryLint,
       // BOOP-PR-META provenance: which head the narrative the
       // run was grounded against was authored/amended at.
       narrativeSha: finalState?.prNarrative?.authoredAgainstSha ?? null,
@@ -1096,6 +1098,7 @@ async function main() {
       // `unanchored` array — the row a consumer acts on without
       // parsing the summary prose.
       unanchoredInlines: finalState?.unanchoredInlines,
+      summaryLint: finalState?.summaryLint,
       narrativeSha: finalState?.prNarrative?.authoredAgainstSha ?? null,
     },
     recorder,

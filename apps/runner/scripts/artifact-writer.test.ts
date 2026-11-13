@@ -1780,3 +1780,43 @@ test("stripMarkdownForMd answers an unterminated footer without backtracking", {
   assert.match(out, /Posted by BoopPr/);
   assert.ok(elapsedMs < 2_000, `strip took ${elapsedMs.toFixed(0)}ms`);
 });
+
+test("writeArtifact persists summaryLint in coverage.json and artifact.manifest.json (BOOP-83)", async () => {
+  const outDir = await freshOutDir();
+  const summaryLint = {
+    hits: 1,
+    repaired: 0,
+    unrepairable: 1,
+    samples: [
+      { kind: "empty-parens" as const, repaired: false, line: 4, text: "()", detail: "could not disambiguate" },
+    ],
+    gaps: ["summary lint: unrepairable empty-parens at line 4 (())"],
+  };
+  try {
+    await writeArtifact(
+      fixtureMeta(outDir, { summaryLint }),
+      makeArtifactRecorder(),
+      "walkthrough",
+      ["summary lint: unrepairable empty-parens at line 4 (())"],
+      [],
+      [],
+      null,
+      null,
+      [],
+      "/tmp/repo",
+      "0123456789abcdef0123456789abcdef01234567",
+      [],
+      { parseError: null, rawLlmOutput: null },
+    );
+    const coverage = JSON.parse(
+      await fs.readFile(path.join(outDir, "coverage.json"), "utf8"),
+    );
+    assert.deepEqual(coverage.summary_lint, summaryLint);
+    const manifest = JSON.parse(
+      await fs.readFile(path.join(outDir, "artifact.manifest.json"), "utf8"),
+    );
+    assert.deepEqual(manifest.summaryLint, summaryLint);
+  } finally {
+    await fs.rm(outDir, { recursive: true, force: true });
+  }
+});
