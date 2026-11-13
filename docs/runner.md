@@ -1640,7 +1640,15 @@ The input digest cannot exist before `scope` resolves the diff range and
 the changed-file set, so `scopeSubStage` binds it through the same
 acquisition at the freeze boundary. A mismatch there is the last thing
 the pod does: `scope` is the stage it stops on. The digests are computed
-from the freeze builders themselves; nothing forks the canonical helpers.
+from the freeze builders themselves; nothing forks the canonical helpers,
+and they are kept before artifact recording so a missing or failed freeze
+record cannot leave the attempt unbound.
+
+A resumed pod that skips `scope` — because a prior pod passed it, or
+because a sub-stage retrigger resumes at `select` or later — resolves the
+scope through the same memoized resolver and verifies the input digest
+before honoring the skip. If an attempt exists and no input digest can be
+established, the run refuses to continue instead of resuming unchecked.
 
 An unreachable or unconfigured store is a degraded run, not a refusal. The
 pod keeps the pre-#1005 behavior, including BOOP-370's fallback to the

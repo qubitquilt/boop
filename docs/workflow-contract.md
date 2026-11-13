@@ -364,6 +364,16 @@ exist until the scope sub-stage resolves the diff range and changed files,
 so it is bound there. A mismatch at that point stops the walk: `scope` is
 the last stage the pod runs.
 
+A resumed pod does not always run `scope`: a prior pod may have passed it,
+or a sub-stage retrigger may resume at `select` or later. In that case the
+runner resolves the scope through the same memoized resolver and builds
+the input manifest before honoring the skip, so the resumed attempt's
+inputs are still compared. The digests are derived from the built
+manifests before artifact recording, which means a missing or failed
+freeze recording cannot leave an acquired attempt unbound. If an attempt
+exists and no input digest can be established, the run refuses to
+continue rather than becoming resumable under an unchecked input.
+
 The attempt status vocabulary is closed — `running`, `passed`, `failed`,
 `digest_mismatch` — and the transitions are explicit: `running` may
 become any terminal status, a terminal status never moves again, and an

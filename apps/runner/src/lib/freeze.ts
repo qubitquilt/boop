@@ -269,6 +269,25 @@ export async function recordFreeze(
       }),
   ]);
 
+  // #1005: the attempt digests are derived from the built manifests, not
+  // from the recording result. Record them before the artifact check so a
+  // run without an artifact runtime still binds its inputs, and a later
+  // pod cannot resume the attempt under different inputs.
+  const attemptInput = input ? attemptDigest(input.manifest) : undefined;
+  const attemptConfiguration = configuration
+    ? configurationManifestDigest(configuration.manifest)
+    : state.reviewAttempt?.configurationDigest;
+  if (attemptInput) {
+    state.freezeAttempt = {
+      input: attemptInput,
+      configuration: attemptConfiguration ?? "",
+    };
+  }
+  const attempt =
+    attemptInput && attemptConfiguration
+      ? { input: attemptInput, configuration: attemptConfiguration }
+      : undefined;
+
   const artifacts = deps.artifacts;
   if (!artifacts) {
     deps.errlog("freeze", "artifacts runtime absent; freeze manifest not recorded", {
@@ -310,14 +329,7 @@ export async function recordFreeze(
     captured_at: capturedAt,
     input: inputResult,
     configuration: configResult,
-    ...(input && configuration
-      ? {
-          attempt: {
-            input: attemptDigest(input.manifest),
-            configuration: configurationManifestDigest(configuration.manifest),
-          },
-        }
-      : {}),
+    ...(attempt ? { attempt } : {}),
   };
   state.freeze = status;
   deps.log("freeze", "canonical manifests recorded", {

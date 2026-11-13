@@ -3381,3 +3381,149 @@ test("run: an unreachable attempt store keeps the existing behavior (#1005)", as
   assert.equal(state.parseFailed, undefined);
   assert.ok(state.passed?.includes("cleanup"), "the run finished its stages");
 });
+
+test("run: the freeze boundary binds the input digest to the attempt (#1005)", async () => {
+  const attemptCalls = [];
+  const overrides = standardOverrides({
+    makeOctokit: () => statefulOctokit(),
+    fetchImpl: async (url, init = {}) => {
+      const target = String(url);
+      if (target.includes("/attempts")) {
+        const body = JSON.parse(String(init.body || "{}"));
+        attemptCalls.push(body);
+        const input = typeof body.input_digest === "string" ? body.input_digest : "";
+        const response = {
+          run_id: "boop-qubitquilt-boop-42-0123456",
+          attempt: 1,
+          status: "running",
+          input_digest: input,
+          configuration_digest: body.configuration_digest,
+          code_digest: body.code_digest,
+          resumed: true,
+        };
+        return { ok: true, status: 200, json: async () => response, text: async () => JSON.stringify(response) };
+      }
+      return attemptFetch({})(url, init);
+    },
+  });
+
+  const state = await run(durableEnv, overrides);
+
+  assert.equal(attemptCalls.length, 2, "the initial acquisition and the freeze-time bind both reach the receiver");
+  assert.ok(!("input_digest" in attemptCalls[0]), "the first acquisition has no input digest yet");
+  const bound = attemptCalls[1];
+  assert.equal(typeof bound.input_digest, "string");
+  assert.equal(bound.input_digest.length, 64, "the resolved input manifest is content-addressed");
+  assert.equal(bound.configuration_digest, attemptCalls[0].configuration_digest);
+  assert.equal(bound.code_digest, attemptCalls[0].code_digest);
+  assert.equal(state.freezeAttempt?.input, bound.input_digest);
+  assert.ok(state.passed?.includes("cleanup"), "a matching input digest lets the run continue");
+});
+
+test("run: an input digest mismatch at the freeze boundary stops before select (#1005)", async () => {
+  const overrides = standardOverrides({
+    makeOctokit: () => statefulOctokit(),
+    fetchImpl: async (url, init = {}) => {
+      const target = String(url);
+      if (target.includes("/attempts")) {
+        const body = JSON.parse(String(init.body || "{}"));
+        if (typeof body.input_digest === "string" && body.input_digest) {
+          const response = {
+            run_id: "boop-qubitquilt-boop-42-0123456",
+            attempt: 1,
+            status: "digest_mismatch",
+            input_digest: "b".repeat(64),
+            configuration_digest: body.configuration_digest,
+            code_digest: body.code_digest,
+            resumed: false,
+            mismatch: ["input"],
+          };
+          return { ok: false, status: 409, json: async () => response, text: async () => JSON.stringify(response) };
+        }
+        const response = {
+          run_id: "boop-qubitquilt-boop-42-0123456",
+          attempt: 1,
+          status: "running",
+          input_digest: "b".repeat(64),
+          configuration_digest: body.configuration_digest,
+          code_digest: body.code_digest,
+          resumed: true,
+        };
+        return { ok: true, status: 200, json: async () => response, text: async () => JSON.stringify(response) };
+      }
+      return attemptFetch({})(url, init);
+    },
+  });
+
+  const state = await run(durableEnv, overrides);
+
+  assert.equal(state.attemptMismatch, true);
+  assert.equal(state.parseFailed, true);
+  assert.match(String(state.failureReason), /input/);
+  assert.ok(!state.passed?.includes("select"), "a mismatched input digest must stop the walk before select");
+  assert.ok(!state.passed?.includes("sniff"), "the macro sniff stage must not be recorded as passed");
+});
+
+test("run: a skipped scope still verifies the resumed attempt's input (#1005)", async () => {
+  const attemptCalls = [];
+  const overrides = standardOverrides({
+    makeOctokit: () => statefulOctokit(),
+    fetchImpl: async (url, init = {}) => {
+      const target = String(url);
+      const method = String(init.method || "GET");
+      if (target.includes("/attempts")) {
+        const body = JSON.parse(String(init.body || "{}"));
+        attemptCalls.push(body);
+        if (typeof body.input_digest === "string" && body.input_digest) {
+          const response = {
+            run_id: "boop-qubitquilt-boop-42-0123456",
+            attempt: 1,
+            status: "digest_mismatch",
+            input_digest: "b".repeat(64),
+            configuration_digest: body.configuration_digest,
+            code_digest: body.code_digest,
+            resumed: false,
+            mismatch: ["input"],
+          };
+          return { ok: false, status: 409, json: async () => response, text: async () => JSON.stringify(response) };
+        }
+        const response = {
+          run_id: "boop-qubitquilt-boop-42-0123456",
+          attempt: 1,
+          status: "running",
+          input_digest: "b".repeat(64),
+          configuration_digest: body.configuration_digest,
+          code_digest: body.code_digest,
+          resumed: true,
+        };
+        return { ok: true, status: 200, json: async () => response, text: async () => JSON.stringify(response) };
+      }
+      if (target.includes("/stage-state") && method === "GET") {
+        const state = JSON.stringify({
+          run_id: "boop-qubitquilt-boop-42-0123456",
+          state: [{ scope: "sniff", stage: "scope", status: "passed", attempts: 0 }],
+        });
+        return { ok: true, status: 200, json: async () => JSON.parse(state), text: async () => state };
+      }
+      if (target.includes("/stage-state")) {
+        return { ok: true, status: 204, json: async () => ({}), text: async () => "" };
+      }
+      if (target.includes("/access_tokens")) {
+        return { ok: true, status: 200, json: async () => ({ token: "ghs_install_token" }), text: async () => "" };
+      }
+      return { ok: true, status: 200, json: async () => ({}), text: async () => "" };
+    },
+  });
+
+  const state = await run(
+    { ...durableEnv, BOOP_RETRIGGER_STAGE: "select", BOOP_RETRIGGER_SCOPE: "sniff" },
+    overrides,
+  );
+
+  assert.equal(attemptCalls.length, 2, "the skipped scope must still ask the receiver to compare inputs");
+  assert.equal(typeof attemptCalls[1].input_digest, "string");
+  assert.equal(attemptCalls[1].input_digest.length, 64);
+  assert.equal(state.parseFailed, true);
+  assert.match(String(state.failureReason), /input/);
+  assert.ok(!state.passed?.includes("sniff"), "the refused retrigger must not record sniff as passed");
+});

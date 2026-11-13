@@ -9,7 +9,7 @@ import {
 } from "./diff_scope.ts";
 import { collectDiffShape } from "./run-stats.ts";
 import { recordFreeze } from "./freeze.ts";
-import { bindAttemptInput } from "./attempt.ts";
+import { bindAttemptInput, refuseUnboundAttempt } from "./attempt.ts";
 import { runSelection } from "./selection_collect.ts";
 import { renderSelectionBlock } from "./selection.ts";
 import { createReadCoverage } from "./reading_coverage.ts";
@@ -210,11 +210,19 @@ export async function scopeSubStage(
   const freeze = await recordFreeze(ctx, deps, state);
   // #1005: bind the input digest to the immutable attempt. This is the
   // last digest that can only be known after the scope resolves. A
-  // mismatch is terminal and the walk stops after this stage; every other
-  // failure leaves the review running.
-  if (freeze?.attempt?.input) {
-    const ok = await bindAttemptInput(ctx, deps, state, freeze.attempt.input);
+  // mismatch is terminal and the walk stops after this stage. The digest
+  // is kept on state before artifact recording, so a missing or failed
+  // freeze record does not leave an acquired attempt unbound.
+  const inputDigest = state.freezeAttempt?.input ?? freeze?.attempt?.input;
+  if (inputDigest) {
+    const ok = await bindAttemptInput(ctx, deps, state, inputDigest);
     if (!ok) return;
+  } else if (state.reviewAttempt) {
+    refuseUnboundAttempt(
+      state,
+      deps,
+      "review attempt input digest could not be established; refusing to continue",
+    );
   }
 }
 

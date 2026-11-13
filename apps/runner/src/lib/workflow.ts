@@ -137,6 +137,8 @@ import {
 } from "./budget.ts";
 import { RUNNER_CALL_TIMEOUT_MS } from "./config.ts";
 import { stageKey, writeDurableStageState } from "./workflow_state.ts";
+import { FREEZE_STAGE_ID } from "./prompt_inputs.ts";
+import { ensureAttemptInputBound } from "./attempt.ts";
 import { startEventSpan, withEventContext, type EventSpan } from "./run_events.ts";
 import type {
   Ctx,
@@ -1345,10 +1347,22 @@ export async function runSubWorkflow(
         attempts: state.stageAttempts?.[stageKey(hostScope, stage.id)] ?? 0,
       });
     },
-    onSkip: (stage, sub) => {
+    onSkip: async (stage, sub) => {
       deps.log("resume", `sub-stage ${stage.id} already passed; skipping`, {
         sub,
       });
+      // #1005: a resumed pod (or a retrigger at `select` or later) skips
+      // `scope`, which is where the input digest is normally bound. Do
+      // not honor that skip until the attempt's inputs are compared.
+      if (macroId === "sniff" && stage.id === FREEZE_STAGE_ID) {
+        const ok = await ensureAttemptInputBound(ctx, deps, state);
+        if (!ok) {
+          return {
+            aborted: true,
+            reason: state.failureReason || "review attempt input digest could not be verified",
+          };
+        }
+      }
       return { aborted: false };
     },
     onPass: async (stage, stageDeps) => {

@@ -263,6 +263,13 @@ test("recordFreeze is explicit when no artifact runtime is wired (#1003)", async
   const status = await recordFreeze(testCtx(), testDeps({}), state);
   assert.equal(status, null);
   assert.equal(state.freezeRecorded, true);
+  // #1005: the attempt digests are derived from the built manifests, not
+  // from the recording result. A missing artifact runtime must not leave
+  // an acquired attempt unbound to its inputs.
+  assert.ok(state.freezeAttempt?.input, "the input digest must survive a missing artifact runtime");
+  assert.equal(state.freezeAttempt?.input.length, 64);
+  assert.ok(state.freezeAttempt?.configuration);
+  assert.equal(state.freezeAttempt?.configuration.length, 64);
 });
 
 test("directory manifests name unreadable children instead of omitting them (#1003)", async () => {

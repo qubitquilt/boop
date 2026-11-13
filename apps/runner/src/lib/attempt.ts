@@ -22,7 +22,13 @@
 // immutable content address.
 
 import { runUrl } from "./dashboard.ts";
-import { configurationManifestDigest, buildConfigurationManifest } from "./freeze.ts";
+import {
+  attemptDigest,
+  buildConfigurationManifest,
+  buildInputManifest,
+  configurationManifestDigest,
+} from "./freeze.ts";
+import { scopeDepsFrom, scopeForRun } from "./diff_scope.ts";
 import type { Ctx, Deps, FetchLike, State } from "../types.ts";
 
 const ATTEMPT_TIMEOUT_MS = 5000;
@@ -269,4 +275,82 @@ export async function bindAttemptInput(
     codeDigest: state.reviewAttempt?.codeDigest,
   });
   return applyAttemptAcquisition(state, result, deps);
+}
+
+/**
+ * computeAttemptInputDigest builds the input manifest and returns the
+ * stable attempt digest without recording artifacts. It is the digest the
+ * freeze boundary binds; a caller that skipped `scope` still computes it
+ * rather than trusting the attempt's previous inputs.
+ */
+export async function computeAttemptInputDigest(
+  ctx: Ctx,
+  deps: Pick<Deps, "fetchImpl" | "log" | "errlog">,
+  state: State,
+): Promise<string | null> {
+  try {
+    const built = await buildInputManifest(ctx, deps as Deps, state, "");
+    return attemptDigest(built.manifest);
+  } catch (err) {
+    (deps.errlog || deps.log)("attempt", "input digest build failed", {
+      err: String(err instanceof Error ? err.message : err),
+    });
+    return null;
+  }
+}
+
+/**
+ * refuseUnboundAttempt stops a run whose attempt exists but whose input
+ * digest cannot be established. Continuing would let a later pod resume
+ * the attempt under different inputs, which is the fact the attempt is
+ * supposed to pin.
+ */
+export function refuseUnboundAttempt(
+  state: State,
+  deps: Pick<Deps, "log" | "errlog">,
+  reason: string,
+): false {
+  state.parseFailed = true;
+  state.failureReason = reason;
+  (deps.errlog || deps.log)("attempt", reason, { attempt: state.reviewAttempt?.attempt ?? null });
+  return false;
+}
+
+/**
+ * ensureAttemptInputBound verifies the attempt's input digest when the
+ * `scope` sub-stage is skipped (a resumed pod, or a retrigger at `select`
+ * or later). The scope is resolved through the same memoized resolver the
+ * rest of the run uses, and the manifest is built without recording
+ * artifacts. A run with no acquired attempt stays on the pre-#1005
+ * degraded path; a run with an attempt that cannot establish its inputs
+ * is refused.
+ */
+export async function ensureAttemptInputBound(
+  ctx: Ctx,
+  deps: Pick<Deps, "fetchImpl" | "log" | "errlog">,
+  state: State,
+): Promise<boolean> {
+  if (!state.reviewAttempt) return true;
+  let inputDigest: string | null | undefined = state.freezeAttempt?.input;
+  if (!inputDigest) {
+    if (!ctx.scope) {
+      const scope = await scopeForRun(ctx, scopeDepsFrom(deps as Deps, ctx));
+      if (!scope) {
+        return refuseUnboundAttempt(
+          state,
+          deps,
+          "review attempt input digest could not be established: the review scope could not be resolved",
+        );
+      }
+    }
+    inputDigest = await computeAttemptInputDigest(ctx, deps, state);
+  }
+  if (!inputDigest) {
+    return refuseUnboundAttempt(
+      state,
+      deps,
+      "review attempt input digest could not be established; refusing to continue",
+    );
+  }
+  return bindAttemptInput(ctx, deps, state, inputDigest);
 }

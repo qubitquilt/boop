@@ -1119,6 +1119,15 @@ export type State = {
   // observability and tests. Absent until the freeze boundary is passed.
   freezeRecorded?: boolean;
   freeze?: import("./lib/freeze.ts").FreezeStatus;
+  /**
+   * #1005: the stable attempt digests the freeze builders produced. Set
+   * before artifact recording, so a recording failure (including a run
+   * with no artifact runtime) cannot leave the attempt unbound.
+   */
+  freezeAttempt?: {
+    input: string;
+    configuration: string;
+  };
 
   // #1005: the immutable review attempt this pod acquired. Absent when
   // the durable store is unconfigured or unreachable — that is a
