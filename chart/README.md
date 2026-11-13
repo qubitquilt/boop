@@ -30,10 +30,10 @@ chart/
         ├── _helpers.tpl                # name / labels / image refs
         ├── configmap.yaml              # LOG_LEVEL / PORT / JOB_IMAGE / TARGET_NAMESPACE
         ├── serviceaccount.yaml         # SA + Role + RoleBinding
-        ├── pvc.yaml                    # data + backup PVCs (templated storageClass)
+        ├── pvc.yaml                    # backups PVC (templated storageClass)
         ├── deployment.yaml             # receiver Deployment + Service
         ├── ingress.yaml                # modes: none / traefik
-        ├── networkpolicy.yaml          # default-deny + allow-{dns,receiver,runner}
+        ├── networkpolicy.yaml          # default-deny + allow-{dns,receiver,runner,boop-db}
         ├── runner.yaml                 # optional long-lived runner
         └── NOTES.txt                   # post-install help
 ```
@@ -72,7 +72,6 @@ ingress:
   type: none # port-forward only
 storage:
   class: "" # cluster default
-  size: 1Gi
   backupSize: 1Gi
 networkPolicy:
   enabled: true
@@ -92,7 +91,6 @@ ingress:
     api: api.boop.example.com
 storage:
   class: gp3 # EKS GP3 example
-  size: 5Gi
   backupSize: 10Gi
 networkPolicy:
   enabled: true
@@ -130,15 +128,23 @@ Secrets / ESO / Sealed Secrets / Vault) and the chart
 references it via `.Values.secretRefs.name`. Required keys:
 
 ```
-WEBHOOK_SECRET             # GitHub webhook HMAC secret
-GITHUB_APP_ID              # GitHub App numeric id
-GITHUB_APP_INSTALLATION_ID # GitHub installation id
-GITHUB_APP_PRIVATE_KEY     # PEM, multiline string
-RUNNER_TOKEN               # optional, shared with dashboard auth
+WEBHOOK_SECRET          # GitHub webhook HMAC secret
+GITHUB_APP_ID           # GitHub App numeric id
+GITHUB_APP_PRIVATE_KEY  # PEM, multiline string
+BOOP_JOB_TOKEN_SECRET   # 32-byte hex HMAC secret for per-Job runner tokens
+BOOP_SESSION_JWT_SECRET # 32-byte hex HS256 secret for tenant session JWTs
+boop-db-url             # Postgres DSN wired to BOOP_DATABASE_URL
 ```
 
-`BOOP_DASHBOARD_TOKEN` reuses `RUNNER_TOKEN` (one secret to
-rotate covers both surfaces).
+`BOOP_JOB_TOKEN_SECRET` and `BOOP_SESSION_JWT_SECRET` are
+boot-required (the receiver exits 1 without them). Generate
+both with `openssl rand -hex 32`.
+
+`boop-db-url` is the Postgres DSN
+(`postgres://user:pass@host:5432/db?sslmode=disable`) wired
+to `BOOP_DATABASE_URL`. It comes from the `boop-db` chart
+(`chart/boop-db`) for in-cluster Postgres or from a managed
+Postgres instance.
 
 The home cluster sources these from OpenBao via the
 `boop-secrets-dev-tools` `ExternalSecret`. Other clusters
@@ -148,21 +154,39 @@ whatever the operator already runs.
 ## Storage
 
 `.Values.storage.class` is templated; leave blank to use
-the cluster default. The PVCs pin to `ReadWriteOnce` and
-Retain reclaim (annotation, portable across K8s versions).
-Bump `size` for monorepo clusters with ≥ 10k PRs/day;
-bump `backupSize` for very busy clusters where daily
-snapshots exceed 50MiB.
+the cluster default. The `/backups` PVC (which stores daily
+`pg_dump` snapshots) pins to `ReadWriteOnce` and Retain
+reclaim (annotation, portable across K8s versions). Bump
+`backupSize` for very busy clusters where daily snapshots
+exceed 50MiB. An existing SQLite deployment must migrate its
+data to Postgres before upgrading (see BOOP-398), as the
+receiver reads `BOOP_DATABASE_URL` and the chart no longer
+mounts `/data`.
 
 ## Network policy
 
 `apps/k8s/base/network-policy.yaml`'s layered default-deny +
-allow-{dns,receiver,runner} set is rendered when
+allow-{dns,receiver,runner} set and `apps/k8s/base/boop-db-netpol.yaml`'s
+`allow-boop-db-{egress,ingress}` (TCP 5432) pair are rendered when
 `.Values.networkPolicy.enabled=true`. Set `false` only on
 clusters without NetworkPolicy support (K8s < 1.8, which
 is unsupported upstream). Operators on clusters with their
 own policies can disable these and ship their own
 NetworkPolicy manifest via a separate release.
+
+`.Values.networkPolicy.dbPodLabels` defaults to `{app: boop-db}`
+to select the in-cluster `chart/boop-db` Postgres pods for
+5432 egress/ingress. For a managed Postgres instance outside
+the cluster, set it to `null` — `--set networkPolicy.dbPodLabels=null`
+or `dbPodLabels: null` in a values file. An empty map (`{}`) is
+merged back to the default by Helm and does **not** opt out.
+
+`null` removes only the two database policies. The
+`default-deny-all` policy still applies to the receiver, so a
+managed database also needs its own egress rule on 5432 —
+extend `allow-receiver` or ship a separate NetworkPolicy for the
+managed host. `dbPodLabels: null` is not a complete connectivity
+configuration on its own.
 
 The IMDS exclusion (`169.254.0.0/16 except`) in the
 allow-runner egress is the **one MUST-HAVE** — every cloud

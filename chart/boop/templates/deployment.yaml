@@ -69,17 +69,29 @@ spec:
                 secretKeyRef:
                   name: {{ include "boop.secretName" . }}
                   key: GITHUB_APP_ID
-            - name: GITHUB_APP_INSTALLATION_ID
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "boop.secretName" . }}
-                  key: GITHUB_APP_INSTALLATION_ID
-                  optional: true
             - name: GITHUB_APP_PRIVATE_KEY
               valueFrom:
                 secretKeyRef:
                   name: {{ include "boop.secretName" . }}
                   key: GITHUB_APP_PRIVATE_KEY
+            - name: BOOP_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "boop.secretName" . }}
+                  key: boop-db-url
+                  optional: false
+            - name: BOOP_JOB_TOKEN_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "boop.secretName" . }}
+                  key: BOOP_JOB_TOKEN_SECRET
+                  optional: false
+            - name: BOOP_SESSION_JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "boop.secretName" . }}
+                  key: BOOP_SESSION_JWT_SECRET
+                  optional: false
             - name: BOT_LOGIN
               value: {{ .Values.botLogin | quote }}
             - name: BOOP_KMS_PROVIDER
@@ -97,8 +109,6 @@ spec:
                   name: {{ include "boop.secretName" . }}
                   key: KMS_TRANSIT_TOKEN
             {{- end }}
-            - name: DB_PATH
-              value: /data/boop.db
             - name: DB_RETENTION
               value: {{ .Values.retention.duration | quote }}
             - name: DB_CLEANUP_INTERVAL
@@ -112,12 +122,6 @@ spec:
             - name: BACKUP_KEEP
               value: {{ .Values.backup.keep | toString | quote }}
             - name: RUNNER_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "boop.secretName" . }}
-                  key: RUNNER_TOKEN
-                  optional: true
-            - name: BOOP_DASHBOARD_TOKEN
               valueFrom:
                 secretKeyRef:
                   name: {{ include "boop.secretName" . }}
@@ -175,8 +179,6 @@ spec:
             {{- toYaml . | nindent 12 }}
           {{- end }}
           volumeMounts:
-            - name: data
-              mountPath: /data
             - name: backups
               mountPath: /backups
           livenessProbe:
@@ -201,9 +203,6 @@ spec:
               memory: {{ .Values.resources.limits.memory }}
               ephemeral-storage: {{ index .Values.resources.limits "ephemeral-storage" }}
       volumes:
-        - name: data
-          persistentVolumeClaim:
-            claimName: {{ include "boop.fullname" . }}-data
         - name: backups
           persistentVolumeClaim:
             claimName: {{ include "boop.fullname" . }}-backups

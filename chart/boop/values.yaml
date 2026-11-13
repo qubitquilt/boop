@@ -61,7 +61,7 @@ probes:
     initialDelaySeconds: 2
     periodSeconds: 5
 
-# Storage for the receiver's SQLite database + daily backups.
+# Storage for the receiver's daily pg_dump backups.
 # StorageClass is left blank by default — empty string means
 # "use the cluster's default StorageClass" (analogous to omitting
 # spec.storageClassName in a hand-written PVC). Set this for
@@ -74,10 +74,6 @@ storage:
   # for the ArgoCD schema reason. Override only if your cluster
   # honours spec.persistentVolumeReclaimPolicy (>= K8s 1.31).
   reclaimPolicy: Retain
-  # Data PVC size. 1Gi holds hundreds of thousands of runs before
-  # retention kicks in. Bump to 5Gi for monorepo clusters with
-  # 10k+ PRs/day.
-  size: 1Gi
   # Backup PVC size. Sized for 30 daily snapshots at peak
   # (50MiB each is generous): 2Gi covers the worst case with
   # headroom. Bump for very busy clusters.
@@ -149,10 +145,15 @@ publicApiUrl: ""
 
 # Reference an existing Secret by name. Keys in the
 # secret the receiver reads:
-#   - WEBHOOK_SECRET       required (GitHub HMAC)
-#   - GITHUB_APP_ID        required
-#   - GITHUB_APP_PRIVATE_KEY required (PEM)
-#   - RUNNER_TOKEN         optional (shared with dashboard auth)
+#   - WEBHOOK_SECRET          required (GitHub HMAC)
+#   - GITHUB_APP_ID           required
+#   - GITHUB_APP_PRIVATE_KEY  required (PEM)
+#   - BOOP_JOB_TOKEN_SECRET   required (per-Job HMAC secret)
+#   - BOOP_SESSION_JWT_SECRET required (HS256 secret for tenant session JWTs)
+#   - boop-db-url             required (Postgres DSN for BOOP_DATABASE_URL;
+#                             from the chart/boop-db chart or a managed
+#                             Postgres instance)
+#   - RUNNER_TOKEN            optional (deprecated)
 secretRefs:
   name: boop-secrets
   create: false
@@ -205,6 +206,15 @@ ingress:
 # only on clusters without NetworkPolicy support (pre-1.8).
 networkPolicy:
   enabled: true
+  # Pod selector labels for the in-cluster boop-db Postgres pods
+  # (mirrors apps/k8s/base/boop-db-netpol.yaml, TCP 5432). For a
+  # managed Postgres instance set these to null: an empty map ({})
+  # is merged back to this default by Helm and does not opt out.
+  # Null removes only the two database policies; default-deny-all
+  # still applies, so the receiver then needs its own egress rule
+  # for the managed host on 5432.
+  dbPodLabels:
+    app: boop-db
 
 # Runner-on-Job. The receiver submits a per-PR Job from the
 # Job template below. Long-lived runner pods are an
