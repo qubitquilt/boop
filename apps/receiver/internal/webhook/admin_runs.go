@@ -120,6 +120,13 @@ type AdminRunWithDiagnostics struct {
 	Stages        []store.RunStage      `json:"stages"`
 	LensTelemetry []store.LensTelemetry `json:"lens_telemetry"`
 	Artifacts     []store.Artifact      `json:"artifacts"`
+	// #1003: the freeze manifests and the model/tool call ledgers. Empty
+	// lists (never null) keep the operator's empty-state read honest; a
+	// manifest with BlobMissing true is the explicit failed-recording
+	// signal, and a ledger row carries the same per-call missing flags.
+	Manifests  []store.RunManifest `json:"manifests"`
+	ModelCalls []store.ModelCall   `json:"model_calls"`
+	ToolCalls  []store.ToolCall    `json:"tool_calls"`
 	// Stats is the run's analysis-conditions row (BOOP-134),
 	// when the runner posted one — absent (never null)
 	// otherwise.
@@ -161,6 +168,9 @@ func (h *Handler) AdminRunGet(w http.ResponseWriter, r *http.Request) {
 		Stages:        []store.RunStage{},
 		LensTelemetry: []store.LensTelemetry{},
 		Artifacts:     []store.Artifact{},
+		Manifests:     []store.RunManifest{},
+		ModelCalls:    []store.ModelCall{},
+		ToolCalls:     []store.ToolCall{},
 	}
 	if t, err := h.store.GetTelemetry(ctx, id); err == nil {
 		resp.Telemetry = t
@@ -195,6 +205,33 @@ func (h *Handler) AdminRunGet(w http.ResponseWriter, r *http.Request) {
 	}
 	if artifacts != nil {
 		resp.Artifacts = artifacts
+	}
+	manifests, err := h.store.ListRunManifests(ctx, id)
+	if err != nil {
+		h.logger.Warn("admin get run manifests", "id", id, "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	if manifests != nil {
+		resp.Manifests = manifests
+	}
+	modelCalls, err := h.store.ListModelCalls(ctx, id)
+	if err != nil {
+		h.logger.Warn("admin get run model calls", "id", id, "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	if modelCalls != nil {
+		resp.ModelCalls = modelCalls
+	}
+	toolCalls, err := h.store.ListToolCalls(ctx, id)
+	if err != nil {
+		h.logger.Warn("admin get run tool calls", "id", id, "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	if toolCalls != nil {
+		resp.ToolCalls = toolCalls
 	}
 	if stats, err := h.store.GetRunStats(ctx, id); err == nil {
 		resp.Stats = &stats

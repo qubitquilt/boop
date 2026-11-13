@@ -28,6 +28,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
 import { serializeExpertFailure } from "./llm/errors.ts";
+import { canonicalJson } from "./canonical.ts";
 import type { Deps, FetchLike, LogFn } from "../types.ts";
 
 const ARTIFACT_TIMEOUT_MS = 5000;
@@ -195,7 +196,12 @@ export type ArtifactKind =
   // time (the run()'s failure paths + the SIGTERM handler) so a
   // deadline-killed Job still publishes it. snake_case matches
   // tool_invocation, the other multi-word kind.
-  | "expert_failure";
+  | "expert_failure"
+  // #1003: the freeze manifests. The runner uploads the canonical
+  // input and resolved-configuration manifests under this kind, then
+  // reports each digest and its read-back result through
+  // POST /api/runs/{id}/manifests.
+  | "manifest";
 
 export interface ArtifactEnvelope {
   kind: ArtifactKind;
@@ -255,15 +261,35 @@ export async function uploadArtifact(
   deps: ArtifactsDeps,
   state: ArtifactState,
 ): Promise<boolean> {
+  return (await uploadArtifactResult(envelope, ctx, deps, state)).ok;
+}
+
+/** UploadOutcome is the boolean upload result plus the object key. */
+export interface UploadOutcome {
+  ok: boolean;
+  key: string;
+}
+
+/**
+ * uploadArtifactResult is uploadArtifact plus the presigned object key.
+ * The freeze manifest read-back needs the key to mint a GET for the bytes
+ * it just wrote; every other caller uses the boolean wrapper above.
+ */
+export async function uploadArtifactResult(
+  envelope: ArtifactEnvelope,
+  ctx: { jobName: string; dashboardUrl: string; dashboardToken: string },
+  deps: ArtifactsDeps,
+  state: ArtifactState,
+): Promise<UploadOutcome> {
   if (state.circuitBreakerOpen()) {
     // The message the BOOP-19 exit criterion greps for.
     deps.log("artifacts", "RustFS circuit-breaker open, skipping artifacts for this run", {
       kind: envelope.kind,
     });
-    return false;
+    return { ok: false, key: "" };
   }
   if (!ctx.dashboardUrl || !ctx.dashboardToken || !ctx.jobName) {
-    return false;
+    return { ok: false, key: "" };
   }
   const base = `${ctx.dashboardUrl}/api/runs/${encodeURIComponent(ctx.jobName)}/artifacts`;
   try {
@@ -274,7 +300,7 @@ export async function uploadArtifact(
     });
     if (!presign.url || !presign.key || (envelope.verifyFilename &&
         !presign.key.endsWith(`/${envelope.kind}/${envelope.filename}`))) {
-      return false;
+      return { ok: false, key: "" };
     }
     await putBytes(deps, presign.url, envelope.bytes);
     await postJson(deps, `${base}/index`, ctx.dashboardToken, {
@@ -294,7 +320,7 @@ export async function uploadArtifact(
       ...(envelope.indexEntryCount !== undefined ? { index_entry_count: envelope.indexEntryCount } : {}),
     });
     state.recordSuccess();
-    return true;
+    return { ok: true, key: presign.key };
   } catch {
     state.recordFailure();
     try {
@@ -305,7 +331,7 @@ export async function uploadArtifact(
     } catch {
       // Logging is also best-effort.
     }
-    return false;
+    return { ok: false, key: "" };
   }
 }
 
@@ -490,6 +516,62 @@ async function putBytes(
   });
 }
 
+async function getJson(
+  deps: ArtifactsDeps,
+  url: string,
+  token: string,
+): Promise<{ url?: string }> {
+  return await withRetry(deps, async (signal) => {
+    const res = await (deps.fetchImpl as FetchLike)(url, {
+      method: "GET",
+      headers: { "X-BOOP-Runner-Token": token },
+      signal,
+    });
+    if (res.status < 200 || res.status >= 300) {
+      throw new Error("read-back request rejected");
+    }
+    const text = await res.text();
+    if (!text) return {};
+    try {
+      const parsed = JSON.parse(text) as unknown;
+      return parsed && typeof parsed === "object"
+        ? (parsed as { url?: string })
+        : {};
+    } catch {
+      return {};
+    }
+  });
+}
+
+/**
+ * verifyReadBack reads a just-written manifest object back through the
+ * receiver's presigned GET and compares its bytes to the digest the
+ * runner is about to record. The comparison is on the bytes the runner
+ * receives, not on a HEAD or an upload acknowledgement: this is the check
+ * that makes "recorded" mean the blob is retrievable.
+ */
+async function verifyReadBack(
+  ctx: { dashboardUrl: string; dashboardToken: string; jobName: string },
+  deps: ArtifactsDeps,
+  key: string,
+  digest: string,
+  size: number,
+): Promise<boolean> {
+  if (!key) return false;
+  try {
+    const base = `${ctx.dashboardUrl}/api/runs/${encodeURIComponent(ctx.jobName)}/artifacts/presign-get`;
+    const presign = await getJson(deps, `${base}?key=${encodeURIComponent(key)}`, ctx.dashboardToken);
+    if (!presign.url) return false;
+    const res = await (deps.fetchImpl as FetchLike)(presign.url, { method: "GET" });
+    if (res.status < 200 || res.status >= 300) return false;
+    const bytes = new TextEncoder().encode(await res.text());
+    if (bytes.byteLength !== size) return false;
+    return (await sha256Hex(bytes)) === digest;
+  } catch {
+    return false;
+  }
+}
+
 async function withRetry<T>(deps: ArtifactsDeps, op: (signal: AbortSignal) => Promise<T>): Promise<T> {
   for (let attempt = 0; attempt <= ARTIFACT_RETRIES; attempt++) {
     const ac = new AbortController();
@@ -518,7 +600,7 @@ async function withRetry<T>(deps: ArtifactsDeps, op: (signal: AbortSignal) => Pr
  * alongside the artifact. Uses the Web Crypto API so the
  * runner does not need a native binding.
  */
-async function sha256Hex(bytes: Uint8Array): Promise<string> {
+export async function sha256Hex(bytes: Uint8Array): Promise<string> {
   const crypto = globalThis.crypto;
   if (!crypto || !crypto.subtle) {
     return "";
@@ -570,6 +652,14 @@ export interface ArtifactIndexEntry {
 export type ArtifactReference = { kind: "response" | "tool_invocation"; filename: string };
 type CaptureOptions = { eventReference?: boolean; location?: { stage: string; scope: string } };
 
+/** #1003: the read-back result of one freeze manifest upload. */
+export type ManifestRecordResult = {
+  verified: boolean;
+  missing: boolean;
+  digest: string;
+  key: string;
+};
+
 export interface ArtifactsRuntime {
   /**
    * Capture prompt + response + usage for one LLM call.
@@ -606,6 +696,20 @@ export interface ArtifactsRuntime {
    * is on GitHub, not in the bundle.
    */
   recordDiff(diff: string, opts?: { truncated?: boolean }): void;
+  /**
+   * #1003: upload one canonical freeze manifest, read the object back, and
+   * report the digest plus the read-back result. The caller records the
+   * manifest before model work begins; a failed upload or a digest
+   * mismatch is returned as `missing` and logged, never thrown.
+   */
+  recordManifest(entry: {
+    kind: "input" | "configuration";
+    bytes: Uint8Array;
+    digest: string;
+    inputCount: number;
+    /** True when the manifest could not be built; record the failure explicitly. */
+    missing?: boolean;
+  }): Promise<ManifestRecordResult>;
   /**
    * BOOP-124: capture the end-of-run structured summary. The
    * artifact lands as `summary.json` under kind `summary`, and
@@ -649,6 +753,45 @@ export interface ArtifactsRuntime {
   recordExpertFailure(
     experts: ReadonlyArray<{ name?: string; err: unknown }> | null | undefined,
   ): void;
+}
+
+/**
+ * postRunLedger posts one #1003 ledger row. It is observability, not
+ * correctness: a failed post logs and returns, never throws into the call
+ * site. Unlike the artifact upload it does not consult the circuit breaker
+ * — the ledger endpoint does not touch object storage, and the record of a
+ * call that failed to store is most valuable exactly when uploads are
+ * failing.
+ */
+async function postRunLedger(
+  path: "manifests" | "model-calls" | "tool-calls",
+  ctx: { jobName: string; dashboardUrl: string; dashboardToken: string },
+  deps: ArtifactsDeps,
+  body: Record<string, unknown>,
+): Promise<void> {
+  try {
+    await postJson(
+      deps,
+      `${ctx.dashboardUrl}/api/runs/${encodeURIComponent(ctx.jobName)}/${path}`,
+      ctx.dashboardToken,
+      body,
+    );
+  } catch {
+    try {
+      (deps.errlog || deps.log)("artifacts", `ledger post failed: ${path}`, {
+        call_id: typeof body.call_id === "string" ? body.call_id : undefined,
+      });
+    } catch {
+      // Logging cannot change the outcome.
+    }
+  }
+}
+
+/** usageNumber reads one numeric token/cost field from an unknown usage box. */
+function usageNumber(usage: unknown, key: string): number | undefined {
+  if (!usage || typeof usage !== "object") return undefined;
+  const value = (usage as Record<string, unknown>)[key];
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
 /**
@@ -761,10 +904,45 @@ export function createArtifactsRuntime(
     recordPromptResponse(entry, options) {
       const bytes = encodePromptResponse(entry);
       const stamp = artifactStamp();
-      void recordArtifact("prompt", `${entry.stage}-${stamp}-prompt.json`, bytes.prompt, undefined, false, options?.location);
-      const filename = options?.eventReference ? `model-${randomUUID()}-response.json` : `${entry.stage}-${stamp}-response.json`;
-      return recordArtifact("response", filename, bytes.response, undefined, options?.eventReference, options?.location).then((ok) =>
-        ok ? { kind: "response", filename } : undefined);
+      const callId = `${entry.stage}-${stamp}`;
+      const stage = options?.location?.stage ?? currentStage ?? entry.stage;
+      const scope = options?.location?.scope ?? currentScope;
+      const promptFilename = `${entry.stage}-${stamp}-prompt.json`;
+      const responseFilename = options?.eventReference ? `model-${randomUUID()}-response.json` : `${entry.stage}-${stamp}-response.json`;
+      const promptTask = recordArtifact(
+        "prompt", promptFilename, bytes.prompt, undefined, false, options?.location,
+      );
+      const responseTask = recordArtifact(
+        "response", responseFilename, bytes.response, undefined, options?.eventReference, options?.location,
+      );
+      const result = (async () => {
+        const [promptOk, responseOk] = await Promise.all([promptTask, responseTask]);
+        const [requestSha256, responseSha256] = await Promise.all([
+          sha256Hex(bytes.prompt),
+          sha256Hex(bytes.response),
+        ]);
+        const inputTokens = usageNumber(entry.tokenUsage, "prompt_tokens");
+        const outputTokens = usageNumber(entry.tokenUsage, "completion_tokens");
+        const costUsd = usageNumber(entry.tokenUsage, "cost");
+        await postRunLedger("model-calls", ctx, deps, {
+          call_id: callId,
+          stage,
+          scope,
+          model: entry.model ?? "",
+          request_filename: promptFilename,
+          response_filename: responseFilename,
+          request_sha256: requestSha256,
+          response_sha256: responseSha256,
+          request_missing: !promptOk,
+          response_missing: !responseOk,
+          ...(inputTokens !== undefined ? { input_tokens: inputTokens } : {}),
+          ...(outputTokens !== undefined ? { output_tokens: outputTokens } : {}),
+          ...(costUsd !== undefined ? { cost_usd: costUsd } : {}),
+        });
+        return responseOk ? { kind: "response" as const, filename: responseFilename } : undefined;
+      })();
+      enqueue(result.then(() => {}));
+      return result;
     },
     recordToolInvocation(entry, options) {
       const trunc = (s = ""): { value: string; truncated: boolean } =>
@@ -786,9 +964,85 @@ export function createArtifactsRuntime(
       // Date.now() alone can collide inside one ms and the
       // receiver keys objects by `<jobName>/<kind>/<filename>`,
       // so a collision silently overwrites the first record.
-      const filename = options?.eventReference ? `tool-${randomUUID()}.json` : `${entry.tool}-${artifactStamp()}.json`;
-      return recordArtifact("tool_invocation", filename, new TextEncoder().encode(JSON.stringify(payload)), undefined, options?.eventReference, options?.location)
-        .then((ok) => ok ? { kind: "tool_invocation", filename } : undefined);
+      const stamp = artifactStamp();
+      const callId = `tool-${stamp}`;
+      const filename = options?.eventReference ? `tool-${randomUUID()}.json` : `${entry.tool}-${stamp}.json`;
+      const bytes = new TextEncoder().encode(JSON.stringify(payload));
+      const upload = recordArtifact(
+        "tool_invocation", filename, bytes, undefined, options?.eventReference, options?.location,
+      );
+      const result = (async () => {
+        const ok = await upload;
+        const [argsSha256, outputSha256] = await Promise.all([
+          sha256Hex(new TextEncoder().encode(canonicalJson(entry.args))),
+          sha256Hex(bytes),
+        ]);
+        await postRunLedger("tool-calls", ctx, deps, {
+          call_id: callId,
+          stage: options?.location?.stage ?? currentStage ?? "tool",
+          scope: options?.location?.scope ?? currentScope,
+          tool: entry.tool,
+          output_filename: filename,
+          args_sha256: argsSha256,
+          output_sha256: outputSha256,
+          missing_bytes: !ok,
+          exit_code: entry.exitCode,
+        });
+        return ok ? { kind: "tool_invocation" as const, filename } : undefined;
+      })();
+      enqueue(result.then(() => {}));
+      return result;
+    },
+    async recordManifest(entry) {
+      if (entry.missing) {
+        (deps.errlog || deps.log)("freeze", "manifest could not be built; recording missing bytes", {
+          kind: entry.kind,
+        });
+        await postRunLedger("manifests", ctx, deps, {
+          kind: entry.kind,
+          digest: entry.digest,
+          key: "",
+          size_bytes: 0,
+          input_count: entry.inputCount,
+          verified: false,
+          missing: true,
+        });
+        return { verified: false, missing: true, digest: entry.digest, key: "" };
+      }
+      const filename = `${entry.kind}-${entry.digest}.json`;
+      const uploaded = await uploadArtifactResult(
+        { kind: "manifest", filename, bytes: entry.bytes },
+        ctx,
+        deps,
+        state,
+      );
+      let verified = false;
+      if (uploaded.ok) {
+        verified = await verifyReadBack(ctx, deps, uploaded.key, entry.digest, entry.bytes.byteLength);
+      }
+      const missing = !uploaded.ok || !verified;
+      if (!uploaded.ok) {
+        (deps.errlog || deps.log)("freeze", "manifest upload failed; recording missing bytes", {
+          kind: entry.kind,
+          digest: entry.digest,
+        });
+      } else if (!verified) {
+        (deps.errlog || deps.log)("freeze", "manifest read-back mismatch; recording missing bytes", {
+          kind: entry.kind,
+          digest: entry.digest,
+          key: uploaded.key,
+        });
+      }
+      await postRunLedger("manifests", ctx, deps, {
+        kind: entry.kind,
+        digest: entry.digest,
+        key: uploaded.key,
+        size_bytes: entry.bytes.byteLength,
+        input_count: entry.inputCount,
+        verified,
+        missing,
+      });
+      return { verified, missing, digest: entry.digest, key: uploaded.key };
     },
     recordDiff(diff, opts) {
       if (diffCaptured || !diff) return;

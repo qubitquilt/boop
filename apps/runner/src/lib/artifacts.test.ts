@@ -193,11 +193,15 @@ test("runtime recordPromptResponse enqueues two artifacts and flush posts the in
   });
   assert.equal(rt.indexEntries().length, 2);
   await rt.flush();
-  // prompt upload (3 ops) + response upload (3 ops) + index batch (3 ops) = 9
-  assert.equal(calls.length, 9);
-  // The batch rides a kind=telemetry upload: presign (0), PUT
-  // bytes (1), /index (2) — last three calls.
-  const upload = calls.slice(-3);
+  // prompt upload (3 ops) + response upload (3 ops) + the model-call
+  // ledger (1) + index batch (3 ops) = 10
+  assert.equal(calls.length, 10);
+  // The batch rides a kind=telemetry upload: presign, PUT bytes, /index.
+  const batchAt = calls.findIndex(
+    (c) => c.method === "POST" && c.url.includes("/presign") && JSON.parse(c.body || "{}").kind === "telemetry",
+  );
+  assert.ok(batchAt >= 0);
+  const upload = calls.slice(batchAt, batchAt + 3);
   assert.equal(upload[1].method, "PUT");
   const batch = JSON.parse(upload[1].body || "{}");
   assert.equal(batch.artifacts.length, 2);
@@ -317,9 +321,10 @@ test("prompt/response filenames are unique per call", async () => {
   rt.recordPromptResponse({ stage: "polisher", prompt: "a", response: "b", tokenUsage: {} });
   rt.recordPromptResponse({ stage: "polisher", prompt: "c", response: "d", tokenUsage: {} });
   await rt.flush();
-  // Four per-call artifacts + the batch upload (which is
-  // itself a kind=telemetry artifact) = 15 calls (5 x 3 ops).
-  assert.equal(calls.length, 15);
+  // Four per-call artifacts + the two model-call ledger posts + the
+  // batch upload (which is itself a kind=telemetry artifact) = 17 calls
+  // (6 x 3 ops + 2).
+  assert.equal(calls.length, 17);
   const presigns = calls.filter((c) => c.method === "POST" && c.url.includes("/presign"));
   const filenames = presigns.map(
     (c) => (JSON.parse(c.body || "{}") as { filename: string }).filename,
@@ -340,8 +345,9 @@ test("runtime recordToolInvocation truncates oversized streams at 64 KB", async 
   rt.recordToolInvocation({ tool: "run_command", args: { command: "npm test" }, exitCode: 1, stdout: big, stderr: "" });
   assert.equal(rt.indexEntries().length, 1);
   await rt.flush();
-  // one tool upload (3 ops) + the index batch (3 ops) = 6
-  assert.equal(calls.length, 6);
+  // one tool upload (3 ops) + the tool-call ledger (1) + the index
+  // batch (3 ops) = 7
+  assert.equal(calls.length, 7);
   assert.equal(calls[0].method, "POST"); // presign
   assert.equal(calls[1].method, "PUT");
   const envelope = JSON.parse(calls[1].body || "{}");
@@ -469,4 +475,139 @@ test("an artifact captured outside a stage belongs to the run (BOOP-372)", async
   assert.ok(index, "the diff must be indexed");
   const body = JSON.parse(index.body || "{}") as Record<string, unknown>;
   assert.ok(!("stage" in body), "a run-level artifact links to no stage");
+});
+
+// --- #1003: the freeze manifests and the call ledgers --------------------
+
+test("model and tool ledgers record explicit missing bytes on upload failure (#1003)", async () => {
+  const calls: { url: string; method: string; body?: string }[] = [];
+  const fetchImpl: any = async (url: string, init: any) => {
+    const body = typeof init.body === "string"
+      ? init.body
+      : init.body ? new TextDecoder().decode(new Uint8Array(init.body)) : undefined;
+    calls.push({ url, method: init?.method ?? "GET", body });
+    if (url.includes("/presign")) return { status: 500, text: async () => "down" };
+    return { status: 204, text: async () => "" };
+  };
+  const rt = createArtifactsRuntime(RT_CTX, { fetchImpl, log: () => {}, errlog: () => {} });
+  rt.setStage("dispatch", "sniff");
+  rt.recordPromptResponse({ stage: "dispatch", prompt: "p", response: "r", tokenUsage: {} });
+  rt.recordToolInvocation({ tool: "run_command", args: { command: "go test" }, exitCode: 1, stdout: "out" });
+  await rt.flush();
+
+  const model = calls.filter((c) => c.url.endsWith("/model-calls"));
+  assert.equal(model.length, 1);
+  const modelBody = JSON.parse(model[0]!.body || "{}");
+  assert.equal(modelBody.request_missing, true);
+  assert.equal(modelBody.response_missing, true);
+  assert.equal(modelBody.stage, "dispatch");
+  assert.equal(modelBody.scope, "sniff");
+  assert.equal(modelBody.request_sha256.length, 64);
+  assert.equal(modelBody.response_sha256.length, 64);
+
+  const tool = calls.filter((c) => c.url.endsWith("/tool-calls"));
+  assert.equal(tool.length, 1);
+  const toolBody = JSON.parse(tool[0]!.body || "{}");
+  assert.equal(toolBody.missing_bytes, true);
+  assert.equal(toolBody.exit_code, 1);
+  assert.equal(toolBody.tool, "run_command");
+  assert.equal(toolBody.args_sha256.length, 64);
+  assert.equal(toolBody.output_sha256.length, 64);
+});
+
+test("recordManifest reads the object back and verifies the digest (#1003)", async () => {
+  const bytes = new TextEncoder().encode('{"hello":"world"}');
+  const digest = createHash("sha256").update(bytes).digest("hex");
+  const calls: { url: string; method: string; body?: string }[] = [];
+  const fetchImpl: any = async (url: string, init: any) => {
+    const body = typeof init.body === "string" ? init.body : undefined;
+    calls.push({ url, method: init?.method ?? "GET", body });
+    if (url.includes("/presign-get")) {
+      return { status: 200, text: async () => JSON.stringify({ url: "https://rustfs.example/get/manifest" }) };
+    }
+    if (url.includes("/presign")) {
+      return { status: 200, text: async () => JSON.stringify({ url: "https://rustfs.example/put", key: "acme/repo/job/manifest/input.json" }) };
+    }
+    if (url === "https://rustfs.example/get/manifest") {
+      return { status: 200, text: async () => new TextDecoder().decode(bytes) };
+    }
+    return { status: 204, text: async () => "" };
+  };
+  const rt = createArtifactsRuntime(RT_CTX, { fetchImpl, log: () => {}, errlog: () => {} });
+  const result = await rt.recordManifest({ kind: "input", bytes, digest, inputCount: 2 });
+  assert.equal(result.verified, true);
+  assert.equal(result.missing, false);
+  assert.equal(result.key, "acme/repo/job/manifest/input.json");
+
+  const ledger = calls.filter((c) => c.url.endsWith("/manifests"));
+  assert.equal(ledger.length, 1);
+  const body = JSON.parse(ledger[0]!.body || "{}");
+  assert.equal(body.kind, "input");
+  assert.equal(body.digest, digest);
+  assert.equal(body.verified, true);
+  assert.equal(body.missing, false);
+  assert.equal(body.input_count, 2);
+});
+
+test("recordManifest marks a digest mismatch as missing (#1003)", async () => {
+  const bytes = new TextEncoder().encode('{"hello":"world"}');
+  const digest = createHash("sha256").update(bytes).digest("hex");
+  const calls: { url: string; method: string; body?: string }[] = [];
+  const fetchImpl: any = async (url: string, init: any) => {
+    calls.push({ url, method: init?.method ?? "GET", body: typeof init.body === "string" ? init.body : undefined });
+    if (url.includes("/presign-get")) {
+      return { status: 200, text: async () => JSON.stringify({ url: "https://rustfs.example/get/manifest" }) };
+    }
+    if (url.includes("/presign")) {
+      return { status: 200, text: async () => JSON.stringify({ url: "https://rustfs.example/put", key: "acme/repo/job/manifest/input.json" }) };
+    }
+    if (url === "https://rustfs.example/get/manifest") {
+      return { status: 200, text: async () => '{"hello":"tampered"}' };
+    }
+    return { status: 204, text: async () => "" };
+  };
+  const rt = createArtifactsRuntime(RT_CTX, { fetchImpl, log: () => {}, errlog: () => {} });
+  const result = await rt.recordManifest({ kind: "configuration", bytes, digest, inputCount: 3 });
+  assert.equal(result.verified, false);
+  assert.equal(result.missing, true);
+  const body = JSON.parse(calls.filter((c) => c.url.endsWith("/manifests"))[0]!.body || "{}");
+  assert.equal(body.verified, false);
+  assert.equal(body.missing, true);
+});
+
+test("recordManifest records missing bytes when the upload fails (#1003)", async () => {
+  const bytes = new TextEncoder().encode("{}");
+  const digest = createHash("sha256").update(bytes).digest("hex");
+  const calls: { url: string; method: string; body?: string }[] = [];
+  const fetchImpl: any = async (url: string, init: any) => {
+    calls.push({ url, method: init?.method ?? "GET", body: typeof init.body === "string" ? init.body : undefined });
+    if (url.includes("/presign")) return { status: 503, text: async () => "" };
+    return { status: 204, text: async () => "" };
+  };
+  const rt = createArtifactsRuntime(RT_CTX, { fetchImpl, log: () => {}, errlog: () => {} });
+  const result = await rt.recordManifest({ kind: "input", bytes, digest, inputCount: 0 });
+  assert.equal(result.verified, false);
+  assert.equal(result.missing, true);
+  const body = JSON.parse(calls.filter((c) => c.url.endsWith("/manifests"))[0]!.body || "{}");
+  assert.equal(body.missing, true);
+  assert.equal(body.verified, false);
+});
+
+test("recordManifest records a build failure without attempting an upload (#1003)", async () => {
+  const digest = createHash("sha256").update("missing").digest("hex");
+  const calls: { url: string; method: string; body?: string }[] = [];
+  const fetchImpl: any = async (url: string, init: any) => {
+    calls.push({ url, method: init?.method ?? "GET", body: typeof init.body === "string" ? init.body : undefined });
+    return { status: 204, text: async () => "" };
+  };
+  const rt = createArtifactsRuntime(RT_CTX, { fetchImpl, log: () => {}, errlog: () => {} });
+  const result = await rt.recordManifest({
+    kind: "configuration", bytes: new Uint8Array(), digest, inputCount: 0, missing: true,
+  });
+  assert.equal(result.verified, false);
+  assert.equal(result.missing, true);
+  assert.equal(calls.filter((c) => c.url.includes("/presign")).length, 0);
+  const body = JSON.parse(calls.filter((c) => c.url.endsWith("/manifests"))[0]!.body || "{}");
+  assert.equal(body.missing, true);
+  assert.equal(body.digest, digest);
 });

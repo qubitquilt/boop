@@ -1039,6 +1039,14 @@ func main() {
 	mux.HandleFunc("POST /api/runs/{id}/artifacts/presign", h.PresignUpload)
 	mux.HandleFunc("POST /api/runs/{id}/artifacts/index", h.IndexArtifact)
 	mux.HandleFunc("GET /api/runs/{id}/artifacts/presign-get", h.PresignGet)
+	// #1003: the freeze manifest and the per-call ledgers. All three are
+	// per-Job token gated like the artifact endpoints above; the runner
+	// reports the canonical manifest digest after reading its blob back,
+	// and one ledger row per model or tool call with explicit
+	// missing-byte status.
+	mux.HandleFunc("POST /api/runs/{id}/manifests", h.RecordRunManifest)
+	mux.HandleFunc("POST /api/runs/{id}/model-calls", h.RecordModelCall)
+	mux.HandleFunc("POST /api/runs/{id}/tool-calls", h.RecordToolCall)
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,

@@ -48,6 +48,8 @@ import (
 // BOOP-136 added `logs` for the persisted run.jsonl; BOOP-433 added
 // `expert_failure` for the failure-time expert-failure bundle the
 // runner uploads from its failure paths and its SIGTERM handler.
+// #1003 adds `manifest` for the freeze manifests, whose digests are
+// reported through POST /api/runs/{id}/manifests.
 // Anything else is rejected at handler time so a future BOOP-X adding
 // another kind is a one-line edit here and a one-line edit in the runner.
 var artifactKinds = map[string]bool{
@@ -60,6 +62,7 @@ var artifactKinds = map[string]bool{
 	"logs":            true,
 	"summary":         true,
 	"expert_failure":  true,
+	"manifest":        true,
 }
 
 // objectKeyRe enforces a safe object key. The receiver

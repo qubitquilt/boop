@@ -2460,7 +2460,7 @@ export interface components {
             }[];
         };
         /** @enum {string} */
-        ArtifactKind: "prompt" | "response" | "diff" | "tool_invocation" | "telemetry" | "index" | "logs" | "summary" | "expert_failure";
+        ArtifactKind: "prompt" | "response" | "diff" | "tool_invocation" | "telemetry" | "index" | "logs" | "summary" | "expert_failure" | "manifest";
         FeedbackRequest: {
             rating: number;
             /** @enum {string} */
@@ -3185,6 +3185,23 @@ export interface components {
             lens_telemetry: components["schemas"]["LensTelemetryRow"][];
             /** @description The run's artifact rows — ids, kinds, sizes, sha256. No presigned URLs here. */
             artifacts: components["schemas"]["Artifact"][];
+            /**
+             * @description The freeze manifests (#1003), one per kind. blob_verified is
+             *     the read-back result; blob_missing is the explicit failed
+             *     recording signal, never inferred from an absent row.
+             */
+            manifests: components["schemas"]["RunInputManifest"][];
+            /**
+             * @description The model-call ledger (#1003), oldest first. Each entry carries
+             *     the request and response digests and an explicit missing-byte
+             *     flag per half.
+             */
+            model_calls: components["schemas"]["RunModelCall"][];
+            /**
+             * @description The tool-call ledger (#1003), oldest first. missing_bytes marks
+             *     a tool output that was not stored.
+             */
+            tool_calls: components["schemas"]["RunToolCall"][];
             stats?: components["schemas"]["RunStats"];
             parent_run?: components["schemas"]["AdminRun"];
             superseded_by?: components["schemas"]["AdminRun"];
@@ -3256,6 +3273,84 @@ export interface components {
             stage?: string;
             /** @description The scope of the stage that produced the artifact — the macro stage a sub-stage lives in; empty for a macro stage and for a run-level artifact. */
             scope?: string;
+        };
+        /**
+         * @description One freeze manifest (#1003). kind is `input` (the canonical
+         *     prompt-input digest set) or `configuration` (the resolved model,
+         *     flag, budget, and threshold values). The digest is the SHA-256 of
+         *     the canonical manifest JSON; the object key is content-addressed
+         *     by it.
+         */
+        RunInputManifest: {
+            run_id: string;
+            /** @enum {string} */
+            kind: "input" | "configuration";
+            /** @description SHA-256 hex of the canonical manifest JSON. */
+            digest: string;
+            /** @description Empty when the upload failed. */
+            s3_key: string;
+            /** Format: int64 */
+            size_bytes: number;
+            /**
+             * Format: int64
+             * @description Number of top-level entries in the manifest body (input entries, or configuration sections).
+             */
+            input_count: number;
+            /** @description The blob was read back and its digest matched. */
+            blob_verified: boolean;
+            /** @description Explicit failed-recording signal. */
+            blob_missing: boolean;
+            /** Format: date-time */
+            recorded_at: string;
+            /** Format: date-time */
+            verified_at?: string;
+        };
+        /**
+         * @description One model-call ledger row (#1003). The digests are the locally
+         *     computed hashes of the request and response bytes; request_missing
+         *     and response_missing are explicit, so a failed artifact upload
+         *     cannot read as a recorded call.
+         */
+        RunModelCall: {
+            run_id: string;
+            call_id: string;
+            stage: string;
+            scope: string;
+            model: string;
+            request_filename: string;
+            response_filename: string;
+            request_sha256: string;
+            response_sha256: string;
+            request_missing: boolean;
+            response_missing: boolean;
+            /** Format: int64 */
+            input_tokens?: number;
+            /** Format: int64 */
+            output_tokens?: number;
+            /** Format: double */
+            cost_usd?: number;
+            /** Format: date-time */
+            recorded_at: string;
+        };
+        /**
+         * @description One tool-call ledger row (#1003). missing_bytes is the explicit
+         *     status for the tool output; exit_code is the process result the
+         *     runner recorded.
+         */
+        RunToolCall: {
+            run_id: string;
+            call_id: string;
+            stage: string;
+            scope: string;
+            tool: string;
+            output_filename: string;
+            args_sha256: string;
+            output_sha256: string;
+            missing_bytes: boolean;
+            /** Format: int64 */
+            exit_code?: number;
+            /** Format: date-time */
+            recorded_at: string;
         };
         /** @description The confirm + reason discipline (BOOP-143). The reason is what the audit row records. */
         AdminCancelRequest: {

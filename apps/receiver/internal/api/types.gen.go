@@ -51,6 +51,7 @@ const (
 	ExpertFailure  ArtifactKind = "expert_failure"
 	Index          ArtifactKind = "index"
 	Logs           ArtifactKind = "logs"
+	Manifest       ArtifactKind = "manifest"
 	Prompt         ArtifactKind = "prompt"
 	Response       ArtifactKind = "response"
 	Summary        ArtifactKind = "summary"
@@ -173,6 +174,12 @@ const (
 	RunEventInputStatusRetrying RunEventInputStatus = "retrying"
 	RunEventInputStatusRunning  RunEventInputStatus = "running"
 	RunEventInputStatusUnknown  RunEventInputStatus = "unknown"
+)
+
+// Defines values for RunInputManifestKind.
+const (
+	Configuration RunInputManifestKind = "configuration"
+	Input         RunInputManifestKind = "input"
 )
 
 // Defines values for RunStageStatus.
@@ -742,7 +749,17 @@ type AdminRunWithDiagnostics struct {
 
 	// LensTelemetry One row per (run, lens); ordered cost-desc.
 	LensTelemetry []LensTelemetryRow `json:"lens_telemetry"`
-	Owner         string             `json:"owner"`
+
+	// Manifests The freeze manifests (#1003), one per kind. blob_verified is
+	// the read-back result; blob_missing is the explicit failed
+	// recording signal, never inferred from an absent row.
+	Manifests []RunInputManifest `json:"manifests"`
+
+	// ModelCalls The model-call ledger (#1003), oldest first. Each entry carries
+	// the request and response digests and an explicit missing-byte
+	// flag per half.
+	ModelCalls []RunModelCall `json:"model_calls"`
+	Owner      string         `json:"owner"`
 
 	// ParentRun One run row (the runs store table). status is
 	// pending | running | succeeded | failed | canceled —
@@ -781,8 +798,12 @@ type AdminRunWithDiagnostics struct {
 	Telemetry *AdminTelemetry `json:"telemetry,omitempty"`
 
 	// TenantId Absent on legacy pre-BOOP-10 rows.
-	TenantId  *string   `json:"tenant_id,omitempty"`
-	UpdatedAt time.Time `json:"updated_at"`
+	TenantId *string `json:"tenant_id,omitempty"`
+
+	// ToolCalls The tool-call ledger (#1003), oldest first. missing_bytes marks
+	// a tool output that was not stored.
+	ToolCalls []RunToolCall `json:"tool_calls"`
+	UpdatedAt time.Time     `json:"updated_at"`
 }
 
 // AdminRunsResponse defines model for AdminRunsResponse.
@@ -1509,6 +1530,58 @@ type RunEventsRequest struct {
 	Events []RunEventInput `json:"events"`
 }
 
+// RunInputManifest One freeze manifest (#1003). kind is `input` (the canonical
+// prompt-input digest set) or `configuration` (the resolved model,
+// flag, budget, and threshold values). The digest is the SHA-256 of
+// the canonical manifest JSON; the object key is content-addressed
+// by it.
+type RunInputManifest struct {
+	// BlobMissing Explicit failed-recording signal.
+	BlobMissing bool `json:"blob_missing"`
+
+	// BlobVerified The blob was read back and its digest matched.
+	BlobVerified bool `json:"blob_verified"`
+
+	// Digest SHA-256 hex of the canonical manifest JSON.
+	Digest string `json:"digest"`
+
+	// InputCount Number of top-level entries in the manifest body (input entries, or configuration sections).
+	InputCount int64                `json:"input_count"`
+	Kind       RunInputManifestKind `json:"kind"`
+	RecordedAt time.Time            `json:"recorded_at"`
+	RunId      string               `json:"run_id"`
+
+	// S3Key Empty when the upload failed.
+	S3Key      string     `json:"s3_key"`
+	SizeBytes  int64      `json:"size_bytes"`
+	VerifiedAt *time.Time `json:"verified_at,omitempty"`
+}
+
+// RunInputManifestKind defines model for RunInputManifest.Kind.
+type RunInputManifestKind string
+
+// RunModelCall One model-call ledger row (#1003). The digests are the locally
+// computed hashes of the request and response bytes; request_missing
+// and response_missing are explicit, so a failed artifact upload
+// cannot read as a recorded call.
+type RunModelCall struct {
+	CallId           string    `json:"call_id"`
+	CostUsd          *float64  `json:"cost_usd,omitempty"`
+	InputTokens      *int64    `json:"input_tokens,omitempty"`
+	Model            string    `json:"model"`
+	OutputTokens     *int64    `json:"output_tokens,omitempty"`
+	RecordedAt       time.Time `json:"recorded_at"`
+	RequestFilename  string    `json:"request_filename"`
+	RequestMissing   bool      `json:"request_missing"`
+	RequestSha256    string    `json:"request_sha256"`
+	ResponseFilename string    `json:"response_filename"`
+	ResponseMissing  bool      `json:"response_missing"`
+	ResponseSha256   string    `json:"response_sha256"`
+	RunId            string    `json:"run_id"`
+	Scope            string    `json:"scope"`
+	Stage            string    `json:"stage"`
+}
+
 // RunStage One run_stages row. Timestamps are receiver-stamped (one clock for the whole waterfall). BOOP-372: the scope says which macro stage a sub-stage lives in (empty for a macro stage), the status is the stage's outcome, and the attempts is the retry budget it spent.
 type RunStage struct {
 	// Attempts The retry budget the stage has spent.
@@ -1568,6 +1641,23 @@ type RunStatsReviewDepth string
 
 // RunStatus defines model for RunStatus.
 type RunStatus string
+
+// RunToolCall One tool-call ledger row (#1003). missing_bytes is the explicit
+// status for the tool output; exit_code is the process result the
+// runner recorded.
+type RunToolCall struct {
+	ArgsSha256     string    `json:"args_sha256"`
+	CallId         string    `json:"call_id"`
+	ExitCode       *int64    `json:"exit_code,omitempty"`
+	MissingBytes   bool      `json:"missing_bytes"`
+	OutputFilename string    `json:"output_filename"`
+	OutputSha256   string    `json:"output_sha256"`
+	RecordedAt     time.Time `json:"recorded_at"`
+	RunId          string    `json:"run_id"`
+	Scope          string    `json:"scope"`
+	Stage          string    `json:"stage"`
+	Tool           string    `json:"tool"`
+}
 
 // RunnerFinding defines model for RunnerFinding.
 type RunnerFinding struct {

@@ -1,0 +1,197 @@
+// #1003: the freeze boundary's canonical manifests.
+//
+// The builders are pure over the injected ctx/deps, so the test pins the
+// canonical serialization, the frozen/gap split, the content digests, and
+// the record path's explicit missing status without touching a network.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+import { canonicalJson } from "./canonical.ts";
+import {
+  buildConfigurationManifest,
+  buildInputManifest,
+  recordFreeze,
+} from "./freeze.ts";
+import type { ArtifactsRuntime } from "./artifacts.ts";
+import type { Ctx, Deps, State } from "../types.ts";
+
+function testDeps(files: Record<string, string>, artifacts?: Partial<ArtifactsRuntime>): Deps {
+  const fs = {
+    readFile: async (path: string) => {
+      const body = files[path];
+      if (body === undefined) throw new Error(`missing ${path}`);
+      return body;
+    },
+    readdir: async (path: string) => {
+      const prefix = `${path.replace(/\/+$/, "")}/`;
+      const names = new Set<string>();
+      for (const key of Object.keys(files)) {
+        if (!key.startsWith(prefix)) continue;
+        const rest = key.slice(prefix.length);
+        const slash = rest.indexOf("/");
+        names.add(slash >= 0 ? rest.slice(0, slash) : rest);
+      }
+      if (names.size === 0) throw new Error(`not a directory: ${path}`);
+      return [...names].sort();
+    },
+  };
+  return {
+    fs: fs as unknown as Deps["fs"],
+    env: {
+      PR_OWNER: "acme",
+      PR_REPO: "boop",
+      PR_NUMBER: "7",
+      PR_HEAD_SHA: "abc1234",
+      PR_BASE_REF: "main",
+      OPENROUTER_MODEL: "vendor/model",
+      BOOP_AGENT_EXPERT_CORRECTNESS_MODEL: "vendor/expert",
+      BOOP_CHUNK_MAX_FILES: "20",
+      OPENROUTER_API_KEY: "secret-not-in-inventory",
+    } as Deps["env"],
+    paths: { repoDir: "/repo", configSrc: "/config", netrc: "", gitconfig: "" },
+    log: () => {},
+    errlog: () => {},
+    ...(artifacts ? { artifacts: artifacts as ArtifactsRuntime } : {}),
+  } as unknown as Deps;
+}
+
+function testCtx(overrides: Partial<Ctx> = {}): Ctx {
+  return {
+    prOwner: "acme",
+    prRepo: "boop",
+    prNumber: "7",
+    prHeadSha: "abc1234",
+    prBaseRef: "main",
+    previousHeadSha: null,
+    repoDir: "/repo",
+    configSrc: "/config",
+    jobName: "boop-acme-boop-7-abc1234",
+    reviewNumber: 1,
+    openrouterModel: "vendor/model",
+    decisionModel: "typesafe/jev",
+    stepCap: 10,
+    jobDeadlineSecs: 1500,
+    runnerCallTimeoutMs: 1000,
+    expertTimeoutMs: 2000,
+    walkthroughTimeoutMs: 3000,
+    autofixDeadlineMs: 0,
+    autofixMaxIterations: 1,
+    autofixMaxFiles: 1,
+    autofixMaxLines: 1,
+    steLintEnabled: true,
+    steMaxDrift: 0,
+    steMaxIterations: 5,
+    toolsEnabled: true,
+    skipSkill: false,
+    featureFlags: { chunking: true },
+    scope: { range: "main...abc1234", changedFiles: ["b.ts", "a.ts"], crossChecked: true },
+    ...overrides,
+  } as unknown as Ctx;
+}
+
+test("canonicalJson sorts keys recursively and drops undefined (#1003)", () => {
+  assert.equal(
+    canonicalJson({ b: 1, a: { d: 2, c: [3, { f: 5, e: 4 }] } }),
+    '{"a":{"c":[3,{"e":4,"f":5}],"d":2},"b":1}',
+  );
+  assert.equal(canonicalJson({ a: 1, b: undefined }), '{"a":1}');
+});
+
+test("buildInputManifest records frozen inputs, digests resources, and names live gaps (#1003)", async () => {
+  const deps = testDeps({
+    "/repo/AGENTS.md": "repo rules",
+    "/repo/.boop/skills/a.md": "skill a",
+    "/config/SKILL.md": "orchestrator",
+  });
+  const built = await buildInputManifest(testCtx(), deps, "2026-11-13T00:00:00.000Z");
+  const entries = new Map(built.manifest.entries.map((entry) => [entry.id, entry]));
+
+  assert.equal(built.manifest.kind, "input");
+  assert.equal(built.manifest.run.head_sha, "abc1234");
+  assert.deepEqual(built.manifest.run.changed_files, ["a.ts", "b.ts"]);
+  assert.equal(built.manifest.captured_at, "2026-11-13T00:00:00.000Z");
+
+  const owner = entries.get("PR_OWNER");
+  assert.ok(owner);
+  assert.equal(owner.present, true);
+  assert.equal(owner.value, "acme");
+  assert.equal(owner.sha256.length, 64);
+
+  // A pattern input expands to the env keys actually present.
+  const expert = entries.get("BOOP_AGENT_EXPERT_CORRECTNESS_MODEL");
+  assert.ok(expert);
+  assert.equal(expert.value, "vendor/expert");
+
+  const agents = entries.get("repo:AGENTS.md");
+  assert.ok(agents);
+  assert.equal(agents.present, true);
+  assert.equal(agents.bytes, "repo rules".length);
+  assert.equal(agents.sha256.length, 64);
+
+  const skills = entries.get("repo:.boop/skills");
+  assert.ok(skills);
+  assert.deepEqual(skills.files?.map((file) => file.path), ["a.md"]);
+
+  // A missing resource is explicit, not omitted.
+  const setup = entries.get("repo:.boop/setup.yaml");
+  assert.ok(setup);
+  assert.equal(setup.present, false);
+
+  assert.ok(built.manifest.live_gaps.includes("BOOP_REVIEW_INCLUDE"));
+  assert.ok(!built.manifest.live_gaps.includes("PR_OWNER"));
+  assert.equal(built.digest.length, 64);
+
+  // The digest is over the canonical bytes, and the same inputs hash the
+  // same way.
+  const again = await buildInputManifest(testCtx(), deps, "2026-11-13T00:00:00.000Z");
+  assert.equal(again.digest, built.digest);
+  assert.equal(new TextDecoder().decode(again.bytes), canonicalJson(again.manifest));
+});
+
+test("buildConfigurationManifest records resolved model, flags, and budgets (#1003)", () => {
+  const built = buildConfigurationManifest(testCtx(), testDeps({}), "2026-11-13T00:00:00.000Z");
+  const config = built.manifest.configuration as Record<string, any>;
+  assert.equal(config.model.run, "vendor/model");
+  assert.equal(config.model.decision, "typesafe/jev");
+  assert.deepEqual(config.flags, { chunking: true });
+  assert.equal(config.budgets.job_deadline_secs, 1500);
+  assert.equal(config.budgets.chunk_max_files, "20");
+  assert.equal(config.limits.step_cap, 10);
+  assert.equal(config.ste.enabled, true);
+  assert.equal(built.digest.length, 64);
+});
+
+test("recordFreeze records both manifests once and keeps explicit missing status (#1003)", async () => {
+  const calls: { kind: string; digest: string; inputCount: number }[] = [];
+  const artifacts = {
+    recordManifest: async (entry: { kind: "input" | "configuration"; digest: string; inputCount: number }) => {
+      calls.push({ kind: entry.kind, digest: entry.digest, inputCount: entry.inputCount });
+      // The configuration blob fails read-back; the input one verifies.
+      return entry.kind === "input"
+        ? { verified: true, missing: false, digest: entry.digest, key: "k-input" }
+        : { verified: false, missing: true, digest: entry.digest, key: "k-config" };
+    },
+  };
+  const state: State = {};
+  const deps = testDeps({}, artifacts);
+  const status = await recordFreeze(testCtx(), deps, state);
+  assert.ok(status);
+  assert.equal(status.input.verified, true);
+  assert.equal(status.configuration.missing, true);
+  assert.equal(state.freezeRecorded, true);
+  assert.equal(state.freeze, status);
+  assert.deepEqual(calls.map((call) => call.kind).sort(), ["configuration", "input"]);
+
+  // Idempotent: the second call does not record again.
+  const again = await recordFreeze(testCtx(), deps, state);
+  assert.equal(again, status);
+  assert.equal(calls.length, 2);
+});
+
+test("recordFreeze is explicit when no artifact runtime is wired (#1003)", async () => {
+  const state: State = {};
+  const status = await recordFreeze(testCtx(), testDeps({}), state);
+  assert.equal(status, null);
+  assert.equal(state.freezeRecorded, true);
+});
