@@ -126,6 +126,70 @@ paths:
         "404": { description: Run not found. }
         "500": { description: Store error. }
         "503": { description: Data layer disabled. }
+  /api/runs/{id}/manifests:
+    post:
+      tags: [runner]
+      operationId: recordRunManifest
+      summary: Record one canonical freeze manifest and its read-back result.
+      description: |
+        Writes one row per (run, kind). A missing or unverified blob is a
+        successful record carrying `missing` / `blob_missing`; it is never
+        mistaken for a verified manifest.
+      security: [{ runnerToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RunManifestRecord" }
+      responses:
+        "204": { description: Manifest recorded. }
+        "400": { description: "Invalid kind, digest, or key." }
+        "401": { description: Invalid job token. }
+        "500": { description: Store error. }
+        "503": { description: Data layer disabled. }
+  /api/runs/{id}/model-calls:
+    post:
+      tags: [runner]
+      operationId: recordRunModelCall
+      summary: Record one model-call ledger entry.
+      description: |
+        The request and response digests are always recorded; the missing
+        flags say whether the corresponding artifact was actually stored.
+      security: [{ runnerToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RunModelCallRecord" }
+      responses:
+        "204": { description: Model call recorded. }
+        "400": { description: "Invalid call id, stage, or digest." }
+        "401": { description: Invalid job token. }
+        "500": { description: Store error. }
+        "503": { description: Data layer disabled. }
+  /api/runs/{id}/tool-calls:
+    post:
+      tags: [runner]
+      operationId: recordRunToolCall
+      summary: Record one tool-call ledger entry.
+      security: [{ runnerToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RunToolCallRecord" }
+      responses:
+        "204": { description: Tool call recorded. }
+        "400": { description: "Invalid call id, stage, tool, or digest." }
+        "401": { description: Invalid job token. }
+        "500": { description: Store error. }
+        "503": { description: Data layer disabled. }
   /auth/tenant/{slug}/login:
     get:
       tags: [auth]
@@ -4455,7 +4519,7 @@ components:
             The scope of the stage that produced the artifact — the
             macro stage a sub-stage lives in; empty for a macro stage
             and for a run-level artifact.
-    RunInputManifest:
+    RunManifest:
       type: object
       required: [run_id, kind, digest, s3_key, size_bytes, input_count, blob_verified, blob_missing, recorded_at]
       description: |
@@ -4478,6 +4542,14 @@ components:
         blob_missing: { type: boolean, description: Explicit failed-recording signal. }
         recorded_at: { type: string, format: date-time }
         verified_at: { type: string, format: date-time }
+    RunInputManifest:
+      deprecated: true
+      description: |
+        Deprecated alias for RunManifest, kept so generated clients that
+        import `RunInputManifest` keep compiling. The response continues
+        to reference this name; new code should use RunManifest.
+      allOf:
+        - $ref: "#/components/schemas/RunManifest"
     RunModelCall:
       type: object
       required: [run_id, call_id, stage, scope, model, request_filename, response_filename, request_sha256, response_sha256, request_missing, response_missing, recorded_at]
@@ -4521,6 +4593,47 @@ components:
         missing_bytes: { type: boolean }
         exit_code: { type: integer, format: int64 }
         recorded_at: { type: string, format: date-time }
+    RunManifestRecord:
+      type: object
+      required: [kind, digest]
+      properties:
+        kind: { type: string, enum: [input, configuration] }
+        digest: { type: string, description: SHA-256 hex of the canonical manifest JSON. }
+        key: { type: string, description: Content-addressed object key; empty when the upload failed. }
+        size_bytes: { type: integer, format: int64 }
+        input_count: { type: integer, format: int64 }
+        verified: { type: boolean, description: The runner read the blob back and its digest matched. }
+        missing: { type: boolean, description: Explicit failed-recording signal. }
+    RunModelCallRecord:
+      type: object
+      required: [call_id, stage, request_sha256, response_sha256]
+      properties:
+        call_id: { type: string }
+        stage: { type: string }
+        scope: { type: string }
+        model: { type: string }
+        request_filename: { type: string }
+        response_filename: { type: string }
+        request_sha256: { type: string }
+        response_sha256: { type: string }
+        request_missing: { type: boolean }
+        response_missing: { type: boolean }
+        input_tokens: { type: integer, format: int64 }
+        output_tokens: { type: integer, format: int64 }
+        cost_usd: { type: number, format: double }
+    RunToolCallRecord:
+      type: object
+      required: [call_id, stage, tool, args_sha256, output_sha256]
+      properties:
+        call_id: { type: string }
+        stage: { type: string }
+        scope: { type: string }
+        tool: { type: string }
+        output_filename: { type: string }
+        args_sha256: { type: string }
+        output_sha256: { type: string }
+        missing_bytes: { type: boolean }
+        exit_code: { type: integer, format: int64 }
     AdminCancelRequest:
       type: object
       required: [confirm, reason]

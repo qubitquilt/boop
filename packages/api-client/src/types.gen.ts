@@ -61,6 +61,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/runs/{id}/manifests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record one canonical freeze manifest and its read-back result.
+         * @description Writes one row per (run, kind). A missing or unverified blob is a
+         *     successful record carrying `missing` / `blob_missing`; it is never
+         *     mistaken for a verified manifest.
+         */
+        post: operations["recordRunManifest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runs/{id}/model-calls": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record one model-call ledger entry.
+         * @description The request and response digests are always recorded; the missing
+         *     flags say whether the corresponding artifact was actually stored.
+         */
+        post: operations["recordRunModelCall"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runs/{id}/tool-calls": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Record one tool-call ledger entry. */
+        post: operations["recordRunToolCall"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/tenant/{slug}/login": {
         parameters: {
             query?: never;
@@ -3281,7 +3341,7 @@ export interface components {
          *     the canonical manifest JSON; the object key is content-addressed
          *     by it.
          */
-        RunInputManifest: {
+        RunManifest: {
             run_id: string;
             /** @enum {string} */
             kind: "input" | "configuration";
@@ -3305,6 +3365,13 @@ export interface components {
             /** Format: date-time */
             verified_at?: string;
         };
+        /**
+         * @deprecated
+         * @description Deprecated alias for RunManifest, kept so generated clients that
+         *     import `RunInputManifest` keep compiling. The response continues
+         *     to reference this name; new code should use RunManifest.
+         */
+        RunInputManifest: components["schemas"]["RunManifest"];
         /**
          * @description One model-call ledger row (#1003). The digests are the locally
          *     computed hashes of the request and response bytes; request_missing
@@ -3351,6 +3418,52 @@ export interface components {
             exit_code?: number;
             /** Format: date-time */
             recorded_at: string;
+        };
+        RunManifestRecord: {
+            /** @enum {string} */
+            kind: "input" | "configuration";
+            /** @description SHA-256 hex of the canonical manifest JSON. */
+            digest: string;
+            /** @description Content-addressed object key; empty when the upload failed. */
+            key?: string;
+            /** Format: int64 */
+            size_bytes?: number;
+            /** Format: int64 */
+            input_count?: number;
+            /** @description The runner read the blob back and its digest matched. */
+            verified?: boolean;
+            /** @description Explicit failed-recording signal. */
+            missing?: boolean;
+        };
+        RunModelCallRecord: {
+            call_id: string;
+            stage: string;
+            scope?: string;
+            model?: string;
+            request_filename?: string;
+            response_filename?: string;
+            request_sha256: string;
+            response_sha256: string;
+            request_missing?: boolean;
+            response_missing?: boolean;
+            /** Format: int64 */
+            input_tokens?: number;
+            /** Format: int64 */
+            output_tokens?: number;
+            /** Format: double */
+            cost_usd?: number;
+        };
+        RunToolCallRecord: {
+            call_id: string;
+            stage: string;
+            scope?: string;
+            tool: string;
+            output_filename?: string;
+            args_sha256: string;
+            output_sha256: string;
+            missing_bytes?: boolean;
+            /** Format: int64 */
+            exit_code?: number;
         };
         /** @description The confirm + reason discipline (BOOP-143). The reason is what the audit row records. */
         AdminCancelRequest: {
@@ -3769,6 +3882,162 @@ export interface operations {
             };
             /** @description Run not found. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Store error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Data layer disabled. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    recordRunManifest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RunManifestRecord"];
+            };
+        };
+        responses: {
+            /** @description Manifest recorded. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid kind, digest, or key. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid job token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Store error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Data layer disabled. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    recordRunModelCall: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RunModelCallRecord"];
+            };
+        };
+        responses: {
+            /** @description Model call recorded. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid call id, stage, or digest. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid job token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Store error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Data layer disabled. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    recordRunToolCall: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RunToolCallRecord"];
+            };
+        };
+        responses: {
+            /** @description Tool call recorded. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid call id, stage, tool, or digest. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid job token. */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };

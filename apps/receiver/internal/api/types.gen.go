@@ -176,10 +176,16 @@ const (
 	RunEventInputStatusUnknown  RunEventInputStatus = "unknown"
 )
 
-// Defines values for RunInputManifestKind.
+// Defines values for RunManifestKind.
 const (
-	Configuration RunInputManifestKind = "configuration"
-	Input         RunInputManifestKind = "input"
+	RunManifestKindConfiguration RunManifestKind = "configuration"
+	RunManifestKindInput         RunManifestKind = "input"
+)
+
+// Defines values for RunManifestRecordKind.
+const (
+	RunManifestRecordKindConfiguration RunManifestRecordKind = "configuration"
+	RunManifestRecordKindInput         RunManifestRecordKind = "input"
 )
 
 // Defines values for RunStageStatus.
@@ -1535,7 +1541,14 @@ type RunEventsRequest struct {
 // flag, budget, and threshold values). The digest is the SHA-256 of
 // the canonical manifest JSON; the object key is content-addressed
 // by it.
-type RunInputManifest struct {
+type RunInputManifest = RunManifest
+
+// RunManifest One freeze manifest (#1003). kind is `input` (the canonical
+// prompt-input digest set) or `configuration` (the resolved model,
+// flag, budget, and threshold values). The digest is the SHA-256 of
+// the canonical manifest JSON; the object key is content-addressed
+// by it.
+type RunManifest struct {
 	// BlobMissing Explicit failed-recording signal.
 	BlobMissing bool `json:"blob_missing"`
 
@@ -1546,10 +1559,10 @@ type RunInputManifest struct {
 	Digest string `json:"digest"`
 
 	// InputCount Number of top-level entries in the manifest body (input entries, or configuration sections).
-	InputCount int64                `json:"input_count"`
-	Kind       RunInputManifestKind `json:"kind"`
-	RecordedAt time.Time            `json:"recorded_at"`
-	RunId      string               `json:"run_id"`
+	InputCount int64           `json:"input_count"`
+	Kind       RunManifestKind `json:"kind"`
+	RecordedAt time.Time       `json:"recorded_at"`
+	RunId      string          `json:"run_id"`
 
 	// S3Key Empty when the upload failed.
 	S3Key      string     `json:"s3_key"`
@@ -1557,8 +1570,29 @@ type RunInputManifest struct {
 	VerifiedAt *time.Time `json:"verified_at,omitempty"`
 }
 
-// RunInputManifestKind defines model for RunInputManifest.Kind.
-type RunInputManifestKind string
+// RunManifestKind defines model for RunManifest.Kind.
+type RunManifestKind string
+
+// RunManifestRecord defines model for RunManifestRecord.
+type RunManifestRecord struct {
+	// Digest SHA-256 hex of the canonical manifest JSON.
+	Digest     string `json:"digest"`
+	InputCount *int64 `json:"input_count,omitempty"`
+
+	// Key Content-addressed object key; empty when the upload failed.
+	Key  *string               `json:"key,omitempty"`
+	Kind RunManifestRecordKind `json:"kind"`
+
+	// Missing Explicit failed-recording signal.
+	Missing   *bool  `json:"missing,omitempty"`
+	SizeBytes *int64 `json:"size_bytes,omitempty"`
+
+	// Verified The runner read the blob back and its digest matched.
+	Verified *bool `json:"verified,omitempty"`
+}
+
+// RunManifestRecordKind defines model for RunManifestRecord.Kind.
+type RunManifestRecordKind string
 
 // RunModelCall One model-call ledger row (#1003). The digests are the locally
 // computed hashes of the request and response bytes; request_missing
@@ -1580,6 +1614,23 @@ type RunModelCall struct {
 	RunId            string    `json:"run_id"`
 	Scope            string    `json:"scope"`
 	Stage            string    `json:"stage"`
+}
+
+// RunModelCallRecord defines model for RunModelCallRecord.
+type RunModelCallRecord struct {
+	CallId           string   `json:"call_id"`
+	CostUsd          *float64 `json:"cost_usd,omitempty"`
+	InputTokens      *int64   `json:"input_tokens,omitempty"`
+	Model            *string  `json:"model,omitempty"`
+	OutputTokens     *int64   `json:"output_tokens,omitempty"`
+	RequestFilename  *string  `json:"request_filename,omitempty"`
+	RequestMissing   *bool    `json:"request_missing,omitempty"`
+	RequestSha256    string   `json:"request_sha256"`
+	ResponseFilename *string  `json:"response_filename,omitempty"`
+	ResponseMissing  *bool    `json:"response_missing,omitempty"`
+	ResponseSha256   string   `json:"response_sha256"`
+	Scope            *string  `json:"scope,omitempty"`
+	Stage            string   `json:"stage"`
 }
 
 // RunStage One run_stages row. Timestamps are receiver-stamped (one clock for the whole waterfall). BOOP-372: the scope says which macro stage a sub-stage lives in (empty for a macro stage), the status is the stage's outcome, and the attempts is the retry budget it spent.
@@ -1657,6 +1708,19 @@ type RunToolCall struct {
 	Scope          string    `json:"scope"`
 	Stage          string    `json:"stage"`
 	Tool           string    `json:"tool"`
+}
+
+// RunToolCallRecord defines model for RunToolCallRecord.
+type RunToolCallRecord struct {
+	ArgsSha256     string  `json:"args_sha256"`
+	CallId         string  `json:"call_id"`
+	ExitCode       *int64  `json:"exit_code,omitempty"`
+	MissingBytes   *bool   `json:"missing_bytes,omitempty"`
+	OutputFilename *string `json:"output_filename,omitempty"`
+	OutputSha256   string  `json:"output_sha256"`
+	Scope          *string `json:"scope,omitempty"`
+	Stage          string  `json:"stage"`
+	Tool           string  `json:"tool"`
 }
 
 // RunnerFinding defines model for RunnerFinding.
@@ -2779,8 +2843,17 @@ type AppendRunEventsJSONRequestBody = RunEventsRequest
 // RecordRunnerFindingsJSONRequestBody defines body for RecordRunnerFindings for application/json ContentType.
 type RecordRunnerFindingsJSONRequestBody RecordRunnerFindingsJSONBody
 
+// RecordRunManifestJSONRequestBody defines body for RecordRunManifest for application/json ContentType.
+type RecordRunManifestJSONRequestBody = RunManifestRecord
+
+// RecordRunModelCallJSONRequestBody defines body for RecordRunModelCall for application/json ContentType.
+type RecordRunModelCallJSONRequestBody = RunModelCallRecord
+
 // LegacyRerunRunJSONRequestBody defines body for LegacyRerunRun for application/json ContentType.
 type LegacyRerunRunJSONRequestBody = AdminRerunRequest
+
+// RecordRunToolCallJSONRequestBody defines body for RecordRunToolCall for application/json ContentType.
+type RecordRunToolCallJSONRequestBody = RunToolCallRecord
 
 // PatchTenantConfigFieldJSONRequestBody defines body for PatchTenantConfigField for application/json ContentType.
 type PatchTenantConfigFieldJSONRequestBody = FieldDocument

@@ -398,7 +398,15 @@ async function readStoreEntry(
   if (input.id === "index:tokenade") {
     const stats = state.tokenadeIndexStats ?? null;
     const available = deps.tokenadeIndexAvailable === true;
-    return storeEntry(input, available || stats !== null, canonicalJson({ available, stats }), stats ?? null);
+    const dbPath = envOf(deps).TOKENADE_INDEX_DB;
+    const fingerprint = await readIndexFingerprint(deps, dbPath, stats?.dbSizeBytes ?? null);
+    const present = available || stats !== null || fingerprint.index_sha256 !== null;
+    return storeEntry(
+      input,
+      present,
+      canonicalJson({ available, stats, ...fingerprint }),
+      { stats, ...fingerprint },
+    );
   }
   if (input.id === "git:history") {
     const out = await execGit(deps, ctx, [
@@ -428,6 +436,45 @@ async function readStoreEntry(
     sha256: "",
     bytes: 0,
   };
+}
+
+/** Bound on the index bytes hashed at freeze; larger files keep stats only. */
+const INDEX_DIGEST_MAX_BYTES = 64 * 1024 * 1024;
+
+type IndexFingerprint = {
+  index_sha256: string | null;
+  digest_skipped?: string;
+};
+
+/**
+ * readIndexFingerprint content-addresses the Tokenade index file when the
+ * path and size make it readable. Two indexes with equal statistics but
+ * different content therefore produce different manifest entries. A file
+ * over the cap, or one that cannot be read, records why the content digest
+ * is absent instead of pretending the stats are a content hash.
+ */
+async function readIndexFingerprint(
+  deps: Deps,
+  dbPath: string | undefined,
+  dbSizeBytes: number | null,
+): Promise<IndexFingerprint> {
+  if (!dbPath) return { index_sha256: null, digest_skipped: "no-path" };
+  if (typeof deps.fs.stat !== "function") {
+    return { index_sha256: null, digest_skipped: "no-stat" };
+  }
+  let size = dbSizeBytes;
+  try {
+    const st = await deps.fs.stat(dbPath);
+    size = typeof st?.size === "number" ? st.size : size;
+  } catch {
+    return { index_sha256: null, digest_skipped: "unreadable" };
+  }
+  if (typeof size === "number" && size > INDEX_DIGEST_MAX_BYTES) {
+    return { index_sha256: null, digest_skipped: "size" };
+  }
+  const bytes = await readBytes(dbPath, deps);
+  if (!bytes) return { index_sha256: null, digest_skipped: "unreadable" };
+  return { index_sha256: await sha256Hex(bytes) };
 }
 
 function storeEntry(

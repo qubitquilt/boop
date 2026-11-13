@@ -44,6 +44,11 @@ function testDeps(files: Record<string, string>, artifacts?: Partial<ArtifactsRu
       if (names.size === 0) throw new Error(`not a directory: ${path}`);
       return [...names].sort();
     },
+    stat: async (path: string) => {
+      const body = files[path];
+      if (body === undefined) throw new Error(`missing ${path}`);
+      return { mtimeMs: 0, size: body.length };
+    },
   };
   const execFile = async (_cmd: string, args: string[]) => {
     if (args.includes("log")) return { stdout: "commit-a\ncommit-b\n", stderr: "", exitCode: 0 };
@@ -64,6 +69,7 @@ function testDeps(files: Record<string, string>, artifacts?: Partial<ArtifactsRu
       BOOP_AGENT_EXPERT_CORRECTNESS_MODEL: "vendor/expert",
       BOOP_CHUNK_MAX_FILES: "20",
       OPENROUTER_API_KEY: "secret-not-in-inventory",
+      TOKENADE_INDEX_DB: "/index.db",
     } as Deps["env"],
     paths: { repoDir: "/repo", configSrc: "/config", netrc: "", gitconfig: "" },
     log: () => {},
@@ -122,6 +128,7 @@ test("buildInputManifest records frozen inputs, digests resources, and names liv
     "/repo/AGENTS.md": "repo rules",
     "/repo/.boop/skills/a.md": "skill a",
     "/config/SKILL.md": "orchestrator",
+    "/index.db": "index-bytes",
   });
   const built = await buildInputManifest(testCtx(), deps, {
     tokenadeIndexStats: { fileCount: 3, symbolCount: 9, dbSizeBytes: 100, indexMs: 5 },
@@ -172,7 +179,18 @@ test("buildInputManifest records frozen inputs, digests resources, and names liv
   const index = entries.get("index:tokenade");
   assert.ok(index);
   assert.equal(index.present, true);
-  assert.equal(index.sha256, sha256(canonicalJson({ available: false, stats: indexStats })));
+  assert.equal(
+    index.sha256,
+    sha256(canonicalJson({
+      available: false,
+      stats: indexStats,
+      index_sha256: sha256("index-bytes"),
+    })),
+  );
+  assert.deepEqual(index.value, {
+    stats: indexStats,
+    index_sha256: sha256("index-bytes"),
+  });
   const history = entries.get("git:history");
   assert.ok(history);
   assert.equal(history.present, true);
