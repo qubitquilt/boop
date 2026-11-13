@@ -297,14 +297,15 @@ depend on stage registration, but they apply only to the reads the
 scanner recognizes: direct `env.NAME` property reads and literal
 `env["NAME"]` keys. A computed key (`process.env[name]`,
 `env[envModelKey(role)]`) is invisible to classification and to the
-stage scan; `COMPUTED_ENV_ACCESS` enumerates every computed read with a
-reason, and the contract test fails when one is not listed. The gap
-assertion requires every input marked live (`frozen: false`) to have a
-`KNOWN_GAPS` entry with an owner, whether or not a stage reader names
-it. The remaining assumption is the classification itself: an input
-marked frozen must really be captured before the freeze. If a helper
-reads it live, the fix is to mark it live, which puts it under the gap
-assertion.
+stage scan; `COMPUTED_ENV_ACCESS` enumerates every computed read, and
+the contract test fails when one is not listed, when its count changes,
+or when its prompt names are not covered by `PROMPT_INPUTS` (non-prompt
+names must be covered by `NON_PROMPT_ENV`). The gap assertion requires
+every input marked live (`frozen: false`) to have a `KNOWN_GAPS` entry
+with an owner, whether or not a stage reader names it. The remaining
+assumption is the classification itself: an input marked frozen must
+really be captured before the freeze. If a helper reads it live, the
+fix is to mark it live, which puts it under the gap assertion.
 
 The inventory is the gap list for ADR-WORKFLOW-B-01 §6; a future
 frozen-input manifest records the values this contract names.

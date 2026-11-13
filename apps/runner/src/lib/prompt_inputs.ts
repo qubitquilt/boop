@@ -16,7 +16,8 @@
 //      BOOP_* read that is not classified fails the suite. The scan
 //      recognizes direct property reads and literal bracket keys;
 //      computed-key reads are enumerated in `COMPUTED_ENV_ACCESS` and
-//      fail the suite when one is not listed.
+//      fail the suite when one is not listed or its names are not
+//      covered by the inventory.
 //   2. Every feature flag the runner consumes is listed, and the list
 //      is checked against `RUNNER_FEATURE_FLAG_KEYS`.
 //   3. Every sub-stage after the freeze point (`scope`) declares the
@@ -74,6 +75,14 @@ export type ComputedEnvAccess = {
   expression: string;
   /** How many read occurrences the source has. */
   count: number;
+  /**
+   * Whether the names this expression can produce are review inputs.
+   * A prompt access must name PROMPT_INPUTS ids; a non-prompt access
+   * must name NON_PROMPT_ENV ids.
+   */
+  kind: "prompt" | "not-prompt";
+  /** The inventory ids or non-prompt families that cover the names. */
+  covers: readonly string[];
   /** Why it cannot affect a review prompt, or which family covers it. */
   reason: string;
 };
@@ -83,13 +92,17 @@ export const COMPUTED_ENV_ACCESS: readonly ComputedEnvAccess[] = [
     file: "bench-adapter.ts",
     expression: "name",
     count: 2,
+    kind: "not-prompt",
+    covers: ["RB_*", "OPENROUTER_API_KEY"],
     reason:
-      "The bench harness reads RB_*/bench-only variables; it is not a product review input.",
+      "The bench harness reads the RB_* contract variables and the OpenRouter credential; none is a product review input.",
   },
   {
     file: "lib/agents_config.ts",
     expression: "envModelKey(role)",
     count: 1,
+    kind: "prompt",
+    covers: ["BOOP_AGENT_<ROLE>_MODEL"],
     reason:
       "Reads BOOP_AGENT_<ROLE>_MODEL, covered by the BOOP_AGENT_* inventory family.",
   },
@@ -97,6 +110,8 @@ export const COMPUTED_ENV_ACCESS: readonly ComputedEnvAccess[] = [
     file: "lib/agents_config.ts",
     expression: "envTempKey(role)",
     count: 1,
+    kind: "prompt",
+    covers: ["BOOP_AGENT_<ROLE>_TEMPERATURE"],
     reason:
       "Reads BOOP_AGENT_<ROLE>_TEMPERATURE, covered by the BOOP_AGENT_* inventory family.",
   },
@@ -104,6 +119,8 @@ export const COMPUTED_ENV_ACCESS: readonly ComputedEnvAccess[] = [
     file: "lib/agents_config.ts",
     expression: "envExpertModelKey(name)",
     count: 1,
+    kind: "prompt",
+    covers: ["BOOP_AGENT_EXPERT_<NAME>_MODEL"],
     reason:
       "Reads BOOP_AGENT_EXPERT_<NAME>_MODEL, covered by the BOOP_AGENT_* inventory family.",
   },
@@ -111,6 +128,8 @@ export const COMPUTED_ENV_ACCESS: readonly ComputedEnvAccess[] = [
     file: "lib/agents_config.ts",
     expression: "envExpertTempKey(name)",
     count: 1,
+    kind: "prompt",
+    covers: ["BOOP_AGENT_EXPERT_<NAME>_TEMPERATURE"],
     reason:
       "Reads BOOP_AGENT_EXPERT_<NAME>_TEMPERATURE, covered by the BOOP_AGENT_* inventory family.",
   },
@@ -118,18 +137,30 @@ export const COMPUTED_ENV_ACCESS: readonly ComputedEnvAccess[] = [
     file: "lib/cache-prep.ts",
     expression: "name",
     count: 1,
+    kind: "not-prompt",
+    covers: [
+      "GOCACHE",
+      "GOPATH",
+      "CARGO_HOME",
+      "PIP_CACHE_HOME",
+      "npm_config_cache",
+    ],
     reason: "Toolchain cache-directory names; not a review input.",
   },
   {
     file: "lib/config.ts",
     expression: "name",
     count: 1,
-    reason: "The required-env loop; not a review input.",
+    kind: "prompt",
+    covers: ["PR_OWNER", "PR_REPO", "PR_NUMBER", "PR_HEAD_SHA", "PR_BASE_REF"],
+    reason: "The required-env loop reads the PR coordinates, all prompt inputs.",
   },
   {
     file: "lib/decisions/policy.ts",
     expression: "decisionEnvKey(name)",
     count: 1,
+    kind: "prompt",
+    covers: ["BOOP_DECISION_<NAME>"],
     reason:
       "Reads BOOP_DECISION_<NAME>, covered by the BOOP_DECISION_<NAME> inventory entry.",
   },
@@ -137,24 +168,39 @@ export const COMPUTED_ENV_ACCESS: readonly ComputedEnvAccess[] = [
     file: "lib/llm/provider.ts",
     expression: "varName",
     count: 1,
+    kind: "not-prompt",
+    covers: ["OPENROUTER_API_KEY", "OPENCODE_API_KEY", "BOOP_LLM_API_KEY"],
     reason: "Provider credential lookup; not a review input.",
   },
   {
     file: "lib/opencode/global-dirs.ts",
     expression: "name",
     count: 1,
+    kind: "not-prompt",
+    covers: ["XDG_*"],
     reason: "XDG/OpenCode host directory defaults; not a review input.",
   },
   {
     file: "lib/tokenade_cli.ts",
     expression: "name",
     count: 1,
+    kind: "not-prompt",
+    covers: ["TOKENADE_*"],
     reason: "The child-process env allowlist (TOKENADE_* paths); not a review input.",
   },
   {
     file: "lib/tools.ts",
     expression: "name",
     count: 1,
+    kind: "not-prompt",
+    covers: [
+      "GOCACHE",
+      "GOPATH",
+      "CARGO_HOME",
+      "PIP_CACHE_HOME",
+      "npm_config_cache",
+      "JAVA_HOME",
+    ],
     reason: "The toolchain cache env allowlist; not a review input.",
   },
 ];
@@ -330,8 +376,8 @@ export const INDIRECT_ENV_READS: readonly string[] = [
 
 /** Inputs that are read but cannot change a review prompt. */
 export type NonPromptEnv =
-  | { ids: readonly string[]; reason: string }
-  | { prefix: string; reason: string };
+  | { ids: readonly string[]; reason: string; computedOnly?: boolean }
+  | { prefix: string; reason: string; computedOnly?: boolean };
 
 export const NON_PROMPT_ENV: readonly NonPromptEnv[] = [
   {
@@ -374,6 +420,38 @@ export const NON_PROMPT_ENV: readonly NonPromptEnv[] = [
     ],
     reason:
       "Credentials, status/telemetry ids, filesystem locations, retro/init/bench plumbing. None can change a review prompt, model choice, decision threshold, or review budget.",
+  },
+  {
+    ids: ["OPENCODE_API_KEY", "BOOP_LLM_API_KEY"],
+    computedOnly: true,
+    reason: "Provider credentials read through credentialEnvName; not review inputs.",
+  },
+  {
+    ids: [
+      "GOCACHE",
+      "GOPATH",
+      "CARGO_HOME",
+      "PIP_CACHE_HOME",
+      "npm_config_cache",
+      "JAVA_HOME",
+    ],
+    computedOnly: true,
+    reason: "Toolchain cache paths read through a computed allowlist; not review inputs.",
+  },
+  {
+    prefix: "RB_",
+    computedOnly: true,
+    reason: "Bench contract coordinates read through requireEnv; not review inputs.",
+  },
+  {
+    prefix: "XDG_",
+    computedOnly: true,
+    reason: "OpenCode host directory defaults read through a computed key; not review inputs.",
+  },
+  {
+    prefix: "TOKENADE_",
+    computedOnly: true,
+    reason: "Tokenade child-process paths read through a computed allowlist; not review inputs.",
   },
   { prefix: "BOOP_DASHBOARD_", reason: "Dashboard telemetry endpoint and token." },
   { prefix: "BOOP_OPENCODE_", reason: "Embedded OpenCode host storage locations." },

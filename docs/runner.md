@@ -1393,12 +1393,14 @@ environment/resource readers declared in `STAGE_ENV_READERS` and
 name. The scan does not follow a helper's body, so a new helper that
 reads prompt-feeding data must be added to those maps for the read to
 be attributed to the stage. The scanner recognizes direct `env.NAME`
-reads and literal `env["NAME"]` keys only; a computed key
-(`process.env[name]`) is invisible to it and is enumerated in
-`COMPUTED_ENV_ACCESS`, which fails the test when a computed read is
-unlisted. The gap list is independent of stage registration: every
-input marked `frozen: false` requires a `KNOWN_GAPS` entry, so mark an
-input live when a helper reads it after the freeze.
+reads and literal `env["NAME"]` keys only, including keys split across
+lines; a computed key (`process.env[name]`) is invisible to it and is
+enumerated in `COMPUTED_ENV_ACCESS`, which fails the test when a
+computed read is unlisted, its count changes, or its prompt names are
+not covered by `PROMPT_INPUTS` (non-prompt names by `NON_PROMPT_ENV`).
+The gap list is independent of stage registration: every input marked
+`frozen: false` requires a `KNOWN_GAPS` entry, so mark an input live
+when a helper reads it after the freeze.
 
 Inputs marked `frozen: false` are read live after the freeze. They are
 not hidden: `KNOWN_GAPS` names each one and its owner — run-level

@@ -155,25 +155,47 @@ function scannedEnvNames(): Map<string, string[]> {
   return found;
 }
 
+/** Computed-key environment reads in one source text. */
+function computedReadsIn(text: string, rel: string): Map<string, number> {
+  const found = new Map<string, number>();
+  // `[\s\S]` so a key on its own line is still a computed read.
+  const pattern = /(?:process\.env|(?:deps\.)?env)\s*\[([\s\S]+?)\]/g;
+  for (const match of text.matchAll(pattern)) {
+    const expression = match[1]!.trim();
+    const at = match.index ?? 0;
+    const after = text.slice(at + match[0].length);
+    const before = text.slice(Math.max(0, at - 12), at);
+    // A write or delete is not a read; the inventory classifies reads.
+    if (/^\s*=(?!=)/.test(after)) continue;
+    if (/\bdelete\s*$/.test(before)) continue;
+    const key = `${rel}\u0000${expression}`;
+    found.set(key, (found.get(key) ?? 0) + 1);
+  }
+  return found;
+}
+
 /** Computed-key environment reads, keyed by source path + expression. */
 function computedEnvReads(): Map<string, number> {
   const found = new Map<string, number>();
-  const pattern = /(?:process\.env|(?:deps\.)?env)\s*\[([^\]\n]+)\]/g;
   for (const { file, text } of SOURCES) {
     const rel = path.relative(SRC_ROOT, file);
-    for (const match of text.matchAll(pattern)) {
-      const expression = match[1]!.trim();
-      const at = match.index ?? 0;
-      const after = text.slice(at + match[0].length);
-      const before = text.slice(Math.max(0, at - 12), at);
-      // A write or delete is not a read; the inventory classifies reads.
-      if (/^\s*=(?!=)/.test(after)) continue;
-      if (/\bdelete\s*$/.test(before)) continue;
-      const key = `${rel}\u0000${expression}`;
-      found.set(key, (found.get(key) ?? 0) + 1);
+    for (const [key, count] of computedReadsIn(text, rel)) {
+      found.set(key, (found.get(key) ?? 0) + count);
     }
   }
   return found;
+}
+
+/** Is a computed access's cover id a non-prompt entry or family? */
+function nonPromptCovers(id: string): boolean {
+  return NON_PROMPT_ENV.some((entry) =>
+    "prefix" in entry ? id === `${entry.prefix}*` : entry.ids.includes(id),
+  );
+}
+
+/** Does any computed access use this cover id? */
+function computedCovers(id: string): boolean {
+  return COMPUTED_ENV_ACCESS.some((access) => access.covers.includes(id));
 }
 
 /** Does an inventory id cover an env name? `*` and `<...>` are families. */
@@ -341,6 +363,13 @@ describe("the prompt-input inventory classifies every source read", () => {
     const envNames = scannedEnvNames();
     for (const entry of NON_PROMPT_ENV) {
       if ("prefix" in entry) {
+        if (entry.computedOnly) {
+          assert.ok(
+            computedCovers(`${entry.prefix}*`),
+            `${entry.prefix}* is exempted as computed-only but no computed access covers it`,
+          );
+          continue;
+        }
         assert.ok(
           [...envNames.keys()].some((name) => name.startsWith(entry.prefix)),
           `${entry.prefix}* is exempted but nothing reads it`,
@@ -348,12 +377,21 @@ describe("the prompt-input inventory classifies every source read", () => {
         continue;
       }
       for (const id of entry.ids) {
+        const read = entry.computedOnly ? computedCovers(id) : envNames.has(id);
         assert.ok(
-          envNames.has(id),
-          `${id} is exempted as non-prompt but nothing in src reads it`,
+          read,
+          `${id} is exempted as non-prompt but nothing ${entry.computedOnly ? "computed " : "in src "}reads it`,
         );
       }
     }
+  });
+
+  it("detects a multiline computed environment read", () => {
+    const found = computedReadsIn(
+      "const value = process.env[\n  name\n];",
+      "fixture.ts",
+    );
+    assert.equal(found.get("fixture.ts\u0000name"), 1);
   });
 
   it("every computed-key environment read is explicitly enumerated", () => {
@@ -386,6 +424,23 @@ describe("the prompt-input inventory classifies every source read", () => {
         access.reason.trim().length > 0,
         `${access.file} "${access.expression}" needs a reason.`,
       );
+      assert.ok(
+        access.covers.length > 0,
+        `${access.file} "${access.expression}" needs an inventory cover.`,
+      );
+      for (const id of access.covers) {
+        if (access.kind === "prompt") {
+          assert.ok(
+            PROMPT_INPUT_IDS.has(id),
+            `${access.file} "${access.expression}": "${id}" is not in PROMPT_INPUTS.`,
+          );
+        } else {
+          assert.ok(
+            nonPromptCovers(id),
+            `${access.file} "${access.expression}": "${id}" is not in NON_PROMPT_ENV.`,
+          );
+        }
+      }
     }
   });
 
