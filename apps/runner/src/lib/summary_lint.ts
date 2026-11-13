@@ -746,10 +746,11 @@ function findHusksInLine(line: string): HuskMatch[] {
       if (closeParen > i) {
         const inner = line.slice(i + 1, closeParen);
         const trimmedInner = inner.trim();
-        // Only a run of two or more backticks with nothing between them is
-        // the empty-span husk (`(``)`). A span whose content is spaces is
-        // valid Markdown content, so it is never stripped.
-        const isEmptyCode = /^`{2,}$/.test(trimmedInner);
+        // Only the two empty-span shapes the ticket names (`(``)` and
+        // `(` ``` ` ```` `)`) are husks here. A literal run of three or more
+        // backticks, or a span whose content is spaces, is text the author
+        // wrote, so it is never stripped.
+        const isEmptyCode = trimmedInner === "``" || trimmedInner === "````";
 
         if (isEmptyCode) {
           husks.push({

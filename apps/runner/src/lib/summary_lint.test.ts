@@ -283,13 +283,14 @@ test("lintSummary pads a short table row to the header's column count (PR #998 F
   assert.equal(report.unrepairable, 0);
 });
 
-test("lintSummary keeps code spans whose content is spaces (PR #998 re-review TRAP-1)", () => {
+test("lintSummary keeps space-only code spans, parenthesized ones too (PR #998 re-review TRAP-1)", () => {
   // A span containing only spaces is valid Markdown content: it renders as a
   // space. Only a zero-width span (or an unpaired delimiter) is a husk.
   const clean = [
     "## TL;DR",
     "",
     "A ` ` content span stays, and so does ``  `` (two spaces between).",
+    "Even inside parentheses ( ` ` ) and ( ``  `` ) it stays.",
     "",
     "An empty pair `` alone is still a husk.",
   ].join("\n");
@@ -298,9 +299,26 @@ test("lintSummary keeps code spans whose content is spaces (PR #998 re-review TR
 
   assert.match(summary, /A ` ` content span stays/);
   assert.match(summary, /``  `` \(two spaces between\)/);
+  assert.match(summary, /Even inside parentheses \( ` ` \) and \( ``  `` \) it stays\./);
   assert.match(summary, /An empty pair alone is still a husk\./);
   assert.equal(report.hits, 1, "only the zero-width pair is a hit");
   assert.equal(report.unrepairable, 1);
+});
+
+test("lintSummary leaves a literal three-backtick run alone, parenthesized or not (PR #998 re-review F1)", () => {
+  // The ticket's husk shapes are exactly ` `` ` and ` ```` `. A longer run
+  // is literal text, so the parenthesized check must not claim it.
+  const clean = [
+    "## TL;DR",
+    "",
+    "A literal (```) run and a standalone ``` stay as written.",
+  ].join("\n");
+
+  const { summary, report } = lintSummary(clean, { findings: [finding()] });
+
+  assert.equal(summary, clean);
+  assert.equal(report.hits, 0);
+  assert.deepEqual(report.samples, []);
 });
 
 test("mergeLintReports aggregates counts, samples, and gaps", () => {
