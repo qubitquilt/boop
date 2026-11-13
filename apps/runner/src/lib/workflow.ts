@@ -1551,6 +1551,7 @@ async function spendAttempt(
     passed: state.passed || [],
     sub: state.sub || {},
     stageAttempts: state.stageAttempts || {},
+    attempt: state.reviewAttempt?.attempt,
   });
   if (write.budgetNotPersisted) {
     // The count is in this pod's memory and nowhere else. A pod

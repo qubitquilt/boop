@@ -220,6 +220,16 @@ func (h *Handler) RecordStatus(w http.ResponseWriter, r *http.Request) {
 	// outcome is too noisy to count (one per stage
 	// transition); only the terminal outcomes increment.
 	if st == store.StatusSucceeded || st == store.StatusFailed {
+		// #1005: a terminal run status finishes the running review
+		// attempt. A digest-mismatch attempt is already terminal, so
+		// finishing "latest running" leaves it as the refusal it was.
+		attemptStatus := store.RunAttemptFailed
+		if st == store.StatusSucceeded {
+			attemptStatus = store.RunAttemptPassed
+		}
+		if err := h.store.FinishLatestRunAttempt(r.Context(), id, attemptStatus); err != nil {
+			h.logger.Warn("finish review attempt", "run", id, "err", err)
+		}
 		h.CounterAccess().IncRun("orchestrator", string(st))
 		// BOOP-303: fold the runner's end-of-run head observation into
 		// the pending row, then try the follow-up. Both steps are

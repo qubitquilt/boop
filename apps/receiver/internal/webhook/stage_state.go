@@ -50,6 +50,10 @@ type stageStateRequest struct {
 	Passed   []string            `json:"passed"`
 	Sub      map[string][]string `json:"sub"`
 	Attempts map[string]int      `json:"attempts,omitempty"`
+	// #1005: the review attempt that produced this state. Omitted by a
+	// legacy caller; the receiver then records the event as unbound
+	// (attempt 0) instead of refusing the write.
+	Attempt int `json:"attempt,omitempty"`
 }
 
 // stageStateResponse is the body of GET /api/runs/{id}/stage-state.
@@ -83,9 +87,13 @@ func (h *Handler) RecordStageState(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad json", http.StatusBadRequest)
 		return
 	}
+	if body.Attempt < 0 {
+		http.Error(w, "attempt must not be negative", http.StatusBadRequest)
+		return
+	}
 	updates := stageStateUpdates(body)
-	if err := h.store.UpsertRunStageStates(r.Context(), id, updates); err != nil {
-		if errors.Is(err, sql.ErrNoRows) || isForeignKeyError(err) {
+	if err := h.store.UpsertRunStageStatesForAttempt(r.Context(), id, body.Attempt, updates); err != nil {
+		if errors.Is(err, sql.ErrNoRows) || errors.Is(err, store.ErrUnknownRun) || isForeignKeyError(err) {
 			// The run row is written before the Job is created
 			// (QUB-101), so this only fires when the runner
 			// outran the receiver's write. 202 tells the runner

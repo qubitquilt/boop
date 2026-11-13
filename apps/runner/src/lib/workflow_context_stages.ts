@@ -9,6 +9,7 @@ import {
 } from "./diff_scope.ts";
 import { collectDiffShape } from "./run-stats.ts";
 import { recordFreeze } from "./freeze.ts";
+import { bindAttemptInput } from "./attempt.ts";
 import { runSelection } from "./selection_collect.ts";
 import { renderSelectionBlock } from "./selection.ts";
 import { createReadCoverage } from "./reading_coverage.ts";
@@ -206,7 +207,15 @@ export async function scopeSubStage(
   // content-addressed, and read back before `select` and the first model
   // call. Recording never throws; a failure is an explicit `missing`
   // status on the run's freeze record.
-  await recordFreeze(ctx, deps, state);
+  const freeze = await recordFreeze(ctx, deps, state);
+  // #1005: bind the input digest to the immutable attempt. This is the
+  // last digest that can only be known after the scope resolves. A
+  // mismatch is terminal and the walk stops after this stage; every other
+  // failure leaves the review running.
+  if (freeze?.attempt?.input) {
+    const ok = await bindAttemptInput(ctx, deps, state, freeze.attempt.input);
+    if (!ok) return;
+  }
 }
 
 

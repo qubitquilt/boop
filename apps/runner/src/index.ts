@@ -65,6 +65,10 @@ import {
   writeDurableStageState,
 } from "./lib/workflow_state.ts";
 import {
+  acquireReviewAttempt,
+  applyAttemptAcquisition,
+} from "./lib/attempt.ts";
+import {
   postStatus as postDashboardStatus,
   postTelemetry,
   postLensTelemetry,
@@ -651,6 +655,27 @@ async function runReview(
   };
   process.on("SIGTERM", onSigterm);
 
+  // #1005: acquire the immutable review attempt before any stage runs.
+  // A running attempt with matching digests is resumed; a changed digest
+  // records digest_mismatch at the receiver and stops this pod here,
+  // before its first stage. An unreachable store is a degraded run, not
+  // a refusal, so the existing durable-state fallback still applies.
+  const attemptAcquisition = await acquireReviewAttempt(ctx, deps);
+  if (!applyAttemptAcquisition(state, attemptAcquisition, deps)) {
+    const reason = state.failureReason || "review attempt digest mismatch";
+    stopHeartbeat();
+    process.removeListener("SIGTERM", onSigterm);
+    await postDashboardStatus(
+      "failed",
+      ctx,
+      { log: deps.log, errlog: deps.errlog, fetchImpl: deps.fetchImpl },
+      reason,
+    );
+    await deps.postStatus("failed", reason);
+    await cleanup.runAll();
+    return state;
+  }
+
   // BOOP-370: the durable store is the source of truth for the
   // passed-stage list. The GitHub status comment carries the same
   // state in a hidden marker, but a status-comment PATCH is
@@ -729,6 +754,7 @@ async function runReview(
       passed: state.passed || [],
       sub: state.sub || {},
       stageAttempts: state.stageAttempts || {},
+      attempt: state.reviewAttempt?.attempt,
     });
     const outcome = write.outcome;
     if (write.budgetNotPersisted) {

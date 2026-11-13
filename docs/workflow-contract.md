@@ -143,6 +143,22 @@ truth. Two rules follow:
 A pod death between two state writes must not lose the state of the
 stages that already passed.
 
+### C4a — Append-only stage events
+
+The durable state (C4) is a **projection**, not a separate truth. Every
+status change and every attempt a stage spends is appended to
+`run_stage_events`, and `run_stage_state` is what those events fold to:
+a terminal outcome is never erased by a later `running` event, and a
+stage's attempt count never goes backwards. An event that changes neither
+the status nor the count is not appended, so the runner's whole-state
+write does not grow the stream with every stage that already passed.
+
+Both reads keep the shape C4 promises. `run_stage_state` is still the row
+the runner reads back on start and the status comment is still the mirror,
+so a pod death between two writes costs the run only the stage that was in
+flight. A row copied to a retrigger's new run copies its events with the
+spent attempt counts zeroed: the budget is per run (C5).
+
 ### C5 — Durable retry budget
 
 A stage's retry budget is bounded: three attempts by default, with
@@ -318,20 +334,62 @@ A failed upload or a digest mismatch is stored as an explicit missing
 status. The freeze record never changes the review's prompts or posted
 output.
 
+### C11 — Immutable review attempt
+
+Every pipeline execution is an **attempt**: one append-only row bound to
+the digests it may resume. The three digests are
+
+- **input** — the SHA-256 of the canonical input manifest with
+  `captured_at` and execution-local measurements (the index build's
+  elapsed milliseconds) removed (C10), so a later capture of the same
+  inputs agrees;
+- **configuration** — the same content address over the resolved
+  configuration manifest;
+- **code** — the PR head SHA, which is already an immutable address.
+
+The runner acquires the newest attempt before its first stage. The
+receiver answers one of three ways:
+
+- **resume** — the newest attempt is running and all three digests match.
+  The pod continues that attempt, so a killed pod resumes the same work.
+- **create** — the newest attempt is terminal, so the pod starts the next
+  attempt number.
+- **refuse** — the newest attempt is running and a digest differs. The
+  receiver marks that attempt `digest_mismatch` and the pod records the
+  same failure on the run, executes no further stage, and exits.
+
+Configuration and code are known before the first stage, so a change to
+either refuses the pod before it does any work. The input digest cannot
+exist until the scope sub-stage resolves the diff range and changed files,
+so it is bound there. A mismatch at that point stops the walk: `scope` is
+the last stage the pod runs.
+
+The attempt status vocabulary is closed — `running`, `passed`, `failed`,
+`digest_mismatch` — and the transitions are explicit: `running` may
+become any terminal status, a terminal status never moves again, and an
+attempt that was refused stays refused. The receiver finishes the running
+attempt when the runner reports the run's terminal status.
+
+An unreachable or unconfigured store is **not** a refusal. The pod keeps
+the behavior it had before this clause, including C4's fallback to the
+status comment; only a refused attempt stops the pipeline.
+
 ## The conformance table
 
-| Clause | What it promises                                                                                                                                                                                               | Implemented by     | Proved by                                                                                                                                               |
-| ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| C1     | The stage lists are ordered and are the only source of order.                                                                                                                                                  | BOOP-367           | `apps/runner/src/lib/workflow.contract.test.ts`                                                                                                         |
-| C2     | Every stage declares a gate, the gate is a read, and the gate matches its documented precondition.                                                                                                             | BOOP-367           | `apps/runner/src/lib/workflow.contract.test.ts`                                                                                                         |
-| C3     | A retrigger re-runs the named stage and every stage after it.                                                                                                                                                  | BOOP-368, BOOP-369 | `apps/runner/src/lib/workflow.contract.test.ts`                                                                                                         |
-| C4     | Stage state survives a pod death; the status marker is a mirror.                                                                                                                                               | BOOP-370           | `apps/runner/src/lib/workflow_state.test.ts`, `apps/runner/src/index.test.ts`, `apps/receiver/internal/store/stage_state_test.go` (lands with BOOP-370) |
-| C5     | The retry budget survives a pod death.                                                                                                                                                                         | BOOP-373           | `apps/runner/src/lib/workflow.contract.test.ts`, `apps/runner/src/index.test.ts`                                                                        |
-| C6     | Each stage is observable on its own: state, artifacts, telemetry.                                                                                                                                              | BOOP-372           | `apps/runner/src/lib/artifacts.test.ts`, `apps/receiver/internal/webhook/stage_observable_test.go`                                                      |
-| C7     | A stage's completion is a verdict, and jev can evaluate it.                                                                                                                                                    | BOOP-371           | `apps/runner/src/lib/decisions.new.test.ts`                                                                                                             |
-| C8     | Full workflow failures stay rare: the closed set is small and fixed.                                                                                                                                           | BOOP-367           | `apps/runner/src/lib/workflow.contract.test.ts`                                                                                                         |
-| C9     | The consoles show the stages, their status, and their artifacts.                                                                                                                                               | BOOP-374, BOOP-375 | `e2e-codecept/admin_test.js`, `e2e-codecept/tenant_pages_test.js`                                                                                       |
-| C10    | Every prompt/model/decision/budget input is inventoried, and every post-freeze stage names the live inputs it reads. The freeze boundary records canonical input/config manifests with read-back verification. | #1002, #1003       | `apps/runner/src/lib/prompt_inputs.test.ts`, `apps/runner/src/lib/freeze.test.ts`                                                                       |
+| Clause | What it promises                                                                                                                                                                                               | Implemented by     | Proved by                                                                                                                                                                  |
+| ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| C1     | The stage lists are ordered and are the only source of order.                                                                                                                                                  | BOOP-367           | `apps/runner/src/lib/workflow.contract.test.ts`                                                                                                                            |
+| C2     | Every stage declares a gate, the gate is a read, and the gate matches its documented precondition.                                                                                                             | BOOP-367           | `apps/runner/src/lib/workflow.contract.test.ts`                                                                                                                            |
+| C3     | A retrigger re-runs the named stage and every stage after it.                                                                                                                                                  | BOOP-368, BOOP-369 | `apps/runner/src/lib/workflow.contract.test.ts`                                                                                                                            |
+| C4     | Stage state survives a pod death; the status marker is a mirror.                                                                                                                                               | BOOP-370           | `apps/runner/src/lib/workflow_state.test.ts`, `apps/runner/src/index.test.ts`, `apps/receiver/internal/store/stage_state_test.go` (lands with BOOP-370)                    |
+| C4a    | The durable stage state is the projection of an append-only event stream; a terminal outcome and a spent budget are never erased.                                                                              | #1005              | `apps/receiver/internal/store/attempts_test.go`, `apps/receiver/internal/store/stage_state_test.go`                                                                        |
+| C5     | The retry budget survives a pod death.                                                                                                                                                                         | BOOP-373           | `apps/runner/src/lib/workflow.contract.test.ts`, `apps/runner/src/index.test.ts`                                                                                           |
+| C6     | Each stage is observable on its own: state, artifacts, telemetry.                                                                                                                                              | BOOP-372           | `apps/runner/src/lib/artifacts.test.ts`, `apps/receiver/internal/webhook/stage_observable_test.go`                                                                         |
+| C7     | A stage's completion is a verdict, and jev can evaluate it.                                                                                                                                                    | BOOP-371           | `apps/runner/src/lib/decisions.new.test.ts`                                                                                                                                |
+| C8     | Full workflow failures stay rare: the closed set is small and fixed.                                                                                                                                           | BOOP-367           | `apps/runner/src/lib/workflow.contract.test.ts`                                                                                                                            |
+| C9     | The consoles show the stages, their status, and their artifacts.                                                                                                                                               | BOOP-374, BOOP-375 | `e2e-codecept/admin_test.js`, `e2e-codecept/tenant_pages_test.js`                                                                                                          |
+| C10    | Every prompt/model/decision/budget input is inventoried, and every post-freeze stage names the live inputs it reads. The freeze boundary records canonical input/config manifests with read-back verification. | #1002, #1003       | `apps/runner/src/lib/prompt_inputs.test.ts`, `apps/runner/src/lib/freeze.test.ts`                                                                                          |
+| C11    | A killed pod resumes the same attempt; a changed digest is recorded as `digest_mismatch` and the pod executes no further stage.                                                                                | #1005              | `apps/runner/src/lib/attempt.test.ts`, `apps/runner/src/index.test.ts`, `apps/receiver/internal/store/attempts_test.go`, `apps/receiver/internal/webhook/attempts_test.go` |
 
 A clause whose proof has not landed yet names the ticket that lands it.
 The proof column is not a promise that the file exists today.
@@ -639,6 +697,11 @@ apart. Edit both in the same commit.
       "id": "C10",
       "title": "Frozen prompt inputs",
       "tickets": ["#1002"]
+    },
+    {
+      "id": "C11",
+      "title": "Immutable review attempt",
+      "tickets": ["#1005"]
     }
   ]
 }

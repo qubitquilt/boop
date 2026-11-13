@@ -3247,3 +3247,137 @@ test("run: a durable write that lands after a failure makes the store the source
   assert.equal(state.parseFailed, undefined);
   assert.ok(state.passed?.includes("cleanup"), "the run finished its stages");
 });
+
+// --- #1005: immutable review attempts ------------------------------------
+//
+// Each pipeline execution is an attempt bound to its input, configuration
+// and code digests. A restarted pod resumes the running attempt when the
+// digests match; a changed digest is recorded and the pod executes no
+// further stage. An unreachable store degrades to the pre-#1005 behavior.
+
+// attemptFetch answers the attempt acquisition like the receiver does and
+// records every call so the ordering is observable.
+function attemptFetch({ status = 200, body = "{}", calls = [] } = {}) {
+  return async (url, init = {}) => {
+    const method = String(init.method || "GET");
+    calls.push({ url: String(url), method, body: init.body });
+    const target = String(url);
+    if (target.includes("/attempts")) {
+      return {
+        ok: status >= 200 && status < 300,
+        status,
+        json: async () => JSON.parse(body),
+        text: async () => body,
+      };
+    }
+    if (target.includes("/stage-state")) {
+      if (method === "GET") {
+        const state = JSON.stringify({ run_id: "boop-qubitquilt-boop-42-0123456", state: [] });
+        return { ok: true, status: 200, json: async () => JSON.parse(state), text: async () => state };
+      }
+      return { ok: true, status: 204, json: async () => ({}), text: async () => "" };
+    }
+    if (target.includes("/access_tokens")) {
+      return { ok: true, status: 200, json: async () => ({ token: "ghs_install_token" }), text: async () => "" };
+    }
+    return { ok: true, status: 200, json: async () => ({}), text: async () => "" };
+  };
+}
+
+test("run: a restarted pod resumes the same attempt and tags its stage state (#1005)", async () => {
+  const calls = [];
+  const body = JSON.stringify({
+    run_id: "boop-qubitquilt-boop-42-0123456",
+    attempt: 1,
+    status: "running",
+    input_digest: "",
+    configuration_digest: "a".repeat(64),
+    code_digest: "0123456789abcdef0123456789abcdef01234567",
+    resumed: true,
+  });
+  const overrides = standardOverrides({
+    makeOctokit: () => statefulOctokit(),
+    fetchImpl: attemptFetch({ body, calls }),
+  });
+
+  const state = await run(durableEnv, overrides);
+
+  // The attempt was acquired before the durable state was read: the pod
+  // cannot resume a state the attempt does not own.
+  const acquireIndex = calls.findIndex((c) => c.url.includes("/attempts"));
+  const stateReadIndex = calls.findIndex((c) => c.method === "GET" && c.url.includes("/stage-state"));
+  assert.ok(acquireIndex >= 0, "the runner must acquire an attempt before it runs");
+  assert.ok(stateReadIndex >= 0, "the resume still reads the durable stage state");
+  assert.ok(acquireIndex < stateReadIndex, "the attempt is acquired before the state is read");
+  assert.equal(state.reviewAttempt?.attempt, 1);
+  assert.equal(state.reviewAttempt?.resumed, true);
+  assert.equal(state.attemptMismatch, undefined);
+
+  // Every stage-state write carries the attempt that produced it.
+  const writes = calls.filter((c) => c.method === "POST" && c.url.includes("/stage-state"));
+  assert.ok(writes.length > 0, "the run must write durable stage state");
+  for (const write of writes) {
+    assert.equal(JSON.parse(String(write.body)).attempt, 1);
+  }
+});
+
+test("run: a changed digest records digest_mismatch and executes no stage (#1005)", async () => {
+  const calls = [];
+  const body = JSON.stringify({
+    run_id: "boop-qubitquilt-boop-42-0123456",
+    attempt: 1,
+    status: "digest_mismatch",
+    input_digest: "b".repeat(64),
+    configuration_digest: "a".repeat(64),
+    code_digest: "ffffffffffffffffffffffffffffffffffffffff",
+    resumed: false,
+    mismatch: ["code"],
+  });
+  const overrides = standardOverrides({
+    makeOctokit: () => statefulOctokit(),
+    fetchImpl: attemptFetch({ status: 409, body, calls }),
+  });
+
+  const state = await run(durableEnv, overrides);
+
+  assert.equal(state.attemptMismatch, true);
+  assert.equal(state.parseFailed, true);
+  assert.match(String(state.failureReason), /refusing to resume/);
+  // No stage executed: no handshake (token), no clone, no stage state.
+  assert.ok(
+    !calls.some((c) => c.url.includes("/access_tokens")),
+    "a refused pod must not mint an installation token",
+  );
+  assert.ok(
+    !calls.some((c) => c.url.includes("/stage-state")),
+    "a refused pod must not read or write durable stage state",
+  );
+  // The refusal is recorded as the run's failure.
+  assert.ok(
+    calls.some((c) => c.url.includes("/status") && String(c.body).includes("failed")),
+    "the digest mismatch must be reported as the run's failure",
+  );
+});
+
+test("run: an unreachable attempt store keeps the existing behavior (#1005)", async () => {
+  // A 503 is a degraded store, not a refusal: the durable read falls back
+  // to the status comment exactly as BOOP-370 specifies.
+  const calls = [];
+  const overrides = standardOverrides({
+    makeOctokit: () => statefulOctokit(),
+    fetchImpl: async (url, init = {}) => {
+      const method = String(init.method || "GET");
+      calls.push({ url: String(url), method });
+      if (String(url).includes("/attempts")) {
+        return { ok: false, status: 503, json: async () => ({}), text: async () => "" };
+      }
+      return attemptFetch({})(url, init);
+    },
+  });
+
+  const state = await run(durableEnv, overrides);
+
+  assert.equal(state.attemptMismatch, undefined);
+  assert.equal(state.parseFailed, undefined);
+  assert.ok(state.passed?.includes("cleanup"), "the run finished its stages");
+});

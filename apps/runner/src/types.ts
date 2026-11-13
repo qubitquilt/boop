@@ -1119,6 +1119,13 @@ export type State = {
   // observability and tests. Absent until the freeze boundary is passed.
   freezeRecorded?: boolean;
   freeze?: import("./lib/freeze.ts").FreezeStatus;
+
+  // #1005: the immutable review attempt this pod acquired. Absent when
+  // the durable store is unconfigured or unreachable — that is a
+  // degraded run, not a refusal. `attemptMismatch` is terminal: the pod
+  // records the refusal and executes no further stage.
+  reviewAttempt?: import("./lib/attempt.ts").ReviewAttempt;
+  attemptMismatch?: boolean;
 };
 
 export type StageTimingRow = {
