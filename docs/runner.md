@@ -1382,11 +1382,16 @@ of [workflow-contract.md](./workflow-contract.md). The inventory covers:
 
 The freeze point is the `scope` sub-stage (BOOP-358): it establishes the
 diff range and the changed-file set every later stage reads. Values
-captured at or before it are frozen for the run. Every sub-stage after
-`scope` and every macro stage after `sniff` declares the inputs it may
-read in `FREEZE_MANIFEST`; the contract test scans each stage's
-implementation, follows the declared environment/resource readers, and
-fails on an input the manifest does not name.
+captured at or before it are frozen for the run. The decision switches
+and thresholds are not captured: the decision gate reads them at request
+time, so they are live inputs and appear in the gap list below. Every
+sub-stage after `scope` and every macro stage after `sniff` declares the
+inputs it may read in `FREEZE_MANIFEST`; the contract test scans each
+stage's implementation for direct environment reads and for calls to the
+environment/resource readers declared in `STAGE_ENV_READERS` and
+`STAGE_RESOURCE_READERS`, and fails on an input the manifest does not
+name. The scan does not follow a helper's body, so a new helper that
+reads prompt-feeding data must be added to those maps.
 
 Inputs marked `frozen: false` are read live after the freeze. They are
 not hidden: `KNOWN_GAPS` names each one and its owner — run-level

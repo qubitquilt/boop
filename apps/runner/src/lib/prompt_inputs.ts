@@ -20,7 +20,8 @@
 //      inputs it may read. Its implementation is scanned for direct
 //      environment reads and for calls to the helpers named in
 //      `STAGE_ENV_READERS` / `STAGE_RESOURCE_READERS`; an input outside
-//      the stage's manifest fails the suite.
+//      the stage's manifest fails the suite. The scan does not follow a
+//      helper's body, so a new reader must be added to those maps.
 //
 // "Frozen" means the value is captured before the review sub-workflow
 // reaches `scope` (loadConfig, the handshake, or the fetch stage) and
@@ -288,9 +289,12 @@ const MODEL_CALL_INPUTS = [
 
 /**
  * Helpers that read the environment at stage time. A stage body that
- * calls one of these inherits its env inputs; a new helper that reads
- * `deps.env` must be added here or the contract test fails with the
- * helper's name.
+ * calls one of these inherits its env inputs. A new helper that
+ * receives `deps.env` from a stage body must be added here, or the
+ * contract test fails with the helper's name. A helper that reads
+ * `process.env` without receiving it from the stage is not visible to
+ * the stage scan; the global inventory check still classifies the
+ * variable, and the helper should be added here to attribute it.
  */
 export const STAGE_ENV_READERS: Readonly<Record<string, readonly string[]>> = {
   classifyFn: MODEL_CALL_INPUTS,

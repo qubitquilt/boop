@@ -7,9 +7,13 @@
 //   - every environment read in `src/` is classified (prompt input, or
 //     deliberately not one);
 //   - every feature flag the runner consumes is in the inventory;
-//   - every post-freeze stage has a manifest, and its implementation
-//     does not read an input the manifest does not name;
+//   - every post-freeze stage has a manifest, and its direct environment
+//     reads and declared reader calls stay inside it;
 //   - every live (non-frozen) input has a known gap with an owner.
+//
+// The stage scan is intentionally shallow: it does not follow a helper
+// body, so a new reader must be added to STAGE_ENV_READERS or
+// STAGE_RESOURCE_READERS to be attributed to a stage.
 //
 // The document and the code are checked in both directions so neither
 // can move alone.

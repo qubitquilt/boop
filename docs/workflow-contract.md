@@ -266,9 +266,11 @@ The review sub-workflow has a freeze point: the `scope` sub-stage,
 which establishes the diff range and the changed-file set every later
 stage reads. Prompt-feeding data captured at or before that point —
 the PR coordinates and narrative, the tenant prompt documents, the
-resolved feature flags, the run model, the decision thresholds, and
-the wall-clock budgets — is threaded through `Ctx`/`State` and does not
-move for the rest of the run.
+resolved feature flags, the run model, and the wall-clock budgets — is
+threaded through `Ctx`/`State` and does not move for the rest of the
+run. The decision switches and thresholds are the exception: the
+decision gate reads them at request time, so they stay live and appear
+as known gaps below.
 
 After the freeze, a stage may read a prompt-feeding input only if the
 stage's manifest names it. The manifest is `FREEZE_MANIFEST` in
@@ -283,9 +285,18 @@ undocumented one: `KNOWN_GAPS` names the input and the owner who has to
 make it attributable (or who deliberately keeps it live). The contract
 is executable in `apps/runner/src/lib/prompt_inputs.test.ts`. It fails
 when a new environment read is unclassified, when a feature flag is
-missing from the inventory, when a post-freeze stage reads an input its
-manifest does not name, or when a live input has no owner. The
-inventory is the gap list for ADR-WORKFLOW-B-01 §6; a future
+missing from the inventory, when a post-freeze stage's directly visible
+read is outside its manifest, or when a live input has no owner.
+
+The stage scan is deliberately bounded. It sees a stage's direct
+environment references and calls to the readers listed in
+`STAGE_ENV_READERS` and `STAGE_RESOURCE_READERS`; it does not follow a
+helper's body. A new helper that reads prompt-feeding data must be
+added to those maps, or its reads are invisible to the manifest check.
+The global environment inventory still classifies the variable, so the
+gap is named even when the stage attribution is not.
+
+The inventory is the gap list for ADR-WORKFLOW-B-01 §6; a future
 frozen-input manifest records the values this contract names.
 
 ## The conformance table
