@@ -260,19 +260,70 @@ fields, and a stage that exists in one exists in the other. The shared
 construction: both consoles render the same component, so a stage one
 shows the other shows too.
 
+### C10 — Frozen prompt inputs
+
+The review sub-workflow has a freeze point: the `scope` sub-stage,
+which establishes the diff range and the changed-file set every later
+stage reads. Prompt-feeding data captured at or before that point —
+the PR coordinates and narrative, the tenant prompt documents, the
+resolved feature flags, the run model, and the wall-clock budgets — is
+threaded through `Ctx`/`State` and does not move for the rest of the
+run. The decision switches and thresholds are the exception: the
+decision gate reads them at request time, so they stay live and appear
+as known gaps below.
+
+After the freeze, a stage may read a prompt-feeding input only if the
+stage's manifest names it. The manifest is `FREEZE_MANIFEST` in
+`apps/runner/src/lib/prompt_inputs.ts`, over the inventory in the same
+file: every environment read classified as prompt, model, decision, or
+budget; every runner feature flag; the repository config the run reads;
+and the runtime-mounted skill resources. A macro stage after `sniff`
+and every sub-stage after `scope` is in the manifest.
+
+An input read live after the freeze is a **known gap**, not an
+undocumented one: `KNOWN_GAPS` names the input and the owner who has to
+make it attributable (or who deliberately keeps it live). The contract
+is executable in `apps/runner/src/lib/prompt_inputs.test.ts`. It fails
+when a new environment read is unclassified, when a feature flag is
+missing from the inventory, when a post-freeze stage's directly visible
+read is outside its manifest, or when a live input has no owner.
+
+The stage scan is deliberately bounded. It sees a stage's direct
+environment references and calls to the readers listed in
+`STAGE_ENV_READERS` and `STAGE_RESOURCE_READERS`; it does not follow a
+helper's body. An unregistered helper's read is therefore invisible to
+the stage manifest check. The global inventory and gap checks do not
+depend on stage registration, but they apply only to the reads the
+scanner recognizes: direct `env.NAME` property reads and literal
+`env["NAME"]` keys. A computed key (`process.env[name]`,
+`env[envModelKey(role)]`) is invisible to classification and to the
+stage scan; `COMPUTED_ENV_ACCESS` enumerates every computed read, and
+the contract test fails when one is not listed, when its count changes,
+or when its prompt names are not covered by `PROMPT_INPUTS` (non-prompt
+names must be covered by `NON_PROMPT_ENV`). The gap assertion requires
+every input marked live (`frozen: false`) to have a `KNOWN_GAPS` entry
+with an owner, whether or not a stage reader names it. The remaining
+assumption is the classification itself: an input marked frozen must
+really be captured before the freeze. If a helper reads it live, the
+fix is to mark it live, which puts it under the gap assertion.
+
+The inventory is the gap list for ADR-WORKFLOW-B-01 §6; a future
+frozen-input manifest records the values this contract names.
+
 ## The conformance table
 
-| Clause | What it promises                                                                                   | Implemented by     | Proved by                                                                                                                                               |
-| ------ | -------------------------------------------------------------------------------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| C1     | The stage lists are ordered and are the only source of order.                                      | BOOP-367           | `apps/runner/src/lib/workflow.contract.test.ts`                                                                                                         |
-| C2     | Every stage declares a gate, the gate is a read, and the gate matches its documented precondition. | BOOP-367           | `apps/runner/src/lib/workflow.contract.test.ts`                                                                                                         |
-| C3     | A retrigger re-runs the named stage and every stage after it.                                      | BOOP-368, BOOP-369 | `apps/runner/src/lib/workflow.contract.test.ts`                                                                                                         |
-| C4     | Stage state survives a pod death; the status marker is a mirror.                                   | BOOP-370           | `apps/runner/src/lib/workflow_state.test.ts`, `apps/runner/src/index.test.ts`, `apps/receiver/internal/store/stage_state_test.go` (lands with BOOP-370) |
-| C5     | The retry budget survives a pod death.                                                             | BOOP-373           | `apps/runner/src/lib/workflow.contract.test.ts`, `apps/runner/src/index.test.ts`                                                                        |
-| C6     | Each stage is observable on its own: state, artifacts, telemetry.                                  | BOOP-372           | `apps/runner/src/lib/artifacts.test.ts`, `apps/receiver/internal/webhook/stage_observable_test.go`                                                      |
-| C7     | A stage's completion is a verdict, and jev can evaluate it.                                        | BOOP-371           | `apps/runner/src/lib/decisions.new.test.ts`                                                                                                             |
-| C8     | Full workflow failures stay rare: the closed set is small and fixed.                               | BOOP-367           | `apps/runner/src/lib/workflow.contract.test.ts`                                                                                                         |
-| C9     | The consoles show the stages, their status, and their artifacts.                                   | BOOP-374, BOOP-375 | `e2e-codecept/admin_test.js`, `e2e-codecept/tenant_pages_test.js`                                                                                       |
+| Clause | What it promises                                                                                                     | Implemented by     | Proved by                                                                                                                                               |
+| ------ | -------------------------------------------------------------------------------------------------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| C1     | The stage lists are ordered and are the only source of order.                                                        | BOOP-367           | `apps/runner/src/lib/workflow.contract.test.ts`                                                                                                         |
+| C2     | Every stage declares a gate, the gate is a read, and the gate matches its documented precondition.                   | BOOP-367           | `apps/runner/src/lib/workflow.contract.test.ts`                                                                                                         |
+| C3     | A retrigger re-runs the named stage and every stage after it.                                                        | BOOP-368, BOOP-369 | `apps/runner/src/lib/workflow.contract.test.ts`                                                                                                         |
+| C4     | Stage state survives a pod death; the status marker is a mirror.                                                     | BOOP-370           | `apps/runner/src/lib/workflow_state.test.ts`, `apps/runner/src/index.test.ts`, `apps/receiver/internal/store/stage_state_test.go` (lands with BOOP-370) |
+| C5     | The retry budget survives a pod death.                                                                               | BOOP-373           | `apps/runner/src/lib/workflow.contract.test.ts`, `apps/runner/src/index.test.ts`                                                                        |
+| C6     | Each stage is observable on its own: state, artifacts, telemetry.                                                    | BOOP-372           | `apps/runner/src/lib/artifacts.test.ts`, `apps/receiver/internal/webhook/stage_observable_test.go`                                                      |
+| C7     | A stage's completion is a verdict, and jev can evaluate it.                                                          | BOOP-371           | `apps/runner/src/lib/decisions.new.test.ts`                                                                                                             |
+| C8     | Full workflow failures stay rare: the closed set is small and fixed.                                                 | BOOP-367           | `apps/runner/src/lib/workflow.contract.test.ts`                                                                                                         |
+| C9     | The consoles show the stages, their status, and their artifacts.                                                     | BOOP-374, BOOP-375 | `e2e-codecept/admin_test.js`, `e2e-codecept/tenant_pages_test.js`                                                                                       |
+| C10    | Every prompt/model/decision/budget input is inventoried, and every post-freeze stage names the live inputs it reads. | #1002              | `apps/runner/src/lib/prompt_inputs.test.ts`                                                                                                             |
 
 A clause whose proof has not landed yet names the ticket that lands it.
 The proof column is not a promise that the file exists today.
@@ -287,6 +338,13 @@ apart. Edit both in the same commit.
 {
   "contractVersion": 1,
   "failureModes": ["closed", "forward"],
+  "freeze": {
+    "ticket": "#1002",
+    "stage": "scope",
+    "manifestFile": "apps/runner/src/lib/prompt_inputs.ts",
+    "proof": "apps/runner/src/lib/prompt_inputs.test.ts",
+    "clause": "C10"
+  },
   "preconditions": {
     "always": {
       "subject": null,
@@ -568,6 +626,11 @@ apart. Edit both in the same commit.
       "id": "C9",
       "title": "Stage visualization",
       "tickets": ["BOOP-374", "BOOP-375"]
+    },
+    {
+      "id": "C10",
+      "title": "Frozen prompt inputs",
+      "tickets": ["#1002"]
     }
   ]
 }

@@ -1355,6 +1355,65 @@ as a local override. Otherwise it reads the App private key from
 `mintInstallationToken` with the App and installation IDs before cloning.
 It never reads the runner-config ConfigMap or skill registry.
 
+### Prompt-input inventory and the freeze contract
+
+A review prompt, its model, its decision thresholds, and its wall-clock
+budget are decided by inputs from four places: the Job environment, the
+tenant feature flags the receiver resolves into `BOOP_FEATURE_FLAGS_JSON`,
+the repository at `PR_HEAD_SHA`, and the runner-config ConfigMap mount.
+The owned inventory is `lib/prompt_inputs.ts`; the contract is clause C10
+of [workflow-contract.md](./workflow-contract.md). The inventory covers:
+
+- **Environment reads** that affect a prompt, model choice, decision
+  threshold, or budget — every one is classified, and a new `BOOP_*`
+  read that is not classified fails the contract test. The table above
+  remains the operator-facing reference for the Job-template vars.
+- **Feature flags** — every key in `RUNNER_FEATURE_FLAG_KEYS` is listed,
+  and the list is checked against the code.
+- **Repository config** — `.boop/review.yaml`, `AGENTS.md`, nested
+  `SKILL.md` files, `.boop/skills/`, the CI artifact, and
+  `.boop/setup.yaml`. These are pinned by the clone at `PR_HEAD_SHA`.
+- **Runtime-mounted skill resources** — `SKILL.md`, the review lens
+  files and `_contract.md`, `resources/persona.md`, `agents.yaml`, the
+  polisher/fixer/retro agent files, and the per-language rules.
+- **Durable stores** the later stages read — the PR narrative and prior
+  findings, mined rules, risk areas, provenance, and the rolling
+  learnings document.
+
+The freeze point is the `scope` sub-stage (BOOP-358): it establishes the
+diff range and the changed-file set every later stage reads. Values
+captured at or before it are frozen for the run. The decision switches
+and thresholds are not captured: the decision gate reads them at request
+time, so they are live inputs and appear in the gap list below. Every
+sub-stage after `scope` and every macro stage after `sniff` declares the
+inputs it may read in `FREEZE_MANIFEST`; the contract test scans each
+stage's implementation for direct environment reads and for calls to the
+environment/resource readers declared in `STAGE_ENV_READERS` and
+`STAGE_RESOURCE_READERS`, and fails on an input the manifest does not
+name. The scan does not follow a helper's body, so a new helper that
+reads prompt-feeding data must be added to those maps for the read to
+be attributed to the stage. The scanner recognizes direct `env.NAME`
+reads and literal `env["NAME"]` keys only, including keys split across
+lines; a computed key (`process.env[name]`) is invisible to it and is
+enumerated in `COMPUTED_ENV_ACCESS`, which fails the test when a
+computed read is unlisted, its count changes, or its prompt names are
+not covered by `PROMPT_INPUTS` (non-prompt names by `NON_PROMPT_ENV`).
+The gap list is independent of stage registration: every input marked
+`frozen: false` requires a `KNOWN_GAPS` entry, so mark an input live
+when a helper reads it after the freeze.
+
+Inputs marked `frozen: false` are read live after the freeze. They are
+not hidden: `KNOWN_GAPS` names each one and its owner — run-level
+selection overrides, chunk budgets, the decision switches and threshold,
+the adversary/checkpoint switches, the provider profile and model
+fallbacks, the mounted skill catalog, the learnings document, and the
+durable stores. The inventory is the Phase 0 gap list for
+ADR-WORKFLOW-B-01 §6; recording those values in a replayable
+frozen-input manifest is the follow-on work.
+
+The proof is `lib/prompt_inputs.test.ts`; it runs with the rest of the
+runner suite (`make -C apps/runner test`).
+
 ## Lifecycle (`main`)
 
 `run()` walks seven macro stages (`STAGES` in `lib/workflow.ts`):

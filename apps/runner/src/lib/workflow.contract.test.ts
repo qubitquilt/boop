@@ -572,7 +572,7 @@ test("every clause has a section in the prose", () => {
 test("the clause set is the one the document describes", () => {
   assert.deepEqual(
     contract.clauses.map((c) => c.id),
-    ["C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9"],
+    ["C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "C10"],
   );
 });
 
@@ -583,7 +583,7 @@ test("every clause names the ticket that implements it", () => {
       `${clause.id} must name at least one ticket`,
     );
     for (const ticket of clause.tickets) {
-      assert.match(ticket, /^BOOP-\d+$/, `${clause.id}: ${ticket} is not a ticket id`);
+      assert.match(ticket, /^(?:BOOP-\d+|#\d+)$/, `${clause.id}: ${ticket} is not a ticket id`);
     }
   }
 });
