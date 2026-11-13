@@ -54,15 +54,49 @@ facts below do not apply.
   never in a temp dir.
 - API-created sessions must NOT set a `model` field (`openrouter/auto`
   does not resolve for them: `provider.no-route`). Omit it; the
-  workspace default chain routes. Proven routers have included
-  `minimax/minimax-m2.7`, `deepseek/deepseek-v4-pro`,
-  `openai/gpt-6.1-terra` — never pin, read the routed model off the
-  messages.
+  workspace default chain routes, then read the routed model from the
+  session messages. This is separate from subagent calls: honor an
+  explicit operator model constraint for `subagent` tool calls, resolve
+  the requested model through model discovery, and pass that exact model
+  only to the subagent call. Do not transfer a subagent constraint to
+  API-created implementation sessions.
+- After a pod restart, re-detect toolchain paths, Postgres availability,
+  queue wrapper, and current worktrees. `/tmp` is disposable; never copy
+  a previous wave's temporary paths or assume its processes survived.
 - `kaneo task view` returns `.status` as a plain string (`to-do`) —
   not an object. Subtasks, relations, and links are embedded in the
   same payload.
 
 ## Dispatch mechanics (verified recipes)
+
+### Preflight and idempotency
+
+Before creating anything for a ticket:
+
+1. Read the ticket body and its relations in Kaneo. Check gates and
+   dependencies against landed code/PR state, not titles. Read the root
+   `AGENTS.md`, `docs/agents/change-discipline.md`, the relevant
+   `docs/development.md` impact row, and each owning surface README before
+   writing the brief. The brief must carry the full ticket body and its
+   verbatim exit criterion.
+2. Inspect the ticket's existing board comments, linked PRs, branches,
+   worktrees, and sessions. Reuse/recover an existing ticket session;
+   never dispatch a second implementation for the same ticket.
+3. Perform branch → worktree → switch → verify → session → prompt in that
+   order for one ticket. Do not parallelize create calls for one ticket:
+   the worktree endpoint is not idempotent and a retry can return a
+   suffixed directory. If an API call times out or its response is
+   ambiguous, inspect the server/session/worktree state before retrying.
+   Persist each returned branch, exact worktree path, and session id as
+   soon as it is known.
+4. Before prompting, assert that the returned worktree is the intended
+   one, `git status -sb` names the expected branch (not detached), and
+   there are no unexpected changes. If the endpoint returned a suffixed
+   path or another session already exists, stop and reconcile; do not
+   prompt either worktree blindly.
+5. After the prompt, verify liveness from the newest message and the
+   worktree diff. Only then update Kaneo to `in-progress`. Once a PR is
+   open, move it to `in-review` and record the PR URL on the board.
 
 ```sh
 # 1. Branch — must pre-exist; unset upstream so the branch doesn't track main
@@ -137,15 +171,15 @@ orchestrator before another command receives the database slot.
 ### Receiver database queue
 
 Before dispatching receiver work, identify the shared Postgres
-instance without printing private DSNs. Assign one queue and one
-absolute lock-wrapper path to it across all sessions and worktrees,
-including overlapping waves. The wrapper must pin one absolute
-lock-file path internally, independent of the caller's working
+instance without printing private DSNs. Confirm the wrapper owner has
+assigned one wrapper and registry to that instance across all sessions
+and worktrees, including overlapping waves. The wrapper must pin one
+absolute lock-file path internally, independent of the caller's working
 directory. Do not copy the wrapper or derive a lock from a worktree.
 Different schemas or database names on the same instance still share
-capacity. Verify the wrapper meets the output contract below before
-dispatch; an older wave wrapper may need its owner to update it.
-Do not commit the wrapper or lock.
+capacity. Conformance failure, a missing/invalid registry, or an unknown
+live-process state blocks dispatch; reconcile with the owner rather than
+repairing state by assumption. Do not commit the wrapper or lock.
 
 The queue records scheduled commands; the OS lock grants exclusive
 execution. Queue wait measures time waiting to acquire that lock.
@@ -235,9 +269,20 @@ An interrupted wrapper may also leave no result: reconcile its
 processes and report validation incomplete. A zero child status alone
 does not prove database tests ran; inspect output for skips and setup failures.
 
+The wrapper is an externally owned orchestration artifact, not a repo
+implementation task. The orchestrator may use only a wrapper assigned by
+its owner for this Postgres instance; do not write, copy, replace, or
+"temporarily" improvise one from this skill. If no owner-approved wrapper
+and valid shared registry are available, stop receiver-test dispatch and
+ask the owning orchestrator/maintainer to provide them. Do not create a
+new registry until any missing/invalid state has been reconciled with live
+wrapper and child processes.
+
 Before dispatch, run this conformance check against the assigned wrapper.
-It executes only synthetic children, not database tests; it still joins
-the shared lock queue. These synthetic probes are the sole exception
+Resolve the actual Python interpreter first; do not assume `python3` is on
+`PATH`. Put its absolute path and wrapper path in every relevant brief.
+The check executes only synthetic children, not database tests; it still
+joins the shared lock queue. These synthetic probes are the sole exception
 to per-request registry registration: they never access Postgres and
 run serially under the orchestrator's session. The registry is not an
 exhaustive process list. If the check is interrupted, the orchestrator
@@ -371,24 +416,40 @@ not patience.
   gh api repos/qubitquilt/boop/pulls/<n>/comments --jq '.[] | {path, line, body}'
   ```
 
-  Route findings into the owning session as a numbered fix list; push
-  to the same branch. Merge-ready = CI green
-  (`gh pr view <n> --json statusCheckRollup`) and no "Changes
-  requested" verdict. Findings that flag deliberate behavior become
-  follow-up tickets or board comments — never silent diffs.
+  Read the inline comments (`gh api repos/qubitquilt/boop/pulls/<n>/comments`)
+  and review verdict separately; `COMMENTED` with an empty review body can
+  still carry blocking findings. Classify every finding as fix or decline
+  with evidence/reason before routing a numbered list to the owning session.
+  Push fixes to the same branch and rerun the relevant focused checks.
+  Findings that flag deliberate behavior become follow-up tickets or board
+  comments — never silent diffs or unrecorded declines. Merge-ready = CI
+  green (`gh pr view <n> --json statusCheckRollup`) and no "Changes
+  requested" verdict.
 
 - **Landing**: merge happens on the maintainer's word (often the
-  maintainer merges directly). On merge: verify in code
-  (`git fetch origin && git grep <feature> origin/main -- <paths>`),
-  then close out — `kaneo task status BOOP-NNN done` plus a closeout
-  comment (merge commit, what ran, what did NOT run, where a
-  live-only exit criterion will be observed). If the exit criterion is
-  live-production and the maintainer wants evidence first, hold at
-  `in-review` with a note instead. Then clean up:
+  maintainer merges directly). After merge, verify the feature in landed
+  code (`git fetch origin && git grep <feature> origin/main -- <paths>`),
+  verify PR state/merge SHA, and verify the ticket's exit criterion. Then
+  set Kaneo to `done` and post a closeout comment with the PR/merge commit,
+  exact checks and results, what did NOT run, and where any live-only exit
+  criterion will be observed. Do not infer that work is complete from a
+  merged PR alone. If production evidence is still required, keep the
+  ticket `in-review` with the remaining evidence and owner named. Only
+  after closeout, inspect `git worktree list` and the exact ticket
+  worktree's status; remove that worktree/branch only if it is clean and
+  no session or user work still owns it. A remote branch may already be
+  auto-deleted. Never force-remove unrelated or dirty worktrees.
 
   ```sh
-  git worktree remove <worktree> && git branch -D <branch>   # squash merges need -D
-  git push origin --delete <branch>                          # unless auto-deleted
+  git fetch origin
+  git grep <feature> origin/main -- <paths>
+  git worktree list
+  git -C <ticket-worktree> status --short
+  # Remove only the verified, clean ticket worktree and local branch.
+  git worktree remove <ticket-worktree>
+  git branch -D <branch>   # squash merges need -D; only after confirming safe
+  # Delete the remote branch only if it still exists and was not auto-deleted.
+  git push origin --delete <branch>
   ```
 
 ### 5. Keep the board honest
