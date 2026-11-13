@@ -293,13 +293,18 @@ environment references and calls to the readers listed in
 `STAGE_ENV_READERS` and `STAGE_RESOURCE_READERS`; it does not follow a
 helper's body. An unregistered helper's read is therefore invisible to
 the stage manifest check. The global inventory and gap checks do not
-depend on stage registration: the scan requires every read variable to
-be classified, and the gap assertion requires every input marked live
-(`frozen: false`) to have a `KNOWN_GAPS` entry with an owner, whether or
-not a stage reader names it. The remaining assumption is the
-classification itself: an input marked frozen must really be captured
-before the freeze. If a helper reads it live, the fix is to mark it
-live, which puts it under the gap assertion.
+depend on stage registration, but they apply only to the reads the
+scanner recognizes: direct `env.NAME` property reads and literal
+`env["NAME"]` keys. A computed key (`process.env[name]`,
+`env[envModelKey(role)]`) is invisible to classification and to the
+stage scan; `COMPUTED_ENV_ACCESS` enumerates every computed read with a
+reason, and the contract test fails when one is not listed. The gap
+assertion requires every input marked live (`frozen: false`) to have a
+`KNOWN_GAPS` entry with an owner, whether or not a stage reader names
+it. The remaining assumption is the classification itself: an input
+marked frozen must really be captured before the freeze. If a helper
+reads it live, the fix is to mark it live, which puts it under the gap
+assertion.
 
 The inventory is the gap list for ADR-WORKFLOW-B-01 §6; a future
 frozen-input manifest records the values this contract names.

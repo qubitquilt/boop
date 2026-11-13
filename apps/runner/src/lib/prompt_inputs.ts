@@ -13,7 +13,10 @@
 //
 //   1. Every environment read in the runner's source is classified
 //      here, as a review input or as deliberately not one. A new
-//      BOOP_* read that is not classified fails the suite.
+//      BOOP_* read that is not classified fails the suite. The scan
+//      recognizes direct property reads and literal bracket keys;
+//      computed-key reads are enumerated in `COMPUTED_ENV_ACCESS` and
+//      fail the suite when one is not listed.
 //   2. Every feature flag the runner consumes is listed, and the list
 //      is checked against `RUNNER_FEATURE_FLAG_KEYS`.
 //   3. Every sub-stage after the freeze point (`scope`) declares the
@@ -56,6 +59,105 @@ export type PromptInput = {
 
 /** The sub-stage after which prompt-feeding data is frozen. */
 export const FREEZE_STAGE_ID = "scope";
+
+/**
+ * A computed-key environment access (`process.env[name]`,
+ * `env[envModelKey(role)]`). The global scan cannot turn the expression
+ * into a variable name, so these are enumerated here instead. The
+ * contract test fails when a computed read is not listed, or when a
+ * listed count no longer matches the source.
+ */
+export type ComputedEnvAccess = {
+  /** Path relative to apps/runner/src. */
+  file: string;
+  /** The source expression between the brackets. */
+  expression: string;
+  /** How many read occurrences the source has. */
+  count: number;
+  /** Why it cannot affect a review prompt, or which family covers it. */
+  reason: string;
+};
+
+export const COMPUTED_ENV_ACCESS: readonly ComputedEnvAccess[] = [
+  {
+    file: "bench-adapter.ts",
+    expression: "name",
+    count: 2,
+    reason:
+      "The bench harness reads RB_*/bench-only variables; it is not a product review input.",
+  },
+  {
+    file: "lib/agents_config.ts",
+    expression: "envModelKey(role)",
+    count: 1,
+    reason:
+      "Reads BOOP_AGENT_<ROLE>_MODEL, covered by the BOOP_AGENT_* inventory family.",
+  },
+  {
+    file: "lib/agents_config.ts",
+    expression: "envTempKey(role)",
+    count: 1,
+    reason:
+      "Reads BOOP_AGENT_<ROLE>_TEMPERATURE, covered by the BOOP_AGENT_* inventory family.",
+  },
+  {
+    file: "lib/agents_config.ts",
+    expression: "envExpertModelKey(name)",
+    count: 1,
+    reason:
+      "Reads BOOP_AGENT_EXPERT_<NAME>_MODEL, covered by the BOOP_AGENT_* inventory family.",
+  },
+  {
+    file: "lib/agents_config.ts",
+    expression: "envExpertTempKey(name)",
+    count: 1,
+    reason:
+      "Reads BOOP_AGENT_EXPERT_<NAME>_TEMPERATURE, covered by the BOOP_AGENT_* inventory family.",
+  },
+  {
+    file: "lib/cache-prep.ts",
+    expression: "name",
+    count: 1,
+    reason: "Toolchain cache-directory names; not a review input.",
+  },
+  {
+    file: "lib/config.ts",
+    expression: "name",
+    count: 1,
+    reason: "The required-env loop; not a review input.",
+  },
+  {
+    file: "lib/decisions/policy.ts",
+    expression: "decisionEnvKey(name)",
+    count: 1,
+    reason:
+      "Reads BOOP_DECISION_<NAME>, covered by the BOOP_DECISION_<NAME> inventory entry.",
+  },
+  {
+    file: "lib/llm/provider.ts",
+    expression: "varName",
+    count: 1,
+    reason: "Provider credential lookup; not a review input.",
+  },
+  {
+    file: "lib/opencode/global-dirs.ts",
+    expression: "name",
+    count: 1,
+    reason: "XDG/OpenCode host directory defaults; not a review input.",
+  },
+  {
+    file: "lib/tokenade_cli.ts",
+    expression: "name",
+    count: 1,
+    reason: "The child-process env allowlist (TOKENADE_* paths); not a review input.",
+  },
+  {
+    file: "lib/tools.ts",
+    expression: "name",
+    count: 1,
+    reason: "The toolchain cache env allowlist; not a review input.",
+  },
+];
 
 const env = (
   id: string,

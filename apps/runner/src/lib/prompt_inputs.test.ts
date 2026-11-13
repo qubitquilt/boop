@@ -5,7 +5,8 @@
 // executable:
 //
 //   - every environment read in `src/` is classified (prompt input, or
-//     deliberately not one);
+//     deliberately not one); computed-key reads are enumerated
+//     explicitly because the classifier cannot see their names;
 //   - every feature flag the runner consumes is in the inventory;
 //   - every post-freeze stage has a manifest, and its direct environment
 //     reads and declared reader calls stay inside it;
@@ -29,6 +30,7 @@ import path from "node:path";
 import { REVIEW_SUB_STAGES, STAGES } from "./workflow.ts";
 import { RUNNER_FEATURE_FLAG_KEYS } from "./flags.ts";
 import {
+  COMPUTED_ENV_ACCESS,
   FREEZE_MANIFEST,
   FREEZE_STAGE_ID,
   INDIRECT_ENV_READS,
@@ -148,6 +150,27 @@ function scannedEnvNames(): Map<string, string[]> {
       const files = found.get(name) ?? [];
       files.push(path.relative(SRC_ROOT, file));
       found.set(name, files);
+    }
+  }
+  return found;
+}
+
+/** Computed-key environment reads, keyed by source path + expression. */
+function computedEnvReads(): Map<string, number> {
+  const found = new Map<string, number>();
+  const pattern = /(?:process\.env|(?:deps\.)?env)\s*\[([^\]\n]+)\]/g;
+  for (const { file, text } of SOURCES) {
+    const rel = path.relative(SRC_ROOT, file);
+    for (const match of text.matchAll(pattern)) {
+      const expression = match[1]!.trim();
+      const at = match.index ?? 0;
+      const after = text.slice(at + match[0].length);
+      const before = text.slice(Math.max(0, at - 12), at);
+      // A write or delete is not a read; the inventory classifies reads.
+      if (/^\s*=(?!=)/.test(after)) continue;
+      if (/\bdelete\s*$/.test(before)) continue;
+      const key = `${rel}\u0000${expression}`;
+      found.set(key, (found.get(key) ?? 0) + 1);
     }
   }
   return found;
@@ -330,6 +353,39 @@ describe("the prompt-input inventory classifies every source read", () => {
           `${id} is exempted as non-prompt but nothing in src reads it`,
         );
       }
+    }
+  });
+
+  it("every computed-key environment read is explicitly enumerated", () => {
+    const found = computedEnvReads();
+    const listed = new Map(
+      COMPUTED_ENV_ACCESS.map((access) => [
+        `${access.file}\u0000${access.expression}`,
+        access,
+      ]),
+    );
+    for (const [key, count] of found) {
+      const [file, expression] = key.split("\u0000");
+      const access = listed.get(key);
+      assert.ok(
+        access,
+        `${file} reads a computed env key "${expression}" but it is not in COMPUTED_ENV_ACCESS. Add it there with a reason.`,
+      );
+      assert.equal(
+        count,
+        access.count,
+        `${file} "${expression}": the computed read count changed; update COMPUTED_ENV_ACCESS.`,
+      );
+    }
+    for (const [key, access] of listed) {
+      assert.ok(
+        found.has(key),
+        `${access.file} "${access.expression}" is listed in COMPUTED_ENV_ACCESS but is no longer read.`,
+      );
+      assert.ok(
+        access.reason.trim().length > 0,
+        `${access.file} "${access.expression}" needs a reason.`,
+      );
     }
   });
 
