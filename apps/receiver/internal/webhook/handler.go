@@ -309,6 +309,18 @@ type tenantRepoReader interface {
 	GetTenantRepo(ctx context.Context, tenantID, owner, name string) (store.TenantRepo, error)
 }
 
+// runReader is the read half of the runs store the same-SHA dedupe
+// consults (BOOP-510/511). Same shape as pendingReviewReader: a seam in
+// the store shape, not an abstraction — *store.Store satisfies it
+// directly, production leaves the Handler field nil and reads through
+// store, and only the tests that pin the fail-closed arms substitute
+// anything. The write half of the dedupe path (UpsertRun,
+// CountRerunJobsForSHA) stays on the concrete store: a failed write is
+// already fatal to the submission.
+type runReader interface {
+	GetRun(ctx context.Context, id string) (store.Run, error)
+}
+
 type Handler struct {
 	cfg      Config
 	logger   *slog.Logger
@@ -342,6 +354,11 @@ type Handler struct {
 	// empty-means-no-change guard, not the seam, decides what a
 	// conflicting row keeps.
 	tenantRepoReads tenantRepoReader
+	// runReads is the read seam over runs for the same-SHA dedupe
+	// (BOOP-510/511). nil falls back to store, same contract as
+	// pendingReads; a faulting reader pins the fail-closed arms
+	// without closing the database the handler's other reads share.
+	runReads runReader
 	// sessions mints the BOOP-23 / BOOP-24 session
 	// JWTs. Must be the same instance the auth package's
 	// handlers + middleware hold: the logout revocation
@@ -1615,8 +1632,13 @@ func (h *Handler) claimJobSlotMode(ctx context.Context, delivery, owner, repo st
 		writeAck(w, "duplicate", jobName, delivery)
 		return false, "succeeded"
 	}
+	// The durable row check runs before the failed-Job delete on
+	// purpose: a terminal canonical row means the delivery is a
+	// duplicate, and deleting the failed Job would discard the only
+	// pod-side evidence for a run whose row is already finished.
 	if checkRunRow && h.store != nil {
-		prior, err := h.store.GetRun(ctx, jobName)
+		read, _ := h.runRead()
+		prior, err := read.GetRun(ctx, jobName)
 		if err != nil && !errors.Is(err, store.ErrUnknownRun) {
 			// Fail closed: a store hiccup must not read as "no
 			// prior run" and let a late redelivery submit over
@@ -1635,13 +1657,31 @@ func (h *Handler) claimJobSlotMode(ctx context.Context, delivery, owner, repo st
 	if jobStatus == "failed" {
 		// A failed Job is replaced by a fresh one;
 		// delete the dead row so the new Job can
-		// claim the name. Best-effort; if the delete
-		// fails the createJob call below will surface
-		// an AlreadyExists duplicate which the
-		// caller maps to its own wire shape.
-		_ = h.deleteJob(ctx, jobName)
+		// claim the name. Best-effort (the pre-existing
+		// contract): a delete failure surfaces as the
+		// createJob AlreadyExists race below, which the
+		// caller maps to its own wire shape. Logged so a
+		// sustained RBAC or API failure is visible
+		// instead of only inferable from that race line.
+		if err := h.deleteJob(ctx, jobName); err != nil {
+			h.logger.Warn("delete failed job before replacement",
+				"delivery", delivery, "job", jobName, "err", err)
+		}
 	}
 	return true, ""
+}
+
+// runRead resolves the same-SHA dedupe's run read: the injected reader
+// when one is wired, otherwise the concrete store. The bool reports
+// whether a reader is WIRED, not whether a read succeeded.
+func (h *Handler) runRead() (runReader, bool) {
+	if h.runReads != nil {
+		return h.runReads, true
+	}
+	if h.store == nil {
+		return nil, false
+	}
+	return h.store, true
 }
 
 // replyDuplicateReview posts a short PR comment explaining why a same-SHA
@@ -2142,7 +2182,8 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 	// named and parented the run (the dashboard re-run, a retrigger),
 	// and a data-layer-disabled submit are untouched.
 	if h.store != nil && args.parentRunID == "" && jobName == canonicalName {
-		prior, err := h.store.GetRun(ctx, canonicalName)
+		read, _ := h.runRead()
+		prior, err := read.GetRun(ctx, canonicalName)
 		if err != nil && !errors.Is(err, store.ErrUnknownRun) {
 			// Fail closed: a store hiccup must not read as "no
 			// prior run" and hand the colliding canonical name
@@ -2155,6 +2196,11 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 				h.logger.Info("duplicate submit, canonical run already terminal",
 					"delivery", args.delivery, "prior", prior.ID, "status", prior.Status)
 				res.Outcome = outcomeDuplicate
+				// Name the run explicitly: submitJob renders the
+				// duplicate ack from JobName, not Detail, and this
+				// branch must not depend on the constructor line
+				// above staying put.
+				res.JobName = canonicalName
 				res.Detail = canonicalName
 				return res, nil
 			}

@@ -8,6 +8,7 @@ package webhook
 // row from a stale completion.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -22,7 +23,9 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	kubefake "k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
@@ -884,11 +887,25 @@ func TestBOOP511_WebhookRunningRowKeepsCrashResumePath(t *testing.T) {
 	}
 }
 
-// BOOP-511: a store error during the canonical run-row check must
+// failingRunReader faults GetRun so the fail-closed arms of the
+// same-SHA dedupe can be pinned without closing the database the
+// handler's other reads share. The seam is read-only; writes still run
+// against the real store, and the arms' contract is refusing to act on
+// an unreadable row, not skipping the write.
+type failingRunReader struct {
+	err error
+}
+
+func (f *failingRunReader) GetRun(ctx context.Context, id string) (store.Run, error) {
+	return store.Run{}, f.err
+}
+
+// BOOP-511: a run-row read error during the webhook slot check must
 // fail closed (500 and no Job), never read as "no prior row".
 func TestBOOP511_WebhookStoreErrorFailsClosed(t *testing.T) {
 	ctx := context.Background()
 	st := openTestStore(t)
+	upsertSeedTenantForHooks(t, st, "acme")
 	_, mgr := newRecordingHandlerForTest(t, recordingOpts{
 		prOwner: "acme", prRepo: "boop", prNumber: 7,
 		prHeadSHA: "aaaaaaa", prBaseRef: "main",
@@ -896,10 +913,7 @@ func TestBOOP511_WebhookStoreErrorFailsClosed(t *testing.T) {
 	kube := kubefake.NewSimpleClientset()
 	h := newHandlerWithKubeAndGH(t, kube, mgr)
 	h.store = st
-
-	if err := st.DB().Close(); err != nil {
-		t.Fatalf("close store db: %v", err)
-	}
+	h.runReads = &failingRunReader{err: errors.New("store unavailable")}
 
 	body := pullRequestBody(t, "acme", "boop", 7, "aaaaaaa", "main", "opened", nil)
 	w := httptest.NewRecorder()
@@ -915,6 +929,125 @@ func TestBOOP511_WebhookStoreErrorFailsClosed(t *testing.T) {
 	}
 	if len(jobs.Items) != 0 {
 		t.Fatalf("jobs = %d, want 0 (store error must fail closed)", len(jobs.Items))
+	}
+}
+
+// BOOP-511: the submitJobCore arm of the same fail-closed rule — a
+// prior-run read failure surfaces as an error (500 at the wrapper)
+// rather than as "no prior run".
+func TestBOOP511_SubmitJobCoreRunReadErrorFailsClosed(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+	upsertSeedTenantForHooks(t, st, "acme")
+	kube := kubefake.NewSimpleClientset()
+	h := newSubmitCoreTestHandler(st, kube)
+	h.runReads = &failingRunReader{err: errors.New("store unavailable")}
+
+	_, err := h.submitJobCore(ctx, submitJobArgs{
+		delivery:         "delivery-boop-511-core-err",
+		owner:            "acme",
+		repo:             "boop",
+		number:           7,
+		headSHA:          "aaaaaaa1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		baseRef:          "main",
+		reason:           "pull_request.synchronize.coalesced",
+		installationID:   999,
+		reviewNumber:     1,
+		verifiedTenantID: "acme",
+	})
+	if err == nil || !strings.Contains(err.Error(), "prior run lookup") {
+		t.Fatalf("err = %v, want the prior-run lookup failure surfaced", err)
+	}
+	if jobs, _ := kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{}); len(jobs.Items) != 0 {
+		t.Fatalf("jobs = %d, want 0 (a run-read failure must fail closed)", len(jobs.Items))
+	}
+}
+
+// BOOP-511: the webhook wire shape of the submitJobCore duplicate
+// branch — the case where the run turns terminal between the slot check
+// and the submit. The ack's detail must be the canonical name (the
+// wrapper renders JobName, not Detail).
+func TestBOOP511_SubmitJobDuplicateAckNamesTheCanonicalRun(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+	upsertSeedTenantForHooks(t, st, "acme")
+	if _, err := st.UpsertTenant(ctx, store.Tenant{
+		ID: "acme", DisplayName: "acme", Plan: store.PlanSolo, StorageQuotaGB: 5,
+	}); err != nil {
+		t.Fatalf("seed tenant: %v", err)
+	}
+	now := time.Now().UTC()
+	canonical := store.BuildJobName("acme", "boop", 7, "aaaaaaa1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+	if _, err := st.UpsertRun(ctx, store.Run{
+		ID: canonical, Owner: "acme", Repo: "boop", PRNumber: 7,
+		CommitSHA: "aaaaaaa1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		Status:    store.StatusSucceeded, StartedAt: now, CreatedAt: now, UpdatedAt: now,
+		TenantID: "acme",
+	}); err != nil {
+		t.Fatalf("seed terminal run: %v", err)
+	}
+
+	kube := kubefake.NewSimpleClientset()
+	h := newSubmitCoreTestHandler(st, kube)
+	w := httptest.NewRecorder()
+	created, err := h.submitJob(ctx, w, submitJobArgs{
+		delivery:         "delivery-boop-511-ack",
+		owner:            "acme",
+		repo:             "boop",
+		number:           7,
+		headSHA:          "aaaaaaa1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		baseRef:          "main",
+		reason:           "pull_request.synchronize.coalesced",
+		installationID:   999,
+		reviewNumber:     1,
+		verifiedTenantID: "acme",
+	})
+	if err != nil {
+		t.Fatalf("submitJob: %v", err)
+	}
+	if created {
+		t.Fatalf("submitJob reported a created Job; want the duplicate ack")
+	}
+	var ack struct {
+		Status string `json:"status"`
+		Detail string `json:"detail"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &ack); err != nil {
+		t.Fatalf("decode ack: %v (body=%s)", err, w.Body.String())
+	}
+	if ack.Status != "duplicate" || ack.Detail != canonical {
+		t.Fatalf("ack = %+v, want duplicate/%s", ack, canonical)
+	}
+}
+
+// BOOP-511: a failed-Job deletion error is logged and does not change
+// the submission outcome — the createJob AlreadyExists race remains the
+// backstop that maps a surviving Job to a duplicate.
+func TestBOOP511_FailedJobDeleteErrorIsLogged(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+	upsertSeedTenantForHooks(t, st, "acme")
+	canonical := store.BuildJobName("acme", "boop", 7, "aaaaaaa")
+	failedJob := newJob(canonical, "acme", "boop", 7, "aaaaaaa", time.Hour)
+	failedJob.Status.Failed = 1
+	kube := kubefake.NewSimpleClientset(failedJob)
+	kube.PrependReactor("delete", "jobs", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("etcd unavailable")
+	})
+
+	var logs bytes.Buffer
+	h := newSubmitCoreTestHandler(st, kube)
+	h.logger = slog.New(slog.NewJSONHandler(&logs, nil))
+
+	claimed, status := h.claimJobSlotMode(ctx, "delivery-boop-511-del", "acme", "boop", 7, "aaaaaaa", true, httptest.NewRecorder())
+	if !claimed || status != "" {
+		t.Fatalf("claim = (%v, %q), want the slot claimed after the failed delete", claimed, status)
+	}
+	if !strings.Contains(logs.String(), "delete failed job before replacement") {
+		t.Fatalf("delete failure not logged; logs=%s", logs.String())
+	}
+	if !strings.Contains(logs.String(), "etcd unavailable") {
+		t.Fatalf("log line does not name the delete error; logs=%s", logs.String())
 	}
 }
 
