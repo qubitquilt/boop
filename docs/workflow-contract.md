@@ -291,14 +291,15 @@ read is outside its manifest, or when a live input has no owner.
 The stage scan is deliberately bounded. It sees a stage's direct
 environment references and calls to the readers listed in
 `STAGE_ENV_READERS` and `STAGE_RESOURCE_READERS`; it does not follow a
-helper's body. A new helper that reads prompt-feeding data must be
-added to those maps, or its reads are invisible to the manifest check.
-The global environment inventory only guarantees that the variable is
-classified somewhere in the runner; it does not attribute a post-freeze
-read to a stage, and it does not create a `KNOWN_GAPS` entry. A helper
-that reads an already-inventoried variable after the freeze can remain
-invisible to both the manifest check and the gap check until the helper
-is registered.
+helper's body. An unregistered helper's read is therefore invisible to
+the stage manifest check. The global inventory and gap checks do not
+depend on stage registration: the scan requires every read variable to
+be classified, and the gap assertion requires every input marked live
+(`frozen: false`) to have a `KNOWN_GAPS` entry with an owner, whether or
+not a stage reader names it. The remaining assumption is the
+classification itself: an input marked frozen must really be captured
+before the freeze. If a helper reads it live, the fix is to mark it
+live, which puts it under the gap assertion.
 
 The inventory is the gap list for ADR-WORKFLOW-B-01 §6; a future
 frozen-input manifest records the values this contract names.

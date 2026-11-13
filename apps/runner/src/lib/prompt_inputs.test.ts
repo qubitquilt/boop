@@ -14,7 +14,8 @@
 // The stage scan is intentionally shallow: it does not follow a helper
 // body, so a new reader must be added to STAGE_ENV_READERS or
 // STAGE_RESOURCE_READERS to be attributed to a stage. Global
-// classification alone neither attributes the read nor requires a gap.
+// classification alone does not attribute the read; the gap assertion
+// still covers every input marked live.
 //
 // The document and the code are checked in both directions so neither
 // can move alone.
@@ -347,6 +348,9 @@ describe("the prompt-input inventory classifies every source read", () => {
   });
 
   it("every live input has a known gap with an owner", () => {
+    // Independent of FREEZE_MANIFEST and the reader maps: a live-
+    // classified input needs an owner even when no stage reader names
+    // it. Registration affects stage attribution, not this assertion.
     for (const input of PROMPT_INPUTS) {
       if (input.frozen) continue;
       assert.ok(

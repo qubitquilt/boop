@@ -1391,9 +1391,11 @@ stage's implementation for direct environment reads and for calls to the
 environment/resource readers declared in `STAGE_ENV_READERS` and
 `STAGE_RESOURCE_READERS`, and fails on an input the manifest does not
 name. The scan does not follow a helper's body, so a new helper that
-reads prompt-feeding data must be added to those maps; without that
-registration its post-freeze read is not attributed to the stage and
-no gap is required.
+reads prompt-feeding data must be added to those maps for the read to
+be attributed to the stage. The gap list is independent of stage
+registration: every input marked `frozen: false` requires a
+`KNOWN_GAPS` entry, so mark an input live when a helper reads it after
+the freeze.
 
 Inputs marked `frozen: false` are read live after the freeze. They are
 not hidden: `KNOWN_GAPS` names each one and its owner — run-level
