@@ -13,8 +13,9 @@ import {
   buildInputManifest,
   recordFreeze,
 } from "./freeze.ts";
+import { scopeSubStage } from "./workflow_context_stages.ts";
 import type { ArtifactsRuntime } from "./artifacts.ts";
-import type { Ctx, Deps, State } from "../types.ts";
+import type { Ctx, Deps, Overrides, State } from "../types.ts";
 
 function testDeps(files: Record<string, string>, artifacts?: Partial<ArtifactsRuntime>): Deps {
   const fs = {
@@ -36,8 +37,15 @@ function testDeps(files: Record<string, string>, artifacts?: Partial<ArtifactsRu
       return [...names].sort();
     },
   };
+  const execFile = async (_cmd: string, args: string[]) => {
+    if (args.includes("log")) return { stdout: "commit-a\ncommit-b\n", stderr: "", exitCode: 0 };
+    if (args[0] === "rev-parse") return { stdout: "base-tree-sha\n", stderr: "", exitCode: 0 };
+    return { stdout: "", stderr: "", exitCode: 0 };
+  };
   return {
     fs: fs as unknown as Deps["fs"],
+    execFile: execFile as unknown as Deps["execFile"],
+    getOctokit: () => null,
     env: {
       PR_OWNER: "acme",
       PR_REPO: "boop",
@@ -104,7 +112,9 @@ test("buildInputManifest records frozen inputs, digests resources, and names liv
     "/repo/.boop/skills/a.md": "skill a",
     "/config/SKILL.md": "orchestrator",
   });
-  const built = await buildInputManifest(testCtx(), deps, "2026-11-13T00:00:00.000Z");
+  const built = await buildInputManifest(testCtx(), deps, {
+    tokenadeIndexStats: { fileCount: 3, symbolCount: 9, dbSizeBytes: 100, indexMs: 5 },
+  }, "2026-11-13T00:00:00.000Z");
   const entries = new Map(built.manifest.entries.map((entry) => [entry.id, entry]));
 
   assert.equal(built.manifest.kind, "input");
@@ -138,13 +148,29 @@ test("buildInputManifest records frozen inputs, digests resources, and names liv
   assert.ok(setup);
   assert.equal(setup.present, false);
 
+  // Frozen durable-store inputs are represented, not silently dropped.
+  const index = entries.get("index:tokenade");
+  assert.ok(index);
+  assert.equal(index.present, true);
+  assert.equal(index.sha256.length, 64);
+  const history = entries.get("git:history");
+  assert.ok(history);
+  assert.equal(history.present, true);
+  assert.deepEqual(history.value, { commits: 2 });
+  const baseTree = entries.get("git:base-tree");
+  assert.ok(baseTree);
+  assert.equal(baseTree.present, true);
+  assert.deepEqual(baseTree.value, { tree: "base-tree-sha" });
+
   assert.ok(built.manifest.live_gaps.includes("BOOP_REVIEW_INCLUDE"));
   assert.ok(!built.manifest.live_gaps.includes("PR_OWNER"));
   assert.equal(built.digest.length, 64);
 
   // The digest is over the canonical bytes, and the same inputs hash the
   // same way.
-  const again = await buildInputManifest(testCtx(), deps, "2026-11-13T00:00:00.000Z");
+  const again = await buildInputManifest(testCtx(), deps, {
+    tokenadeIndexStats: { fileCount: 3, symbolCount: 9, dbSizeBytes: 100, indexMs: 5 },
+  }, "2026-11-13T00:00:00.000Z");
   assert.equal(again.digest, built.digest);
   assert.equal(new TextDecoder().decode(again.bytes), canonicalJson(again.manifest));
 });
@@ -194,4 +220,64 @@ test("recordFreeze is explicit when no artifact runtime is wired (#1003)", async
   const status = await recordFreeze(testCtx(), testDeps({}), state);
   assert.equal(status, null);
   assert.equal(state.freezeRecorded, true);
+});
+
+test("directory manifests name unreadable children instead of omitting them (#1003)", async () => {
+  const deps = testDeps({ "/repo/.boop/skills/ok.md": "ok" });
+  deps.fs.readdir = async (path: string) => {
+    if (path === "/repo/.boop/skills") return ["locked.md", "ok.md"];
+    throw new Error(`not a directory: ${path}`);
+  };
+  deps.fs.readFile = async (path: string) => {
+    if (path.endsWith("/ok.md")) return "ok";
+    throw new Error(`unreadable: ${path}`);
+  };
+
+  const built = await buildInputManifest(testCtx(), deps, {}, "2026-11-13T00:00:00.000Z");
+  const skills = built.manifest.entries.find((entry) => entry.id === "repo:.boop/skills");
+  assert.ok(skills);
+  assert.equal(skills.present, true);
+  assert.deepEqual(skills.files?.map((file) => file.path), ["ok.md"]);
+  assert.deepEqual(skills.unreadable, ["locked.md"]);
+});
+
+test("scopeSubStage records the resolved scope at the freeze boundary (#1003)", async () => {
+  const ctx = testCtx();
+  delete ctx.scope;
+  const recorded: { kind: string; manifest: Record<string, unknown>; scope: string | undefined }[] = [];
+  const artifacts = {
+    recordManifest: async (entry: { kind: "input" | "configuration"; bytes: Uint8Array; digest: string }) => {
+      recorded.push({
+        kind: entry.kind,
+        manifest: JSON.parse(new TextDecoder().decode(entry.bytes)) as Record<string, unknown>,
+        // The manifest must be captured after the scope is resolved, so a
+        // wiring regression cannot record a manifest with no range/files.
+        scope: (ctx.scope as { range?: string } | undefined)?.range,
+      });
+      return { verified: true, missing: false, digest: entry.digest, key: `k-${entry.kind}` };
+    },
+  };
+
+  const deps = testDeps({}, artifacts);
+  deps.execFile = (async (_cmd: string, args: string[]) => {
+    if (args.includes("--name-only")) return { stdout: "a.ts\nb.ts\n", stderr: "", exitCode: 0 };
+    if (args.includes("--numstat")) return { stdout: "1\t0\ta.ts\n2\t1\tb.ts\n", stderr: "", exitCode: 0 };
+    if (args.includes("log")) return { stdout: "commit-a\n", stderr: "", exitCode: 0 };
+    if (args[0] === "rev-parse") return { stdout: "tree-sha\n", stderr: "", exitCode: 0 };
+    return { stdout: "", stderr: "", exitCode: 0 };
+  }) as unknown as Deps["execFile"];
+
+  const state: State = {};
+  await scopeSubStage(ctx, deps, {} as Overrides, state);
+
+  assert.equal(ctx.scope?.range, "main...abc1234");
+  assert.deepEqual(ctx.scope?.changedFiles, ["a.ts", "b.ts"]);
+  assert.ok(state.freeze);
+  assert.equal(recorded.length, 2);
+  const input = recorded.find((entry) => entry.kind === "input");
+  assert.ok(input);
+  const run = input.manifest.run as { diff_range?: string; changed_files?: string[] };
+  assert.equal(input.scope, "main...abc1234");
+  assert.equal(run.diff_range, "main...abc1234");
+  assert.deepEqual(run.changed_files, ["a.ts", "b.ts"]);
 });

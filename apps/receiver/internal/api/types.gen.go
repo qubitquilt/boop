@@ -176,10 +176,10 @@ const (
 	RunEventInputStatusUnknown  RunEventInputStatus = "unknown"
 )
 
-// Defines values for RunInputManifestKind.
+// Defines values for RunManifestKind.
 const (
-	Configuration RunInputManifestKind = "configuration"
-	Input         RunInputManifestKind = "input"
+	Configuration RunManifestKind = "configuration"
+	Input         RunManifestKind = "input"
 )
 
 // Defines values for RunStageStatus.
@@ -753,7 +753,7 @@ type AdminRunWithDiagnostics struct {
 	// Manifests The freeze manifests (#1003), one per kind. blob_verified is
 	// the read-back result; blob_missing is the explicit failed
 	// recording signal, never inferred from an absent row.
-	Manifests []RunInputManifest `json:"manifests"`
+	Manifests []RunManifest `json:"manifests"`
 
 	// ModelCalls The model-call ledger (#1003), oldest first. Each entry carries
 	// the request and response digests and an explicit missing-byte
@@ -1530,12 +1530,12 @@ type RunEventsRequest struct {
 	Events []RunEventInput `json:"events"`
 }
 
-// RunInputManifest One freeze manifest (#1003). kind is `input` (the canonical
+// RunManifest One freeze manifest (#1003). kind is `input` (the canonical
 // prompt-input digest set) or `configuration` (the resolved model,
 // flag, budget, and threshold values). The digest is the SHA-256 of
 // the canonical manifest JSON; the object key is content-addressed
 // by it.
-type RunInputManifest struct {
+type RunManifest struct {
 	// BlobMissing Explicit failed-recording signal.
 	BlobMissing bool `json:"blob_missing"`
 
@@ -1546,10 +1546,10 @@ type RunInputManifest struct {
 	Digest string `json:"digest"`
 
 	// InputCount Number of top-level entries in the manifest body (input entries, or configuration sections).
-	InputCount int64                `json:"input_count"`
-	Kind       RunInputManifestKind `json:"kind"`
-	RecordedAt time.Time            `json:"recorded_at"`
-	RunId      string               `json:"run_id"`
+	InputCount int64           `json:"input_count"`
+	Kind       RunManifestKind `json:"kind"`
+	RecordedAt time.Time       `json:"recorded_at"`
+	RunId      string          `json:"run_id"`
 
 	// S3Key Empty when the upload failed.
 	S3Key      string     `json:"s3_key"`
@@ -1557,8 +1557,8 @@ type RunInputManifest struct {
 	VerifiedAt *time.Time `json:"verified_at,omitempty"`
 }
 
-// RunInputManifestKind defines model for RunInputManifest.Kind.
-type RunInputManifestKind string
+// RunManifestKind defines model for RunManifest.Kind.
+type RunManifestKind string
 
 // RunModelCall One model-call ledger row (#1003). The digests are the locally
 // computed hashes of the request and response bytes; request_missing

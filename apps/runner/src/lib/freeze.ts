@@ -40,6 +40,8 @@ export type FreezeEntry = {
   value?: unknown;
   /** File digests for a directory resource. */
   files?: ReadonlyArray<{ path: string; sha256: string; bytes: number }>;
+  /** Directory children that could not be read; their absence is explicit. */
+  unreadable?: readonly string[];
 };
 
 /** The canonical input manifest body. */
@@ -98,6 +100,7 @@ const TEXT = new TextEncoder();
 export async function buildInputManifest(
   ctx: Ctx,
   deps: Deps,
+  state: State,
   capturedAt: string,
 ): Promise<BuiltManifest<InputManifest>> {
   const entries: FreezeEntry[] = [];
@@ -117,6 +120,10 @@ export async function buildInputManifest(
     }
     if (input.source === "repo-config" || input.source === "skill-resource") {
       entries.push(await readResourceEntry(input, ctx, deps));
+      continue;
+    }
+    if (input.source === "store") {
+      entries.push(await readStoreEntry(input, ctx, deps, state));
     }
   }
   entries.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
@@ -236,7 +243,7 @@ export async function recordFreeze(
   state.freezeRecorded = true;
   const capturedAt = new Date().toISOString();
   const [input, configuration] = await Promise.all([
-    buildInputManifest(ctx, deps, capturedAt).catch((err) => {
+    buildInputManifest(ctx, deps, state, capturedAt).catch((err) => {
       deps.errlog("freeze", "input manifest build failed", {
         err: err instanceof Error ? err.message : String(err),
       });
@@ -360,6 +367,7 @@ async function readResourceEntry(
     sha256: resolved.sha256,
     bytes: resolved.bytes,
     ...(resolved.files ? { files: resolved.files } : {}),
+    ...(resolved.unreadable ? { unreadable: resolved.unreadable } : {}),
   };
   return base;
 }
@@ -369,9 +377,91 @@ type ResourceRead = {
   sha256: string;
   bytes: number;
   files?: { path: string; sha256: string; bytes: number }[];
+  unreadable?: string[];
 };
 
 const EMPTY_RESOURCE: ResourceRead = { present: false, sha256: "", bytes: 0 };
+
+/**
+ * readStoreEntry records the frozen durable inputs the inventory carries
+ * with source "store": the structural index built at fetch and the two
+ * Git-derived inputs the later stages read. They are already available at
+ * the freeze boundary, so the manifest represents them instead of leaving
+ * them out of both `entries` and `live_gaps`.
+ */
+async function readStoreEntry(
+  input: PromptInput,
+  ctx: Ctx,
+  deps: Deps,
+  state: State,
+): Promise<FreezeEntry> {
+  if (input.id === "index:tokenade") {
+    const stats = state.tokenadeIndexStats ?? null;
+    const available = deps.tokenadeIndexAvailable === true;
+    return storeEntry(input, available || stats !== null, canonicalJson({ available, stats }), stats ?? null);
+  }
+  if (input.id === "git:history") {
+    const out = await execGit(deps, ctx, [
+      "-c",
+      "core.quotePath=false",
+      "log",
+      "--no-merges",
+      "--pretty=format:%H",
+      "-n",
+      "300",
+    ]);
+    if (out === null) return storeEntry(input, false, canonicalJson({ available: false }), null);
+    const commits = out.split("\n").filter((line) => line.trim() !== "");
+    return storeEntry(input, true, canonicalJson({ commits }), { commits: commits.length });
+  }
+  if (input.id === "git:base-tree") {
+    const out = await execGit(deps, ctx, ["rev-parse", `${ctx.prBaseRef}^{tree}`]);
+    if (out === null) return storeEntry(input, false, canonicalJson({ available: false }), null);
+    const tree = out.trim();
+    return storeEntry(input, true, canonicalJson({ tree }), { tree });
+  }
+  return {
+    id: input.id,
+    source: input.source,
+    effects: [...input.effects],
+    present: false,
+    sha256: "",
+    bytes: 0,
+  };
+}
+
+function storeEntry(
+  input: PromptInput,
+  present: boolean,
+  body: string,
+  value: unknown,
+): FreezeEntry {
+  const encoded = TEXT.encode(body);
+  return {
+    id: input.id,
+    source: input.source,
+    effects: [...input.effects],
+    present,
+    sha256: present ? sha256Sync(encoded) : "",
+    bytes: present ? encoded.byteLength : 0,
+    value,
+  };
+}
+
+async function execGit(deps: Deps, ctx: Ctx, args: string[]): Promise<string | null> {
+  const repoDir = deps.paths?.repoDir || ctx.paths?.repoDir || ctx.repoDir;
+  try {
+    const out = await deps.execFile("git", args, {
+      cwd: repoDir,
+      timeout: 5_000,
+      maxBuffer: 16 * 1024 * 1024,
+    });
+    if (out && typeof out.exitCode === "number" && out.exitCode !== 0) return null;
+    return String(out?.stdout ?? "");
+  } catch {
+    return null;
+  }
+}
 
 async function readResource(id: string, ctx: Ctx, deps: Deps): Promise<ResourceRead> {
   const repoDir = deps.paths?.repoDir || ctx.paths?.repoDir || ctx.repoDir;
@@ -412,22 +502,30 @@ async function readFileResource(path: string, deps: Deps): Promise<ResourceRead>
 }
 
 async function readDirResource(path: string, deps: Deps): Promise<ResourceRead> {
-  const files = await readDirFiles(path, deps, 0);
-  if (!files || files.length === 0) return EMPTY_RESOURCE;
-  const body = canonicalJson(files);
+  const dir = await readDirFiles(path, deps, 0);
+  if (!dir || (dir.files.length === 0 && dir.unreadable.length === 0)) {
+    return EMPTY_RESOURCE;
+  }
+  const body = canonicalJson({ files: dir.files, unreadable: dir.unreadable });
   return {
     present: true,
     sha256: await sha256Hex(TEXT.encode(body)),
     bytes: TEXT.encode(body).byteLength,
-    files,
+    ...(dir.files.length > 0 ? { files: dir.files } : {}),
+    ...(dir.unreadable.length > 0 ? { unreadable: dir.unreadable } : {}),
   };
 }
+
+type DirRead = {
+  files: { path: string; sha256: string; bytes: number }[];
+  unreadable: string[];
+};
 
 async function readDirFiles(
   path: string,
   deps: Deps,
   depth: number,
-): Promise<{ path: string; sha256: string; bytes: number }[] | null> {
+): Promise<DirRead | null> {
   if (depth > 3 || typeof deps.fs.readdir !== "function") return null;
   let names: string[];
   try {
@@ -435,22 +533,33 @@ async function readDirFiles(
   } catch {
     return null;
   }
-  const out: { path: string; sha256: string; bytes: number }[] = [];
+  const files: { path: string; sha256: string; bytes: number }[] = [];
+  const unreadable: string[] = [];
   for (const name of [...names].sort()) {
     const child = joinPath(path, name);
     const file = await readBytes(child, deps);
     if (file) {
-      out.push({ path: name, sha256: await sha256Hex(file), bytes: file.byteLength });
+      files.push({ path: name, sha256: await sha256Hex(file), bytes: file.byteLength });
       continue;
     }
     const nested = await readDirFiles(child, deps, depth + 1);
-    if (nested) {
-      for (const entry of nested) {
-        out.push({ path: `${name}/${entry.path}`, sha256: entry.sha256, bytes: entry.bytes });
-      }
+    if (!nested) {
+      // A child that is neither a readable file nor a readable directory
+      // must be recorded. Omitting it would let the manifest hash a
+      // partial file list and still read as complete.
+      unreadable.push(name);
+      continue;
+    }
+    for (const entry of nested.files) {
+      files.push({ path: `${name}/${entry.path}`, sha256: entry.sha256, bytes: entry.bytes });
+    }
+    for (const entry of nested.unreadable) {
+      unreadable.push(`${name}/${entry}`);
     }
   }
-  return out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  unreadable.sort();
+  return { files, unreadable };
 }
 
 async function readBytes(path: string, deps: Deps): Promise<Uint8Array | null> {
