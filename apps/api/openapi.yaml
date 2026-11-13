@@ -4364,7 +4364,7 @@ components:
             The freeze manifests (#1003), one per kind. blob_verified is
             the read-back result; blob_missing is the explicit failed
             recording signal, never inferred from an absent row.
-          items: { $ref: "#/components/schemas/RunManifest" }
+          items: { $ref: "#/components/schemas/RunInputManifest" }
         model_calls:
           type: array
           description: |
@@ -4455,7 +4455,7 @@ components:
             The scope of the stage that produced the artifact — the
             macro stage a sub-stage lives in; empty for a macro stage
             and for a run-level artifact.
-    RunManifest:
+    RunInputManifest:
       type: object
       required: [run_id, kind, digest, s3_key, size_bytes, input_count, blob_verified, blob_missing, recorded_at]
       description: |

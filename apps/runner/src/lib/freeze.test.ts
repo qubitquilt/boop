@@ -6,6 +6,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 
 import { canonicalJson } from "./canonical.ts";
 import {
@@ -16,6 +17,13 @@ import {
 import { scopeSubStage } from "./workflow_context_stages.ts";
 import type { ArtifactsRuntime } from "./artifacts.ts";
 import type { Ctx, Deps, Overrides, State } from "../types.ts";
+
+const TEXT = new TextEncoder();
+
+/** The digest a correct implementation must produce for exactly these bytes. */
+function sha256(bytes: Uint8Array | string): string {
+  return createHash("sha256").update(bytes).digest("hex");
+}
 
 function testDeps(files: Record<string, string>, artifacts?: Partial<ArtifactsRuntime>): Deps {
   const fs = {
@@ -104,6 +112,9 @@ test("canonicalJson sorts keys recursively and drops undefined (#1003)", () => {
     '{"a":{"c":[3,{"e":4,"f":5}],"d":2},"b":1}',
   );
   assert.equal(canonicalJson({ a: 1, b: undefined }), '{"a":1}');
+  const withProto = JSON.parse('{"__proto__":{"x":1},"a":2}') as Record<string, unknown>;
+  assert.equal(canonicalJson(withProto), '{"__proto__":{"x":1},"a":2}');
+  assert.notEqual(canonicalJson(withProto), canonicalJson({ a: 2 }));
 });
 
 test("buildInputManifest records frozen inputs, digests resources, and names live gaps (#1003)", async () => {
@@ -126,7 +137,8 @@ test("buildInputManifest records frozen inputs, digests resources, and names liv
   assert.ok(owner);
   assert.equal(owner.present, true);
   assert.equal(owner.value, "acme");
-  assert.equal(owner.sha256.length, 64);
+  assert.equal(owner.sha256, sha256(canonicalJson("acme")));
+  assert.equal(owner.bytes, TEXT.encode(canonicalJson("acme")).byteLength);
 
   // A pattern input expands to the env keys actually present.
   const expert = entries.get("BOOP_AGENT_EXPERT_CORRECTNESS_MODEL");
@@ -137,11 +149,18 @@ test("buildInputManifest records frozen inputs, digests resources, and names liv
   assert.ok(agents);
   assert.equal(agents.present, true);
   assert.equal(agents.bytes, "repo rules".length);
-  assert.equal(agents.sha256.length, 64);
+  assert.equal(agents.sha256, sha256("repo rules"));
 
   const skills = entries.get("repo:.boop/skills");
   assert.ok(skills);
   assert.deepEqual(skills.files?.map((file) => file.path), ["a.md"]);
+  assert.equal(
+    skills.sha256,
+    sha256(canonicalJson({
+      files: [{ path: "a.md", sha256: sha256("skill a"), bytes: "skill a".length }],
+      unreadable: [],
+    })),
+  );
 
   // A missing resource is explicit, not omitted.
   const setup = entries.get("repo:.boop/setup.yaml");
@@ -149,22 +168,26 @@ test("buildInputManifest records frozen inputs, digests resources, and names liv
   assert.equal(setup.present, false);
 
   // Frozen durable-store inputs are represented, not silently dropped.
+  const indexStats = { fileCount: 3, symbolCount: 9, dbSizeBytes: 100, indexMs: 5 };
   const index = entries.get("index:tokenade");
   assert.ok(index);
   assert.equal(index.present, true);
-  assert.equal(index.sha256.length, 64);
+  assert.equal(index.sha256, sha256(canonicalJson({ available: false, stats: indexStats })));
   const history = entries.get("git:history");
   assert.ok(history);
   assert.equal(history.present, true);
   assert.deepEqual(history.value, { commits: 2 });
+  assert.equal(history.sha256, sha256(canonicalJson({ commits: ["commit-a", "commit-b"] })));
   const baseTree = entries.get("git:base-tree");
   assert.ok(baseTree);
   assert.equal(baseTree.present, true);
   assert.deepEqual(baseTree.value, { tree: "base-tree-sha" });
+  assert.equal(baseTree.sha256, sha256(canonicalJson({ tree: "base-tree-sha" })));
 
   assert.ok(built.manifest.live_gaps.includes("BOOP_REVIEW_INCLUDE"));
   assert.ok(!built.manifest.live_gaps.includes("PR_OWNER"));
-  assert.equal(built.digest.length, 64);
+  assert.equal(built.digest, sha256(built.bytes));
+  assert.equal(new TextDecoder().decode(built.bytes), canonicalJson(built.manifest));
 
   // The digest is over the canonical bytes, and the same inputs hash the
   // same way.
@@ -172,6 +195,7 @@ test("buildInputManifest records frozen inputs, digests resources, and names liv
     tokenadeIndexStats: { fileCount: 3, symbolCount: 9, dbSizeBytes: 100, indexMs: 5 },
   }, "2026-11-13T00:00:00.000Z");
   assert.equal(again.digest, built.digest);
+  assert.equal(again.digest, sha256(again.bytes));
   assert.equal(new TextDecoder().decode(again.bytes), canonicalJson(again.manifest));
 });
 
@@ -185,7 +209,8 @@ test("buildConfigurationManifest records resolved model, flags, and budgets (#10
   assert.equal(config.budgets.chunk_max_files, "20");
   assert.equal(config.limits.step_cap, 10);
   assert.equal(config.ste.enabled, true);
-  assert.equal(built.digest.length, 64);
+  assert.equal(built.digest, sha256(built.bytes));
+  assert.equal(new TextDecoder().decode(built.bytes), canonicalJson(built.manifest));
 });
 
 test("recordFreeze records both manifests once and keeps explicit missing status (#1003)", async () => {

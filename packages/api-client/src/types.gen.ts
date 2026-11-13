@@ -3190,7 +3190,7 @@ export interface components {
              *     the read-back result; blob_missing is the explicit failed
              *     recording signal, never inferred from an absent row.
              */
-            manifests: components["schemas"]["RunManifest"][];
+            manifests: components["schemas"]["RunInputManifest"][];
             /**
              * @description The model-call ledger (#1003), oldest first. Each entry carries
              *     the request and response digests and an explicit missing-byte
@@ -3281,7 +3281,7 @@ export interface components {
          *     the canonical manifest JSON; the object key is content-addressed
          *     by it.
          */
-        RunManifest: {
+        RunInputManifest: {
             run_id: string;
             /** @enum {string} */
             kind: "input" | "configuration";

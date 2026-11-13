@@ -18,7 +18,11 @@ function sortValue(value: unknown): unknown {
   }
   if (value && typeof value === "object") {
     const source = value as Record<string, unknown>;
-    const out: Record<string, unknown> = {};
+    // A null-prototype bag keeps an own `__proto__` key an own data
+    // property. Assigning it on `{}` would invoke the inherited setter and
+    // drop the key, so two inputs that differ only in `__proto__` would
+    // serialize identically and share a digest.
+    const out: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
     for (const key of Object.keys(source).sort()) {
       const item = source[key];
       // undefined is not representable in JSON; dropping it keeps the
