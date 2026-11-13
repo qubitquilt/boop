@@ -293,8 +293,10 @@ const MODEL_CALL_INPUTS = [
  * receives `deps.env` from a stage body must be added here, or the
  * contract test fails with the helper's name. A helper that reads
  * `process.env` without receiving it from the stage is not visible to
- * the stage scan; the global inventory check still classifies the
- * variable, and the helper should be added here to attribute it.
+ * the stage scan. The global inventory still classifies the variable,
+ * but classification is not attribution: without a reader entry the
+ * post-freeze read is neither required in the manifest nor covered by
+ * a known gap. Add the helper here.
  */
 export const STAGE_ENV_READERS: Readonly<Record<string, readonly string[]>> = {
   classifyFn: MODEL_CALL_INPUTS,

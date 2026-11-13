@@ -293,8 +293,12 @@ environment references and calls to the readers listed in
 `STAGE_ENV_READERS` and `STAGE_RESOURCE_READERS`; it does not follow a
 helper's body. A new helper that reads prompt-feeding data must be
 added to those maps, or its reads are invisible to the manifest check.
-The global environment inventory still classifies the variable, so the
-gap is named even when the stage attribution is not.
+The global environment inventory only guarantees that the variable is
+classified somewhere in the runner; it does not attribute a post-freeze
+read to a stage, and it does not create a `KNOWN_GAPS` entry. A helper
+that reads an already-inventoried variable after the freeze can remain
+invisible to both the manifest check and the gap check until the helper
+is registered.
 
 The inventory is the gap list for ADR-WORKFLOW-B-01 §6; a future
 frozen-input manifest records the values this contract names.

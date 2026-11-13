@@ -13,7 +13,8 @@
 //
 // The stage scan is intentionally shallow: it does not follow a helper
 // body, so a new reader must be added to STAGE_ENV_READERS or
-// STAGE_RESOURCE_READERS to be attributed to a stage.
+// STAGE_RESOURCE_READERS to be attributed to a stage. Global
+// classification alone neither attributes the read nor requires a gap.
 //
 // The document and the code are checked in both directions so neither
 // can move alone.
