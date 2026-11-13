@@ -746,13 +746,10 @@ function findHusksInLine(line: string): HuskMatch[] {
       if (closeParen > i) {
         const inner = line.slice(i + 1, closeParen);
         const trimmedInner = inner.trim();
-        const isEmptyCode =
-          trimmedInner === "``" ||
-          trimmedInner === "````" ||
-          (trimmedInner.startsWith("`") &&
-            trimmedInner.endsWith("`") &&
-            trimmedInner.length >= 2 &&
-            trimmedInner.slice(1, -1).trim() === "");
+        // Only a run of two or more backticks with nothing between them is
+        // the empty-span husk (`(``)`). A span whose content is spaces is
+        // valid Markdown content, so it is never stripped.
+        const isEmptyCode = /^`{2,}$/.test(trimmedInner);
 
         if (isEmptyCode) {
           husks.push({
@@ -800,7 +797,10 @@ function findHusksInLine(line: string): HuskMatch[] {
         const close = findClosingBackticks(line, j, runLen);
         if (close > j) {
           const inner = line.slice(j, close);
-          if (/^[ \t]*$/.test(inner)) {
+          // Only a zero-width span is the husk the ticket names. A span whose
+          // content is spaces is valid Markdown content (it renders as a
+          // space), so it stays.
+          if (inner === "") {
             husks.push({
               start: i,
               end: close + runLen,
@@ -826,22 +826,11 @@ function findHusksInLine(line: string): HuskMatch[] {
       }
 
       if (runLen === 1) {
+        // A single-backtick span is never a husk: two adjacent backticks are
+        // a run of two (handled above), and a span whose content is spaces is
+        // valid content. Skip the span so its content is not rescanned.
         const close = findClosingBackticks(line, j, 1);
-        if (close >= j) {
-          const inner = line.slice(j, close);
-          if (/^[ \t]+$/.test(inner)) {
-            husks.push({
-              start: i,
-              end: close + 1,
-              kind: "empty-code-span",
-              wrappedInParens: false,
-              raw: line.slice(i, close + 1),
-            });
-          }
-          i = close + 1;
-          continue;
-        }
-        i = j;
+        i = close >= j ? close + 1 : j;
         continue;
       }
 

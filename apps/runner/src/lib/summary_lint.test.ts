@@ -283,6 +283,26 @@ test("lintSummary pads a short table row to the header's column count (PR #998 F
   assert.equal(report.unrepairable, 0);
 });
 
+test("lintSummary keeps code spans whose content is spaces (PR #998 re-review TRAP-1)", () => {
+  // A span containing only spaces is valid Markdown content: it renders as a
+  // space. Only a zero-width span (or an unpaired delimiter) is a husk.
+  const clean = [
+    "## TL;DR",
+    "",
+    "A ` ` content span stays, and so does ``  `` (two spaces between).",
+    "",
+    "An empty pair `` alone is still a husk.",
+  ].join("\n");
+
+  const { summary, report } = lintSummary(clean, { findings: [finding()] });
+
+  assert.match(summary, /A ` ` content span stays/);
+  assert.match(summary, /``  `` \(two spaces between\)/);
+  assert.match(summary, /An empty pair alone is still a husk\./);
+  assert.equal(report.hits, 1, "only the zero-width pair is a hit");
+  assert.equal(report.unrepairable, 1);
+});
+
 test("mergeLintReports aggregates counts, samples, and gaps", () => {
   const a = lintSummary("Supersede (``) fails.").report;
   const b = lintSummary("Legacy ().").report;

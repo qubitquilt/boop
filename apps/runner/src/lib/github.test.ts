@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import { CHECKLIST_ROWS } from "./checklist.ts";
 import { formatReviewComment, unanchoredBullet } from "./summary_format.ts";
 import { appendAlsoFlaggedSection } from "./summary_reconcile.ts";
+import type { SummaryLintReport } from "./summary_lint.ts";
+import type { Finding } from "../types.ts";
 import {
   postStatus,
   postReview,
@@ -2750,6 +2752,35 @@ test("dropUnreferencedPathLineRefs: a case-varied heading earns no exemption (BO
 
 // --- BOOP-83: pre-post summary lint inside postReview ------------------
 
+// postReviewForLint names the positional tail of postReview once, so the lint
+// tests say which inline keys, ledger, and report sink they pass rather than
+// counting commas (PR #998 re-review, clarity findings).
+function postReviewForLint(
+  octokit: Parameters<typeof postReview>[0],
+  body: string,
+  opts: {
+    inlineKeys?: ReadonlySet<string>;
+    findings?: Finding[];
+    onLintReport?: (report: SummaryLintReport) => void;
+    log?: ReturnType<typeof recordingLogger>;
+    confidence?: "high" | "medium" | "low";
+  } = {},
+): Promise<number | null> {
+  return postReview(
+    octokit,
+    body,
+    1,
+    opts.confidence ?? "low",
+    ctx,
+    opts.log ?? recordingLogger(),
+    opts.inlineKeys,
+    null,
+    null,
+    null,
+    { findings: opts.findings, onLintReport: opts.onLintReport },
+  );
+}
+
 test("postReview: canon#5 e7a4e3f husks restore from ledger when inline-backed or strip cleanly before posting (BOOP-83)", async () => {
   let captured;
   let reportSeen = null;
@@ -2785,22 +2816,15 @@ test("postReview: canon#5 e7a4e3f husks restore from ledger when inline-backed o
     "Also checked legacy (), prior row (), and ````.",
   ].join("\n");
 
-  await postReview(
-    octokit,
-    seeded,
-    1,
-    "low",
-    ctx,
+  await postReviewForLint(octokit, seeded, {
     log,
-    new Set(["internal/compile/supersede.go:42", "internal/graph/stale.go:117"]),
-    null,
-    null,
-    null,
-    {
-      findings: findings as never,
-      onLintReport: (r) => { reportSeen = r; },
-    },
-  );
+    inlineKeys: new Set([
+      "internal/compile/supersede.go:42",
+      "internal/graph/stale.go:117",
+    ]),
+    findings: findings as never,
+    onLintReport: (r) => { reportSeen = r; },
+  });
 
   const posted = String(captured.body);
   assert.match(posted, /Supersede itself \(`internal\/compile\/supersede\.go:42`\) is append-only/);
@@ -2826,21 +2850,12 @@ test("postReview: boop#233 937dac9 replay shape strips unreferenced prose refs w
     "This would shadow any tenant ever slugged legacy (`internal/store/tenants.go`:12) and treats an unparsable prior value as no prior row (`internal/store/prior.go`:34).",
   ].join("\n");
 
-  await postReview(
-    octokit,
-    body,
-    1,
-    "medium",
-    ctx,
+  await postReviewForLint(octokit, body, {
+    confidence: "medium",
     log,
-    new Set(),
-    null,
-    null,
-    null,
-    {
-      onLintReport: (r) => { reportSeen = r; },
-    },
-  );
+    inlineKeys: new Set(),
+    onLintReport: (r) => { reportSeen = r; },
+  });
 
   const posted = String(captured.body);
   assert.doesNotMatch(posted, /\(\)/);
@@ -2866,40 +2881,29 @@ test("postReview: orphan B2 prose reference is resolved or dropped and never shi
     "| B1 | 🔴 Blocking | `src/a.ts:1` | First bug |",
   ].join("\n");
 
-  await postReview(
-    octokit,
-    body,
-    1,
-    "low",
-    ctx,
-    recordingLogger(),
-    new Set(["src/a.ts:1"]),
-    null,
-    null,
-    null,
-    {
-      findings: [
-        {
-          id: "b-1",
-          expert: "correctness",
-          severity: "blocking",
-          title: "First bug",
-          body: "b",
-          path: "src/a.ts",
-          line: 1,
-        },
-        {
-          id: "b-2",
-          expert: "correctness",
-          severity: "blocking",
-          title: "Missing null check in token parser",
-          body: "b",
-          path: "src/b.ts",
-          line: 9,
-        },
-      ],
-    },
-  );
+  await postReviewForLint(octokit, body, {
+    inlineKeys: new Set(["src/a.ts:1"]),
+    findings: [
+      {
+        id: "b-1",
+        expert: "correctness",
+        severity: "blocking",
+        title: "First bug",
+        body: "b",
+        path: "src/a.ts",
+        line: 1,
+      },
+      {
+        id: "b-2",
+        expert: "correctness",
+        severity: "blocking",
+        title: "Missing null check in token parser",
+        body: "b",
+        path: "src/b.ts",
+        line: 9,
+      },
+    ],
+  });
 
   const posted = String(captured.body);
   assert.doesNotMatch(posted, /\bB2\b/);
@@ -2922,32 +2926,21 @@ test("postReview: one call runs the pre-strip and post-strip lint passes togethe
     "Supersede itself (``) is append-only. The stale path is (`src/gone.ts`:12).",
   ].join("\n");
 
-  await postReview(
-    octokit,
-    body,
-    1,
-    "low",
-    ctx,
-    recordingLogger(),
-    new Set(["internal/compile/supersede.go:42"]),
-    null,
-    null,
-    null,
-    {
-      findings: [
-        {
-          id: "supersede-1",
-          expert: "correctness",
-          severity: "blocking",
-          title: "Supersede is append-only in compiler",
-          body: "Supersede drops old nodes.",
-          path: "internal/compile/supersede.go",
-          line: 42,
-        },
-      ],
-      onLintReport: (r) => { reportSeen = r; },
-    },
-  );
+  await postReviewForLint(octokit, body, {
+    inlineKeys: new Set(["internal/compile/supersede.go:42"]),
+    findings: [
+      {
+        id: "supersede-1",
+        expert: "correctness",
+        severity: "blocking",
+        title: "Supersede is append-only in compiler",
+        body: "Supersede drops old nodes.",
+        path: "internal/compile/supersede.go",
+        line: 42,
+      },
+    ],
+    onLintReport: (r) => { reportSeen = r; },
+  });
 
   const posted = String(captured.body);
   assert.match(posted, /Supersede itself \(`internal\/compile\/supersede\.go:42`\) is append-only/);
@@ -2972,19 +2965,10 @@ test("postReview without a findings ledger degrades to strip-only, never restori
     "Supersede itself (``) is append-only, and B2 is the main concern.",
   ].join("\n");
 
-  await postReview(
-    octokit,
-    body,
-    1,
-    "low",
-    ctx,
-    recordingLogger(),
-    new Set(),
-    null,
-    null,
-    null,
-    { onLintReport: (r) => { reportSeen = r; } },
-  );
+  await postReviewForLint(octokit, body, {
+    inlineKeys: new Set(),
+    onLintReport: (r) => { reportSeen = r; },
+  });
 
   const posted = String(captured.body);
   assert.match(posted, /Supersede itself is append-only, and is the main concern\./);
@@ -3012,19 +2996,11 @@ test("postReview: clean summary passes untouched with zero lint hits (BOOP-83)",
     "| ![B1 Blocking](https://shieldcn.dev/group/badge/B1-grey+badge/Blocking-critical.svg?size=xs) | **Keep this**<br><sub>`src/kept.ts:10`</sub> |",
   ].join("\n");
 
-  await postReview(
-    octokit,
-    clean,
-    1,
-    "high",
-    ctx,
-    recordingLogger(),
-    new Set(["src/kept.ts:10"]),
-    null,
-    null,
-    null,
-    { onLintReport: (r) => { reportSeen = r; } },
-  );
+  await postReviewForLint(octokit, clean, {
+    confidence: "high",
+    inlineKeys: new Set(["src/kept.ts:10"]),
+    onLintReport: (r) => { reportSeen = r; },
+  });
 
   const posted = String(captured.body);
   assert.ok(posted.includes(clean), "clean summary body must remain byte-identical");
