@@ -56,7 +56,9 @@ It proves the replay contract: a recorded request hash resolves to the
 recorded response, the recorded response parses to the same posted
 shape, and the recorded tool input resolves to the same output. It also
 proves the comparison is sensitive: changing one posted field makes the
-verifier report a difference.
+verifier report a difference. Unused recorded rows are reported but are
+not a mismatch: this verifier checks the sample's scoped calls, and a
+full-attempt recording may legitimately contain other stages' rows.
 
 It is **not** a captured BOOP-384 corpus byte stream. This repository
 holds no recording of a real corpus review, so the sample is a fixed,

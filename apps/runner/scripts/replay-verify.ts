@@ -117,6 +117,10 @@ export async function verifyReplaySample(
   const toolDiff = firstDifference(expected.tool.result, tool);
   if (toolDiff) differences.push(`tool ${toolDiff}`);
   const report = replay.report();
+  // Unused rows are reported, not treated as a mismatch. This verifier
+  // replays the calls its sample scopes to; a full-attempt recording can
+  // legitimately carry other stages' rows. The sample's expected shape,
+  // not the recording's row count, is the contract being checked.
   return {
     sample: sampleDir,
     model_text_sha256: sha256(result.text),
@@ -136,7 +140,9 @@ async function main(): Promise<void> {
   console.log(`[replay] model text:    ${result.model_text_sha256}`);
   console.log(`[replay] posted output: ${result.posted_sha256}`);
   console.log(`[replay] expected:      ${result.expected_posted_sha256}`);
-  console.log(`[replay] unused rows:   ${result.unused_recorded_rows}`);
+  console.log(
+    `[replay] unused rows:   ${result.unused_recorded_rows} (not a mismatch; a full-attempt recording may contain stages this verifier does not replay)`,
+  );
   if (!result.matches) {
     for (const difference of result.differences) console.error(`[replay] DIFF ${difference}`);
     process.exit(1);
