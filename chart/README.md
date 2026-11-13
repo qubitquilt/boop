@@ -176,8 +176,17 @@ NetworkPolicy manifest via a separate release.
 
 `.Values.networkPolicy.dbPodLabels` defaults to `{app: boop-db}`
 to select the in-cluster `chart/boop-db` Postgres pods for
-5432 egress/ingress; set it to `{}` (or `null`) when pointing
-at a managed Postgres instance outside the cluster.
+5432 egress/ingress. For a managed Postgres instance outside
+the cluster, set it to `null` — `--set networkPolicy.dbPodLabels=null`
+or `dbPodLabels: null` in a values file. An empty map (`{}`) is
+merged back to the default by Helm and does **not** opt out.
+
+`null` removes only the two database policies. The
+`default-deny-all` policy still applies to the receiver, so a
+managed database also needs its own egress rule on 5432 —
+extend `allow-receiver` or ship a separate NetworkPolicy for the
+managed host. `dbPodLabels: null` is not a complete connectivity
+configuration on its own.
 
 The IMDS exclusion (`169.254.0.0/16 except`) in the
 allow-runner egress is the **one MUST-HAVE** — every cloud

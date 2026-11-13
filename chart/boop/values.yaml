@@ -207,8 +207,12 @@ ingress:
 networkPolicy:
   enabled: true
   # Pod selector labels for the in-cluster boop-db Postgres pods
-  # (mirrors apps/k8s/base/boop-db-netpol.yaml, TCP 5432). Set to {}
-  # or null when pointing at a managed Postgres instance.
+  # (mirrors apps/k8s/base/boop-db-netpol.yaml, TCP 5432). For a
+  # managed Postgres instance set these to null: an empty map ({})
+  # is merged back to this default by Helm and does not opt out.
+  # Null removes only the two database policies; default-deny-all
+  # still applies, so the receiver then needs its own egress rule
+  # for the managed host on 5432.
   dbPodLabels:
     app: boop-db
 
