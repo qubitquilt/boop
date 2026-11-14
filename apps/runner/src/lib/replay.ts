@@ -195,6 +195,8 @@ export function canonicalToolInputHash(args: unknown): string {
 type ModelEntry = {
   ledger: ReplayModelCall;
   key: string;
+  /** Prompt/system/temperature key, used when a fallback model served the call. */
+  promptKey: string;
   text?: string;
   usage?: UsageLike;
   model?: string;
@@ -344,6 +346,7 @@ export async function loadReplayRecording(dir: string): Promise<ReplayRecording>
       modelEntries.push({
         ledger,
         key: "",
+        promptKey: "",
         unavailable: ledger.request_missing
           ? "the recorded request bytes are missing"
           : "the recorded response bytes are missing",
@@ -357,6 +360,7 @@ export async function loadReplayRecording(dir: string): Promise<ReplayRecording>
       modelEntries.push({
         ledger,
         key: "",
+        promptKey: "",
         unavailable: !requestBytes
           ? `the recorded request artifact ${ledger.request_filename} is absent`
           : `the recorded response artifact ${ledger.response_filename} is absent`,
@@ -368,6 +372,7 @@ export async function loadReplayRecording(dir: string): Promise<ReplayRecording>
       modelEntries.push({
         ledger,
         key: "",
+        promptKey: "",
         unavailable: `the recorded request artifact ${ledger.request_filename} does not match request_sha256`,
         used: 0,
       });
@@ -377,6 +382,7 @@ export async function loadReplayRecording(dir: string): Promise<ReplayRecording>
       modelEntries.push({
         ledger,
         key: "",
+        promptKey: "",
         unavailable: `the recorded response artifact ${ledger.response_filename} does not match response_sha256`,
         used: 0,
       });
@@ -389,6 +395,7 @@ export async function loadReplayRecording(dir: string): Promise<ReplayRecording>
       modelEntries.push({
         ledger,
         key: "",
+        promptKey: "",
         unavailable: `the recorded response artifact ${ledger.response_filename} carries no assistant text`,
         used: 0,
       });
@@ -399,9 +406,15 @@ export async function loadReplayRecording(dir: string): Promise<ReplayRecording>
       prompt: request.prompt,
       temperature: request.temperature,
     });
+    const promptKey = canonicalModelRequestHash({
+      model: null,
+      prompt: request.prompt,
+      temperature: request.temperature,
+    });
     modelEntries.push({
       ledger,
       key,
+      promptKey,
       text: response.text,
       ...(response.usage ?? request.token_usage
         ? { usage: response.usage ?? request.token_usage }
@@ -468,6 +481,7 @@ function replayToolOutput(
  */
 export function createReplayRuntime(recording: ReplayRecording): ReplayRuntime {
   const modelByKey = new Map<string, ModelEntry[]>();
+  const modelByPromptKey = new Map<string, ModelEntry[]>();
   const unavailableModels: ModelEntry[] = [];
   for (const entry of recording.modelEntries) {
     if (entry.unavailable || entry.key === "") {
@@ -477,6 +491,9 @@ export function createReplayRuntime(recording: ReplayRecording): ReplayRuntime {
     const bucket = modelByKey.get(entry.key);
     if (bucket) bucket.push(entry);
     else modelByKey.set(entry.key, [entry]);
+    const promptBucket = modelByPromptKey.get(entry.promptKey);
+    if (promptBucket) promptBucket.push(entry);
+    else modelByPromptKey.set(entry.promptKey, [entry]);
   }
 
   const toolByKey = new Map<string, ToolEntry[]>();
@@ -490,6 +507,9 @@ export function createReplayRuntime(recording: ReplayRecording): ReplayRuntime {
     if (bucket) bucket.push(entry);
     else toolByKey.set(entry.key, [entry]);
   }
+  const modelCursor = new Map<string, number>();
+  const modelPromptCursor = new Map<string, number>();
+  const toolCursor = new Map<string, number>();
 
   const report: ReplayReport = {
     recorded_model_calls: recording.modelEntries.length,
@@ -507,15 +527,38 @@ export function createReplayRuntime(recording: ReplayRecording): ReplayRuntime {
 
   return {
     async model(request) {
+      const prompt = request.system
+        ? { system: request.system, user: request.prompt }
+        : request.prompt;
       const key = canonicalModelRequestHash({
         model: request.model,
-        prompt: request.system
-          ? { system: request.system, user: request.prompt }
-          : request.prompt,
+        prompt,
         temperature: request.temperature,
       });
-      const bucket = modelByKey.get(key);
-      const entry = bucket?.find((candidate) => candidate.used === 0);
+      const promptKey = canonicalModelRequestHash({
+        model: null,
+        prompt,
+        temperature: request.temperature,
+      });
+      // An exact model match wins. If the recorder stored the model that
+      // actually served a fallback call, the request model differs; the
+      // prompt/system/temperature bucket still identifies the call.
+      const exactBucket = modelByKey.get(key);
+      let exactIndex = modelCursor.get(key) ?? 0;
+      let entry: ModelEntry | undefined = exactBucket?.[exactIndex];
+      while (entry?.used) {
+        exactIndex += 1;
+        entry = exactBucket?.[exactIndex];
+      }
+      if (entry) {
+        modelCursor.set(key, exactIndex + 1);
+      } else {
+        const promptBucket = modelByPromptKey.get(promptKey);
+        let promptIndex = modelPromptCursor.get(promptKey) ?? 0;
+        while (promptBucket?.[promptIndex]?.used) promptIndex += 1;
+        entry = promptBucket?.[promptIndex];
+        if (entry) modelPromptCursor.set(promptKey, promptIndex + 1);
+      }
       if (!entry) {
         report.model_misses += 1;
         const unavailable = unavailableModels.find((candidate) => candidate.used === 0);
@@ -545,7 +588,9 @@ export function createReplayRuntime(recording: ReplayRecording): ReplayRuntime {
       const argsHash = canonicalToolInputHash(args);
       const key = toolEntryKey(tool, argsHash);
       const bucket = toolByKey.get(key);
-      const entry = bucket?.find((candidate) => candidate.used === 0);
+      const index = toolCursor.get(key) ?? 0;
+      const entry = bucket?.[index];
+      if (entry) toolCursor.set(key, index + 1);
       if (!entry) {
         report.tool_misses += 1;
         const unavailable = unavailableTools.find(

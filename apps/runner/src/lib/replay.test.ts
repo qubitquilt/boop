@@ -257,6 +257,29 @@ test("replays a recorded model call and reports the hit", async () => {
   }
 });
 
+test("a fallback-served recording replays against the requested model", async () => {
+  const dir = await makeRecordingDir();
+  try {
+    await writeModelLedger(dir, [
+      await addModelCall(dir, {
+        callId: "fallback-1",
+        model: "fallback-model",
+        prompt: "hello",
+        text: "served by fallback",
+      }),
+    ]);
+    const replay = await openReplayRuntime(dir);
+    const result = await callModel("hello", {
+      ...callDeps(replay),
+      model: "requested-model",
+    });
+    assert.equal(result.text, "served by fallback");
+    assert.equal(replay.report().model_hits, 1);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("an unrecorded model request fails closed with ReplayMissError", async () => {
   const dir = await makeRecordingDir();
   try {
@@ -460,8 +483,7 @@ test("edit_file and learnings tools replay their results without writing", async
       await addToolCall(dir, {
         callId: "edit-file-1",
         tool: "edit_file",
-        // #1003 records only the path for edit_file.
-        args: { path: editArgs.path },
+        args: editArgs,
         stdout: JSON.stringify(editResult),
       }),
       await addToolCall(dir, {

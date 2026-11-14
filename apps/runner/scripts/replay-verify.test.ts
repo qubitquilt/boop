@@ -2,12 +2,14 @@
 //
 // The first test replays the committed sample and requires the posted
 // output to be byte-identical to the recording's expected shape. The
-// second copies the sample, changes one posted field, and requires the
-// verifier to report the difference — the comparison is sensitive to a
-// pure-stage output change, which is the exit criterion's other half.
+// second copies the sample and mutates the recorded response (keeping
+// its ledger digest valid), then requires the verifier to name the posted
+// field that changed — the comparison is sensitive to a pure-stage output
+// change, which is the exit criterion's other half.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -27,21 +29,34 @@ test("the fixed replay sample reproduces its posted output", async () => {
   assert.equal(result.unused_recorded_rows, 0);
 });
 
-test("the comparison reports a changed posted field", async () => {
+test("the comparison names the posted field that changed", async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "boop-replay-sample-"));
   try {
     await fs.cp(SAMPLE, dir, { recursive: true });
-    const expectedPath = path.join(dir, "expected.json");
-    const expected = JSON.parse(await fs.readFile(expectedPath, "utf8")) as {
-      posted: { summary: string };
-      posted_sha256: string;
+    const ledgerPath = path.join(dir, "model-calls.jsonl");
+    const row = JSON.parse(await fs.readFile(ledgerPath, "utf8")) as {
+      response_filename: string;
+      response_sha256: string;
     };
-    expected.posted.summary += "\nA pure-stage change appended this line.";
-    await fs.writeFile(expectedPath, JSON.stringify(expected, null, 2) + "\n");
+    const responsePath = path.join(dir, "artifacts", row.response_filename);
+    const response = JSON.parse(await fs.readFile(responsePath, "utf8")) as {
+      response: { text: string };
+    };
+    response.response.text = response.response.text.replace(
+      "## TL;DR\n",
+      "## TL;DR\nA pure-stage change appended this line.\n",
+    );
+    const bytes = Buffer.from(JSON.stringify(response));
+    await fs.writeFile(responsePath, bytes);
+    row.response_sha256 = createHash("sha256").update(bytes).digest("hex");
+    await fs.writeFile(ledgerPath, JSON.stringify(row) + "\n");
+
     const result = await verifyReplaySample(dir);
     assert.equal(result.matches, false);
     assert.equal(
-      result.differences.some((difference) => difference.includes("posted")),
+      result.differences.some((difference) =>
+        difference.startsWith("posted summary:"),
+      ),
       true,
       result.differences.join("; "),
     );

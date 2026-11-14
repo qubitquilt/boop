@@ -624,10 +624,15 @@ export async function runBenchEntries(options: BenchRunOptions): Promise<BenchRu
         // findings key the findings file uses. A missing recording is
         // this pull request's failure — never a live run.
         const recording = path.join(options.replayDir, key);
-        if (!(await fs.access(recording).then(() => true, () => false))) {
-          throw new Error(
-            `replay recording missing: ${recording} (no live fallback)`,
-          );
+        try {
+          await fs.access(recording);
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+            throw new Error(
+              `replay recording missing: ${recording} (no live fallback)`,
+            );
+          }
+          throw err;
         }
         adapterEnv.RB_REPLAY_DIR = recording;
         adapterScript = options.replayAdapterScriptPath ?? REPLAY_ADAPTER_SCRIPT;

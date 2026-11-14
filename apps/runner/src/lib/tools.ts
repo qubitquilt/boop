@@ -826,11 +826,11 @@ function editFileTool(
       // the file. Later reads in the replay are themselves served from
       // their recorded tool outputs; no filesystem fallback is allowed.
       if (deps.replay) {
-        // The recorder stores only the path for edit_file; the content
-        // is the post-edit truth in the recorded result.
+        // The wrapped tool invocation records and hashes the full input,
+        // including content; replay must look up the same shape.
         return deps.replay.tool<{ path: string; bytes: number; ok: true }>(
           "edit_file",
-          { path: p },
+          { path: p, content },
         );
       }
       const resolved = resolveInsideRepo(repoDir, p);

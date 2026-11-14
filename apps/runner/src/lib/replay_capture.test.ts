@@ -24,6 +24,12 @@ type Captured = {
 
 const encoder = new TextEncoder();
 
+function requestBodyBytes(body: unknown): Uint8Array {
+  if (typeof body === "string") return encoder.encode(body);
+  if (body instanceof Uint8Array) return body;
+  return encoder.encode(JSON.stringify(body ?? null));
+}
+
 test("runtime-captured prompt/response/tool artifacts load and replay", async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "boop-replay-capture-"));
   try {
@@ -59,13 +65,7 @@ test("runtime-captured prompt/response/tool artifacts load and replay", async ()
       }
       if (method === "PUT") {
         const key = url.replace("https://objects.test/", "");
-        const bytes =
-          typeof init?.body === "string"
-            ? encoder.encode(init.body)
-            : init?.body instanceof Uint8Array
-              ? init.body
-              : encoder.encode(JSON.stringify(init?.body ?? null));
-        files.set(key, bytes);
+        files.set(key, requestBodyBytes(init?.body));
         return { status: 200, text: async () => "" };
       }
       if (url.endsWith("/model-calls")) {
