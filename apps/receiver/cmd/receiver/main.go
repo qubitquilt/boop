@@ -891,6 +891,12 @@ func main() {
 	// keeps carrying the same state as a user-visible mirror.
 	mux.HandleFunc("POST /api/runs/{id}/stage-state", h.RecordStageState)
 	mux.HandleFunc("GET /api/runs/{id}/stage-state", h.GetStageState)
+	// #1005: the immutable review attempt. The runner acquires the
+	// newest attempt before its first stage and binds the input digest
+	// at the freeze boundary; a changed digest is recorded and stops
+	// the pod. A terminal run status finishes the running attempt.
+	mux.HandleFunc("POST /api/runs/{id}/attempts", h.AcquireRunAttempt)
+	mux.HandleFunc("POST /api/runs/{id}/attempts/{attempt}/status", h.UpdateRunAttemptStatus)
 	mux.HandleFunc("POST /api/runs/{id}/heartbeat", h.RecordHeartbeat)
 	// Per-lens telemetry (Phase 4's "lens is the row grain"
 	// rule). Batch replace — re-runs land on the same shape.

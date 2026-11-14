@@ -1616,6 +1616,46 @@ not a failure. A store that was configured and did not answer logs
 "durable store unreachable" at ERROR, because then the budget really
 did reset.
 
+The state the runner writes is a projection of an append-only event
+stream (#1005): every status change and every spent attempt is appended
+to the receiver's `run_stage_events`, and `run_stage_state` is what those
+events fold to. Each write names the review attempt that produced it, so
+an operator can tell which execution decided a stage. The shape the
+runner reads and writes is unchanged, which is why BOOP-370 and BOOP-373
+keep their behavior.
+
+**#1005: the immutable review attempt.** Each pipeline execution is one
+attempt, bound to three digests: the input manifest's content address
+(the #1003 manifest with `captured_at` and execution timings removed, so
+a later capture of the same inputs agrees), the resolved-configuration
+manifest's content address, and the PR head SHA. `lib/attempt.ts` acquires the newest attempt
+before the first stage by POSTing the digests to
+`/api/runs/{id}/attempts`. A running attempt with matching digests is
+resumed, so a killed pod continues the same attempt. A changed
+configuration or code digest is answered 409, the receiver records
+`digest_mismatch`, and the pod reports the run failed and exits without
+running a stage.
+
+The input digest cannot exist before `scope` resolves the diff range and
+the changed-file set, so `scopeSubStage` binds it through the same
+acquisition at the freeze boundary. A mismatch there is the last thing
+the pod does: `scope` is the stage it stops on. The digests are computed
+from the freeze builders themselves; nothing forks the canonical helpers,
+and they are kept before artifact recording so a missing or failed freeze
+record cannot leave the attempt unbound.
+
+A resumed pod that skips `scope` — because a prior pod passed it, or
+because a sub-stage retrigger resumes at `select` or later — resolves the
+scope through the same memoized resolver and verifies the input digest
+before honoring the skip. If an attempt exists and no input digest can be
+established, the run refuses to continue instead of resuming unchecked.
+
+An unreachable or unconfigured store is a degraded run, not a refusal. The
+pod keeps the pre-#1005 behavior, including BOOP-370's fallback to the
+status comment, and logs that it is running without an immutable attempt.
+The contract is [workflow-contract.md](./workflow-contract.md) (clause
+C11).
+
 **BOOP-135: the analysis-conditions POST.** One
 `POST /api/runs/{id}/stats` at end-of-run (after the telemetry
 flush, through the same `BOOP_DASHBOARD_URL` / token contract)

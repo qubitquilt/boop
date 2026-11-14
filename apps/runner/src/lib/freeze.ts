@@ -85,6 +85,16 @@ export type FreezeStatus = {
   captured_at: string;
   input: ManifestRecordResult;
   configuration: ManifestRecordResult;
+  /**
+   * #1005: the stable digests an immutable attempt binds. The input digest
+   * drops `captured_at` and execution timings; the configuration digest
+   * covers the resolved configuration without the run coordinates. A
+   * restart that captures the same inputs later therefore still matches.
+   */
+  attempt?: {
+    input: string;
+    configuration: string;
+  };
 };
 
 export type BuiltManifest<T> = {
@@ -259,6 +269,25 @@ export async function recordFreeze(
       }),
   ]);
 
+  // #1005: the attempt digests are derived from the built manifests, not
+  // from the recording result. Record them before the artifact check so a
+  // run without an artifact runtime still binds its inputs, and a later
+  // pod cannot resume the attempt under different inputs.
+  const attemptInput = input ? attemptDigest(input.manifest) : undefined;
+  const attemptConfiguration = configuration
+    ? configurationManifestDigest(configuration.manifest)
+    : state.reviewAttempt?.configurationDigest;
+  if (attemptInput) {
+    state.freezeAttempt = {
+      input: attemptInput,
+      configuration: attemptConfiguration ?? "",
+    };
+  }
+  const attempt =
+    attemptInput && attemptConfiguration
+      ? { input: attemptInput, configuration: attemptConfiguration }
+      : undefined;
+
   const artifacts = deps.artifacts;
   if (!artifacts) {
     deps.errlog("freeze", "artifacts runtime absent; freeze manifest not recorded", {
@@ -300,6 +329,7 @@ export async function recordFreeze(
     captured_at: capturedAt,
     input: inputResult,
     configuration: configResult,
+    ...(attempt ? { attempt } : {}),
   };
   state.freeze = status;
   deps.log("freeze", "canonical manifests recorded", {
@@ -642,6 +672,68 @@ function freezeRun(ctx: Ctx): FreezeRun {
 function digestManifest<T>(manifest: T): BuiltManifest<T> {
   const bytes = TEXT.encode(canonicalJson(manifest));
   return { manifest, bytes, digest: sha256Sync(bytes) };
+}
+
+/**
+ * attemptDigest is the stable content address an immutable review attempt
+ * binds. It is the manifest's digest with the capture timestamp removed:
+ * `captured_at` describes when a pod happened to look, not what the
+ * attempt is allowed to resume. Two pods that capture the same frozen
+ * inputs at different times therefore produce the same attempt digest.
+ */
+export function attemptDigest(manifest: { captured_at?: string }): string {
+  const copy: Record<string, unknown> = { ...manifest };
+  delete copy.captured_at;
+  // Execution-local measurements are not inputs. The tokenade index
+  // records how long its build took; a restarted pod rebuilds the same
+  // index in a different number of milliseconds, and that must not read
+  // as a changed input. Normalize the entry's value and re-digest it.
+  if (Array.isArray(copy.entries)) {
+    copy.entries = copy.entries.map((entry) => {
+      if (!entry || typeof entry !== "object" || !("value" in entry)) return entry;
+      const record = entry as Record<string, unknown>;
+      const stable = stableAttemptValue(record.value);
+      if (stable === record.value) return entry;
+      const encoded = TEXT.encode(canonicalJson(stable ?? null));
+      return {
+        ...record,
+        value: stable,
+        sha256: sha256Sync(encoded),
+        bytes: encoded.byteLength,
+      };
+    });
+  }
+  return sha256Sync(TEXT.encode(canonicalJson(copy)));
+}
+
+// Fields that measure an execution rather than describe an input.
+const ATTEMPT_VOLATILE_FIELDS = new Set(["indexMs"]);
+
+function stableAttemptValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map((item) => stableAttemptValue(item));
+  if (value && typeof value === "object") {
+    const source = value as Record<string, unknown>;
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(source)) {
+      if (ATTEMPT_VOLATILE_FIELDS.has(key)) continue;
+      out[key] = stableAttemptValue(source[key]);
+    }
+    return out;
+  }
+  return value;
+}
+
+/**
+ * configurationManifestDigest is the attempt's stable configuration
+ * address. It covers the resolved configuration only: the run coordinates
+ * (notably the diff range, which is resolved after the first stage) are
+ * input, not configuration, so they must not make the same configuration
+ * hash differently before and after the freeze boundary.
+ */
+export function configurationManifestDigest(
+  manifest: Pick<ConfigurationManifest, "configuration">,
+): string {
+  return sha256Sync(TEXT.encode(canonicalJson({ configuration: manifest.configuration })));
 }
 
 function sha256Sync(bytes: Uint8Array): string {

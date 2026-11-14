@@ -77,57 +77,19 @@ type StageStateUpdate struct {
 
 // UpsertRunStageState records the state of one stage of a run.
 //
-// runStageStateUpsert is the write both the single-row path and the
-// batch path use, so the conflict rule lives in one place.
+// The write is a stage event plus its projection (stage_events.go):
+// a terminal outcome always replaces the previous one, a terminal
+// outcome is never erased by a later "running", and a non-terminal one
+// replaces a non-terminal one. A write that changes neither the status
+// nor the count appends nothing, so an at-least-once delivery cannot
+// grow the stream with repeats.
 //
-// The rule, in three parts: a terminal outcome always replaces the
-// previous one, a terminal outcome is never erased by a later
-// "running" (the stage failed, and the next attempt starting does not
-// make that go away), and a non-terminal one ("running", "retrying")
-// replaces a non-terminal one — so every value the vocabulary names
-// can be stored.
-//
-// Re-deliveries are idempotent: the (run_id, scope, stage) primary
-// key makes a second write for the same stage an update, not a
-// duplicate row. The runner is at-least-once — a retried POST must
-// not double-count — so the attempt count is only overwritten when
-// the caller supplies one.
-const runStageStateUpsert = `
-	INSERT INTO run_stage_state (run_id, scope, stage, status, attempts, updated_at)
-	VALUES ($1, $2, $3, $4, COALESCE($5, 0), $6)
-	ON CONFLICT(run_id, scope, stage) DO UPDATE SET
-		status     = CASE
-			WHEN excluded.status IN ('passed', 'failed') THEN excluded.status
-			WHEN run_stage_state.status IN ('passed', 'failed') THEN run_stage_state.status
-			ELSE excluded.status
-		END,
-		attempts   = COALESCE($5, run_stage_state.attempts),
-		updated_at = excluded.updated_at
-`
+// The (run_id, scope, stage) primary key makes the projection an
+// upsert, not a duplicate row. The attempt count is only overwritten
+// when the caller supplies one.
 func (s *Store) UpsertRunStageState(ctx context.Context, runID string, upd StageStateUpdate) (RunStageState, error) {
-	if runID == "" {
-		return RunStageState{}, fmt.Errorf("store: UpsertRunStageState: empty run_id")
-	}
-	if upd.Stage == "" {
-		return RunStageState{}, fmt.Errorf("store: UpsertRunStageState: empty stage")
-	}
-	status := upd.Status
-	if status == "" {
-		status = StageStatePassed
-	}
-	if !validStageStatus(status) {
-		return RunStageState{}, fmt.Errorf("store: UpsertRunStageState: unknown status %q", status)
-	}
-	now := time.Now().UTC()
-	var attempts any
-	if upd.Attempts != nil {
-		attempts = *upd.Attempts
-	}
-	_, err := s.db.ExecContext(ctx, runStageStateUpsert,
-		runID, upd.Scope, upd.Stage, status, attempts, now.Format(time.RFC3339Nano),
-	)
-	if err != nil {
-		return RunStageState{}, fmt.Errorf("store: upsert run stage state: %w", err)
+	if err := s.applyStageStateUpdates(ctx, runID, 0, []StageStateUpdate{upd}); err != nil {
+		return RunStageState{}, err
 	}
 	return s.GetRunStageState(ctx, runID, upd.Scope, upd.Stage)
 }
@@ -145,43 +107,18 @@ func (s *Store) UpsertRunStageState(ctx context.Context, runID string, upd Stage
 // 'failed' row, and a stage the batch does not carry an attempt count
 // for keeps its stored count.
 func (s *Store) UpsertRunStageStates(ctx context.Context, runID string, upds []StageStateUpdate) error {
-	if runID == "" {
-		return fmt.Errorf("store: UpsertRunStageStates: empty run_id")
+	return s.applyStageStateUpdates(ctx, runID, 0, upds)
+}
+
+// UpsertRunStageStatesForAttempt is the runner's write: the same batch
+// the durable-state endpoint has always accepted, tagged with the review
+// attempt that produced it so the append-only event stream records which
+// execution decided each stage state.
+func (s *Store) UpsertRunStageStatesForAttempt(ctx context.Context, runID string, attempt int, upds []StageStateUpdate) error {
+	if attempt < 0 {
+		return fmt.Errorf("store: UpsertRunStageStatesForAttempt: attempt must not be negative")
 	}
-	if len(upds) == 0 {
-		return nil
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("store: begin stage state tx: %w", err)
-	}
-	defer tx.Rollback() //nolint:errcheck // no-op after a successful commit
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	for _, upd := range upds {
-		if upd.Stage == "" {
-			return fmt.Errorf("store: UpsertRunStageStates: empty stage")
-		}
-		status := upd.Status
-		if status == "" {
-			status = StageStatePassed
-		}
-		if !validStageStatus(status) {
-			return fmt.Errorf("store: UpsertRunStageStates: unknown status %q", status)
-		}
-		var attempts any
-		if upd.Attempts != nil {
-			attempts = *upd.Attempts
-		}
-		if _, err := tx.ExecContext(ctx, runStageStateUpsert,
-			runID, upd.Scope, upd.Stage, status, attempts, now,
-		); err != nil {
-			return fmt.Errorf("store: upsert run stage state: %w", err)
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("store: commit stage state: %w", err)
-	}
-	return nil
+	return s.applyStageStateUpdates(ctx, runID, attempt, upds)
 }
 
 // GetRunStageState returns the durable state of one stage, or
@@ -251,6 +188,22 @@ func (s *Store) CopyRunStageState(ctx context.Context, fromRunID, toRunID string
 	defer tx.Rollback() //nolint:errcheck // no-op after a successful commit
 	if _, err := tx.ExecContext(ctx, `DELETE FROM run_stage_state WHERE run_id = $1`, toRunID); err != nil {
 		return 0, fmt.Errorf("store: clear stage state copy target: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM run_stage_events WHERE run_id = $1`, toRunID); err != nil {
+		return 0, fmt.Errorf("store: clear stage event copy target: %w", err)
+	}
+	// The event stream follows the projection into the new run. The
+	// copies are unbound (attempt 0) and carry no spent attempts: the
+	// budget is per stage and per run (the contract, clause C5), so a
+	// stage that spent its whole budget in the prior run starts fresh.
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO run_stage_events (run_id, attempt, event_id, scope, stage, status, attempts)
+		SELECT $1, 0, event_id, scope, stage, status, 0
+		FROM run_stage_events
+		WHERE run_id = $2
+		ON CONFLICT (run_id, event_id) DO NOTHING
+	`, toRunID, fromRunID); err != nil {
+		return 0, fmt.Errorf("store: copy stage events: %w", err)
 	}
 	// The attempt counts are not copied. The budget is per stage and
 	// per run (the contract, clause C5): a new run starts with a

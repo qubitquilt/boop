@@ -64,6 +64,12 @@ export type DurableStageState = {
   passed: string[];
   sub: Record<string, string[]>;
   attempts: Record<string, number>;
+  /**
+   * #1005: the review attempt that produced this state. The receiver
+   * tags the append-only stage event with it. Optional so a legacy caller
+   * (and the BOOP-370 suites) keep sending the original shape.
+   */
+  attempt?: number;
 };
 
 type StageStateRow = {
@@ -222,6 +228,9 @@ export async function persistDurableStageState(
     ...(state.attempts && Object.keys(state.attempts).length > 0
       ? { attempts: state.attempts }
       : {}),
+    ...(typeof state.attempt === "number" && state.attempt > 0
+      ? { attempt: state.attempt }
+      : {}),
   });
   // A 202 means the receiver has not persisted the run row yet, so
   // the write did not land. It must not count as a committed write.
@@ -272,12 +281,16 @@ export async function writeDurableStageState(
     passed: string[];
     sub: Record<string, string[]>;
     stageAttempts: Record<string, number>;
+    attempt?: number;
   },
 ): Promise<DurableWriteResult> {
   const outcome = await persistDurableStageState(ctx, deps, {
     passed: state.passed,
     sub: state.sub,
     attempts: state.stageAttempts,
+    ...(typeof state.attempt === "number" && state.attempt > 0
+      ? { attempt: state.attempt }
+      : {}),
   });
   if (outcome === "failed") {
     // The write did not land. The count is in this pod's memory and

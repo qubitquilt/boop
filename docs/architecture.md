@@ -336,6 +336,14 @@ State lives in four places:
    resolves to the recorded response/output, and a miss fails the replay
    instead of reaching a provider.
 
+   #1005 binds each pipeline execution to that record: `run_attempts`
+   pins the input, configuration and code digests, so a restarted pod
+   resumes the same attempt and a changed digest is recorded as
+   `digest_mismatch` instead of silently redoing the review over
+   different inputs. `run_stage_events` is the append-only stage stream,
+   and `run_stage_state` (BOOP-370) is its projection — same rows, same
+   read path, one source of truth.
+
 The receiver and runner share no state directly. The handoff is the Job
 spec the receiver submits; everything after that is a clean pod start.
 
