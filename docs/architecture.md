@@ -344,6 +344,14 @@ State lives in four places:
    and `run_stage_state` (BOOP-370) is its projection — same rows, same
    read path, one source of truth.
 
+   #1006 makes the same record an A/B surface: a new attempt may name the
+   source attempt whose frozen inputs it reused, `run_attempt_findings`
+   snapshots each finished attempt's findings before the next execution
+   replaces them, and `run_attempt_comparisons` stores the runner's
+   per-finding report with both attempts' input/configuration/code
+   digests and provider/model values. The admin run detail exposes the
+   lineage and the reports; the tenant and product paths are unchanged.
+
 The receiver and runner share no state directly. The handoff is the Job
 spec the receiver submits; everything after that is a clean pod start.
 

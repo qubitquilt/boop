@@ -142,6 +142,19 @@ const (
 	ReviewFeedbackCategoryWrong    ReviewFeedbackCategory = "wrong"
 )
 
+// Defines values for RunAttemptStatus.
+const (
+	RunAttemptStatusDigestMismatch RunAttemptStatus = "digest_mismatch"
+	RunAttemptStatusFailed         RunAttemptStatus = "failed"
+	RunAttemptStatusPassed         RunAttemptStatus = "passed"
+	RunAttemptStatusRunning        RunAttemptStatus = "running"
+)
+
+// Defines values for RunAttemptComparisonReportKind.
+const (
+	AttemptComparison RunAttemptComparisonReportKind = "attempt-comparison"
+)
+
 // Defines values for RunEventKind.
 const (
 	RunEventKindExpert    RunEventKind = "expert"
@@ -363,11 +376,11 @@ const (
 
 // Defines values for TrackedPRReviewStatus.
 const (
-	Failed   TrackedPRReviewStatus = "failed"
-	InFlight TrackedPRReviewStatus = "in_flight"
-	None     TrackedPRReviewStatus = "none"
-	Reviewed TrackedPRReviewStatus = "reviewed"
-	Skipped  TrackedPRReviewStatus = "skipped"
+	TrackedPRReviewStatusFailed   TrackedPRReviewStatus = "failed"
+	TrackedPRReviewStatusInFlight TrackedPRReviewStatus = "in_flight"
+	TrackedPRReviewStatusNone     TrackedPRReviewStatus = "none"
+	TrackedPRReviewStatusReviewed TrackedPRReviewStatus = "reviewed"
+	TrackedPRReviewStatusSkipped  TrackedPRReviewStatus = "skipped"
 )
 
 // Defines values for GetPlatformByTenantParamsSort.
@@ -739,14 +752,23 @@ type AdminRunRow struct {
 // lineage ids are set — one hop each, never a walk.
 type AdminRunWithDiagnostics struct {
 	// Artifacts The run's artifact rows — ids, kinds, sizes, sha256. No presigned URLs here.
-	Artifacts    []Artifact `json:"artifacts"`
-	BaseRef      *string    `json:"base_ref,omitempty"`
-	CommitSha    string     `json:"commit_sha"`
-	CreatedAt    time.Time  `json:"created_at"`
-	DurationMs   *int64     `json:"duration_ms,omitempty"`
-	EndedAt      *time.Time `json:"ended_at,omitempty"`
-	Error        *string    `json:"error,omitempty"`
-	FailureClass *string    `json:"failure_class,omitempty"`
+	Artifacts []Artifact `json:"artifacts"`
+
+	// AttemptComparisons The live A/B reports (#1006), oldest target attempt first. The
+	// report names both attempts' input, configuration and code
+	// digests and their provider/model values.
+	AttemptComparisons []RunAttemptComparison `json:"attempt_comparisons"`
+
+	// Attempts The immutable review attempts (#1005), oldest first. #1006 adds
+	// source lineage and the provider/model that executed each attempt.
+	Attempts     []RunAttempt `json:"attempts"`
+	BaseRef      *string      `json:"base_ref,omitempty"`
+	CommitSha    string       `json:"commit_sha"`
+	CreatedAt    time.Time    `json:"created_at"`
+	DurationMs   *int64       `json:"duration_ms,omitempty"`
+	EndedAt      *time.Time   `json:"ended_at,omitempty"`
+	Error        *string      `json:"error,omitempty"`
+	FailureClass *string      `json:"failure_class,omitempty"`
 
 	// Id The run id — the K8s Job name.
 	Id              string     `json:"id"`
@@ -1435,6 +1457,132 @@ type ReviewFeedback struct {
 
 // ReviewFeedbackCategory defines model for ReviewFeedback.Category.
 type ReviewFeedbackCategory string
+
+// RunAttempt One immutable review attempt (#1005). #1006 adds the source attempt
+// whose frozen inputs it re-used and the live provider/model.
+type RunAttempt struct {
+	Attempt int `json:"attempt"`
+
+	// CodeDigest The PR head SHA.
+	CodeDigest string `json:"code_digest"`
+
+	// ConfigurationDigest SHA-256 of the canonical resolved-configuration manifest.
+	ConfigurationDigest string     `json:"configuration_digest"`
+	CreatedAt           time.Time  `json:"created_at"`
+	FinishedAt          *time.Time `json:"finished_at,omitempty"`
+
+	// InputDigest SHA-256 of the canonical input manifest; empty before the freeze boundary.
+	InputDigest string `json:"input_digest"`
+
+	// Model The run model that executed this attempt.
+	Model *string `json:"model,omitempty"`
+
+	// Provider The LLM provider that executed this attempt.
+	Provider *string `json:"provider,omitempty"`
+	RunId    string  `json:"run_id"`
+
+	// SourceAttempt The source attempt number; absent on a first attempt.
+	SourceAttempt *int `json:"source_attempt,omitempty"`
+
+	// SourceRunId The run whose attempt supplied the frozen inputs; absent on a first attempt.
+	SourceRunId *string          `json:"source_run_id,omitempty"`
+	Status      RunAttemptStatus `json:"status"`
+}
+
+// RunAttemptStatus defines model for RunAttempt.Status.
+type RunAttemptStatus string
+
+// RunAttemptComparison One live A/B report (#1006). report is the runner's canonical JSON:
+// both attempts' input/configuration/code digests, provider/model
+// values, input_match, and per-finding added/removed/changed/unchanged
+// rows keyed on the cross-run finding identity.
+type RunAttemptComparison struct {
+	CreatedAt time.Time `json:"created_at"`
+
+	// Report The runner's per-finding A/B report.
+	Report        RunAttemptComparisonReport `json:"report"`
+	RunId         string                     `json:"run_id"`
+	SourceAttempt int                        `json:"source_attempt"`
+	SourceRunId   string                     `json:"source_run_id"`
+	TargetAttempt int                        `json:"target_attempt"`
+}
+
+// RunAttemptComparisonChange A paired finding whose fields changed between attempts.
+type RunAttemptComparisonChange struct {
+	Fields []string `json:"fields"`
+	Key    string   `json:"key"`
+
+	// Source One finding in a comparison report. key is the cross-run provenance identity; empty means unkeyed.
+	Source RunAttemptComparisonFinding `json:"source"`
+
+	// Target One finding in a comparison report. key is the cross-run provenance identity; empty means unkeyed.
+	Target RunAttemptComparisonFinding `json:"target"`
+}
+
+// RunAttemptComparisonCounts defines model for RunAttemptComparisonCounts.
+type RunAttemptComparisonCounts struct {
+	Added     int `json:"added"`
+	Changed   int `json:"changed"`
+	Removed   int `json:"removed"`
+	Source    int `json:"source"`
+	Target    int `json:"target"`
+	Unchanged int `json:"unchanged"`
+}
+
+// RunAttemptComparisonFinding One finding in a comparison report. key is the cross-run provenance identity; empty means unkeyed.
+type RunAttemptComparisonFinding struct {
+	Headline       string `json:"headline"`
+	Id             string `json:"id"`
+	Key            string `json:"key"`
+	Kind           string `json:"kind"`
+	Lens           string `json:"lens"`
+	Line           int    `json:"line"`
+	Path           string `json:"path"`
+	Posted         bool   `json:"posted"`
+	Rationale      string `json:"rationale"`
+	RejectedReason string `json:"rejectedReason"`
+	Severity       string `json:"severity"`
+}
+
+// RunAttemptComparisonFindings defines model for RunAttemptComparisonFindings.
+type RunAttemptComparisonFindings struct {
+	Added     []RunAttemptComparisonFinding `json:"added"`
+	Changed   []RunAttemptComparisonChange  `json:"changed"`
+	Removed   []RunAttemptComparisonFinding `json:"removed"`
+	Unchanged []RunAttemptComparisonFinding `json:"unchanged"`
+	Unkeyed   struct {
+		Source []RunAttemptComparisonFinding `json:"source"`
+		Target []RunAttemptComparisonFinding `json:"target"`
+	} `json:"unkeyed"`
+}
+
+// RunAttemptComparisonReport The runner's per-finding A/B report.
+type RunAttemptComparisonReport struct {
+	CodeDigest          string                       `json:"code_digest"`
+	ConfigurationDigest string                       `json:"configuration_digest"`
+	Counts              RunAttemptComparisonCounts   `json:"counts"`
+	Findings            RunAttemptComparisonFindings `json:"findings"`
+	InputDigest         string                       `json:"input_digest"`
+
+	// InputsMatch Both attempts are bound to the same frozen input digest.
+	InputsMatch               bool                           `json:"inputs_match"`
+	Kind                      RunAttemptComparisonReportKind `json:"kind"`
+	Model                     string                         `json:"model"`
+	Provider                  string                         `json:"provider"`
+	RunId                     string                         `json:"run_id"`
+	SourceAttempt             int                            `json:"source_attempt"`
+	SourceCodeDigest          string                         `json:"source_code_digest"`
+	SourceConfigurationDigest string                         `json:"source_configuration_digest"`
+	SourceInputDigest         string                         `json:"source_input_digest"`
+	SourceModel               string                         `json:"source_model"`
+	SourceProvider            string                         `json:"source_provider"`
+	SourceRunId               string                         `json:"source_run_id"`
+	TargetAttempt             int                            `json:"target_attempt"`
+	Version                   int                            `json:"version"`
+}
+
+// RunAttemptComparisonReportKind defines model for RunAttemptComparisonReport.Kind.
+type RunAttemptComparisonReportKind string
 
 // RunEvent defines model for RunEvent.
 type RunEvent struct {

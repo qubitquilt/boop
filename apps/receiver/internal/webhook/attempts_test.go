@@ -53,6 +53,8 @@ func newAttemptFixture(t *testing.T) (*httptest.Server, *store.Store) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/runs/{id}/attempts", h.AcquireRunAttempt)
 	mux.HandleFunc("POST /api/runs/{id}/attempts/{attempt}/status", h.UpdateRunAttemptStatus)
+	mux.HandleFunc("GET /api/runs/{id}/attempts/{attempt}/findings", h.AttemptFindings)
+	mux.HandleFunc("POST /api/runs/{id}/attempts/{attempt}/comparison", h.RecordAttemptComparison)
 	mux.HandleFunc("POST /api/runs/{id}/stage-state", h.RecordStageState)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -261,5 +263,105 @@ func TestBOOP1005_StageStateWriteTagsTheAttempt(t *testing.T) {
 	}
 	if events[0].Status != store.StageEventPassed || events[0].Attempts != 1 {
 		t.Errorf("event = %+v, want passed with 1 attempt", events[0])
+	}
+}
+
+func TestBOOP1006_AttemptLineageAndComparisonRoutes(t *testing.T) {
+	srv, st := newAttemptFixture(t)
+	token := attemptToken(t, attemptRunID)
+	ctx := context.Background()
+
+	// Attempt 1 binds the frozen inputs and reports its findings.
+	if code, _ := postAttempt(t, srv, attemptRunID, token, map[string]any{
+		"configuration_digest": attemptConfigDigest,
+		"code_digest":          "abc1234",
+		"model":                "vendor/old",
+		"provider":             "openrouter",
+	}); code != http.StatusOK {
+		t.Fatalf("attempt 1 acquire = %d", code)
+	}
+	if code, _ := postAttempt(t, srv, attemptRunID, token, map[string]any{
+		"input_digest":         attemptInputDigest,
+		"configuration_digest": attemptConfigDigest,
+		"code_digest":          "abc1234",
+	}); code != http.StatusOK {
+		t.Fatalf("attempt 1 bind = %d", code)
+	}
+	if err := st.ReplaceFindings(ctx, attemptRunID, []store.Finding{{
+		ID: "B-1", RunID: attemptRunID, Lens: "correctness", Severity: "blocking",
+		Headline: "old issue", Rationale: "old rationale", Posted: true,
+	}}); err != nil {
+		t.Fatalf("findings: %v", err)
+	}
+	// The terminal run status finishes attempt 1 and snapshots its findings.
+	post := func(path string, body any) int {
+		b, _ := json.Marshal(body)
+		req, _ := http.NewRequest(http.MethodPost, srv.URL+path, bytes.NewReader(b))
+		req.Header.Set("X-BOOP-Runner-Token", token)
+		res, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatalf("POST %s: %v", path, err)
+		}
+		res.Body.Close()
+		return res.StatusCode
+	}
+	if code := post("/api/runs/"+attemptRunID+"/attempts/1/status", map[string]string{"status": store.RunAttemptPassed}); code != http.StatusOK {
+		t.Fatalf("finish attempt 1 = %d", code)
+	}
+
+	// Attempt 2 uses the same frozen inputs with a new configuration.
+	const newConfig = "4444444444444444444444444444444444444444444444444444444444444444"
+	code, body := postAttempt(t, srv, attemptRunID, token, map[string]any{
+		"input_digest":         attemptInputDigest,
+		"configuration_digest": newConfig,
+		"code_digest":          "abc1234",
+		"model":                "vendor/new",
+		"provider":             "opencode",
+	})
+	if code != http.StatusOK || body.Attempt != 2 {
+		t.Fatalf("attempt 2 = %d %+v", code, body)
+	}
+	if body.SourceAttempt != 1 || body.SourceInputDigest != attemptInputDigest ||
+		body.SourceConfigurationDigest != attemptConfigDigest || body.SourceCodeDigest != "abc1234" ||
+		body.SourceModel != "vendor/old" || body.SourceProvider != "openrouter" {
+		t.Errorf("attempt 2 lineage = %+v, want source attempt 1", body)
+	}
+	if body.Model != "vendor/new" || body.Provider != "opencode" {
+		t.Errorf("attempt 2 model/provider = %q/%q", body.Model, body.Provider)
+	}
+
+	// The source attempt's snapshot is retrievable by the runner.
+	get := func(path string) (int, []byte) {
+		req, _ := http.NewRequest(http.MethodGet, srv.URL+path, nil)
+		req.Header.Set("X-BOOP-Runner-Token", token)
+		res, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatalf("GET %s: %v", path, err)
+		}
+		defer res.Body.Close()
+		data, _ := io.ReadAll(res.Body)
+		return res.StatusCode, data
+	}
+	code, data := get("/api/runs/" + attemptRunID + "/attempts/1/findings")
+	if code != http.StatusOK {
+		t.Fatalf("attempt findings = %d (%s)", code, data)
+	}
+	var findings struct {
+		Findings []store.Finding `json:"findings"`
+	}
+	if err := json.Unmarshal(data, &findings); err != nil || len(findings.Findings) != 1 || findings.Findings[0].ID != "B-1" {
+		t.Fatalf("findings = %+v err=%v", findings, err)
+	}
+
+	// The runner's report round-trips.
+	report := json.RawMessage(`{"kind":"attempt-comparison","counts":{"added":0,"removed":1}}`)
+	if code := post("/api/runs/"+attemptRunID+"/attempts/2/comparison", map[string]any{
+		"source_run_id": attemptRunID, "source_attempt": 1, "report": report,
+	}); code != http.StatusOK {
+		t.Fatalf("record comparison = %d", code)
+	}
+	got, err := st.GetAttemptComparison(ctx, attemptRunID, 2)
+	if err != nil || got.SourceAttempt != 1 {
+		t.Fatalf("stored comparison = %+v err=%v", got, err)
 	}
 }

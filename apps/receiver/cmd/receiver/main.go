@@ -897,6 +897,12 @@ func main() {
 	// the pod. A terminal run status finishes the running attempt.
 	mux.HandleFunc("POST /api/runs/{id}/attempts", h.AcquireRunAttempt)
 	mux.HandleFunc("POST /api/runs/{id}/attempts/{attempt}/status", h.UpdateRunAttemptStatus)
+	// #1006: attempt lineage and comparison retrieval. The GET list and
+	// attempt-findings snapshot are job-token gated because the runner
+	// reads them; the comparison POST is the runner's report.
+	mux.HandleFunc("GET /api/runs/{id}/attempts", enforceJSONAccept(h.ListRunAttempts))
+	mux.HandleFunc("GET /api/runs/{id}/attempts/{attempt}/findings", enforceJSONAccept(h.AttemptFindings))
+	mux.HandleFunc("POST /api/runs/{id}/attempts/{attempt}/comparison", h.RecordAttemptComparison)
 	mux.HandleFunc("POST /api/runs/{id}/heartbeat", h.RecordHeartbeat)
 	// Per-lens telemetry (Phase 4's "lens is the row grain"
 	// rule). Batch replace — re-runs land on the same shape.

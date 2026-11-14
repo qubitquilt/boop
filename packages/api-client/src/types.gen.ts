@@ -3262,6 +3262,17 @@ export interface components {
              *     a tool output that was not stored.
              */
             tool_calls: components["schemas"]["RunToolCall"][];
+            /**
+             * @description The immutable review attempts (#1005), oldest first. #1006 adds
+             *     source lineage and the provider/model that executed each attempt.
+             */
+            attempts: components["schemas"]["RunAttempt"][];
+            /**
+             * @description The live A/B reports (#1006), oldest target attempt first. The
+             *     report names both attempts' input, configuration and code
+             *     digests and their provider/model values.
+             */
+            attempt_comparisons: components["schemas"]["RunAttemptComparison"][];
             stats?: components["schemas"]["RunStats"];
             parent_run?: components["schemas"]["AdminRun"];
             superseded_by?: components["schemas"]["AdminRun"];
@@ -3333,6 +3344,112 @@ export interface components {
             stage?: string;
             /** @description The scope of the stage that produced the artifact — the macro stage a sub-stage lives in; empty for a macro stage and for a run-level artifact. */
             scope?: string;
+        };
+        /**
+         * @description One immutable review attempt (#1005). #1006 adds the source attempt
+         *     whose frozen inputs it re-used and the live provider/model.
+         */
+        RunAttempt: {
+            run_id: string;
+            attempt: number;
+            /** @description SHA-256 of the canonical input manifest; empty before the freeze boundary. */
+            input_digest: string;
+            /** @description SHA-256 of the canonical resolved-configuration manifest. */
+            configuration_digest: string;
+            /** @description The PR head SHA. */
+            code_digest: string;
+            /** @enum {string} */
+            status: "running" | "passed" | "failed" | "digest_mismatch";
+            /** @description The run whose attempt supplied the frozen inputs; absent on a first attempt. */
+            source_run_id?: string;
+            /** @description The source attempt number; absent on a first attempt. */
+            source_attempt?: number;
+            /** @description The run model that executed this attempt. */
+            model?: string;
+            /** @description The LLM provider that executed this attempt. */
+            provider?: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            finished_at?: string;
+        };
+        /**
+         * @description One live A/B report (#1006). report is the runner's canonical JSON:
+         *     both attempts' input/configuration/code digests, provider/model
+         *     values, input_match, and per-finding added/removed/changed/unchanged
+         *     rows keyed on the cross-run finding identity.
+         */
+        RunAttemptComparison: {
+            run_id: string;
+            target_attempt: number;
+            source_run_id: string;
+            source_attempt: number;
+            report: components["schemas"]["RunAttemptComparisonReport"];
+            /** Format: date-time */
+            created_at: string;
+        };
+        /** @description The runner's per-finding A/B report. */
+        RunAttemptComparisonReport: {
+            version: number;
+            /** @enum {string} */
+            kind: "attempt-comparison";
+            run_id: string;
+            source_run_id: string;
+            source_attempt: number;
+            target_attempt: number;
+            input_digest: string;
+            configuration_digest: string;
+            code_digest: string;
+            source_input_digest: string;
+            source_configuration_digest: string;
+            source_code_digest: string;
+            /** @description Both attempts are bound to the same frozen input digest. */
+            inputs_match: boolean;
+            provider: string;
+            model: string;
+            source_provider: string;
+            source_model: string;
+            findings: components["schemas"]["RunAttemptComparisonFindings"];
+            counts: components["schemas"]["RunAttemptComparisonCounts"];
+        };
+        /** @description One finding in a comparison report. key is the cross-run provenance identity; empty means unkeyed. */
+        RunAttemptComparisonFinding: {
+            id: string;
+            key: string;
+            lens: string;
+            severity: string;
+            kind: string;
+            path: string;
+            line: number;
+            headline: string;
+            rationale: string;
+            posted: boolean;
+            rejectedReason: string;
+        };
+        /** @description A paired finding whose fields changed between attempts. */
+        RunAttemptComparisonChange: {
+            key: string;
+            source: components["schemas"]["RunAttemptComparisonFinding"];
+            target: components["schemas"]["RunAttemptComparisonFinding"];
+            fields: string[];
+        };
+        RunAttemptComparisonFindings: {
+            added: components["schemas"]["RunAttemptComparisonFinding"][];
+            removed: components["schemas"]["RunAttemptComparisonFinding"][];
+            changed: components["schemas"]["RunAttemptComparisonChange"][];
+            unchanged: components["schemas"]["RunAttemptComparisonFinding"][];
+            unkeyed: {
+                source: components["schemas"]["RunAttemptComparisonFinding"][];
+                target: components["schemas"]["RunAttemptComparisonFinding"][];
+            };
+        };
+        RunAttemptComparisonCounts: {
+            source: number;
+            target: number;
+            added: number;
+            removed: number;
+            changed: number;
+            unchanged: number;
         };
         /**
          * @description One freeze manifest (#1003). kind is `input` (the canonical

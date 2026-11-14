@@ -341,3 +341,71 @@ func TestAdminRuns_ListParamValidationAndCursor(t *testing.T) {
 		t.Errorf("pages covered %d distinct runs, want 4", len(seen))
 	}
 }
+
+func TestAdminRuns_AttemptLineageAndTypedReport(t *testing.T) {
+	srv, st := newAdminRunsFixture(t)
+	pa := adminRunsFixtureToken(t)
+	ctx := context.Background()
+	const runID = "boop-acme-boop-2-bbbbbbb"
+	input := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	configA := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	configB := "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+
+	if _, _, err := st.AcquireRunAttempt(ctx, runID, store.AttemptDigests{
+		InputDigest: input, ConfigurationDigest: configA, CodeDigest: "bbbbbbb",
+		Model: "vendor/old", Provider: "openrouter",
+	}); err != nil {
+		t.Fatalf("attempt 1: %v", err)
+	}
+	if err := st.FinishLatestRunAttempt(ctx, runID, store.RunAttemptPassed); err != nil {
+		t.Fatalf("finish attempt 1: %v", err)
+	}
+	if _, _, err := st.AcquireRunAttempt(ctx, runID, store.AttemptDigests{
+		InputDigest: input, ConfigurationDigest: configB, CodeDigest: "bbbbbbb",
+		Model: "vendor/new", Provider: "opencode",
+	}); err != nil {
+		t.Fatalf("attempt 2: %v", err)
+	}
+	report := `{"version":1,"kind":"attempt-comparison","run_id":"` + runID + `",` +
+		`"source_run_id":"` + runID + `","source_attempt":1,"target_attempt":2,` +
+		`"input_digest":"` + input + `","configuration_digest":"` + configB + `","code_digest":"bbbbbbb",` +
+		`"source_input_digest":"` + input + `","source_configuration_digest":"` + configA + `","source_code_digest":"bbbbbbb",` +
+		`"inputs_match":true,"provider":"opencode","model":"vendor/new","source_provider":"openrouter","source_model":"vendor/old",` +
+		`"findings":{"added":[],"removed":[],"changed":[],"unchanged":[],"unkeyed":{"source":[],"target":[]}},` +
+		`"counts":{"source":0,"target":0,"added":0,"removed":0,"changed":0,"unchanged":0}}`
+	if err := st.RecordAttemptComparison(ctx, store.AttemptComparison{
+		RunID: runID, TargetAttempt: 2, SourceRunID: runID, SourceAttempt: 1,
+		Report: json.RawMessage(report),
+	}); err != nil {
+		t.Fatalf("record comparison: %v", err)
+	}
+
+	code, body := tenantAPIGet(t, srv, pa, "/api/admin/runs/"+runID)
+	if code != http.StatusOK {
+		t.Fatalf("detail status = %d; body=%s", code, body)
+	}
+	var got AdminRunWithDiagnostics
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(got.Attempts) != 2 {
+		t.Fatalf("attempts = %d, want 2; body=%s", len(got.Attempts), body)
+	}
+	second := got.Attempts[1]
+	if second.SourceRunId == nil || *second.SourceRunId != runID || second.SourceAttempt == nil || *second.SourceAttempt != 1 {
+		t.Errorf("attempt 2 lineage = %+v", second)
+	}
+	if second.Model == nil || *second.Model != "vendor/new" || second.Provider == nil || *second.Provider != "opencode" {
+		t.Errorf("attempt 2 provider/model = %+v", second)
+	}
+	if len(got.AttemptComparisons) != 1 {
+		t.Fatalf("comparisons = %d, want 1; body=%s", len(got.AttemptComparisons), body)
+	}
+	comparison := got.AttemptComparisons[0]
+	if !comparison.Report.InputsMatch || comparison.Report.SourceModel != "vendor/old" || comparison.Report.Model != "vendor/new" {
+		t.Errorf("typed report = %+v", comparison.Report)
+	}
+	if comparison.Report.Counts.Source != 0 || comparison.Report.Findings.Added == nil {
+		t.Errorf("typed report counts/findings = %+v", comparison.Report)
+	}
+}

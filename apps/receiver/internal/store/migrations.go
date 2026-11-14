@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 57
+const currentSchemaVersion = 58
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -1249,6 +1249,18 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 57: %w", err)
 		}
 		v = 57
+	}
+	// #1006: compare live review attempts on the same frozen inputs. An
+	// attempt now names its source attempt and the provider/model that
+	// executed it. The attempt-findings table snapshots a finished
+	// attempt's findings before the findings table is replaced by the
+	// next attempt, and run_attempt_comparisons stores the runner's
+	// per-finding A/B report.
+	if v < 58 {
+		if err := applyBlock(ctx, db, 58, "migrateV58", migrateV58); err != nil {
+			return fmt.Errorf("migration 58: %w", err)
+		}
+		v = 58
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -3552,5 +3564,58 @@ func migrateV57(ctx context.Context, tx *sql.Tx) error {
 	)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_run_stage_events_stream ON run_stage_events(run_id, attempt, id)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_run_stage_events_stage ON run_stage_events(run_id, scope, stage, id)`)
+	return m.migrationError()
+}
+
+// migrateV58 (#1006) adds attempt lineage and live A/B comparison records.
+//
+// A new attempt may name the attempt whose frozen inputs it re-used, and
+// the provider/model it ran with, so a comparison is attributable to
+// configuration rather than input drift. run_attempt_findings is a
+// snapshot of the per-run findings at the moment an attempt finished:
+// the findings table is replaced by each execution, so without the
+// snapshot a source attempt's findings would be gone by the time the
+// next attempt reports. run_attempt_comparisons stores the runner's
+// per-finding difference report against that snapshot.
+func migrateV58(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v58")
+	m.addColumn("run_attempts", "source_run_id", "TEXT NOT NULL DEFAULT ''")
+	m.addColumn("run_attempts", "source_attempt", "INTEGER NOT NULL DEFAULT 0")
+	m.addColumn("run_attempts", "model", "TEXT NOT NULL DEFAULT ''")
+	m.addColumn("run_attempts", "provider", "TEXT NOT NULL DEFAULT ''")
+	m.createTable(`CREATE TABLE IF NOT EXISTS run_attempt_findings (
+		run_id             TEXT NOT NULL,
+		attempt            INTEGER NOT NULL,
+		id                 TEXT NOT NULL,
+		lens               TEXT NOT NULL,
+		severity           TEXT NOT NULL,
+		kind               TEXT NOT NULL DEFAULT '',
+		path               TEXT,
+		line               INTEGER,
+		headline           TEXT NOT NULL,
+		rationale          TEXT NOT NULL,
+		posted             BOOLEAN NOT NULL DEFAULT FALSE,
+		posted_comment_id  BIGINT,
+		rejected_reason    TEXT,
+		reject_stage       TEXT,
+		validator_reason   TEXT,
+		validator_verdict  TEXT,
+		adversary_verdict  TEXT,
+		adversary_reason   TEXT,
+		recorded_at        TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+		PRIMARY KEY (run_id, attempt, id),
+		FOREIGN KEY (run_id, attempt) REFERENCES run_attempts(run_id, attempt) ON DELETE CASCADE
+	)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_run_attempt_findings_attempt ON run_attempt_findings(run_id, attempt)`)
+	m.createTable(`CREATE TABLE IF NOT EXISTS run_attempt_comparisons (
+		run_id          TEXT NOT NULL,
+		target_attempt  INTEGER NOT NULL,
+		source_run_id   TEXT NOT NULL DEFAULT '',
+		source_attempt  INTEGER NOT NULL DEFAULT 0,
+		report          JSONB NOT NULL,
+		created_at      TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+		PRIMARY KEY (run_id, target_attempt),
+		FOREIGN KEY (run_id, target_attempt) REFERENCES run_attempts(run_id, attempt) ON DELETE CASCADE
+	)`)
 	return m.migrationError()
 }

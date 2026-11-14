@@ -14,11 +14,14 @@ package webhook
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"time"
 
+	openapi "github.com/michaelruelas/boop-receiver/internal/api"
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
 
@@ -135,6 +138,12 @@ type AdminRunWithDiagnostics struct {
 	Manifests  []RunManifestResponse `json:"manifests"`
 	ModelCalls []ModelCallResponse   `json:"model_calls"`
 	ToolCalls  []ToolCallResponse    `json:"tool_calls"`
+	// #1006: the attempt lineage and the A/B reports recorded against it.
+	// Empty lists (never null) keep the read honest. These are API-owned
+	// response types, not store structs, so a persistence change cannot
+	// silently reshape the admin contract.
+	Attempts           []openapi.RunAttempt           `json:"attempts"`
+	AttemptComparisons []openapi.RunAttemptComparison `json:"attempt_comparisons"`
 	// Stats is the run's analysis-conditions row (BOOP-134),
 	// when the runner posted one — absent (never null)
 	// otherwise.
@@ -172,13 +181,15 @@ func (h *Handler) AdminRunGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp := AdminRunWithDiagnostics{
-		Run:           run,
-		Stages:        []store.RunStage{},
-		LensTelemetry: []store.LensTelemetry{},
-		Artifacts:     []store.Artifact{},
-		Manifests:     []RunManifestResponse{},
-		ModelCalls:    []ModelCallResponse{},
-		ToolCalls:     []ToolCallResponse{},
+		Run:                run,
+		Stages:             []store.RunStage{},
+		LensTelemetry:      []store.LensTelemetry{},
+		Artifacts:          []store.Artifact{},
+		Manifests:          []RunManifestResponse{},
+		ModelCalls:         []ModelCallResponse{},
+		ToolCalls:          []ToolCallResponse{},
+		Attempts:           []openapi.RunAttempt{},
+		AttemptComparisons: []openapi.RunAttemptComparison{},
 	}
 	if t, err := h.store.GetTelemetry(ctx, id); err == nil {
 		resp.Telemetry = t
@@ -250,6 +261,31 @@ func (h *Handler) AdminRunGet(w http.ResponseWriter, r *http.Request) {
 			resp.ToolCalls[i] = ToolCallResponse(c)
 		}
 	}
+	attempts, err := h.store.ListRunAttempts(ctx, id)
+	if err != nil {
+		h.logger.Warn("admin get run attempts", "id", id, "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	for _, attempt := range attempts {
+		resp.Attempts = append(resp.Attempts, runAttemptWire(attempt))
+	}
+	comparisons, err := h.store.ListAttemptComparisons(ctx, id)
+	if err != nil {
+		h.logger.Warn("admin get run attempt comparisons", "id", id, "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	for _, comparison := range comparisons {
+		wire, err := attemptComparisonWire(comparison)
+		if err != nil {
+			h.logger.Warn("admin get run attempt comparison report", "id", id,
+				"attempt", comparison.TargetAttempt, "err", err)
+			http.Error(w, "store error", http.StatusInternalServerError)
+			return
+		}
+		resp.AttemptComparisons = append(resp.AttemptComparisons, wire)
+	}
 	if stats, err := h.store.GetRunStats(ctx, id); err == nil {
 		resp.Stats = &stats
 	} else if !errors.Is(err, store.ErrUnknownRunStats) {
@@ -283,4 +319,49 @@ func (h *Handler) AdminRunGet(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// runAttemptWire maps a store attempt onto the API-owned response type.
+func runAttemptWire(a store.RunAttempt) openapi.RunAttempt {
+	out := openapi.RunAttempt{
+		RunId:               a.RunID,
+		Attempt:             a.Attempt,
+		InputDigest:         a.InputDigest,
+		ConfigurationDigest: a.ConfigurationDigest,
+		CodeDigest:          a.CodeDigest,
+		Status:              openapi.RunAttemptStatus(a.Status),
+		CreatedAt:           a.CreatedAt,
+		FinishedAt:          a.FinishedAt,
+	}
+	if a.SourceRunID != "" {
+		out.SourceRunId = &a.SourceRunID
+	}
+	if a.SourceAttempt > 0 {
+		out.SourceAttempt = &a.SourceAttempt
+	}
+	if a.Model != "" {
+		out.Model = &a.Model
+	}
+	if a.Provider != "" {
+		out.Provider = &a.Provider
+	}
+	return out
+}
+
+// attemptComparisonWire maps the stored report onto the generated report
+// schema so the admin response is typed by the OpenAPI contract rather than
+// by the persistence struct.
+func attemptComparisonWire(c store.AttemptComparison) (openapi.RunAttemptComparison, error) {
+	var report openapi.RunAttemptComparisonReport
+	if err := json.Unmarshal(c.Report, &report); err != nil {
+		return openapi.RunAttemptComparison{}, fmt.Errorf("decode report: %w", err)
+	}
+	return openapi.RunAttemptComparison{
+		RunId:         c.RunID,
+		TargetAttempt: c.TargetAttempt,
+		SourceRunId:   c.SourceRunID,
+		SourceAttempt: c.SourceAttempt,
+		Report:        report,
+		CreatedAt:     c.CreatedAt,
+	}, nil
 }

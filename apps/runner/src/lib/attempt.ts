@@ -45,6 +45,20 @@ export type ReviewAttempt = {
   configurationDigest: string;
   codeDigest: string;
   resumed: boolean;
+  // #1006: the attempt whose frozen inputs this execution re-used, the
+  // source digests, and both attempts' provider/model values. Empty
+  // fields mean the receiver did not supply them (a first attempt, or an
+  // unreachable source read); the comparison declines rather than
+  // inventing them.
+  sourceRunID?: string;
+  sourceAttempt?: number;
+  sourceInputDigest?: string;
+  sourceConfigurationDigest?: string;
+  sourceCodeDigest?: string;
+  sourceModel?: string;
+  sourceProvider?: string;
+  model?: string;
+  provider?: string;
 };
 
 export type AttemptAcquisition =
@@ -64,6 +78,15 @@ type AttemptWire = {
   code_digest?: unknown;
   resumed?: unknown;
   mismatch?: unknown;
+  source_run_id?: unknown;
+  source_attempt?: unknown;
+  source_input_digest?: unknown;
+  source_configuration_digest?: unknown;
+  source_code_digest?: unknown;
+  source_model?: unknown;
+  source_provider?: unknown;
+  model?: unknown;
+  provider?: unknown;
 };
 
 const STATUSES: readonly AttemptStatus[] = ["running", "passed", "failed", "digest_mismatch"];
@@ -118,10 +141,15 @@ export async function acquireReviewAttempt(
     return { kind: "unavailable", reason: "digest unavailable" };
   }
   const url = runUrl(ctx, "attempts");
+  const env = (deps as Deps).env ?? {};
   const body = JSON.stringify({
     ...(options.inputDigest ? { input_digest: options.inputDigest } : {}),
     configuration_digest: configuration,
     code_digest: code,
+    // #1006: provider/model ride the attempt row so the A/B report can
+    // name the variation without a second call-ledger read.
+    ...(ctx.openrouterModel ? { model: ctx.openrouterModel } : {}),
+    provider: env.BOOP_LLM_PROVIDER || "openrouter",
   });
   let lastReason = "attempt acquisition did not answer";
   for (let attempt = 0; attempt < ATTEMPT_ATTEMPTS; attempt++) {
@@ -201,6 +229,16 @@ function parseAttemptWire(text: string): { attempt: ReviewAttempt; status: Attem
       configurationDigest: typeof parsed.configuration_digest === "string" ? parsed.configuration_digest : "",
       codeDigest: typeof parsed.code_digest === "string" ? parsed.code_digest : "",
       resumed: parsed.resumed === true,
+      sourceRunID: typeof parsed.source_run_id === "string" ? parsed.source_run_id : "",
+      sourceAttempt: typeof parsed.source_attempt === "number" ? parsed.source_attempt : 0,
+      sourceInputDigest: typeof parsed.source_input_digest === "string" ? parsed.source_input_digest : "",
+      sourceConfigurationDigest:
+        typeof parsed.source_configuration_digest === "string" ? parsed.source_configuration_digest : "",
+      sourceCodeDigest: typeof parsed.source_code_digest === "string" ? parsed.source_code_digest : "",
+      sourceModel: typeof parsed.source_model === "string" ? parsed.source_model : "",
+      sourceProvider: typeof parsed.source_provider === "string" ? parsed.source_provider : "",
+      model: typeof parsed.model === "string" ? parsed.model : "",
+      provider: typeof parsed.provider === "string" ? parsed.provider : "",
     },
     status: parsed.status,
   };
