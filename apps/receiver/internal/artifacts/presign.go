@@ -283,15 +283,18 @@ func (c *Client) DeleteObject(ctx context.Context, key string) error {
 	if err != nil {
 		return fmt.Errorf("artifacts: delete %s: %w", key, err)
 	}
-	var errs []error
+	var (
+		deleteFailures int
+		firstDeleteErr error
+	)
 	for res := range results {
-		if res.Err == nil {
+		if res.Err == nil || isNotFoundErr(res.Err) {
 			continue
 		}
-		if isNotFoundErr(res.Err) {
-			continue
+		deleteFailures++
+		if firstDeleteErr == nil {
+			firstDeleteErr = fmt.Errorf("version %q: %w", res.ObjectVersionID, res.Err)
 		}
-		errs = append(errs, fmt.Errorf("version %q: %w", res.ObjectVersionID, res.Err))
 	}
 	listMu.Lock()
 	le := listErr
@@ -299,8 +302,8 @@ func (c *Client) DeleteObject(ctx context.Context, key string) error {
 	if le != nil {
 		return fmt.Errorf("artifacts: list versions of %s: %w", key, le)
 	}
-	if len(errs) > 0 {
-		return fmt.Errorf("artifacts: delete %s: %w", key, errors.Join(errs...))
+	if deleteFailures > 0 {
+		return fmt.Errorf("artifacts: delete %s: %d version(s) failed; first failure: %w", key, deleteFailures, firstDeleteErr)
 	}
 	return nil
 }

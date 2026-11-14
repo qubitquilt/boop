@@ -17,8 +17,9 @@ import (
 )
 
 type deleteRecorder struct {
-	mu      sync.Mutex
-	removed []string
+	mu           sync.Mutex
+	removed      []string
+	plainDeletes int
 }
 
 func (d *deleteRecorder) record(version string) {
@@ -27,13 +28,26 @@ func (d *deleteRecorder) record(version string) {
 	d.removed = append(d.removed, version)
 }
 
-func (d *deleteRecorder) snapshot() []string {
+func (d *deleteRecorder) recordPlainDelete() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.plainDeletes++
+}
+
+func (d *deleteRecorder) snapshot() ([]string, int) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	out := append([]string(nil), d.removed...)
 	sort.Strings(out)
-	return out
+	return out, d.plainDeletes
 }
+
+type deleteScenario int
+
+const (
+	deleteSucceeds deleteScenario = iota
+	deleteBlockedByObjectLock
+)
 
 type multiDeleteRequest struct {
 	Objects []struct {
@@ -42,7 +56,7 @@ type multiDeleteRequest struct {
 	} `xml:"Object"`
 }
 
-func newVersionedStore(t *testing.T, key string, versions []string, lockAll bool) (*Client, *deleteRecorder) {
+func newVersionedStore(t *testing.T, key string, versions []string, scenario deleteScenario) (*Client, *deleteRecorder) {
 	t.Helper()
 	rec := &deleteRecorder{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -67,6 +81,14 @@ func newVersionedStore(t *testing.T, key string, versions []string, lockAll bool
 			_, _ = w.Write([]byte(b.String()))
 			return
 		}
+		rawDelete := r.Method == http.MethodDelete
+		if rawDelete {
+			rec.recordPlainDelete()
+			w.Header().Set("Content-Type", "application/xml")
+			w.WriteHeader(http.StatusNoContent)
+			_, _ = w.Write([]byte(`<DeleteResult/>`))
+			return
+		}
 		if r.Method == http.MethodPost && r.URL.Query().Has("delete") {
 			var req multiDeleteRequest
 			if err := xml.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -76,7 +98,7 @@ func newVersionedStore(t *testing.T, key string, versions []string, lockAll bool
 			var b strings.Builder
 			b.WriteString(`<DeleteResult>`)
 			for _, obj := range req.Objects {
-				if lockAll {
+				if scenario == deleteBlockedByObjectLock {
 					fmt.Fprintf(&b, "<Error><Key>%s</Key><VersionId>%s</VersionId><Code>AccessDenied</Code><Message>object lock</Message></Error>", obj.Key, obj.VersionID)
 					continue
 				}
@@ -104,33 +126,45 @@ func newVersionedStore(t *testing.T, key string, versions []string, lockAll bool
 
 func TestDeleteObjectRemovesEveryVersion(t *testing.T) {
 	const key = "acme/acme-repo/job/diff/diff.txt"
-	c, rec := newVersionedStore(t, key, []string{"v1", "dm-1"}, false)
+	c, rec := newVersionedStore(t, key, []string{"v1", "dm-1"}, deleteSucceeds)
 	if err := c.DeleteObject(t.Context(), key); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
-	if got := strings.Join(rec.snapshot(), ","); got != "dm-1,v1" {
+	versions, plainDeletes := rec.snapshot()
+	if plainDeletes != 0 {
+		t.Fatalf("plain DELETE requests = %d, want 0", plainDeletes)
+	}
+	if got := strings.Join(versions, ","); got != "dm-1,v1" {
 		t.Fatalf("deleted versions = %q, want every version and delete marker", got)
 	}
 }
 
 func TestDeleteObjectLockedVersionFailsTheCall(t *testing.T) {
 	const key = "acme/acme-repo/job/diff/diff.txt"
-	c, rec := newVersionedStore(t, key, []string{"v1"}, true)
+	c, rec := newVersionedStore(t, key, []string{"v1"}, deleteBlockedByObjectLock)
 	if err := c.DeleteObject(t.Context(), key); err == nil {
 		t.Fatal("delete succeeded while a version was still locked")
 	}
-	if got := rec.snapshot(); len(got) != 0 {
-		t.Fatalf("locked version recorded as removed: %v", got)
+	versions, plainDeletes := rec.snapshot()
+	if len(versions) != 0 {
+		t.Fatalf("locked version recorded as removed: %v", versions)
+	}
+	if plainDeletes != 0 {
+		t.Fatalf("plain DELETE requests = %d, want 0", plainDeletes)
 	}
 }
 
 func TestDeleteObjectNoVersionsIsAlreadyGone(t *testing.T) {
 	const key = "acme/acme-repo/job/diff/diff.txt"
-	c, rec := newVersionedStore(t, key, nil, false)
+	c, rec := newVersionedStore(t, key, nil, deleteSucceeds)
 	if err := c.DeleteObject(t.Context(), key); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
-	if got := rec.snapshot(); len(got) != 0 {
-		t.Fatalf("deleted = %v, want none", got)
+	versions, plainDeletes := rec.snapshot()
+	if len(versions) != 0 {
+		t.Fatalf("deleted versions = %v, want none", versions)
+	}
+	if plainDeletes != 0 {
+		t.Fatalf("plain DELETE requests = %d, want 0", plainDeletes)
 	}
 }
