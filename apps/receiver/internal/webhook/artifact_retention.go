@@ -138,6 +138,11 @@ func (h *Handler) sweepExpiredBlobs(ctx context.Context, now time.Time) (deleted
 	for _, blob := range due {
 		if err := h.artifactsClient.DeleteObject(ctx, blob.S3Key); err != nil {
 			h.logger.Warn("blob retention sweep: delete", "key", blob.S3Key, "tenant", blob.TenantID, "err", err)
+			// Move the row behind unattempted ones so a permanent
+			// failure cannot starve the rest of the due queue.
+			if ferr := h.store.MarkBlobDeleteAttemptFailed(ctx, blob.S3Key, now); ferr != nil {
+				h.logger.Warn("blob retention sweep: record failed attempt", "key", blob.S3Key, "err", ferr)
+			}
 			failed++
 			continue
 		}
@@ -160,23 +165,27 @@ func (h *Handler) purgeTenantBlobs(ctx context.Context, tenantID string, now tim
 	if h.store == nil || tenantID == "" {
 		return 0, 0, nil
 	}
-	live, err := h.store.CountLiveTenantBlobs(ctx, tenantID)
+	locked, err := h.store.CountLockedTenantBlobs(ctx, tenantID, now)
 	if err != nil {
 		return 0, 0, []string{fmt.Sprintf("blob count: %v", err)}
 	}
+	pending = locked
 	if !h.artifactsClient.Configured() {
-		if live > 0 {
-			return 0, live, []string{"artifacts store not configured; blobs left for the retention sweep"}
+		if locked > 0 {
+			return 0, locked, []string{"artifacts store not configured; blobs left for the retention sweep"}
 		}
 		return 0, 0, nil
 	}
 	due, err := h.store.ListDueTenantBlobDeletions(ctx, tenantID, now, tenantPurgeBatch)
 	if err != nil {
-		return 0, live, []string{fmt.Sprintf("blob listing: %v", err)}
+		return 0, locked, []string{fmt.Sprintf("blob listing: %v", err)}
 	}
 	for _, blob := range due {
 		if err := h.artifactsClient.DeleteObject(ctx, blob.S3Key); err != nil {
 			errs = append(errs, fmt.Sprintf("blob %s: %v", blob.S3Key, err))
+			if ferr := h.store.MarkBlobDeleteAttemptFailed(ctx, blob.S3Key, now); ferr != nil {
+				errs = append(errs, fmt.Sprintf("blob %s attempt record: %v", blob.S3Key, ferr))
+			}
 			continue
 		}
 		if err := h.store.MarkBlobTombstoned(ctx, blob.S3Key, now); err != nil {
@@ -184,10 +193,6 @@ func (h *Handler) purgeTenantBlobs(ctx context.Context, tenantID string, now tim
 			continue
 		}
 		deleted++
-	}
-	pending = live - deleted
-	if pending < 0 {
-		pending = 0
 	}
 	return deleted, pending, errs
 }

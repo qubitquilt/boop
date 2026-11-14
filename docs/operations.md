@@ -889,9 +889,9 @@ as Object Lock allows. Blobs already past their Compliance
 retain-until are deleted now; the rest stay tracked in
 `blob_retention` and the retention sweep deletes them at expiry,
 leaving a tombstone. The `tenant.offboard` audit details carry
-`deleted_blobs` and `pending_blob_expiry`, so a partially locked
-tenant reads honestly. DB history is still preserved — offboarding is
-not a database purge.
+`deleted_blobs` (removed now) and `pending_blob_expiry` (still locked —
+an expired row the sweep has not reached is not counted as locked). DB
+history is still preserved — offboarding is not a database purge.
 
 Ordering and refusals:
 
@@ -1006,8 +1006,11 @@ kubectl -n dev-tools exec -i boop-db-0 -- psql "$POSTGRES_DB" -c \
 A row stuck in `live` past its `retain_until` means the delete is
 failing — check the receiver log for `blob retention sweep: delete`,
 then confirm the object's lock with
-`aws s3api get-object-lock-configuration`. Do not delete the row or
-bypass the lock; the sweep retries every cleanup tick.
+`aws s3api get-object-lock-configuration`. `delete_attempts` and
+`last_attempt_at` show the retry history; the sweep rotates failing
+rows behind unattempted ones, so one locked object does not block the
+queue. Do not delete the row or bypass the lock; the sweep retries
+every cleanup tick.
 
 ### Retrospective sampler (BOOP-99/BOOP-99)
 

@@ -223,14 +223,24 @@ func (c *Client) DownloadObject(ctx context.Context, key string) (io.ReadCloser,
 	return obj, info.Size, true, nil
 }
 
-// DeleteObject removes one object. #1007 uses it from the receiver's
-// retention sweep after an object's Compliance retain-until has passed.
+// DeleteObject removes every stored version of one object. #1007 uses it
+// from the receiver's retention sweep after the object's Compliance
+// retain-until has passed.
 //
-// A missing object is success: the sweep only needs the object gone, and
-// a previously deleted or never-written key must not keep the ledger row
-// live forever. A lock still in force surfaces as minio's error and is
-// returned, so the caller leaves the row live and retries on the next
-// tick rather than tombstoning an object that still exists.
+// The bucket has Object Lock enabled, which requires versioning. A plain
+// DELETE in a versioned bucket only adds a delete marker: it returns
+// success while the retained bytes stay stored. The sweep must remove
+// the versions themselves, so this lists every version and delete marker
+// for the exact key and deletes each by version id. A version whose lock
+// is still in force fails and the whole call returns an error, leaving
+// the ledger row live; the next tick retries. A partial success (some
+// versions removed, one still locked) is still an error for the caller,
+// which is the safe direction: the row is only tombstoned once every
+// version is accounted for.
+//
+// A key with no versions is already gone and returns success without a
+// plain DELETE, which in a versioned bucket would only add a delete
+// marker. A missing version during the loop is the same "already gone".
 func (c *Client) DeleteObject(ctx context.Context, key string) error {
 	if !c.Configured() {
 		return fmt.Errorf("artifacts: client not configured")
@@ -242,11 +252,44 @@ func (c *Client) DeleteObject(ctx context.Context, key string) error {
 	if err != nil {
 		return err
 	}
-	if err := mc.RemoveObject(ctx, c.Bucket(), key, minio.RemoveObjectOptions{}); err != nil {
-		if isNotFoundErr(err) {
-			return nil
+
+	var versions []minio.ObjectInfo
+	for obj := range mc.ListObjects(ctx, c.Bucket(), minio.ListObjectsOptions{
+		Prefix:       key,
+		WithVersions: true,
+		Recursive:    true,
+	}) {
+		if obj.Err != nil {
+			return fmt.Errorf("artifacts: list versions of %s: %w", key, obj.Err)
 		}
-		return fmt.Errorf("artifacts: delete %s: %w", key, err)
+		if obj.Key == key {
+			versions = append(versions, obj)
+		}
+	}
+
+	if len(versions) == 0 {
+		// The bucket is versioned (Object Lock requires it), so no
+		// versions means there is nothing stored under this key. Do
+		// not issue a plain DELETE here: in a versioned bucket it
+		// would add a delete marker without removing any bytes.
+		return nil
+	}
+
+	var errs []error
+	for _, version := range versions {
+		opts := minio.RemoveObjectOptions{}
+		if version.VersionID != "" {
+			opts.VersionID = version.VersionID
+		}
+		if err := mc.RemoveObject(ctx, c.Bucket(), key, opts); err != nil {
+			if isNotFoundErr(err) {
+				continue
+			}
+			errs = append(errs, fmt.Errorf("version %q: %w", version.VersionID, err))
+		}
+	}
+	if len(errs) > 0 {
+		return fmt.Errorf("artifacts: delete %s: %w", key, errors.Join(errs...))
 	}
 	return nil
 }

@@ -3660,11 +3660,13 @@ func migrateV59(ctx context.Context, tx *sql.Tx) error {
 		             CHECK (state IN ('live', 'tombstoned')),
 		created_at   TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
 		deleted_at   TIMESTAMPTZ,
+		delete_attempts INTEGER NOT NULL DEFAULT 0,
+		last_attempt_at TIMESTAMPTZ,
 		UNIQUE (s3_key),
 		CHECK ((state = 'live' AND deleted_at IS NULL)
 		    OR (state = 'tombstoned' AND deleted_at IS NOT NULL))
 	)`)
-	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_blob_retention_due ON blob_retention(retain_until) WHERE state = 'live'`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_blob_retention_due ON blob_retention(last_attempt_at ASC NULLS FIRST, retain_until ASC) WHERE state = 'live'`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_blob_retention_tenant ON blob_retention(tenant_id, state)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_blob_retention_tombstone ON blob_retention(deleted_at) WHERE state = 'tombstoned'`)
 	// Backfill the artifacts that predate the ledger. The migration

@@ -96,7 +96,7 @@ func TestBOOP1007_BlobRetentionLedger(t *testing.T) {
 	if len(due) != 0 {
 		t.Fatalf("tombstoned blob still due: %+v", due)
 	}
-	live, err := s.CountLiveTenantBlobs(ctx, "acme")
+	live, err := s.CountLockedTenantBlobs(ctx, "acme", now)
 	if err != nil {
 		t.Fatalf("count live: %v", err)
 	}
@@ -148,6 +148,106 @@ func TestBOOP1007_BlobRetentionLedger(t *testing.T) {
 	}
 	if remaining != 0 {
 		t.Fatalf("tombstone survived its pruning window")
+	}
+}
+
+// A failed delete moves the row behind unattempted ones, so a batch of
+// permanently failing rows cannot starve later due blobs.
+func TestBOOP1007_FailedAttemptDoesNotStarveTheQueue(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	upsertSeedTenant(t, s, "acme")
+	now := time.Now().UTC().Truncate(time.Second)
+	if _, err := s.UpsertRun(ctx, Run{
+		ID: "run-1", Owner: "acme", Repo: "repo", PRNumber: 1,
+		CommitSHA: "abc1234", TenantID: "acme", Status: StatusRunning,
+		StartedAt: now, CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatalf("seed run: %v", err)
+	}
+
+	old := now.AddDate(0, 0, -10)
+	recent := now.AddDate(0, 0, -1)
+	for _, key := range []string{
+		"acme/acme-repo/run-1/diff/old.txt",
+		"acme/acme-repo/run-1/diff/recent.txt",
+	} {
+		retain := old
+		if key == "acme/acme-repo/run-1/diff/recent.txt" {
+			retain = recent
+		}
+		if err := s.RecordArtifact(ctx, Artifact{
+			RunID: "run-1", Kind: "diff", S3Key: key,
+			TenantID: "acme", RetainUntil: retain, Uploaded: true,
+		}); err != nil {
+			t.Fatalf("record %s: %v", key, err)
+		}
+	}
+
+	if err := s.MarkBlobDeleteAttemptFailed(ctx, "acme/acme-repo/run-1/diff/old.txt", now); err != nil {
+		t.Fatalf("mark failed attempt: %v", err)
+	}
+
+	one, err := s.ListDueBlobDeletions(ctx, now, 1)
+	if err != nil {
+		t.Fatalf("list due: %v", err)
+	}
+	if len(one) != 1 {
+		t.Fatalf("due = %d, want 1", len(one))
+	}
+	if one[0].S3Key != "acme/acme-repo/run-1/diff/recent.txt" {
+		t.Fatalf("first due = %s, want the unattempted row", one[0].S3Key)
+	}
+	if one[0].DeleteAttempts != 0 || one[0].LastAttemptAt != nil {
+		t.Fatalf("fresh row carries attempt state: %+v", one[0])
+	}
+
+	two, err := s.ListDueBlobDeletions(ctx, now, 2)
+	if err != nil {
+		t.Fatalf("list both: %v", err)
+	}
+	if len(two) != 2 || two[1].S3Key != "acme/acme-repo/run-1/diff/old.txt" {
+		t.Fatalf("ordering = %+v, want the failed row last", two)
+	}
+	if two[1].DeleteAttempts != 1 || two[1].LastAttemptAt == nil {
+		t.Fatalf("failed row attempt state = %+v", two[1])
+	}
+}
+
+// Offboarding reports only blobs the lock still holds. An expired row
+// the sweep has not processed yet is due, not locked.
+func TestBOOP1007_CountLockedTenantBlobsExcludesExpired(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	upsertSeedTenant(t, s, "acme")
+	now := time.Now().UTC().Truncate(time.Second)
+	if _, err := s.UpsertRun(ctx, Run{
+		ID: "run-1", Owner: "acme", Repo: "repo", PRNumber: 1,
+		CommitSHA: "abc1234", TenantID: "acme", Status: StatusRunning,
+		StartedAt: now, CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatalf("seed run: %v", err)
+	}
+	for _, tc := range []struct {
+		key    string
+		retain time.Time
+	}{
+		{"acme/acme-repo/run-1/diff/expired.txt", now.Add(-time.Hour)},
+		{"acme/acme-repo/run-1/diff/locked.txt", now.AddDate(0, 0, 10)},
+	} {
+		if err := s.RecordArtifact(ctx, Artifact{
+			RunID: "run-1", Kind: "diff", S3Key: tc.key,
+			TenantID: "acme", RetainUntil: tc.retain, Uploaded: true,
+		}); err != nil {
+			t.Fatalf("record %s: %v", tc.key, err)
+		}
+	}
+	locked, err := s.CountLockedTenantBlobs(ctx, "acme", now)
+	if err != nil {
+		t.Fatalf("count locked: %v", err)
+	}
+	if locked != 1 {
+		t.Fatalf("locked = %d, want 1 (the expired row is not locked)", locked)
 	}
 }
 

@@ -36,17 +36,19 @@ const (
 
 // BlobRetention is one row in blob_retention.
 type BlobRetention struct {
-	ID          int64      `json:"id"`
-	TenantID    string     `json:"tenant_id"`
-	RunID       string     `json:"run_id"`
-	Kind        string     `json:"kind"`
-	S3Key       string     `json:"s3_key"`
-	SHA256      string     `json:"sha256"`
-	SizeBytes   int64      `json:"size_bytes"`
-	RetainUntil time.Time  `json:"retain_until"`
-	State       string     `json:"state"`
-	CreatedAt   time.Time  `json:"created_at"`
-	DeletedAt   *time.Time `json:"deleted_at,omitempty"`
+	ID             int64      `json:"id"`
+	TenantID       string     `json:"tenant_id"`
+	RunID          string     `json:"run_id"`
+	Kind           string     `json:"kind"`
+	S3Key          string     `json:"s3_key"`
+	SHA256         string     `json:"sha256"`
+	SizeBytes      int64      `json:"size_bytes"`
+	RetainUntil    time.Time  `json:"retain_until"`
+	State          string     `json:"state"`
+	CreatedAt      time.Time  `json:"created_at"`
+	DeletedAt      *time.Time `json:"deleted_at,omitempty"`
+	DeleteAttempts int        `json:"delete_attempts"`
+	LastAttemptAt  *time.Time `json:"last_attempt_at,omitempty"`
 }
 
 // insertBlobRetention writes the ledger row for an artifact. It is a
@@ -107,7 +109,8 @@ func (s *Store) listDueBlobs(ctx context.Context, tenantID string, now time.Time
 	}
 	query := `
 		SELECT id, tenant_id, run_id, kind, s3_key, sha256, size_bytes,
-			retain_until, state, created_at, deleted_at
+			retain_until, state, created_at, deleted_at,
+			delete_attempts, last_attempt_at
 		FROM blob_retention
 		WHERE state = 'live' AND retain_until <= $1`
 	args := []any{now.UTC()}
@@ -115,7 +118,12 @@ func (s *Store) listDueBlobs(ctx context.Context, tenantID string, now time.Time
 		query += ` AND tenant_id = $2`
 		args = append(args, tenantID)
 	}
-	query += ` ORDER BY retain_until ASC, id ASC LIMIT $` + fmt.Sprint(len(args)+1)
+	// Rows that just failed move to the back of the queue. Without the
+	// last_attempt_at ordering, a batch of permanently failing rows
+	// (a legacy backfill with a shorter expiry than the real lock, for
+	// example) would be selected first on every tick and every later
+	// due row would starve.
+	query += ` ORDER BY last_attempt_at ASC NULLS FIRST, retain_until ASC, id ASC LIMIT $` + fmt.Sprint(len(args)+1)
 	args = append(args, limit)
 
 	rows, err := s.db.QueryContext(ctx, query, args...)
@@ -124,6 +132,52 @@ func (s *Store) listDueBlobs(ctx context.Context, tenantID string, now time.Time
 	}
 	defer rows.Close()
 	return scanBlobRetention(rows)
+}
+
+// ErrUnknownBlobRetention is returned when no ledger row matches a key.
+var ErrUnknownBlobRetention = errors.New("store: unknown blob retention")
+
+// GetBlobRetention returns the ledger row for one object key. The tests
+// and the operator runbook use it to inspect a tombstone after a sweep.
+func (s *Store) GetBlobRetention(ctx context.Context, s3Key string) (BlobRetention, error) {
+	if s == nil || s.db == nil {
+		return BlobRetention{}, fmt.Errorf("store: nil")
+	}
+	if s3Key == "" {
+		return BlobRetention{}, ErrUnknownBlobRetention
+	}
+	var (
+		b         BlobRetention
+		retain    time.Time
+		created   time.Time
+		deletedAt sql.NullTime
+		lastTry   sql.NullTime
+	)
+	err := s.db.QueryRowContext(ctx, `
+		SELECT id, tenant_id, run_id, kind, s3_key, sha256, size_bytes,
+			retain_until, state, created_at, deleted_at,
+			delete_attempts, last_attempt_at
+		FROM blob_retention WHERE s3_key = $1
+	`, s3Key).Scan(&b.ID, &b.TenantID, &b.RunID, &b.Kind, &b.S3Key,
+		&b.SHA256, &b.SizeBytes, &retain, &b.State, &created, &deletedAt,
+		&b.DeleteAttempts, &lastTry)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return BlobRetention{}, ErrUnknownBlobRetention
+		}
+		return BlobRetention{}, fmt.Errorf("store: get blob retention: %w", err)
+	}
+	b.RetainUntil = retain
+	b.CreatedAt = created
+	if deletedAt.Valid {
+		t := deletedAt.Time
+		b.DeletedAt = &t
+	}
+	if lastTry.Valid {
+		t := lastTry.Time
+		b.LastAttemptAt = &t
+	}
+	return b, nil
 }
 
 // MarkBlobTombstoned records that the object no longer exists. The row
@@ -146,11 +200,33 @@ func (s *Store) MarkBlobTombstoned(ctx context.Context, s3Key string, now time.T
 	return nil
 }
 
-// CountLiveTenantBlobs returns how many of a tenant's blobs are still
-// inside their retain-until window. Offboard uses it to report what a
-// Compliance lock keeps in place, so the operator's audit record says
-// "N remain until expiry" instead of implying a clean purge.
-func (s *Store) CountLiveTenantBlobs(ctx context.Context, tenantID string) (int64, error) {
+// MarkBlobDeleteAttemptFailed records a failed delete without changing
+// the row's state. The next tick orders by last_attempt_at, so one bad
+// row cannot monopolize the batch: it moves behind rows that have not
+// been tried yet.
+func (s *Store) MarkBlobDeleteAttemptFailed(ctx context.Context, s3Key string, now time.Time) error {
+	if s == nil || s.db == nil {
+		return fmt.Errorf("store: nil")
+	}
+	if s3Key == "" {
+		return errors.New("store: mark blob delete failed: empty s3 key")
+	}
+	if _, err := s.db.ExecContext(ctx, `
+		UPDATE blob_retention
+		SET delete_attempts = delete_attempts + 1, last_attempt_at = $2
+		WHERE s3_key = $1 AND state = 'live'
+	`, s3Key, now.UTC()); err != nil {
+		return fmt.Errorf("store: mark blob delete failed: %w", err)
+	}
+	return nil
+}
+
+// CountLockedTenantBlobs returns how many of a tenant's blobs are still
+// inside their retain-until window. An expired blob that the sweep has
+// not reached yet is not locked; it is due, and the sweep will delete it
+// on this tick or the next. Offboard reports this number so its audit row
+// does not overstate what Compliance is still holding.
+func (s *Store) CountLockedTenantBlobs(ctx context.Context, tenantID string, now time.Time) (int64, error) {
 	if s == nil || s.db == nil {
 		return 0, fmt.Errorf("store: nil")
 	}
@@ -160,9 +236,9 @@ func (s *Store) CountLiveTenantBlobs(ctx context.Context, tenantID string) (int6
 	var n int64
 	if err := s.db.QueryRowContext(ctx, `
 		SELECT count(*) FROM blob_retention
-		WHERE tenant_id = $1 AND state = 'live'
-	`, tenantID).Scan(&n); err != nil {
-		return 0, fmt.Errorf("store: count live tenant blobs: %w", err)
+		WHERE tenant_id = $1 AND state = 'live' AND retain_until > $2
+	`, tenantID, now.UTC()).Scan(&n); err != nil {
+		return 0, fmt.Errorf("store: count locked tenant blobs: %w", err)
 	}
 	return n, nil
 }
@@ -198,9 +274,11 @@ func scanBlobRetention(rows *sql.Rows) ([]BlobRetention, error) {
 			retain    time.Time
 			created   time.Time
 			deletedAt sql.NullTime
+			lastTry   sql.NullTime
 		)
 		if err := rows.Scan(&b.ID, &b.TenantID, &b.RunID, &b.Kind, &b.S3Key,
-			&b.SHA256, &b.SizeBytes, &retain, &b.State, &created, &deletedAt); err != nil {
+			&b.SHA256, &b.SizeBytes, &retain, &b.State, &created, &deletedAt,
+			&b.DeleteAttempts, &lastTry); err != nil {
 			return nil, fmt.Errorf("store: scan blob retention: %w", err)
 		}
 		b.RetainUntil = retain
@@ -208,6 +286,10 @@ func scanBlobRetention(rows *sql.Rows) ([]BlobRetention, error) {
 		if deletedAt.Valid {
 			t := deletedAt.Time
 			b.DeletedAt = &t
+		}
+		if lastTry.Valid {
+			t := lastTry.Time
+			b.LastAttemptAt = &t
 		}
 		out = append(out, b)
 	}
