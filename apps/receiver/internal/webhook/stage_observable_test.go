@@ -169,7 +169,7 @@ func TestBOOP372_ArtifactLinksToItsStage(t *testing.T) {
 	const runID = "boop-acme-boop-7-abc1234"
 
 	res := boop372Post(t, srv, runID, "/artifacts/index", map[string]any{
-		"kind": "prompt", "key": "boop-acme-boop-7-abc1234/prompt/narrate-1.json",
+		"kind": "prompt", "key": "acme-boop/acme-boop/boop-acme-boop-7-abc1234/prompt/narrate-1.json",
 		"size_bytes": 12, "sha256": "abc", "stage": "narrate", "scope": "sniff",
 	})
 	if res.StatusCode != http.StatusNoContent {
@@ -214,7 +214,7 @@ func TestBOOP413_ArtifactReadsBackTheScopeOfItsStage(t *testing.T) {
 	// The sub-stage's artifact: the scope names the macro stage that
 	// hosts it, the same key the stage row is booked under.
 	res := boop372Post(t, srv, runID, "/artifacts/index", map[string]any{
-		"kind": "prompt", "key": "boop-acme-boop-7-abc1234/prompt/narrate-1.json",
+		"kind": "prompt", "key": "acme-boop/acme-boop/boop-acme-boop-7-abc1234/prompt/narrate-1.json",
 		"size_bytes": 12, "sha256": "abc", "stage": "narrate", "scope": "sniff",
 	})
 	if res.StatusCode != http.StatusNoContent {
@@ -222,7 +222,7 @@ func TestBOOP413_ArtifactReadsBackTheScopeOfItsStage(t *testing.T) {
 	}
 	// A macro stage's artifact: no scope on the wire.
 	res = boop372Post(t, srv, runID, "/artifacts/index", map[string]any{
-		"kind": "response", "key": "boop-acme-boop-7-abc1234/response/handshake-1.json",
+		"kind": "response", "key": "acme-boop/acme-boop/boop-acme-boop-7-abc1234/response/handshake-1.json",
 		"size_bytes": 7, "sha256": "def", "stage": "handshake",
 	})
 	if res.StatusCode != http.StatusNoContent {
@@ -230,7 +230,7 @@ func TestBOOP413_ArtifactReadsBackTheScopeOfItsStage(t *testing.T) {
 	}
 	// A run-level artifact: no stage at all.
 	res = boop372Post(t, srv, runID, "/artifacts/index", map[string]any{
-		"kind": "diff", "key": "boop-acme-boop-7-abc1234/diff/diff.json",
+		"kind": "diff", "key": "acme-boop/acme-boop/boop-acme-boop-7-abc1234/diff/diff.json",
 		"size_bytes": 3, "sha256": "ghi",
 	})
 	if res.StatusCode != http.StatusNoContent {
@@ -297,7 +297,7 @@ func TestBOOP413_RunLevelArtifactCarriesNoScope(t *testing.T) {
 	const runID = "boop-acme-boop-7-abc1234"
 
 	res := boop372Post(t, srv, runID, "/artifacts/index", map[string]any{
-		"kind": "diff", "key": "boop-acme-boop-7-abc1234/diff/diff.json",
+		"kind": "diff", "key": "acme-boop/acme-boop/boop-acme-boop-7-abc1234/diff/diff.json",
 		"size_bytes": 90, "sha256": "def",
 	})
 	if res.StatusCode != http.StatusNoContent {

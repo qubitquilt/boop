@@ -280,7 +280,8 @@ Schema v16 (auto-migrated on open). 19 tables:
 | `tenant_dashboard_tokens`  | Legacy token rows (BOOP-11; table kept, no live writer).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `tenants`                  | Tenant rows: plan, KMS-encrypted webhook secret, priority class, quotas, pause flag.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `tenant_repos`             | Onboarded repos: PVC/Lease names, onboarding_state.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `artifacts`                | BOOP-18 artifact index (kind, key, retention). The row itself carries no stage columns: the read side (`ListArtifacts`) joins the first `run_stage_artifacts` link keyed on (run, kind, s3 key) and reads the stage — and, since BOOP-413, its scope — off the link, so the wire shape carries both halves of the timeline's (scope, stage) key.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `artifacts`                | BOOP-18 artifact index (kind, key, size, digest, uploaded). The row itself carries no stage columns: the read side (`ListArtifacts`) joins the first `run_stage_artifacts` link keyed on (run, kind, s3 key) and reads the stage — and, since BOOP-413, its scope — off the link, so the wire shape carries both halves of the timeline's (scope, stage) key. The retention window lives in `blob_retention`, not here; #1007 keeps the two separate because the ledger must outlive the run row.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `blob_retention`           | #1007 blob-retention ledger: one row per indexed object (tenant, run, kind, key, digest, size, retain-until, state). No FK to `runs`, so the sweep can outlive run pruning. A deleted object becomes a tombstone (`state = tombstoned`, `deleted_at`); tombstones are purged on the run-retention window. `delete_attempts`/`last_attempt_at` order retries so a failing row cannot starve the due queue. No digest index and no dedupe.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `run_input_manifests`      | #1003: one row per (run, kind) for the canonical input and resolved-configuration manifests. Carries the SHA-256, content-addressed object key, size, entry count, and the read-back result. `blob_missing` is the explicit failed-recording signal; a missing row is not the same as a failed verification.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `run_model_calls`          | #1003: the model-call ledger. One row per (run, call_id) with stage/scope, model, request/response filenames and digests, and per-half missing-byte flags.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `run_tool_calls`           | #1003: the tool-call ledger. One row per (run, call_id) with stage/scope, tool, output filename, args/output digests, `missing_bytes`, and exit code.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
@@ -1018,7 +1019,7 @@ gate. The Job carries the tenant's
 `boop-low`/`boop-medium`/`boop-high` PriorityClass
 (`apps/k8s/base/priority-class.yaml`).
 
-## Artifact presign (BOOP-18)
+## Artifact presign and frozen-input retention (BOOP-18, #1007)
 
 Three endpoints: `POST /api/runs/{id}/artifacts/presign` mints a PUT
 URL with Object Lock retention (15 min TTL), `POST …/index` records
@@ -1027,6 +1028,67 @@ Backed by RustFS (`RUSTFS_*` env, bootstrap-bucket Job in
 `apps/k8s/base/rustfs/`); any unset credential surfaces as a 503 on
 the endpoints, never a panic. All per-Job token gated. Tenant session
 cookies do not authorize these runner endpoints.
+
+### Retention policy for frozen review inputs (#1007)
+
+The bucket's Compliance default is the retention floor for every
+frozen input blob. The effective window is resolved once per object:
+
+- the bucket default (`RUSTFS_BUCKET_RETENTION_DAYS`, 90 days unless
+  the deployment configures otherwise);
+- a tenant's `retention.artifact_days` may **extend** it, never
+  shorten it;
+- the runner's per-artifact `retention_days` may extend the
+  tenant/bucket value for that object;
+- every value is capped at the bootstrap Job's 1..3650 range.
+
+A request below the floor is raised to the floor and logged, not
+honoured. Compliance mode cannot shorten a lock after the PUT, so
+accepting a shorter value would only misreport what the object's lock
+actually is. The `retention_days` in the presign response is the
+applied value, and the runner echoes it on the index POST so the
+receiver records the object's real retain-until.
+
+### Blob ledger and deletion
+
+Every indexed artifact also writes a `blob_retention` row (migration
+v59) in the same transaction as its `artifacts` row: tenant, run,
+kind, key, digest, size, retain-until, and state. The row has no
+foreign key to `runs` on purpose. Run history is pruned at 365 days,
+but an object can still be inside its window, or a tenant can extend
+it past that window; the sweep must still find it.
+
+The receiver's retention tick deletes objects whose retain-until has
+passed and flips the row to `tombstoned`. Object Lock requires
+versioning, so a plain DELETE would only add a delete marker and leave
+the retained bytes in place; the sweep streams the key's versions and
+delete markers into a batched multi-object delete, removing each by
+version id. A version still under lock comes back as a failed entry and
+the whole row stays live. Tombstones
+keep the metadata (tenant, run, kind, key, size, digest, deleted-at)
+and never the bytes. Tombstones expire on the run-retention window (365
+days by default). A failed delete (lock still in force, or RustFS
+unreachable) leaves the row live, records the attempt, and retries next
+tick; the ordering puts unattempted rows first so one permanently
+failing object cannot starve the rest of the due queue. It never marks
+an existing object deleted. The `artifacts` row is not removed when the object is:
+the run detail keeps the metadata, and a raw read answers 404 once the
+bytes are gone.
+
+Tenant offboarding removes what Compliance already allows and leaves
+the rest tracked for the sweep. The `tenant.offboard` audit row
+records `deleted_blobs` and `pending_blob_expiry`; the latter counts
+only blobs still inside their retain-until window, so an expired row
+the sweep has not reached yet is not reported as locked. DB history
+(runs, audit) still survives offboarding; #1007 changes only blob
+deletion.
+
+Identity is tenant/run-scoped. The key is not content-addressed and
+`sha256` is metadata with no index and no dedupe, so another tenant
+storing identical bytes is never discoverable from a digest or a
+shared object. The index and presign-get routes also bind a key to the
+run's `<tenant>/<owner>-<repo>/<job>/` prefix; a job token cannot mint
+or record a key for another run or tenant.
 
 For the normal runner path, an `artifacts` row records metadata after a
 successful object PUT and index POST. The receiver trusts the runner's
@@ -1171,7 +1233,9 @@ Started in main.go, all env-tunable:
 
 - **Retention loop** (QUB-101): prunes runs/telemetry per `DB_RETENTION`,
   cleans on `DB_CLEANUP_INTERVAL`, incremental vacuum on
-  `DB_VACUUM_INTERVAL`.
+  `DB_VACUUM_INTERVAL`. Since #1007 the same tick is the blob sweep:
+  objects past their Compliance retain-until are deleted and their
+  `blob_retention` rows become tombstones.
 - **Backup loop** (QUB-101): one `VACUUM INTO` per `BACKUP_EVERY` into
   `BACKUP_DIR` (`/backups`, separate PVC), keeping `BACKUP_KEEP` files.
 - **Job reconciler** (QUB-108): backfills `failure_class` on terminal

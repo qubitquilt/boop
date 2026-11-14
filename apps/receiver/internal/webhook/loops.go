@@ -137,6 +137,14 @@ func (h *Handler) StartRetentionLoop(ctx context.Context, retention, cleanupEver
 			if _, err := h.store.RunRetention(tickCtx, retention, vacuumInterval); err != nil {
 				h.logger.Warn("retention tick failed", "err", err)
 			}
+			// #1007: the same tick is the blob sweep. RunRetention
+			// pruned the rows that can be pruned; this deletes the
+			// objects whose Compliance window has passed and turns
+			// their ledger rows into tombstones.
+			deleted, failed := h.sweepExpiredBlobs(tickCtx, time.Now().UTC())
+			if deleted > 0 || failed > 0 {
+				h.logger.Info("blob retention sweep", "deleted", deleted, "failed", failed)
+			}
 			tickCancel()
 			t.Reset(cleanupEvery)
 		}

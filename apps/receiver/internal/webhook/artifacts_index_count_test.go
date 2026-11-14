@@ -56,7 +56,7 @@ func TestBOOP168_ArtifactIndexEntryCountLog(t *testing.T) {
 		{name: "invalid kind", kind: "indexx", includeCount: true, count: 1, wantStatus: http.StatusBadRequest},
 		{name: "invalid key", key: "../artifact.json", includeCount: true, count: 1, wantStatus: http.StatusBadRequest},
 		{name: "missing token", includeCount: true, count: 1, withoutToken: true, wantStatus: http.StatusUnauthorized},
-		{name: "record failure", run: "missing-run", includeCount: true, count: 1, wantStatus: http.StatusInternalServerError},
+		{name: "record failure", run: "missing-run", includeCount: true, count: 1, wantStatus: http.StatusNotFound},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			logs.Reset()
@@ -70,7 +70,7 @@ func TestBOOP168_ArtifactIndexEntryCountLog(t *testing.T) {
 			}
 			key := tc.key
 			if key == "" {
-				key = run + "/" + kind + "/artifact-index.json"
+				key = artifactKey("", "acme", "boop", run, kind, "artifact-index.json")
 			}
 			body := map[string]any{
 				"kind": kind, "key": key, "size_bytes": 42, "sha256": "abc123",

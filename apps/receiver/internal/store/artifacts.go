@@ -38,6 +38,13 @@ type Artifact struct {
 	// (scope, stage), so the artifact carries both halves of the key
 	// or a sub-stage row matches nothing.
 	Scope string `json:"scope,omitempty"`
+	// #1007: the tenant that owns the blob and the Object Lock
+	// retain-until the receiver applied at presign time. Both feed
+	// the blob_retention ledger and stay off the wire: the artifact
+	// response is already tenant-scoped, and tenant_id must never
+	// appear on a tenant surface.
+	TenantID    string    `json:"-"`
+	RetainUntil time.Time `json:"-"`
 }
 
 // RecordArtifact inserts (or updates, on re-POST) the
@@ -78,6 +85,13 @@ func insertArtifact(ctx context.Context, db execer, a Artifact, now string, uplo
 		now, uploadedAt,
 	); err != nil {
 		return fmt.Errorf("store: record artifact: %w", err)
+	}
+	// #1007: the retention ledger lands in the same statement scope as
+	// the artifact row, so an indexed artifact always has a sweep row.
+	// A caller that does not know the retain-until (a test seed, a
+	// backfill) leaves it zero and only the artifact row is written.
+	if err := insertBlobRetention(ctx, db, a, now); err != nil {
+		return err
 	}
 	return nil
 }
@@ -149,7 +163,23 @@ func (s *Store) RecordArtifact(ctx context.Context, a Artifact) error {
 		uploadedAt.String = now
 		uploadedAt.Valid = true
 	}
-	return insertArtifact(ctx, s.db, a, now, uploadedAt)
+	// #1007: the artifact row and its blob-retention ledger row land
+	// together. A run-level artifact (Stage == "") reaches here through
+	// RecordArtifactForStage, so this path must be transactional too or
+	// a crash between the two inserts leaves an object with no sweep
+	// row.
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("store: begin artifact tx: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op after a successful commit
+	if err := insertArtifact(ctx, tx, a, now, uploadedAt); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("store: commit artifact: %w", err)
+	}
+	return nil
 }
 
 // RecordArtifactForStage records an artifact and, when the artifact

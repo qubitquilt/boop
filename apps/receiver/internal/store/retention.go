@@ -43,6 +43,7 @@ const (
 type RetentionResult struct {
 	Pruned     int64 // rows deleted by PruneRuns
 	Repaired   int64 // missing prs rows created by RepairMissingPRs
+	Tombstones int64 // expired blob tombstones deleted
 	Analyzed   bool  // true if ANALYZE runs ran this tick
 	DurationMS int64 // wall-clock time for the whole tick
 }
@@ -136,10 +137,21 @@ func (s *Store) RunRetention(ctx context.Context, retention, _ time.Duration) (R
 	}
 	res.Analyzed = true
 
+	// 4. Tombstones follow the run history. #1007 keeps a tombstone
+	// for the audit window; once the run it described is gone, the
+	// row has no reader left. A failure here does not fail the tick —
+	// the prune already succeeded and the next tick retries.
+	if prunedTombstones, err := s.PruneBlobTombstones(ctx, retention); err != nil {
+		slog.Warn("store: prune blob tombstones failed", "err", err)
+	} else {
+		res.Tombstones = prunedTombstones
+	}
+
 	res.DurationMS = time.Since(start).Milliseconds()
 	slog.Info("store: retention tick",
 		"pruned", res.Pruned,
 		"repaired_prs", res.Repaired,
+		"tombstones", res.Tombstones,
 		"analyzed", res.Analyzed,
 		"duration_ms", res.DurationMS,
 	)

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/minio/minio-go/v7"
@@ -221,6 +222,104 @@ func (c *Client) DownloadObject(ctx context.Context, key string) (io.ReadCloser,
 		return nil, 0, false, err
 	}
 	return obj, info.Size, true, nil
+}
+
+// maxReportedVersionFailures bounds how many per-version errors a failed
+// delete retains. The returned error still reports the total count, but a
+// key with a very long locked history cannot grow the error allocation
+// with the version count.
+const maxReportedVersionFailures = 8
+
+// DeleteObject removes every stored version of one object. #1007 uses it
+// from the receiver's retention sweep after the object's Compliance
+// retain-until has passed.
+//
+// The bucket has Object Lock enabled, which requires versioning. A plain
+// DELETE in a versioned bucket only adds a delete marker: it returns
+// success while the retained bytes stay stored. The sweep must remove
+// the versions themselves, so this streams every version and delete
+// marker for the exact key into a batched multi-object delete (minio's
+// 1000-entry request), keeping per-key memory and round trips bounded. A
+// version whose lock is still in force comes back as a failed entry and
+// the whole call returns an error, leaving the ledger row live; the next
+// tick retries. A partial success (some versions removed, one still
+// locked) is still an error for the caller, which is the safe direction:
+// the row is only tombstoned once every version is accounted for.
+//
+// A key with no versions is already gone and returns success without a
+// plain DELETE, which in a versioned bucket would only add a delete
+// marker. A missing version during the loop is the same "already gone".
+func (c *Client) DeleteObject(ctx context.Context, key string) error {
+	if !c.Configured() {
+		return fmt.Errorf("artifacts: client not configured")
+	}
+	if key == "" {
+		return fmt.Errorf("artifacts: delete: empty key")
+	}
+	mc, err := c.lazyConnect(ctx)
+	if err != nil {
+		return err
+	}
+
+	var (
+		listMu  sync.Mutex
+		listErr error
+	)
+	objects := func(yield func(minio.ObjectInfo) bool) {
+		for obj := range mc.ListObjects(ctx, c.Bucket(), minio.ListObjectsOptions{
+			Prefix:       key,
+			WithVersions: true,
+			Recursive:    true,
+		}) {
+			if obj.Err != nil {
+				listMu.Lock()
+				listErr = obj.Err
+				listMu.Unlock()
+				return
+			}
+			if obj.Key != key {
+				continue
+			}
+			if !yield(obj) {
+				return
+			}
+		}
+	}
+	results, err := mc.RemoveObjectsWithIter(ctx, c.Bucket(), objects, minio.RemoveObjectsOptions{})
+	if err != nil {
+		return fmt.Errorf("artifacts: delete %s: %w", key, err)
+	}
+	var (
+		deleteFailures int
+		reported       []error
+	)
+	for res := range results {
+		if res.Err == nil || isNotFoundErr(res.Err) {
+			continue
+		}
+		deleteFailures++
+		// Keep enough failures to name the versions an operator has to
+		// investigate, but bound the retained slice: a key with a long
+		// locked history must not turn its error into O(V) memory.
+		if len(reported) < maxReportedVersionFailures {
+			reported = append(reported, fmt.Errorf("version %q: %w", res.ObjectVersionID, res.Err))
+		}
+	}
+	listMu.Lock()
+	le := listErr
+	listMu.Unlock()
+	if le != nil {
+		return fmt.Errorf("artifacts: list versions of %s: %w", key, le)
+	}
+	if deleteFailures > 0 {
+		joined := errors.Join(reported...)
+		if hidden := deleteFailures - len(reported); hidden > 0 {
+			return fmt.Errorf("artifacts: delete %s: %d version(s) failed (%d more not shown): %w",
+				key, deleteFailures, hidden, joined)
+		}
+		return fmt.Errorf("artifacts: delete %s: %d version(s) failed: %w", key, deleteFailures, joined)
+	}
+	return nil
 }
 
 // isNotFoundErr recognises the minio-go "object

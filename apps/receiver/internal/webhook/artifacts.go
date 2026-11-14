@@ -157,6 +157,11 @@ type artifactsIndexRequest struct {
 	// (the diff, the summary, the run log) and links to no stage.
 	Scope string `json:"scope,omitempty"`
 	Stage string `json:"stage,omitempty"`
+	// #1007: the retention the presign response echoed. It is optional
+	// for an older runner; the receiver falls back to the resolved
+	// policy (tenant extension or bucket default) and records the
+	// object's retain-until in the blob-retention ledger.
+	RetentionDays int `json:"retention_days,omitempty"`
 }
 
 // artifactRow is the row shape recorded in the
@@ -218,23 +223,25 @@ func (h *Handler) PresignUpload(w http.ResponseWriter, r *http.Request) {
 	// specify a per-artifact override. Compliance
 	// mode requires a multiple of 24 hours; the
 	// bucket default satisfies that.
-	retention := req.RetentionDays
-	if retention <= 0 {
-		retention = h.cfg.RustFSBucketRetention
-		if retention <= 0 {
-			retention = 90
-		}
-	}
-
-	// Resolve (owner, repo) from the run row so the key
-	// namespacing lines up with the rest of the
-	// system. A missing run returns 404 (the runner
-	// is asking us to presign for a Job the
+	//
+	// #1007: resolve (owner, repo) first so the tenant's
+	// `retention.artifact_days` can extend the window. A missing run
+	// returns 404 (the runner is asking us to presign for a Job the
 	// receiver never created).
 	run, err := h.store.GetRun(r.Context(), jobName)
 	if err != nil {
 		http.Error(w, "run not found", http.StatusNotFound)
 		return
+	}
+	retention, err := h.resolveBlobRetention(r.Context(), run, req.RetentionDays)
+	if err != nil {
+		h.logger.Warn("artifact presign: retention policy", "run", jobName, "tenant", run.TenantID, "err", err)
+		http.Error(w, "retention policy unavailable", http.StatusInternalServerError)
+		return
+	}
+	if req.RetentionDays > 0 && req.RetentionDays != retention {
+		h.logger.Info("artifact presign: retention raised to policy",
+			"run", jobName, "requested", req.RetentionDays, "applied", retention)
 	}
 
 	tenantID := run.TenantID
@@ -293,6 +300,24 @@ func (h *Handler) IndexArtifact(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	// #1007: bind the key to this run's tenant/owner/repo/job prefix. A
+	// job token authorizes its own run, not every key in the bucket.
+	run, err := h.store.GetRun(r.Context(), jobName)
+	if err != nil {
+		http.Error(w, "run not found", http.StatusNotFound)
+		return
+	}
+	if !artifactKeyBelongsToRun(key, run, jobName) {
+		http.Error(w, "key does not belong to this run", http.StatusForbidden)
+		return
+	}
+	retention, err := h.resolveBlobRetention(r.Context(), run, req.RetentionDays)
+	if err != nil {
+		h.logger.Warn("artifact index: retention policy", "run", jobName, "tenant", run.TenantID, "err", err)
+		http.Error(w, "retention policy unavailable", http.StatusInternalServerError)
+		return
+	}
+	retainUntil := time.Now().UTC().AddDate(0, 0, retention)
 	// BOOP-372 + BOOP-413: the artifact row and the link to the stage
 	// that produced it land in one transaction, so a stage's artifacts
 	// can never read back as empty because the link write failed on
@@ -300,14 +325,16 @@ func (h *Handler) IndexArtifact(w http.ResponseWriter, r *http.Request) {
 	// the link is read from the same struct as the row, so the link's
 	// key cannot disagree with the row it links.
 	if err := h.store.RecordArtifactForStage(r.Context(), store.Artifact{
-		RunID:     jobName,
-		Kind:      req.Kind,
-		S3Key:     key,
-		SizeBytes: req.SizeBytes,
-		SHA256:    req.SHA256,
-		Uploaded:  true,
-		Scope:     req.Scope,
-		Stage:     req.Stage,
+		RunID:       jobName,
+		Kind:        req.Kind,
+		S3Key:       key,
+		SizeBytes:   req.SizeBytes,
+		SHA256:      req.SHA256,
+		Uploaded:    true,
+		Scope:       req.Scope,
+		Stage:       req.Stage,
+		TenantID:    run.TenantID,
+		RetainUntil: retainUntil,
 	}); err != nil {
 		http.Error(w, "record: "+err.Error(), http.StatusInternalServerError)
 		return
@@ -454,8 +481,10 @@ func (h *Handler) PriorSummaryGet(w http.ResponseWriter, r *http.Request) {
 
 // PresignGet mints a presigned GET URL for the
 // run-detail page in the web UIs (BOOP-38). The key is
-// supplied by the client; the receiver does not
-// re-derive it.
+// supplied by the client; #1007 verifies it sits under
+// this run's tenant/owner/repo/job prefix before signing,
+// so a job token cannot mint a URL for another tenant's
+// object.
 func (h *Handler) PresignGet(w http.ResponseWriter, r *http.Request) {
 	jobName := r.PathValue("id")
 	if !h.checkJobToken(r, jobName) {
@@ -474,6 +503,19 @@ func (h *Handler) PresignGet(w http.ResponseWriter, r *http.Request) {
 	safeKey, err := safeObjectKey(key)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if h.store == nil {
+		http.Error(w, "store disabled", http.StatusServiceUnavailable)
+		return
+	}
+	run, err := h.store.GetRun(r.Context(), jobName)
+	if err != nil {
+		http.Error(w, "run not found", http.StatusNotFound)
+		return
+	}
+	if !artifactKeyBelongsToRun(safeKey, run, jobName) {
+		http.Error(w, "key does not belong to this run", http.StatusForbidden)
 		return
 	}
 	ttl := time.Duration(h.cfg.RustFSGetTTLSeconds) * time.Second
