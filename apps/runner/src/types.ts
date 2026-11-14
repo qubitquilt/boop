@@ -1105,6 +1105,13 @@ export type State = {
   // reason is the audit trail). BOOP-161's commit step and the
   // artifact writer read it.
   autofixReport?: import("./lib/autofix.ts").AutofixReport;
+
+  // #1003: the freeze recording. `freezeRecorded` makes the scope
+  // sub-stage's manifest capture once-per-run; `freeze` is the status the
+  // capture returned (present with missing/verified flags) for
+  // observability and tests. Absent until the freeze boundary is passed.
+  freezeRecorded?: boolean;
+  freeze?: import("./lib/freeze.ts").FreezeStatus;
 };
 
 export type StageTimingRow = {

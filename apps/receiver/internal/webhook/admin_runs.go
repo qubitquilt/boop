@@ -114,12 +114,27 @@ func (h *Handler) AdminRunsList(w http.ResponseWriter, r *http.Request) {
 // AdminRunWithDiagnostics is the body of GET /api/admin/runs/{id}.
 // The three list sections are always present ([] when empty,
 // never null) so the UI renders empty states, not missing keys.
+//
+// The freeze manifest and ledger lists are webhook DTOs, not the store
+// structs. A field added to the persistence type must be added here too,
+// so a storage change cannot silently become an API contract change.
+type RunManifestResponse store.RunManifest
+type ModelCallResponse store.ModelCall
+type ToolCallResponse store.ToolCall
+
 type AdminRunWithDiagnostics struct {
 	store.Run
 	Telemetry     store.Telemetry       `json:"telemetry,omitempty"`
 	Stages        []store.RunStage      `json:"stages"`
 	LensTelemetry []store.LensTelemetry `json:"lens_telemetry"`
 	Artifacts     []store.Artifact      `json:"artifacts"`
+	// #1003: the freeze manifests and the model/tool call ledgers. Empty
+	// lists (never null) keep the operator's empty-state read honest; a
+	// manifest with BlobMissing true is the explicit failed-recording
+	// signal, and a ledger row carries the same per-call missing flags.
+	Manifests  []RunManifestResponse `json:"manifests"`
+	ModelCalls []ModelCallResponse   `json:"model_calls"`
+	ToolCalls  []ToolCallResponse    `json:"tool_calls"`
 	// Stats is the run's analysis-conditions row (BOOP-134),
 	// when the runner posted one — absent (never null)
 	// otherwise.
@@ -161,6 +176,9 @@ func (h *Handler) AdminRunGet(w http.ResponseWriter, r *http.Request) {
 		Stages:        []store.RunStage{},
 		LensTelemetry: []store.LensTelemetry{},
 		Artifacts:     []store.Artifact{},
+		Manifests:     []RunManifestResponse{},
+		ModelCalls:    []ModelCallResponse{},
+		ToolCalls:     []ToolCallResponse{},
 	}
 	if t, err := h.store.GetTelemetry(ctx, id); err == nil {
 		resp.Telemetry = t
@@ -195,6 +213,42 @@ func (h *Handler) AdminRunGet(w http.ResponseWriter, r *http.Request) {
 	}
 	if artifacts != nil {
 		resp.Artifacts = artifacts
+	}
+	manifests, err := h.store.ListRunManifests(ctx, id)
+	if err != nil {
+		h.logger.Warn("admin get run manifests", "id", id, "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	if manifests != nil {
+		resp.Manifests = make([]RunManifestResponse, len(manifests))
+		for i, m := range manifests {
+			resp.Manifests[i] = RunManifestResponse(m)
+		}
+	}
+	modelCalls, err := h.store.ListModelCalls(ctx, id)
+	if err != nil {
+		h.logger.Warn("admin get run model calls", "id", id, "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	if modelCalls != nil {
+		resp.ModelCalls = make([]ModelCallResponse, len(modelCalls))
+		for i, c := range modelCalls {
+			resp.ModelCalls[i] = ModelCallResponse(c)
+		}
+	}
+	toolCalls, err := h.store.ListToolCalls(ctx, id)
+	if err != nil {
+		h.logger.Warn("admin get run tool calls", "id", id, "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	if toolCalls != nil {
+		resp.ToolCalls = make([]ToolCallResponse, len(toolCalls))
+		for i, c := range toolCalls {
+			resp.ToolCalls[i] = ToolCallResponse(c)
+		}
 	}
 	if stats, err := h.store.GetRunStats(ctx, id); err == nil {
 		resp.Stats = &stats

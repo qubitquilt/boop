@@ -8,6 +8,7 @@ import {
   scopeForRun,
 } from "./diff_scope.ts";
 import { collectDiffShape } from "./run-stats.ts";
+import { recordFreeze } from "./freeze.ts";
 import { runSelection } from "./selection_collect.ts";
 import { renderSelectionBlock } from "./selection.ts";
 import { createReadCoverage } from "./reading_coverage.ts";
@@ -199,6 +200,13 @@ export async function scopeSubStage(
     // adds no policy of its own.
     state.runStatsDraft = { ...draft, ...shape };
   }
+
+  // #1003: the freeze boundary. The scope is now resolved, so every
+  // frozen input and the resolved configuration can be captured,
+  // content-addressed, and read back before `select` and the first model
+  // call. Recording never throws; a failure is an explicit `missing`
+  // status on the run's freeze record.
+  await recordFreeze(ctx, deps, state);
 }
 
 

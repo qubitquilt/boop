@@ -87,7 +87,7 @@ export type ComputedEnvAccess = {
   reason: string;
 };
 
-export const COMPUTED_ENV_ACCESS: readonly ComputedEnvAccess[] = [
+const BASE_COMPUTED_ENV_ACCESS: readonly ComputedEnvAccess[] = [
   {
     file: "bench-adapter.ts",
     expression: "name",
@@ -361,6 +361,39 @@ export const PROMPT_INPUTS: readonly PromptInput[] = [
   resource("index:tokenade", "store", true, "tokenade_index.ts", "structural index built at fetch"),
   resource("git:history", "store", true, "cochange.ts", "co-change edges from the clone"),
   resource("git:base-tree", "store", true, "preexisting.ts", "base-commit file content"),
+];
+
+/** Every env id in the inventory, used as the cover set for the freeze read. */
+const PROMPT_ENV_IDS: readonly string[] = PROMPT_INPUTS
+  .filter((input) => input.source === "env")
+  .map((input) => input.id);
+
+/**
+ * The full computed-read enumeration. The base entries are the access
+ * sites that predate the freeze recording; the freeze entries are #1003's
+ * manifest readers. `readEnvEntry` takes an id from the inventory, and the
+ * configuration manifest scans the two dynamic families by prefix.
+ */
+export const COMPUTED_ENV_ACCESS: readonly ComputedEnvAccess[] = [
+  ...BASE_COMPUTED_ENV_ACCESS,
+  {
+    file: "lib/freeze.ts",
+    expression: "id",
+    count: 1,
+    kind: "prompt",
+    covers: PROMPT_ENV_IDS,
+    reason:
+      "The input manifest reads the value of each inventory env id it records; every id comes from PROMPT_INPUTS, including the BOOP_AGENT_* and BOOP_OPENROUTER_PROVIDER_* families.",
+  },
+  {
+    file: "lib/freeze.ts",
+    expression: "key",
+    count: 3,
+    kind: "prompt",
+    covers: ["BOOP_OPENROUTER_PROVIDER_*", "BOOP_DECISION_<NAME>"],
+    reason:
+      "The configuration manifest's prefix scans read the provider routing preferences and the per-decision switches; both families are prompt inputs.",
+  },
 ];
 
 /**

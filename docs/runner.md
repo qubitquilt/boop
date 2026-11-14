@@ -1402,17 +1402,44 @@ The gap list is independent of stage registration: every input marked
 `frozen: false` requires a `KNOWN_GAPS` entry, so mark an input live
 when a helper reads it after the freeze.
 
+At the end of `scope`, `lib/freeze.ts` records two canonical manifests
+before the first model call:
+
+- the **input manifest** — every frozen input with its SHA-256 and byte
+  count, the scalar env/flag values, the file digests for repository and
+  skill resources, and the ids that remain live gaps;
+- the **resolved-configuration manifest** — the run model, decision
+  model, agent settings, provider chain, feature flags, budgets,
+  limits, decision switches, and tenant prompt documents.
+
+Both are canonical JSON, content-addressed by their digest (the object
+name carries it), uploaded through the BOOP-18 artifact path, read back
+through the presigned GET, and re-hashed. The read-back result and the
+digest are then posted to the receiver's `/api/runs/{id}/manifests`; a
+missing blob or a mismatch is stored as an explicit `missing` row, never
+as an absent one. Recording is best-effort for the review's output — a
+storage failure does not fail the run — but it is never silent, and a
+recorded run therefore has verifiable input/config digests.
+
+Every model call and every tool invocation also appends a ledger row:
+`/api/runs/{id}/model-calls` carries the request and response digests
+plus per-half missing-byte flags, and `/api/runs/{id}/tool-calls` carries
+the args/output digests and an explicit missing-bytes flag. The ledger
+post is independent of the artifact upload path, so a call whose object
+upload failed still appears with `request_missing` / `response_missing`
+(or `missing_bytes`) set.
+
 Inputs marked `frozen: false` are read live after the freeze. They are
 not hidden: `KNOWN_GAPS` names each one and its owner — run-level
 selection overrides, chunk budgets, the decision switches and threshold,
 the adversary/checkpoint switches, the provider profile and model
 fallbacks, the mounted skill catalog, the learnings document, and the
-durable stores. The inventory is the Phase 0 gap list for
-ADR-WORKFLOW-B-01 §6; recording those values in a replayable
-frozen-input manifest is the follow-on work.
+durable stores. The manifest records those ids in `live_gaps`, so a run
+names the inputs it could not freeze instead of pretending they were.
 
-The proof is `lib/prompt_inputs.test.ts`; it runs with the rest of the
-runner suite (`make -C apps/runner test`).
+The proof is `lib/prompt_inputs.test.ts` plus `lib/freeze.test.ts` and
+`lib/artifacts.test.ts`; they run with the rest of the runner suite
+(`make -C apps/runner test`).
 
 ## Lifecycle (`main`)
 
