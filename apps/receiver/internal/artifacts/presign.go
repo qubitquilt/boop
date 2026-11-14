@@ -224,6 +224,12 @@ func (c *Client) DownloadObject(ctx context.Context, key string) (io.ReadCloser,
 	return obj, info.Size, true, nil
 }
 
+// maxReportedVersionFailures bounds how many per-version errors a failed
+// delete retains. The returned error still reports the total count, but a
+// key with a very long locked history cannot grow the error allocation
+// with the version count.
+const maxReportedVersionFailures = 8
+
 // DeleteObject removes every stored version of one object. #1007 uses it
 // from the receiver's retention sweep after the object's Compliance
 // retain-until has passed.
@@ -285,15 +291,18 @@ func (c *Client) DeleteObject(ctx context.Context, key string) error {
 	}
 	var (
 		deleteFailures int
-		firstDeleteErr error
+		reported       []error
 	)
 	for res := range results {
 		if res.Err == nil || isNotFoundErr(res.Err) {
 			continue
 		}
 		deleteFailures++
-		if firstDeleteErr == nil {
-			firstDeleteErr = fmt.Errorf("version %q: %w", res.ObjectVersionID, res.Err)
+		// Keep enough failures to name the versions an operator has to
+		// investigate, but bound the retained slice: a key with a long
+		// locked history must not turn its error into O(V) memory.
+		if len(reported) < maxReportedVersionFailures {
+			reported = append(reported, fmt.Errorf("version %q: %w", res.ObjectVersionID, res.Err))
 		}
 	}
 	listMu.Lock()
@@ -303,7 +312,12 @@ func (c *Client) DeleteObject(ctx context.Context, key string) error {
 		return fmt.Errorf("artifacts: list versions of %s: %w", key, le)
 	}
 	if deleteFailures > 0 {
-		return fmt.Errorf("artifacts: delete %s: %d version(s) failed; first failure: %w", key, deleteFailures, firstDeleteErr)
+		joined := errors.Join(reported...)
+		if hidden := deleteFailures - len(reported); hidden > 0 {
+			return fmt.Errorf("artifacts: delete %s: %d version(s) failed (%d more not shown): %w",
+				key, deleteFailures, hidden, joined)
+		}
+		return fmt.Errorf("artifacts: delete %s: %d version(s) failed: %w", key, deleteFailures, joined)
 	}
 	return nil
 }

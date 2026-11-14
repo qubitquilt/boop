@@ -154,6 +154,33 @@ func TestDeleteObjectLockedVersionFailsTheCall(t *testing.T) {
 	}
 }
 
+func TestDeleteObjectReportsBoundedVersionFailures(t *testing.T) {
+	const key = "acme/acme-repo/job/diff/diff.txt"
+	versions := make([]string, 10)
+	for i := range versions {
+		versions[i] = fmt.Sprintf("v%d", i+1)
+	}
+	c, _ := newVersionedStore(t, key, versions, deleteBlockedByObjectLock)
+	err := c.DeleteObject(t.Context(), key)
+	if err == nil {
+		t.Fatal("delete succeeded while every version was locked")
+	}
+	msg := err.Error()
+	for _, want := range []string{
+		"10 version(s) failed",
+		"2 more not shown",
+		`version "v1"`,
+		`version "v8"`,
+	} {
+		if !strings.Contains(msg, want) {
+			t.Fatalf("error %q does not contain %q", msg, want)
+		}
+	}
+	if strings.Contains(msg, `version "v9"`) {
+		t.Fatalf("error kept more than the bounded set: %q", msg)
+	}
+}
+
 func TestDeleteObjectNoVersionsIsAlreadyGone(t *testing.T) {
 	const key = "acme/acme-repo/job/diff/diff.txt"
 	c, rec := newVersionedStore(t, key, nil, deleteSucceeds)
