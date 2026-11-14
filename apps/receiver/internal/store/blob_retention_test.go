@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 )
@@ -248,6 +249,60 @@ func TestBOOP1007_CountLockedTenantBlobsExcludesExpired(t *testing.T) {
 	}
 	if locked != 1 {
 		t.Fatalf("locked = %d, want 1 (the expired row is not locked)", locked)
+	}
+}
+
+// A database that already applied the original v59 shape must receive
+// the retry columns and the new due index from v60. Re-running v60 is a
+// no-op, which matters if a partial upgrade retries.
+func TestBOOP1007_MigrateV60UpgradesAnAppliedV59(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+
+	// Simulate the original v59 table: no retry columns, and the old
+	// retain_until-only due index.
+	if _, err := s.db.ExecContext(ctx, `ALTER TABLE blob_retention DROP COLUMN IF EXISTS delete_attempts`); err != nil {
+		t.Fatalf("drop delete_attempts: %v", err)
+	}
+	if _, err := s.db.ExecContext(ctx, `ALTER TABLE blob_retention DROP COLUMN IF EXISTS last_attempt_at`); err != nil {
+		t.Fatalf("drop last_attempt_at: %v", err)
+	}
+	if _, err := s.db.ExecContext(ctx, `DROP INDEX IF EXISTS idx_blob_retention_due`); err != nil {
+		t.Fatalf("drop due index: %v", err)
+	}
+	if _, err := s.db.ExecContext(ctx, `CREATE INDEX idx_blob_retention_due ON blob_retention(retain_until) WHERE state = 'live'`); err != nil {
+		t.Fatalf("create old due index: %v", err)
+	}
+
+	for attempt := 1; attempt <= 2; attempt++ {
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatalf("begin v60 attempt %d: %v", attempt, err)
+		}
+		if err := migrateV60(ctx, tx); err != nil {
+			_ = tx.Rollback()
+			t.Fatalf("migrate v60 attempt %d: %v", attempt, err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatalf("commit v60 attempt %d: %v", attempt, err)
+		}
+	}
+
+	for _, col := range []string{"delete_attempts", "last_attempt_at"} {
+		has, err := hasColumn(ctx, s.db, "blob_retention", col)
+		if err != nil {
+			t.Fatalf("hasColumn %s: %v", col, err)
+		}
+		if !has {
+			t.Fatalf("%s missing after v60", col)
+		}
+	}
+	var indexDef string
+	if err := s.db.QueryRowContext(ctx, `SELECT pg_get_indexdef('idx_blob_retention_due'::regclass)`).Scan(&indexDef); err != nil {
+		t.Fatalf("read index definition: %v", err)
+	}
+	if !strings.Contains(indexDef, "last_attempt_at") || !strings.Contains(indexDef, "retain_until") {
+		t.Fatalf("due index = %q, want the retry ordering", indexDef)
 	}
 }
 

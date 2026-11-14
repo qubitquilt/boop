@@ -9,11 +9,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/xml"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -34,10 +36,27 @@ type s3Stub struct {
 func (s *s3Stub) deletedKeys() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return append([]string(nil), s.deleted...)
+	out := append([]string(nil), s.deleted...)
+	sort.Strings(out)
+	return out
 }
 
-func newS3Stub(t *testing.T, locked func(string) bool) *httptest.Server {
+func (s *s3Stub) failedKeys() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := append([]string(nil), s.failed...)
+	sort.Strings(out)
+	return out
+}
+
+type multiDeleteRequest struct {
+	Objects []struct {
+		Key       string `xml:"Key"`
+		VersionID string `xml:"VersionId"`
+	} `xml:"Object"`
+}
+
+func newS3Stub(t *testing.T, locked func(string) bool) (*httptest.Server, *s3Stub) {
 	t.Helper()
 	stub := &s3Stub{locked: locked}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -56,27 +75,37 @@ func newS3Stub(t *testing.T, locked func(string) bool) *httptest.Server {
 			_, _ = w.Write([]byte(b.String()))
 			return
 		}
-		if r.Method == http.MethodDelete {
-			deleteKey := strings.TrimPrefix(r.URL.Path, "/boop-artifacts/")
-			if stub.locked != nil && stub.locked(deleteKey) {
-				stub.mu.Lock()
-				stub.failed = append(stub.failed, deleteKey)
-				stub.mu.Unlock()
-				w.WriteHeader(http.StatusForbidden)
-				_, _ = w.Write([]byte(`<Error><Code>AccessDenied</Code><Message>object lock</Message></Error>`))
+		if r.Method == http.MethodPost && r.URL.Query().Has("delete") {
+			var req multiDeleteRequest
+			if err := xml.NewDecoder(r.Body).Decode(&req); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
-			stub.mu.Lock()
-			stub.deleted = append(stub.deleted, deleteKey)
-			stub.mu.Unlock()
-			w.WriteHeader(http.StatusNoContent)
+			var b strings.Builder
+			b.WriteString(`<DeleteResult>`)
+			for _, obj := range req.Objects {
+				if stub.locked != nil && stub.locked(obj.Key) {
+					stub.mu.Lock()
+					stub.failed = append(stub.failed, obj.Key)
+					stub.mu.Unlock()
+					fmt.Fprintf(&b, "<Error><Key>%s</Key><VersionId>%s</VersionId><Code>AccessDenied</Code><Message>object lock</Message></Error>", obj.Key, obj.VersionID)
+					continue
+				}
+				stub.mu.Lock()
+				stub.deleted = append(stub.deleted, obj.Key+"@"+obj.VersionID)
+				stub.mu.Unlock()
+				fmt.Fprintf(&b, "<Deleted><Key>%s</Key><VersionId>%s</VersionId></Deleted>", obj.Key, obj.VersionID)
+			}
+			b.WriteString(`</DeleteResult>`)
+			w.Header().Set("Content-Type", "application/xml")
+			_, _ = w.Write([]byte(b.String()))
 			return
 		}
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = w.Write([]byte(`<Error><Code>NoSuchKey</Code></Error>`))
 	}))
 	t.Cleanup(srv.Close)
-	return srv
+	return srv, stub
 }
 
 func pipelineHandler(t *testing.T, st *store.Store, srv *httptest.Server) *Handler {
@@ -129,7 +158,8 @@ func TestBOOP1007_PresignToIndexRecordsTheTenantWindow(t *testing.T) {
 		t.Fatalf("patch retention: %v", err)
 	}
 
-	h := pipelineHandler(t, st, newS3Stub(t, nil))
+	srv, _ := newS3Stub(t, nil)
+	h := pipelineHandler(t, st, srv)
 
 	presignBody, _ := json.Marshal(map[string]any{"kind": "diff"})
 	r := httptest.NewRequest(http.MethodPost, "/api/runs/"+runID+"/artifacts/presign", bytes.NewReader(presignBody))
@@ -205,11 +235,21 @@ func TestBOOP1007_SweepTombstonesExpiredAndRetriesLocked(t *testing.T) {
 		}
 	}
 
-	srv := newS3Stub(t, func(key string) bool { return key == locked })
+	srv, stub := newS3Stub(t, func(key string) bool { return key == locked })
 	h := pipelineHandler(t, st, srv)
 	deleted, failed := h.sweepExpiredBlobs(context.Background(), now)
 	if deleted != 1 || failed != 1 {
 		t.Fatalf("sweep deleted=%d failed=%d, want 1/1", deleted, failed)
+	}
+
+	// The row must not be tombstoned by a no-op delete: the stub has to
+	// have seen the expired key's stored version removed, and only that
+	// key.
+	if got := stub.deletedKeys(); len(got) != 1 || got[0] != expired+"@v1" {
+		t.Fatalf("stub deletions = %v, want %s@v1", got, expired)
+	}
+	if got := stub.failedKeys(); len(got) != 1 || got[0] != locked {
+		t.Fatalf("stub failures = %v, want %s", got, locked)
 	}
 
 	expiredRow, err := st.GetBlobRetention(context.Background(), expired)
@@ -271,13 +311,17 @@ func TestBOOP1007_PurgeTenantBlobsIsTenantScopedAndCountsLockedOnly(t *testing.T
 		}
 	}
 
-	h := pipelineHandler(t, st, newS3Stub(t, nil))
+	srv, stub := newS3Stub(t, nil)
+	h := pipelineHandler(t, st, srv)
 	deleted, pending, errs := h.purgeTenantBlobs(ctx, tenant, now)
 	if len(errs) != 0 {
 		t.Fatalf("purge errors = %v", errs)
 	}
 	if deleted != 1 || pending != 1 {
 		t.Fatalf("purge deleted=%d pending=%d, want 1/1", deleted, pending)
+	}
+	if got := stub.deletedKeys(); len(got) != 1 || got[0] != expired+"@v1" {
+		t.Fatalf("stub deletions = %v, want only acme's expired %s@v1", got, expired)
 	}
 
 	expiredRow, err := st.GetBlobRetention(ctx, expired)

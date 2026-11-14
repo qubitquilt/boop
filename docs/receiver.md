@@ -1061,9 +1061,10 @@ it past that window; the sweep must still find it.
 The receiver's retention tick deletes objects whose retain-until has
 passed and flips the row to `tombstoned`. Object Lock requires
 versioning, so a plain DELETE would only add a delete marker and leave
-the retained bytes in place; the sweep lists the key's versions and
-delete markers and removes each one by version id. A version still
-under lock fails the delete and the whole row stays live. Tombstones
+the retained bytes in place; the sweep streams the key's versions and
+delete markers into a batched multi-object delete, removing each by
+version id. A version still under lock comes back as a failed entry and
+the whole row stays live. Tombstones
 keep the metadata (tenant, run, kind, key, size, digest, deleted-at)
 and never the bytes. Tombstones expire on the run-retention window (365
 days by default). A failed delete (lock still in force, or RustFS

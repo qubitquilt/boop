@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 59
+const currentSchemaVersion = 60
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -1271,6 +1271,17 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 59: %w", err)
 		}
 		v = 59
+	}
+	// #1007 review: v59 is already applied on databases that ran the
+	// earlier build of this branch. The retry columns and the reordered
+	// due index belong in a new block so those installations upgrade
+	// instead of hitting undefined-column errors. `migrateV59` keeps its
+	// original shape; never edit a landed block.
+	if v < 60 {
+		if err := applyBlock(ctx, db, 60, "migrateV60", migrateV60); err != nil {
+			return fmt.Errorf("migration 60: %w", err)
+		}
+		v = 60
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -3660,13 +3671,11 @@ func migrateV59(ctx context.Context, tx *sql.Tx) error {
 		             CHECK (state IN ('live', 'tombstoned')),
 		created_at   TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
 		deleted_at   TIMESTAMPTZ,
-		delete_attempts INTEGER NOT NULL DEFAULT 0,
-		last_attempt_at TIMESTAMPTZ,
 		UNIQUE (s3_key),
 		CHECK ((state = 'live' AND deleted_at IS NULL)
 		    OR (state = 'tombstoned' AND deleted_at IS NOT NULL))
 	)`)
-	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_blob_retention_due ON blob_retention(last_attempt_at ASC NULLS FIRST, retain_until ASC) WHERE state = 'live'`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_blob_retention_due ON blob_retention(retain_until) WHERE state = 'live'`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_blob_retention_tenant ON blob_retention(tenant_id, state)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_blob_retention_tombstone ON blob_retention(deleted_at) WHERE state = 'tombstoned'`)
 	// Backfill the artifacts that predate the ledger. The migration
@@ -3691,5 +3700,26 @@ func migrateV59(ctx context.Context, tx *sql.Tx) error {
 	`); err != nil {
 		return fmt.Errorf("migration v59: backfill blob retention: %w", err)
 	}
+	return m.migrationError()
+}
+
+// migrateV60 (#1007 review) adds the delete-retry columns to an
+// existing blob_retention table and rebuilds the due index around them.
+//
+// v59 is landed on databases that ran the earlier build of this branch,
+// so its CREATE TABLE cannot be extended in place: the migration runner
+// skips any block whose version is not below the stored user_version.
+// The columns are additive and defaulted, and `m.addColumn` is
+// idempotent. `DROP INDEX` + `CREATE INDEX` is what lets a database that
+// already has the old retain_until index pick up the new ordering;
+// `CREATE INDEX IF NOT EXISTS` alone would leave the old index in place.
+func migrateV60(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v60")
+	m.addColumn("blob_retention", "delete_attempts", "INTEGER NOT NULL DEFAULT 0")
+	m.addColumn("blob_retention", "last_attempt_at", "TIMESTAMPTZ")
+	if _, err := tx.ExecContext(ctx, `DROP INDEX IF EXISTS idx_blob_retention_due`); err != nil {
+		return fmt.Errorf("migration v60: drop due index: %w", err)
+	}
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_blob_retention_due ON blob_retention(last_attempt_at ASC NULLS FIRST, retain_until ASC) WHERE state = 'live'`)
 	return m.migrationError()
 }

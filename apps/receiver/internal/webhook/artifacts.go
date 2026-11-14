@@ -233,7 +233,12 @@ func (h *Handler) PresignUpload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "run not found", http.StatusNotFound)
 		return
 	}
-	retention := h.resolveBlobRetention(r.Context(), run, req.RetentionDays)
+	retention, err := h.resolveBlobRetention(r.Context(), run, req.RetentionDays)
+	if err != nil {
+		h.logger.Warn("artifact presign: retention policy", "run", jobName, "tenant", run.TenantID, "err", err)
+		http.Error(w, "retention policy unavailable", http.StatusInternalServerError)
+		return
+	}
 	if req.RetentionDays > 0 && req.RetentionDays != retention {
 		h.logger.Info("artifact presign: retention raised to policy",
 			"run", jobName, "requested", req.RetentionDays, "applied", retention)
@@ -306,7 +311,12 @@ func (h *Handler) IndexArtifact(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "key does not belong to this run", http.StatusForbidden)
 		return
 	}
-	retention := h.resolveBlobRetention(r.Context(), run, req.RetentionDays)
+	retention, err := h.resolveBlobRetention(r.Context(), run, req.RetentionDays)
+	if err != nil {
+		h.logger.Warn("artifact index: retention policy", "run", jobName, "tenant", run.TenantID, "err", err)
+		http.Error(w, "retention policy unavailable", http.StatusInternalServerError)
+		return
+	}
 	retainUntil := time.Now().UTC().AddDate(0, 0, retention)
 	// BOOP-372 + BOOP-413: the artifact row and the link to the stage
 	// that produced it land in one transaction, so a stage's artifacts

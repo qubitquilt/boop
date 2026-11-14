@@ -6,6 +6,7 @@ package artifacts
 // failure direction (a still-locked version keeps the ledger row live).
 
 import (
+	"encoding/xml"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -16,30 +17,32 @@ import (
 )
 
 type deleteRecorder struct {
-	mu        sync.Mutex
-	versionID []string
-	plain     int
+	mu      sync.Mutex
+	removed []string
 }
 
 func (d *deleteRecorder) record(version string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if version == "" {
-		d.plain++
-		return
-	}
-	d.versionID = append(d.versionID, version)
+	d.removed = append(d.removed, version)
 }
 
-func (d *deleteRecorder) snapshot() ([]string, int) {
+func (d *deleteRecorder) snapshot() []string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	out := append([]string(nil), d.versionID...)
+	out := append([]string(nil), d.removed...)
 	sort.Strings(out)
-	return out, d.plain
+	return out
 }
 
-func newVersionedStore(t *testing.T, key string, versions []string, deleteStatus int) (*Client, *deleteRecorder) {
+type multiDeleteRequest struct {
+	Objects []struct {
+		Key       string `xml:"Key"`
+		VersionID string `xml:"VersionId"`
+	} `xml:"Object"`
+}
+
+func newVersionedStore(t *testing.T, key string, versions []string, lockAll bool) (*Client, *deleteRecorder) {
 	t.Helper()
 	rec := &deleteRecorder{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -64,15 +67,25 @@ func newVersionedStore(t *testing.T, key string, versions []string, deleteStatus
 			_, _ = w.Write([]byte(b.String()))
 			return
 		}
-		if r.Method == http.MethodDelete {
-			if deleteStatus != 0 && deleteStatus != http.StatusNoContent {
-				w.Header().Set("Content-Type", "application/xml")
-				w.WriteHeader(deleteStatus)
-				_, _ = w.Write([]byte(`<Error><Code>AccessDenied</Code><Message>object lock</Message></Error>`))
+		if r.Method == http.MethodPost && r.URL.Query().Has("delete") {
+			var req multiDeleteRequest
+			if err := xml.NewDecoder(r.Body).Decode(&req); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
-			rec.record(r.URL.Query().Get("versionId"))
-			w.WriteHeader(http.StatusNoContent)
+			var b strings.Builder
+			b.WriteString(`<DeleteResult>`)
+			for _, obj := range req.Objects {
+				if lockAll {
+					fmt.Fprintf(&b, "<Error><Key>%s</Key><VersionId>%s</VersionId><Code>AccessDenied</Code><Message>object lock</Message></Error>", obj.Key, obj.VersionID)
+					continue
+				}
+				rec.record(obj.VersionID)
+				fmt.Fprintf(&b, "<Deleted><Key>%s</Key><VersionId>%s</VersionId></Deleted>", obj.Key, obj.VersionID)
+			}
+			b.WriteString(`</DeleteResult>`)
+			w.Header().Set("Content-Type", "application/xml")
+			_, _ = w.Write([]byte(b.String()))
 			return
 		}
 		w.WriteHeader(http.StatusNotFound)
@@ -91,35 +104,33 @@ func newVersionedStore(t *testing.T, key string, versions []string, deleteStatus
 
 func TestDeleteObjectRemovesEveryVersion(t *testing.T) {
 	const key = "acme/acme-repo/job/diff/diff.txt"
-	c, rec := newVersionedStore(t, key, []string{"v1", "dm-1"}, http.StatusNoContent)
+	c, rec := newVersionedStore(t, key, []string{"v1", "dm-1"}, false)
 	if err := c.DeleteObject(t.Context(), key); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
-	versions, plain := rec.snapshot()
-	if plain != 0 {
-		t.Fatalf("a plain delete was issued %d time(s); it would only add a delete marker", plain)
-	}
-	if strings.Join(versions, ",") != "dm-1,v1" {
-		t.Fatalf("deleted versions = %v, want every version and delete marker", versions)
+	if got := strings.Join(rec.snapshot(), ","); got != "dm-1,v1" {
+		t.Fatalf("deleted versions = %q, want every version and delete marker", got)
 	}
 }
 
 func TestDeleteObjectLockedVersionFailsTheCall(t *testing.T) {
 	const key = "acme/acme-repo/job/diff/diff.txt"
-	c, _ := newVersionedStore(t, key, []string{"v1"}, http.StatusForbidden)
+	c, rec := newVersionedStore(t, key, []string{"v1"}, true)
 	if err := c.DeleteObject(t.Context(), key); err == nil {
 		t.Fatal("delete succeeded while a version was still locked")
+	}
+	if got := rec.snapshot(); len(got) != 0 {
+		t.Fatalf("locked version recorded as removed: %v", got)
 	}
 }
 
 func TestDeleteObjectNoVersionsIsAlreadyGone(t *testing.T) {
 	const key = "acme/acme-repo/job/diff/diff.txt"
-	c, rec := newVersionedStore(t, key, nil, http.StatusNoContent)
+	c, rec := newVersionedStore(t, key, nil, false)
 	if err := c.DeleteObject(t.Context(), key); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
-	versions, plain := rec.snapshot()
-	if len(versions) != 0 || plain != 0 {
-		t.Fatalf("versions = %v plain = %d, want no delete (a plain DELETE would only add a marker)", versions, plain)
+	if got := rec.snapshot(); len(got) != 0 {
+		t.Fatalf("deleted = %v, want none", got)
 	}
 }

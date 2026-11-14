@@ -25,6 +25,7 @@ package webhook
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -111,15 +112,25 @@ func artifactKeyPrefix(tenantID, owner, name, jobName string) string {
 	return tenantID + "/" + owner + "-" + name + "/" + jobName + "/"
 }
 
-// resolveBlobRetention applies the policy to one run and request.
-func (h *Handler) resolveBlobRetention(ctx context.Context, run store.Run, requestDays int) int {
+// resolveBlobRetention applies the policy to one run and request. A
+// missing tenant_config row is not a failure — it means the tenant has
+// no override. A store error is different: falling back to the bucket
+// default would mint a shorter lock than the tenant asked for, so the
+// caller must fail the request instead of silently shortening it.
+func (h *Handler) resolveBlobRetention(ctx context.Context, run store.Run, requestDays int) (int, error) {
 	tenantDays := 0
 	if run.TenantID != "" {
-		if cfg, err := h.store.GetTenantConfig(ctx, run.TenantID); err == nil {
+		cfg, err := h.store.GetTenantConfig(ctx, run.TenantID)
+		switch {
+		case err == nil:
 			tenantDays = tenantBlobRetentionDays(cfg.Retention)
+		case errors.Is(err, store.ErrUnknownTenantConfig):
+			// No row: no tenant extension.
+		default:
+			return 0, fmt.Errorf("read tenant retention: %w", err)
 		}
 	}
-	return effectiveBlobRetentionDays(h.cfg.RustFSBucketRetention, tenantDays, requestDays)
+	return effectiveBlobRetentionDays(h.cfg.RustFSBucketRetention, tenantDays, requestDays), nil
 }
 
 // sweepExpiredBlobs deletes the objects whose retain-until has passed
