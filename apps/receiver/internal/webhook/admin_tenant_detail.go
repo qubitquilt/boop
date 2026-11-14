@@ -226,6 +226,14 @@ func (h *Handler) AdminTenantOffboard(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// #1007: tenant deletion removes tenant-owned blob content as far
+	// as Compliance allows. Anything still inside its retain-until
+	// window stays tracked; the retention sweep deletes it at expiry
+	// and the ledger keeps the tombstone. The audit row records both
+	// numbers so a partial purge cannot read as a clean one.
+	deletedBlobs, pendingBlobs, blobErrors := h.purgeTenantBlobs(r.Context(), id, time.Now().UTC())
+	cleanupErrors = append(cleanupErrors, blobErrors...)
+
 	actor := sessionActor(r)
 	if err := h.store.OffboardTenant(r.Context(), id, actor); err != nil {
 		h.logger.Error("admin tenant offboard stamp", "tenant", id, "err", err)
@@ -233,11 +241,13 @@ func (h *Handler) AdminTenantOffboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	details := map[string]any{
-		"deleted_crs":    deletedCRs,
-		"deleted_pvcs":   deletedPVCs,
-		"deleted_leases": deletedLeas,
-		"cleanup_errors": cleanupErrors,
-		"ip":             clientIP(r),
+		"deleted_crs":         deletedCRs,
+		"deleted_pvcs":        deletedPVCs,
+		"deleted_leases":      deletedLeas,
+		"deleted_blobs":       deletedBlobs,
+		"pending_blob_expiry": pendingBlobs,
+		"cleanup_errors":      cleanupErrors,
+		"ip":                  clientIP(r),
 	}
 	if _, err := h.store.RecordAuditEvent(r.Context(), store.AuditEvent{
 		Action:   "tenant.offboard",
@@ -247,7 +257,7 @@ func (h *Handler) AdminTenantOffboard(w http.ResponseWriter, r *http.Request) {
 	}); err != nil {
 		h.logger.Warn("admin tenant offboard audit", "tenant", id, "err", err)
 	}
-	h.logger.Info("tenant offboarded", "tenant", id, "actor", actor, "crs", len(deletedCRs), "pvcs", len(deletedPVCs), "leases", len(deletedLeas), "cleanup_errors", len(cleanupErrors))
+	h.logger.Info("tenant offboarded", "tenant", id, "actor", actor, "crs", len(deletedCRs), "pvcs", len(deletedPVCs), "leases", len(deletedLeas), "blobs_deleted", deletedBlobs, "blobs_pending_expiry", pendingBlobs, "cleanup_errors", len(cleanupErrors))
 	writeJSON(w, http.StatusOK, AdminTenantOffboardResponse{
 		TenantID:      id,
 		Offboarded:    true,

@@ -308,6 +308,10 @@ export async function uploadArtifactResult(
       key: presign.key,
       size_bytes: envelope.bytes.byteLength,
       sha256: await sha256Hex(envelope.bytes),
+      // #1007: echo the retention the receiver applied at presign so
+      // the blob-retention ledger records the object's actual
+      // retain-until. An older receiver ignores the field.
+      retention_days: presign.retention_days ?? 0,
       // BOOP-372: the stage the artifact belongs to. The receiver
       // links it to that stage, so the stage's artifacts can be
       // read on their own and as part of the run.

@@ -612,14 +612,13 @@ Issue a controlled test presign and verify that its upload carries the
 intended retain-until date before resuming presigns and review admission.
 Before resuming, require evidence that callers supplying per-artifact
 `retention_days` overrides enforce the approved retention range and
-minimum. The receiver currently accepts any positive override without
-comparing it to the bucket default or enforcing an upper bound. A value
-of 1 can give a new version only one day of Compliance retention, even
-when the bucket default is longer. An excessive value can impose a lock
-that cannot be shortened before expiry. If caller bounds cannot be
-verified, keep issuance paused and obtain a separate receiver-validation
-decision. Updating the bucket default does not override explicit upload
-retention or extend already-written versions.
+minimum. Since #1007 the receiver treats the bucket default (and the
+tenant's `retention.artifact_days`) as a floor: a smaller override is
+raised to the floor and logged, and every value is capped at 3650
+days. A value of 1 can no longer shorten a new version to one day of
+Compliance retention, and an excessive value cannot exceed the
+bootstrap Job's range. Updating the bucket default does not override
+explicit upload retention or extend already-written versions.
 The Job does not update existing policies or existing object versions.
 
 The Job pod template is immutable, and its TTL can retain a completed
@@ -885,6 +884,15 @@ run + audit history survives; a webhook from an offboarded
 tenant acks 202 `ignored / tenant offboarded` after HMAC
 verify (GitHub stops retrying; the delivery is dropped).
 
+Since #1007 offboarding also deletes the tenant's blob content as far
+as Object Lock allows. Blobs already past their Compliance
+retain-until are deleted now; the rest stay tracked in
+`blob_retention` and the retention sweep deletes them at expiry,
+leaving a tombstone. The `tenant.offboard` audit details carry
+`deleted_blobs` and `pending_blob_expiry`, so a partially locked
+tenant reads honestly. DB history is still preserved — offboarding is
+not a database purge.
+
 Ordering and refusals:
 
 - The endpoint REFUSES (409) while the tenant has
@@ -983,6 +991,23 @@ kubectl -n dev-tools exec -i boop-db-0 -- \
 
 `DB_VACUUM_INTERVAL` is accepted but ignored (kept so old
 deployment manifests boot); the value does nothing since BOOP-47.
+
+Frozen review blobs follow the bucket's Compliance window (#1007). The
+receiver's retention tick deletes an object once its `retain_until`
+has passed and records a `blob_retention` tombstone (tenant, run, kind,
+key, size, digest, deleted-at) in the same database. Tombstones are
+purged after the 365-day run-retention window. Inspect the ledger with:
+
+```sh
+kubectl -n dev-tools exec -i boop-db-0 -- psql "$POSTGRES_DB" -c \
+  "select state, count(*) from blob_retention group by state;"
+```
+
+A row stuck in `live` past its `retain_until` means the delete is
+failing — check the receiver log for `blob retention sweep: delete`,
+then confirm the object's lock with
+`aws s3api get-object-lock-configuration`. Do not delete the row or
+bypass the lock; the sweep retries every cleanup tick.
 
 ### Retrospective sampler (BOOP-99/BOOP-99)
 

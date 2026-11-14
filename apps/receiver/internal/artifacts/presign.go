@@ -223,6 +223,34 @@ func (c *Client) DownloadObject(ctx context.Context, key string) (io.ReadCloser,
 	return obj, info.Size, true, nil
 }
 
+// DeleteObject removes one object. #1007 uses it from the receiver's
+// retention sweep after an object's Compliance retain-until has passed.
+//
+// A missing object is success: the sweep only needs the object gone, and
+// a previously deleted or never-written key must not keep the ledger row
+// live forever. A lock still in force surfaces as minio's error and is
+// returned, so the caller leaves the row live and retries on the next
+// tick rather than tombstoning an object that still exists.
+func (c *Client) DeleteObject(ctx context.Context, key string) error {
+	if !c.Configured() {
+		return fmt.Errorf("artifacts: client not configured")
+	}
+	if key == "" {
+		return fmt.Errorf("artifacts: delete: empty key")
+	}
+	mc, err := c.lazyConnect(ctx)
+	if err != nil {
+		return err
+	}
+	if err := mc.RemoveObject(ctx, c.Bucket(), key, minio.RemoveObjectOptions{}); err != nil {
+		if isNotFoundErr(err) {
+			return nil
+		}
+		return fmt.Errorf("artifacts: delete %s: %w", key, err)
+	}
+	return nil
+}
+
 // isNotFoundErr recognises the minio-go "object
 // missing" response shape. minio-go's typed
 // `ErrorResponse` is a struct whose Error() doesn't

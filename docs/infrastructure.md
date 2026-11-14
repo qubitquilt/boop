@@ -112,12 +112,15 @@ the database already holds sealed rows (they would be unreadable).
   `ANALYZE runs` after each prune (autovacuum owns space
   reclamation). Backups: daily `pg_dump --format=custom` snapshot
   (`BACKUP_DIR`, default `/backups`), keep last 30 (`BACKUP_KEEP`).
-  Loops run inside the receiver process. Per-run retention
-  overrides come from `tenant_config`.
+  Loops run inside the receiver process. DB run retention is global;
+  `tenant_config.retention.artifact_days` extends the blob window, not
+  the run-row window.
 - **RustFS artifacts** — object retention via
-  `RUSTFS_BUCKET_RETENTION_DAYS` (default 90). The runner-side upload
-  module exists (`apps/runner/src/lib/artifacts.ts`, BOOP-19) but is
-  not yet wired into the workflow call path — see "Known gaps".
+  `RUSTFS_BUCKET_RETENTION_DAYS` (default 90), with
+  `tenant_config.retention.artifact_days` and a per-artifact override
+  able to extend it. A `blob_retention` ledger row is written with each
+  artifact; the retention tick deletes objects past their Compliance
+  retain-until and keeps a tombstone for the run-retention window.
 - **Runner streams** — per-stage LLM streams under
   `<outDir>/streams/<runId>/<stage>/` (BOOP-65); lifetime = the Job
   pod's (TTL 1 h after finish). Not uploaded anywhere. Local-mode
