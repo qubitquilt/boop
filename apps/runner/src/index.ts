@@ -69,6 +69,11 @@ import {
   applyAttemptAcquisition,
 } from "./lib/attempt.ts";
 import {
+  compareAttemptFindings,
+  fetchAttemptFindings,
+  recordAttemptComparison,
+} from "./lib/attempt_compare.ts";
+import {
   postStatus as postDashboardStatus,
   postTelemetry,
   postLensTelemetry,
@@ -884,6 +889,70 @@ async function runReview(
   return state;
 }
 
+/**
+ * postAttemptComparisonIfAny records the live A/B report when a new
+ * attempt is linked to a source attempt and both are bound to the same
+ * frozen input digest. It never fails the review: the output is already
+ * posted, and a missing comparison is a missing measurement.
+ */
+async function postAttemptComparisonIfAny(
+  findings: import("./types.ts").Finding[],
+  ctx: Ctx,
+  deps: Deps,
+  state: State,
+): Promise<void> {
+  const target = state.reviewAttempt;
+  if (!target || !target.sourceAttempt || target.sourceAttempt < 1) return;
+  const inputDigest = target.inputDigest || state.freezeAttempt?.input || "";
+  const sourceInputDigest = target.sourceInputDigest || "";
+  if (inputDigest === "" || sourceInputDigest === "" || inputDigest !== sourceInputDigest) {
+    deps.log("attempt-compare", "skipped: source and target frozen inputs differ", {
+      target_attempt: target.attempt,
+      source_attempt: target.sourceAttempt,
+      target_input_digest: inputDigest,
+      source_input_digest: sourceInputDigest,
+    });
+    return;
+  }
+  const source = await fetchAttemptFindings(ctx, deps, target.sourceAttempt);
+  if (!source) {
+    deps.errlog("attempt-compare", "skipped: source attempt findings unavailable", {
+      source_attempt: target.sourceAttempt,
+    });
+    return;
+  }
+  const report = compareAttemptFindings(
+    source,
+    findings,
+    {
+      attempt: target.sourceAttempt,
+      inputDigest: sourceInputDigest,
+      configurationDigest: target.sourceConfigurationDigest || "",
+      codeDigest: target.sourceCodeDigest || "",
+      sourceRunID: target.sourceRunID || "",
+      model: target.sourceModel || "",
+      provider: target.sourceProvider || "",
+    },
+    target,
+    ctx.jobName ?? "",
+  );
+  const recorded = await recordAttemptComparison(ctx, deps, target.attempt, report);
+  deps.log("attempt-compare", recorded ? "comparison recorded" : "comparison not recorded", {
+    source_attempt: target.sourceAttempt,
+    target_attempt: target.attempt,
+    source_findings: report.counts.source,
+    target_findings: report.counts.target,
+    added: report.counts.added,
+    removed: report.counts.removed,
+    changed: report.counts.changed,
+    unchanged: report.counts.unchanged,
+    source_model: report.source_model,
+    target_model: report.model,
+    source_provider: report.source_provider,
+    target_provider: report.provider,
+  });
+}
+
 async function postRunnerTelemetryIfAny(state: State, ctx: Ctx, deps: Deps): Promise<void> {
   // Flush execution events before the persisted run log, so dropped-event
   // counts are captured there as well as in the pod log.
@@ -961,6 +1030,12 @@ async function postRunnerTelemetryIfAny(state: State, ctx: Ctx, deps: Deps): Pro
       fetchImpl: deps.fetchImpl,
     });
   }
+  // #1006: when this execution is a new attempt against a source attempt
+  // on the same frozen inputs, compare the findings and record the report
+  // with both attempts' lineage and provider/model. A source that cannot
+  // be read, or an input digest that differs, is a logged non-comparison
+  // rather than a guessed pairing.
+  await postAttemptComparisonIfAny(allFindings, ctx, deps, state);
   // BOOP-96: the prior-findings classification. Posted here, beside the
   // findings batch, because it is the other half of the same question —
   // not here because of where the sub-stage ran, which is three stages

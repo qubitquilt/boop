@@ -4382,7 +4382,7 @@ components:
         next_cursor: { type: string }
     AdminRunWithDiagnostics:
       type: object
-      required: [id, owner, repo, pr_number, commit_sha, review_number, installation_id, status, started_at, created_at, updated_at, stages, lens_telemetry, artifacts, manifests, model_calls, tool_calls]
+      required: [id, owner, repo, pr_number, commit_sha, review_number, installation_id, status, started_at, created_at, updated_at, stages, lens_telemetry, artifacts, manifests, model_calls, tool_calls, attempts, attempt_comparisons]
       description: |
         The run-detail aggregation (BOOP-132). parent_run /
         superseded_by carry the linked run rows when the
@@ -4442,6 +4442,19 @@ components:
             The tool-call ledger (#1003), oldest first. missing_bytes marks
             a tool output that was not stored.
           items: { $ref: "#/components/schemas/RunToolCall" }
+        attempts:
+          type: array
+          description: |
+            The immutable review attempts (#1005), oldest first. #1006 adds
+            source lineage and the provider/model that executed each attempt.
+          items: { $ref: "#/components/schemas/RunAttempt" }
+        attempt_comparisons:
+          type: array
+          description: |
+            The live A/B reports (#1006), oldest target attempt first. The
+            report names both attempts' input, configuration and code
+            digests and their provider/model values.
+          items: { $ref: "#/components/schemas/RunAttemptComparison" }
         stats: { $ref: "#/components/schemas/RunStats" }
         parent_run: { $ref: "#/components/schemas/AdminRun" }
         superseded_by: { $ref: "#/components/schemas/AdminRun" }
@@ -4519,6 +4532,43 @@ components:
             The scope of the stage that produced the artifact — the
             macro stage a sub-stage lives in; empty for a macro stage
             and for a run-level artifact.
+    RunAttempt:
+      type: object
+      required: [run_id, attempt, input_digest, configuration_digest, code_digest, status, created_at]
+      description: |
+        One immutable review attempt (#1005). #1006 adds the source attempt
+        whose frozen inputs it re-used and the live provider/model.
+      properties:
+        run_id: { type: string }
+        attempt: { type: integer }
+        input_digest: { type: string, description: SHA-256 of the canonical input manifest; empty before the freeze boundary. }
+        configuration_digest: { type: string, description: SHA-256 of the canonical resolved-configuration manifest. }
+        code_digest: { type: string, description: The PR head SHA. }
+        status: { type: string, enum: [running, passed, failed, digest_mismatch] }
+        source_run_id: { type: string, description: The run whose attempt supplied the frozen inputs; absent on a first attempt. }
+        source_attempt: { type: integer, description: The source attempt number; absent on a first attempt. }
+        model: { type: string, description: The run model that executed this attempt. }
+        provider: { type: string, description: The LLM provider that executed this attempt. }
+        created_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time }
+    RunAttemptComparison:
+      type: object
+      required: [run_id, target_attempt, source_run_id, source_attempt, report, created_at]
+      description: |
+        One live A/B report (#1006). report is the runner's canonical JSON:
+        both attempts' input/configuration/code digests, provider/model
+        values, input_match, and per-finding added/removed/changed/unchanged
+        rows keyed on the cross-run finding identity.
+      properties:
+        run_id: { type: string }
+        target_attempt: { type: integer }
+        source_run_id: { type: string }
+        source_attempt: { type: integer }
+        report:
+          type: object
+          additionalProperties: true
+          description: The runner's per-finding comparison report.
+        created_at: { type: string, format: date-time }
     RunManifest:
       type: object
       required: [run_id, kind, digest, s3_key, size_bytes, input_count, blob_verified, blob_missing, recorded_at]

@@ -1656,6 +1656,31 @@ status comment, and logs that it is running without an immutable attempt.
 The contract is [workflow-contract.md](./workflow-contract.md) (clause
 C11).
 
+**#1006: live comparison on frozen inputs.** When a terminal attempt is
+followed by a new execution of the same run with a different
+configuration, the new attempt records the previous attempt as its
+source and carries the provider/model that executed it. The receiver
+snapshots a finished attempt's findings before the next execution
+replaces the per-run findings table, so both halves survive. At
+end-of-run, if the target attempt's frozen input digest equals the source
+attempt's, `lib/attempt_compare.ts` reads the source snapshot,
+matches findings on the existing cross-run identity (the provenance key:
+lens | normalized path | normalized title — never the positional per-run
+finding id), and records a per-finding report at
+`POST /api/runs/{id}/attempts/{attempt}/comparison`. The report names
+both attempts' input, configuration and code digests and their
+provider/model values, marks `inputs_match`, and separates added,
+removed, changed and unchanged findings; a finding with no path or title
+has no stable identity and is reported as unkeyed rather than guessed
+into a pair. A different input digest, an unreadable source snapshot, or
+an unreachable receiver skips the comparison with a log line — the
+review's own output is already posted and is never failed by a missing
+measurement. A run with no source attempt, or a resumed attempt, posts no
+report. `GET /api/runs/{id}/attempts/{attempt}/findings` is the
+job-token-gated source read; `GET /api/runs/{id}/attempts` lists the
+lineage, and the reports ride the admin run detail as `attempts` and
+`attempt_comparisons`.
+
 **BOOP-135: the analysis-conditions POST.** One
 `POST /api/runs/{id}/stats` at end-of-run (after the telemetry
 flush, through the same `BOOP_DASHBOARD_URL` / token contract)

@@ -31,6 +31,10 @@ type acquireAttemptRequest struct {
 	InputDigest         string `json:"input_digest,omitempty"`
 	ConfigurationDigest string `json:"configuration_digest"`
 	CodeDigest          string `json:"code_digest"`
+	// #1006: recorded on the attempt so a comparison reports
+	// provider/model variation without re-reading the call ledger.
+	Model    string `json:"model,omitempty"`
+	Provider string `json:"provider,omitempty"`
 }
 
 type attemptResponse struct {
@@ -42,6 +46,17 @@ type attemptResponse struct {
 	Status              string   `json:"status"`
 	Resumed             bool     `json:"resumed"`
 	Mismatch            []string `json:"mismatch,omitempty"`
+	// #1006: the attempt lineage and the live provider/model. The runner
+	// compares its target attempt against this source attempt.
+	SourceRunID               string `json:"source_run_id,omitempty"`
+	SourceAttempt             int    `json:"source_attempt,omitempty"`
+	SourceInputDigest         string `json:"source_input_digest,omitempty"`
+	SourceConfigurationDigest string `json:"source_configuration_digest,omitempty"`
+	SourceCodeDigest          string `json:"source_code_digest,omitempty"`
+	SourceModel               string `json:"source_model,omitempty"`
+	SourceProvider            string `json:"source_provider,omitempty"`
+	Model                     string `json:"model,omitempty"`
+	Provider                  string `json:"provider,omitempty"`
 }
 
 func newAttemptResponse(row store.RunAttempt, resumed bool) attemptResponse {
@@ -53,7 +68,27 @@ func newAttemptResponse(row store.RunAttempt, resumed bool) attemptResponse {
 		CodeDigest:          row.CodeDigest,
 		Status:              row.Status,
 		Resumed:             resumed,
+		SourceRunID:         row.SourceRunID,
+		SourceAttempt:       row.SourceAttempt,
+		Model:               row.Model,
+		Provider:            row.Provider,
 	}
+}
+
+// newAttemptResponseWithSource adds the source attempt's digests and
+// provider/model to the acquisition response. A source read failure omits
+// those fields rather than failing the acquisition: the attempt itself is
+// already recorded, and the comparison degrades with a log line.
+func newAttemptResponseWithSource(row store.RunAttempt, resumed bool, source *store.RunAttempt) attemptResponse {
+	resp := newAttemptResponse(row, resumed)
+	if source != nil {
+		resp.SourceInputDigest = source.InputDigest
+		resp.SourceConfigurationDigest = source.ConfigurationDigest
+		resp.SourceCodeDigest = source.CodeDigest
+		resp.SourceModel = source.Model
+		resp.SourceProvider = source.Provider
+	}
+	return resp
 }
 
 // AcquireRunAttempt handles POST /api/runs/{id}/attempts.
@@ -92,6 +127,8 @@ func (h *Handler) AcquireRunAttempt(w http.ResponseWriter, r *http.Request) {
 		InputDigest:         body.InputDigest,
 		ConfigurationDigest: body.ConfigurationDigest,
 		CodeDigest:          body.CodeDigest,
+		Model:               body.Model,
+		Provider:            body.Provider,
 	})
 	if err != nil {
 		switch {
@@ -112,7 +149,16 @@ func (h *Handler) AcquireRunAttempt(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	writeJSON(w, http.StatusOK, newAttemptResponse(row, resumed))
+	var source *store.RunAttempt
+	if row.SourceRunID != "" && row.SourceAttempt > 0 {
+		if src, err := h.store.GetRunAttempt(r.Context(), row.SourceRunID, row.SourceAttempt); err == nil {
+			source = &src
+		} else {
+			h.logger.Warn("acquire attempt: source attempt unreadable", "run", id,
+				"source_run", row.SourceRunID, "source_attempt", row.SourceAttempt, "err", err)
+		}
+	}
+	writeJSON(w, http.StatusOK, newAttemptResponseWithSource(row, resumed, source))
 }
 
 func attemptMismatchList(got acquireAttemptRequest, row store.RunAttempt) []string {
@@ -167,4 +213,127 @@ func (h *Handler) UpdateRunAttemptStatus(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	writeJSON(w, http.StatusOK, newAttemptResponse(row, true))
+}
+
+// ListRunAttempts handles GET /api/runs/{id}/attempts.
+func (h *Handler) ListRunAttempts(w http.ResponseWriter, r *http.Request) {
+	if h.store == nil {
+		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
+		return
+	}
+	id := r.PathValue("id")
+	if id == "" {
+		http.Error(w, "missing run id", http.StatusBadRequest)
+		return
+	}
+	if !h.checkJobToken(r, id) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	rows, err := h.store.ListRunAttempts(r.Context(), id)
+	if err != nil {
+		h.logger.Warn("list attempts", "run", id, "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	out := make([]attemptResponse, 0, len(rows))
+	for _, row := range rows {
+		resp := newAttemptResponse(row, false)
+		if row.SourceRunID != "" && row.SourceAttempt > 0 {
+			if src, err := h.store.GetRunAttempt(r.Context(), row.SourceRunID, row.SourceAttempt); err == nil {
+				resp.SourceInputDigest = src.InputDigest
+				resp.SourceConfigurationDigest = src.ConfigurationDigest
+				resp.SourceCodeDigest = src.CodeDigest
+				resp.SourceModel = src.Model
+				resp.SourceProvider = src.Provider
+			}
+		}
+		out = append(out, resp)
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Attempts []attemptResponse `json:"attempts"`
+	}{Attempts: out})
+}
+
+// AttemptFindings handles GET /api/runs/{id}/attempts/{attempt}/findings.
+func (h *Handler) AttemptFindings(w http.ResponseWriter, r *http.Request) {
+	if h.store == nil {
+		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
+		return
+	}
+	id := r.PathValue("id")
+	attempt, err := strconv.Atoi(r.PathValue("attempt"))
+	if id == "" || err != nil || attempt < 1 {
+		http.Error(w, "invalid attempt", http.StatusBadRequest)
+		return
+	}
+	if !h.checkJobToken(r, id) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	rows, err := h.store.ListAttemptFindings(r.Context(), id, attempt)
+	if err != nil {
+		if errors.Is(err, store.ErrUnknownRunAttempt) || errors.Is(err, store.ErrUnknownRun) {
+			http.Error(w, "unknown attempt", http.StatusNotFound)
+			return
+		}
+		h.logger.Warn("attempt findings", "run", id, "attempt", attempt, "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		RunID    string          `json:"run_id"`
+		Attempt  int             `json:"attempt"`
+		Findings []store.Finding `json:"findings"`
+	}{RunID: id, Attempt: attempt, Findings: rows})
+}
+
+// RecordAttemptComparison handles POST /api/runs/{id}/attempts/{attempt}/comparison.
+func (h *Handler) RecordAttemptComparison(w http.ResponseWriter, r *http.Request) {
+	if h.store == nil {
+		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
+		return
+	}
+	id := r.PathValue("id")
+	attempt, err := strconv.Atoi(r.PathValue("attempt"))
+	if id == "" || err != nil || attempt < 1 {
+		http.Error(w, "invalid attempt", http.StatusBadRequest)
+		return
+	}
+	if !h.checkJobToken(r, id) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	var body struct {
+		SourceRunID   string          `json:"source_run_id"`
+		SourceAttempt int             `json:"source_attempt"`
+		Report        json.RawMessage `json:"report"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20)).Decode(&body); err != nil {
+		http.Error(w, "bad json", http.StatusBadRequest)
+		return
+	}
+	if len(body.Report) == 0 || !json.Valid(body.Report) {
+		http.Error(w, "report must be valid JSON", http.StatusBadRequest)
+		return
+	}
+	if body.SourceAttempt < 0 {
+		http.Error(w, "source_attempt must be >= 0", http.StatusBadRequest)
+		return
+	}
+	if err := h.store.RecordAttemptComparison(r.Context(), store.AttemptComparison{
+		RunID:         id,
+		TargetAttempt: attempt,
+		SourceRunID:   body.SourceRunID,
+		SourceAttempt: body.SourceAttempt,
+		Report:        body.Report,
+	}); err != nil {
+		h.logger.Warn("record attempt comparison", "run", id, "attempt", attempt, "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"run_id": id, "attempt": attempt,
+		"source_run_id": body.SourceRunID, "source_attempt": body.SourceAttempt,
+	})
 }

@@ -135,6 +135,10 @@ type AdminRunWithDiagnostics struct {
 	Manifests  []RunManifestResponse `json:"manifests"`
 	ModelCalls []ModelCallResponse   `json:"model_calls"`
 	ToolCalls  []ToolCallResponse    `json:"tool_calls"`
+	// #1006: the attempt lineage and the A/B reports recorded against it.
+	// Empty lists (never null) keep the read honest.
+	Attempts           []store.RunAttempt        `json:"attempts"`
+	AttemptComparisons []store.AttemptComparison `json:"attempt_comparisons"`
 	// Stats is the run's analysis-conditions row (BOOP-134),
 	// when the runner posted one — absent (never null)
 	// otherwise.
@@ -172,13 +176,15 @@ func (h *Handler) AdminRunGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp := AdminRunWithDiagnostics{
-		Run:           run,
-		Stages:        []store.RunStage{},
-		LensTelemetry: []store.LensTelemetry{},
-		Artifacts:     []store.Artifact{},
-		Manifests:     []RunManifestResponse{},
-		ModelCalls:    []ModelCallResponse{},
-		ToolCalls:     []ToolCallResponse{},
+		Run:                run,
+		Stages:             []store.RunStage{},
+		LensTelemetry:      []store.LensTelemetry{},
+		Artifacts:          []store.Artifact{},
+		Manifests:          []RunManifestResponse{},
+		ModelCalls:         []ModelCallResponse{},
+		ToolCalls:          []ToolCallResponse{},
+		Attempts:           []store.RunAttempt{},
+		AttemptComparisons: []store.AttemptComparison{},
 	}
 	if t, err := h.store.GetTelemetry(ctx, id); err == nil {
 		resp.Telemetry = t
@@ -249,6 +255,24 @@ func (h *Handler) AdminRunGet(w http.ResponseWriter, r *http.Request) {
 		for i, c := range toolCalls {
 			resp.ToolCalls[i] = ToolCallResponse(c)
 		}
+	}
+	attempts, err := h.store.ListRunAttempts(ctx, id)
+	if err != nil {
+		h.logger.Warn("admin get run attempts", "id", id, "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	if attempts != nil {
+		resp.Attempts = attempts
+	}
+	comparisons, err := h.store.ListAttemptComparisons(ctx, id)
+	if err != nil {
+		h.logger.Warn("admin get run attempt comparisons", "id", id, "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	if comparisons != nil {
+		resp.AttemptComparisons = comparisons
 	}
 	if stats, err := h.store.GetRunStats(ctx, id); err == nil {
 		resp.Stats = &stats

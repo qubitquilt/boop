@@ -54,14 +54,21 @@ var ErrUnknownRunAttempt = errors.New("store: unknown run attempt")
 
 // RunAttempt is one row in run_attempts.
 type RunAttempt struct {
-	RunID               string     `json:"run_id"`
-	Attempt             int        `json:"attempt"`
-	InputDigest         string     `json:"input_digest"`
-	ConfigurationDigest string     `json:"configuration_digest"`
-	CodeDigest          string     `json:"code_digest"`
-	Status              string     `json:"status"`
-	CreatedAt           time.Time  `json:"created_at"`
-	FinishedAt          *time.Time `json:"finished_at,omitempty"`
+	RunID               string `json:"run_id"`
+	Attempt             int    `json:"attempt"`
+	InputDigest         string `json:"input_digest"`
+	ConfigurationDigest string `json:"configuration_digest"`
+	CodeDigest          string `json:"code_digest"`
+	Status              string `json:"status"`
+	// #1006: the attempt whose frozen inputs this execution reused. Empty
+	// on a run's first attempt or when the previous attempt's inputs were
+	// not comparable.
+	SourceRunID   string     `json:"source_run_id,omitempty"`
+	SourceAttempt int        `json:"source_attempt,omitempty"`
+	Model         string     `json:"model,omitempty"`
+	Provider      string     `json:"provider,omitempty"`
+	CreatedAt     time.Time  `json:"created_at"`
+	FinishedAt    *time.Time `json:"finished_at,omitempty"`
 }
 
 // AttemptDigests is what a pod presents when it acquires an attempt.
@@ -71,6 +78,11 @@ type AttemptDigests struct {
 	InputDigest         string
 	ConfigurationDigest string
 	CodeDigest          string
+	// #1006: the live provider/model that executed this attempt. They are
+	// recorded on the row so a comparison reports provider/model
+	// variation without re-reading the call ledger.
+	Model    string
+	Provider string
 }
 
 func validAttemptStatus(status string) bool {
@@ -103,6 +115,9 @@ func validateAttemptDigests(d AttemptDigests) error {
 	}
 	if d.CodeDigest == "" || len(d.CodeDigest) > 128 {
 		return errors.New("store: attempt code digest must be a non-empty identifier")
+	}
+	if len(d.Model) > 256 || len(d.Provider) > 128 {
+		return errors.New("store: attempt model/provider too long")
 	}
 	return nil
 }
@@ -138,7 +153,7 @@ func (s *Store) AcquireRunAttempt(ctx context.Context, runID string, d AttemptDi
 		return RunAttempt{}, false, err
 	}
 	if !found {
-		row, err := insertAttemptTx(ctx, tx, runID, 1, d, RunAttemptRunning)
+		row, err := insertAttemptTx(ctx, tx, runID, 1, d, RunAttemptRunning, "", 0)
 		if err != nil {
 			return RunAttempt{}, false, err
 		}
@@ -187,6 +202,13 @@ func (s *Store) AcquireRunAttempt(ctx context.Context, runID string, d AttemptDi
 		return latest, true, nil
 	}
 
+	// #1006: preserve the finished attempt's findings before the next
+	// execution replaces the per-run findings table. The snapshot is the
+	// source half of the comparison; the previous attempt is the lineage
+	// the new row names.
+	if _, err := snapshotAttemptFindingsTx(ctx, tx, runID, latest.Attempt); err != nil {
+		return RunAttempt{}, false, err
+	}
 	// A fresh execution gets a fresh stage projection, but the prior
 	// attempt's events remain immutable and retain their original attempt
 	// id. Reset only the projection; the next stage-state write appends the
@@ -194,7 +216,7 @@ func (s *Store) AcquireRunAttempt(ctx context.Context, runID string, d AttemptDi
 	if _, err := tx.ExecContext(ctx, `DELETE FROM run_stage_state WHERE run_id = $1`, runID); err != nil {
 		return RunAttempt{}, false, fmt.Errorf("store: reset stage projection for new attempt: %w", err)
 	}
-	row, err := insertAttemptTx(ctx, tx, runID, latest.Attempt+1, d, RunAttemptRunning)
+	row, err := insertAttemptTx(ctx, tx, runID, latest.Attempt+1, d, RunAttemptRunning, runID, latest.Attempt)
 	if err != nil {
 		return RunAttempt{}, false, err
 	}
@@ -291,6 +313,13 @@ func (s *Store) FinishLatestRunAttempt(ctx context.Context, runID, status string
 	if _, err := updateAttemptStatusTx(ctx, tx, runID, attempt, status); err != nil {
 		return err
 	}
+	// #1006: the finished attempt's findings become the snapshot a later
+	// comparison reads. The runner posts findings before its terminal
+	// status, so this is the complete batch. ON CONFLICT keeps an earlier
+	// snapshot (taken when the next attempt was created) intact.
+	if _, err := snapshotAttemptFindingsTx(ctx, tx, runID, attempt); err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("store: commit attempt finish: %w", err)
 	}
@@ -304,7 +333,7 @@ func (s *Store) GetRunAttempt(ctx context.Context, runID string, attempt int) (R
 	}
 	return scanRunAttempt(s.db.QueryRowContext(ctx, `
 		SELECT run_id, attempt, input_digest, configuration_digest, code_digest,
-			status, created_at, finished_at
+			status, source_run_id, source_attempt, model, provider, created_at, finished_at
 		FROM run_attempts WHERE run_id = $1 AND attempt = $2
 	`, runID, attempt))
 }
@@ -313,7 +342,7 @@ func (s *Store) GetRunAttempt(ctx context.Context, runID string, attempt int) (R
 func (s *Store) ListRunAttempts(ctx context.Context, runID string) ([]RunAttempt, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT run_id, attempt, input_digest, configuration_digest, code_digest,
-			status, created_at, finished_at
+			status, source_run_id, source_attempt, model, provider, created_at, finished_at
 		FROM run_attempts WHERE run_id = $1 ORDER BY attempt ASC
 	`, runID)
 	if err != nil {
@@ -337,7 +366,7 @@ func (s *Store) ListRunAttempts(ctx context.Context, runID string) ([]RunAttempt
 func latestAttemptTx(ctx context.Context, tx *sql.Tx, runID string) (RunAttempt, bool, error) {
 	row, err := scanRunAttempt(tx.QueryRowContext(ctx, `
 		SELECT run_id, attempt, input_digest, configuration_digest, code_digest,
-			status, created_at, finished_at
+			status, source_run_id, source_attempt, model, provider, created_at, finished_at
 		FROM run_attempts WHERE run_id = $1
 		ORDER BY attempt DESC LIMIT 1
 		FOR UPDATE
@@ -354,7 +383,7 @@ func latestAttemptTx(ctx context.Context, tx *sql.Tx, runID string) (RunAttempt,
 func getAttemptTx(ctx context.Context, tx *sql.Tx, runID string, attempt int, lock bool) (RunAttempt, error) {
 	query := `
 		SELECT run_id, attempt, input_digest, configuration_digest, code_digest,
-			status, created_at, finished_at
+			status, source_run_id, source_attempt, model, provider, created_at, finished_at
 		FROM run_attempts WHERE run_id = $1 AND attempt = $2`
 	if lock {
 		query += ` FOR UPDATE`
@@ -369,11 +398,15 @@ func getAttemptTx(ctx context.Context, tx *sql.Tx, runID string, attempt int, lo
 	return row, nil
 }
 
-func insertAttemptTx(ctx context.Context, tx *sql.Tx, runID string, attempt int, d AttemptDigests, status string) (RunAttempt, error) {
+func insertAttemptTx(ctx context.Context, tx *sql.Tx, runID string, attempt int, d AttemptDigests, status, sourceRunID string, sourceAttempt int) (RunAttempt, error) {
 	_, err := tx.ExecContext(ctx, `
-		INSERT INTO run_attempts (run_id, attempt, input_digest, configuration_digest, code_digest, status)
-		VALUES ($1, $2, $3, $4, $5, $6)
-	`, runID, attempt, d.InputDigest, d.ConfigurationDigest, d.CodeDigest, status)
+		INSERT INTO run_attempts (
+			run_id, attempt, input_digest, configuration_digest, code_digest, status,
+			source_run_id, source_attempt, model, provider
+		)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+	`, runID, attempt, d.InputDigest, d.ConfigurationDigest, d.CodeDigest, status,
+		sourceRunID, sourceAttempt, d.Model, d.Provider)
 	if err != nil {
 		return RunAttempt{}, fmt.Errorf("store: insert run attempt: %w", err)
 	}
@@ -411,7 +444,8 @@ func scanRunAttempt(r rowScanner) (RunAttempt, error) {
 		finishedAt sql.NullString
 	)
 	if err := r.Scan(&a.RunID, &a.Attempt, &a.InputDigest, &a.ConfigurationDigest,
-		&a.CodeDigest, &a.Status, &createdAt, &finishedAt); err != nil {
+		&a.CodeDigest, &a.Status, &a.SourceRunID, &a.SourceAttempt,
+		&a.Model, &a.Provider, &createdAt, &finishedAt); err != nil {
 		return RunAttempt{}, err
 	}
 	if t, err := time.Parse(time.RFC3339Nano, createdAt); err == nil {

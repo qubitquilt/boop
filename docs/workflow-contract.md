@@ -384,6 +384,17 @@ An unreachable or unconfigured store is **not** a refusal. The pod keeps
 the behavior it had before this clause, including C4's fallback to the
 status comment; only a refused attempt stops the pipeline.
 
+#1006 adds the comparison half without changing that state machine. A new
+attempt after a terminal one may name the source attempt whose frozen
+inputs it reused, and the receiver snapshots a finished attempt's
+findings before the next execution replaces them. When the source and
+target input digests match, the runner records a per-finding report at
+`POST /api/runs/{id}/attempts/{attempt}/comparison` naming both attempts'
+input, configuration and code digests and provider/model values. Findings
+are paired on the existing cross-run provenance identity, not the
+positional per-run id; a different input digest, an unreadable snapshot,
+or an unreachable receiver skips the report rather than guessing a pair.
+
 ## The conformance table
 
 | Clause | What it promises                                                                                                                                                                                               | Implemented by     | Proved by                                                                                                                                                                  |
