@@ -3384,12 +3384,72 @@ export interface components {
             target_attempt: number;
             source_run_id: string;
             source_attempt: number;
-            /** @description The runner's per-finding comparison report. */
-            report: {
-                [key: string]: unknown;
-            };
+            report: components["schemas"]["RunAttemptComparisonReport"];
             /** Format: date-time */
             created_at: string;
+        };
+        /** @description The runner's per-finding A/B report. */
+        RunAttemptComparisonReport: {
+            version: number;
+            /** @enum {string} */
+            kind: "attempt-comparison";
+            run_id: string;
+            source_run_id: string;
+            source_attempt: number;
+            target_attempt: number;
+            input_digest: string;
+            configuration_digest: string;
+            code_digest: string;
+            source_input_digest: string;
+            source_configuration_digest: string;
+            source_code_digest: string;
+            /** @description Both attempts are bound to the same frozen input digest. */
+            inputs_match: boolean;
+            provider: string;
+            model: string;
+            source_provider: string;
+            source_model: string;
+            findings: components["schemas"]["RunAttemptComparisonFindings"];
+            counts: components["schemas"]["RunAttemptComparisonCounts"];
+        };
+        /** @description One finding in a comparison report. key is the cross-run provenance identity; empty means unkeyed. */
+        RunAttemptComparisonFinding: {
+            id: string;
+            key: string;
+            lens: string;
+            severity: string;
+            kind: string;
+            path: string;
+            line: number;
+            headline: string;
+            rationale: string;
+            posted: boolean;
+            rejectedReason: string;
+        };
+        /** @description A paired finding whose fields changed between attempts. */
+        RunAttemptComparisonChange: {
+            key: string;
+            source: components["schemas"]["RunAttemptComparisonFinding"];
+            target: components["schemas"]["RunAttemptComparisonFinding"];
+            fields: string[];
+        };
+        RunAttemptComparisonFindings: {
+            added: components["schemas"]["RunAttemptComparisonFinding"][];
+            removed: components["schemas"]["RunAttemptComparisonFinding"][];
+            changed: components["schemas"]["RunAttemptComparisonChange"][];
+            unchanged: components["schemas"]["RunAttemptComparisonFinding"][];
+            unkeyed: {
+                source: components["schemas"]["RunAttemptComparisonFinding"][];
+                target: components["schemas"]["RunAttemptComparisonFinding"][];
+            };
+        };
+        RunAttemptComparisonCounts: {
+            source: number;
+            target: number;
+            added: number;
+            removed: number;
+            changed: number;
+            unchanged: number;
         };
         /**
          * @description One freeze manifest (#1003). kind is `input` (the canonical

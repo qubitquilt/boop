@@ -86,7 +86,7 @@ func (s *Store) ListAttemptFindings(ctx context.Context, runID string, attempt i
 		return nil, fmt.Errorf("store: list attempt findings: %w", err)
 	}
 	defer rows.Close()
-	var out []Finding
+	out := make([]Finding, 0)
 	for rows.Next() {
 		var (
 			f                Finding

@@ -3527,3 +3527,95 @@ test("run: a skipped scope still verifies the resumed attempt's input (#1005)", 
   assert.match(String(state.failureReason), /input/);
   assert.ok(!state.passed?.includes("sniff"), "the refused retrigger must not record sniff as passed");
 });
+
+// --- #1006: live comparison on frozen inputs -----------------------------
+
+test("run: a linked attempt reads its source snapshot and records the comparison (#1006)", async () => {
+  const comparisonCalls: Array<{ url: string; body: string }> = [];
+  const sourceFinding = {
+    id: "B-1",
+    lens: "correctness",
+    severity: "blocking",
+    kind: "defect",
+    path: "src/a.ts",
+    line: 10,
+    headline: "source issue",
+    rationale: "source rationale",
+    posted: true,
+    rejected_reason: "",
+  };
+  const overrides = standardOverrides({
+    makeOctokit: () => statefulOctokit(),
+    fetchImpl: async (url, init = {}) => {
+      const target = String(url);
+      const method = String(init.method || "GET");
+      if (target.includes("/attempts/1/findings")) {
+        const body = JSON.stringify({ run_id: "boop-qubitquilt-boop-42-0123456", attempt: 1, findings: [sourceFinding] });
+        return { ok: true, status: 200, json: async () => JSON.parse(body), text: async () => body };
+      }
+      if (target.includes("/attempts/2/comparison")) {
+        comparisonCalls.push({ url: target, body: String(init.body || "") });
+        return { ok: true, status: 200, json: async () => ({}), text: async () => "{}" };
+      }
+      if (target.includes("/attempts")) {
+        const acquired = JSON.parse(String(init.body || "{}"));
+        const input = typeof acquired.input_digest === "string" ? acquired.input_digest : "";
+        const response = {
+          run_id: "boop-qubitquilt-boop-42-0123456",
+          attempt: 2,
+          status: "running",
+          input_digest: input,
+          configuration_digest: acquired.configuration_digest,
+          code_digest: acquired.code_digest,
+          resumed: true,
+          source_run_id: "boop-qubitquilt-boop-42-0123456",
+          source_attempt: 1,
+          source_input_digest: input || "b".repeat(64),
+          source_configuration_digest: "c".repeat(64),
+          source_code_digest: acquired.code_digest,
+          source_model: "vendor/old",
+          source_provider: "openrouter",
+          model: acquired.model,
+          provider: acquired.provider,
+        };
+        return { ok: true, status: 200, json: async () => response, text: async () => JSON.stringify(response) };
+      }
+      return attemptFetch({})(url, init);
+    },
+  });
+
+  const state = await run(
+    { ...durableEnv, OPENROUTER_MODEL: "vendor/new" },
+    overrides,
+  );
+
+  assert.ok(state.passed?.includes("cleanup"), "the run finished its stages");
+  const comparison = comparisonCalls.find((c) => c.url.includes("/attempts/2/comparison"));
+  assert.ok(comparison, "the linked attempt must post its comparison");
+  const payload = JSON.parse(comparison.body) as {
+    source_attempt: number;
+    report: {
+      source_attempt: number;
+      target_attempt: number;
+      inputs_match: boolean;
+      input_digest: string;
+      source_input_digest: string;
+      source_model: string;
+      model: string;
+      provider: string;
+      source_provider: string;
+      counts: { source: number; target: number; removed: number };
+    };
+  };
+  assert.equal(payload.source_attempt, 1);
+  assert.equal(payload.report.source_attempt, 1);
+  assert.equal(payload.report.target_attempt, 2);
+  assert.equal(payload.report.inputs_match, true);
+  assert.equal(payload.report.input_digest, payload.report.source_input_digest);
+  assert.equal(payload.report.source_model, "vendor/old");
+  assert.equal(payload.report.model, "vendor/new");
+  assert.equal(payload.report.provider, "openrouter");
+  assert.equal(payload.report.source_provider, "openrouter");
+  assert.equal(payload.report.counts.source, 1);
+  assert.equal(payload.report.counts.removed, 1);
+});

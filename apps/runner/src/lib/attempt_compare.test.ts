@@ -186,3 +186,26 @@ test("recordAttemptComparison posts the report with lineage (#1006)", async () =
   assert.equal(sent.source_attempt, 1);
   assert.equal(sent.report?.kind, "attempt-comparison");
 });
+
+test("duplicate provenance keys keep their multiplicity (#1006)", () => {
+  // The provenance key is line-independent; two findings on different
+  // lines can share it. Neither may disappear from the report.
+  const source = [
+    finding({ id: "B-1", line: 10, title: "same title" }),
+    finding({ id: "B-2", line: 20, title: "same title" }),
+  ];
+  const target = [
+    finding({ id: "F-1", line: 10, title: "same title" }),
+    finding({ id: "F-2", line: 20, title: "same title", severity: "follow-up" }),
+    finding({ id: "F-3", line: 30, title: "same title" }),
+  ];
+  const report = compareAttemptFindings(source, target, sourceAttempt, targetAttempt, "run-1");
+  assert.equal(report.counts.source, 2);
+  assert.equal(report.counts.target, 3);
+  assert.equal(report.counts.unchanged, 1);
+  assert.equal(report.counts.changed, 1);
+  assert.equal(report.counts.added, 1);
+  assert.equal(report.counts.removed, 0);
+  assert.deepEqual(report.findings.changed[0]?.fields, ["severity"]);
+  assert.equal(report.findings.added[0]?.id, "F-3");
+});

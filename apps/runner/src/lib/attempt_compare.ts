@@ -114,6 +114,16 @@ const CHANGED_FIELDS: ReadonlyArray<keyof ComparisonFinding> = [
   "rejectedReason",
 ];
 
+/** compareBucketRows orders duplicate-key rows by line, then id/prose. */
+function compareBucketRows(a: ComparisonFinding, b: ComparisonFinding): number {
+  return (
+    a.line - b.line ||
+    a.id.localeCompare(b.id) ||
+    a.headline.localeCompare(b.headline) ||
+    a.rationale.localeCompare(b.rationale)
+  );
+}
+
 /**
  * compareAttemptFindings builds the per-finding difference between a
  * source attempt's findings and the target run's findings. The source
@@ -140,35 +150,54 @@ export function compareAttemptFindings(
 ): AttemptComparisonReport {
   const sourceRows = source.map(comparisonFinding);
   const targetRows = target.map(comparisonFinding);
-  const sourceByKey = new Map<string, ComparisonFinding>();
+  // The provenance key is line-independent, so two findings can share it.
+  // Group by key instead of overwriting, and pair the buckets in a stable
+  // order; an extra source row is removed and an extra target row is
+  // added, preserving the batch's multiplicity.
+  const sourceBuckets = new Map<string, ComparisonFinding[]>();
   const sourceUnkeyed: ComparisonFinding[] = [];
   for (const row of sourceRows) {
-    if (row.key === "") sourceUnkeyed.push(row);
-    else sourceByKey.set(row.key, row);
-  }
-  const targetByKey = new Map<string, ComparisonFinding>();
-  const targetUnkeyed: ComparisonFinding[] = [];
-  for (const row of targetRows) {
-    if (row.key === "") targetUnkeyed.push(row);
-    else targetByKey.set(row.key, row);
-  }
-
-  const added: ComparisonFinding[] = [];
-  const changed: AttemptComparisonReport["findings"]["changed"] = [];
-  const unchanged: ComparisonFinding[] = [];
-  for (const [key, targetRow] of targetByKey) {
-    const sourceRow = sourceByKey.get(key);
-    if (!sourceRow) {
-      added.push(targetRow);
+    if (row.key === "") {
+      sourceUnkeyed.push(row);
       continue;
     }
-    const fields = CHANGED_FIELDS.filter((field) => sourceRow[field] !== targetRow[field]);
-    if (fields.length > 0) changed.push({ key, source: sourceRow, target: targetRow, fields });
-    else unchanged.push(targetRow);
+    const bucket = sourceBuckets.get(row.key) || [];
+    bucket.push(row);
+    sourceBuckets.set(row.key, bucket);
   }
-  const removed = [...sourceByKey.entries()]
-    .filter(([key]) => !targetByKey.has(key))
-    .map(([, row]) => row);
+  const targetBuckets = new Map<string, ComparisonFinding[]>();
+  const targetUnkeyed: ComparisonFinding[] = [];
+  for (const row of targetRows) {
+    if (row.key === "") {
+      targetUnkeyed.push(row);
+      continue;
+    }
+    const bucket = targetBuckets.get(row.key) || [];
+    bucket.push(row);
+    targetBuckets.set(row.key, bucket);
+  }
+  for (const bucket of sourceBuckets.values()) bucket.sort(compareBucketRows);
+  for (const bucket of targetBuckets.values()) bucket.sort(compareBucketRows);
+
+  const added: ComparisonFinding[] = [];
+  const removed: ComparisonFinding[] = [];
+  const changed: AttemptComparisonReport["findings"]["changed"] = [];
+  const unchanged: ComparisonFinding[] = [];
+  const keys = new Set([...sourceBuckets.keys(), ...targetBuckets.keys()]);
+  for (const key of keys) {
+    const sourceBucket = sourceBuckets.get(key) || [];
+    const targetBucket = targetBuckets.get(key) || [];
+    const paired = Math.min(sourceBucket.length, targetBucket.length);
+    for (let i = 0; i < paired; i++) {
+      const sourceRow = sourceBucket[i]!;
+      const targetRow = targetBucket[i]!;
+      const fields = CHANGED_FIELDS.filter((field) => sourceRow[field] !== targetRow[field]);
+      if (fields.length > 0) changed.push({ key, source: sourceRow, target: targetRow, fields });
+      else unchanged.push(targetRow);
+    }
+    for (let i = paired; i < targetBucket.length; i++) added.push(targetBucket[i]!);
+    for (let i = paired; i < sourceBucket.length; i++) removed.push(sourceBucket[i]!);
+  }
 
   const inputDigest = targetAttempt.inputDigest || "";
   const sourceInputDigest = sourceAttempt.inputDigest || "";
@@ -220,28 +249,33 @@ export async function fetchAttemptFindings(
   try {
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), COMPARE_TIMEOUT_MS);
-    const res = await (deps.fetchImpl as FetchLike)(url, {
-      method: "GET",
-      headers: {
-        Accept: "application/json",
-        "X-BOOP-Runner-Token": ctx.dashboardToken,
-      },
-      signal: ac.signal,
-    });
-    clearTimeout(timer);
-    if (res.status !== 200) {
-      (deps.errlog || deps.log)("attempt-compare", "source attempt findings unavailable", {
-        url,
-        status: res.status,
+    try {
+      const res = await (deps.fetchImpl as FetchLike)(url, {
+        method: "GET",
+        headers: {
+          Accept: "application/json",
+          "X-BOOP-Runner-Token": ctx.dashboardToken,
+        },
+        signal: ac.signal,
       });
-      return null;
+      if (res.status !== 200) {
+        (deps.errlog || deps.log)("attempt-compare", "source attempt findings unavailable", {
+          url,
+          status: res.status,
+        });
+        return null;
+      }
+      // The abort must stay armed through the body read: headers arriving
+      // is not the response arriving.
+      const parsed = JSON.parse(await res.text()) as { findings?: unknown };
+      if (!Array.isArray(parsed.findings)) {
+        (deps.errlog || deps.log)("attempt-compare", "source attempt findings malformed", { url });
+        return null;
+      }
+      return parsed.findings.map(attemptFindingFromWire);
+    } finally {
+      clearTimeout(timer);
     }
-    const parsed = JSON.parse(await res.text()) as { findings?: unknown };
-    if (!Array.isArray(parsed.findings)) {
-      (deps.errlog || deps.log)("attempt-compare", "source attempt findings malformed", { url });
-      return null;
-    }
-    return parsed.findings.map(attemptFindingFromWire);
   } catch (err) {
     (deps.errlog || deps.log)("attempt-compare", "source attempt findings read failed", {
       url,

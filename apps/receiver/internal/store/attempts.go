@@ -122,6 +122,13 @@ func validateAttemptDigests(d AttemptDigests) error {
 	return nil
 }
 
+// attemptCanBeComparisonSource reports whether a terminal attempt actually
+// executed. A digest_mismatch is terminal but never ran, so it is not a
+// baseline for a comparison.
+func attemptCanBeComparisonSource(status string) bool {
+	return status == RunAttemptPassed || status == RunAttemptFailed
+}
+
 // AcquireRunAttempt creates, resumes, or refuses the newest attempt for
 // a run. The bool reports whether the returned attempt was resumed;
 // ErrAttemptDigestMismatch carries the row that was refused.
@@ -205,9 +212,17 @@ func (s *Store) AcquireRunAttempt(ctx context.Context, runID string, d AttemptDi
 	// #1006: preserve the finished attempt's findings before the next
 	// execution replaces the per-run findings table. The snapshot is the
 	// source half of the comparison; the previous attempt is the lineage
-	// the new row names.
-	if _, err := snapshotAttemptFindingsTx(ctx, tx, runID, latest.Attempt); err != nil {
-		return RunAttempt{}, false, err
+	// the new row names. Only an attempt that actually executed is a
+	// baseline: a digest_mismatch never ran, so snapshoting it would copy
+	// the prior attempt's live findings under the wrong attempt number.
+	sourceRunID := ""
+	sourceAttempt := 0
+	if attemptCanBeComparisonSource(latest.Status) {
+		if _, err := snapshotAttemptFindingsTx(ctx, tx, runID, latest.Attempt); err != nil {
+			return RunAttempt{}, false, err
+		}
+		sourceRunID = runID
+		sourceAttempt = latest.Attempt
 	}
 	// A fresh execution gets a fresh stage projection, but the prior
 	// attempt's events remain immutable and retain their original attempt
@@ -216,7 +231,7 @@ func (s *Store) AcquireRunAttempt(ctx context.Context, runID string, d AttemptDi
 	if _, err := tx.ExecContext(ctx, `DELETE FROM run_stage_state WHERE run_id = $1`, runID); err != nil {
 		return RunAttempt{}, false, fmt.Errorf("store: reset stage projection for new attempt: %w", err)
 	}
-	row, err := insertAttemptTx(ctx, tx, runID, latest.Attempt+1, d, RunAttemptRunning, runID, latest.Attempt)
+	row, err := insertAttemptTx(ctx, tx, runID, latest.Attempt+1, d, RunAttemptRunning, sourceRunID, sourceAttempt)
 	if err != nil {
 		return RunAttempt{}, false, err
 	}

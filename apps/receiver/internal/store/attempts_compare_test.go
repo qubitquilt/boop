@@ -128,3 +128,73 @@ func TestBOOP1006_AttemptComparisonRoundTrips(t *testing.T) {
 		t.Errorf("unknown comparison err = %v", err)
 	}
 }
+
+func TestBOOP1006_EmptySourceSnapshotIsAnEmptyArray(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	const runID = "boop-acme-boop-7-abc1234"
+	seedAttemptRun(t, s, runID)
+	if _, _, err := s.AcquireRunAttempt(ctx, runID, attemptDigests(testInputDigest, testConfigDigest, "abc1234")); err != nil {
+		t.Fatalf("acquire: %v", err)
+	}
+	if err := s.FinishLatestRunAttempt(ctx, runID, RunAttemptPassed); err != nil {
+		t.Fatalf("finish: %v", err)
+	}
+	rows, err := s.ListAttemptFindings(ctx, runID, 1)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if rows == nil {
+		t.Fatal("an attempt with no findings must return an empty slice, not nil (the API would encode null)")
+	}
+	if len(rows) != 0 {
+		t.Fatalf("rows = %+v, want empty", rows)
+	}
+}
+
+func TestBOOP1006_DigestMismatchIsNotAComparisonBaseline(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	const runID = "boop-acme-boop-7-abc1234"
+	seedAttemptRun(t, s, runID)
+
+	// Attempt 1 executes and records a finding.
+	if _, _, err := s.AcquireRunAttempt(ctx, runID, attemptDigests(testInputDigest, testConfigDigest, "abc1234")); err != nil {
+		t.Fatalf("attempt 1: %v", err)
+	}
+	if err := s.ReplaceFindings(ctx, runID, []Finding{{
+		ID: "B-1", RunID: runID, Lens: "correctness", Severity: "blocking",
+		Headline: "source finding", Rationale: "source rationale", Posted: true,
+	}}); err != nil {
+		t.Fatalf("findings: %v", err)
+	}
+	if err := s.FinishLatestRunAttempt(ctx, runID, RunAttemptPassed); err != nil {
+		t.Fatalf("finish attempt 1: %v", err)
+	}
+
+	// Attempt 2 starts, then a changed digest marks it mismatch before it
+	// replaces the live findings.
+	if _, _, err := s.AcquireRunAttempt(ctx, runID, attemptDigests(testInputDigest, testConfigDigest, "abc1234")); err != nil {
+		t.Fatalf("attempt 2: %v", err)
+	}
+	if _, _, err := s.AcquireRunAttempt(ctx, runID, attemptDigests(testInputDigest, testConfigDigest, "def5678")); !errors.Is(err, ErrAttemptDigestMismatch) {
+		t.Fatalf("mismatch err = %v", err)
+	}
+
+	// Attempt 3 must not claim the never-executed attempt 2 as its source,
+	// and must not snapshot attempt 1's findings under attempt 2.
+	row, _, err := s.AcquireRunAttempt(ctx, runID, attemptDigests(testInputDigest, testConfigDigest, "def5678"))
+	if err != nil {
+		t.Fatalf("attempt 3: %v", err)
+	}
+	if row.Attempt != 3 || row.SourceRunID != "" || row.SourceAttempt != 0 {
+		t.Fatalf("attempt 3 = %+v, want no source lineage from digest_mismatch", row)
+	}
+	snapshot, err := s.ListAttemptFindings(ctx, runID, 2)
+	if err != nil {
+		t.Fatalf("attempt 2 snapshot: %v", err)
+	}
+	if len(snapshot) != 0 {
+		t.Fatalf("attempt 2 snapshot = %+v, want empty; a refused attempt never ran", snapshot)
+	}
+}

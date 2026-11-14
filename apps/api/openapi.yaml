@@ -4564,11 +4564,95 @@ components:
         target_attempt: { type: integer }
         source_run_id: { type: string }
         source_attempt: { type: integer }
-        report:
-          type: object
-          additionalProperties: true
-          description: The runner's per-finding comparison report.
+        report: { $ref: "#/components/schemas/RunAttemptComparisonReport" }
         created_at: { type: string, format: date-time }
+    RunAttemptComparisonReport:
+      type: object
+      required: [version, kind, run_id, source_run_id, source_attempt, target_attempt, input_digest, configuration_digest, code_digest, source_input_digest, source_configuration_digest, source_code_digest, inputs_match, provider, model, source_provider, source_model, findings, counts]
+      description: The runner's per-finding A/B report.
+      properties:
+        version: { type: integer }
+        kind: { type: string, enum: [attempt-comparison] }
+        run_id: { type: string }
+        source_run_id: { type: string }
+        source_attempt: { type: integer }
+        target_attempt: { type: integer }
+        input_digest: { type: string }
+        configuration_digest: { type: string }
+        code_digest: { type: string }
+        source_input_digest: { type: string }
+        source_configuration_digest: { type: string }
+        source_code_digest: { type: string }
+        inputs_match: { type: boolean, description: Both attempts are bound to the same frozen input digest. }
+        provider: { type: string }
+        model: { type: string }
+        source_provider: { type: string }
+        source_model: { type: string }
+        findings: { $ref: "#/components/schemas/RunAttemptComparisonFindings" }
+        counts: { $ref: "#/components/schemas/RunAttemptComparisonCounts" }
+    RunAttemptComparisonFinding:
+      type: object
+      required: [id, key, lens, severity, kind, path, line, headline, rationale, posted, rejectedReason]
+      description: One finding in a comparison report. key is the cross-run provenance identity; empty means unkeyed.
+      properties:
+        id: { type: string }
+        key: { type: string }
+        lens: { type: string }
+        severity: { type: string }
+        kind: { type: string }
+        path: { type: string }
+        line: { type: integer }
+        headline: { type: string }
+        rationale: { type: string }
+        posted: { type: boolean }
+        rejectedReason: { type: string }
+    RunAttemptComparisonChange:
+      type: object
+      required: [key, source, target, fields]
+      description: A paired finding whose fields changed between attempts.
+      properties:
+        key: { type: string }
+        source: { $ref: "#/components/schemas/RunAttemptComparisonFinding" }
+        target: { $ref: "#/components/schemas/RunAttemptComparisonFinding" }
+        fields:
+          type: array
+          items: { type: string }
+    RunAttemptComparisonFindings:
+      type: object
+      required: [added, removed, changed, unchanged, unkeyed]
+      properties:
+        added:
+          type: array
+          items: { $ref: "#/components/schemas/RunAttemptComparisonFinding" }
+        removed:
+          type: array
+          items: { $ref: "#/components/schemas/RunAttemptComparisonFinding" }
+        changed:
+          type: array
+          items: { $ref: "#/components/schemas/RunAttemptComparisonChange" }
+        unchanged:
+          type: array
+          items: { $ref: "#/components/schemas/RunAttemptComparisonFinding" }
+        unkeyed:
+          type: object
+          required: [source, target]
+          properties:
+            source:
+              type: array
+              items: { $ref: "#/components/schemas/RunAttemptComparisonFinding" }
+            target:
+              type: array
+              items: { $ref: "#/components/schemas/RunAttemptComparisonFinding" }
+    RunAttemptComparisonCounts:
+      type: object
+      required: [source, target, added, removed, changed, unchanged]
+      properties:
+        source: { type: integer }
+        target: { type: integer }
+        added: { type: integer }
+        removed: { type: integer }
+        changed: { type: integer }
+        unchanged: { type: integer }
     RunManifest:
       type: object
       required: [run_id, kind, digest, s3_key, size_bytes, input_count, blob_verified, blob_missing, recorded_at]
