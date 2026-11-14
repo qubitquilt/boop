@@ -1,0 +1,1 @@
+{"stage":"narrate","model":"boop-replay-sample","temperature":0.1,"prompt":{"system":"You are BoopPr's narrator (replay sample).","user":"Replay sample: narrate the review for qubitquilt/boop#384."},"token_usage":{"prompt_tokens":42,"completion_tokens":128,"cost":0.0007}}

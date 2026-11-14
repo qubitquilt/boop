@@ -1,0 +1,36 @@
+{
+  "model_request": {
+    "model": "boop-replay-sample",
+    "prompt": "Replay sample: narrate the review for qubitquilt/boop#384.",
+    "system": "You are BoopPr's narrator (replay sample).",
+    "temperature": 0.1
+  },
+  "response_sha256": "fdfeab917f8fe287d45e59511fd5495d3be31d3ad1309fae6a9d4ae1d491538d",
+  "posted": {
+    "summary": "## TL;DR\nThe diff is small and well-scoped. One follow-up is worth addressing before the next change; there are no blockers.\n\n## Findings\n\n| ID | Tier | File : Line | Summary |\n|----|------|-------------|---------|\n| F1 | 🟡 Follow-up | `src/x.ts:10` | nit on naming |",
+    "confidence": "high",
+    "inline_comments": [
+      {
+        "path": "src/x.ts",
+        "line": 10,
+        "body": "Rename the shadowed local to avoid confusing it with the parameter."
+      }
+    ]
+  },
+  "posted_sha256": "611db6defa94958dde2666427988707c9aca3ee8efa70728d45b3ac18f979741",
+  "tool": {
+    "tool": "run_command",
+    "args": {
+      "command": "bun test src/lib/replay.test.ts"
+    },
+    "result": {
+      "exitCode": 0,
+      "signal": null,
+      "errorName": null,
+      "stdout": "12 pass\n0 fail\n",
+      "stderr": "",
+      "stdoutBytes": 15,
+      "stderrBytes": 0
+    }
+  }
+}

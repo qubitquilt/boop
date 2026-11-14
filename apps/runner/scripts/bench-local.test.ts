@@ -51,8 +51,18 @@ test("parseBenchArgs defaults to the test set with no flags", () => {
     model: null,
     concurrency: 1,
     force: false,
+    replay: null,
     help: false,
   });
+});
+
+test("parseBenchArgs reads --replay and rejects an empty value", () => {
+  assert.equal(
+    parseBenchArgs(["node", "x", "--replay", "/runs/recording"]).replay,
+    "/runs/recording",
+  );
+  assert.throws(() => parseBenchArgs(["node", "x", "--replay"]), /--replay expects/);
+  assert.throws(() => parseBenchArgs(["node", "x", "--replay", "  "]), /--replay expects/);
 });
 
 test("parseBenchArgs reads --set, --pr (repeatable), --out, --model, --concurrency and --force", () => {
@@ -624,6 +634,120 @@ fs.writeFileSync(process.env.RB_OUT, JSON.stringify(file) + "\\n");
       const key = findingsKey(entry.nwo, entry.pr_number, entry.head);
       await fs.access(path.join(outDir, `${key}.json`));
     }
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("runBenchEntries hands each pull request its recording and the replay adapter", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "bench-replay-"));
+  try {
+    const reposDir = path.join(dir, "repos");
+    const workDir = path.join(dir, "work");
+    const outDir = path.join(dir, "out");
+    const skillsMount = path.join(dir, "skills");
+    await fs.mkdir(workDir, { recursive: true });
+    await fs.mkdir(outDir, { recursive: true });
+    const key = findingsKey(ENTRY.nwo, ENTRY.pr_number, ENTRY.head);
+    const replayRoot = path.join(dir, "replay");
+    const recording = path.join(replayRoot, key);
+    await fs.mkdir(recording, { recursive: true });
+
+    const headByWorktree = new Map<string, string>();
+    const git: BenchGitDeps = {
+      ensureSharedRepo: async () => {},
+      ensureCommits: async () => {},
+      addWorktree: async (_store, head, worktreeDir) => {
+        headByWorktree.set(worktreeDir, head);
+        await fs.mkdir(path.dirname(worktreeDir), { recursive: true });
+      },
+      headOf: async (worktreeDir) => headByWorktree.get(worktreeDir) ?? "",
+    };
+
+    // The stub stands in for src/replay-adapter.ts: it proves the loop
+    // passes that entry point and the per-key recording path, and the
+    // file it writes lets the loop's acceptance check run.
+    const adapterScript = path.join(dir, "replay-adapter.cjs");
+    await fs.writeFile(
+      adapterScript,
+      `const fs = require("node:fs");
+const file = {
+  pr: {
+    repo: "https://github.com/" + process.env.RB_NWO,
+    pr_number: Number(process.env.RB_PR_NUMBER),
+    base: process.env.RB_BASE,
+    head: process.env.RB_HEAD,
+  },
+  agent: process.env.RB_REPLAY_DIR,
+  findings: [],
+};
+fs.writeFileSync(process.env.RB_OUT, JSON.stringify(file) + "\\n");
+`,
+    );
+
+    const errors: string[] = [];
+    const summary = await runBenchEntries({
+      entries: [ENTRY],
+      paths: { reposDir, workDir, outDir, skillsMount },
+      concurrency: 1,
+      force: false,
+      model: null,
+      baseEnv: {},
+      replayDir: replayRoot,
+      git,
+      replayAdapterScriptPath: adapterScript,
+      log: () => {},
+      errorLog: (line) => errors.push(line),
+    });
+    assert.deepEqual(summary, { passed: 1, failed: 0, skipped: 0 }, errors.join("\n"));
+    const written = JSON.parse(
+      await fs.readFile(path.join(outDir, `${key}.json`), "utf8"),
+    ) as { agent?: string };
+    assert.equal(written.agent, recording);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("runBenchEntries fails a pull request when its recording is missing", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "bench-replay-"));
+  try {
+    const key = findingsKey(ENTRY.nwo, ENTRY.pr_number, ENTRY.head);
+    const errors: string[] = [];
+    const headByWorktree = new Map<string, string>();
+    const git: BenchGitDeps = {
+      ensureSharedRepo: async () => {},
+      ensureCommits: async () => {},
+      addWorktree: async (_store, head, worktreeDir) => {
+        headByWorktree.set(worktreeDir, head);
+        await fs.mkdir(path.dirname(worktreeDir), { recursive: true });
+      },
+      headOf: async (worktreeDir) => headByWorktree.get(worktreeDir) ?? "",
+    };
+    const summary = await runBenchEntries({
+      entries: [ENTRY],
+      paths: {
+        reposDir: path.join(dir, "repos"),
+        workDir: path.join(dir, "work"),
+        outDir: path.join(dir, "out"),
+        skillsMount: path.join(dir, "skills"),
+      },
+      concurrency: 1,
+      force: false,
+      model: null,
+      baseEnv: {},
+      replayDir: path.join(dir, "empty-replay-root"),
+      git,
+      log: () => {},
+      errorLog: (line) => errors.push(line),
+    });
+    assert.deepEqual(summary, { passed: 0, failed: 1, skipped: 0 });
+    assert.equal(
+      await fs.access(path.join(dir, "out", `${key}.json`)).then(() => true, () => false),
+      false,
+      "a missing recording must not produce a findings file",
+    );
+    assert.equal(errors.some((line) => line.includes("replay recording missing")), true);
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }

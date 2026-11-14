@@ -18,6 +18,7 @@ import {
   truncateAtLineBoundary,
 } from "./learnings.ts";
 import type { FsLike } from "../types.ts";
+import type { ReplayRuntime } from "./replay.ts";
 
 /**
  * buildReadLearningsTool returns THE `read_learnings` tool — one
@@ -37,7 +38,11 @@ import type { FsLike } from "../types.ts";
  * so a run pays only for the section it decides it needs; a tool
  * that hands over all 2000 lines turns that into a suggestion.
  */
-export function buildReadLearningsTool(fs: FsLike, filePath: string): unknown {
+export function buildReadLearningsTool(
+  fs: FsLike,
+  filePath: string,
+  replay?: ReplayRuntime,
+): unknown {
   return tool({
     name: "read_learnings",
     description:
@@ -56,6 +61,9 @@ export function buildReadLearningsTool(fs: FsLike, filePath: string): unknown {
     // artifact log in causal order.
     maxConcurrency: 1,
     execute: async ({ from, to }: { from: number; to: number }) => {
+      if (replay) {
+        return replay.tool("read_learnings", { from, to });
+      }
       const span = Math.max(0, to - from + 1);
       if (span > LEARNINGS_READ_MAX_LINES) {
         throw new Error(
@@ -79,9 +87,13 @@ export function buildReadLearningsTool(fs: FsLike, filePath: string): unknown {
  * reader is the SAME factory the experts get; only the writer is new,
  * and only this surface has one.
  */
-export function buildReflectionTools(fs: FsLike, filePath: string): unknown[] {
+export function buildReflectionTools(
+  fs: FsLike,
+  filePath: string,
+  replay?: ReplayRuntime,
+): unknown[] {
   return [
-    buildReadLearningsTool(fs, filePath),
+    buildReadLearningsTool(fs, filePath, replay),
     tool({
       name: "edit_learnings",
       description:
@@ -97,6 +109,9 @@ export function buildReflectionTools(fs: FsLike, filePath: string): unknown[] {
       timeoutMs: 10_000,
       maxConcurrency: 1,
       execute: async ({ content }: { content: string }) => {
+        if (replay) {
+          return replay.tool("edit_learnings", { content });
+        }
         const capped = truncateAtLineBoundary(content, LEARNINGS_MAX_LINES);
         if (capped !== content) {
           throw new Error(

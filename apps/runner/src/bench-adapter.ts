@@ -66,9 +66,11 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 import { run } from "./index.ts";
+import type { ReplayRuntime } from "./lib/replay.ts";
 import {
   findingsKey,
   normalizeBenchPath,
@@ -422,6 +424,15 @@ export type BenchAdapterOptions = {
    * both. Defaults to the real node fs.
    */
   fs?: typeof fs;
+  /**
+   * #1004: serve the pipeline's model and recorded tool calls from a
+   * recording instead of the provider. The adapter stages a dummy key
+   * (no credential is needed), passes the runtime through the runner's
+   * overrides, and refuses to write a findings file when any lookup
+   * missed — a replay that silently degraded would be a wrong
+   * comparison, not a review.
+   */
+  replay?: ReplayRuntime;
 };
 
 export type BenchAdapterResult = {
@@ -617,6 +628,19 @@ export async function stageOpenRouterKey(
 }
 
 /**
+ * stageReplayKey writes a placeholder provider key for a replay run. The
+ * handshake reads a path and the pipeline gates model stages on a
+ * non-empty key; the replay never resolves the provider, so the value is
+ * a marker rather than a credential. It is still written 0400 through the
+ * same file seam, so a replay cannot accidentally depend on a real key.
+ */
+export async function stageReplayKey(fsImpl: typeof fs): Promise<string> {
+  const keyPath = path.join(os.tmpdir(), `boop-replay-key-${randomUUID()}`);
+  await fsImpl.writeFile(keyPath, "replay\n", { mode: 0o400 });
+  return keyPath;
+}
+
+/**
  * runBenchAdapter is the sink: one contract-conformant review run
  * that ends at a findings file instead of a GitHub post.
  *
@@ -638,7 +662,9 @@ export async function runBenchAdapter(
     { nwo: inputs.nwo, prNumber: inputs.prNumber, base: inputs.base, head: inputs.head },
     fsImpl,
   );
-  const keyPath = await stageOpenRouterKey(env, fsImpl);
+  const keyPath = opts.replay
+    ? await stageReplayKey(fsImpl)
+    : await stageOpenRouterKey(env, fsImpl);
 
   const runnerEnv = buildBenchRunnerEnv({
     nwo: inputs.nwo,
@@ -675,6 +701,10 @@ export async function runBenchAdapter(
   try {
     const state: Awaited<ReturnType<typeof run>> = await runImpl(runnerEnv, {
       ...opts.runnerOverrides,
+      // #1004: the replay runtime reaches every stage through the shared
+      // deps bag. It is applied after the caller's overrides so a replay
+      // cannot be half-configured.
+      replay: opts.replay,
       // BENCH_OWNED_SEAMS, applied last — the implementations for the
       // names the runnerOverrides type omits. The owned-seams test
       // fails if a name is added to that list without a matching
@@ -688,6 +718,16 @@ export async function runBenchAdapter(
       // live GitHub client.
       makeOctokit: () => makeBenchOctokit(),
     });
+
+    const replayReport = opts.replay?.report();
+    if (
+      replayReport &&
+      (replayReport.model_misses > 0 || replayReport.tool_misses > 0 || replayReport.decision_misses > 0)
+    ) {
+      throw new BenchContractError(
+        `the replay missed ${replayReport.model_misses} model request(s), ${replayReport.tool_misses} tool input(s), and ${replayReport.decision_misses} unrecorded decision request(s) — no findings file is written`,
+      );
+    }
 
     if (state.parseFailed || !state.review) {
       throw new BenchContractError(
@@ -795,6 +835,16 @@ export async function runBenchAdapter(
         `${!mergePool && pool.kept > 0 ? `, pool not merged (profile ${inputs.emission})` : ""}` +
         `, wall ${(wallMs / 1000).toFixed(1)}s -> ${inputs.outPath}`,
     );
+    if (replayReport) {
+      console.log(
+        `[bench] replay: ${replayReport.model_hits}/${replayReport.recorded_model_calls} model call(s),` +
+          ` ${replayReport.tool_hits}/${replayReport.recorded_tool_calls} tool call(s),` +
+          ` misses ${replayReport.model_misses + replayReport.tool_misses + replayReport.decision_misses}` +
+          `${replayReport.unused_model_calls.length + replayReport.unused_tool_calls.length > 0
+            ? `, ${replayReport.unused_model_calls.length + replayReport.unused_tool_calls.length} unused recorded row(s)`
+            : ""}`,
+      );
+    }
     if (file.findings.length === 0 && (state.findings?.length ?? 0) > 0) {
       console.log(
         mergePool
@@ -815,6 +865,15 @@ export async function runBenchAdapter(
     };
   } finally {
     clearTimeout(deadline);
+    // #1004: the replay key is a marker, not a credential; do not leave
+    // one behind per replayed pull request.
+    if (opts.replay) {
+      await fsImpl.rm(keyPath, { force: true }).catch((err: unknown) => {
+        console.error(
+          `[bench] replay key cleanup failed (${keyPath}): ${err instanceof Error ? err.message : err}`,
+        );
+      });
+    }
   }
 }
 

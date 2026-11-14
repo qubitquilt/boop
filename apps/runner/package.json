@@ -13,6 +13,8 @@
     "gc": "bun scripts/gc.ts",
     "review-all": "bun scripts/review-all.ts",
     "bench": "bun scripts/bench-local.ts",
+    "replay": "bun src/replay-adapter.ts",
+    "replay:verify": "bun scripts/replay-verify.ts",
     "typecheck": "bun x tsc --noEmit",
     "build": "bun x tsc",
     "test": "node --test --experimental-strip-types --no-warnings src/*.test.ts src/lib/*.test.ts src/lib/**/*.test.ts scripts/*.test.ts",

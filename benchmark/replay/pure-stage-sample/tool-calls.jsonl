@@ -1,0 +1,1 @@
+{"call_id":"tool-1","stage":"dispatch","scope":"sniff","tool":"run_command","output_filename":"tool-1.json","args_sha256":"f67c1e9cc27d3cc82c5ddebd2b010886e6016aeea79bf5448ba05d18beac3282","output_sha256":"11aace4233cf6c50fe73d70258d5f896c45e2d6a5a2133d62dc1d2bc270b2760","missing_bytes":false,"exit_code":0}

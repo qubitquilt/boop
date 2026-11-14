@@ -324,13 +324,17 @@ State lives in four places:
    truth for runs older than the Job TTL (1h after finish) and for all
    the dashboard's aggregations.
 
-   The freeze and replay record (#1003) sits beside the artifact index:
-   `run_input_manifests` stores the canonical input and
+   The freeze and replay record (#1003, #1004) sits beside the artifact
+   index: `run_input_manifests` stores the canonical input and
    resolved-configuration digests with their read-back verification
    result, and `run_model_calls` / `run_tool_calls` store one ledger row
    per call with explicit missing-byte flags. The runner writes these at
    the `scope` freeze boundary and as each call completes; the admin
-   run-detail read exposes them with the rest of the diagnostics.
+   run-detail read exposes them with the rest of the diagnostics. Replay
+   consumes the same rows and their artifact bodies through
+   `lib/replay.ts`: a canonical model-request hash or tool-input hash
+   resolves to the recorded response/output, and a miss fails the replay
+   instead of reaching a provider.
 
 The receiver and runner share no state directly. The handoff is the Job
 spec the receiver submits; everything after that is a clean pod start.

@@ -101,6 +101,7 @@ export type BenchArgs = {
   model: string | null;
   concurrency: number;
   force: boolean;
+  replay: string | null;
   help: boolean;
 };
 
@@ -112,6 +113,7 @@ export function parseBenchArgs(argv: string[]): BenchArgs {
     model: null,
     concurrency: 1,
     force: false,
+    replay: null,
     help: false,
   };
   for (let i = 2; i < argv.length; i++) {
@@ -124,6 +126,12 @@ export function parseBenchArgs(argv: string[]): BenchArgs {
       args.out = argv[++i] || null;
     } else if (a === "--model") {
       args.model = argv[++i] || null;
+    } else if (a === "--replay") {
+      const dir = argv[++i];
+      if (dir === undefined || dir.trim() === "") {
+        throw new Error("--replay expects a recording root directory");
+      }
+      args.replay = dir;
     } else if (a === "--concurrency") {
       const raw = argv[++i];
       const v = Number(raw);
@@ -324,6 +332,13 @@ const ADAPTER_SCRIPT = path.resolve(
   "../src/bench-adapter.ts",
 );
 
+// #1004: the replay entry point. It takes the same RB_* contract env and
+// reads RB_REPLAY_DIR for the pull request's recording.
+const REPLAY_ADAPTER_SCRIPT = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "../src/replay-adapter.ts",
+);
+
 // The adapter's default wall-clock budget lives in src/bench-adapter.ts.
 // This script does not import that module (it pulls the whole pipeline
 // into the parent process), so the value is repeated here; keep it in
@@ -504,8 +519,12 @@ export type BenchRunOptions = {
   force: boolean;
   model: string | null;
   baseEnv: NodeJS.ProcessEnv;
+  /** #1004: replay root; each pull request loads `<root>/<findings key>`. */
+  replayDir?: string | null;
   git?: BenchGitDeps;
   adapterScriptPath?: string;
+  /** #1004: test seam for the replay adapter entry point. */
+  replayAdapterScriptPath?: string;
   log?: (line: string) => void;
   errorLog?: (line: string) => void;
 };
@@ -590,18 +609,35 @@ export async function runBenchEntries(options: BenchRunOptions): Promise<BenchRu
         }),
       );
 
-      await spawnAdapter(
-        buildBenchEnvForEntry({
-          entry,
-          worktreeDir,
-          prJsonPath,
-          outPath,
-          skillsMount: paths.skillsMount,
-          model: options.model,
-          baseEnv: options.baseEnv,
-        }),
-        options.adapterScriptPath,
-      );
+      const adapterEnv = buildBenchEnvForEntry({
+        entry,
+        worktreeDir,
+        prJsonPath,
+        outPath,
+        skillsMount: paths.skillsMount,
+        model: options.model,
+        baseEnv: options.baseEnv,
+      });
+      let adapterScript = options.adapterScriptPath;
+      if (options.replayDir) {
+        // #1004: the recording is per pull request, named by the same
+        // findings key the findings file uses. A missing recording is
+        // this pull request's failure — never a live run.
+        const recording = path.join(options.replayDir, key);
+        try {
+          await fs.access(recording);
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+            throw new Error(
+              `replay recording missing: ${recording} (no live fallback)`,
+            );
+          }
+          throw err;
+        }
+        adapterEnv.RB_REPLAY_DIR = recording;
+        adapterScript = options.replayAdapterScriptPath ?? REPLAY_ADAPTER_SCRIPT;
+      }
+      await spawnAdapter(adapterEnv, adapterScript);
 
       // Acceptance: the file the adapter just wrote must satisfy the
       // contract AND name the corpus entry's own PR and commits —
@@ -646,6 +682,10 @@ Options:
   --concurrency <n>  run up to <n> pull requests at once (default: 1). Each
                      runs in its own process; git against a repository's
                      shared clone is serialized behind a per-repo lock
+  --replay <dir>     replay recorded calls instead of the provider. <dir>
+                     holds one recording per findings key; no
+                     OPENROUTER_API_KEY is read and any lookup miss fails
+                     the pull request (#1004)
   --force            re-run PRs whose findings file already exists
   --help, -h         show this help
 
@@ -676,9 +716,12 @@ async function main() {
     process.stdout.write(HELP);
     process.exit(0);
   }
-  if (!process.env.OPENROUTER_API_KEY) {
+  if (!args.replay && !process.env.OPENROUTER_API_KEY) {
     console.error("[bench] OPENROUTER_API_KEY is not set.");
     process.exit(2);
+  }
+  if (args.replay) {
+    console.log(`[bench] replay: ${path.resolve(args.replay)} (no provider traffic; misses fail closed)`);
   }
 
   const now = new Date();
@@ -722,6 +765,7 @@ async function main() {
     force: args.force,
     model: args.model,
     baseEnv: process.env,
+    replayDir: args.replay ? path.resolve(args.replay) : null,
   });
 
   console.log("");

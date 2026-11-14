@@ -32,6 +32,7 @@ import { serializeBenchFindings } from "./bench-findings.ts";
 import { validateBenchFindingsFile } from "./bench-findings.ts";
 import { loadConfig } from "./lib/config.ts";
 import { buildBoopPrompt } from "./lib/openrouter/prompt.ts";
+import type { ReplayReport, ReplayRuntime } from "./lib/replay.ts";
 import type { State } from "./types.ts";
 
 const BASE = "ea0385c7349bbaee04456c57bf0ec3f217d63532";
@@ -1099,6 +1100,86 @@ test("runBenchAdapter fails the PR when the pipeline reports a parse failure", a
     const env = await envFor(dir);
     const { runImpl } = fakeRun({ parseFailed: true, failureReason: "summary empty" });
     await assert.rejects(runBenchAdapter(env, { runImpl }), /did not complete/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+function replayReport(overrides: Partial<ReplayReport> = {}): ReplayReport {
+  return {
+    recorded_model_calls: 0,
+    recorded_tool_calls: 0,
+    model_hits: 0,
+    model_misses: 0,
+    tool_hits: 0,
+    tool_misses: 0,
+    decision_misses: 0,
+    model_unavailable: 0,
+    tool_unavailable: 0,
+    unused_model_calls: [],
+    unused_tool_calls: [],
+    ...overrides,
+  };
+}
+
+test("runBenchAdapter passes the replay runtime through and needs no provider key", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "boop384-"));
+  try {
+    const env = await envFor(dir);
+    // A replay must not require the bench credential.
+    delete env.RB_CONFIG_OPENROUTER_API_KEY;
+    delete env.OPENROUTER_API_KEY;
+    const replay: ReplayRuntime = {
+      model: async () => {
+        throw new Error("unused in this test");
+      },
+      tool: async () => {
+        throw new Error("unused in this test");
+      },
+      decision: async () => {
+        throw new Error("unused in this test");
+      },
+      report: () => replayReport(),
+    };
+    const { runImpl, capture } = fakeRun(
+      stateWith([{ path: "src/pool.ts", line: 42, body: "recorded finding" }]),
+    );
+    await runBenchAdapter(env, { runImpl, replay });
+    assert.equal(capture.overrides?.replay, replay);
+    // The dummy replay key is not the caller's bench key path.
+    assert.notEqual(
+      capture.env.BOOP_OPENROUTER_API_KEY_PATH,
+      env.BOOP_BENCH_KEY_PATH,
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("runBenchAdapter refuses to write findings when the replay missed", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "boop384-"));
+  try {
+    const env = await envFor(dir);
+    const replay: ReplayRuntime = {
+      model: async () => {
+        throw new Error("unused in this test");
+      },
+      tool: async () => {
+        throw new Error("unused in this test");
+      },
+      decision: async () => {
+        throw new Error("unused in this test");
+      },
+      report: () => replayReport({ model_misses: 1, decision_misses: 1 }),
+    };
+    const { runImpl } = fakeRun(
+      stateWith([{ path: "src/pool.ts", line: 42, body: "would be written" }]),
+    );
+    await assert.rejects(
+      runBenchAdapter(env, { runImpl, replay }),
+      /replay missed 1 model request/,
+    );
+    assert.equal(existsSync(env.RB_OUT ?? ""), false, "no findings file on a replay miss");
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
