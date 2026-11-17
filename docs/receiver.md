@@ -49,6 +49,7 @@ apps/receiver/
 │   │   ├── config.go             # the wiring: system database, application name, pinned version, schema
 │   │   ├── orchestrator.go       # the context's lifecycle: launch, health probe, drain
 │   │   ├── verify.go             # the system tables must be in the receiver's own database
+│   │   ├── definition.go         # BOOP-535: the receiver's half of a workflow definition + the digest
 │   │   └── spike/                # BOOP-521: the measured spike (opt-in, BOOP_DBUS_SPIKE=1)
 │   └── webhook/
 │       ├── handler.go            # webhook pipeline: slug resolve, HMAC, dispatch, Job submit
@@ -403,6 +404,55 @@ missing (main.go:202-216).
 | `RETRO_REPO_ALLOWLIST`                                                                       | `qubitquilt/boop`                                                       | BOOP-99: comma-separated `owner/name` entries the sampler may pick from. **This allowlist is the gate** — it is deliberately not a feature flag, because flags affect runner behaviour only, never receiver routing.                                                                                                                                                                                                                                                                                                                                                                                     |
 | `RETRO_MAX_PER_WINDOW`                                                                       | `20`                                                                    | BOOP-99: hard per-window candidate cap. The five strata take a 60/15/10/10/5 split of it, each floored at one.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `RETRO_MONTHLY_BUDGET_USD`                                                                   | `5.00`                                                                  | BOOP-105: monthly spend ceiling. Checked at the top of every tick, BEFORE any candidate is selected; at or over it the tick logs and dispatches nothing until the calendar month rolls. A parse error falls back to the default, never to `0`.                                                                                                                                                                                                                                                                                                                                                           |
+
+## The workflow definition reader (BOOP-535)
+
+A workflow definition is a YAML document the receiver and the runner
+both read, and they read different halves of it. The receiver reads
+the workflow-level fields: the definition's id, its version, the runner
+profile it runs under, the stage it starts at, how long it may run,
+what it delivers and which child workflows it may dispatch. The runner
+reads the stage-level fields: the stage list, each stage's exit
+criteria, its retry budget, its rewind target and its deliverable.
+
+The split is
+[ADR-WORKFLOW-B-02](./adrs/ADR-WORKFLOW-B-02-dbos-orchestration-substrate.2026-11-16.md)
+and
+[ADR-WORKFLOW-B-04](./adrs/ADR-WORKFLOW-B-04-workflow-definitions-routing.2026-11-16.md)
+decision 2: the runner interprets a definition's stages and judges the
+work it did, and the receiver holds the workflow's position in time.
+The receiver never learns what a stage means.
+
+`internal/workflow/definition.go` is the receiver's half.
+`ReadDefinition` takes the document's bytes and returns the
+workflow-level fields; the stage-level fields are absent from its
+struct on purpose, so a definition carrying a malformed stage still
+reads here. The runner's reader is the one that refuses a malformed
+stage, and the contract test
+(`apps/runner/src/lib/definition.contract.test.ts`) catches either
+before a Job sees the file.
+
+A definition the receiver cannot describe is refused with the field
+named: the receiver does not run a workflow it cannot say what it is.
+The deadline is read with Go's duration parser, so the schema's
+duration shape is that parser's (`72h`, `90m`, `1h30m`).
+
+`DefinitionDigest` is the sha256 of the definition's bytes in hex. The
+receiver computes it and the runner verifies the bytes it received
+against it. The two implementations (Go here, TypeScript in the
+runner) are pinned to the same expected digest by their tests, so a
+change to either one that moves the digest breaks a test on the other
+side.
+
+The schema's own README is `workflows/README.md`, next to the
+definitions, and it carries the full field list and the split.
+
+Nothing carries a definition to a Job yet. The reader takes bytes, and
+the mechanism that delivers them (a per-Job ConfigMap, like the tenant
+BYOK and provider Secrets, or a mounted one) is still open in
+ADR-WORKFLOW-B-04. No path enqueues a workflow and no Job carries a
+definition, so nothing about the receiver's behaviour changes with
+this reader.
 
 ## The durable orchestrator's wiring (BOOP-523)
 

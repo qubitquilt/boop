@@ -153,7 +153,7 @@ tickets wait on the node.
 - [x] BOOP-523 — the DBOS client wiring and the `orchestrator_dbos`
       flag
 - [x] BOOP-524 — `ReviewIntent` and the shared submit service
-- [ ] BOOP-535 — the definition schema and its contract test
+- [x] BOOP-535 — the definition schema and its contract test
 - [ ] BOOP-536 — the durable event log
 - [x] BOOP-538 — the profile schema and one profile
 - [ ] BOOP-552 — the criterion vocabulary and the tenant's threshold
@@ -182,6 +182,22 @@ reconciler and the coalescing path read the Job's annotations and
 labels instead of a name prefix. The name's length is `38 + len(facet)`,
 52 characters at its longest, which is eleven under the Kubernetes Job
 name cap the old format could reach past.
+
+BOOP-535 landed the same day: `workflows/` holds the definitions, one
+YAML document per workflow named after its id, and `workflows/README.md`
+is the schema's own README: the full field list and the split between
+the receiver's fields and the runner's. The schema is executable too:
+`apps/runner/src/lib/definition.schema.ts` holds the zod shapes and the
+rules that hold across a document, the contract test
+(`apps/runner/src/lib/definition.contract.test.ts`) validates every
+definition in the repository, and
+`apps/receiver/internal/workflow/definition.go` reads the receiver's
+half. The threshold default of 0.8 lives in the runner's threshold table
+(`apps/runner/src/lib/decisions/policy.ts`), not in the schema. The
+reference document is `workflows/examples/reference-review.yaml`: the
+platform's first real definition (the PR Review workflow) is BOOP-534's
+file, so the example keeps the schema honest until then. The runner
+gained one dependency for it (`yaml` 2.9.1, pinned).
 
 BOOP-524 landed the same day: one `ReviewIntent` and one submit
 service for the six Job-creation paths. Three resolvers turn a
