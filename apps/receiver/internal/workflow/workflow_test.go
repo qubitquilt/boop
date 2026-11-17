@@ -300,29 +300,80 @@ func TestBOOP523_TheHealthProbeAnswersForTheSystemDatabase(t *testing.T) {
 // window has to be reported, not waited on: the receiver has to
 // reach the end of its shutdown, and a pod killed mid-drain is the
 // outcome the drain exists to avoid.
+//
+// The drain keeps running after the window closes. DBOS's shutdown
+// takes no context, so it cannot be stopped, and the goroutine is
+// still a writer to the store when the receiver tears down.
 func TestBOOP523_ADrainThatOverrunsItsWindowIsReported(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	release := make(chan struct{})
 	defer close(release)
 
-	err := drainWithin(ctx, func() error {
+	handle := newDrain(func() error {
 		<-release
 		return nil
 	})
+	err := handle.wait(ctx)
 	if err == nil {
 		t.Fatal("the drain reported success after its window closed")
 	}
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("the error does not carry the window's cause: %v", err)
 	}
+	if handle.finished() {
+		t.Error("the drain reported itself finished while it was still running")
+	}
 }
 
 // TestBOOP523_ADrainThatFinishesInsideItsWindowIsReported pins the
 // other arm: a drain that finishes is a drain that says so.
 func TestBOOP523_ADrainThatFinishesInsideItsWindowIsReported(t *testing.T) {
-	err := drainWithin(context.Background(), func() error { return nil })
-	if err != nil {
+	handle := newDrain(func() error { return nil })
+	if err := handle.wait(context.Background()); err != nil {
 		t.Errorf("the drain reported a failure: %v", err)
 	}
+	if !handle.finished() {
+		t.Error("the drain did not report itself finished after it returned")
+	}
+}
+
+// TestBOOP523_ADrainThatOutlivesTheWindowIsStillRunning pins the
+// teardown order.
+//
+// The receiver closes its store after the drain. A drain that
+// outlived the shutdown window is still running, and it is a
+// goroutine that writes to the store: closing the store under it
+// loses a run. The receiver asks the orchestrator whether the drain
+// is done before it closes the store, and leaves the store open when
+// the answer is no.
+func TestBOOP523_ADrainThatOutlivesTheWindowIsStillRunning(t *testing.T) {
+	release := make(chan struct{})
+	orchestrator := &Orchestrator{
+		shutdown: func(time.Duration) error {
+			<-release
+			return nil
+		},
+	}
+
+	window, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if err := orchestrator.Shutdown(window, time.Second); err == nil {
+		t.Fatal("the drain reported success after its window closed")
+	}
+	if orchestrator.DrainFinished() {
+		t.Error("the orchestrator reported the drain finished while it was still running")
+	}
+
+	// The drain ends: the orchestrator says so, and the receiver can
+	// close the store.
+	close(release)
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if orchestrator.DrainFinished() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Error("the orchestrator never reported the finished drain")
 }

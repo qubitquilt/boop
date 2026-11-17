@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/dbos-inc/dbos-transact-golang/dbos"
@@ -28,6 +29,17 @@ const startupTimeout = 60 * time.Second
 type Orchestrator struct {
 	dbos dbos.Context
 	cfg  Config
+
+	// shutdown drains the DBOS context. It is a field so a test can
+	// hold a drain open and prove that a drain which outlives the
+	// shutdown window is still reported as running.
+	shutdown func(timeout time.Duration) error
+
+	// drainMu guards the drain handle below.
+	drainMu sync.Mutex
+	// drain is the drain in flight. It is started by the first
+	// Shutdown and never replaced: the drain runs once.
+	drain *drainHandle
 }
 
 // Option is a registration the orchestrator performs before it
@@ -134,7 +146,13 @@ func New(ctx context.Context, cfg Config, logger *slog.Logger, opts ...Option) (
 	if err := dbos.Launch(dbosCtx); err != nil {
 		return nil, fmt.Errorf("launch the DBOS context: %w", err)
 	}
-	return &Orchestrator{dbos: dbosCtx, cfg: cfg}, nil
+	return &Orchestrator{
+		dbos: dbosCtx,
+		cfg:  cfg,
+		shutdown: func(timeout time.Duration) error {
+			return dbos.Shutdown(dbosCtx, timeout)
+		},
+	}, nil
 }
 
 // DBOS returns the underlying DBOS context.
@@ -211,31 +229,98 @@ func (o *Orchestrator) SystemDatabaseReachable(ctx context.Context) error {
 // recovers them. That is the property the phase rests on: a
 // receiver restart between the Job create and the runner's terminal
 // POST costs a resumed step, not a lost run.
+//
+// The drain runs in its own goroutine, because DBOS's shutdown takes
+// no context and cannot be stopped. A drain that outlives the window
+// is therefore still running when this returns, and it is a
+// goroutine that writes to the store. The caller asks DrainFinished
+// before it tears the store down.
 func (o *Orchestrator) Shutdown(ctx context.Context, timeout time.Duration) error {
-	if o == nil || o.dbos == nil {
+	if o == nil {
 		return nil
 	}
-	return drainWithin(ctx, func() error {
-		return dbos.Shutdown(o.dbos, timeout)
-	})
+	return o.startDrain(timeout).wait(ctx)
 }
 
-// drainWithin runs a drain and gives up when the window closes.
+// startDrain starts the drain on the first call and returns the
+// handle for it. The drain runs once: a second Shutdown waits for
+// the same drain rather than starting another one.
+func (o *Orchestrator) startDrain(timeout time.Duration) *drainHandle {
+	o.drainMu.Lock()
+	defer o.drainMu.Unlock()
+	if o.drain == nil {
+		shutdown := o.shutdown
+		if shutdown == nil {
+			shutdown = func(timeout time.Duration) error { return dbos.Shutdown(o.dbos, timeout) }
+		}
+		o.drain = newDrain(func() error { return shutdown(timeout) })
+	}
+	return o.drain
+}
+
+// DrainFinished reports whether the drain goroutine has returned.
+//
+// The receiver closes its store after the drain. A drain that is
+// still in flight is a goroutine that writes to the store, so the
+// store has to stay open until the drain is done. Closing it under a
+// live drain loses a run.
+func (o *Orchestrator) DrainFinished() bool {
+	if o == nil {
+		return true
+	}
+	o.drainMu.Lock()
+	handle := o.drain
+	o.drainMu.Unlock()
+	return handle.finished()
+}
+
+// drainHandle is a drain in flight.
+//
+// The drain runs in its own goroutine so the shutdown window can
+// bound the wait for it. DBOS's shutdown takes no context, so the
+// drain cannot be stopped when the window closes: it keeps running.
+// The handle is how the caller learns that the goroutine is gone.
+type drainHandle struct {
+	done chan struct{}
+	err  error
+}
+
+// newDrain runs the drain in its own goroutine.
+func newDrain(drain func() error) *drainHandle {
+	handle := &drainHandle{done: make(chan struct{})}
+	go func() {
+		defer close(handle.done)
+		handle.err = drain()
+	}()
+	return handle
+}
+
+// finished reports whether the drain goroutine has returned.
+func (h *drainHandle) finished() bool {
+	if h == nil {
+		return true
+	}
+	select {
+	case <-h.done:
+		return true
+	default:
+		return false
+	}
+}
+
+// wait waits for the drain to finish, and gives up when the window
+// closes.
 //
 // The window is the pod's termination grace period, and the pod is
 // killed when it runs out. A drain that cannot finish inside it is
 // reported rather than waited on: the receiver has to reach the end
 // of its shutdown, and a pod killed mid-drain is the outcome the
 // drain exists to avoid.
-func drainWithin(ctx context.Context, drain func() error) error {
-	done := make(chan error, 1)
-	go func() {
-		done <- drain()
-	}()
+func (h *drainHandle) wait(ctx context.Context) error {
 	select {
-	case err := <-done:
-		if err != nil {
-			return fmt.Errorf("drain the DBOS context: %w", err)
+	case <-h.done:
+		if h.err != nil {
+			return fmt.Errorf("drain the DBOS context: %w", h.err)
 		}
 		return nil
 	case <-ctx.Done():
