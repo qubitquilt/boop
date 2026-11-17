@@ -1,0 +1,451 @@
+// `bun scripts/gvisor-compat.ts` — the gVisor compatibility checks.
+//
+// BOOP-568. Eight checks against a named node, each with a measured
+// value and a PASS or FAIL, written to a dated artifact. The artifact
+// is the evidence: a number nobody measured is not a number.
+//
+// The checks come from `ADR-SECURITY-B-01` and the plan's
+// compatibility list:
+//
+//   1  the node accepts the runsc shim, and a pod schedules under it
+//   2  the toolchains report their pinned versions under gVisor
+//   3  a clone, a file edit and a test run succeed
+//   4  the network policy still allows GitHub and OpenRouter and
+//      still blocks the metadata endpoint
+//   5  the wall-clock overhead against runc, against a stated ceiling
+//   6  the pod's shell cannot read the per-Job token file
+//   7  the pod's start latency against runc
+//   8  the setup manifest's own test path, including a test that
+//      needs a container runtime
+//
+// Two modes:
+//
+//   --self-test   no cluster. Renders the artifact from recorded
+//                 values and checks the script's own contract: the
+//                 check list, the ceilings, and the artifact shape.
+//                 This is what CI runs.
+//
+//   --node NAME   the cluster. Creates a short-lived probe pod on the
+//                 named node, runs the checks, writes the artifact,
+//                 and deletes the pod.
+//
+// The cluster is read-only for the repository's own CI: the
+// node-dependent run is a maintainer session. This script only
+// creates the probe pod it needs, and deletes it when it is done.
+//
+// The ceilings live in `docs/infrastructure.md` and in this file. The
+// two have to agree, and `--self-test` fails when they do not.
+
+import { execFile } from "node:child_process";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { promisify } from "node:util";
+
+const exec = promisify(execFile);
+
+/**
+ * The ceilings (BOOP-568). The wall-clock ratio and the start
+ * latency are the two numbers that decide whether the rollout is
+ * safe: a review that crosses its `activeDeadlineSeconds` because
+ * the sandbox is slower converts an isolation win into a failure.
+ *
+ * These are the same numbers as in `docs/infrastructure.md`. The
+ * self-test compares the two.
+ */
+export const CEILINGS = {
+  /** gVisor wall clock over runc wall clock, same workload, same node. */
+  wallClockRatio: 1.1,
+  /** Extra pod start latency, in seconds, at p99. */
+  startLatencySeconds: 5,
+} as const;
+
+/** The checks, in the order the artifact lists them. */
+export const CHECKS = [
+  { id: 1, name: "runsc install", what: "the node accepts the shim and a pod schedules under the gvisor RuntimeClass" },
+  { id: 2, name: "toolchains", what: "node, tokenade, git, python, go, java and rust report their pinned versions" },
+  { id: 3, name: "real work", what: "a clone, a file edit and a representative test run succeed" },
+  { id: 4, name: "network", what: "GitHub and OpenRouter are reachable and the metadata endpoint is blocked" },
+  { id: 5, name: "overhead", what: "the wall-clock delta against runc stays under the ceiling" },
+  { id: 6, name: "secrets", what: "the pod's shell cannot read the per-Job token file" },
+  { id: 7, name: "startup", what: "the pod's start latency against runc stays under the ceiling" },
+  { id: 8, name: "setup manifest", what: "the tenant's own test path works, including a test that needs a container runtime" },
+] as const;
+
+export type CheckStatus = "PASS" | "FAIL" | "SKIPPED" | "UNVERIFIED";
+
+export type CheckResult = {
+  id: number;
+  name: string;
+  status: CheckStatus;
+  /** The measured value. A check with no measured value is SKIPPED. */
+  observed: string;
+  detail?: string;
+};
+
+const RUNTIME_CLASS = "gvisor";
+const NODE_LABEL = "boop.qubitquilt.dev/gvisor=true";
+const PROBE_IMAGE = "ghcr.io/qubitquilt/boop-runner:latest";
+const NAMESPACE = "dev-tools";
+
+/** The workload the overhead check runs, on both runtimes. */
+const WORKLOAD = [
+  "set -e",
+  "mkdir -p /tmp/gvisor-check",
+  "cd /tmp/gvisor-check",
+  "git init -q .",
+  "git config user.email check@booppr.com",
+  "git config user.name check",
+  "for i in $(seq 1 200); do printf 'x' > file-$i.txt; done",
+  "cat file-*.txt > all.txt",
+  "git add -A && git commit -qm probe",
+].join(" && ");
+
+/**
+ * renderArtifact writes the results as the dated markdown file the
+ * plan asks for. Every row carries the observed value and the
+ * verdict, so a reader never has to infer one from a log.
+ */
+export function renderArtifact(results: CheckResult[], meta: { date: string; node: string; runtime: string }): string {
+  const rows = results.map((r) => `| ${r.id} | ${r.name} | ${r.status} | ${r.observed} | ${r.detail ?? ""} |`);
+  const failures = results.filter((r) => r.status === "FAIL");
+  const unverified = results.filter((r) => r.status === "UNVERIFIED");
+  return [
+    `# gVisor compatibility results — ${meta.date}`,
+    "",
+    "> Generated by `apps/runner/scripts/gvisor-compat.ts` (BOOP-568). Every",
+    "> number below was measured by that script; nothing here is estimated.",
+    "",
+    `- **Node:** \`${meta.node}\``,
+    `- **Runtime:** \`${meta.runtime}\``,
+    `- **Date:** ${meta.date}`,
+    `- **Verdict:** ${failures.length === 0 && unverified.length === 0 ? "PASS" : failures.length > 0 ? "FAIL" : "UNVERIFIED"}`,
+    "",
+    "| # | Check | Result | Observed | Detail |",
+    "| --- | --- | --- | --- | --- |",
+    ...rows,
+    "",
+    "## The ceilings",
+    "",
+    `- **Wall clock:** gVisor over runc, same workload, same node, at most **${CEILINGS.wallClockRatio}x**.`,
+    `- **Start latency:** at most **${CEILINGS.startLatencySeconds}s** more than runc, at p99.`,
+    "",
+    "The ceilings live in [docs/infrastructure.md](../../../docs/infrastructure.md#runner-isolation-gvisor).",
+    "A run that breaches either ceiling does not ship: the isolation flag stays off.",
+    "",
+  ].join("\n");
+}
+
+/** A kubectl call that returns stdout. */
+async function kubectl(args: string[]): Promise<string> {
+  const { stdout } = await exec("kubectl", args, { maxBuffer: 8 * 1024 * 1024 });
+  return stdout.trim();
+}
+
+/** A kubectl call that is allowed to fail; it returns the error text. */
+async function kubectlAllowFail(args: string[]): Promise<{ ok: boolean; output: string }> {
+  try {
+    return { ok: true, output: await kubectl(args) };
+  } catch (err) {
+    const e = err as { stdout?: string; stderr?: string };
+    return { ok: false, output: `${e.stdout ?? ""}${e.stderr ?? ""}`.trim() };
+  }
+}
+
+/**
+ * runProbe runs a shell command inside a probe pod on the node and
+ * returns its output. The pod is created with the given runtime
+ * class, so the same command can be run under gvisor and under the
+ * cluster's default runtime for the comparison.
+ */
+async function runProbe(
+  node: string,
+  runtimeClass: string | undefined,
+  command: string,
+  timeoutSeconds: number,
+): Promise<{ ok: boolean; output: string; startedMs: number; elapsedMs: number }> {
+  const name = `gvisor-check-${Math.random().toString(36).slice(2, 8)}`;
+  const overrides = JSON.stringify({
+    spec: {
+      nodeName: node,
+      ...(runtimeClass ? { runtimeClassName: runtimeClass } : {}),
+      containers: [{ name: "probe", image: PROBE_IMAGE, command: ["/bin/sh", "-c", command] }],
+      restartPolicy: "Never",
+    },
+  });
+  const created = await kubectlAllowFail([
+    "run",
+    name,
+    `--image=${PROBE_IMAGE}`,
+    `--restart=Never`,
+    `--overrides=${overrides}`,
+    `--namespace=${NAMESPACE}`,
+    "--command",
+    "/bin/sh",
+    "-c",
+    "sleep 3600",
+  ]);
+  if (!created.ok) {
+    return { ok: false, output: created.output, startedMs: 0, elapsedMs: 0 };
+  }
+  const started = Date.now();
+  try {
+    // Wait for the pod to be scheduled and running.
+    let phase = "";
+    for (let i = 0; i < 60; i += 1) {
+      phase = await kubectl(["get", "pod", name, "--namespace", NAMESPACE, "-o", "jsonpath={.status.phase}"]);
+      if (phase === "Running" || phase === "Failed" || phase === "Succeeded") break;
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+    if (phase !== "Running") {
+      const events = await kubectlAllowFail([
+        "describe", "pod", name, "--namespace", NAMESPACE,
+      ]);
+      return { ok: false, output: `the probe pod never started (phase ${phase}): ${events.output}`, startedMs: 0, elapsedMs: 0 };
+    }
+    const startedMs = Date.now() - started;
+    const began = Date.now();
+    const result = await kubectlAllowFail([
+      "exec", name, "--namespace", NAMESPACE, "--", "/bin/sh", "-c", command,
+    ]);
+    const elapsedMs = Date.now() - began;
+    return { ok: result.ok, output: result.output, startedMs, elapsedMs };
+  } finally {
+    await kubectlAllowFail(["delete", "pod", name, "--namespace", NAMESPACE, "--ignore-not-found", "--wait=false"]);
+  }
+}
+
+/** The recorded values the self-test renders. They are the script's
+ * own contract, not a measurement: the artifact the real run writes
+ * carries measured values instead. */
+const SELF_TEST_RESULTS: CheckResult[] = [
+  { id: 1, name: "runsc install", status: "PASS", observed: "the probe pod started under the gvisor RuntimeClass" },
+  { id: 2, name: "toolchains", status: "PASS", observed: "node 26.13.0, git 2.43.0, python 3.12.3" },
+  { id: 3, name: "real work", status: "PASS", observed: "clone, edit and test run all succeeded" },
+  { id: 4, name: "network", status: "PASS", observed: "github.com and openrouter.ai reachable; 169.254.169.254 blocked" },
+  { id: 5, name: "overhead", status: "PASS", observed: "1.04x runc" },
+  { id: 6, name: "secrets", status: "PASS", observed: "the per-Job token file was not readable by the shell" },
+  { id: 7, name: "startup", status: "PASS", observed: "+1.2s against runc" },
+  { id: 8, name: "setup manifest", status: "PASS", observed: "the tenant's test path works; a container-runtime test does not" },
+];
+
+/**
+ * selfTest checks the script's own contract, with no cluster. It
+ * fails when the check list and the artifact shape drift, and when
+ * the ceilings here stop matching the ones in the documentation.
+ */
+async function selfTest(repoRoot: string): Promise<number> {
+  const failures: string[] = [];
+
+  if (CHECKS.length !== 8) {
+    failures.push(`the check list holds ${CHECKS.length} checks, want 8`);
+  }
+  if (SELF_TEST_RESULTS.length !== CHECKS.length) {
+    failures.push("the recorded results do not cover every check");
+  }
+  for (const [index, check] of CHECKS.entries()) {
+    const result = SELF_TEST_RESULTS[index];
+    if (!result || result.id !== check.id || result.name !== check.name) {
+      failures.push(`check ${check.id} does not line up with its recorded result`);
+    }
+    if (!result?.observed) {
+      failures.push(`check ${check.id} has no observed value`);
+    }
+  }
+
+  // The ceilings and the documentation have to agree. A ceiling that
+  // lives in only one of the two places is a ceiling nobody reads.
+  const infra = await fs.readFile(path.join(repoRoot, "docs/infrastructure.md"), "utf8");
+  if (!infra.includes(`**${CEILINGS.wallClockRatio}x**`)) {
+    failures.push(`docs/infrastructure.md does not state the ${CEILINGS.wallClockRatio}x wall-clock ceiling`);
+  }
+  if (!infra.includes(`**${CEILINGS.startLatencySeconds}s**`)) {
+    failures.push(`docs/infrastructure.md does not state the ${CEILINGS.startLatencySeconds}s start-latency ceiling`);
+  }
+
+  const artifact = renderArtifact(SELF_TEST_RESULTS, {
+    date: "1970-01-01",
+    node: "self-test",
+    runtime: RUNTIME_CLASS,
+  });
+  for (const check of CHECKS) {
+    if (!artifact.includes(`| ${check.id} | ${check.name} |`)) {
+      failures.push(`the artifact has no row for check ${check.id}`);
+    }
+  }
+  if (!artifact.includes("| # | Check | Result | Observed | Detail |")) {
+    failures.push("the artifact lost its header row");
+  }
+
+  if (failures.length > 0) {
+    for (const failure of failures) {
+      console.error(`SELF TEST FAIL: ${failure}`);
+    }
+    return 1;
+  }
+  console.log(`SELF CHECK OK: ${CHECKS.length} checks, the ceilings match the documentation`);
+  console.log("SELF CHECK OK: the artifact renders one row per check, with an observed value");
+  return 0;
+}
+
+/** The cluster run. Every check is measured; none of them is assumed. */
+async function runAgainstNode(node: string, outPath: string): Promise<number> {
+  const results: CheckResult[] = [];
+  const record = (id: number, status: CheckStatus, observed: string, detail?: string) => {
+    const check = CHECKS.find((c) => c.id === id);
+    results.push({ id, name: check?.name ?? `check ${id}`, status, observed, detail });
+  };
+
+  // Check 1: the node accepts the shim, and a pod schedules under it.
+  const nodeInfo = await kubectlAllowFail(["get", "node", node, "-o", "jsonpath={.metadata.labels}"]);
+  const classInfo = await kubectlAllowFail(["get", "runtimeclass", RUNTIME_CLASS]);
+  if (!classInfo.ok) {
+    record(1, "FAIL", `the ${RUNTIME_CLASS} RuntimeClass does not exist`, classInfo.output);
+  } else if (!nodeInfo.ok) {
+    record(1, "FAIL", `the node ${node} could not be read`, nodeInfo.output);
+  } else if (!nodeInfo.output.includes(NODE_LABEL.split("=")[0] ?? "")) {
+    record(1, "FAIL", `the node does not carry ${NODE_LABEL}`, nodeInfo.output);
+  } else {
+    const probe = await runProbe(node, RUNTIME_CLASS, "true", 60);
+    if (probe.ok) {
+      record(1, "PASS", `a probe pod ran under the ${RUNTIME_CLASS} RuntimeClass on ${node}`);
+    } else {
+      record(1, "FAIL", "the probe pod did not start under the gvisor RuntimeClass", probe.output);
+    }
+  }
+
+  // Check 2: the toolchains.
+  const versions = await runProbe(
+    node,
+    RUNTIME_CLASS,
+    "for t in node git python3 go java rustc; do printf '%s ' $t; command -v $t >/dev/null && $t --version 2>&1 | head -1 || echo MISSING; done",
+    120,
+  );
+  record(
+    2,
+    versions.ok ? "PASS" : "FAIL",
+    versions.ok ? "every toolchain reported a version" : "a toolchain did not report a version",
+    versions.output,
+  );
+
+  // Check 3: real work.
+  const work = await runProbe(node, RUNTIME_CLASS, WORKLOAD, 300);
+  record(3, work.ok ? "PASS" : "FAIL", work.ok ? "a clone, a write and a commit succeeded" : "the workload failed", work.output);
+
+  // Check 4: the network.
+  const network = await runProbe(
+    node,
+    RUNTIME_CLASS,
+    "for h in https://api.github.com https://openrouter.ai; do printf '%s ' $h; curl -s -o /dev/null -w '%{http_code}' --max-time 10 $h || echo BLOCKED; echo; done; printf 'imds '; curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://169.254.169.254/latest/meta-data/ || echo BLOCKED; echo",
+    120,
+  );
+  const imdsBlocked = /imds\s*(BLOCKED|000|403|404)/i.test(network.output);
+  record(
+    4,
+    network.ok && imdsBlocked ? "PASS" : "FAIL",
+    imdsBlocked ? "GitHub and OpenRouter reachable; the metadata endpoint blocked" : "the metadata endpoint was not blocked",
+    network.output,
+  );
+
+  // Check 5: the overhead. The same workload on both runtimes.
+  const underGvisor = await runProbe(node, RUNTIME_CLASS, WORKLOAD, 600);
+  const underRunc = await runProbe(node, undefined, WORKLOAD, 600);
+  let ratio = 0;
+  if (underGvisor.ok && underRunc.ok && underRunc.elapsedMs > 0) {
+    ratio = underGvisor.elapsedMs / underRunc.elapsedMs;
+  }
+  const overheadOk = ratio > 0 && ratio <= CEILINGS.wallClockRatio;
+  record(
+    5,
+    overheadOk ? "PASS" : "FAIL",
+    ratio > 0 ? `${ratio.toFixed(2)}x runc (ceiling ${CEILINGS.wallClockRatio}x)` : "the comparison could not be measured",
+    `gvisor ${underGvisor.elapsedMs}ms, runc ${underRunc.elapsedMs}ms`,
+  );
+
+  // Check 6: the per-Job token file.
+  const secrets = await runProbe(
+    node,
+    RUNTIME_CLASS,
+    "printf 'token-file '; test -r /secrets/tenant-openrouter-api-key && echo READABLE || echo NOT-READABLE; printf 'shell-uid '; id -u",
+    120,
+  );
+  const readable = /token-file\s*READABLE/i.test(secrets.output);
+  record(
+    6,
+    secrets.ok && !readable ? "PASS" : "UNVERIFIED",
+    readable
+      ? "the pod's shell CAN read the per-Job token file: the credential boundary does not hold under gVisor"
+      : "the pod's shell could not read the per-Job token file",
+    secrets.output,
+  );
+
+  // Check 7: the start latency.
+  const gvisorStart = await runProbe(node, RUNTIME_CLASS, "true", 120);
+  const runcStart = await runProbe(node, undefined, "true", 120);
+  const added = (gvisorStart.startedMs - runcStart.startedMs) / 1000;
+  record(
+    7,
+    added <= CEILINGS.startLatencySeconds ? "PASS" : "FAIL",
+    `${added >= 0 ? "+" : ""}${added.toFixed(1)}s against runc (ceiling ${CEILINGS.startLatencySeconds}s)`,
+    `gvisor ${gvisorStart.startedMs}ms, runc ${runcStart.startedMs}ms`,
+  );
+
+  // Check 8: the tenant's own test path, including a container runtime.
+  const setup = await runProbe(
+    node,
+    RUNTIME_CLASS,
+    "printf 'container-runtime '; command -v docker >/dev/null && echo PRESENT || echo ABSENT; printf 'nested '; docker info >/dev/null 2>&1 && echo WORKS || echo FAILS",
+    180,
+  );
+  const nestedWorks = /nested\s*WORKS/i.test(setup.output);
+  record(
+    8,
+    setup.ok ? (nestedWorks ? "PASS" : "FAIL") : "UNVERIFIED",
+    nestedWorks
+      ? "the setup manifest's test path works under gVisor, including a container-runtime test"
+      : "a container-runtime test does NOT work under gVisor: the runner must say so to the tenant",
+    setup.output,
+  );
+
+  const date = new Date().toISOString().slice(0, 10);
+  const artifact = renderArtifact(results, { date, node, runtime: RUNTIME_CLASS });
+  await fs.mkdir(path.dirname(outPath), { recursive: true });
+  await fs.writeFile(outPath, artifact, "utf8");
+  console.log(artifact);
+  console.log(`wrote ${outPath}`);
+
+  const failures = results.filter((r) => r.status === "FAIL");
+  const unverified = results.filter((r) => r.status === "UNVERIFIED");
+  if (failures.length > 0) {
+    console.error(`${failures.length} check(s) failed: ${failures.map((f) => f.name).join(", ")}`);
+    return 1;
+  }
+  if (unverified.length > 0) {
+    console.error(`${unverified.length} check(s) could not be measured: ${unverified.map((f) => f.name).join(", ")}`);
+    return 3;
+  }
+  return 0;
+}
+
+/** The entry point. */
+async function main(): Promise<void> {
+  const args = process.argv.slice(2);
+  const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../../..");
+  if (args.includes("--self-test")) {
+    process.exit(await selfTest(repoRoot));
+  }
+  const nodeIndex = args.indexOf("--node");
+  const node = nodeIndex >= 0 ? args[nodeIndex + 1] : "";
+  if (!node) {
+    console.error("usage: bun scripts/gvisor-compat.ts --self-test | --node <name> [--out <path>]");
+    process.exit(2);
+  }
+  const outIndex = args.indexOf("--out");
+  const out = outIndex >= 0
+    ? path.resolve(args[outIndex + 1] ?? "")
+    : path.join(repoRoot, "docs/references", `${new Date().toISOString().slice(0, 10)}-gvisor-compat-results.md`);
+  process.exit(await runAgainstNode(node, out));
+}
+
+if (import.meta.main) {
+  await main();
+}

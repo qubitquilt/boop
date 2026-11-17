@@ -1,0 +1,120 @@
+# The isolation gate (BOOP-566, BOOP-568).
+#
+# Two things, one job each in the same file because they are the same
+# subject: the runner's sandbox.
+#
+# 1. The manifests render. `apps/k8s/` had no CI job at all: a broken
+#    manifest reached the cluster through ArgoCD, where a failed sync
+#    is a production incident. The job renders the base and the
+#    overlay, and asserts the gVisor RuntimeClass exists with its
+#    handler and its node selection.
+#
+# 2. The compatibility script's contract holds. The node-dependent
+#    checks are a maintainer session against the cluster; this job
+#    runs the script's self-test, which checks the check list, the
+#    artifact shape, and that the ceilings in the script are the
+#    ceilings in the documentation. A ceiling that lives in only one
+#    of the two places is a ceiling nobody reads.
+#
+# The renderer is kustomize, pinned to an exact version and run
+# through `go run`, the same shape the api-drift job uses for its
+# codegen. The runner pods have Go and network access to the module
+# proxy; they do not ship kustomize or kubectl.
+
+name: isolation-gate
+
+on:
+  pull_request:
+    paths:
+      - 'apps/k8s/**'
+      - 'apps/runner/scripts/gvisor-compat.ts'
+      - 'chart/**'
+      - 'docs/infrastructure.md'
+      - '.github/workflows/isolation-gate.yaml'
+  push:
+    branches: [main]
+    paths:
+      - 'apps/k8s/**'
+      - 'apps/runner/scripts/gvisor-compat.ts'
+      - 'chart/**'
+      - 'docs/infrastructure.md'
+      - '.github/workflows/isolation-gate.yaml'
+
+concurrency:
+  group: isolation-gate-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+
+jobs:
+  manifests:
+    name: k8s manifests render
+    runs-on: boop-runner-set
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: apps/receiver/go.mod
+          cache-dependency-path: apps/receiver/go.sum
+
+      # The base and the overlay both have to render. A kustomization
+      # that names a missing resource fails here instead of at the
+      # next ArgoCD sync.
+      - name: Render the base manifests
+        run: go run sigs.k8s.io/kustomize/kustomize/v5@v5.4.3 build apps/k8s/base > /tmp/boop-base.yaml
+
+      - name: Render the pugquilt overlay
+        run: go run sigs.k8s.io/kustomize/kustomize/v5@v5.4.3 build apps/k8s/overlays/pugquilt > /tmp/boop-pugquilt.yaml
+
+      # BOOP-566: the gVisor RuntimeClass, its handler, and the node
+      # selection that lands a runner Job on a node that accepts the
+      # shim. A class without the selection would let a pod land on a
+      # node with no runsc, and the review would sit pending.
+      - name: Assert the gvisor RuntimeClass
+        run: |
+          set -euo pipefail
+          rendered=/tmp/boop-base.yaml
+          grep -q '^kind: RuntimeClass$' "$rendered" || { echo "the gvisor RuntimeClass is missing" >&2; exit 1; }
+          grep -q '^handler: runsc$' "$rendered" || { echo "the RuntimeClass does not name the runsc handler" >&2; exit 1; }
+          grep -q 'boop.qubitquilt.dev/gvisor: "true"' "$rendered" || { echo "the RuntimeClass carries no node selection" >&2; exit 1; }
+
+      # BOOP-566 / BOOP-567: the receiver reads the isolation flag,
+      # the runtime class and the node selection from the ConfigMap
+      # and the Deployment passes them through. The flag ships off.
+      - name: Assert the isolation wiring
+        run: |
+          set -euo pipefail
+          rendered=/tmp/boop-base.yaml
+          for key in BOOP_RUNNER_ISOLATION BOOP_RUNNER_RUNTIME_CLASS BOOP_RUNNER_NODE_SELECTOR; do
+            grep -q "name: ${key}" "$rendered" || { echo "the receiver Deployment does not carry ${key}" >&2; exit 1; }
+          done
+          grep -q 'BOOP_RUNNER_ISOLATION: "0"' "$rendered" || { echo "the isolation flag does not ship off" >&2; exit 1; }
+
+      # The overlay is what the live cluster runs. It has to carry
+      # the same class, or the cluster would run a different shape
+      # than the base the repository documents.
+      - name: Assert the overlay carries the class
+        run: |
+          set -euo pipefail
+          grep -q '^kind: RuntimeClass$' /tmp/boop-pugquilt.yaml || { echo "the overlay drops the RuntimeClass" >&2; exit 1; }
+          grep -q '^handler: runsc$' /tmp/boop-pugquilt.yaml || { echo "the overlay drops the runsc handler" >&2; exit 1; }
+
+  compat:
+    name: gvisor compatibility contract
+    runs-on: boop-runner-set
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.3.14
+
+      # BOOP-568: the script's own contract. The cluster run is a
+      # maintainer session; this is what keeps the script and the
+      # documented ceilings from drifting apart between two runs.
+      - name: Run the compatibility self-test
+        working-directory: apps/runner
+        run: bun scripts/gvisor-compat.ts --self-test
