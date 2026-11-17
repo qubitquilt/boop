@@ -183,7 +183,7 @@ export default function SetupSettingsPage(props: {
                   setStatus(null);
                 }}
                 spellCheck={false}
-                className="min-h-80 w-full resize-y rounded-sm border border-input bg-background p-3 font-mono text-sm leading-relaxed text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="min-h-80 w-full resize-y rounded-sm border border-input bg-background p-3 font-mono text-sm leading-relaxed text-foreground focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring"
               />
             </div>
           ) : null}

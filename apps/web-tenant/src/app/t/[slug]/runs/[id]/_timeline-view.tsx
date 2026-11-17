@@ -9,6 +9,7 @@ import {
   CircleIcon,
   XIcon,
   ExecutionTrace,
+  LoadMoreButton,
   Trace,
   TraceCollapsible,
   TraceCollapsibleContent,
@@ -133,7 +134,7 @@ export function TimelineView({ eventsUrl, running, stages }: { eventsUrl: string
       </Trace>
       <ExecutionTrace events={unmatched} includeStages runActive={running} renderDetail={(event) => <SpanDetail eventsUrl={eventsUrl} event={event} running={running} />} />
       {stages.length === 0 && events.length === 0 && !error ? <p className="m-0 text-muted-foreground">No activity recorded for this run.</p> : null}
-      {hasMore ? <button type="button" className="w-fit rounded-md border border-input px-3 py-2 text-sm focus-visible:ring-3 focus-visible:ring-ring/50" onClick={loadMore}>Load more activity</button> : null}
+      {hasMore ? <LoadMoreButton onClick={loadMore}>Load more activity</LoadMoreButton> : null}
     </div>
   );
 }

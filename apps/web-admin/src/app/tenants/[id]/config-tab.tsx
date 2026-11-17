@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import type { components } from "@boop/api-client";
-import { Button, Input, Surface, SurfaceHeaderTitle } from "@boop/ui";
+import { Button, Input, Surface, SurfaceHeaderTitle, TextArea } from "@boop/ui";
 import { useAdminApi } from "../../../lib/admin-api-client";
 import { useApiData } from "../../../lib/use-api-data";
 
@@ -190,7 +190,7 @@ function FieldEditor({
           </code>{" "}
           document (JSON)
         </span>
-        <textarea
+        <TextArea
           value={text}
           rows={12}
           onChange={(e) => {
@@ -198,7 +198,7 @@ function FieldEditor({
             setSaved(false);
           }}
           spellCheck={false}
-          className="min-h-[220px] resize-y rounded-sm border bg-muted px-3 py-2.5 font-mono text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+          className="min-h-[220px] px-3 py-2.5 font-mono"
         />
       </label>
       <label className="mt-4 flex max-w-2xl flex-col gap-1">

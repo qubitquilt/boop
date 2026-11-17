@@ -9,6 +9,7 @@ import {
 import {
   Button,
   Label,
+  TextArea,
   Select,
   SelectContent,
   SelectGroup,
@@ -52,8 +53,9 @@ type PreviewResponse = {
 
 const FIELD = "flex flex-col gap-1";
 const LABEL_TEXT = "text-xs tracking-wider text-muted-foreground uppercase";
-const TEXTAREA =
-  "resize-y rounded-sm border bg-muted px-2.5 py-1.5 text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50";
+// BOOP-543: the shared TextArea carries the focus ring, so the three
+// textareas in the two consoles cannot drift apart.
+const TEXTAREA = "px-2.5 py-1.5";
 
 export function PersonaPreviewInner() {
   const api = useAdminApi();
@@ -142,7 +144,7 @@ export function PersonaPreviewInner() {
 
         <div className={FIELD}>
           <Label htmlFor="preview-walkthrough" className={LABEL_TEXT}>Walkthrough</Label>
-          <textarea
+          <TextArea
             value={walkthrough}
             onChange={(e) => setWalkthrough(e.target.value)}
             rows={4}
@@ -153,7 +155,7 @@ export function PersonaPreviewInner() {
 
         <div className={FIELD}>
           <Label htmlFor="preview-diff" className={LABEL_TEXT}>Diff summary</Label>
-          <textarea
+          <TextArea
             value={diffSummary}
             onChange={(e) => setDiffSummary(e.target.value)}
             rows={3}
@@ -164,7 +166,7 @@ export function PersonaPreviewInner() {
 
         <div className={FIELD}>
           <Label htmlFor="preview-addendum" className={LABEL_TEXT}>Addendum (JSON, optional)</Label>
-          <textarea
+          <TextArea
             value={addendum}
             onChange={(e) => setAddendum(e.target.value)}
             rows={2}

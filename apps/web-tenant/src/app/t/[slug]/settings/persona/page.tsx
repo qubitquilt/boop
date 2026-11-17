@@ -18,6 +18,7 @@ import {
   Skeleton,
   Surface,
   SurfaceHeaderTitle,
+  TextArea,
   XIcon,
 } from "@boop/ui";
 import { cn } from "@boop/ui/lib/utils";
@@ -443,12 +444,12 @@ export default function PersonaSettingsPage(props: {
                   {notesLen}/{MAX_NOTES}
                 </span>
               </legend>
-              <textarea
+              <TextArea
                 value={addendum.notes ?? ""}
                 onChange={(e) => patchAddendum({ notes: e.target.value })}
                 rows={4}
                 aria-label="Notes"
-                className="w-full rounded-md border bg-muted p-2 text-sm text-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                className="w-full rounded-md p-2"
               />
             </fieldset>
 
