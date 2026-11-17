@@ -152,6 +152,22 @@ func truncate(s string, n int) string {
 	return s[:n]
 }
 
+// LegacyJobName is the run id the receiver used before BOOP-522:
+// boop-{owner}-{repo}-{pr}-{sha7}.
+//
+// It exists for one reason: a delivery that arrives after the
+// upgrade has to find the Job and the run row a pre-upgrade receiver
+// created, or the same pull request is reviewed twice. It is only
+// ever looked up, never used to name a new run.
+//
+// The legacy id carries no tenant, because the legacy identity had
+// none either: two tenants reviewing one pull request shared a Job
+// name before the upgrade, and they share the lookup now.
+func LegacyJobName(owner, repo string, pr int, sha string) string {
+	raw := fmt.Sprintf("boop-%s-%s-%d-%s", owner, repo, pr, ShortSHA(sha))
+	return jobNameSanitizer.ReplaceAllString(strings.ToLower(raw), "-")
+}
+
 // CountRunsForCoordinate returns the number of runs recorded for a
 // coordinate: the tenant's, the repository's, the pull request's and
 // the facet's.

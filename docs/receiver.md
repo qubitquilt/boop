@@ -663,6 +663,13 @@ label rather than a name prefix, and the active-review check filters
 by the facet label: a coding run on a pull request is not a review of
 it.
 
+**The upgrade window.** A Job and a `runs` row created before
+BOOP-522 still carry the old id, `boop-{owner}-{repo}-{pr}-{sha7}`.
+A delivery that arrives after the deployment looks that id up as
+well, so a redelivery finds the pre-upgrade run instead of reviewing
+the same pull request a second time. The legacy id is only ever
+looked up: it never names a new run.
+
 ## Review Job (`jobbuilder.go`)
 
 There is no YAML template. `internal/webhook/jobbuilder.go` builds

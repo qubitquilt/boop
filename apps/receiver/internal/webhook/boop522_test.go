@@ -55,6 +55,9 @@ func TestBOOP522_TheJobCarriesTheTenantAndTheFacet(t *testing.T) {
 	if got := job.Spec.Template.Labels["boop/facet"]; got != store.ProfileReview {
 		t.Errorf("the pod's boop/facet label = %q, want %q", got, store.ProfileReview)
 	}
+	if got := job.Spec.Template.Labels["boop/tenant"]; got != "acme" {
+		t.Errorf("the pod's boop/tenant label = %q, want acme", got)
+	}
 }
 
 // BOOP-522: a Job of another facet is not an active review of the
