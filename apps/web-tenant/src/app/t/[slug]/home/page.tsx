@@ -207,7 +207,7 @@ export default async function TenantHome(props: {
                       <li key={key} className="py-3 first:pt-0 last:pb-0">
                         <Link
                           href={`/t/${encodeURIComponent(slug)}/prs/${encodeURIComponent(pr.owner)}/${encodeURIComponent(pr.repo)}/${pr.pr_number}`}
-                          className="flex min-w-0 flex-col gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          className="flex min-w-0 flex-col gap-2 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring"
                         >
                           <span className="line-clamp-2 text-sm font-medium text-foreground hover:text-primary">
                             {pr.title || key}

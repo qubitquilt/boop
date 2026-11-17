@@ -62,7 +62,7 @@ export function WorkspaceSwitcher({
           data-testid="boop-workspace-switcher"
           aria-label={`Switch workspace. Current workspace: ${currentName}`}
           data-boop-touch
-          className="flex h-12 w-full min-w-0 items-center gap-2 rounded-sm px-2 text-left hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="flex h-12 w-full min-w-0 items-center gap-2 rounded-sm px-2 text-left hover:bg-accent focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring"
         >
           <Mark />
           <span

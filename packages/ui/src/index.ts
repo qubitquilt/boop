@@ -36,6 +36,9 @@ export * from "./stage-timeline";
 export * from "./stage-timeline/live";
 export * from "./stage-timeline/use-execution-events";
 export * from "./stage-timeline/execution-trace";
+// BOOP-543: the "load more" control both consoles render under a long
+// list. One component, so its focus ring cannot drift between them.
+export * from "./load-more-button";
 
 // BOOP-419: the theme layer and the class utility.
 //

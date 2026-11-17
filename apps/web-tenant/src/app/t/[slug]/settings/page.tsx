@@ -109,7 +109,7 @@ export default async function SettingsIndexPage(props: {
                 <Link
                   key={section.href}
                   href={`${base}/${section.href}`}
-                  className="group flex min-h-16 flex-col justify-center gap-0.5 py-3 first:pt-0 last:pb-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="group flex min-h-16 flex-col justify-center gap-0.5 py-3 first:pt-0 last:pb-0 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring"
                 >
                   <strong className="text-sm font-medium text-foreground group-hover:text-primary">
                     {section.title}
