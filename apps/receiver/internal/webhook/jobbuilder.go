@@ -258,6 +258,12 @@ func buildJob(v templateVars, namespace string) (*batchv1.Job, error) {
 	// "first review" — the tight end. The runner receives the same
 	// value as BOOP_JOB_DEADLINE_SECS.
 	deadline := effectiveJobDeadlineSecs(v)
+	// BOOP-538: the profile's deadline overrides the receiver's
+	// default. Zero means the profile does not carry one, which
+	// is the review profile's own value today.
+	if v.Profile.JobDeadlineSeconds > 0 {
+		deadline = int64(v.Profile.JobDeadlineSeconds)
+	}
 
 	// BOOP-30: the tenant's pod-spec overrides. The image and
 	// resource docs are parsed here (not inlined as env vars) —
@@ -265,6 +271,12 @@ func buildJob(v templateVars, namespace string) (*batchv1.Job, error) {
 	// fall back to the receiver defaults, never fail the submit.
 	jobImage := tenantRunnerImage(v.Image, v.RunnerImage)
 	tenantRequests, tenantLimits, _ := tenantRunnerResources(v.RunnerResources)
+	// BOOP-538: the profile's resource class is the platform's
+	// envelope. The tenant's own override is applied after it, so
+	// a tenant that tuned its envelope still wins.
+	if len(tenantRequests) == 0 && len(tenantLimits) == 0 {
+		tenantRequests, tenantLimits = profileResources(v.Profile.ResourceClass)
+	}
 	// Keep the Job token's lifetime in sync with the (possibly
 	// overridden) deadline — see mintJobToken below.
 	//
@@ -649,6 +661,35 @@ func providerVolumeFor(hasProvider bool, jobName string) []corev1.Volume {
 			},
 		},
 	}}
+}
+
+// profileResources resolves a profile's resource class into the
+// envelope the Job asks for (BOOP-538).
+//
+// The classes are the platform's own. "standard" is what the receiver
+// asks for today; an unknown class falls back to it rather than
+// failing the submit, because a profile that names a class the
+// receiver does not know must not take the reviews down.
+func profileResources(class string) (corev1.ResourceList, corev1.ResourceList) {
+	switch class {
+	case "large":
+		return corev1.ResourceList{
+			corev1.ResourceCPU:    resourceMustParse("1"),
+			corev1.ResourceMemory: resourceMustParse("2Gi"),
+		}, corev1.ResourceList{
+			corev1.ResourceCPU:    resourceMustParse("2"),
+			corev1.ResourceMemory: resourceMustParse("4Gi"),
+		}
+	default:
+		return corev1.ResourceList{}, corev1.ResourceList{}
+	}
+}
+
+// resourceMustParse parses a quantity the profile table carries as a
+// string. The values are the platform's own, so a parse failure is a
+// programming error rather than input.
+func resourceMustParse(value string) resource.Quantity {
+	return resource.MustParse(value)
 }
 
 // priorityClassNameOrEmpty returns the typed Job

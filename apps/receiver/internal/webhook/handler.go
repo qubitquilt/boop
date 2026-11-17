@@ -2217,6 +2217,14 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 	res.JobName = jobName
 	res.ParentRunID = args.parentRunID
 
+	// BOOP-538: the runner profile. An unknown profile is refused
+	// here, before a Job is built: the receiver does not build a Job
+	// it cannot describe.
+	profile, perr := h.resolveProfile(ctx, store.ProfileReview)
+	if perr != nil {
+		return res, perr
+	}
+
 	job, err := buildJob(templateVars{
 		Owner:             args.owner,
 		Repo:              args.repo,
@@ -2255,6 +2263,8 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		// the Job, turning the flag on would route nothing — the
 		// runner has no table to match the diff against.
 		ModelRoutingJSON: h.cfg.ModelRoutingJSON,
+		// BOOP-538: the resolved profile.
+		Profile: profile,
 		// BOOP-15: tenant PVC. Empty when the
 		// tenant_repo row is missing or not ready;
 		// the buildJob helper swaps in the legacy
@@ -2673,6 +2683,12 @@ type templateVars struct {
 	// the receiver's defaults.
 	RunnerImage     string
 	RunnerResources string
+	// Profile is the resolved runner profile (BOOP-538). Its
+	// deadline and its resource class override the receiver's
+	// defaults; the tenant's own override still wins over both.
+	// The zero value means "no profile", which keeps the
+	// receiver's defaults.
+	Profile store.Profile
 	// BOOP-40: the tenant's decrypted OpenRouter key
 	// (KMS envelope in tenant_secrets). Empty = no BYOK
 	// key stored; the platform key (the mounted Secret
@@ -2693,6 +2709,16 @@ type templateVars struct {
 	// path until the cutover.
 	ProviderConfigJSON string
 	ProviderKey        string
+	// BOOP-566 / BOOP-567: the runner's isolation. RuntimeClass is the
+	// RuntimeClass the pod runs under (empty = the cluster default) and
+	// NodeSelector lands the pod on a node that accepts the shim.
+	//
+	// Both are set together, and only when the isolation flag is on. A
+	// runtime class with no node behind it leaves the review pending
+	// forever, which reads as a product failure rather than as a
+	// missing prerequisite.
+	RuntimeClass string
+	NodeSelector map[string]string
 }
 
 // resolveFeatureFlagsForSubmit resolves the tenant's
