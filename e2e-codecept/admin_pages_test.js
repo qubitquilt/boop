@@ -192,9 +192,11 @@ Scenario("the patterns tab rolls up signatures and links one back to Runs", asyn
   });
   await seeTextLoose(
     I,
-    "Filtered to retrospectives carrying kill-filter.over-reject.no-anchor.",
+    "Filtered to the retrospectives with observations, the ones that can carry kill-filter.over-reject.no-anchor.",
   );
-  // Only rows with observations survive the signature filter.
+  // Only rows with observations survive the filter. The narrow is by
+  // observation count, not by signature: the Runs payload carries no
+  // signature mapping.
   await I.usePlaywrightTo("the unobserved row is gone", async ({ page }) => {
     await page
       .getByText("higharc/product#23929")
