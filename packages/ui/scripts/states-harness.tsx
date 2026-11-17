@@ -40,6 +40,7 @@ import {
   Input,
   KpiCard,
   Label,
+  LoadMoreButton,
   PageContainer,
   PrStatusBadge,
   RunStatusBadge,
@@ -63,6 +64,7 @@ import {
   TableRow,
   Tabs,
   Tag,
+  TextArea,
   TagFilter,
   TenantStatusBadge,
   ThemeToggle,
@@ -70,6 +72,12 @@ import {
   TimeSeriesChart,
   ToggleGroup,
   ToggleGroupItem,
+  Trace,
+  TraceCollapsible,
+  TraceCollapsibleContent,
+  TraceCollapsibleTrigger,
+  TraceDescription,
+  TraceTitle,
 } from "../src";
 import {
   Dialog,
@@ -244,6 +252,21 @@ function StatesPage() {
       <Section title="Input and FormField" note="default, disabled, error; label, help and error wiring.">
         <Demo label="default">
           <Input placeholder="Filter runs" defaultValue="" />
+        </Demo>
+        {/* The multi-line field of the persona and tenant-config pages.
+            Its ring is the house signature, so the gate measures it
+            here. The field carries a value: an empty textarea has no
+            text node for the contrast check to read, and an
+            unmeasurable case is a blind spot the gate reports as a
+            failure. It sits near the top of the page because the
+            gate audits the viewport it has. */}
+        <Demo label="textarea">
+          <TextArea
+            rows={3}
+            aria-label="Notes"
+            defaultValue="The reviewer should know about the retry budget."
+            className="w-72"
+          />
         </Demo>
         <Demo label="disabled">
           <Input placeholder="Disabled" disabled />
@@ -511,9 +534,69 @@ function StatesPage() {
         />
       </Section>
 
-      <Section title="StageTimeline" note="passed, running, unknown; the running state pulses, and must stop under reduced motion.">
+      <Section
+        title="StageTimeline"
+        note="passed, running, unknown; the running state pulses, and must stop under reduced motion."
+      >
         <div className="w-full min-w-0">
           <StageTimeline stages={STAGES} startedAt="2026-11-04T10:00:00Z" endedAt="2026-11-04T10:01:00Z" />
+        </div>
+      </Section>
+
+      {/*
+        BOOP-544: the shapes whose focus rings failed on 2026-11-16.
+        The harness held no stage row, no disclosure and no "load more"
+        control, so the gates measured nothing about them. Each shape
+        the product ships is here now, mounted for real.
+      */}
+      <Section
+        title="Trace disclosure"
+        note="the stage row of the run timeline, in both consoles. Its trigger is the control the gates measure."
+      >
+        <div className="w-full min-w-0">
+          <Trace>
+            <TraceCollapsible defaultOpen>
+              <TraceCollapsibleTrigger>
+                <TraceTitle>Review</TraceTitle>
+                <TraceDescription>12 lenses, 3 findings</TraceDescription>
+              </TraceCollapsibleTrigger>
+              <TraceCollapsibleContent>
+                <TraceDescription>
+                  The stage passed. Its exit criteria were met by the
+                  deterministic checks.
+                </TraceDescription>
+              </TraceCollapsibleContent>
+            </TraceCollapsible>
+          </Trace>
+        </div>
+      </Section>
+
+      <Section
+        title="Load more"
+        note="the pagination control under a long list, in both consoles."
+      >
+        <LoadMoreButton onClick={() => {}}>Load more activity</LoadMoreButton>
+      </Section>
+
+      <Section
+        title="Card action"
+        note="the action inside a card header, which is its own focusable shape."
+      >
+        <div className="w-full min-w-0">
+          <Surface
+            header={
+              <SurfaceHeaderTitle title="Repository" />
+            }
+          >
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-[length:var(--boop-font-size-sm)] text-muted-foreground">
+                qubitquilt/boop
+              </p>
+              <Button variant="secondary" size="sm" onClick={() => {}}>
+                Configure
+              </Button>
+            </div>
+          </Surface>
         </div>
       </Section>
 
