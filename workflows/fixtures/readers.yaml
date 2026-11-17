@@ -1,0 +1,324 @@
+# The readers' shared corpus (BOOP-535).
+#
+# Two programs read a workflow definition. The receiver's reader
+# (apps/receiver/internal/workflow/definition.go) reads the
+# workflow-level fields, and the runner's schema
+# (apps/runner/src/lib/definition.schema.ts) reads the whole document.
+# This file is the corpus both are held to: the runner's contract test
+# reads it, and so does the receiver's reader test.
+#
+# workflow_fields: the fields both readers read. One verdict, and both
+# readers have to give it. A case one reader accepts and the other
+# refuses is a contract that drifted.
+#
+# runner_fields: the fields only the runner reads (the stages and the
+# goal's criteria). The receiver's reader does not read them at all, so
+# it accepts every one of them; only the runner's schema is held to
+# these.
+#
+# This file is not a definition. The contract test skips this directory
+# when it walks the definitions, because the documents below are
+# deliberately malformed.
+
+workflow_fields:
+  - name: a definition both readers accept
+    expect: accept
+    document: |
+      workflow: contract-check
+      version: 1
+      runner_profile: review
+      entry: only-stage
+      deadline: 72h
+      goal:
+        deliverable: thing
+        criteria:
+          - dimension: code-correctness
+            primitive: noul
+            question: Is the change correct?
+      stages:
+        - id: only-stage
+          deliverable: thing
+      dispatch:
+        - workflow: triage
+
+  - name: a compound deadline
+    expect: accept
+    document: |
+      workflow: contract-check
+      version: 1
+      runner_profile: review
+      entry: only-stage
+      deadline: 1h30m
+      goal:
+        deliverable: thing
+        criteria:
+          - dimension: code-correctness
+            primitive: noul
+            question: Is the change correct?
+      stages:
+        - id: only-stage
+          deliverable: thing
+      dispatch:
+        - workflow: triage
+
+  - name: a deadline with a fraction
+    expect: accept
+    document: |
+      workflow: contract-check
+      version: 1
+      runner_profile: review
+      entry: only-stage
+      deadline: 1.5h
+      goal:
+        deliverable: thing
+        criteria:
+          - dimension: code-correctness
+            primitive: noul
+            question: Is the change correct?
+      stages:
+        - id: only-stage
+          deliverable: thing
+      dispatch:
+        - workflow: triage
+
+  - name: a deadline of zero is not a budget
+    expect: reject
+    document: |
+      workflow: contract-check
+      version: 1
+      runner_profile: review
+      entry: only-stage
+      deadline: 0h
+      goal:
+        deliverable: thing
+        criteria:
+          - dimension: code-correctness
+            primitive: noul
+            question: Is the change correct?
+      stages:
+        - id: only-stage
+          deliverable: thing
+      dispatch:
+        - workflow: triage
+
+  - name: a deadline that is not a duration
+    expect: reject
+    document: |
+      workflow: contract-check
+      version: 1
+      runner_profile: review
+      entry: only-stage
+      deadline: seven days
+      goal:
+        deliverable: thing
+        criteria:
+          - dimension: code-correctness
+            primitive: noul
+            question: Is the change correct?
+      stages:
+        - id: only-stage
+          deliverable: thing
+      dispatch:
+        - workflow: triage
+
+  - name: a workflow id that is not a token
+    expect: reject
+    document: |
+      workflow: Not A Token
+      version: 1
+      runner_profile: review
+      entry: only-stage
+      deadline: 72h
+      goal:
+        deliverable: thing
+        criteria:
+          - dimension: code-correctness
+            primitive: noul
+            question: Is the change correct?
+      stages:
+        - id: only-stage
+          deliverable: thing
+      dispatch:
+        - workflow: triage
+
+  - name: a runner profile that is not a token
+    expect: reject
+    document: |
+      workflow: contract-check
+      version: 1
+      runner_profile: Review Profile
+      entry: only-stage
+      deadline: 72h
+      goal:
+        deliverable: thing
+        criteria:
+          - dimension: code-correctness
+            primitive: noul
+            question: Is the change correct?
+      stages:
+        - id: only-stage
+          deliverable: thing
+      dispatch:
+        - workflow: triage
+
+  - name: an entry that is not a token
+    expect: reject
+    document: |
+      workflow: contract-check
+      version: 1
+      runner_profile: review
+      entry: First Stage
+      deadline: 72h
+      goal:
+        deliverable: thing
+        criteria:
+          - dimension: code-correctness
+            primitive: noul
+            question: Is the change correct?
+      stages:
+        - id: only-stage
+          deliverable: thing
+      dispatch:
+        - workflow: triage
+
+  - name: a goal deliverable that is not a token
+    expect: reject
+    document: |
+      workflow: contract-check
+      version: 1
+      runner_profile: review
+      entry: only-stage
+      deadline: 72h
+      goal:
+        deliverable: Review Posted
+        criteria:
+          - dimension: code-correctness
+            primitive: noul
+            question: Is the change correct?
+      stages:
+        - id: only-stage
+          deliverable: thing
+      dispatch:
+        - workflow: triage
+
+  - name: no goal deliverable
+    expect: reject
+    document: |
+      workflow: contract-check
+      version: 1
+      runner_profile: review
+      entry: only-stage
+      deadline: 72h
+      goal:
+        criteria:
+          - dimension: code-correctness
+            primitive: noul
+            question: Is the change correct?
+      stages:
+        - id: only-stage
+          deliverable: thing
+      dispatch:
+        - workflow: triage
+
+  - name: a dispatch entry whose workflow is not a token
+    expect: reject
+    document: |
+      workflow: contract-check
+      version: 1
+      runner_profile: review
+      entry: only-stage
+      deadline: 72h
+      goal:
+        deliverable: thing
+        criteria:
+          - dimension: code-correctness
+            primitive: noul
+            question: Is the change correct?
+      stages:
+        - id: only-stage
+          deliverable: thing
+      dispatch:
+        - workflow: Triage
+
+  - name: a dispatch entry with no workflow
+    expect: reject
+    document: |
+      workflow: contract-check
+      version: 1
+      runner_profile: review
+      entry: only-stage
+      deadline: 72h
+      goal:
+        deliverable: thing
+        criteria:
+          - dimension: code-correctness
+            primitive: noul
+            question: Is the change correct?
+      stages:
+        - id: only-stage
+          deliverable: thing
+      dispatch:
+        - profile: triage
+
+  - name: a version below one
+    expect: reject
+    document: |
+      workflow: contract-check
+      version: 0
+      runner_profile: review
+      entry: only-stage
+      deadline: 72h
+      goal:
+        deliverable: thing
+        criteria:
+          - dimension: code-correctness
+            primitive: noul
+            question: Is the change correct?
+      stages:
+        - id: only-stage
+          deliverable: thing
+      dispatch:
+        - workflow: triage
+
+runner_fields:
+  - name: a stage's retry is not a policy
+    expect: reject
+    document: |
+      workflow: contract-check
+      version: 1
+      runner_profile: review
+      entry: only-stage
+      deadline: 72h
+      goal:
+        deliverable: thing
+        criteria:
+          - dimension: code-correctness
+            primitive: noul
+            question: Is the change correct?
+      stages:
+        - id: only-stage
+          deliverable: thing
+          retry: not-a-policy
+      dispatch:
+        - workflow: triage
+
+  - name: a criterion's threshold above one
+    expect: reject
+    document: |
+      workflow: contract-check
+      version: 1
+      runner_profile: review
+      entry: only-stage
+      deadline: 72h
+      goal:
+        deliverable: thing
+        criteria:
+          - dimension: code-correctness
+            primitive: noul
+            question: Is the change correct?
+            threshold: 1.4
+      stages:
+        - id: only-stage
+          deliverable: thing
+      dispatch:
+        - workflow: triage

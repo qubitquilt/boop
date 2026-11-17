@@ -29,10 +29,25 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"regexp"
 	"time"
 
 	"go.yaml.in/yaml/v3"
 )
+
+// tokenPattern is the schema's token shape.
+//
+// A token is lower-case letters, digits and hyphens, starting with a
+// letter or a digit. The reader applies the same rule the runner's
+// schema does, to every identifier it reads: the two readers are held
+// to one corpus (`workflows/fixtures/readers.yaml`), and a rule they
+// read differently is a contract that drifted.
+var tokenPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+
+// isToken reports whether the value is a token.
+func isToken(value string) bool {
+	return tokenPattern.MatchString(value)
+}
 
 // Definition is the receiver's view of a definition document.
 //
@@ -118,14 +133,23 @@ func ReadDefinition(raw []byte) (Definition, error) {
 	if doc.Workflow == "" {
 		return Definition{}, errors.New("the workflow definition has no workflow id")
 	}
+	if !isToken(doc.Workflow) {
+		return Definition{}, fmt.Errorf("the workflow definition's workflow id %q is not a token", doc.Workflow)
+	}
 	if doc.Version < 1 {
 		return Definition{}, fmt.Errorf("the workflow definition %q has no version", doc.Workflow)
 	}
 	if doc.RunnerProfile == "" {
 		return Definition{}, fmt.Errorf("the workflow definition %q has no runner_profile", doc.Workflow)
 	}
+	if !isToken(doc.RunnerProfile) {
+		return Definition{}, fmt.Errorf("the workflow definition %q has a runner_profile that is not a token", doc.Workflow)
+	}
 	if doc.Entry == "" {
 		return Definition{}, fmt.Errorf("the workflow definition %q has no entry", doc.Workflow)
+	}
+	if !isToken(doc.Entry) {
+		return Definition{}, fmt.Errorf("the workflow definition %q has an entry that is not a token", doc.Workflow)
 	}
 	if doc.Deadline == "" {
 		return Definition{}, fmt.Errorf("the workflow definition %q has no deadline", doc.Workflow)
@@ -140,6 +164,9 @@ func ReadDefinition(raw []byte) (Definition, error) {
 	if doc.Goal.Deliverable == "" {
 		return Definition{}, fmt.Errorf("the workflow definition %q has no goal deliverable", doc.Workflow)
 	}
+	if !isToken(doc.Goal.Deliverable) {
+		return Definition{}, fmt.Errorf("the workflow definition %q has a goal deliverable that is not a token", doc.Workflow)
+	}
 	definition := Definition{
 		Workflow:        doc.Workflow,
 		Version:         doc.Version,
@@ -151,6 +178,12 @@ func ReadDefinition(raw []byte) (Definition, error) {
 	for _, entry := range doc.Dispatch {
 		if entry.Workflow == "" {
 			return Definition{}, fmt.Errorf("the workflow definition %q has a dispatch entry with no workflow", doc.Workflow)
+		}
+		if !isToken(entry.Workflow) {
+			return Definition{}, fmt.Errorf("the workflow definition %q has a dispatch entry whose workflow %q is not a token", doc.Workflow, entry.Workflow)
+		}
+		if entry.Profile != "" && !isToken(entry.Profile) {
+			return Definition{}, fmt.Errorf("the workflow definition %q has a dispatch entry whose profile %q is not a token", doc.Workflow, entry.Profile)
 		}
 		definition.Dispatch = append(definition.Dispatch, DispatchEntry{
 			Workflow: entry.Workflow,

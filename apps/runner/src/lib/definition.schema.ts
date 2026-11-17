@@ -80,19 +80,116 @@ const TokenSchema = z
 const ThresholdSchema = z.number().gt(0).lte(1);
 
 /**
+ * The units Go's duration parser reads, in nanoseconds.
+ *
+ * The micro sign and the Greek mu are two different characters that
+ * both name a microsecond, and Go's parser reads both. The schema
+ * reads both too, so the two readers cannot disagree about a duration
+ * over a character neither of them can see.
+ */
+const DURATION_UNITS_IN_NS: Record<string, number> = {
+  ns: 1,
+  us: 1000,
+  "µs": 1000,
+  "μs": 1000,
+  ms: 1e6,
+  s: 1e9,
+  m: 6e10,
+  h: 3.6e12,
+};
+
+/**
+ * The longest duration Go's parser can hold.
+ *
+ * Go's duration is an int64 of nanoseconds, so the longest one it can
+ * read is 2^63-1 nanoseconds. The schema refuses a duration at or
+ * above 2^63, which is the same limit to within a nanosecond: the
+ * schema is never the more permissive of the two.
+ */
+const MAX_DURATION_NS = 9223372036854775808;
+
+/**
+ * The duration grammar, in the shape Go's `time.ParseDuration` reads.
+ *
+ * It is Go's own shape: a number, a unit, and as many of those as the
+ * duration carries. A compound duration is one duration with several
+ * components (`1h30m`), and the schema's README documents that form
+ * because the receiver's parser reads it.
+ */
+const DURATION_PATTERN =
+  /^[-+]?(([0-9]+(\.[0-9]*)?|\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+$/;
+
+/**
+ * A duration in nanoseconds, or null when the string is not one.
+ *
+ * It reads the way Go's parser reads: a number, then every letter
+ * that follows it (the unit), then the next component. The unit is
+ * all the letters there are, so `1ms` is a millisecond and not a
+ * minute followed by a second.
+ */
+function durationNs(value: string): number | null {
+  let rest = value.trim();
+  let sign = 1;
+  if (rest.startsWith("+")) {
+    rest = rest.slice(1);
+  } else if (rest.startsWith("-")) {
+    sign = -1;
+    rest = rest.slice(1);
+  }
+  if (rest === "") return null;
+  let total = 0;
+  while (rest !== "") {
+    const match = /^([0-9]*\.?[0-9]*)([a-zµμ]+)/.exec(rest);
+    if (!match) return null;
+    const [, number, unit] = match;
+    if (number === undefined || number === "" || number === ".") return null;
+    if (unit === undefined) return null;
+    const factor = DURATION_UNITS_IN_NS[unit];
+    if (factor === undefined) return null;
+    total += Number(number) * factor;
+    rest = rest.slice(match[0].length);
+  }
+  return sign * total;
+}
+
+/**
  * A duration, in the shape Go's `time.ParseDuration` reads.
  *
  * The receiver parses the workflow's deadline with Go's duration
- * parser, so the schema's shape is that parser's: a decimal number
- * with a unit suffix, and the units Go accepts (ns, us, µs, ms, s, m,
- * h). A definition that names a unit Go cannot read fails the
- * contract test rather than the receiver's boot.
+ * parser, so the schema's shape is that parser's: a number, a unit,
+ * and as many of those as the duration carries, with the units Go
+ * accepts (ns, us, µs, μs, ms, s, m, h). A definition that names a
+ * unit Go cannot read fails the contract test rather than the
+ * receiver's boot.
+ *
+ * The deadline is a budget, so the duration has to be more than zero.
+ * The receiver's reader refuses a deadline that is not, and the schema
+ * refuses it here too: a definition the contract test accepts is a
+ * definition the receiver reads.
  */
 const DurationSchema = z
   .string()
   .regex(
-    /^[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h)+$/,
-    "a duration like 72h or 90m (the units Go's time.ParseDuration reads)",
+    DURATION_PATTERN,
+    "a duration like 72h or 1h30m (the shape Go's time.ParseDuration reads)",
+  )
+  .refine(
+    (value) => {
+      const ns = durationNs(value);
+      // A string that is not a duration at all is the pattern's
+      // problem, and this check has nothing to say about it.
+      if (ns === null) return true;
+      return ns > 0;
+    },
+    "a deadline is a budget: it has to be more than zero",
+  )
+  .refine(
+    (value) => {
+      const ns = durationNs(value);
+      if (ns === null) return true;
+      return ns < MAX_DURATION_NS;
+    },
+    "a deadline has to fit in the longest duration the receiver can hold",
   );
 
 /** The fields every criterion carries. */

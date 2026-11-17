@@ -2271,6 +2271,16 @@ the definitions, and the contract test
 (`lib/definition.contract.test.ts`) validates every document in that
 directory, so a malformed definition fails the build rather than a Job.
 
+**The readers share one corpus.** The receiver's reader and the
+runner's schema are two implementations of one contract, and
+`workflows/fixtures/readers.yaml` is what holds both to it: the
+workflow-level cases carry one verdict that both readers have to
+give, and the runner's own cases carry the verdict only the runner's
+schema gives. The receiver's reader test reads the same file, so a
+rule one side reads differently fails the other side's test. The
+corpus does not remove the duplication; it makes a drift in either
+implementation visible.
+
 **The reader is lenient about the other side's fields.**
 `readStageFields` strips the workflow-level fields, so a definition
 carrying a malformed one still runs. The runner is not the component

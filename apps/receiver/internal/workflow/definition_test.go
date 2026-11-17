@@ -12,7 +12,50 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"go.yaml.in/yaml/v3"
 )
+
+// corpusCase is one case of the readers' shared corpus.
+type corpusCase struct {
+	Name     string `yaml:"name"`
+	Expect   string `yaml:"expect"`
+	Document string `yaml:"document"`
+}
+
+// readerCorpus is the shared corpus, as the file holds it.
+//
+// The workflow_fields cases are the fields both readers read: one
+// verdict, and both readers have to give it. The runner_fields cases
+// are the fields only the runner reads, so the receiver's reader does
+// not read them at all and accepts every one of them.
+type readerCorpus struct {
+	WorkflowFields []corpusCase `yaml:"workflow_fields"`
+	RunnerFields   []corpusCase `yaml:"runner_fields"`
+}
+
+// readCorpus reads the shared corpus.
+//
+// It is the same file the runner's contract test reads
+// (`apps/runner/src/lib/definition.contract.test.ts`), and it is what
+// keeps the two readers from drifting: a rule one side reads
+// differently fails the other side's test.
+func readCorpus(t *testing.T) readerCorpus {
+	t.Helper()
+	path := filepath.Join("..", "..", "..", "..", "workflows", "fixtures", "readers.yaml")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read the readers' corpus: %v", err)
+	}
+	var corpus readerCorpus
+	if err := yaml.Unmarshal(raw, &corpus); err != nil {
+		t.Fatalf("parse the readers' corpus: %v", err)
+	}
+	if len(corpus.WorkflowFields) == 0 {
+		t.Fatal("the readers' corpus has no case: the contract would ship untested")
+	}
+	return corpus
+}
 
 // sharedDigest is the digest both sides pin.
 //
@@ -282,6 +325,39 @@ deadline: 72h
 			}
 			if !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("the error does not name the problem (%q): %v", tc.want, err)
+			}
+		})
+	}
+}
+
+// TestBOOP535_TheReadersAgreeOnTheSharedCorpus holds the receiver's
+// reader to the corpus both readers are held to.
+//
+// The workflow-level fields are read by both readers, so one verdict
+// covers both: a case the receiver's reader accepts and the runner's
+// schema refuses is a contract that drifted. The stage-level fields
+// are the runner's alone, and the receiver's reader does not read
+// them, so it accepts every one of them.
+func TestBOOP535_TheReadersAgreeOnTheSharedCorpus(t *testing.T) {
+	corpus := readCorpus(t)
+	for _, tc := range corpus.WorkflowFields {
+		t.Run(tc.Name, func(t *testing.T) {
+			_, err := ReadDefinition([]byte(tc.Document))
+			if tc.Expect == "accept" {
+				if err != nil {
+					t.Errorf("the reader refused a definition the corpus says it accepts: %v", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Error("the reader accepted a definition the corpus says it refuses")
+			}
+		})
+	}
+	for _, tc := range corpus.RunnerFields {
+		t.Run(tc.Name, func(t *testing.T) {
+			if _, err := ReadDefinition([]byte(tc.Document)); err != nil {
+				t.Errorf("the reader refused a definition with a malformed runner field: %v", err)
 			}
 		})
 	}
