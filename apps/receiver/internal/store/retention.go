@@ -44,8 +44,12 @@ type RetentionResult struct {
 	Pruned     int64 // rows deleted by PruneRuns
 	Repaired   int64 // missing prs rows created by RepairMissingPRs
 	Tombstones int64 // expired blob tombstones deleted
-	Analyzed   bool  // true if ANALYZE runs ran this tick
-	DurationMS int64 // wall-clock time for the whole tick
+	// EventPayloads is the number of webhook event payloads whose
+	// window closed (BOOP-536). The rows and their facts stay;
+	// only the body is cleared.
+	EventPayloads int64
+	Analyzed      bool  // true if ANALYZE runs ran this tick
+	DurationMS    int64 // wall-clock time for the whole tick
 }
 
 // PruneRuns deletes runs whose started_at is older than
@@ -147,11 +151,25 @@ func (s *Store) RunRetention(ctx context.Context, retention, _ time.Duration) (R
 		res.Tombstones = prunedTombstones
 	}
 
+	// 5. The event log's payloads expire on their own window
+	// (BOOP-536). The facts around them do not: the event type,
+	// the subject, the tenant and the coordinates are what the
+	// routing table and the graph are built from. A failure here
+	// does not fail the tick — the next tick retries it, and the
+	// cost of a payload outliving its window is space, not
+	// correctness.
+	if prunedPayloads, err := s.PruneWebhookEventPayloads(ctx, time.Now().UTC()); err != nil {
+		slog.Warn("store: prune webhook event payloads failed", "err", err)
+	} else {
+		res.EventPayloads = int64(prunedPayloads)
+	}
+
 	res.DurationMS = time.Since(start).Milliseconds()
 	slog.Info("store: retention tick",
 		"pruned", res.Pruned,
 		"repaired_prs", res.Repaired,
 		"tombstones", res.Tombstones,
+		"event_payloads", res.EventPayloads,
 		"analyzed", res.Analyzed,
 		"duration_ms", res.DurationMS,
 	)
