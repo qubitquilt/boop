@@ -28,10 +28,53 @@ import (
 var ErrUnknownProfile = errors.New("store: unknown profile")
 
 // The profile names the platform ships.
+//
+// A profile's name is also the run's facet (BOOP-522): one axis, not
+// two. A facet names exactly one profile, and a profile names exactly
+// one facet, so a Job's name and its run's profile agree by
+// construction.
+//
+// Only `review` exists as a profile today. The rest are the runners
+// the factory phase adds (BOOP-565, BOOP-571 to BOOP-575). The list
+// is complete anyway, because the run identity's length budget is a
+// function of the facet: the budget has to hold for every facet the
+// platform may use, not only the ones that exist today.
 const (
 	// ProfileReview is the review runner's profile.
 	ProfileReview = "review"
+	// ProfileReviewAutofix is the auto-fix runner's profile
+	// (BOOP-565). It does not exist yet.
+	ProfileReviewAutofix = "review-autofix"
+	// ProfileTriage is the triage runner's profile (BOOP-571). It
+	// does not exist yet.
+	ProfileTriage = "triage"
+	// ProfilePlanning is the planning runner's profile (BOOP-572).
+	// It does not exist yet.
+	ProfilePlanning = "planning"
+	// ProfileCoding is the coding runner's profile (BOOP-573). It
+	// does not exist yet.
+	ProfileCoding = "coding"
+	// ProfileCodingForeman is the coding foreman's profile
+	// (BOOP-574). It does not exist yet.
+	ProfileCodingForeman = "coding-foreman"
+	// ProfileLearning is the learning runner's profile (BOOP-575).
+	// It does not exist yet.
+	ProfileLearning = "learning"
 )
+
+// Facets is every facet the platform may name.
+//
+// The order is the order the factory phase introduces them in, and
+// the longest one decides the run identity's length budget.
+var Facets = []string{
+	ProfileReview,
+	ProfileReviewAutofix,
+	ProfileTriage,
+	ProfilePlanning,
+	ProfileCoding,
+	ProfileCodingForeman,
+	ProfileLearning,
+}
 
 // The engines a profile may name.
 //

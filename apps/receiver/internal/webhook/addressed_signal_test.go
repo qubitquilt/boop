@@ -25,7 +25,7 @@ func seedAddressedSignalTenant(t *testing.T, h *Handler, tenant string) store.Ru
 		t.Fatalf("seed tenant %s: %v", tenant, err)
 	}
 	run := store.Run{
-		ID:             store.BuildJobName("acme", "boop", 7, "aaaaaaa") + "-" + tenant,
+		ID:             reviewJobName("acme", "acme", "boop", 7, "aaaaaaa", 0) + "-" + tenant,
 		Owner:          "acme",
 		Repo:           "boop",
 		PRNumber:       7,

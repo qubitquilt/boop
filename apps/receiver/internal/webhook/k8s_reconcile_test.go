@@ -658,7 +658,7 @@ func TestBOOP303_ReconcilerDefersPendingDispatchWhileAReviewIsInFlight(t *testin
 	settling := succeededReviewJob("acme", "boop", 7, coalesceOldSHA)
 	h := coalesceHandler(t,
 		settling,
-		activeReviewJob("acme", "boop", 7, runningSHA),
+		activeReviewJob("acme", "acme", "boop", 7, runningSHA),
 	)
 	seedCoalesceRun(t, h)
 	ctx := context.Background()
@@ -723,7 +723,7 @@ func TestBOOP303_ReconcilerDispatchesWhenNoReviewIsInFlight(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list jobs: %v", err)
 	}
-	want := store.BuildJobName("acme", "boop", 7, coalesceNewSHA)
+	want := reviewJobName("acme", "acme", "boop", 7, coalesceNewSHA, 0)
 	if len(jobs.Items) != 2 {
 		t.Fatalf("jobs = %d, want 2 (the terminal Job + one follow-up)", len(jobs.Items))
 	}
@@ -828,7 +828,7 @@ func TestReconcileJobsOnce_ReleasesTerminalLeasesBeforePendingDispatch(t *testin
 			if !released {
 				t.Error("the terminal Job's Lease was not released")
 			}
-			followup := store.BuildJobName("acme", "boop", 7, coalesceNewSHA)
+			followup := reviewJobName("acme", "acme", "boop", 7, coalesceNewSHA, 0)
 			if _, err := h.kube.BatchV1().Jobs("dev-tools").Get(ctx, followup, metav1.GetOptions{}); err != nil {
 				t.Errorf("the pending head must create follow-up Job %q in the same tick: %v", followup, err)
 			}
@@ -1106,7 +1106,7 @@ func TestBOOP438_SettledJobStillDispatchesPendingHead(t *testing.T) {
 	}
 	seedCoalesceTenant(t, h)
 	run := store.Run{
-		ID:             store.BuildJobName("acme", "boop", 7, coalesceOldSHA),
+		ID:             reviewJobName("acme", "acme", "boop", 7, coalesceOldSHA, 0),
 		Owner:          "acme",
 		Repo:           "boop",
 		PRNumber:       7,
@@ -1154,7 +1154,7 @@ func TestBOOP438_SettledJobStillDispatchesPendingHead(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list jobs: %v", err)
 	}
-	want := store.BuildJobName("acme", "boop", 7, coalesceNewSHA)
+	want := reviewJobName("acme", "acme", "boop", 7, coalesceNewSHA, 0)
 	found := false
 	for _, j := range jobs.Items {
 		if j.Name == want {

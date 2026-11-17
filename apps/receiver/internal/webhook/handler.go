@@ -339,8 +339,8 @@ type tenantRepoReader interface {
 // the store shape, not an abstraction — *store.Store satisfies it
 // directly, production leaves the Handler field nil and reads through
 // store, and only the tests that pin the fail-closed arms substitute
-// anything. The write half of the dedupe path (UpsertRun,
-// CountRerunJobsForSHA) stays on the concrete store: a failed write is
+// anything. The write half of the dedupe path (UpsertRun, the
+// coordinate count) stays on the concrete store: a failed write is
 // already fatal to the submission.
 type runReader interface {
 	GetRun(ctx context.Context, id string) (store.Run, error)
@@ -1320,7 +1320,7 @@ func (h *Handler) handlePullRequest(ctx context.Context, w http.ResponseWriter, 
 	client := h.ghClient.ClientFor(installationID)
 	// Check for duplicate before submitting a Job — otherwise a
 	// re-delivery of the same head SHA can schedule a second K8s Job.
-	if !h.claimWebhookJobSlot(ctx, delivery, pr.Owner, pr.Repo, pr.Number, pr.HeadSHA, w) {
+	if !h.claimWebhookJobSlot(ctx, delivery, tenantID, pr.Owner, pr.Repo, pr.Number, pr.HeadSHA, w) {
 		return
 	}
 	reviewNumber, previousHeadSHA, err := h.computeReviewNumber(ctx, client, pr.Owner, pr.Repo, pr.Number)
@@ -1540,7 +1540,7 @@ func (h *Handler) handleIssueComment(ctx context.Context, w http.ResponseWriter,
 	// Check for duplicate (active or succeeded) before submitting
 	// the Job — otherwise a same-SHA `@BoopPr review` schedules a
 	// second K8s Job that races with the first.
-	claimed, dupeStatus := h.claimJobSlot(ctx, delivery, ic.Owner, ic.Repo, pr.Number, pr.HeadSHA, w)
+	claimed, dupeStatus := h.claimJobSlot(ctx, delivery, tenantID, ic.Owner, ic.Repo, pr.Number, pr.HeadSHA, w)
 	if !claimed {
 		if dupeStatus == "active" || dupeStatus == "succeeded" {
 			h.replyDuplicateReview(ctx, client, delivery, ic.Owner, ic.Repo, pr.Number, pr.HeadSHA, dupeStatus)
@@ -1676,8 +1676,8 @@ func (h *Handler) checkJobSlot(ctx context.Context, jobName string) jobSlotStatu
 //
 // New callers (the BOOP-31 on-demand POST) prefer
 // checkJobSlot + their own response shape.
-func (h *Handler) claimJobSlot(ctx context.Context, delivery, owner, repo string, number int, headSHA string, w http.ResponseWriter) (bool, string) {
-	return h.claimJobSlotMode(ctx, delivery, owner, repo, number, headSHA, false, w)
+func (h *Handler) claimJobSlot(ctx context.Context, delivery, tenantID, owner, repo string, number int, headSHA string, w http.ResponseWriter) (bool, string) {
+	return h.claimJobSlotMode(ctx, delivery, tenantID, owner, repo, number, headSHA, false, w)
 }
 
 // claimWebhookJobSlot is the pull_request webhook sibling of
@@ -1686,13 +1686,17 @@ func (h *Handler) claimJobSlot(ctx context.Context, delivery, owner, repo string
 // a terminal canonical run row acks duplicate without creating a
 // Job, while a running or pending row keeps the crash-resume path
 // and a store error fails closed with 500.
-func (h *Handler) claimWebhookJobSlot(ctx context.Context, delivery, owner, repo string, number int, headSHA string, w http.ResponseWriter) bool {
-	claimed, _ := h.claimJobSlotMode(ctx, delivery, owner, repo, number, headSHA, true, w)
+func (h *Handler) claimWebhookJobSlot(ctx context.Context, delivery, tenantID, owner, repo string, number int, headSHA string, w http.ResponseWriter) bool {
+	claimed, _ := h.claimJobSlotMode(ctx, delivery, tenantID, owner, repo, number, headSHA, true, w)
 	return claimed
 }
 
-func (h *Handler) claimJobSlotMode(ctx context.Context, delivery, owner, repo string, number int, headSHA string, checkRunRow bool, w http.ResponseWriter) (bool, string) {
-	jobName := store.BuildJobName(owner, repo, number, headSHA)
+func (h *Handler) claimJobSlotMode(ctx context.Context, delivery, tenantID, owner, repo string, number int, headSHA string, checkRunRow bool, w http.ResponseWriter) (bool, string) {
+	// BOOP-522: the canonical name of the run. Attempt 0: this is
+	// the first run of this head SHA, and the canonical name has to
+	// stay computable, because it is how a redelivery finds the run
+	// it would otherwise duplicate.
+	jobName := store.BuildJobName(reviewIdentity(tenantID, owner, repo, number, headSHA, 0))
 	jobStatus, err := h.jobStatus(ctx, jobName)
 	if err != nil {
 		h.logger.Error("check job", "delivery", delivery, "job", jobName, "err", err)
@@ -2005,15 +2009,7 @@ func runAllowsRerun(status store.RunStatus) bool {
 // audit. It NEVER writes to ResponseWriter so two
 // callers cannot double-respond.
 func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submitJobResult, error) {
-	// BOOP-126: a re-review supplies its own -r{N} Job name so a
-	// completed SHA can run again; everything else builds the
-	// canonical name.
-	canonicalName := store.BuildJobName(args.owner, args.repo, args.number, args.headSHA)
-	jobName := args.jobName
-	if jobName == "" {
-		jobName = canonicalName
-	}
-	res := submitJobResult{JobName: jobName}
+	res := submitJobResult{}
 
 	// Resolve JOB_IMAGE fresh from the boop-config ConfigMap instead
 	// of using the env-var snapshot captured at startup. ArgoCD
@@ -2107,6 +2103,27 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 			reviewMaxDepth = reviewMaxDepthForPlan(t.Plan)
 		}
 	}
+
+	// BOOP-522: the canonical name of the run.
+	//
+	// It is built here, after the tenant is settled, because the
+	// run identity hashes the tenant: two tenants on one GitHub org
+	// reviewing the same pull request are two runs, and the tenant
+	// is what tells them apart.
+	//
+	// Attempt 0 is the canonical attempt: this is the first run of
+	// this head SHA. The canonical name has to stay computable
+	// without asking the store anything, because it is how a
+	// redelivery finds the run it would otherwise duplicate.
+	//
+	// A re-run supplies its own name (the attempt it takes), so
+	// everything else builds the canonical one.
+	canonicalName := store.BuildJobName(reviewIdentity(tenantID, args.owner, args.repo, args.number, args.headSHA, 0))
+	jobName := args.jobName
+	if jobName == "" {
+		jobName = canonicalName
+	}
+	res.JobName = jobName
 
 	// BOOP-21: the operator pause gate runs after tenant
 	// resolution and before any Job work. Pausing is an
@@ -2292,12 +2309,16 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 				res.Detail = canonicalName
 				return res, nil
 			}
-			count, cerr := h.store.CountRerunJobsForSHA(ctx, args.owner, args.repo, args.number, store.ShortSHA(args.headSHA))
+			// BOOP-522: the attempt number is the count of the runs
+			// already recorded for this coordinate, so the re-run's
+			// identity differs from the canonical one and its Job
+			// name does too.
+			count, cerr := h.store.CountRunsForCoordinate(ctx, tenantID, args.owner, args.repo, args.number, reviewFacet)
 			if cerr != nil {
 				return res, fmt.Errorf("count reruns: %w", cerr)
 			}
 			args.parentRunID = canonicalName
-			jobName = store.BuildRerunJobName(args.owner, args.repo, args.number, args.headSHA, count+1)
+			jobName = store.BuildJobName(reviewIdentity(tenantID, args.owner, args.repo, args.number, args.headSHA, count))
 			h.logger.Info("same-SHA submit takes the rerun name",
 				"delivery", args.delivery, "prior", prior.ID, "job", jobName)
 		}
@@ -2333,6 +2354,9 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		TriggeredBy: args.triggeredBy,
 		BotLogin:    h.cfg.BotLogin,
 		JobName:     jobName,
+		// BOOP-522: the identity's tenant and facet ride the Job.
+		TenantID: tenantID,
+		Facet:    profile.Name,
 		// Public tenant run-view link (BOOP_RUN_URL) the runner
 		// renders in the summary footer. Empty when PUBLIC_API_URL
 		// is unset — the runner then renders the label unlinked;
@@ -2804,6 +2828,16 @@ type templateVars struct {
 	// are applied over per field. The zero value means "no
 	// profile", which keeps the receiver's defaults.
 	Profile store.Profile
+	// TenantID is the tenant that owns the run (BOOP-522). It is
+	// part of the run identity, and it rides the Job's labels and
+	// annotations so an operator reading a Job can tell whose run
+	// it is.
+	TenantID string
+	// Facet is the runner profile's name (BOOP-522). It is the
+	// facet the run identity hashes, and it rides the Job's labels
+	// and annotations, so a Job of another runner type is never
+	// mistaken for a review.
+	Facet string
 	// BOOP-40: the tenant's decrypted OpenRouter key
 	// (KMS envelope in tenant_secrets). Empty = no BYOK
 	// key stored; the platform key (the mounted Secret
