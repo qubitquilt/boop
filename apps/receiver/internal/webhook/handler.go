@@ -1749,7 +1749,68 @@ func (h *Handler) claimJobSlotMode(ctx context.Context, delivery, tenantID, owne
 				"delivery", delivery, "job", jobName, "err", err)
 		}
 	}
+	// BOOP-522: the pre-upgrade id. A delivery that arrives after
+	// the upgrade has to find the Job and the run row a pre-upgrade
+	// receiver created, or the same pull request is reviewed twice.
+	// The legacy id is only ever looked up: it never names a new
+	// run.
+	if legacy := store.LegacyJobName(owner, repo, number, headSHA); legacy != jobName {
+		claimed, status := h.claimLegacySlot(ctx, delivery, legacy, checkRunRow, w)
+		if !claimed {
+			return false, status
+		}
+	}
 	return true, ""
+}
+
+// claimLegacySlot applies the duplicate rules to the pre-upgrade id.
+//
+// The rules are the canonical ones and the answer is the same: a
+// delivery that finds a run of this head SHA under the old id is a
+// duplicate. The difference is in the running case. A running
+// canonical row is resumed by a Job under the same id, so the
+// delivery is allowed to submit; a running legacy row is a different
+// id, so a new Job under the canonical id would be a second review
+// of the same pull request. It is refused.
+func (h *Handler) claimLegacySlot(ctx context.Context, delivery, legacyName string, checkRunRow bool, w http.ResponseWriter) (bool, string) {
+	jobStatus, err := h.jobStatus(ctx, legacyName)
+	if err != nil {
+		h.logger.Error("check legacy job", "delivery", delivery, "job", legacyName, "err", err)
+		http.Error(w, "kube error", http.StatusInternalServerError)
+		return false, "error"
+	}
+	switch jobStatus {
+	case "active":
+		h.logger.Info("duplicate delivery, the pre-upgrade job is still active",
+			"delivery", delivery, "job", legacyName)
+		writeAck(w, "duplicate", legacyName, delivery)
+		return false, "active"
+	case "succeeded":
+		h.logger.Info("duplicate delivery, the pre-upgrade job already succeeded",
+			"delivery", delivery, "job", legacyName)
+		writeAck(w, "duplicate", legacyName, delivery)
+		return false, "succeeded"
+	}
+	if !checkRunRow || h.store == nil {
+		return true, ""
+	}
+	read, _ := h.runRead()
+	prior, err := read.GetRun(ctx, legacyName)
+	if err != nil {
+		if errors.Is(err, store.ErrUnknownRun) {
+			return true, ""
+		}
+		// Fail closed: a store hiccup must not read as "no prior
+		// run" and let a late redelivery submit over a run the
+		// pre-upgrade receiver already recorded.
+		h.logger.Error("check prior legacy run", "delivery", delivery, "job", legacyName, "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return false, "error"
+	}
+	h.logger.Info("duplicate delivery, the pre-upgrade run already exists",
+		"delivery", delivery, "job", legacyName, "status", prior.Status)
+	writeAck(w, "duplicate", legacyName, delivery)
+	return false, string(prior.Status)
 }
 
 // runRead resolves the same-SHA dedupe's run read: the injected reader

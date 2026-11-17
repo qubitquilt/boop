@@ -837,8 +837,11 @@ func TestBOOP511_WebhookRunningRowKeepsCrashResumePath(t *testing.T) {
 				t.Fatalf("seed tenant app id: %v", err)
 			}
 			now := time.Now().UTC()
+			// BOOP-522: the row's id is the canonical identity,
+			// because that is the id the webhook path looks up: the
+			// crash-resume path is the one that finds this row.
 			if _, err := st.UpsertRun(ctx, store.Run{
-				ID: "boop-acme-boop-7-aaaaaaa", Owner: "acme", Repo: "boop", PRNumber: 7,
+				ID: reviewJobName("acme", "acme", "boop", 7, "aaaaaaa", 0), Owner: "acme", Repo: "boop", PRNumber: 7,
 				CommitSHA: "aaaaaaa1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 				Status:    status, StartedAt: now, CreatedAt: now, UpdatedAt: now,
 				TenantID: "acme",

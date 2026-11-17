@@ -94,6 +94,11 @@ func TestBOOP522_TheNameFitsTheJobNameCap(t *testing.T) {
 
 // Two repositories whose names truncate to the same ten characters
 // are two repositories, and their runs must not share a Job name.
+//
+// The fixture has to share the visible prefix, or the ids differ for
+// the wrong reason: two names that differ inside the first ten
+// characters are two different visible names, and the digest is never
+// asked to tell them apart.
 func TestBOOP522_TwoReposThatTruncateAlikeGetDifferentIds(t *testing.T) {
 	base := JobIdentity{
 		TenantID: "acme",
@@ -103,13 +108,14 @@ func TestBOOP522_TwoReposThatTruncateAlikeGetDifferentIds(t *testing.T) {
 		SHA:      "aaaaaaa",
 	}
 	first := base
-	first.Repo = "boop-pr-1"
+	first.Repo = "boop-pr-1234567890-alpha"
 	second := base
-	second.Repo = "boop-pr-2"
+	second.Repo = "boop-pr-1234567890-beta"
 
-	// The visible part truncates to the same ten characters.
-	if visible(first) == visible(second) {
-		t.Fatalf("the test does not exercise the truncation: both names are %q", visible(first))
+	// The visible part truncates to the same ten characters, so only
+	// the digest can tell the two runs apart.
+	if visible(first) != visible(second) {
+		t.Fatalf("the test does not exercise the truncation: %q and %q", visible(first), visible(second))
 	}
 	if BuildJobName(first) == BuildJobName(second) {
 		t.Errorf("two repositories that truncate alike share the id %q", BuildJobName(first))
