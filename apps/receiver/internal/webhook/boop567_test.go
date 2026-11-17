@@ -52,7 +52,7 @@ func TestBOOP567_TheSubmitPathCarriesTheConfiguredIsolation(t *testing.T) {
 		t.Fatalf("outcome = %v, want accepted", res.Outcome)
 	}
 
-	jobName := store.BuildJobName("qubitquilt", "boop", 514, "f0674163ec69aefa32f4f0e85778bea42fd4df67")
+	jobName := store.BuildJobName(reviewIdentity("acme", "qubitquilt", "boop", 514, "f0674163ec69aefa32f4f0e85778bea42fd4df67", 0))
 	job, err := kube.BatchV1().Jobs("dev-tools").Get(ctx, jobName, metav1.GetOptions{})
 	if err != nil {
 		t.Fatalf("get job: %v", err)
