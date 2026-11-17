@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -79,6 +80,13 @@ func jobHandoffWorkflow(ctx dbos.Context, in jobInput) (string, error) {
 	})
 }
 
+// spikeCrashExitCode is the exit code the crash child uses when it
+// dies inside the step, after the Job exists and before the step can
+// checkpoint. The parent requires this code, so a child that dies in
+// setup, before the step ever ran, is not mistaken for the crash the
+// check is about.
+const spikeCrashExitCode = 9
+
 // createJob inserts the Job row and records the attempt. It runs
 // inside the workflow's step, so it uses the process's own pool.
 func createJob(ctx context.Context, name string) (string, error) {
@@ -114,7 +122,7 @@ func createJob(ctx context.Context, name string) (string, error) {
 	if os.Getenv("BOOP_SPIKE_CRASH_AFTER_CREATE") == "1" {
 		// The crash the spike is about: the Job exists, and the
 		// process dies before the step can checkpoint.
-		os.Exit(9)
+		os.Exit(spikeCrashExitCode)
 	}
 	return "created", nil
 }
@@ -302,7 +310,7 @@ func TestDBOSSpike(t *testing.T) {
 
 	// The artifact. The results table is the deliverable.
 	date := today()
-	path := ArtifactPath(repoRoot(), date)
+	path := ArtifactPath(repoRoot())
 	artifact := RenderResults(results, Meta{
 		Date:        date,
 		DBOSVersion: DBOSVersion(),
@@ -479,8 +487,18 @@ func checkRunOnce(t *testing.T, ctx dbos.Context) Result {
 			Detail:   err.Error()}
 	}
 	sameID := first.GetWorkflowID() == second.GetWorkflowID()
+	if !sameID {
+		// The second start was not refused, and it names a different
+		// workflow. Two executions can run for one SHA, so the
+		// run-once guarantee does not hold and the check has to say
+		// so. Reporting a pass here would let the artifact support a
+		// claim it did not measure.
+		return Result{Check: 1, Name: name, Status: Fail,
+			Observed: "the second start was accepted and returned a different workflow id, so two executions can run",
+			Detail:   "first=" + first.GetWorkflowID() + " second=" + second.GetWorkflowID()}
+	}
 	return Result{Check: 1, Name: name, Status: Pass,
-		Observed: fmt.Sprintf("the second start returned the same workflow id (%t), so one execution runs", sameID),
+		Observed: "the second start returned the same workflow id, so one execution runs",
 		Detail:   "first=" + first.GetWorkflowID() + " second=" + second.GetWorkflowID()}
 }
 
@@ -559,6 +577,35 @@ func checkJobHandoff(t *testing.T, dsn string, pool *sql.DB) Result {
 	if !errors.As(err, &exitErr) {
 		return Result{Check: 3, Name: name, Status: Fail, Observed: "the child process failed to run", Detail: err.Error()}
 	}
+	// The crash has to be the one the check is about. A setup
+	// failure in the child, before the step ever ran, also exits
+	// nonzero; treating that as a crash would measure a recovery
+	// that had no Job to recover.
+	if exitErr.ExitCode() != spikeCrashExitCode {
+		return Result{Check: 3, Name: name, Status: Fail,
+			Observed: fmt.Sprintf("the child exited %d, not %d: the crash did not happen inside the step", exitErr.ExitCode(), spikeCrashExitCode),
+			Detail:   string(out)}
+	}
+	// The child got as far as the step: it recorded one attempt and
+	// created the Job. Anything else means it died before the work
+	// started, and the restart below would prove nothing.
+	var jobs, attempts int
+	if err := pool.QueryRow(`SELECT count(*) FROM jobs WHERE job_name = 'handoff-1'`).Scan(&jobs); err != nil {
+		return Result{Check: 3, Name: name, Status: Fail, Observed: "the job row could not be counted", Detail: err.Error()}
+	}
+	if err := pool.QueryRow(`SELECT count(*) FROM job_attempts WHERE job_name = 'handoff-1'`).Scan(&attempts); err != nil {
+		return Result{Check: 3, Name: name, Status: Fail, Observed: "the attempts could not be counted", Detail: err.Error()}
+	}
+	if attempts != 1 {
+		return Result{Check: 3, Name: name, Status: Fail,
+			Observed: fmt.Sprintf("the child recorded %d attempts, want 1: the step did not run once before the crash", attempts),
+			Detail:   string(out)}
+	}
+	if jobs != 1 {
+		return Result{Check: 3, Name: name, Status: Fail,
+			Observed: fmt.Sprintf("the job table holds %d rows before the restart, want 1", jobs),
+			Detail:   string(out)}
+	}
 
 	// The executor comes back: the same application version, a fresh
 	// process. The step re-runs, the Job create hits the row that is
@@ -575,7 +622,6 @@ func checkJobHandoff(t *testing.T, dsn string, pool *sql.DB) Result {
 	if err != nil {
 		return Result{Check: 3, Name: name, Status: Fail, Observed: "the recovered workflow did not finish", Detail: err.Error()}
 	}
-	var jobs, attempts int
 	if err := pool.QueryRow(`SELECT count(*) FROM jobs WHERE job_name = 'handoff-1'`).Scan(&jobs); err != nil {
 		return Result{Check: 3, Name: name, Status: Fail, Observed: "the job row could not be counted", Detail: err.Error()}
 	}
@@ -586,6 +632,11 @@ func checkJobHandoff(t *testing.T, dsn string, pool *sql.DB) Result {
 		return Result{Check: 3, Name: name, Status: Fail,
 			Observed: fmt.Sprintf("the job table holds %d rows for the job, want 1", jobs),
 			Detail:   "the create did not treat the existing job as success"}
+	}
+	if attempts != 2 {
+		return Result{Check: 3, Name: name, Status: Fail,
+			Observed: fmt.Sprintf("the step ran %d times, want 2: the crash left it uncheckpointed and the restart re-ran it once", attempts),
+			Detail:   string(out)}
 	}
 	return Result{Check: 3, Name: name, Status: Pass,
 		Observed: fmt.Sprintf("the step ran %d times, the job table holds %d row, and the workflow finished with %q", attempts, jobs, result),
@@ -701,7 +752,7 @@ func checkMissingPartitionKey(t *testing.T, ctx dbos.Context) Result {
 	}
 	return Result{Check: 5, Name: name, Status: Pass,
 		Observed: "an enqueue without a partition key stayed ENQUEUED",
-		Detail:   "the interpreter needs a guard, and this is the case it guards"}
+		Detail:   "the interpreter needs a guard, and this is the case it has to cover: the spike did not exercise such a guard, because none exists yet"}
 }
 
 // checkClientSend measures whether a send from an HTTP handler
@@ -785,34 +836,154 @@ func checkPinnedVersion(t *testing.T, dsn string) Result {
 
 	// The bumped version: the same parked workflow, a different
 	// application version. The new executor must not run it.
-	bumped := launchDBOS(t, dsn, AppName, VersionBumped, QueueName)
-	bumpedHandle, err := dbos.Enqueue[string, reviewInput](bumped, QueueName, "reviewWorkflow",
+	//
+	// The bumped executor runs in its own process. While it shared
+	// this one with the pinned executor, the pinned executor was
+	// still registered against the application and could pick the
+	// workflow up, so the measurement would have been of the old
+	// executor rather than of the pinning.
+	if err := dbos.Shutdown(same, 5*time.Second); err != nil {
+		return Result{Check: 7, Name: name, Status: Fail, Observed: "the pinned executor did not shut down", Detail: err.Error()}
+	}
+	child := exec.Command(os.Args[0], "-test.run=TestSpikeVersionChild", "-test.v")
+	child.Env = append(os.Environ(),
+		"BOOP_SPIKE_VERSION_DSN="+dsn,
+		"BOOP_DBUS_SPIKE=",
+	)
+	out, err := child.CombinedOutput()
+	if err != nil {
+		return Result{Check: 7, Name: name, Status: Fail,
+			Observed: "the bumped executor did not run", Detail: string(out)}
+	}
+	m := regexp.MustCompile(`OBSERVED_STATUS=(\S+)`).FindStringSubmatch(string(out))
+	if m == nil {
+		return Result{Check: 7, Name: name, Status: Fail,
+			Observed: "the bumped executor did not report the workflow's status", Detail: string(out)}
+	}
+	pinnedStatus := m[1]
+	// The three numbers that decide the outcome. The artifact has to
+	// carry them: a reader has to be able to see why the workflow
+	// ran, and "the pinned version is not pinning anything" is a
+	// claim about a mechanism, so the mechanism's numbers go with it.
+	mechanism := ""
+	for _, key := range []string{
+		"OBSERVED_STATUS_AT_ENQUEUE",
+		"OBSERVED_EXECUTOR_AT_ENQUEUE",
+		"OBSERVED_VERSION_AT_ENQUEUE",
+		"OBSERVED_CONTEXT_VERSION",
+		"OBSERVED_ROW_VERSION",
+		"OBSERVED_ROW_EXECUTOR",
+		"OBSERVED_LATEST_VERSION",
+		"OBSERVED_EXECUTOR_VERSION",
+	} {
+		if v := regexp.MustCompile(key + `=(\S+)`).FindStringSubmatch(string(out)); v != nil {
+			mechanism += key + "=" + v[1] + " "
+		}
+	}
+	switch pinnedStatus {
+	case "ENQUEUED":
+		// The expected answer: it waits for an executor on its own
+		// version.
+		return Result{Check: 7, Name: name, Status: Pass,
+			Observed: fmt.Sprintf("a parked workflow recovered under the pinned version, and a workflow pinned to the old version stayed %s under the bumped one", pinnedStatus),
+			Detail:   "the spike did not measure the fork: the fork path is a follow-up, and what a forked workflow does on the new version is an inference from the library, not an observation here; " + mechanism}
+	case "PENDING":
+		return Result{Check: 7, Name: name, Status: Fail,
+			Observed: "a workflow pinned to the old version ran under the bumped executor",
+			Detail:   "the enqueue's application version does not stop a newer executor from picking the workflow up; " + mechanism}
+	default:
+		// An error status supports the pinning claim no more than a
+		// success does, so it is a failure of the check, not a pass.
+		return Result{Check: 7, Name: name, Status: Fail,
+			Observed: fmt.Sprintf("the pinned workflow reached %s, which neither ran it nor left it waiting for its version", pinnedStatus),
+			Detail:   "the pinned workflow must stay ENQUEUED while only the bumped executor runs; " + mechanism}
+	}
+}
+
+// TestSpikeVersionChild runs the bumped executor on its own, in its own
+// process, and reports what happened to a workflow pinned to the old
+// version.
+//
+// It has to be its own process. Two executors in one process share the
+// application registration, and the pinned executor picks up a workflow
+// pinned to its own version, so the measurement would be of the old
+// executor rather than of the pinning.
+//
+// It is not a test: it is the measurement, and it only runs when the
+// parent asks for it through the environment.
+func TestSpikeVersionChild(t *testing.T) {
+	dsn := os.Getenv("BOOP_SPIKE_VERSION_DSN")
+	if dsn == "" {
+		t.Skip("the version child only runs when the parent asks for it")
+	}
+	ctx, err := dbos.NewContext(context.Background(), dbos.Config{
+		DatabaseURL:            dsn,
+		AppName:                AppName,
+		DatabaseSchema:         Schema,
+		ApplicationVersion:     VersionBumped,
+		SystemDBStartupTimeout: 60 * time.Second,
+		Logger:                 quietLogger(),
+	})
+	if err != nil {
+		t.Fatalf("dbos.NewContext: %v", err)
+	}
+	if _, err := dbos.RegisterQueue(ctx, VersionQueueName, dbos.WithPartitionConcurrency(1)); err != nil {
+		t.Fatalf("register the queue: %v", err)
+	}
+	dbos.RegisterWorkflow(ctx, reviewWorkflow, dbos.WithWorkflowName("reviewWorkflow"))
+	if err := dbos.Launch(ctx); err != nil {
+		t.Fatalf("dbos.Launch: %v", err)
+	}
+	handle, err := dbos.Enqueue[string, reviewInput](ctx, VersionQueueName, "reviewWorkflow",
 		reviewInput{RunID: "version-2", Topic: "version-topic", Wait: 72 * time.Hour},
 		dbos.WithEnqueueWorkflowID("version-2"),
 		dbos.WithEnqueueQueuePartitionKey("acme/widgets"),
 		dbos.WithEnqueueApplicationVersion(VersionPinned),
 	)
 	if err != nil {
-		return Result{Check: 7, Name: name, Status: Fail, Observed: "the second workflow was refused", Detail: err.Error()}
+		t.Fatalf("enqueue: %v", err)
 	}
-	waitFor(t, 10*time.Second, "the second workflow to park", func() bool {
-		return statusOf(t, bumpedHandle) == "PENDING"
-	})
-	time.Sleep(3 * time.Second)
-	bumpedStatus := statusOf(t, bumpedHandle)
-	_ = bumpedStatus
-	if bumpedStatus == "SUCCESS" {
-		return Result{Check: 7, Name: name, Status: Fail,
-			Observed: "a workflow started under the old version ran under the new one",
-			Detail:   "the pinned version is not pinning anything"}
+	pool, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatalf("open the pool: %v", err)
 	}
-	// The parked workflow holds its partition. The spike cancels it
-	// once the measurement is taken, so the next check is not queued
-	// behind a workflow that is parked on purpose.
-	_ = dbos.CancelWorkflow(bumped, bumpedHandle.GetWorkflowID())
-	return Result{Check: 7, Name: name, Status: Pass,
-		Observed: fmt.Sprintf("a parked workflow recovered under the pinned version, and a workflow pinned to the old version stayed %s under the bumped one", bumpedStatus),
-		Detail:   "the bumped case needs a fork: the workflow is re-run from its first step under the new version"}
+	defer pool.Close()
+	// The row as it lands, before any executor could have touched it.
+	var statusAtEnqueue, executorAtEnqueue, versionAtEnqueue string
+	if err := pool.QueryRow(`SELECT status, COALESCE(executor_id, '<null>'), COALESCE(application_version, '<null>')
+		FROM dbos.workflow_status WHERE workflow_uuid = $1`, handle.GetWorkflowID()).
+		Scan(&statusAtEnqueue, &executorAtEnqueue, &versionAtEnqueue); err != nil {
+		t.Fatalf("read the workflow's row: %v", err)
+	}
+	fmt.Printf("OBSERVED_STATUS_AT_ENQUEUE=%s\nOBSERVED_EXECUTOR_AT_ENQUEUE=%s\nOBSERVED_VERSION_AT_ENQUEUE=%s\n",
+		statusAtEnqueue, executorAtEnqueue, versionAtEnqueue)
+	fmt.Printf("OBSERVED_CONTEXT_VERSION=%s\n", ctx.GetApplicationVersion())
+	// Give the executor time to take the workflow if it were going
+	// to. The workflow parks on a 72 hour receive, so a picked-up
+	// workflow stays PENDING.
+	time.Sleep(8 * time.Second)
+	status, err := handle.GetStatus()
+	if err != nil {
+		t.Fatalf("read the workflow status: %v", err)
+	}
+	fmt.Printf("OBSERVED_STATUS=%s\n", status.Status)
+	// The three numbers that decide the outcome: the version on the
+	// workflow's own row, the version the executor runs, and the
+	// version the application considers latest. The dequeue filter
+	// compares the row against the executor, so the artifact has to
+	// carry them: a reader has to be able to tell why the workflow
+	// ran.
+	var rowVersion, latestVersion, rowExecutor string
+	if err := pool.QueryRow(`SELECT COALESCE(application_version, '<null>'), COALESCE(executor_id, '<null>') FROM dbos.workflow_status WHERE workflow_uuid = $1`,
+		handle.GetWorkflowID()).Scan(&rowVersion, &rowExecutor); err != nil {
+		t.Fatalf("read the workflow's version: %v", err)
+	}
+	if err := pool.QueryRow(`SELECT version_name FROM dbos.application_versions ORDER BY version_timestamp DESC LIMIT 1`).Scan(&latestVersion); err != nil {
+		t.Fatalf("read the latest version: %v", err)
+	}
+	fmt.Printf("OBSERVED_ROW_VERSION=%s\nOBSERVED_ROW_EXECUTOR=%s\nOBSERVED_LATEST_VERSION=%s\nOBSERVED_EXECUTOR_VERSION=%s\n",
+		rowVersion, rowExecutor, latestVersion, VersionBumped)
+	_ = dbos.CancelWorkflow(ctx, handle.GetWorkflowID())
 }
 
 // checkNoSweep measures the claim that atomic ingress makes the
