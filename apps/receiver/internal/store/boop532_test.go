@@ -71,11 +71,16 @@ func TestBOOP532_FrozenInputDigestsAreIndexed(t *testing.T) {
 	manifestTestRun(t, s, "digest-run-a")
 	manifestTestRun(t, s, "digest-run-b")
 	manifestTestRun(t, s, "digest-run-c")
+	manifestTestRun(t, s, "digest-run-config")
 
 	for _, m := range []RunManifest{
 		{RunID: "digest-run-a", Kind: "input", Digest: digest, BlobVerified: true},
 		{RunID: "digest-run-b", Kind: "input", Digest: digest, BlobVerified: true},
 		{RunID: "digest-run-c", Kind: "input", Digest: other, BlobVerified: true},
+		// The same digest, recorded as the run's configuration
+		// manifest. A configuration digest is not a frozen input, so
+		// this run must not answer an input lookup.
+		{RunID: "digest-run-config", Kind: "configuration", Digest: digest, BlobVerified: true},
 	} {
 		if err := s.RecordRunManifest(ctx, m); err != nil {
 			t.Fatalf("record manifest %s: %v", m.RunID, err)
@@ -93,6 +98,10 @@ func TestBOOP532_FrozenInputDigestsAreIndexed(t *testing.T) {
 		t.Fatalf("acquire attempt: %v", err)
 	}
 
+	// A configuration manifest carries the same digest as the input
+	// manifest of another run. The input lookup must not answer with
+	// that run: the digest it holds is a configuration digest, not a
+	// frozen input.
 	runs, err := s.ListRunsByInputDigest(ctx, digest)
 	if err != nil {
 		t.Fatalf("list runs by digest: %v", err)
@@ -109,12 +118,32 @@ func TestBOOP532_FrozenInputDigestsAreIndexed(t *testing.T) {
 		t.Fatalf("runs by other digest = %v, want [digest-run-c]", otherRuns)
 	}
 
+	// The attempts are listed newest first within each run. The run
+	// executes the same inputs twice, so the listing has to put the
+	// second attempt in front of the first.
+	if err := s.FinishLatestRunAttempt(ctx, "digest-run-a", RunAttemptPassed); err != nil {
+		t.Fatalf("finish the first attempt: %v", err)
+	}
+	if _, _, err := s.AcquireRunAttempt(ctx, "digest-run-a", AttemptDigests{
+		InputDigest:         digest,
+		ConfigurationDigest: other,
+		CodeDigest:          "sha256:code",
+	}); err != nil {
+		t.Fatalf("acquire the second attempt: %v", err)
+	}
+
 	attempts, err := s.ListAttemptsByInputDigest(ctx, digest)
 	if err != nil {
 		t.Fatalf("list attempts by digest: %v", err)
 	}
-	if len(attempts) != 1 || attempts[0].RunID != "digest-run-a" || attempts[0].Attempt != 1 {
-		t.Fatalf("attempts by digest = %+v", attempts)
+	if len(attempts) != 2 {
+		t.Fatalf("attempts by digest = %+v, want 2 attempts", attempts)
+	}
+	if attempts[0].RunID != "digest-run-a" || attempts[0].Attempt != 2 {
+		t.Fatalf("the first attempt listed = %s attempt %d, want digest-run-a attempt 2", attempts[0].RunID, attempts[0].Attempt)
+	}
+	if attempts[1].RunID != "digest-run-a" || attempts[1].Attempt != 1 {
+		t.Fatalf("the second attempt listed = %s attempt %d, want digest-run-a attempt 1", attempts[1].RunID, attempts[1].Attempt)
 	}
 
 	// A digest that is not a digest is refused. An empty address is
@@ -130,7 +159,7 @@ func TestBOOP532_FrozenInputDigestsAreIndexed(t *testing.T) {
 	// sequential scan disabled, a missing index is an error rather
 	// than a slow plan.
 	manifestPlan := explainPlan(t, s,
-		`SELECT run_id FROM run_input_manifests WHERE digest = $1`, digest)
+		`SELECT run_id FROM run_input_manifests WHERE digest = $1 AND kind = 'input'`, digest)
 	if !strings.Contains(manifestPlan, "idx_run_input_manifests_digest") {
 		t.Fatalf("the manifest lookup does not use its index:\n%s", manifestPlan)
 	}

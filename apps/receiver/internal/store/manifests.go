@@ -361,6 +361,11 @@ func (s *Store) ListToolCalls(ctx context.Context, runID string) ([]ToolCall, er
 // digest, from both places a frozen input is recorded: the manifest
 // row the runner wrote, and the attempt the digest was bound to.
 //
+// The manifest branch matches input manifests only. The table holds
+// the configuration manifest next to the input manifest, and a
+// configuration digest is not a frozen input: a run found through one
+// would answer a question about the inputs that was never asked.
+//
 // The digest is a content address, so it is a lookup key: this is the
 // query the two indexes exist for. An empty digest is refused rather
 // than answered with every run, because an empty address is not an
@@ -370,7 +375,7 @@ func (s *Store) ListRunsByInputDigest(ctx context.Context, digest string) ([]str
 		return nil, errors.New("store: ListRunsByInputDigest: digest must be 64 lowercase hex characters")
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT run_id FROM run_input_manifests WHERE digest = $1
+		SELECT run_id FROM run_input_manifests WHERE digest = $1 AND kind = 'input'
 		UNION
 		SELECT run_id FROM run_attempts WHERE input_digest = $1
 		ORDER BY run_id ASC
@@ -397,6 +402,12 @@ func (s *Store) ListRunsByInputDigest(ctx context.Context, digest string) ([]str
 // newest first within each run. It is the lookup behind the replay
 // and the benchmark: given the inputs a run used, which attempts
 // executed them.
+//
+// The order is the newest attempt first, because the caller asks
+// "which attempt ran these inputs most recently": the replay and the
+// benchmark both want the freshest execution of a set of inputs, and
+// the attempt number is what orders them. Ascending order would put
+// the stale attempt in front of the one that ran last.
 func (s *Store) ListAttemptsByInputDigest(ctx context.Context, digest string) ([]RunAttempt, error) {
 	if !isSHA256Hex(digest) {
 		return nil, errors.New("store: ListAttemptsByInputDigest: digest must be 64 lowercase hex characters")
@@ -407,7 +418,7 @@ func (s *Store) ListAttemptsByInputDigest(ctx context.Context, digest string) ([
 			created_at, finished_at
 		FROM run_attempts
 		WHERE input_digest = $1
-		ORDER BY run_id ASC, attempt ASC
+		ORDER BY run_id ASC, attempt DESC
 	`, digest)
 	if err != nil {
 		return nil, fmt.Errorf("store: list attempts by input digest: %w", err)
