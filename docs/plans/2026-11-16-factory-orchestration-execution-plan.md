@@ -135,11 +135,12 @@ the node that accepts the shim does not, and that install is a
 maintainer session (see [operations.md](../operations.md#gvisor-node-install-boop-566)).
 
 The board carries the same record: BOOP-521, BOOP-532, BOOP-538,
-BOOP-543, BOOP-544 and BOOP-545 are `done`, each with a comment naming
-what landed and what ran. BOOP-566, BOOP-567 and BOOP-568 are
-`in-progress`: the class, the switch, the script and the runner's
-sandbox note landed, but no node accepts the shim yet, so the install
-and the measurement it produces stay a maintainer session.
+BOOP-543, BOOP-544, BOOP-545, BOOP-566, BOOP-567 and BOOP-568 are
+`in-review`, each with a comment naming what landed and what ran. A
+ticket moves to `done` when its change is merged, so the nine wait
+there. The three gVisor tickets carry one more line in their comments:
+no node accepts the shim yet, so the install and the measurement it
+produces stay a maintainer session.
 
 ### Wave 1 — the foundations
 
