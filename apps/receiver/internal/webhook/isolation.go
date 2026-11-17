@@ -2,6 +2,7 @@ package webhook
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -43,6 +44,37 @@ type IsolationConfig struct {
 // a node, and the manifest in `apps/k8s/base/` names the same class.
 const DefaultIsolationRuntimeClass = "gvisor"
 
+// The Kubernetes label syntax, written out here rather than
+// imported.
+//
+// The receiver's webhook package does not take a dependency on the
+// Kubernetes validation helpers, so the rules are restated: a label
+// key is an optional DNS subdomain prefix, a slash, and a name; the
+// name and the value are alphanumeric at both ends, with dashes,
+// underscores and dots inside, and at most 63 characters.
+//
+// The rules are checked here rather than at the Job submit because a
+// malformed label is refused by the API server, and by then the
+// review has already been accepted: the failure would read as a
+// stuck review rather than as a bad setting.
+var (
+	// labelNameRe matches a label's name (the part after the
+	// optional prefix) and a label's value.
+	labelNameRe = regexp.MustCompile(`^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$`)
+	// labelPrefixRe matches the optional DNS subdomain prefix of a
+	// label key.
+	labelPrefixRe = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`)
+)
+
+const (
+	// labelNameMaxLength is the Kubernetes limit for a label's name
+	// and for a label's value.
+	labelNameMaxLength = 63
+	// labelPrefixMaxLength is the Kubernetes limit for the DNS
+	// subdomain prefix of a label key.
+	labelPrefixMaxLength = 253
+)
+
 // IsolationFromEnv builds the isolation setting from the receiver's
 // environment.
 //
@@ -83,6 +115,10 @@ func IsolationFromEnv(enabled bool, runtimeClass, nodeSelector string) (Isolatio
 // separated list. A bare key is refused: a label with no value
 // selects every value of that key, which is not what an operator
 // means when they name the gvisor node.
+//
+// The key and the value are checked against the Kubernetes label
+// syntax, so a malformed setting is refused at startup rather than
+// at the Job submit, where the API server would reject the pod.
 func ParseNodeSelector(raw string) (map[string]string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
@@ -103,7 +139,58 @@ func ParseNodeSelector(raw string) (map[string]string, error) {
 		if !ok || value == "" {
 			return nil, fmt.Errorf("node selector %q must be key=value", part)
 		}
+		if err := validateLabelKey(key); err != nil {
+			return nil, fmt.Errorf("node selector %q: %w", part, err)
+		}
+		if err := validateLabelValue(key, value); err != nil {
+			return nil, fmt.Errorf("node selector %q: %w", part, err)
+		}
 		out[key] = value
 	}
 	return out, nil
+}
+
+// validateLabelKey refuses a key the API server would reject. A key
+// is an optional DNS subdomain prefix, a slash, and a name; the name
+// is alphanumeric at both ends, with dashes, underscores and dots
+// inside, and at most 63 characters.
+func validateLabelKey(key string) error {
+	name := key
+	if prefix, rest, ok := strings.Cut(key, "/"); ok {
+		if prefix == "" {
+			return fmt.Errorf("the label key %q has an empty prefix", key)
+		}
+		if len(prefix) > labelPrefixMaxLength {
+			return fmt.Errorf("the label key %q has a prefix longer than %d characters", key, labelPrefixMaxLength)
+		}
+		if !labelPrefixRe.MatchString(prefix) {
+			return fmt.Errorf("the label key %q has a prefix that is not a DNS subdomain", key)
+		}
+		name = rest
+	}
+	if name == "" {
+		return fmt.Errorf("the label key %q has an empty name", key)
+	}
+	if len(name) > labelNameMaxLength {
+		return fmt.Errorf("the label key %q has a name longer than %d characters", key, labelNameMaxLength)
+	}
+	if !labelNameRe.MatchString(name) {
+		return fmt.Errorf("the label key %q is not a valid Kubernetes label key", key)
+	}
+	return nil
+}
+
+// validateLabelValue refuses a value the API server would reject. A
+// value is alphanumeric at both ends, with dashes, underscores and
+// dots inside, and at most 63 characters. The empty value is already
+// refused by the caller: a selection that names a key without a
+// value selects every value of that key.
+func validateLabelValue(key, value string) error {
+	if len(value) > labelNameMaxLength {
+		return fmt.Errorf("the value of the label %q is longer than %d characters", key, labelNameMaxLength)
+	}
+	if !labelNameRe.MatchString(value) {
+		return fmt.Errorf("the value of the label %q is not a valid Kubernetes label value", key)
+	}
+	return nil
 }
