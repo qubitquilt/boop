@@ -14,12 +14,51 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 
 	openapi "github.com/michaelruelas/boop-receiver/internal/api"
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
+
+// The text limits the OpenAPI schema puts on a theme.
+//
+// The schema is the contract: apps/api/openapi.yaml caps a title at
+// 120 characters and a description at 200. The handler enforces the
+// same numbers, so the server never stores a request that breaks the
+// schema it publishes. The schema test reads the file and checks
+// these two numbers against it.
+const (
+	themeTitleMaxLength       = 120
+	themeDescriptionMaxLength = 200
+)
+
+// validateThemeTitle checks a theme's name against the schema.
+//
+// The length is counted in characters, not bytes, because the schema
+// counts characters too.
+func validateThemeTitle(title string) error {
+	if title == "" {
+		return errors.New("is required")
+	}
+	if utf8.RuneCountInString(title) > themeTitleMaxLength {
+		return fmt.Errorf("must be at most %d characters", themeTitleMaxLength)
+	}
+	return nil
+}
+
+// validateThemeDescription checks a theme's description against the
+// schema.
+//
+// An empty description is fine: it is optional.
+func validateThemeDescription(description string) error {
+	if utf8.RuneCountInString(description) > themeDescriptionMaxLength {
+		return fmt.Errorf("must be at most %d characters", themeDescriptionMaxLength)
+	}
+	return nil
+}
 
 // themeOpenAPI renders a theme for the wire.
 func themeOpenAPI(theme store.Theme) openapi.Theme {
@@ -85,13 +124,17 @@ func (h *Handler) TenantThemeCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	title := strings.TrimSpace(req.Title)
-	if title == "" {
-		writeValidationError(w, "title", "is required")
+	if err := validateThemeTitle(title); err != nil {
+		writeValidationError(w, "title", err.Error())
 		return
 	}
 	description := ""
 	if req.Description != nil {
 		description = strings.TrimSpace(*req.Description)
+	}
+	if err := validateThemeDescription(description); err != nil {
+		writeValidationError(w, "description", err.Error())
+		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), storeQueryTimeout)
 	defer cancel()
@@ -130,8 +173,8 @@ func (h *Handler) TenantThemeRename(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	title := strings.TrimSpace(req.Title)
-	if title == "" {
-		writeValidationError(w, "title", "is required")
+	if err := validateThemeTitle(title); err != nil {
+		writeValidationError(w, "title", err.Error())
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), storeQueryTimeout)
@@ -154,6 +197,11 @@ func (h *Handler) TenantThemeRename(w http.ResponseWriter, r *http.Request) {
 // A title with it renames the theme on the way in, which is the
 // "rename and confirm" the console's band offers. The body is
 // optional: a confirmation without a body keeps the proposed name.
+//
+// Only a proposal can be confirmed. A theme that is already confirmed,
+// or one the tenant archived, is refused with 409: the transition
+// moves a proposal into the confirmed list, it does not bring a
+// retired product area back.
 func (h *Handler) TenantThemeConfirm(w http.ResponseWriter, r *http.Request) {
 	if h.store == nil {
 		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
@@ -170,8 +218,8 @@ func (h *Handler) TenantThemeConfirm(w http.ResponseWriter, r *http.Request) {
 		}
 		if req.Title != nil {
 			title = strings.TrimSpace(*req.Title)
-			if title == "" {
-				writeValidationError(w, "title", "is required")
+			if err := validateThemeTitle(title); err != nil {
+				writeValidationError(w, "title", err.Error())
 				return
 			}
 		}
@@ -185,6 +233,10 @@ func (h *Handler) TenantThemeConfirm(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if errors.Is(err, store.ErrUnknownTheme) {
 			http.Error(w, "theme not found", http.StatusNotFound)
+			return
+		}
+		if errors.Is(err, store.ErrThemeNotProposed) {
+			http.Error(w, "theme is not proposed", http.StatusConflict)
 			return
 		}
 		h.logger.Warn("tenant theme confirm", "tenant", id, "theme", themeID, "err", err)
