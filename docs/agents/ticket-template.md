@@ -1,9 +1,9 @@
 # Ticket template
 
-Fill-in guide for a Kaneo BOOP ticket. Write the result to a file
-and pass it with `kaneo task create … -F <file>`. Bracketed text is
-guidance — replace it, do not ship it. Delete a section when it
-adds nothing; every section you keep must earn its place.
+Fill-in guide for a GitHub board ticket. Write the result to a file
+and pass it with `gh issue create … --body-file <file>`. Bracketed
+text is guidance — replace it, do not ship it. Delete a section when
+it adds nothing; every section you keep must earn its place.
 
 Full rules: [ticket-discipline.md](./ticket-discipline.md).
 
@@ -18,7 +18,9 @@ Full rules: [ticket-discipline.md](./ticket-discipline.md).
 - State the outcome, not the task list.
 
 ```sh
-kaneo task create "<title>" -p BOOP --priority medium -F ticket.md
+gh issue create --repo qubitquilt/boop --title "<title>" \
+  --body-file ticket.md \
+  --label "status:to-do" --label "priority:medium" --label "area/runner"
 ```
 
 ## Description body
@@ -35,7 +37,7 @@ kaneo task create "<title>" -p BOOP --priority medium -F ticket.md
 
 <!-- Only when there is evidence: the incident, retro, review round,
      or competitor gap that motivates the work, with its citation
-     (PR #, retro filename, ticket id). Delete this section for
+     (PR #, retro filename, issue number). Delete this section for
      self-evident work. -->
 
 ## Exit criterion
@@ -59,25 +61,31 @@ kaneo task create "<title>" -p BOOP --priority medium -F ticket.md
 ## Source
 
 <!-- Where the ticket came from — never blank.
-     e.g. "BOOP-438 review rounds 3 (F1) on qubitquilt/boop#480"
+     e.g. "review round 3 (F1) on qubitquilt/boop#480"
      or "CodeRabbit 9.2 (C1)" or "maintainer, 2026-10-16". -->
 ```
 
 ## After creation
 
 ```sh
-kaneo task view BOOP-<N>   # body rendered? GitHub mirror appeared?
+gh issue view <N> --repo qubitquilt/boop      # body rendered? labels landed?
+gh project item-add 3 --owner qubitquilt \
+  --url https://github.com/qubitquilt/boop/issues/<N>
 ```
 
-- Verify the body rendered and the mirror landed. Fix the ticket, not
+- Verify the body rendered and the labels landed. Fix the ticket, not
   the next reader's assumptions.
-- Parent it under the epic if it belongs to a backlog (BOOP-296 and
-  its tiers); standalone tickets stay unparented.
-- Move status only when work starts: `to-do → in-progress → in-review → done`.
+- Parent it under the epic if it belongs to a backlog, as a GitHub
+  sub-issue; standalone tickets stay unparented.
+- Set the board fields right after the issue exists: Status `Todo`,
+  Priority, and Area.
+- Move status only when work starts: `Todo → In Progress → In Review
+→ Done`. Closing the issue sets `Done` by itself.
 
 ## Before writing, check
 
-- [ ] `kaneo search` and `kaneo task list -p BOOP --open` found no duplicate.
+- [ ] `gh issue list --repo qubitquilt/boop --state open --search "<phrase>"`
+      found no duplicate.
 - [ ] One exit criterion, one PR when possible — if this needs a
       build order, it is probably two tickets.
 - [ ] Any product decision inside is already settled with the

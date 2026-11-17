@@ -67,7 +67,7 @@ them start.
 
 ## Where a handoff document lives
 
-- **Ticket-scoped** — paste it into the Kaneo ticket as a comment,
+- **Ticket-scoped** — paste it into the ticket issue as a comment,
   or into the PR description under the Ticket section. The board
   is where the next session looks first.
 - **Session-scoped** (an investigation, a survey, a question) —

@@ -1,24 +1,26 @@
 ---
 name: boop-orchestrator
-description: "Orchestrate BoopPr ticket work end to end — read the Kaneo board, triage open tickets for gates/dependencies/collisions, dispatch per-ticket worktree sessions through the opencode server API, sweep PRs and BoopPr review rounds through merge, recover stalled or restart-cut sessions, and keep board statuses honest. Use when asked to check ticket status, kick off ticket work, sweep PRs, triage the board, or resume a stalled wave."
+description: "Orchestrate BoopPr ticket work end to end — read the GitHub board, triage open tickets for gates/dependencies/collisions, dispatch per-ticket worktree sessions through the opencode server API, sweep PRs and BoopPr review rounds through merge, recover stalled or restart-cut sessions, and keep board statuses honest. Use when asked to check ticket status, kick off ticket work, sweep PRs, triage the board, or resume a stalled wave."
 ---
 
 # Boop ticket orchestration
 
-Drive the Kaneo board (`BOOP` project) and the per-ticket session fleet
-for this repository. The board is the source of truth; sessions are the
-workforce; the exit criterion in each ticket body gates done.
+Drive the GitHub board (issues in `qubitquilt/boop`, collected on
+[project 3 in the qubitquilt organization](https://github.com/orgs/qubitquilt/projects/3))
+and the per-ticket session fleet for this repository. The board is the
+source of truth; sessions are the workforce; the exit criterion in each
+ticket body gates done.
 
 ## Sources of truth, in order
 
 1. `AGENTS.md` + `docs/agents/` — change-discipline, ticket-discipline,
    handoff-discipline, pr-discipline. Every rule below defers to them.
-2. **Kaneo board** via the `kaneo` CLI (project `BOOP`). Run `kaneo
-context` first: workspace _Qubit Quilt_, project `BOOP`.
-3. **GitHub mirror** via `gh` — open PRs, BoopPr review comments, CI
-   state. Mirror issues carry the ticket id in their first comment;
-   for older tickets mirrors are missing or unreliable — the kaneo
-   body is the contract.
+2. **The GitHub board** via `gh`. The issue body is the contract; the
+   project fields carry the state. Project number is `3`, owner
+   `qubitquilt`.
+3. **GitHub** via `gh` — open PRs, BoopPr review comments, CI state.
+   A migrated ticket keeps its old Kaneo id in the project field named
+   **Kaneo**; `docs/agents/ticket-map.md` maps old ids to issues.
 4. **The opencode server** — session and worktree APIs. Discover shapes
    at `GET /openapi.json`; call through `opencode api <method> <path>
 [-d '<json>']`. Find the project id with `opencode api get
@@ -28,23 +30,15 @@ context` first: workspace _Qubit Quilt_, project `BOOP`.
 
 Detect the host before anything else. If
 `/home/opencode/.local/share/opencode/bin/kaneo` exists, this is the
-boop pod and every `kaneo` invocation below means that wrapper.
-Otherwise this is a workstation: plain `kaneo` is on `PATH`, the login
-is a stored profile (`kaneo context` confirms it), and the pod-only
-facts below do not apply.
+boop pod. Otherwise this is a workstation. The pod-only facts below do
+not apply on a workstation.
 
-- Invoke kaneo only through the wrapper
-  `/home/opencode/.local/share/opencode/bin/kaneo` — it points
-  `XDG_CONFIG_HOME` at the persistent
-  `/home/opencode/.local/share/opencode/xdg-config/` because
-  `~/.config` is read-only in this pod. Auth is a device login:
-  `kaneo login --no-browser --api-url https://kaneo.qubitquilt.dev` —
-  give the user the URL + code, wait for approval. The login survives
-  restarts (persistent volume).
 - `gh` is authenticated (env `GH_TOKEN`, scopes `repo`, `admin:org`,
   `write:packages`). Pushing under `.github/workflows/` needs the
   `workflow` scope — if a push is rejected for scope, stop and hand
-  the branch to the maintainer.
+  the branch to the maintainer. Reading and writing project 3 needs
+  the `project` scope; without it, `gh project` commands fail with an
+  `INSUFFICIENT_SCOPES` error.
 - Pod restarts wipe `/tmp` and kill in-flight session runs. Sessions,
   messages, worktrees, and branches survive (persistent volume); the
   run does not. Never keep wave state only in `/tmp` — persist a state
@@ -63,9 +57,12 @@ facts below do not apply.
 - After a pod restart, re-detect toolchain paths, Postgres availability,
   queue wrapper, and current worktrees. `/tmp` is disposable; never copy
   a previous wave's temporary paths or assume its processes survived.
-- `kaneo task view` returns `.status` as a plain string (`to-do`) —
-  not an object. Subtasks, relations, and links are embedded in the
-  same payload.
+- The board's Status field is a single-select: `Todo`, `Next`,
+  `In Progress`, `In Review`, `Done`, `Icebox`. Priority is
+  `Urgent`, `High`, `Medium`, `Low`, `None`. Area is a multi-select.
+  Closing an issue sets Status to `Done` on its own; reopening it does
+  not move Status back, so set the field explicitly when a ticket
+  reopens.
 
 ## Dispatch mechanics (verified recipes)
 
@@ -73,8 +70,8 @@ facts below do not apply.
 
 Before creating anything for a ticket:
 
-1. Read the ticket body and its relations in Kaneo. Check gates and
-   dependencies against landed code/PR state, not titles. Read the root
+1. Read the ticket body and its relations from the issue. Check gates
+   and dependencies against landed code/PR state, not titles. Read the root
    `AGENTS.md`, `docs/agents/change-discipline.md`, the relevant
    `docs/development.md` impact row, and each owning surface README before
    writing the brief. The brief must carry the full ticket body and its
@@ -95,8 +92,9 @@ Before creating anything for a ticket:
    path or another session already exists, stop and reconcile; do not
    prompt either worktree blindly.
 5. After the prompt, verify liveness from the newest message and the
-   worktree diff. Only then update Kaneo to `in-progress`. Once a PR is
-   open, move it to `in-review` and record the PR URL on the board.
+   worktree diff. Only then set the board Status to `In Progress`. Once
+   a PR is open, move it to `In Review` and record the PR URL on the
+   issue.
 
 ```sh
 # 1. Branch — must pre-exist; unset upstream so the branch doesn't track main
@@ -107,29 +105,33 @@ opencode api post /api/worktree -d '{"projectID":"dbcc…","from":"<repo path>",
 git -C <worktree> switch <branch>           # server leaves worktrees detached
 
 # 3. Session rooted in the worktree (omit model)
-opencode api post /api/session -d '{"title":"BOOP-NNN <slug>","location":{"directory":"<worktree>"}}'
+opencode api post /api/session -d '{"title":"#NNN <slug>","location":{"directory":"<worktree>"}}'
 
 # 4. Brief — write it to a file, wrap as JSON (never inline-escape long text)
 jq -cn --rawfile t <brief.md> '{text: $t}' > /tmp/opencode/body.json
 opencode api post /api/session/<id>/prompt -d "$(cat /tmp/opencode/body.json)"
 
 # 5. Link on the board
-kaneo task comment BOOP-NNN "Session <id> is implementing this in <worktree>"
-kaneo task status BOOP-NNN in-progress
+gh issue comment <N> -R qubitquilt/boop \
+  --body "Session <id> is implementing this in <worktree>"
+gh project item-edit 3 --owner qubitquilt \
+  --url https://github.com/qubitquilt/boop/issues/<N> \
+  --field "Status" --value "In Progress"
 ```
 
-Branch names are `boop-<NNN>-<slug>`; one worktree and one session per
-ticket. Server worktree endpoints are create/list/refresh only —
-removal is plain git (see Landing).
+Branch names are `boop-<NNN>-<slug>` where NNN is the issue number;
+one worktree and one session per ticket. Server worktree endpoints are
+create/list/refresh only — removal is plain git (see Landing).
 
 ### The brief
 
-The session has **no kaneo auth** — embed the ticket verbatim from
-`kaneo task view BOOP-NNN`; a link alone is useless to it. The brief
+The session may not have `gh` auth — embed the ticket verbatim from
+`gh issue view <N> -R qubitquilt/boop`; a link alone is useless to it.
+The brief
 carries: read order (AGENTS.md → change-discipline → ticket → surface
 READMEs), the change with scope and non-goals, the exit criterion
 verbatim, the validation list, landing conventions (Conventional
-Commits with `(BOOP-NNN)`, `git push -u origin <branch>`, PR per
+Commits with `(#NNN)`, `git push -u origin <branch>`, PR per
 `.github/PULL_REQUEST_TEMPLATE.md`), the guardrails (no product
 decisions in the diff — stop and ask; never hand-edit generated files;
 never touch `apps/k8s/overlays/pugquilt/` or homelab-infra; never log
@@ -343,14 +345,17 @@ PY
 ### 1. Check
 
 ```sh
-kaneo task list -p BOOP --status to-do --all      # the CLI caps at 50 without --all
-kaneo task list -p BOOP --status in-progress --all
+gh issue list -R qubitquilt/boop --state open \
+  --label "status:to-do" --limit 200
+gh issue list -R qubitquilt/boop --state open \
+  --label "status:in-progress" --limit 200
 gh pr list -R qubitquilt/boop --state open --json number,headRefName,statusCheckRollup
 opencode api get /api/session                     # session list with idle/updated times
 ```
 
-The To Do count includes subtask fragments; each fragment's
-`task view` carries `parent`. Triage parents, not fragments.
+The To Do count includes sub-issues; each sub-issue carries a parent
+(`gh api repos/qubitquilt/boop/issues/<N>/sub_issues` lists the
+children of a parent). Triage parents, not fragments.
 
 ### 2. Triage
 
@@ -430,11 +435,11 @@ not patience.
   maintainer merges directly). After merge, verify the feature in landed
   code (`git fetch origin && git grep <feature> origin/main -- <paths>`),
   verify PR state/merge SHA, and verify the ticket's exit criterion. Then
-  set Kaneo to `done` and post a closeout comment with the PR/merge commit,
+  close the issue and post a closeout comment with the PR/merge commit,
   exact checks and results, what did NOT run, and where any live-only exit
   criterion will be observed. Do not infer that work is complete from a
   merged PR alone. If production evidence is still required, keep the
-  ticket `in-review` with the remaining evidence and owner named. Only
+  ticket `In Review` with the remaining evidence and owner named. Only
   after closeout, inspect `git worktree list` and the exact ticket
   worktree's status; remove that worktree/branch only if it is clean and
   no session or user work still owns it. A remote branch may already be

@@ -45,11 +45,11 @@ boot" caveat the PR validation report defers.
 
 ### 3. The ticket status tells the truth
 
-- `done` when the exit criterion — including its validation —
+- `Done` when the exit criterion — including its validation —
   actually ran on the merged result, not when the PR merged.
   For image-affecting changes, that means **after** step 2.
-- The GitHub issue mirror closed by `Closes BOOP-NNN` does not
-  move the Kaneo board. Move it manually.
+- `Closes #NNN` closes the issue when the PR merges, and closing
+  the issue moves the board Status to `Done` on its own.
 - A ticket that merged with validation deferred says so — a
   comment on the ticket, or the exit criterion is a lie.
 

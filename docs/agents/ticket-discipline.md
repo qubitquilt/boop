@@ -9,21 +9,29 @@ governs the edit; ticket discipline governs the unit of planned work.
 The two meet in the **exit criterion**: a ticket is not done until the
 validation that change-discipline requires for its surfaces has run.
 
-Tickets live on the Kaneo BOOP board
-(`https://kaneo.qubitquilt.dev`, project key `BOOP`). Use the `kaneo`
-CLI to create and edit them; run `kaneo context` first and confirm the
-workspace is _Qubit Quilt_ and the project is `BOOP`. Descriptions are
-Markdown — pass long text with `-F <file>` or `-F -`.
+Tickets live on the **GitHub board**: issues in `qubitquilt/boop`,
+collected on [project 3 in the qubitquilt
+organization](https://github.com/orgs/qubitquilt/projects/3). The issue
+holds the body and the discussion; the project holds the state. Create
+and edit them with `gh issue create`, `gh issue edit` and `gh project
+item-edit`. Descriptions are Markdown.
 [ticket-template.md](./ticket-template.md) is the fill-in version of
 everything below.
+
+The board used to be Kaneo. It was migrated on 2026-11-17 and the
+Kaneo BOOP project is archived; Kaneo stays readable at
+`https://kaneo.qubitquilt.dev` for history. Old tickets keep their
+Kaneo id in the project field named **Kaneo**, and
+[ticket-map.md](./ticket-map.md) maps every old id to its issue. New
+tickets carry no Kaneo id.
 
 ## When a ticket exists — and when it does not
 
 | Work                                                                                                                        | Ticket?                                                                                  | Example from the board                             |
 | --------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- | -------------------------------------------------- |
 | A bug fix or small feature, one PR, clear on sight                                                                          | No. Commit with a Conventional Commit message; reference the PR or run that surfaced it. | `fix(runner,receiver): address PR #513 follow-ups` |
-| Work that needs a decision recorded _before_ building, spans review, or will not land in the same session it was thought of | Yes.                                                                                     | BOOP-346                                           |
-| A multi-PR effort with an ordering between its parts                                                                        | An epic plus one child ticket per independently mergeable slice.                         | BOOP-296 → BOOP-297…BOOP-335                       |
+| Work that needs a decision recorded _before_ building, spans review, or will not land in the same session it was thought of | Yes.                                                                                     | #422                                               |
+| A multi-PR effort with an ordering between its parts                                                                        | An epic plus one child issue per independently mergeable slice.                          | #422 → #424…#436                                   |
 | A record of something that already happened                                                                                 | No. That is a [retro](../retros/README.md) or a docs change, not a ticket.               | —                                                  |
 
 Rules of thumb:
@@ -37,16 +45,15 @@ Rules of thumb:
   not inside it. Per the root AGENTS.md, decisions two reasonable
   people could disagree about go to the maintainer first; the ticket
   records the settled call, not the debate.
-- **Search before creating.** `kaneo search "<phrase>" --type tasks`
-  and `kaneo task list -p BOOP --open`. The board has 350+ tickets;
-  the competitive backlog alone spans BOOP-297–375. A duplicate is
+- **Search before creating.** `gh issue list --repo qubitquilt/boop
+--state open --search "<phrase>"`. The board has 369 tickets; the
+  competitive backlog alone spans dozens of issues. A duplicate is
   worse than no ticket because two agents can pick up both.
 
 ## Ticket anatomy
 
 Every ticket body uses these sections, in this order. The board's
-landed tickets (BOOP-297, BOOP-320, BOOP-346) follow exactly this
-shape — match it.
+landed tickets follow exactly this shape — match it.
 
 ```markdown
 ## What and why
@@ -69,8 +76,8 @@ the change-discipline matrix that proves it.
 
 ## Surfaces
 
-Bullet list of files or components, from the surfaces table in the
-root AGENTS.md. This is where cross-surface contracts get caught —
+Bullet list of files or components, from the surfaces table in
+the root AGENTS.md. This is where cross-surface contracts get caught —
 if the change touches a Job env var or an OpenAPI schema, both sides
 of the contract appear here or the ticket is not ready.
 
@@ -91,36 +98,87 @@ Title conventions, from the board's own history:
 
 ## Fields
 
-- **Project** `BOOP`, always. The workspace holds QQW, HI, and GEN
-  too; this repo's work does not go there.
-- **Status** follows `to-do → in-progress → in-review → done`.
-  Move it when work starts — a stale `to-do` on in-flight work hides
-  it from anyone planning around it.
-- **Priority** `medium` is the default. `high`/`urgent` means
-  something is broken for users or blocks other tickets; the board's
-  norm is medium — do not escalate for attention.
-- **Parent** the epic, for backlog children (BOOP-296 and its
-  tiers). Standalone tickets stay unparented.
-- **Labels, due dates, assignees** stay sparse — the board uses
-  almost none. Do not invent a taxonomy the board does not keep.
+The board carries five fields. Set them when you create the issue; the
+issue labels repeat the same facts for anyone reading the issue list
+instead of the board.
+
+- **Status** is the board's single-select: `Todo`, `Next`,
+  `In Progress`, `In Review`, `Done`, `Icebox`. Move it when work
+  starts — a stale `Todo` on in-flight work hides it from anyone
+  planning around it. `Done` is what the board means by done;
+  `Icebox` is parked, not scheduled.
+- **Priority** is a single-select: `Urgent`, `High`, `Medium`, `Low`,
+  `None`. `Medium` is the default. `High` and `Urgent` mean something
+  is broken for users or blocks other tickets; the board's norm is
+  Medium — do not escalate for attention.
+- **Area** is a multi-select naming the surfaces the ticket touches:
+  `Runner`, `Receiver`, `Infra`, `CI`, `Web Tenant`, `Web Admin`,
+  `Web Site`, `Benchmark`, `UI`, `CLI`, `Docs`, `Pricing`.
+- **Kaneo** is a text field holding the old Kaneo id for migrated
+  tickets (`BOOP-422`). Leave it empty on new tickets.
+- **Assignee** and **due dates** stay sparse — the board uses almost
+  none. Do not invent a taxonomy the board does not keep.
+
+The issue itself carries a matching label set: `status:<column>`,
+`priority:<level>` and one `area/<surface>` label per surface, plus
+`kind/epic`, `gate/decision` and `wave/*` where they apply. Keep the
+labels and the project fields in step; the label is what the issue
+list and `gh issue list --label` see, the field is what the board
+groups by.
+
+Setting the fields:
+
+```sh
+gh project item-edit 3 --owner qubitquilt \
+  --url https://github.com/qubitquilt/boop/issues/<N> \
+  --field "Status" --value "In Progress"
+```
+
+One field per invocation for a non-draft item. `--field` and `--value`
+name the field and the option; `--id`, `--field-id` and `--project-id`
+are the machine-readable form.
+
+`gh project item-edit` handles `Status` and `Priority`. It cannot set
+the multi-select `Area` field, and it does not list that field by
+name. Set `Area` through the API:
+
+```sh
+gh api graphql -f query='
+mutation {
+  updateProjectV2ItemFieldValue(input: {
+    projectId: "PVT_kwDODajDSc4BsC3A",
+    itemId: "<item-id>",
+    fieldId: "PVTMSF_lADODajDSc4BsC3AzhqU9Nk",
+    value: { multiSelectOptionIds: ["<option-id>"] }
+  }) { projectV2Item { id } }
+}'
+```
+
+The `Area` option ids are in `gh project field-list 3 --owner
+qubitquilt`; find the item id with `gh project item-list 3 --owner
+qubitquilt --format json`.
 
 ## Linking
 
-The ticket id is the join key across every surface:
+The issue number is the join key across every surface:
 
-- **Commit messages** — Conventional Commits with the id in parens,
-  matching history: `feat(receiver): … (BOOP-354)`,
-  `docs: record the CI cache server (BOOP-352)`.
+- **Commit messages** — Conventional Commits with the issue number in
+  parens, matching history: `feat(receiver): … (#512)`,
+  `docs: record the CI cache server (#1130)`.
 - **PR titles** — same shape: `refactor(runner): split
-reconcileSummary's ledger and synthesis (BOOP-346)`.
-- **Docs references** — a bare `BOOP-NNN` inside a sentence; a full
-  Kaneo URL when the reference is the point (see the plan files'
-  header links). Deep docs that cite a ticket as evidence keep the
-  bare form.
-- **GitHub mirror** — the board mirrors each ticket to a GitHub
-  issue automatically, seconds after creation. Do not create a
-  second issue by hand; if the mirror is missing, that is an
-  integration problem to raise, not to patch with a duplicate.
+reconcileSummary's ledger and synthesis (#422)`.
+- **PR bodies** — `Closes #NNN` closes the ticket when the PR merges.
+  `Part of #NNN` for a slice of a larger ticket. `None` for
+  commit-sized work.
+- **Docs references** — a bare `#NNN` inside a sentence, linked to the
+  issue. A migrated ticket may also be cited by its old Kaneo id;
+  [ticket-map.md](./ticket-map.md) resolves it.
+- **Parent and child** — a child ticket is a GitHub **sub-issue** of
+  its epic (`POST /repos/qubitquilt/boop/issues/N/sub_issues`). The
+  board shows a sub-issue progress field, so a parent reads as a
+  slice set rather than a pile of titles.
+- **Ordering between tickets** — a ticket that waits on another is a
+  GitHub **dependency** (`blocked_by`), not a sentence in the body.
 - **Plans** — when a ticket (or phase) needs a how, write a plan in
   [docs/plans/](../plans/README.md) and link it from the ticket
   description. The plan never replaces the exit criterion; see the
@@ -150,7 +208,7 @@ api-drift`".
 A ticket whose exit criterion says only "done when implemented" is
 not ready. A ticket that names generated files, migrations, secrets,
 or cross-surface contracts in its Surfaces but not in its exit
-criterion is not ready either — those are exactly the risks
+criterion is not ready either: those are exactly the risks
 change-discipline exists to catch, and the ticket is where they get
 an owner before any code exists.
 
@@ -160,24 +218,28 @@ Reach for [ticket-template.md](./ticket-template.md) first — it is
 this section as a fill-in file, ready for `-F`.
 
 ```sh
-kaneo context                                  # confirm workspace + project
-kaneo search "<key phrase>" --type tasks       # duplicate check
-kaneo task list -p BOOP --open | head          # recent open work
-kaneo task create "receiver — <outcome>" -p BOOP --priority medium \
-  -F <description-file>
-kaneo task view BOOP-<N>                       # verify the mirror + body
+gh issue list --repo qubitquilt/boop --state open --search "<phrase>"
+gh issue create --repo qubitquilt/boop \
+  --title "<surface> — <outcome>" \
+  --body-file <description-file> \
+  --label "status:to-do" --label "priority:medium" --label "area/runner"
+gh project item-add 3 --owner qubitquilt \
+  --url https://github.com/qubitquilt/boop/issues/<N>
 ```
 
 Write the description to a file first. Tickets built from a one-line
-`-d` flag read like it. After creation, verify the body rendered and
-the GitHub mirror appeared; fix the ticket, not the next reader's
-assumptions.
+`--body` flag read like it. After creation, verify the body rendered,
+the labels landed and the issue is on the board; fix the ticket, not
+the next reader's assumptions.
 
 ## Closing the loop
 
-- Move the ticket to `done` when the exit criterion — including its
-  validation — actually ran, not when the PR merged. Report what ran
-  and what did not, same as change-discipline's completion standard.
+- **Close the issue** when the exit criterion — including its
+  validation — actually ran, not when the PR merged. Closing the
+  issue sets the board's Status to `Done` on its own; reopening it
+  does not move Status back, so set the field explicitly when a
+  ticket reopens. Report what ran and what did not, same as
+  change-discipline's completion standard.
 - If building the ticket changed its truth (the exit criterion was
   wrong, a surface was missed), edit the ticket and note why in a
   comment. A ticket that silently drifts from the work is the plan
