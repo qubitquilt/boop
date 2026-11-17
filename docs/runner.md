@@ -1893,6 +1893,27 @@ Prompt-injection containment: `read_file` denies paths matching the
 setup manifest (`tools.ts` denylist), so a hostile PR cannot read the
 runner's own manifest back to the model.
 
+### The sandbox runtime (BOOP-568)
+
+The runner Job can run under gVisor, a userspace kernel, when the
+receiver's isolation flag is on (`BOOP_RUNNER_ISOLATION=1`). One
+thing does not work there: a **nested container**. A tenant's setup
+manifest may declare a test that needs a container runtime of its own
+(`docker run`, `podman`, a compose file), and under gVisor that test
+cannot run.
+
+So the runner says so. `lib/sandbox.ts` reads the kernel version
+string, and when the runner is under gVisor and the manifest declares
+a container-runtime test, the `<available-tests>` block carries a
+`<sandbox-note>` that names the step and tells the narrator to report
+a failure there as an environment limitation rather than as a defect
+in the change. A test that cannot run and fails silently reads as a
+defect, and the tenant reads it.
+
+The ceilings and the compatibility evidence are in
+[infrastructure.md](./infrastructure.md#runner-isolation-gvisor); the
+compatibility script is `apps/runner/scripts/gvisor-compat.ts`.
+
 ### Toolchain caches (BOOP-156)
 
 The image puts Go, Python, Java and Rust on `PATH` for `run_command`,
