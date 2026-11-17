@@ -9,9 +9,14 @@
 > they add up to: diagrams, responsibilities, and the end-state shape.
 >
 > Settled: DBOS substrate (`ADR-WORKFLOW-B-02`), gVisor isolation
-> (`ADR-SECURITY-B-01`), one runner image with profiles
-> (`ADR-WORKFLOW-B-03`), definitions and routing (`ADR-WORKFLOW-B-04`),
+> (`ADR-SECURITY-B-01`), definitions and routing (`ADR-WORKFLOW-B-04`),
 > durable state contract (`ADR-WORKFLOW-B-01`).
+>
+> Proposed, not settled: one runner image with profiles
+> (`ADR-WORKFLOW-B-03`). The record keeps one image and runner types as
+> receiver-resolved profiles, and the brief's "pre-built images" wording
+> diverges from it on purpose, but the divergence is still awaiting the
+> maintainer's confirmation. Read it as a proposal until B-03 is approved.
 >
 > Settled by the maintainer on 2026-11-16, during Phase 1 planning: the
 > DBOS system schema lives in the receiver's own database under the `dbos`
@@ -191,25 +196,49 @@ GitHub              receiver                    DBOS                    runner J
   │                    │ definition v1,           │                          │
   │                    │ profile review           │                          │
   │                    ├─ enqueue ───────────────▶│ instance created         │
-  │                    │  workflow ID =           │ (run-once per SHA)       │
-  │                    │  review:{t}:{r}:{pr}:{sha}                          │
+  │                    │  run ID =                │ (run-once per SHA)       │
+  │                    │  boop-{facet}-{owner[:10]}-│                         │
+  │                    │  {repo[:10]}-{d10}       │                          │
+  │                    │  workflow ID =           │                          │
+  │                    │  {facet}:{tenant}:{owner}/│                         │
+  │                    │  {repo}@{sha7}:a{attempt} │                         │
   │                    │                          │ step: submit Job ────────▶
   │                    │                          │  deterministic name,     │
   │                    │                          │  per-Job scoped token    │
   │                    │                          │                          │ stages
   │                    │                          │                          │ run
+  │                    │                          │                          │ evaluate the
+  │                    │                          │                          │ criteria,
+  │                    │                          │                          │ report the
+  │                    │                          │                          │ verdict
   │                    │                          │ Recv: runner-complete    │
   │                    │                          │  (durable, hours-days)   │
   │                    │◀── terminal POST ────────────────────────────────────┤
   │                    │ Send to workflow ───────▶│                          │
-  │                    │                          │ step: reconcile,         │
-  │                    │                          │  evaluate goal criteria  │
+  │                    │                          │ step: reconcile the      │
+  │                    │                          │  terminal state; the     │
+  │                    │                          │  workflow-level outcome  │
   │                    │                          │ completed: projections   │
 ```
 
 The receiver's existing roles are unchanged: it verifies, resolves,
 upserts, and proxies status. What changes is that the terminal POST now
 also resolves a parked workflow step.
+
+**The two identities are different strings and both are load-bearing.** The
+run ID is the Job name, the `runs` primary key, and the URL segment in
+every runner POST. It is bounded and hashed, and it carries the facet, so
+two runner types working one SHA are two runs. The workflow ID is the
+DBOS dedupe key. It is descriptive, it is stored on the run row, and the
+terminal POST addresses the workflow by that stored column rather than by
+reconstructing a name. Neither identity is the pull request number alone
+any more.
+
+**Criteria are evaluated by the runner, not by the receiver.** The runner
+interprets a definition's stages and judges the work it did; the receiver
+holds the workflow's position in time. The reconcile step above records
+the terminal state and the workflow-level outcome, and it does not
+evaluate a criterion. `ADR-WORKFLOW-B-04` carries the seam in full.
 
 ---
 
@@ -242,7 +271,7 @@ or an explicit child dispatch in a definition.
                      │ feedback events ──▶ foreman dispatches fixes
                      │ loop until goal criteria met
                      ▼
-                  merge (authority: explicit product decision, undecided)
+                  merge (authority: the coding foreman, settled by the brief)
                      │
                      ▼
                   push to main ───▶ learning runner

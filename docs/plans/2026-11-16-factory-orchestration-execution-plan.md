@@ -31,7 +31,7 @@ run id is the Job name and can reach 158 characters, past the 63
 character Kubernetes cap. The console knows five run states
 (`pending`, `running`, `succeeded`, `failed`, `canceled`) and two label
 layers are not implemented. The runner's stage walk is a compiled array
-of eleven sub-stages. There is no ticket, no theme, no goal, no edge
+of 32 sub-stages. There is no ticket, no theme, no goal, no edge
 table, and no RuntimeClass anywhere under `apps/k8s/`.
 
 **The migrations.** Schema version 60, so 61 is the next number.
@@ -109,7 +109,7 @@ Nothing in this wave has a blocker. It is the cheapest parallelism in
 the plan, and two of its tickets fix defects that are in shipped code
 today.
 
-- [x] BOOP-521 — the DBOS spike: nine checks, one dated artifact
+- [x] BOOP-521 — the DBOS spike: ten checks, one artifact
 - [x] BOOP-543 — the six translucent focus rings, measured at 1.86:1
       to 2.61:1 against a 3:1 requirement
 - [x] BOOP-544 — the WCAG measurement gates run against the product,
@@ -121,7 +121,7 @@ today.
       found by its inputs
 
 **Gate.** The spike's artifact exists at
-`docs/references/2026-11-16-dbos-spike-results.md` with one row per
+`docs/references/dbos-spike-results.md` with one row per
 check, the observed value, and PASS or FAIL. Every number in it is
 measured. The focus rings are full opacity and the a11y gates run in
 CI.

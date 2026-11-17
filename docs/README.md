@@ -69,7 +69,7 @@ checklist shows completion or the failure block.
 20. **[agents/](./agents/README.md)** — the agent docs index: change, ticket, PR, handoff, and release discipline, with read order.
 21. **[agents/speed-discipline.md](./agents/speed-discipline.md)** — speed is foundational: budgets for tests, CI, builds, and deploys; the flagging rule for what crosses them.
 22. **[plans/2026-11-16-factory-orchestration-execution-plan.md](./plans/2026-11-16-factory-orchestration-execution-plan.md)** — the build order for BOOP-520 to BOOP-575: the waves, the chains, the migration ledger, and the per-wave verification.
-23. **[references/2026-11-16-dbos-spike-results.md](./references/2026-11-16-dbos-spike-results.md)** — the measured results of the DBOS spike (BOOP-521): one row per check, with the observed value and a PASS or a FAIL.
+23. **[references/dbos-spike-results.md](./references/dbos-spike-results.md)** — the measured results of the DBOS spike (BOOP-521): one row per check, with the observed value and a PASS or a FAIL.
 24. **[references/2026-11-16-orchestration-plan.md](./references/2026-11-16-orchestration-plan.md)**, **[references/2026-11-16-factory-architecture.md](./references/2026-11-16-factory-architecture.md)** — the working plan with the settled decisions and the spike checks, and the end-state system design they add up to. Planning records, not contracts.
 
 The component READMEs (`apps/receiver/README.md`, `apps/runner/README.md`,

@@ -76,10 +76,18 @@ console reads); the principle keeps it from drifting.
 
 ### Correction to the earlier adapter claim
 
-The engine adapter covers start, signal, status, list, and fork. It does
-not cover what happens inside a workflow body: `Recv`, `Sleep`, and step
-checkpointing are language-level semantics. Replacing DBOS later means
-rewriting workflow bodies. Only the glue around them is portable.
+The engine adapter covers start, signal, status, list, and fork, plus the
+one enqueue path Phase 1 actually uses: **transaction-aware enqueue**.
+`WithEnqueueTransaction` takes a transaction the caller owns, so the
+enqueue commits with the receiver's own writes. Ingress needs exactly
+that, and an adapter that offered only the DBOS-owned enqueue would force
+the receiver to give up the atomicity it depends on.
+
+It does not cover what happens inside a workflow body: `Recv`, `Sleep`, and
+step checkpointing are language-level semantics, and the workflow bodies
+are explicitly DBOS-specific rather than portable behind the adapter.
+Replacing DBOS later means rewriting those bodies. Only the glue around
+them is portable.
 
 ### Mechanism
 
@@ -109,6 +117,18 @@ rewriting workflow bodies. Only the glue around them is portable.
   fork runbook is needed (amended 2026-11-16; a per-release bump stranded
   them, and auto-upgrade, which would not, is an Enterprise feature this
   decision excludes).
+- **What the pin actually protects, measured 2026-11-16.** The spike's
+  check 7 runs a bumped executor on its own, with no other executor in the
+  process, and enqueues a workflow whose `ApplicationVersion` is the old
+  version. The workflow **runs under the newer executor**. The version
+  recorded on the workflow's row does not stop a later executor from
+  picking it up. So the protection is not the pin on the workflow: it is
+  that every deployment in the phase runs the **same** version, which
+  leaves no newer executor to strand anything. That is exactly what
+  pinning the version for the phase buys, and it is a stronger reason for
+  the decision than the pin-on-the-workflow story. The fork path, which
+  moves a workflow to a new version on purpose, is a Phase 2 item and the
+  spike did not measure it.
 
 ---
 
