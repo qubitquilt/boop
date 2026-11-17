@@ -424,11 +424,21 @@ and the payload.
 
 **The payload is the short-lived part.** It is kept for seven days
 (`store.DefaultWebhookEventPayloadWindow`), capped at 64 KiB, and the
-row says whether the body it holds is the whole one. The facts around
-it — the event type, the subject, the tenant, the coordinates the
-graph needs — are kept for the life of the tenant, because the routing
-table and the graph are built from them. The retention sweep clears
-the payload column and nothing else.
+row says whether the body it holds is the whole one. The retention
+sweep clears the payload column and nothing else.
+
+**The row has a window too.** A row per delivery is unbounded growth,
+so the row is deleted after ninety days
+(`store.DefaultWebhookEventRowWindow`). The window is the two horizons
+the row has to cover: the dedupe's (a redelivery has to find the row,
+or the receiver does the work twice) and the graph importer's (the
+link graph is built from these rows, and a delivery it has not read
+yet has to still be here). Ninety days is longer than both. What the
+window costs: a redelivery that arrives after it is a first-time
+event, and the graph does not see the deliveries its importer missed
+for longer than the window. The graph's own history is the graph's,
+not this table's. The sweep deletes the rows in bounded batches, so a
+backlog drains over a few sweeps rather than in one long statement.
 
 **The dedupe.** The in-memory ring is the fast path and the table is
 the authority. A redelivery after a receiver restart is therefore a
@@ -437,13 +447,28 @@ lookup that fails is an error rather than an answer: the receiver
 answers 500, GitHub retries, and the work is done neither twice nor
 not at all.
 
-**A failed delivery stays retryable.** The row's outcome says whether
-the handler finished. A delivery whose handler answered 2xx is
-finished, and a redelivery of it is a duplicate. A delivery whose
-handler answered 4xx or 5xx stays "accepted", so GitHub's retry is
-processed rather than swallowed. The ring is written only after the
-table has answered: a ring entry written first would swallow a
-delivery whose table lookup failed.
+**The claim is atomic.** The row is written and the claim taken in one
+statement (`store.ClaimWebhookEvent`), and the dispatch runs behind
+the claim. Two deliveries of the same id that arrive at the same
+moment cannot both hold it: one does the work, and the other is
+answered as a duplicate. The claim is taken when the delivery id is
+unknown and when the previous attempt failed. A row that says the
+delivery finished is not claimable (it is a duplicate), and a row that
+says the delivery was accepted is not claimable while its claim is
+live: the receiver is holding it, and two deliveries must not do the
+work twice. A claim that ran out (`store.DefaultWebhookEventClaimLease`,
+five minutes) is claimable again, so a receiver that died holding it
+does not swallow the delivery for the rest of the row's life.
+
+**A failed delivery stays retryable.** The row's outcome says how the
+handler finished: "completed" for a 2xx or a 3xx, "failed" for a 4xx
+or a 5xx. A delivery that completed is a duplicate when it arrives
+again. A delivery that failed is GitHub's to retry, and the retry
+takes the claim again and refreshes the row's facts. The ring holds
+only the deliveries that finished, and it is written after the table
+has answered: a ring entry written first would swallow a delivery
+whose table lookup failed, and a ring entry written for a failed
+delivery would swallow that delivery's retry.
 
 **The vocabulary.** The event types the receiver acts on are one list
 (`webhookEventTypes`), and each of them has a rule that reads its

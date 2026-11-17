@@ -11,6 +11,7 @@ package store
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 )
@@ -21,7 +22,7 @@ func TestBOOP536_TheEventRowRoundTrips(t *testing.T) {
 	ctx := context.Background()
 	number := 7
 
-	written, err := s.RecordWebhookEvent(ctx, WebhookEvent{
+	written, claimed, err := s.ClaimWebhookEvent(ctx, WebhookEvent{
 		ID:             "delivery-1",
 		EventType:      "pull_request",
 		TenantID:       "acme",
@@ -34,7 +35,10 @@ func TestBOOP536_TheEventRowRoundTrips(t *testing.T) {
 		Payload:        `{"action":"opened"}`,
 	})
 	if err != nil {
-		t.Fatalf("RecordWebhookEvent: %v", err)
+		t.Fatalf("ClaimWebhookEvent: %v", err)
+	}
+	if !claimed {
+		t.Fatal("the first delivery did not get the claim")
 	}
 	if written.Outcome != WebhookEventAccepted {
 		t.Errorf("the outcome = %q, want %q", written.Outcome, WebhookEventAccepted)
@@ -104,12 +108,14 @@ func TestBOOP536_TheDedupeAnswersOnTheCompletion(t *testing.T) {
 		t.Error("an unseen delivery was read as a duplicate")
 	}
 
-	if _, err := s.RecordWebhookEvent(ctx, WebhookEvent{
+	if _, claimed, err := s.ClaimWebhookEvent(ctx, WebhookEvent{
 		ID:          "delivery-1",
 		EventType:   "pull_request",
 		HMACOutcome: WebhookHMACVerified,
 	}); err != nil {
-		t.Fatalf("RecordWebhookEvent: %v", err)
+		t.Fatalf("ClaimWebhookEvent: %v", err)
+	} else if !claimed {
+		t.Fatal("the first delivery did not get the claim")
 	}
 
 	// Accepted but not completed: not a duplicate yet.
@@ -121,7 +127,7 @@ func TestBOOP536_TheDedupeAnswersOnTheCompletion(t *testing.T) {
 		t.Error("an accepted delivery was read as a duplicate")
 	}
 
-	if err := s.CompleteWebhookEvent(ctx, "delivery-1"); err != nil {
+	if err := s.CompleteWebhookEvent(ctx, "delivery-1", WebhookEventCompleted); err != nil {
 		t.Fatalf("CompleteWebhookEvent: %v", err)
 	}
 	completed, err = s.WebhookEventCompleted(ctx, "delivery-1")
@@ -134,36 +140,133 @@ func TestBOOP536_TheDedupeAnswersOnTheCompletion(t *testing.T) {
 
 	// Completing a delivery nobody recorded is an error, not a
 	// silent no-op.
-	if err := s.CompleteWebhookEvent(ctx, "delivery-nope"); !errors.Is(err, ErrUnknownWebhookEvent) {
+	if err := s.CompleteWebhookEvent(ctx, "delivery-nope", WebhookEventCompleted); !errors.Is(err, ErrUnknownWebhookEvent) {
 		t.Errorf("the error = %v, want ErrUnknownWebhookEvent", err)
+	}
+	// An outcome nothing reads is refused: a row with an outcome the
+	// dedupe cannot answer on is a row the dedupe is silent about.
+	if err := s.CompleteWebhookEvent(ctx, "delivery-1", "whatever"); err == nil {
+		t.Error("the writer accepted an outcome outside the vocabulary")
 	}
 }
 
-// TestBOOP536_ARecordedDeliveryUpdatesItsRow pins the retry's
-// behaviour.
+// TestBOOP536_TheClaimIsHeldByOneDelivery is the concurrency
+// guarantee.
 //
-// GitHub's retry of a delivery that failed carries the same delivery
-// id. The row is updated rather than duplicated, and its outcome goes
-// back to "accepted": this attempt has not finished either.
-func TestBOOP536_ARecordedDeliveryUpdatesItsRow(t *testing.T) {
+// Two deliveries of the same id can arrive at the same moment. The
+// claim is atomic, so exactly one of them holds it: the other is told
+// the delivery is a duplicate and does no work.
+func TestBOOP536_TheClaimIsHeldByOneDelivery(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 
-	if _, err := s.RecordWebhookEvent(ctx, WebhookEvent{
-		ID: "delivery-1", EventType: "pull_request", TenantID: "acme",
-		HMACOutcome: WebhookHMACVerified, Payload: "first",
-	}); err != nil {
-		t.Fatalf("RecordWebhookEvent: %v", err)
-	}
-	if err := s.CompleteWebhookEvent(ctx, "delivery-1"); err != nil {
-		t.Fatalf("CompleteWebhookEvent: %v", err)
+	ev := WebhookEvent{
+		ID:          "delivery-1",
+		EventType:   "pull_request",
+		HMACOutcome: WebhookHMACVerified,
 	}
 
-	if _, err := s.RecordWebhookEvent(ctx, WebhookEvent{
-		ID: "delivery-1", EventType: "pull_request", TenantID: "acme",
-		HMACOutcome: WebhookHMACVerified, Payload: "second",
-	}); err != nil {
-		t.Fatalf("RecordWebhookEvent (the retry): %v", err)
+	var (
+		wg       sync.WaitGroup
+		start    = make(chan struct{})
+		claimed  = make([]bool, 2)
+		failures = make([]error, 2)
+	)
+	for i := range claimed {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			_, ok, err := s.ClaimWebhookEvent(ctx, ev)
+			claimed[i] = ok
+			failures[i] = err
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+
+	for i, err := range failures {
+		if err != nil {
+			t.Fatalf("the claim %d failed: %v", i, err)
+		}
+	}
+	held := 0
+	for _, ok := range claimed {
+		if ok {
+			held++
+		}
+	}
+	if held != 1 {
+		t.Errorf("%d deliveries held the claim, want exactly 1", held)
+	}
+}
+
+// TestBOOP536_TheClaimAnswersOnTheRowsOutcome pins what the claim
+// takes over and what it does not.
+//
+// A delivery nobody has seen is claimable. A delivery that failed is
+// claimable: GitHub's retry of it is processed rather than swallowed.
+// A delivery that finished is not (it is a duplicate), and a delivery
+// the receiver is holding is not either: that is what stops two
+// concurrent deliveries from doing the work twice.
+func TestBOOP536_TheClaimAnswersOnTheRowsOutcome(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+
+	ev := WebhookEvent{
+		ID:          "delivery-1",
+		EventType:   "pull_request",
+		TenantID:    "acme",
+		HMACOutcome: WebhookHMACVerified,
+		Payload:     "first",
+	}
+	if _, claimed, err := s.ClaimWebhookEvent(ctx, ev); err != nil {
+		t.Fatalf("ClaimWebhookEvent: %v", err)
+	} else if !claimed {
+		t.Fatal("the first delivery did not get the claim")
+	}
+
+	// The delivery is held: it is not claimable.
+	if _, claimed, err := s.ClaimWebhookEvent(ctx, ev); err != nil {
+		t.Fatalf("ClaimWebhookEvent: %v", err)
+	} else if claimed {
+		t.Error("a delivery the receiver is holding was claimed twice")
+	}
+
+	// The handler finished: it is a duplicate, not claimable.
+	if err := s.CompleteWebhookEvent(ctx, "delivery-1", WebhookEventCompleted); err != nil {
+		t.Fatalf("CompleteWebhookEvent: %v", err)
+	}
+	if _, claimed, err := s.ClaimWebhookEvent(ctx, ev); err != nil {
+		t.Fatalf("ClaimWebhookEvent: %v", err)
+	} else if claimed {
+		t.Error("a finished delivery was claimed again")
+	}
+
+	// The handler failed: the retry is claimable, and it carries the
+	// newer facts.
+	if err := s.CompleteWebhookEvent(ctx, "delivery-1", WebhookEventFailed); err != nil {
+		t.Fatalf("CompleteWebhookEvent: %v", err)
+	}
+	ev.Payload = "second"
+	if _, claimed, err := s.ClaimWebhookEvent(ctx, ev); err != nil {
+		t.Fatalf("ClaimWebhookEvent: %v", err)
+	} else if !claimed {
+		t.Error("the retry of a failed delivery did not get the claim")
+	}
+
+	// A claim whose lease ran out is claimable again: a receiver that
+	// died holding it must not swallow the delivery for the rest of
+	// the row's life.
+	if _, err := s.db.ExecContext(ctx, `
+		UPDATE webhook_events SET updated_at = $2 WHERE id = $1
+	`, "delivery-1", time.Now().UTC().Add(-2*DefaultWebhookEventClaimLease).Format(time.RFC3339Nano)); err != nil {
+		t.Fatalf("age the claim: %v", err)
+	}
+	if _, claimed, err := s.ClaimWebhookEvent(ctx, ev); err != nil {
+		t.Fatalf("ClaimWebhookEvent: %v", err)
+	} else if !claimed {
+		t.Error("a claim whose lease ran out was not claimable")
 	}
 
 	read, err := s.GetWebhookEvent(ctx, "delivery-1")
@@ -194,18 +297,83 @@ func TestBOOP536_ARecordedDeliveryUpdatesItsRow(t *testing.T) {
 	}
 }
 
+// TestBOOP536_TheRowWindowDeletesTheOldRows pins the retention
+// policy.
+//
+// A row per delivery is unbounded growth, so the row has a window.
+// The window is the dedupe's horizon and the graph importer's lag, and
+// it is written down in the store; this test says the rows outside it
+// go and the rows inside it stay.
+func TestBOOP536_TheRowWindowDeletesTheOldRows(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+
+	old := time.Now().UTC().Add(-DefaultWebhookEventRowWindow - time.Hour)
+	recent := time.Now().UTC().Add(-DefaultWebhookEventRowWindow + time.Hour)
+
+	if _, claimed, err := s.ClaimWebhookEvent(ctx, WebhookEvent{
+		ID: "delivery-old", EventType: "pull_request", TenantID: "acme",
+		HMACOutcome: WebhookHMACVerified, ReceivedAt: old,
+	}); err != nil {
+		t.Fatalf("ClaimWebhookEvent: %v", err)
+	} else if !claimed {
+		t.Fatal("the old delivery did not get the claim")
+	}
+	if _, claimed, err := s.ClaimWebhookEvent(ctx, WebhookEvent{
+		ID: "delivery-recent", EventType: "pull_request", TenantID: "acme",
+		HMACOutcome: WebhookHMACVerified, ReceivedAt: recent,
+	}); err != nil {
+		t.Fatalf("ClaimWebhookEvent: %v", err)
+	} else if !claimed {
+		t.Fatal("the recent delivery did not get the claim")
+	}
+
+	cutoff := time.Now().UTC().Add(-DefaultWebhookEventRowWindow)
+	pruned, err := s.PruneWebhookEventRows(ctx, cutoff, 0)
+	if err != nil {
+		t.Fatalf("PruneWebhookEventRows: %v", err)
+	}
+	if pruned != 1 {
+		t.Errorf("pruned = %d, want 1 (the row outside the window)", pruned)
+	}
+
+	if _, err := s.GetWebhookEvent(ctx, "delivery-old"); !errors.Is(err, ErrUnknownWebhookEvent) {
+		t.Errorf("the error = %v, want ErrUnknownWebhookEvent (the row is outside the window)", err)
+	}
+	if _, err := s.GetWebhookEvent(ctx, "delivery-recent"); err != nil {
+		t.Errorf("the row inside the window was deleted: %v", err)
+	}
+
+	// The delete is bounded: one pass removes at most the batch.
+	if _, claimed, err := s.ClaimWebhookEvent(ctx, WebhookEvent{
+		ID: "delivery-old-2", EventType: "pull_request", TenantID: "acme",
+		HMACOutcome: WebhookHMACVerified, ReceivedAt: old,
+	}); err != nil {
+		t.Fatalf("ClaimWebhookEvent: %v", err)
+	} else if !claimed {
+		t.Fatal("the second old delivery did not get the claim")
+	}
+	pruned, err = s.PruneWebhookEventRows(ctx, cutoff, 1)
+	if err != nil {
+		t.Fatalf("PruneWebhookEventRows: %v", err)
+	}
+	if pruned != 1 {
+		t.Errorf("pruned = %d, want 1 (the batch is one row)", pruned)
+	}
+}
+
 // TestBOOP536_ThePayloadWindowPrunesTheBodyAndKeepsTheFacts pins
 // the retention split.
 //
-// The payload is the short-lived part. The facts around it are what
-// the routing table and the graph are built from, and they do not
-// expire.
+// The payload is the short-lived part. The facts around it live with
+// the row, and the row has its own window; this test says the body
+// goes first and the facts stay until the row's window closes.
 func TestBOOP536_ThePayloadWindowPrunesTheBodyAndKeepsTheFacts(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 	number := 7
 
-	if _, err := s.RecordWebhookEvent(ctx, WebhookEvent{
+	if _, _, err := s.ClaimWebhookEvent(ctx, WebhookEvent{
 		ID:               "delivery-1",
 		EventType:        "pull_request",
 		TenantID:         "acme",
@@ -217,7 +385,7 @@ func TestBOOP536_ThePayloadWindowPrunesTheBodyAndKeepsTheFacts(t *testing.T) {
 		Payload:          `{"action":"opened"}`,
 		PayloadExpiresAt: time.Now().UTC().Add(time.Hour),
 	}); err != nil {
-		t.Fatalf("RecordWebhookEvent: %v", err)
+		t.Fatalf("ClaimWebhookEvent: %v", err)
 	}
 
 	// Before the window closes, nothing is pruned.
@@ -274,8 +442,8 @@ func TestBOOP536_TheEventsAreListedPerTenant(t *testing.T) {
 		{ID: "delivery-3", EventType: "pull_request", TenantID: "globex", HMACOutcome: WebhookHMACVerified},
 		{ID: "delivery-4", EventType: "pull_request", TenantID: "", HMACOutcome: WebhookHMACLegacy},
 	} {
-		if _, err := s.RecordWebhookEvent(ctx, ev); err != nil {
-			t.Fatalf("RecordWebhookEvent %s: %v", ev.ID, err)
+		if _, _, err := s.ClaimWebhookEvent(ctx, ev); err != nil {
+			t.Fatalf("ClaimWebhookEvent %s: %v", ev.ID, err)
 		}
 	}
 
@@ -317,7 +485,7 @@ func TestBOOP536_TheEventRowRefusesAnEmptyIdentity(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := s.RecordWebhookEvent(ctx, tc.ev); err == nil {
+			if _, _, err := s.ClaimWebhookEvent(ctx, tc.ev); err == nil {
 				t.Error("the writer accepted an event with no identity")
 			}
 		})

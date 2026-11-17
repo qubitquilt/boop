@@ -12,12 +12,14 @@ package store
 // tenant, the subject, the HMAC outcome, the received time and the
 // payload.
 //
-// The payload is the only part with a short life. The facts around it
-// — the event type, the subject, the tenant, the coordinates the
-// graph needs — are kept for the life of the tenant, because the
-// routing table and the graph are built from them. The payload is
-// pruned on a stated window, and the pruning clears the payload
-// column only: the row and its facts stay.
+// The payload is the part with the shortest life. The facts around it
+// (the event type, the subject, the tenant, the coordinates the graph
+// needs) live with it until the row's own window closes, and the
+// payload is pruned before that: the payload is pruned on a stated
+// window, and the pruning clears the payload column only. The row
+// itself is deleted on a longer window, because a row per delivery
+// is unbounded growth and the dedupe and the graph both have their
+// own horizons.
 //
 // The delivery id is the primary key, and it is the dedupe key. A
 // redelivery after a receiver restart is therefore recognised as a
@@ -33,18 +35,24 @@ import (
 
 // The event log's outcome vocabulary.
 //
-// The two outcomes are the difference between "the receiver took this
-// delivery" and "the receiver finished with it". The dedupe answers
-// on the second one: a delivery whose handler did not finish is not a
-// duplicate, so GitHub's retry of a failed delivery is processed
-// rather than swallowed. A delivery whose handler did finish is a
-// duplicate, and a redelivery of it is acked without work.
+// The three outcomes are the difference between "the receiver took
+// this delivery", "the receiver finished with it" and "the receiver
+// tried and failed". The dedupe answers on the second one: a
+// delivery whose handler finished is a duplicate, so a redelivery of
+// it is acked without work. A delivery whose handler failed is a
+// retry GitHub is allowed to make, and swallowing it would lose the
+// work. A delivery that is still "accepted" is one the receiver
+// holds, and it is not claimable while its claim is live: the claim
+// is what keeps two concurrent deliveries from doing the work twice.
 const (
-	// WebhookEventAccepted means the delivery was accepted and its
+	// WebhookEventAccepted means the delivery was claimed and its
 	// handler has not confirmed completion.
 	WebhookEventAccepted = "accepted"
 	// WebhookEventCompleted means the delivery's handler finished.
 	WebhookEventCompleted = "completed"
+	// WebhookEventFailed means the delivery's handler answered with
+	// an error. The delivery is retryable.
+	WebhookEventFailed = "failed"
 )
 
 // The HMAC outcome vocabulary.
@@ -72,6 +80,55 @@ const (
 // actually read in (a delivery that failed and is being replayed) and
 // bounds the table's size without a migration per change.
 const DefaultWebhookEventPayloadWindow = 7 * 24 * time.Hour
+
+// DefaultWebhookEventRowWindow is how long a delivery's row is kept.
+//
+// The payload is short-lived; the row is the durable record, and it
+// is bounded too. A row is deleted after this window, and the window
+// is the two horizons the row has to cover:
+//
+//   - the dedupe. A redelivery has to find the row, or the receiver
+//     does the work twice. GitHub redelivers a delivery by hand
+//     within days of the first attempt, and the in-memory ring this
+//     table replaced kept an entry for an hour.
+//   - the graph. The link graph (BOOP-561) is built from these rows,
+//     and a delivery it has not read yet has to still be here.
+//
+// Ninety days is longer than both horizons and short enough that the
+// table's growth is bounded by a number rather than by a tenant's
+// lifetime.
+//
+// What the window costs: a redelivery that arrives after it is a
+// first-time event, and the graph does not see the deliveries its
+// importer missed for longer than the window. The graph's own history
+// is the graph's, not this table's.
+const DefaultWebhookEventRowWindow = 90 * 24 * time.Hour
+
+// DefaultWebhookEventRowPruneBatch is how many rows one prune pass
+// deletes.
+//
+// The sweep runs every five minutes, so a batch of this size drains a
+// backlog of any plausible size, and no single pass holds a lock on
+// the table for longer than one statement.
+const DefaultWebhookEventRowPruneBatch = 10000
+
+// DefaultWebhookEventClaimLease is how long a claim is held before
+// another delivery may take it over.
+//
+// The claim is what keeps two concurrent deliveries from doing the
+// work twice, and the dispatch behind it takes seconds. Five minutes
+// is generous for that, and it exists for the case the claim cannot
+// otherwise tell apart: the receiver died holding the claim. Without
+// a lease, the delivery would stay unclaimable until its row was
+// deleted, and the redelivery would be answered as a duplicate for
+// the rest of the row's life. With one, the redelivery takes the
+// claim over once the lease has run out.
+//
+// What the lease costs: a dispatch that takes longer than the lease
+// can be claimed twice, and a redelivery inside the lease of a
+// crashed delivery is answered as a duplicate. Five minutes is far
+// outside the dispatch's own duration.
+const DefaultWebhookEventClaimLease = 5 * time.Minute
 
 // ErrUnknownWebhookEvent is the sentinel a lookup returns when no row
 // carries the delivery id.
@@ -129,22 +186,39 @@ type WebhookEvent struct {
 	UpdatedAt time.Time
 }
 
-// RecordWebhookEvent writes the event row.
+// ClaimWebhookEvent writes the delivery's event row and claims it.
 //
-// The delivery id is the primary key, so a second delivery with the
-// same id updates the row rather than adding one: the row's outcome
-// goes back to "accepted" (the handler has not confirmed it this
-// time) and the payload and the facts are refreshed. A retry that
-// arrives after a failed attempt therefore carries the newer facts.
-func (s *Store) RecordWebhookEvent(ctx context.Context, ev WebhookEvent) (WebhookEvent, error) {
+// The claim is the gate the dispatch runs behind, and it is atomic:
+// the row is written and the claim taken in one statement, so two
+// concurrent deliveries of the same id cannot both hold it. The
+// second one is told the delivery is a duplicate and does no work.
+//
+// A claim is taken when the delivery id is unknown, and when the row
+// says the previous attempt failed: a failed delivery is GitHub's to
+// retry, and the retry takes the claim again and refreshes the facts.
+// A row that says the delivery is finished is not claimable (it is a
+// duplicate), and a row that says the delivery was accepted is not
+// claimable while its claim is live: the receiver is holding it, and
+// two deliveries must not do the work twice. A claim that ran out
+// (the lease) is claimable again, so a receiver that died holding it
+// does not swallow the delivery for the rest of the row's life.
+//
+// The row is written before the delivery is dispatched, which is what
+// makes the dedupe durable: a redelivery that arrives after the
+// receiver restarted finds the row and is answered as a duplicate
+// rather than as a first-time event.
+//
+// The row as it now stands is returned, and whether the claim was
+// taken is returned with it.
+func (s *Store) ClaimWebhookEvent(ctx context.Context, ev WebhookEvent) (WebhookEvent, bool, error) {
 	if ev.ID == "" {
-		return WebhookEvent{}, fmt.Errorf("store: RecordWebhookEvent: empty delivery id")
+		return WebhookEvent{}, false, fmt.Errorf("store: ClaimWebhookEvent: empty delivery id")
 	}
 	if ev.EventType == "" {
-		return WebhookEvent{}, fmt.Errorf("store: RecordWebhookEvent: empty event type")
+		return WebhookEvent{}, false, fmt.Errorf("store: ClaimWebhookEvent: empty event type")
 	}
 	if ev.HMACOutcome == "" {
-		return WebhookEvent{}, fmt.Errorf("store: RecordWebhookEvent: empty hmac outcome")
+		return WebhookEvent{}, false, fmt.Errorf("store: ClaimWebhookEvent: empty hmac outcome")
 	}
 	now := time.Now().UTC()
 	if ev.ReceivedAt.IsZero() {
@@ -183,6 +257,9 @@ func (s *Store) RecordWebhookEvent(ctx context.Context, ev WebhookEvent) (Webhoo
 			payload_truncated  = excluded.payload_truncated,
 			payload_expires_at = excluded.payload_expires_at,
 			updated_at         = excluded.updated_at
+		WHERE webhook_events.outcome = $18
+		   OR (webhook_events.outcome = $19
+		       AND webhook_events.updated_at < $20)
 		RETURNING created_at
 	`,
 		ev.ID, ev.EventType, ev.TenantID, ev.InstallationID,
@@ -190,33 +267,48 @@ func (s *Store) RecordWebhookEvent(ctx context.Context, ev WebhookEvent) (Webhoo
 		ev.HMACOutcome, ev.Outcome, ev.ReceivedAt.UTC().Format(time.RFC3339Nano),
 		ev.Payload, ev.PayloadTruncated, ev.PayloadExpiresAt.UTC().Format(time.RFC3339Nano),
 		ev.CreatedAt.UTC().Format(time.RFC3339Nano), ev.UpdatedAt.UTC().Format(time.RFC3339Nano),
+		WebhookEventFailed,
+		WebhookEventAccepted,
+		now.Add(-DefaultWebhookEventClaimLease).UTC().Format(time.RFC3339Nano),
 	).Scan(&createdAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		// The row exists and its outcome says the claim is not
+		// available: the delivery is a duplicate.
+		return WebhookEvent{}, false, nil
+	}
 	if err != nil {
-		return WebhookEvent{}, fmt.Errorf("store: record webhook event: %w", err)
+		return WebhookEvent{}, false, fmt.Errorf("store: claim webhook event: %w", err)
 	}
 	// The row keeps the created_at it was first written with, so a
 	// retry's update does not move it.
 	if t, err := time.Parse(time.RFC3339Nano, createdAt); err == nil {
 		ev.CreatedAt = t
 	}
-	return ev, nil
+	return ev, true, nil
 }
 
-// CompleteWebhookEvent marks the delivery's handler as finished.
+// CompleteWebhookEvent records how the delivery's handler finished.
 //
 // The row is the dedupe key, and the dedupe answers on the completed
 // outcome: a delivery whose handler finished is a duplicate when it
-// arrives again, and one whose handler did not is a retry GitHub is
-// allowed to make.
-func (s *Store) CompleteWebhookEvent(ctx context.Context, deliveryID string) error {
+// arrives again. A delivery whose handler failed keeps the failed
+// outcome, so GitHub's retry of it is processed rather than swallowed.
+//
+// The outcome is one of the vocabulary's values. Anything else is
+// refused: a row with an outcome nothing reads is a row the dedupe
+// cannot answer on.
+func (s *Store) CompleteWebhookEvent(ctx context.Context, deliveryID, outcome string) error {
 	if deliveryID == "" {
 		return fmt.Errorf("store: CompleteWebhookEvent: empty delivery id")
+	}
+	if outcome != WebhookEventCompleted && outcome != WebhookEventFailed {
+		return fmt.Errorf("store: CompleteWebhookEvent: unknown outcome %q", outcome)
 	}
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE webhook_events
 		SET outcome = $2, updated_at = $3
 		WHERE id = $1
-	`, deliveryID, WebhookEventCompleted, time.Now().UTC().Format(time.RFC3339Nano))
+	`, deliveryID, outcome, time.Now().UTC().Format(time.RFC3339Nano))
 	if err != nil {
 		return fmt.Errorf("store: complete webhook event: %w", err)
 	}
@@ -378,8 +470,9 @@ func (s *Store) ListWebhookEvents(ctx context.Context, tenantID string, limit in
 //
 // The row and its facts stay: the event type, the subject, the tenant
 // and the coordinates are what the routing table and the graph are
-// built from, and they do not expire. Only the body goes, because the
-// body is the part that is large and the part that goes stale.
+// built from, and they do not expire before the row's own window
+// does. Only the body goes, because the body is the part that is
+// large and the part that goes stale.
 //
 // It is the retention sweep's step, and it runs on the sweep's
 // cadence (every five minutes by default).
@@ -394,6 +487,43 @@ func (s *Store) PruneWebhookEventPayloads(ctx context.Context, now time.Time) (i
 	`, now.UTC().Format(time.RFC3339Nano))
 	if err != nil {
 		return 0, fmt.Errorf("store: prune webhook event payloads: %w", err)
+	}
+	n, _ := res.RowsAffected()
+	return int(n), nil
+}
+
+// PruneWebhookEventRows deletes the rows whose window closed.
+//
+// A row is deleted whole: the facts go with the payload, and the
+// indexes that served them go with the row. The window is
+// DefaultWebhookEventRowWindow, and the reason for it is written
+// there.
+//
+// The delete is bounded: one pass removes at most limit rows, so a
+// backlog drains over a few sweeps instead of holding the table in
+// one long statement. The sweep runs every five minutes, so the
+// backlog clears long before the next window closes.
+//
+// A delivery the receiver is holding is not deleted: its row was
+// written when the delivery arrived, so it is inside the window
+// unless the delivery itself has been running for the whole window.
+func (s *Store) PruneWebhookEventRows(ctx context.Context, before time.Time, limit int) (int, error) {
+	if before.IsZero() {
+		before = time.Now().UTC()
+	}
+	if limit <= 0 {
+		limit = DefaultWebhookEventRowPruneBatch
+	}
+	res, err := s.db.ExecContext(ctx, `
+		DELETE FROM webhook_events WHERE id IN (
+			SELECT id FROM webhook_events
+			WHERE received_at < $1
+			ORDER BY received_at
+			LIMIT $2
+		)
+	`, before.UTC().Format(time.RFC3339Nano), limit)
+	if err != nil {
+		return 0, fmt.Errorf("store: prune webhook event rows: %w", err)
 	}
 	n, _ := res.RowsAffected()
 	return int(n), nil

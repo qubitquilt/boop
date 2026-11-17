@@ -188,14 +188,17 @@ accepts. `webhook_events` holds one row per delivery, and the delivery
 id is the primary key and the dedupe key, so a redelivery after a
 receiver restart is a redelivery rather than a first-time event. The
 in-memory ring is the fast path in front of the table, the payload is
-the short-lived part (seven days, capped at 64 KiB) and the facts
-around it are kept for the life of the tenant. A delivery whose handler
-failed stays retryable: the row's outcome says whether the handler
-finished, and only a finished one is a duplicate. The event types the
-receiver acts on are one list, and each has a rule that reads its
-subject out of the payload; the two are checked against each other in
-both directions, and the routing table's rows will be checked against
-the same list when it lands (BOOP-562).
+the short-lived part (seven days, capped at 64 KiB) and the row has a
+window of its own (ninety days), which bounds a row per delivery
+without shortening either horizon the row has to cover: the dedupe's
+and the graph importer's. A delivery whose handler failed stays
+retryable: the row's outcome says how the handler finished, and only a
+finished one is a duplicate. The claim that records the row is atomic,
+so two concurrent deliveries of the same id cannot both do the work.
+The event types the receiver acts on are one list, and each has a rule
+that reads its subject out of the payload; the two are checked against
+each other in both directions, and the routing table's rows will be
+checked against the same list when it lands (BOOP-562).
 
 BOOP-535 landed the same day: `workflows/` holds the definitions, one
 YAML document per workflow named after its id, and `workflows/README.md`
