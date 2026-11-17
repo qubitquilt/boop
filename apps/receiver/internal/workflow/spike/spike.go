@@ -68,6 +68,13 @@ const (
 // own database holds them under the same name (decision D1).
 const Schema = "dbos"
 
+// VersionQueueName is the queue the version child polls. It is not
+// the review queue, because the spike's own process still runs a
+// phase-1 executor on that one: a workflow on it would be picked up
+// by the parent's executor, and the measurement would be of the
+// parent rather than of the pinning.
+const VersionQueueName = "version-check"
+
 // The application versions the spike uses. The phase pins one version
 // (decision D2), so the recovery check runs the same version twice
 // and a different one once, to see what the bumped case does.
@@ -214,18 +221,40 @@ func RenderResults(results []Result, meta Meta) string {
 	lines = append(lines, "  start with the same id returns the same workflow, so a same-SHA")
 	lines = append(lines, "  re-review needs a distinct workflow id, exactly as `BOOP-510`")
 	lines = append(lines, "  established for the run id.")
-	lines = append(lines, "- **Check 5** says the interpreter needs a guard: an enqueue without a")
-	lines = append(lines, "  partition key stays `ENQUEUED` forever. The receiver always sends")
-	lines = append(lines, "  one, and the guard refuses the case rather than parking it.")
+	lines = append(lines, "- **Check 5** observed that an enqueue without a partition key")
+	lines = append(lines, "  stays `ENQUEUED`: it is never dequeued, because nothing can")
+	lines = append(lines, "  serialise it. That is the case the interpreter's guard has to")
+	lines = append(lines, "  refuse. **The spike did not exercise such a guard**, because")
+	lines = append(lines, "  none exists yet: the guard is a follow-up for the interpreter")
+	lines = append(lines, "  work, and this row is the case it has to cover. The receiver")
+	lines = append(lines, "  always sends a partition key, so the receiver is not exposed")
+	lines = append(lines, "  to it today.")
 	lines = append(lines, "- **Check 6** opens the factory's dispatch path: the DBOS client can send")
 	lines = append(lines, "  from the HTTP handler, and the message reaches a parked workflow. The")
 	lines = append(lines, "  completion bridge and the foreman's dispatch both work from the")
 	lines = append(lines, "  receiver's own context.")
-	lines = append(lines, "- **Check 7** is the evidence behind the pinned application version: a")
-	lines = append(lines, "  parked workflow recovers under the same version, and a workflow")
-	lines = append(lines, "  pinned to the old version stays `PENDING` under a new one. The bumped")
-	lines = append(lines, "  case needs a fork: the workflow is re-run from its first step under")
-	lines = append(lines, "  the new version.")
+	lines = append(lines, "- **Check 7** measures the pinned application version. A parked")
+	lines = append(lines, "  workflow recovers under the same version, which is the half that")
+	lines = append(lines, "  matters. The other half did not hold. The spike ran the bumped")
+	lines = append(lines, "  executor in its own process, on its own queue, with no other")
+	lines = append(lines, "  executor anywhere, and enqueued a workflow whose")
+	lines = append(lines, "  `ApplicationVersion` was the old version. The workflow **ran under")
+	lines = append(lines, "  the newer executor**. The artifact carries the numbers: the row")
+	lines = append(lines, "  landed `ENQUEUED` with the old version on it, the executor ran the")
+	lines = append(lines, "  new version, and the row's executor id was `local`. Which path")
+	lines = append(lines, "  started it is not established here, and it is a question for the")
+	lines = append(lines, "  SDK rather than something this spike settles.")
+	lines = append(lines, "")
+	lines = append(lines, "  What the measurement does settle is the decision it was taken")
+	lines = append(lines, "  for: **the version on a workflow's own row is not what protects a")
+	lines = append(lines, "  parked workflow.** What protects it is that every deployment in the")
+	lines = append(lines, "  phase runs the same version, which leaves no newer executor to")
+	lines = append(lines, "  strand anything. That is the same decision, for a stronger reason.")
+	lines = append(lines, "")
+	lines = append(lines, "  **The spike did not measure a fork.** What a forked workflow does on")
+	lines = append(lines, "  the new version is an inference from the library's behaviour, not an")
+	lines = append(lines, "  observation here, and the fork runbook is a follow-up that has to")
+	lines = append(lines, "  observe it before the fork path is relied on.")
 	lines = append(lines, "- **Check 3** is the crash the receiver has to survive: the step re-runs")
 	lines = append(lines, "  after the process dies, and the Job create that hits the row that")
 	lines = append(lines, "  is already there is a success, not a failure.")
@@ -233,10 +262,14 @@ func RenderResults(results []Result, meta Meta) string {
 	return strings.Join(lines, "\n")
 }
 
-// ArtifactPath returns the path the results file is written to, dated
-// the day the spike ran.
-func ArtifactPath(repoRoot, date string) string {
-	return filepath.Join(repoRoot, "docs", "references", date+"-dbos-spike-results.md")
+// ArtifactPath returns the path the results file is written to.
+//
+// The name carries no date. The artifact is a measurement, and the
+// package that owns it rewrites it every time the spike runs, so a
+// dated name would break every reference to it on every run. The
+// measurement's date is in the file's own header.
+func ArtifactPath(repoRoot string) string {
+	return filepath.Join(repoRoot, "docs", "references", "dbos-spike-results.md")
 }
 
 // repoRoot walks up from this file to the repository root. The spike
