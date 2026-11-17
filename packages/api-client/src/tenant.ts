@@ -49,6 +49,12 @@ export type ProviderProtocol = components["schemas"]["ProviderProtocol"];
 export type TenantProviderProfileStamp = components["schemas"]["TenantProviderProfileStamp"];
 export type TenantProviderProfilesResponse = components["schemas"]["TenantProviderProfilesResponse"];
 export type TenantProviderProfilePutRequest = components["schemas"]["TenantProviderProfilePutRequest"];
+export type ThemeState = components["schemas"]["ThemeState"];
+export type Theme = components["schemas"]["Theme"];
+export type TenantThemesResponse = components["schemas"]["TenantThemesResponse"];
+export type TenantThemeCreateRequest = components["schemas"]["TenantThemeCreateRequest"];
+export type TenantThemeRenameRequest = components["schemas"]["TenantThemeRenameRequest"];
+export type TenantThemeConfirmRequest = components["schemas"]["TenantThemeConfirmRequest"];
 export type TenantReposResponse = components["schemas"]["TenantReposResponse"];
 export type TenantRepo = components["schemas"]["TenantRepo"];
 export type OnboardTenantRepoResponse = components["schemas"]["OnboardTenantRepoResponse"];
@@ -229,6 +235,60 @@ export class TenantApiClient extends BoopApiClient {
       "DELETE",
       `/api/tenants/${encodeURIComponent(id)}/providers/${encodeURIComponent(slot)}`,
     );
+  }
+
+  /** GET .../themes — the tenant's themes, proposals first. */
+  async listTenantThemes(id: string): Promise<TenantThemesResponse> {
+    return (await this.dispatchJSON(
+      "GET",
+      `/api/tenants/${encodeURIComponent(id)}/themes`,
+    )) as TenantThemesResponse;
+  }
+
+  /** POST .../themes — create a theme the tenant wrote. */
+  async createTenantTheme(
+    id: string,
+    input: TenantThemeCreateRequest,
+  ): Promise<Theme> {
+    return (await this.dispatchJSON(
+      "POST",
+      `/api/tenants/${encodeURIComponent(id)}/themes`,
+      input,
+    )) as Theme;
+  }
+
+  /** PATCH .../themes/{themeId} — rename a theme. */
+  async renameTenantTheme(
+    id: string,
+    themeId: string,
+    input: TenantThemeRenameRequest,
+  ): Promise<Theme> {
+    return (await this.dispatchJSON(
+      "PATCH",
+      `/api/tenants/${encodeURIComponent(id)}/themes/${encodeURIComponent(themeId)}`,
+      input,
+    )) as Theme;
+  }
+
+  /** POST .../themes/{themeId}/confirm — confirm a proposal, with or without a name. */
+  async confirmTenantTheme(
+    id: string,
+    themeId: string,
+    input: TenantThemeConfirmRequest = {},
+  ): Promise<Theme> {
+    return (await this.dispatchJSON(
+      "POST",
+      `/api/tenants/${encodeURIComponent(id)}/themes/${encodeURIComponent(themeId)}/confirm`,
+      input,
+    )) as Theme;
+  }
+
+  /** POST .../themes/{themeId}/archive — retire a theme. */
+  async archiveTenantTheme(id: string, themeId: string): Promise<Theme> {
+    return (await this.dispatchJSON(
+      "POST",
+      `/api/tenants/${encodeURIComponent(id)}/themes/${encodeURIComponent(themeId)}/archive`,
+    )) as Theme;
   }
 
   /** GET .../repos — rows and onboarding state. */

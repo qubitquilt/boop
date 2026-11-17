@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 64
+const currentSchemaVersion = 65
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -1314,6 +1314,13 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 64: %w", err)
 		}
 		v = 64
+	}
+	// BOOP-553: the themes.
+	if v < 65 {
+		if err := applyBlock(ctx, db, 65, "migrateV65", migrateV65); err != nil {
+			return fmt.Errorf("migration 65: %w", err)
+		}
+		v = 65
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -3879,6 +3886,50 @@ func migrateV64(ctx context.Context, tx *sql.Tx) error {
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_webhook_events_tenant_received ON webhook_events(tenant_id, received_at)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_webhook_events_type ON webhook_events(event_type)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_webhook_events_payload_expiry ON webhook_events(payload_expires_at) WHERE payload <> ''`)
+	return m.migrationError()
+}
+
+// migrateV65 (BOOP-553) adds the themes.
+//
+// A theme is a product area: the foreman groups work into themes and
+// the learning runner accumulates knowledge under them. A theme is
+// proposed (waiting for the tenant to confirm it), confirmed (the
+// tenant's own, or a proposal they confirmed) or archived.
+//
+// The theme_entries table is the work grouped under a theme, and it
+// carries the name the work was grouped under. A rename changes the
+// theme's title and leaves the entries alone: the old name stays on
+// the records that carry it, so the record of what the work was
+// grouped under survives the rename.
+//
+// The goal_id column is the goal the theme serves. The goals table
+// lands with BOOP-551, so nothing reads the column yet; it is here so
+// the reference is not invented twice.
+func migrateV65(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v65")
+	m.createTable(`CREATE TABLE IF NOT EXISTS themes (
+		id          TEXT PRIMARY KEY,
+		tenant_id   TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+		title       TEXT NOT NULL,
+		description TEXT NOT NULL DEFAULT '',
+		state       TEXT NOT NULL DEFAULT 'proposed' CHECK (state IN ('proposed', 'confirmed', 'archived')),
+		goal_id     TEXT NOT NULL DEFAULT '',
+		created_at  TEXT NOT NULL,
+		updated_at  TEXT NOT NULL
+	)`)
+	m.createTable(`CREATE TABLE IF NOT EXISTS theme_entries (
+		id            TEXT PRIMARY KEY,
+		theme_id      TEXT NOT NULL REFERENCES themes(id) ON DELETE CASCADE,
+		tenant_id     TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+		grouped_under TEXT NOT NULL,
+		created_at    TEXT NOT NULL
+	)`)
+	// idx_themes_tenant_state feeds the console's view: the
+	// proposals first, then the confirmed ones.
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_themes_tenant_state ON themes(tenant_id, state, title)`)
+	// idx_theme_entries_theme feeds the theme's entry count, which
+	// the list reads for every theme it returns.
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_theme_entries_theme ON theme_entries(theme_id)`)
 	return m.migrationError()
 }
 
