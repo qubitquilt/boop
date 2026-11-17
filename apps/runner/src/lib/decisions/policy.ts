@@ -169,6 +169,42 @@ export const DECISION_POLICY: Record<DecisionName, DecisionPolicy> = {
  */
 export const DEFAULT_CRITERION_THRESHOLD = 0.8;
 
+/**
+ * The bounds a tenant may set a criterion's threshold within
+ * (BOOP-552).
+ *
+ * The floor is the runner's own lowest bar: the per-decision
+ * thresholds in the table above start at 0.5, and a criterion gate
+ * below that would accept more than it rejects. The ceiling is 0.95
+ * because a gate at 0.99 never fires on a real answer, and a gate
+ * that never fires is not a gate — it is a criterion that reports
+ * itself as unmet forever.
+ *
+ * The default sits between them, and it is the value a criterion with
+ * no threshold of its own inherits.
+ *
+ * A tenant may change a criterion's threshold inside these bounds.
+ * The dimension, the stage structure and a platform-owned criterion's
+ * wording are the platform's.
+ */
+export const CRITERION_THRESHOLD_FLOOR = 0.5;
+export const CRITERION_THRESHOLD_CEILING = 0.95;
+
+/**
+ * Clamp a threshold into the bounds.
+ *
+ * A value that is not a number at all takes the default rather than
+ * the floor: a malformed value is a missing value, and a missing value
+ * is the default.
+ */
+export function clampCriterionThreshold(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_CRITERION_THRESHOLD;
+  return Math.min(
+    CRITERION_THRESHOLD_CEILING,
+    Math.max(CRITERION_THRESHOLD_FLOOR, value),
+  );
+}
+
 /** `pr_type` → `BOOP_DECISION_PR_TYPE`. */
 export function decisionEnvKey(name: DecisionName): string {
   return `BOOP_DECISION_${name.toUpperCase()}`;
