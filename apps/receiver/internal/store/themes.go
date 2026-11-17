@@ -15,6 +15,9 @@ package store
 // The states are proposed, confirmed and archived. Only a confirmed
 // theme carries knowledge.
 //
+// A theme runs proposed to confirmed to archived. Only a proposal can
+// be confirmed: a retired product area does not come back on its own.
+//
 // Renaming a theme does not rewrite the work already grouped under the
 // old name. The entries keep the name they were grouped under, which
 // is why the entries are rows and not a count.
@@ -48,6 +51,15 @@ const (
 // ErrUnknownTheme is the sentinel a lookup returns when no theme
 // carries the id.
 var ErrUnknownTheme = errors.New("store: unknown theme")
+
+// ErrThemeNotProposed is the sentinel a confirmation returns when the
+// theme is not waiting for the tenant.
+//
+// The confirm transition moves a proposal into the confirmed list. A
+// theme that is already confirmed, or one the tenant archived, is not
+// a proposal, and confirming it would put a retired product area back
+// into the list without the tenant ever proposing it again.
+var ErrThemeNotProposed = errors.New("store: theme is not proposed")
 
 // Theme is one product area.
 type Theme struct {
@@ -244,15 +256,20 @@ func (s *Store) RenameTheme(ctx context.Context, tenantID, id, title string) (Th
 	if title == "" {
 		return Theme{}, fmt.Errorf("store: RenameTheme: empty title")
 	}
-	return s.updateTheme(ctx, tenantID, id, title, "", "")
+	return s.updateTheme(ctx, tenantID, id, title, "", "", "")
 }
 
 // ConfirmTheme moves a proposal into the confirmed list.
 //
 // A title with it renames the theme on the way in, which is the
 // "rename and confirm" the console's band offers.
+//
+// Only a proposal can be confirmed. A theme that is already confirmed,
+// or one the tenant archived, is refused with ErrThemeNotProposed:
+// the state machine runs proposed to confirmed to archived, and a
+// retired product area does not come back on its own.
 func (s *Store) ConfirmTheme(ctx context.Context, tenantID, id, title string) (Theme, error) {
-	return s.updateTheme(ctx, tenantID, id, title, ThemeStateConfirmed, "")
+	return s.updateTheme(ctx, tenantID, id, title, ThemeStateConfirmed, "", ThemeStateProposed)
 }
 
 // ArchiveTheme retires a theme.
@@ -260,7 +277,7 @@ func (s *Store) ConfirmTheme(ctx context.Context, tenantID, id, title string) (T
 // The theme keeps its history and its entries; it carries nothing
 // new.
 func (s *Store) ArchiveTheme(ctx context.Context, tenantID, id string) (Theme, error) {
-	return s.updateTheme(ctx, tenantID, id, "", ThemeStateArchived, "")
+	return s.updateTheme(ctx, tenantID, id, "", ThemeStateArchived, "", "")
 }
 
 // updateTheme writes the theme's new name and state.
@@ -268,10 +285,17 @@ func (s *Store) ArchiveTheme(ctx context.Context, tenantID, id string) (Theme, e
 // An empty title leaves the title alone, and an empty state leaves
 // the state alone: the two are independent, so "rename and confirm"
 // is one call and not two.
-func (s *Store) updateTheme(ctx context.Context, tenantID, id, title, state, description string) (Theme, error) {
+//
+// A non-empty fromState is the state the theme has to be in for the
+// write to land. The guard sits in the WHERE clause, so the check and
+// the write are one statement and not a read followed by a write.
+func (s *Store) updateTheme(ctx context.Context, tenantID, id, title, state, description, fromState string) (Theme, error) {
 	theme, err := s.GetTheme(ctx, tenantID, id)
 	if err != nil {
 		return Theme{}, err
+	}
+	if fromState != "" && theme.State != fromState {
+		return Theme{}, fmt.Errorf("%w: %s is %s", ErrThemeNotProposed, id, theme.State)
 	}
 	if title == "" {
 		title = theme.Title
@@ -286,13 +310,25 @@ func (s *Store) updateTheme(ctx context.Context, tenantID, id, title, state, des
 		description = theme.Description
 	}
 	now := time.Now().UTC()
-	_, err = s.db.ExecContext(ctx, `
+	res, err := s.db.ExecContext(ctx, `
 		UPDATE themes
 		SET title = $3, description = $4, state = $5, updated_at = $6
-		WHERE tenant_id = $1 AND id = $2
-	`, tenantID, id, title, description, state, now.UTC().Format(time.RFC3339Nano))
+		WHERE tenant_id = $1 AND id = $2 AND ($7 = '' OR state = $7)
+	`, tenantID, id, title, description, state, now.UTC().Format(time.RFC3339Nano), fromState)
 	if err != nil {
 		return Theme{}, fmt.Errorf("store: update theme: %w", err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return Theme{}, fmt.Errorf("store: update theme rows: %w", err)
+	}
+	if affected == 0 {
+		// The guard refused the write: the theme is gone, or it
+		// left the state the write needed under us.
+		if _, err := s.GetTheme(ctx, tenantID, id); err != nil {
+			return Theme{}, err
+		}
+		return Theme{}, fmt.Errorf("%w: %s", ErrThemeNotProposed, id)
 	}
 	return s.GetTheme(ctx, tenantID, id)
 }

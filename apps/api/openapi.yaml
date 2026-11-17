@@ -1067,7 +1067,9 @@ paths:
       operationId: confirmTenantTheme
       summary: |
         Confirm a proposed theme (tenant admin). A title with it renames
-        the theme on the way in.
+        the theme on the way in. Only a proposal can be confirmed: a
+        theme that is already confirmed, or one the tenant archived, is
+        refused with 409.
       security: [{ boopSession: [] }]
       parameters:
         - { $ref: "#/components/parameters/TenantID" }
@@ -1085,6 +1087,11 @@ paths:
               schema: { $ref: "#/components/schemas/Theme" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: The theme is not proposed, so there is nothing to confirm.
+          content:
+            text/plain:
+              schema: { type: string }
         "422": { $ref: "#/components/responses/ValidationFailed" }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
   /api/tenants/{id}/themes/{themeId}/archive:

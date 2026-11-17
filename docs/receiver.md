@@ -424,6 +424,17 @@ foreman proposed lands `proposed` and waits under the console's "Needs
 confirmation" band until the tenant confirms it, or renames it and
 confirms it. Both land in the same table.
 
+**Only a proposal can be confirmed.** The confirm transition moves a
+proposal into the confirmed list, and nothing else does. A theme that
+is already confirmed, or one the tenant archived, is refused with
+`409`: the states run `proposed` to `confirmed` to `archived`, and a
+retired product area does not come back on its own.
+
+**The text is capped.** A title is at most 120 characters and a
+description at most 200, the same caps the OpenAPI schema puts on the
+request bodies. A request over the cap is refused with `422`, so the
+server never stores a theme that breaks the contract it publishes.
+
 **A rename moves the theme's name and nothing else.** The work already
 grouped under the theme keeps the name it was grouped under, and the
 theme's id does not move, so the work stays grouped under the same
