@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 63
+const currentSchemaVersion = 64
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -1307,6 +1307,13 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 63: %w", err)
 		}
 		v = 63
+	}
+	// BOOP-536: the webhook event log.
+	if v < 64 {
+		if err := applyBlock(ctx, db, 64, "migrateV64", migrateV64); err != nil {
+			return fmt.Errorf("migration 64: %w", err)
+		}
+		v = 64
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -3821,6 +3828,57 @@ func migrateV63(ctx context.Context, tx *sql.Tx) error {
 	m.addColumn("runs", "attempt", "INTEGER NOT NULL DEFAULT 0")
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_runs_workflow_id ON runs(workflow_id) WHERE workflow_id <> ''`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_runs_pr_review ON runs(tenant_id, owner, repo, pr_number, attempt)`)
+	return m.migrationError()
+}
+
+// migrateV64 (BOOP-536) adds the webhook event log.
+//
+// One row per accepted delivery: the event type, the delivery id,
+// the tenant, the subject, the HMAC outcome, the received time and
+// the payload.
+//
+// The delivery id is the primary key because it is the dedupe key. A
+// redelivery after a receiver restart is recognised as a redelivery
+// rather than as a first-time event, which is what the in-memory
+// delivery ring could not do.
+//
+// The tenant is a plain column and not a foreign key. A delivery can
+// arrive before the tenant's row exists (a fresh install's first
+// delivery, and the legacy path's deliveries, which belong to no
+// tenant at all), and a foreign key would refuse to record them.
+//
+// The payload is the short-lived part: payload_expires_at says when
+// it is pruned, and the pruning clears the payload column only. The
+// facts around it — the event type, the subject, the coordinates the
+// graph needs — are kept for the life of the tenant.
+//
+// The indexes are additive. idx_webhook_events_payload_expiry is
+// partial over the rows that still carry a payload, because the
+// pruning sweep only touches those.
+func migrateV64(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v64")
+	m.createTable(`CREATE TABLE IF NOT EXISTS webhook_events (
+		id                 TEXT PRIMARY KEY,
+		event_type         TEXT NOT NULL,
+		tenant_id          TEXT NOT NULL DEFAULT '',
+		installation_id    INTEGER NOT NULL DEFAULT 0,
+		subject_type       TEXT NOT NULL DEFAULT '',
+		subject_ref        TEXT NOT NULL DEFAULT '',
+		pr_number          INTEGER,
+		head_sha           TEXT NOT NULL DEFAULT '',
+		comment_parent     TEXT NOT NULL DEFAULT '',
+		hmac_outcome       TEXT NOT NULL,
+		outcome            TEXT NOT NULL DEFAULT 'accepted',
+		received_at        TEXT NOT NULL,
+		payload            TEXT NOT NULL DEFAULT '',
+		payload_truncated  BOOLEAN NOT NULL DEFAULT FALSE,
+		payload_expires_at TEXT NOT NULL,
+		created_at         TEXT NOT NULL,
+		updated_at         TEXT NOT NULL
+	)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_webhook_events_tenant_received ON webhook_events(tenant_id, received_at)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_webhook_events_type ON webhook_events(event_type)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_webhook_events_payload_expiry ON webhook_events(payload_expires_at) WHERE payload <> ''`)
 	return m.migrationError()
 }
 

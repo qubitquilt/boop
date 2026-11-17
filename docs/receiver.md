@@ -405,6 +405,53 @@ missing (main.go:202-216).
 | `RETRO_MAX_PER_WINDOW`                                                                       | `20`                                                                    | BOOP-99: hard per-window candidate cap. The five strata take a 60/15/10/10/5 split of it, each floored at one.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `RETRO_MONTHLY_BUDGET_USD`                                                                   | `5.00`                                                                  | BOOP-105: monthly spend ceiling. Checked at the top of every tick, BEFORE any candidate is selected; at or over it the tick logs and dispatches nothing until the calendar month rolls. A parse error falls back to the default, never to `0`.                                                                                                                                                                                                                                                                                                                                                           |
 
+## The event log (BOOP-536)
+
+The receiver records every delivery it accepts. One row per delivery in
+`webhook_events`, and the delivery id is the row's primary key.
+
+Before this, the receiver kept its delivery ring in memory (4096
+entries, a one-hour TTL, gone when the pod restarts) and recorded HMAC
+outcomes in `audit_events`. Nothing else survived a restart, so a
+redelivery that arrived after the pod moved was a first-time event.
+
+**The row.** The event type, the delivery id, the tenant, the
+installation, the subject (the pull request, the issue, the comment or
+the installation the delivery is about), the pull request's number, the
+head SHA, the comment's parent, the HMAC outcome, the received time
+and the payload.
+
+**The payload is the short-lived part.** It is kept for seven days
+(`store.DefaultWebhookEventPayloadWindow`), capped at 64 KiB, and the
+row says whether the body it holds is the whole one. The facts around
+it — the event type, the subject, the tenant, the coordinates the
+graph needs — are kept for the life of the tenant, because the routing
+table and the graph are built from them. The retention sweep clears
+the payload column and nothing else.
+
+**The dedupe.** The in-memory ring is the fast path and the table is
+the authority. A redelivery after a receiver restart is therefore a
+redelivery, not a first-time event, and no second Job is created. A
+lookup that fails is an error rather than an answer: the receiver
+answers 500, GitHub retries, and the work is done neither twice nor
+not at all.
+
+**A failed delivery stays retryable.** The row's outcome says whether
+the handler finished. A delivery whose handler answered 2xx is
+finished, and a redelivery of it is a duplicate. A delivery whose
+handler answered 4xx or 5xx stays "accepted", so GitHub's retry is
+processed rather than swallowed. The ring is written only after the
+table has answered: a ring entry written first would swallow a
+delivery whose table lookup failed.
+
+**The vocabulary.** The event types the receiver acts on are one list
+(`webhookEventTypes`), and each of them has a rule that reads its
+subject out of the payload. The list and the rules are checked against
+each other in both directions, and the dispatch's default branch logs
+an error for an event type the vocabulary names but no handler claims.
+The routing table's default rows are checked against the same
+vocabulary when it lands (BOOP-562).
+
 ## The workflow definition reader (BOOP-535)
 
 A workflow definition is a YAML document the receiver and the runner
