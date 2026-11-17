@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 61
+const currentSchemaVersion = 62
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -1291,6 +1291,14 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 61: %w", err)
 		}
 		v = 61
+	}
+	// BOOP-538: the runner profiles. The profile schema and one
+	// profile, without waiting for the credential questions.
+	if v < 62 {
+		if err := applyBlock(ctx, db, 62, "migrateV62", migrateV62); err != nil {
+			return fmt.Errorf("migration 62: %w", err)
+		}
+		v = 62
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -3729,6 +3737,41 @@ func migrateV61(ctx context.Context, tx *sql.Tx) error {
 	m := newMigration(ctx, tx, "migration v61")
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_run_input_manifests_digest ON run_input_manifests(digest)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_run_attempts_input_digest ON run_attempts(input_digest)`)
+	return m.migrationError()
+}
+
+// migrateV62 (BOOP-538) adds the runner profiles.
+//
+// A profile is the runner type as data (ADR-WORKFLOW-B-03): the
+// receiver resolves one per Job and the profile's fields override the
+// Job builder's defaults. One profile exists today, `review`, and it
+// reproduces today's behaviour exactly — the full-scope installation
+// token, the App private key mount, the standard deadline and the
+// standard resource envelope.
+//
+// The credential questions are open (ADR-WORKFLOW-B-03, questions 2,
+// 3 and 4), so nothing here narrows a token, removes the App key
+// mount, or splits autofix into its own profile.
+//
+// The seed row is additive and idempotent: the migration runner skips
+// a block whose version is already applied, and the INSERT is a
+// no-op when the row is already there.
+func migrateV62(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v62")
+	m.createTable(`CREATE TABLE IF NOT EXISTS profiles (
+		name                 TEXT PRIMARY KEY,
+		token_permissions    TEXT NOT NULL DEFAULT 'full',
+		repository_scope     TEXT NOT NULL DEFAULT 'full',
+		enabled_tools        JSONB NOT NULL DEFAULT '[]'::jsonb,
+		engine               TEXT NOT NULL DEFAULT 'opencode',
+		job_deadline_seconds INTEGER NOT NULL DEFAULT 0,
+		resource_class       TEXT NOT NULL DEFAULT 'standard'
+	)`)
+	m.exec(`INSERT INTO profiles (
+			name, token_permissions, repository_scope, enabled_tools,
+			engine, job_deadline_seconds, resource_class
+		) VALUES ('review', 'full', 'full', '[]'::jsonb, 'opencode', 0, 'standard')
+		ON CONFLICT (name) DO NOTHING`)
 	return m.migrationError()
 }
 

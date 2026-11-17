@@ -556,6 +556,12 @@ func (h *Handler) CreateRerunJob(ctx context.Context, prior store.Run, reason st
 		triggeredBy = pr.TriggeredByUserID
 	}
 	featureFlagsJSON := h.resolveFeatureFlagsForSubmit(ctx, prior.TenantID, prior.Owner, prior.Repo, triggeredBy)
+	// BOOP-538: the runner profile. A rerun runs the same profile as
+	// the review it re-runs.
+	profile, perr := h.resolveProfile(ctx, store.ProfileReview)
+	if perr != nil {
+		return "", perr
+	}
 	job, err := buildJob(templateVars{
 		Owner:             prior.Owner,
 		Repo:              prior.Repo,
@@ -571,6 +577,8 @@ func (h *Handler) CreateRerunJob(ctx context.Context, prior store.Run, reason st
 		InstallationID:    fmt.Sprintf("%d", prior.InstallationID),
 		BotLogin:          h.cfg.BotLogin,
 		JobName:           newName,
+		// BOOP-538: the resolved profile.
+		Profile: profile,
 		// BOOP-368 / BOOP-369: the retrigger. The runner owns
 		// the stage vocabulary, so the receiver passes the name
 		// through untouched; an empty stage means "resume" and the
