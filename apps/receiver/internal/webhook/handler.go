@@ -2275,6 +2275,12 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		ModelRoutingJSON: h.cfg.ModelRoutingJSON,
 		// BOOP-538: the resolved profile.
 		Profile: profile,
+		// BOOP-566 / BOOP-567: the isolation. Both fields stay empty
+		// unless the flag is on, so a default install keeps today's
+		// behaviour: the pod runs under the cluster's default runtime,
+		// on any node.
+		RuntimeClass: h.cfg.Isolation.RuntimeClass,
+		NodeSelector: h.cfg.Isolation.NodeSelector,
 		// BOOP-15: tenant PVC. Empty when the
 		// tenant_repo row is missing or not ready;
 		// the buildJob helper swaps in the legacy

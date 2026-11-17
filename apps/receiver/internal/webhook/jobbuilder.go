@@ -366,6 +366,15 @@ func buildJob(v templateVars, namespace string) (*batchv1.Job, error) {
 					RestartPolicy:      corev1.RestartPolicyNever,
 					ServiceAccountName: boopJobServiceAccount,
 					SecurityContext:    podSec,
+					// BOOP-566 / BOOP-567: the isolation. The
+					// RuntimeClass puts the pod under a
+					// userspace kernel, and the node selection
+					// lands it on a node that accepts the shim.
+					// Both are empty unless the isolation flag
+					// is on, so a default install runs under
+					// the cluster's runtime on any node.
+					RuntimeClassName: runtimeClassNameOrEmpty(v.RuntimeClass),
+					NodeSelector:     v.NodeSelector,
 					Containers: []corev1.Container{
 						{
 							Name:  "review",
@@ -714,6 +723,21 @@ func priorityClassNameOrEmpty(s string) string {
 		return ""
 	}
 	return s
+}
+
+// runtimeClassNameOrEmpty returns the typed PodSpec RuntimeClassName
+// field for the isolation runtime (BOOP-566). The field is a pointer
+// in the typed Pod spec, so an empty value has to be nil rather than
+// "": an empty string names a runtime class that does not exist, and
+// the API server rejects the Pod with `UnsupportedRuntimeClass`.
+//
+// Nil means the pod runs under the cluster's default runtime, which
+// is today's behaviour while the isolation flag is off.
+func runtimeClassNameOrEmpty(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
 }
 
 // tenantRepoSubPath returns the on-PVC subPath for a
