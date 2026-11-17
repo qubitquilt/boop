@@ -60,9 +60,16 @@ not apply on a workstation.
 - The board's Status field is a single-select: `Todo`, `Next`,
   `In Progress`, `In Review`, `Done`, `Icebox`. Priority is
   `Urgent`, `High`, `Medium`, `Low`, `None`. Area is a multi-select.
-  Closing an issue sets Status to `Done` on its own; reopening it does
-  not move Status back, so set the field explicitly when a ticket
-  reopens.
+  The field and the `status:*` issue label are two copies of one
+  fact; GitHub does not keep them in step. Closing an issue sets the
+  field to `Done` but leaves the label alone; reopening it moves
+  neither. Move both with `set_status` (see Dispatch mechanics).
+- `gh project item-edit` sets `Status` and `Priority` by name. It
+  cannot set the multi-select `Area` field and does not list it by
+  name; `Area` needs the GraphQL mutation in
+  [docs/agents/ticket-discipline.md](../../../docs/agents/ticket-discipline.md#fields).
+  `gh project item-add` adds an issue to the board without setting
+  any field.
 
 ## Dispatch mechanics (verified recipes)
 
@@ -92,11 +99,28 @@ Before creating anything for a ticket:
    path or another session already exists, stop and reconcile; do not
    prompt either worktree blindly.
 5. After the prompt, verify liveness from the newest message and the
-   worktree diff. Only then set the board Status to `In Progress`. Once
-   a PR is open, move it to `In Review` and record the PR URL on the
-   issue.
+   worktree diff. Only then set the board Status to `In Progress`.
+   Once a PR is open, move it to `In Review` and record the PR URL on
+   the issue. Every move goes through `set_status`, which updates the
+   field and the label together.
 
 ```sh
+# 0. The status helper — define it once per session.
+#    set_status <issue-number> "<Status option>" "status:<label>"
+#    Sets the project Status field and swaps the status label together.
+set_status() {
+  issue="$1"; value="$2"; label="$3"
+  gh project item-edit 3 --owner qubitquilt \
+    --url "https://github.com/qubitquilt/boop/issues/$issue" \
+    --field "Status" --value "$value" || return 1
+  for old in status:to-do status:next status:in-progress \
+             status:in-review status:done status:icebox; do
+    [ "$old" = "$label" ] || \
+      gh issue edit "$issue" -R qubitquilt/boop --remove-label "$old"
+  done
+  gh issue edit "$issue" -R qubitquilt/boop --add-label "$label"
+}
+
 # 1. Branch — must pre-exist; unset upstream so the branch doesn't track main
 git branch <branch> origin/main && git branch --unset-upstream <branch>
 
@@ -114,10 +138,15 @@ opencode api post /api/session/<id>/prompt -d "$(cat /tmp/opencode/body.json)"
 # 5. Link on the board
 gh issue comment <N> -R qubitquilt/boop \
   --body "Session <id> is implementing this in <worktree>"
-gh project item-edit 3 --owner qubitquilt \
-  --url https://github.com/qubitquilt/boop/issues/<N> \
-  --field "Status" --value "In Progress"
+set_status <N> "In Progress" "status:in-progress"
 ```
+
+`set_status` is the helper from
+[docs/agents/ticket-discipline.md](../../../docs/agents/ticket-discipline.md#fields):
+it sets the project Status field and swaps the `status:*` label in one
+step. Use it for every status change — setting the field alone leaves
+the label stale, and a stale label hides the ticket from anyone
+scanning the issue list.
 
 Branch names are `boop-<NNN>-<slug>` where NNN is the issue number;
 one worktree and one session per ticket. Server worktree endpoints are
@@ -345,13 +374,27 @@ PY
 ### 1. Check
 
 ```sh
-gh issue list -R qubitquilt/boop --state open \
-  --label "status:to-do" --limit 200
-gh issue list -R qubitquilt/boop --state open \
-  --label "status:in-progress" --limit 200
+gh project item-list 3 --owner qubitquilt --limit 500 \
+  --query "status:Todo" --format json \
+  --jq '.items[] | "\(.content.number)\t\(.title)"'
+gh project item-list 3 --owner qubitquilt --limit 500 \
+  --query "status:\"In Progress\"" --format json \
+  --jq '.items[] | "\(.content.number)\t\(.title)"'
 gh pr list -R qubitquilt/boop --state open --json number,headRefName,statusCheckRollup
 opencode api get /api/session                     # session list with idle/updated times
 ```
+
+Scan the **project field**, not the `status:*` label. The field is
+what the board groups by; the label is a copy that only moves when
+somebody remembers to move it. `gh project item-list --query` filters
+on the field directly, so a ticket can never fall out of the scan
+because its label is stale. The label scan
+(`gh issue list --label "status:to-do"`) also returns issues that are
+not on the board at all, so it overcounts.
+
+Multi-word option values need quotes: `--query 'status:"In Progress"'`.
+Negation works too: `--query "-status:Done -status:Icebox"` for
+everything still open.
 
 The To Do count includes sub-issues; each sub-issue carries a parent
 (`gh api repos/qubitquilt/boop/issues/<N>/sub_issues` lists the
@@ -437,13 +480,16 @@ not patience.
   verify PR state/merge SHA, and verify the ticket's exit criterion. Then
   close the issue and post a closeout comment with the PR/merge commit,
   exact checks and results, what did NOT run, and where any live-only exit
-  criterion will be observed. Do not infer that work is complete from a
-  merged PR alone. If production evidence is still required, keep the
-  ticket `In Review` with the remaining evidence and owner named. Only
-  after closeout, inspect `git worktree list` and the exact ticket
-  worktree's status; remove that worktree/branch only if it is clean and
-  no session or user work still owns it. A remote branch may already be
-  auto-deleted. Never force-remove unrelated or dirty worktrees.
+  criterion will be observed. Closing moves the Status field to `Done`
+  but leaves the `status:*` label alone, so run
+  `set_status <N> "Done" "status:done"` after the close. Do not infer
+  that work is complete from a merged PR alone. If production evidence
+  is still required, keep the ticket `In Review` with the remaining
+  evidence and owner named. Only after closeout, inspect
+  `git worktree list` and the exact ticket worktree's status; remove
+  that worktree/branch only if it is clean and no session or user work
+  still owns it. A remote branch may already be auto-deleted. Never
+  force-remove unrelated or dirty worktrees.
 
   ```sh
   git fetch origin
@@ -460,10 +506,11 @@ not patience.
 ### 5. Keep the board honest
 
 Close superseded tickets with an evidence comment (code line or landed
-PR). Subtask fragments close with their parent. Never delete tickets;
-`done` with a comment is the record. Board comments are the shared
-memory between sessions and orchestrators — link session ids, PR
-numbers, and merge commits there.
+PR). Sub-issue fragments close with their parent. Never delete tickets;
+a closed issue with a comment is the record. Close the issue **and**
+run `set_status <N> "Done" "status:done"`, so the field and the label
+agree. Board comments are the shared memory between sessions and
+orchestrators — link session ids, PR numbers, and merge commits there.
 
 ## Hard rules
 

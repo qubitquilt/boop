@@ -71,16 +71,26 @@ gh issue create --repo qubitquilt/boop --title "<title>" \
 gh issue view <N> --repo qubitquilt/boop      # body rendered? labels landed?
 gh project item-add 3 --owner qubitquilt \
   --url https://github.com/qubitquilt/boop/issues/<N>
+gh project item-edit 3 --owner qubitquilt \
+  --url https://github.com/qubitquilt/boop/issues/<N> \
+  --field "Status" --value "Todo"
+gh project item-edit 3 --owner qubitquilt \
+  --url https://github.com/qubitquilt/boop/issues/<N> \
+  --field "Priority" --value "Medium"
 ```
 
 - Verify the body rendered and the labels landed. Fix the ticket, not
   the next reader's assumptions.
+- `item-add` sets no field. Set Status and Priority right after it,
+  and Area through the API (see
+  [ticket-discipline.md](./ticket-discipline.md#fields)).
 - Parent it under the epic if it belongs to a backlog, as a GitHub
   sub-issue; standalone tickets stay unparented.
-- Set the board fields right after the issue exists: Status `Todo`,
-  Priority, and Area.
 - Move status only when work starts: `Todo → In Progress → In Review
-→ Done`. Closing the issue sets `Done` by itself.
+→ Done`. Use the `set_status` helper from
+  [ticket-discipline.md](./ticket-discipline.md#fields): it moves the
+  field and the label together. Closing the issue sets the field to
+  `Done` but leaves the label alone, so run the helper after closing.
 
 ## Before writing, check
 

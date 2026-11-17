@@ -121,12 +121,42 @@ instead of the board.
 
 The issue itself carries a matching label set: `status:<column>`,
 `priority:<level>` and one `area/<surface>` label per surface, plus
-`kind/epic`, `gate/decision` and `wave/*` where they apply. Keep the
-labels and the project fields in step; the label is what the issue
-list and `gh issue list --label` see, the field is what the board
-groups by.
+`kind/epic`, `gate/decision` and `wave/*` where they apply. The label
+is what the issue list and `gh issue list --label` see, the field is
+what the board groups by.
 
-Setting the fields:
+**The field and the label are two copies of one fact, and GitHub does
+not keep them in step.** Setting the field leaves the label alone;
+closing an issue moves the field to `Done` and leaves the label alone.
+Move both, every time, or the board and the issue list disagree about
+which tickets are open.
+
+Use one helper for a status change. It sets the field, drops every
+other status label, and adds the new one:
+
+```sh
+# set_status <issue-number> "<Status option>" "status:<label>"
+set_status() {
+  issue="$1"; value="$2"; label="$3"
+  gh project item-edit 3 --owner qubitquilt \
+    --url "https://github.com/qubitquilt/boop/issues/$issue" \
+    --field "Status" --value "$value" || return 1
+  for old in status:to-do status:next status:in-progress \
+             status:in-review status:done status:icebox; do
+    [ "$old" = "$label" ] || \
+      gh issue edit "$issue" -R qubitquilt/boop --remove-label "$old"
+  done
+  gh issue edit "$issue" -R qubitquilt/boop --add-label "$label"
+}
+
+set_status 422 "In Progress" "status:in-progress"
+```
+
+Removing a label the issue does not carry is an error, so the loop
+skips the label it is about to add. `gh issue edit` prints the issue
+URL on success; ignore that line.
+
+Setting the fields directly:
 
 ```sh
 gh project item-edit 3 --owner qubitquilt \
@@ -134,9 +164,16 @@ gh project item-edit 3 --owner qubitquilt \
   --field "Status" --value "In Progress"
 ```
 
-One field per invocation for a non-draft item. `--field` and `--value`
-name the field and the option; `--id`, `--field-id` and `--project-id`
-are the machine-readable form.
+One field per invocation for a non-draft item. The by-name form above
+is the normal one. The machine-readable form takes the node ids
+instead, and takes the value in a typed flag rather than `--value`:
+
+```sh
+gh project item-edit --id <item-id> \
+  --field-id PVTSSF_lADODajDSc4BsC3AzhqSwbU \
+  --project-id PVT_kwDODajDSc4BsC3A \
+  --single-select-option-id 47fc9ee4
+```
 
 `gh project item-edit` handles `Status` and `Priority`. It cannot set
 the multi-select `Area` field, and it does not list that field by
@@ -227,19 +264,44 @@ gh project item-add 3 --owner qubitquilt \
   --url https://github.com/qubitquilt/boop/issues/<N>
 ```
 
+**Adding the issue to the board does not set its fields.** The labels
+on the issue are not copied into the project fields, so a ticket added
+this way has no Status and no Priority until you set them. Set them
+right after the add:
+
+```sh
+gh project item-edit 3 --owner qubitquilt \
+  --url https://github.com/qubitquilt/boop/issues/<N> \
+  --field "Status" --value "Todo"
+gh project item-edit 3 --owner qubitquilt \
+  --url https://github.com/qubitquilt/boop/issues/<N> \
+  --field "Priority" --value "Medium"
+```
+
+`Area` needs the API call shown in [Fields](#fields).
+
 Write the description to a file first. Tickets built from a one-line
 `--body` flag read like it. After creation, verify the body rendered,
-the labels landed and the issue is on the board; fix the ticket, not
-the next reader's assumptions.
+the labels landed, the issue is on the board and the fields are set;
+fix the ticket, not the next reader's assumptions.
 
 ## Closing the loop
 
 - **Close the issue** when the exit criterion — including its
-  validation — actually ran, not when the PR merged. Closing the
-  issue sets the board's Status to `Done` on its own; reopening it
-  does not move Status back, so set the field explicitly when a
-  ticket reopens. Report what ran and what did not, same as
-  change-discipline's completion standard.
+  validation — actually ran, not when the PR merged. Closing the issue
+  moves the board's Status field to `Done` on its own, but it leaves
+  the `status:*` label where it was. Run the helper afterwards so the
+  label matches:
+
+  ```sh
+  set_status <N> "Done" "status:done"
+  ```
+
+  Reopening does not move the Status field back either, so a reopened
+  ticket needs the helper run against the status it is really in.
+  Report what ran and what did not, same as change-discipline's
+  completion standard.
+
 - If building the ticket changed its truth (the exit criterion was
   wrong, a surface was missed), edit the ticket and note why in a
   comment. A ticket that silently drifts from the work is the plan
