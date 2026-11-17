@@ -1,4 +1,4 @@
-import type { MouseEvent, ReactNode } from "react";
+import type { ButtonHTMLAttributes, MouseEvent, ReactNode } from "react";
 
 import { cn } from "../lib/utils";
 
@@ -16,8 +16,17 @@ import { cn } from "../lib/utils";
  * width the styleguide documents. `packages/ui/scripts/check-focus-contrast.ts`
  * measures this control in both themes, so a change that weakens the
  * ring fails the a11y gate instead of shipping.
+ *
+ * The props are the native button attributes, so a caller can set the
+ * standard button states (`disabled`, `aria-busy`, `aria-label`, the
+ * rest) and they land on the element. The four props this component
+ * owns stay as they were: `children`, `onClick`, `className` and
+ * `testId`.
  */
-export type LoadMoreButtonProps = {
+export type LoadMoreButtonProps = Omit<
+  ButtonHTMLAttributes<HTMLButtonElement>,
+  "children" | "className" | "onClick"
+> & {
   children: ReactNode;
   onClick?: (event: MouseEvent<HTMLButtonElement>) => void;
   /** Extra classes, for the caller's own spacing. */
@@ -31,10 +40,13 @@ export function LoadMoreButton({
   onClick,
   className,
   testId,
+  type = "button",
+  ...rest
 }: LoadMoreButtonProps): ReactNode {
   return (
     <button
-      type="button"
+      {...rest}
+      type={type}
       onClick={onClick}
       data-testid={testId ?? "boop-load-more"}
       className={cn(
