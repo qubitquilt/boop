@@ -408,7 +408,6 @@ func TestSubmitJobCore_UnresolvedTenantIsRefused(t *testing.T) {
 		baseRef:        "main",
 		reason:         "pull_request.opened",
 		installationID: 999,
-		reviewNumber:   1,
 	})
 	if err != nil {
 		t.Fatalf("submitJobCore: %v", err)
@@ -519,7 +518,6 @@ func TestSubmitJobCore_VerifiedTenantMismatchIsRefused(t *testing.T) {
 		baseRef:          "main",
 		reason:           "pull_request.opened",
 		installationID:   222,
-		reviewNumber:     1,
 		verifiedTenantID: "acme",
 	})
 	if err != nil {
@@ -575,7 +573,6 @@ func TestSubmitJobCore_VerifiedTenantWinsWhenInstallationUnresolved(t *testing.T
 		baseRef:          "main",
 		reason:           "pull_request.opened",
 		installationID:   999,
-		reviewNumber:     1,
 		verifiedTenantID: "acme",
 	})
 	if err != nil {
@@ -959,7 +956,6 @@ func TestBOOP511_SubmitJobCoreRunReadErrorFailsClosed(t *testing.T) {
 		baseRef:          "main",
 		reason:           "pull_request.synchronize.coalesced",
 		installationID:   999,
-		reviewNumber:     1,
 		verifiedTenantID: "acme",
 	})
 	if err == nil || !strings.Contains(err.Error(), "prior run lookup") {
@@ -1006,7 +1002,6 @@ func TestBOOP511_SubmitJobDuplicateAckNamesTheCanonicalRun(t *testing.T) {
 		baseRef:          "main",
 		reason:           "pull_request.synchronize.coalesced",
 		installationID:   999,
-		reviewNumber:     1,
 		verifiedTenantID: "acme",
 	})
 	if err != nil {
@@ -1087,7 +1082,6 @@ func TestBOOP511_SubmitJobCoreNonExplicitTerminalAcksDuplicate(t *testing.T) {
 		baseRef:          "main",
 		reason:           "pull_request.synchronize.coalesced",
 		installationID:   999,
-		reviewNumber:     1,
 		verifiedTenantID: "acme",
 	})
 	if err != nil {
@@ -1119,7 +1113,6 @@ func TestBOOP511_SubmitJobCoreNonExplicitTerminalAcksDuplicate(t *testing.T) {
 		baseRef:          "main",
 		reason:           "pull_request.synchronize.coalesced",
 		installationID:   999,
-		reviewNumber:     1,
 		verifiedTenantID: "acme",
 	})
 	if err != nil {

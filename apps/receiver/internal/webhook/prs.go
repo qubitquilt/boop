@@ -331,13 +331,11 @@ func (h *Handler) TenantOnDemandReview(w http.ResponseWriter, r *http.Request) {
 		_ = existing // the row exists; submitJobCore's MarkPRTriggeredBy handles the attribution
 	}
 
-	// Review number = prior count + 1. Best-effort: a
-	// transient GitHub hiccup falls back to 1 so the
-	// user gets a Job without waiting on the API.
-	reviewNumber := 1
+	// BOOP-524: the review number is resolved once, from the pull
+	// request's runs. The GitHub call stays for the previous head
+	// SHA (the runner's prior-review context).
 	previousHeadSHA := ""
-	if n, lastSHA, ferr := client.CountPriorReviews(r.Context(), owner, repo, number); ferr == nil {
-		reviewNumber = n + 1
+	if _, lastSHA, ferr := client.CountPriorReviews(r.Context(), owner, repo, number); ferr == nil {
 		previousHeadSHA = lastSHA
 	} else {
 		h.logger.Warn("on-demand count prior", "tenant", tenantID, "pr", fmt.Sprintf("%s/%s#%d", owner, repo, number), "err", ferr)
@@ -364,13 +362,20 @@ func (h *Handler) TenantOnDemandReview(w http.ResponseWriter, r *http.Request) {
 	// BOOP-522: the run identity. The tenant is part of it, so two
 	// tenants on one GitHub org asking for the same pull request
 	// are two runs.
-	jobName := store.BuildJobName(reviewIdentity(tenantID, owner, repo, number, headSHA, 0))
+	// BOOP-522: the run identity. The tenant is part of it, so two
+	// tenants on one GitHub org asking for the same pull request
+	// are two runs.
+	canonicalName := store.BuildJobName(reviewIdentity(tenantID, owner, repo, number, headSHA, 0))
 	priorRunID := ""
 	isRerun := false
-	switch slot := h.checkJobSlot(r.Context(), jobName); slot {
+	// BOOP-524: the attempt the run id takes. Zero is the
+	// canonical attempt; a deliberate re-review of a head SHA that
+	// was reviewed before takes the next one.
+	attempt := 0
+	switch slot := h.checkJobSlot(r.Context(), canonicalName); slot {
 	case jobSlotActive:
 		writeJSON(w, http.StatusConflict, onDemandReviewResponse{
-			RunID:  jobName,
+			RunID:  canonicalName,
 			Status: "duplicate",
 		})
 		return
@@ -384,9 +389,9 @@ func (h *Handler) TenantOnDemandReview(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "store error", http.StatusInternalServerError)
 			return
 		}
-		priorRunID = jobName
+		priorRunID = canonicalName
 		isRerun = true
-		jobName = store.BuildJobName(reviewIdentity(tenantID, owner, repo, number, headSHA, count))
+		attempt = count
 	case jobSlotError:
 		http.Error(w, "kube error", http.StatusInternalServerError)
 		return
@@ -423,9 +428,8 @@ func (h *Handler) TenantOnDemandReview(w http.ResponseWriter, r *http.Request) {
 		triggeredBy:       triggerLogin,
 		triggeredByUserID: userID,
 		installationID:    *installID,
-		reviewNumber:      reviewNumber,
 		labels:            nil,
-		jobName:           jobName,
+		attempt:           attempt,
 		parentRunID:       priorRunID,
 		explicitRerun:     true,
 		// The path tenant is the session-authorized identity for
