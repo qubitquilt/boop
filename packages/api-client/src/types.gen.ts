@@ -731,6 +731,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tenants/{id}/themes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The tenant's themes (tenant admin). The proposals come first, then
+         *     the confirmed ones by name, then the archived ones. Every theme
+         *     carries its entry count and when it last changed.
+         */
+        get: operations["listTenantThemes"];
+        put?: never;
+        /**
+         * Create a theme the tenant wrote (tenant admin). It is confirmed on
+         *     creation: the tenant is the authority on their own product areas.
+         */
+        post: operations["createTenantTheme"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tenants/{id}/themes/{themeId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Rename a theme (tenant admin). The work already grouped under the
+         *     theme keeps the name it was grouped under.
+         */
+        patch: operations["renameTenantTheme"];
+        trace?: never;
+    };
+    "/api/tenants/{id}/themes/{themeId}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm a proposed theme (tenant admin). A title with it renames
+         *     the theme on the way in.
+         */
+        post: operations["confirmTenantTheme"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tenants/{id}/themes/{themeId}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Archive a theme (tenant admin). The theme keeps its history and
+         *     its entries, and it carries nothing new.
+         */
+        post: operations["archiveTenantTheme"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tenants/{id}/repos": {
         parameters: {
             query?: never;
@@ -3754,6 +3839,54 @@ export interface components {
             /** Format: date-time */
             recorded_at: string;
         };
+        /**
+         * @description Where a theme sits (BOOP-553). A proposed theme is waiting for the
+         *     tenant to confirm it, and it carries nothing: the foreman does not
+         *     group work into it and the learning runner does not accumulate
+         *     under it. A confirmed theme carries knowledge. An archived theme
+         *     keeps its history and carries nothing new.
+         * @enum {string}
+         */
+        ThemeState: "proposed" | "confirmed" | "archived";
+        /**
+         * @description One product area (BOOP-553). The entry count is how much work is
+         *     grouped under the theme, and the change time is when the theme
+         *     last changed.
+         */
+        Theme: {
+            id: string;
+            title: string;
+            description?: string;
+            state: components["schemas"]["ThemeState"];
+            /**
+             * @description The goal the theme serves. The goals table lands with
+             *     BOOP-551, so nothing reads it yet.
+             */
+            goal_id?: string;
+            entry_count: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        TenantThemesResponse: {
+            themes: components["schemas"]["Theme"][];
+        };
+        TenantThemeCreateRequest: {
+            title: string;
+            /** @description The one-line description of the product area. */
+            description?: string;
+        };
+        TenantThemeRenameRequest: {
+            title: string;
+        };
+        TenantThemeConfirmRequest: {
+            /**
+             * @description The theme's new name. Absent keeps the proposed name; present
+             *     renames the theme on the way in.
+             */
+            title?: string;
+        };
     };
     responses: {
         /** @description Missing or invalid session. */
@@ -5316,6 +5449,152 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             422: components["responses"]["ValidationFailed"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    listTenantThemes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The tenant's themes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantThemesResponse"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    createTenantTheme: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TenantThemeCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description The created theme. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Theme"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationFailed"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    renameTenantTheme: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+                themeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TenantThemeRenameRequest"];
+            };
+        };
+        responses: {
+            /** @description The renamed theme. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Theme"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationFailed"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    confirmTenantTheme: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+                themeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["TenantThemeConfirmRequest"];
+            };
+        };
+        responses: {
+            /** @description The confirmed theme. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Theme"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationFailed"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    archiveTenantTheme: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+                themeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The archived theme. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Theme"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             503: components["responses"]["DataLayerDisabled"];
         };
     };

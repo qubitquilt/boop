@@ -43,6 +43,9 @@ export * from "./load-more-button";
 // criteria with it, so the threshold a result was measured against is
 // shown the same way on both.
 export * from "./acceptance-strip";
+// BOOP-553: the theme list. Both consoles render a tenant's themes
+// with it, so the "Needs confirmation" band is the same band.
+export * from "./theme-list";
 
 // BOOP-419: the theme layer and the class utility.
 //

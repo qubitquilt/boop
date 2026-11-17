@@ -366,6 +366,13 @@ const (
 	TenantRunFixPromptResponseIncludePosted     TenantRunFixPromptResponseInclude = "posted"
 )
 
+// Defines values for ThemeState.
+const (
+	Archived  ThemeState = "archived"
+	Confirmed ThemeState = "confirmed"
+	Proposed  ThemeState = "proposed"
+)
+
 // Defines values for TierSkillQuotaTier.
 const (
 	TierSkillQuotaTierEnterprise TierSkillQuotaTier = "enterprise"
@@ -2604,6 +2611,60 @@ type TenantSummary struct {
 	RepoCount   int        `json:"repo_count"`
 }
 
+// TenantThemeConfirmRequest defines model for TenantThemeConfirmRequest.
+type TenantThemeConfirmRequest struct {
+	// Title The theme's new name. Absent keeps the proposed name; present
+	// renames the theme on the way in.
+	Title *string `json:"title,omitempty"`
+}
+
+// TenantThemeCreateRequest defines model for TenantThemeCreateRequest.
+type TenantThemeCreateRequest struct {
+	// Description The one-line description of the product area.
+	Description *string `json:"description,omitempty"`
+	Title       string  `json:"title"`
+}
+
+// TenantThemeRenameRequest defines model for TenantThemeRenameRequest.
+type TenantThemeRenameRequest struct {
+	Title string `json:"title"`
+}
+
+// TenantThemesResponse defines model for TenantThemesResponse.
+type TenantThemesResponse struct {
+	Themes []Theme `json:"themes"`
+}
+
+// Theme One product area (BOOP-553). The entry count is how much work is
+// grouped under the theme, and the change time is when the theme
+// last changed.
+type Theme struct {
+	CreatedAt   time.Time `json:"created_at"`
+	Description *string   `json:"description,omitempty"`
+	EntryCount  int       `json:"entry_count"`
+
+	// GoalId The goal the theme serves. The goals table lands with
+	// BOOP-551, so nothing reads it yet.
+	GoalId *string `json:"goal_id,omitempty"`
+	Id     string  `json:"id"`
+
+	// State Where a theme sits (BOOP-553). A proposed theme is waiting for the
+	// tenant to confirm it, and it carries nothing: the foreman does not
+	// group work into it and the learning runner does not accumulate
+	// under it. A confirmed theme carries knowledge. An archived theme
+	// keeps its history and carries nothing new.
+	State     ThemeState `json:"state"`
+	Title     string     `json:"title"`
+	UpdatedAt time.Time  `json:"updated_at"`
+}
+
+// ThemeState Where a theme sits (BOOP-553). A proposed theme is waiting for the
+// tenant to confirm it, and it carries nothing: the foreman does not
+// group work into it and the learning runner does not accumulate
+// under it. A confirmed theme carries knowledge. An archived theme
+// keeps its history and carries nothing new.
+type ThemeState string
+
 // TierSkillQuota defines model for TierSkillQuota.
 type TierSkillQuota struct {
 	Description        string             `json:"description"`
@@ -3026,6 +3087,15 @@ type RecordTenantFeedbackJSONRequestBody = FeedbackRequest
 
 // PutTenantSecretJSONRequestBody defines body for PutTenantSecret for application/json ContentType.
 type PutTenantSecretJSONRequestBody = TenantSecretPutRequest
+
+// CreateTenantThemeJSONRequestBody defines body for CreateTenantTheme for application/json ContentType.
+type CreateTenantThemeJSONRequestBody = TenantThemeCreateRequest
+
+// RenameTenantThemeJSONRequestBody defines body for RenameTenantTheme for application/json ContentType.
+type RenameTenantThemeJSONRequestBody = TenantThemeRenameRequest
+
+// ConfirmTenantThemeJSONRequestBody defines body for ConfirmTenantTheme for application/json ContentType.
+type ConfirmTenantThemeJSONRequestBody = TenantThemeConfirmRequest
 
 // CliCallbackJSONRequestBody defines body for CliCallback for application/json ContentType.
 type CliCallbackJSONRequestBody = CLICallbackRequest
