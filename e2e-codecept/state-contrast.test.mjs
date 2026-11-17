@@ -53,3 +53,43 @@ test("contrast negative control reports each failure and off-selector coverage",
   );
   assert.match(result.stdout, /1 off-selector keyboard stops skipped/);
 });
+
+test("the words a form control paints are measured, and a typed value is left alone", () => {
+  const result = spawnSync(
+    process.execPath,
+    ["scripts/check-state-contrast.ts", "scripts/contrast-form-control-control.html"],
+    {
+      cwd: fileURLToPath(new URL("../packages/ui/", import.meta.url)),
+      encoding: "utf8",
+      timeout: 60000,
+    },
+  );
+  assert.ifError(result.error);
+  assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`);
+  // A control's own words are the product's copy, so they are measured
+  // from the rendered pixels. The fixture's ratios are hand-computable:
+  // #777777 on #ffffff is 4.48:1 and #767676 on #ffffff is 4.54:1.
+  assert.match(
+    result.stdout,
+    /^default MEASURED FAIL input#fail-placeholder "Fail placeholder": 4\.48:1 \(need 4\.5\) across \d+ rendered pixels \(worst\), 4\.48:1 \(best\)/m,
+  );
+  assert.match(
+    result.stdout,
+    /^default MEASURED PASS input#pass-placeholder "Pass placeholder": 4\.54:1 \(need 4\.5\) across \d+ rendered pixels \(worst\), 4\.54:1 \(best\)/m,
+  );
+  // The authored initial value of a textarea is the product's copy too.
+  assert.match(
+    result.stdout,
+    /^default MEASURED FAIL textarea#fail-value "Fail value": 4\.48:1 \(need 4\.5\) across \d+ rendered pixels \(worst\), 4\.48:1 \(best\)/m,
+  );
+  // A value the reader typed is not the product's copy: it is reported
+  // and not measured.
+  assert.match(
+    result.stdout,
+    /^default NOTE input#typed-value "Typed by the reader": the value is the reader's own text, not the product's copy \(not measured\)/m,
+  );
+  assert.doesNotMatch(result.stdout, /MEASURED \w+ input#typed-value/);
+  // A disabled control is exempt under WCAG 1.4.3, so it is neither
+  // measured nor reported.
+  assert.doesNotMatch(result.stdout, /input#disabled/);
+});

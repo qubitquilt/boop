@@ -262,13 +262,18 @@ export function FeedbackForm({
         >
           Comment
         </span>
+        {/* The placeholder wears the house placeholder token, the same
+            colour the shared Input uses. The browser's own placeholder
+            colour is half transparent, and against this field it
+            measured 3.38:1 in the light theme, under the 4.5:1 that
+            WCAG 1.4.3 wants (BOOP-544). */}
         <textarea
           value={comment}
           onChange={(e) => setComment(e.target.value)}
           placeholder="What could be better?"
           style={{ ...inputBase, minHeight: 80, resize: "vertical" }}
           disabled={disabled}
-          className="focus-visible:ring-3 focus-visible:ring-ring focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+          className="placeholder:text-text-faint focus-visible:ring-3 focus-visible:ring-ring focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50"
         />
       </label>
 
