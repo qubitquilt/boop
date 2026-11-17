@@ -21,9 +21,28 @@ import (
 	"github.com/michaelruelas/boop-receiver/internal/kms"
 	"github.com/michaelruelas/boop-receiver/internal/store"
 	"github.com/michaelruelas/boop-receiver/internal/webhook"
+	"github.com/michaelruelas/boop-receiver/internal/workflow"
 	"github.com/michaelruelas/boop-receiver/personas"
 	prtypeexperts "github.com/michaelruelas/boop-receiver/pr_type_experts"
 	"github.com/michaelruelas/boop-receiver/skills"
+)
+
+// The receiver's shutdown budget.
+//
+// The pod's termination grace period is 30 seconds: the Kubernetes
+// default, which the receiver's Deployment does not override. The
+// two budgets below have to fit inside it, because a shutdown that
+// overruns the grace period is a pod killed mid-drain, which is
+// the outcome the drain exists to avoid.
+const (
+	// serverShutdownTimeout is how long the HTTP server gets to
+	// finish its in-flight requests. The webhook's own timeout is
+	// 8 seconds, so this covers one slow request and its margin.
+	serverShutdownTimeout = 15 * time.Second
+	// drainTimeout is how long the durable orchestrator's drain
+	// gets (BOOP-523). It is both the budget the receiver waits
+	// and the budget DBOS gives each of its own shutdown phases.
+	drainTimeout = 10 * time.Second
 )
 
 // acceptsJSON reports whether the Accept header is
@@ -241,6 +260,13 @@ func main() {
 		// because a runner pod that lands on a node with no shim
 		// would sit pending with no error to read.
 		Isolation: isolation,
+		// BOOP-523: the durable orchestrator's platform switch. It
+		// is an environment variable and not a feature_flags row:
+		// that table has no platform scope, and the receiver reads
+		// its environment once at boot. It defaults off, so the
+		// receiver behaves exactly as it does today until someone
+		// turns it on.
+		OrchestratorDBOS: os.Getenv("BOOP_ORCHESTRATOR_DBOS") == "1",
 		// Free-signup PoC: the platform App's OAuth surface for
 		// legacy-onboarded tenants (see handler.go Config).
 		PlatformOAuthClientID:     os.Getenv("BOOP_PLATFORM_OAUTH_CLIENT_ID"),
@@ -1182,6 +1208,57 @@ func main() {
 	stopRouter := h.StartIngressRouteController(ctx, parseDurationEnv("INGRESS_ROUTE_INTERVAL", 0))
 	defer stopRouter()
 
+	// BOOP-523: the durable orchestrator's DBOS context.
+	//
+	// It is created here, after the receiver's store and immediately
+	// before the HTTP server starts, and the order is the point: a
+	// misconfigured orchestrator has to fail the boot, loudly and
+	// with a named reason, rather than surface as a failed
+	// delivery an hour later. The receiver reads its environment
+	// once at boot, so this is the only place the wiring can be
+	// checked.
+	//
+	// With the flag off there is no context, no drain and no change
+	// to the boot sequence: the receiver behaves exactly as it does
+	// today.
+	var orchestrator *workflow.Orchestrator
+	if cfg.OrchestratorDBOS {
+		orchestrator, err = workflow.New(ctx, workflow.FromEnv(
+			os.Getenv(workflow.EnvSystemDatabaseURL),
+			os.Getenv(workflow.EnvApplicationName),
+			os.Getenv(workflow.EnvApplicationVersion),
+		), logger)
+		if err != nil {
+			logger.Error("the durable orchestrator could not start", "err", err)
+			stop()
+			os.Exit(1)
+		}
+		// The system tables have to be in the receiver's own
+		// database. The receiver enqueues inside its own
+		// transaction, and a transaction on one database cannot
+		// enqueue into another: a second database would make the
+		// run row and the workflow two different commits, which is
+		// the gap the reconcile sweep used to close. The sweep is
+		// deleted, so the gap has to be impossible.
+		if h.Store() == nil {
+			logger.Error("the durable orchestrator needs the receiver's database, and the data layer is disabled (BOOP_DATABASE_URL is empty)")
+			stop()
+			os.Exit(1)
+		}
+		if err := workflow.VerifySystemDatabase(ctx, h.Store().DB(), orchestrator.Schema()); err != nil {
+			logger.Error("the durable orchestrator's system database is not the receiver's database", "err", err)
+			stop()
+			os.Exit(1)
+		}
+		h.SetSystemDatabaseProbe(orchestrator)
+		// The boot line an operator reads to confirm the wiring
+		// from `kubectl logs`, without reading the Deployment.
+		logger.Info("the durable orchestrator is wired",
+			"application", orchestrator.ApplicationName(),
+			"version", orchestrator.ApplicationVersion(),
+			"schema", orchestrator.Schema())
+	}
+
 	go func() {
 		logger.Info("receiver starting", "port", cfg.Port)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -1192,10 +1269,27 @@ func main() {
 
 	<-ctx.Done()
 	logger.Info("shutting down")
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	// The two budgets fit inside the pod's grace period: the HTTP
+	// server gets 15 seconds and the orchestrator's drain gets 10.
+	// The webhook's own timeout is 8 seconds, so 15 covers an
+	// in-flight request and its margin.
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), serverShutdownTimeout)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		logger.Error("server shutdown", "err", err)
+	}
+	// BOOP-523: the orchestrator drains before the store closes. A
+	// workflow that is mid-step writes to the store, and the store
+	// has to still be open when it does. The drain leaves the
+	// parked workflows resumable: DBOS cancels them on the way out
+	// and leaves their rows PENDING, so the next boot under the
+	// same application version recovers them.
+	if orchestrator != nil {
+		drainCtx, cancelDrain := context.WithTimeout(context.Background(), drainTimeout)
+		if err := orchestrator.Shutdown(drainCtx, drainTimeout); err != nil {
+			logger.Error("the durable orchestrator did not drain cleanly", "err", err)
+		}
+		cancelDrain()
 	}
 	if h.Store() != nil {
 		if err := h.Store().Close(); err != nil {
