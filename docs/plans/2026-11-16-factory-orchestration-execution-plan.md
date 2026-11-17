@@ -149,7 +149,7 @@ files and different tables. Two of them wait on wave 0: the
 credential boundary waits on the profile schema, and the two gVisor
 tickets wait on the node.
 
-- [ ] BOOP-522 — the run identity and migration 61
+- [x] BOOP-522 — the run identity and migration 63
 - [x] BOOP-523 — the DBOS client wiring and the `orchestrator_dbos`
       flag
 - [ ] BOOP-524 — `ReviewIntent` and the shared submit service
@@ -172,6 +172,16 @@ off.
 profile (`review`, reproducing today's behaviour exactly), the
 receiver's resolution of it, and the profile's deadline and resource
 class overriding the Job builder's defaults.
+
+BOOP-522 landed the same day: the run id is the identity
+`boop-{facet}-{owner[:10]}-{repo[:10]}-{d10}`, a bounded, hashed name
+that carries the runner profile's name (the facet), the tenant and
+the attempt. The `runs` table gained `workflow_id`, `facet` and
+`attempt` (migration 63), the `-r{N}` name suffix is gone, and the
+reconciler and the coalescing path read the Job's annotations and
+labels instead of a name prefix. The name's length is `38 + len(facet)`,
+52 characters at its longest, which is eleven under the Kubernetes Job
+name cap the old format could reach past.
 
 BOOP-523 landed the same day: `apps/receiver/internal/workflow` owns
 the DBOS context now — the system database URL, the application name,

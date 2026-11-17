@@ -280,14 +280,28 @@ func buildJob(v templateVars, namespace string) (*batchv1.Job, error) {
 	// Keep the Job token's lifetime in sync with the (possibly
 	// overridden) deadline — see mintJobToken below.
 	//
-	// v.JobName, when set, is the BOOP-126 re-review's -r{N}
-	// name: the Job, its per-Job token, and BOOP_JOB_NAME must
-	// all carry the same id, or the runner's token check and
-	// the reconciler's lease release disagree. Empty builds the
-	// canonical name, as every pre-377 caller does.
+	// v.JobName, when set, is the BOOP-126 re-review's name (the
+	// attempt it takes): the Job, its per-Job token, and
+	// BOOP_JOB_NAME must all carry the same id, or the runner's
+	// token check and the reconciler's lease release disagree.
+	// Empty builds the canonical name, as every pre-377 caller
+	// does.
+	//
+	// BOOP-522: the canonical name is the run identity, and the
+	// identity hashes the tenant and the facet. Both ride the
+	// template vars, so the name a Job carries and the name its run
+	// row carries are the same name.
 	jobName := v.JobName
+	facet := store.FacetOrDefault(v.Facet)
 	if jobName == "" {
-		jobName = store.BuildJobName(v.Owner, v.Repo, number, v.SHA)
+		jobName = store.BuildJobName(store.JobIdentity{
+			TenantID: v.TenantID,
+			Facet:    facet,
+			Owner:    v.Owner,
+			Repo:     v.Repo,
+			Anchor:   strconv.Itoa(number),
+			SHA:      v.SHA,
+		})
 	}
 
 	// BOOP-13: mint a per-Job token. The deadline matches
@@ -317,13 +331,29 @@ func buildJob(v templateVars, namespace string) (*batchv1.Job, error) {
 		"boop/sha":               v.SHA,
 		"boop/base-ref":          v.BaseRef,
 		"boop/previous-head-sha": v.PreviousHeadSHA,
+		// BOOP-522: the tenant and the facet. The run id hashes
+		// them, so a reader that cannot see them cannot tell two
+		// runs apart either: the annotations say which tenant the
+		// Job belongs to and which runner type it is.
+		"boop/tenant": v.TenantID,
+		"boop/facet":  facet,
 	}
 
 	job := &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:        jobName,
-			Namespace:   namespace,
-			Labels:      map[string]string{"app": "boop", "pr-number": v.Number, "sha": v.SHA},
+			Name:      jobName,
+			Namespace: namespace,
+			// BOOP-522: the facet and the tenant are labels as well
+			// as annotations, so a label selector can ask for one
+			// tenant's reviews or for one runner type's Jobs without
+			// reading every Job's annotations.
+			Labels: map[string]string{
+				"app":         "boop",
+				"pr-number":   v.Number,
+				"sha":         v.SHA,
+				"boop/facet":  facet,
+				"boop/tenant": v.TenantID,
+			},
 			Annotations: annotations,
 		},
 		Spec: batchv1.JobSpec{
@@ -332,7 +362,15 @@ func buildJob(v templateVars, namespace string) (*batchv1.Job, error) {
 			ActiveDeadlineSeconds:   &deadline,
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{
-					Labels: map[string]string{"app": "boop", "pr-number": v.Number},
+					// BOOP-522: the pod template carries the identity's
+					// tenant and facet too, so a pod-level selector
+					// finds the same run the Job does.
+					Labels: map[string]string{
+						"app":         "boop",
+						"pr-number":   v.Number,
+						"boop/facet":  facet,
+						"boop/tenant": v.TenantID,
+					},
 				},
 				Spec: corev1.PodSpec{
 					// BOOP-20: per-tenant PriorityClass.

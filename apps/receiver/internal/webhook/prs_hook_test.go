@@ -212,8 +212,8 @@ func TestHandlePullRequest_ReviewMarksInFlight(t *testing.T) {
 	if got.ReviewStatus != store.PRReviewInFlight {
 		t.Errorf("review_status = %q, want in_flight after the Job submission", got.ReviewStatus)
 	}
-	if got.LastReviewRunID != "boop-acme-boop-7-aaaaaaa" {
-		t.Errorf("last_review_run_id = %q, want the Job name", got.LastReviewRunID)
+	if want := reviewJobName("acme", "acme", "boop", 7, "aaaaaaa", 0); got.LastReviewRunID != want {
+		t.Errorf("last_review_run_id = %q, want the Job name %q", got.LastReviewRunID, want)
 	}
 	if got.HeadSHA != "aaaaaaa" {
 		t.Errorf("head_sha = %q", got.HeadSHA)
@@ -421,7 +421,7 @@ func TestSubmitJobCore_UnresolvedTenantIsRefused(t *testing.T) {
 	}
 
 	// No run row for the would-be Job.
-	jobName := store.BuildJobName("acme", "boop", 7, "aaaaaaa")
+	jobName := reviewJobName("acme", "acme", "boop", 7, "aaaaaaa", 0)
 	if _, gerr := st.GetRun(ctx, jobName); !errors.Is(gerr, store.ErrUnknownRun) {
 		t.Errorf("run row err = %v, want ErrUnknownRun (nothing attributed)", gerr)
 	}
@@ -472,7 +472,7 @@ func TestHandlePullRequest_UnresolvedTenantAcksNoTenant(t *testing.T) {
 	}
 
 	// No run row, no K8s Job.
-	jobName := store.BuildJobName("acme", "boop", 7, "aaaaaaa")
+	jobName := reviewJobName("acme", "acme", "boop", 7, "aaaaaaa", 0)
 	if _, gerr := st.GetRun(ctx, jobName); !errors.Is(gerr, store.ErrUnknownRun) {
 		t.Errorf("run row err = %v, want ErrUnknownRun", gerr)
 	}
@@ -533,7 +533,7 @@ func TestSubmitJobCore_VerifiedTenantMismatchIsRefused(t *testing.T) {
 	}
 
 	// No run row for the would-be Job.
-	jobName := store.BuildJobName("acme", "boop", 7, "aaaaaaa")
+	jobName := reviewJobName("acme", "acme", "boop", 7, "aaaaaaa", 0)
 	if _, gerr := st.GetRun(ctx, jobName); !errors.Is(gerr, store.ErrUnknownRun) {
 		t.Errorf("run row err = %v, want ErrUnknownRun (nothing attributed)", gerr)
 	}
@@ -585,7 +585,7 @@ func TestSubmitJobCore_VerifiedTenantWinsWhenInstallationUnresolved(t *testing.T
 		t.Fatalf("outcome = %v, want accepted", res.Outcome)
 	}
 
-	jobName := store.BuildJobName("acme", "boop", 7, "aaaaaaa")
+	jobName := reviewJobName("acme", "acme", "boop", 7, "aaaaaaa", 0)
 	run, gerr := st.GetRun(ctx, jobName)
 	if gerr != nil {
 		t.Fatalf("run row missing: %v", gerr)
@@ -647,7 +647,7 @@ func TestHandleIssueComment_TracksPRForVerifiedTenant(t *testing.T) {
 	if got.ReviewStatus != store.PRReviewInFlight {
 		t.Errorf("review_status = %q, want in_flight", got.ReviewStatus)
 	}
-	jobName := store.BuildJobName("acme", "boop", 7, "aaaaaaa")
+	jobName := reviewJobName("acme", "acme", "boop", 7, "aaaaaaa", 0)
 	if got.LastReviewRunID != jobName {
 		t.Errorf("last_review_run_id = %q, want %q", got.LastReviewRunID, jobName)
 	}
@@ -680,7 +680,8 @@ func TestBOOP510_IssueCommentRerunWhenPriorJobGone(t *testing.T) {
 	}
 	now := time.Now().UTC()
 	if _, err := st.UpsertRun(ctx, store.Run{
-		ID: "boop-acme-boop-7-aaaaaaa", Owner: "acme", Repo: "boop", PRNumber: 7,
+		// BOOP-522: the prior run's id is the canonical identity.
+		ID: reviewJobName("acme", "acme", "boop", 7, "aaaaaaa", 0), Owner: "acme", Repo: "boop", PRNumber: 7,
 		CommitSHA: "aaaaaaa1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 		Status:    store.StatusSucceeded, StartedAt: now, CreatedAt: now, UpdatedAt: now,
 		TenantID: "acme",
@@ -714,7 +715,7 @@ func TestBOOP510_IssueCommentRerunWhenPriorJobGone(t *testing.T) {
 	if len(jobs.Items) != 1 {
 		t.Fatalf("jobs = %d, want 1", len(jobs.Items))
 	}
-	want := store.BuildRerunJobName("acme", "boop", 7, "aaaaaaa", 1)
+	want := reviewJobName("acme", "acme", "boop", 7, "aaaaaaa", 1)
 	if jobs.Items[0].Name != want {
 		t.Errorf("job name = %q, want %q", jobs.Items[0].Name, want)
 	}
@@ -723,7 +724,7 @@ func TestBOOP510_IssueCommentRerunWhenPriorJobGone(t *testing.T) {
 	if rerr != nil {
 		t.Fatalf("rerun row: %v", rerr)
 	}
-	if run.ParentRunID != "boop-acme-boop-7-aaaaaaa" {
+	if run.ParentRunID != reviewJobName("acme", "acme", "boop", 7, "aaaaaaa", 0) {
 		t.Errorf("parent_run_id = %q, want the prior run", run.ParentRunID)
 	}
 
@@ -757,7 +758,10 @@ func TestBOOP511_WebhookAcksDuplicateAfterTTL(t *testing.T) {
 			now := time.Now().UTC().Truncate(time.Millisecond)
 			ended := now.Add(time.Minute)
 			prior, err := st.UpsertRun(ctx, store.Run{
-				ID: "boop-acme-boop-7-aaaaaaa", Owner: "acme", Repo: "boop", PRNumber: 7,
+				// BOOP-522: the prior run's id is the canonical
+				// identity, because that is how the webhook path
+				// finds the run a redelivery would duplicate.
+				ID: reviewJobName("acme", "acme", "boop", 7, "aaaaaaa", 0), Owner: "acme", Repo: "boop", PRNumber: 7,
 				CommitSHA: "aaaaaaa1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 				Status:    status, StartedAt: now, EndedAt: &ended, Error: "prior-err",
 				CreatedAt: now, UpdatedAt: now, TenantID: "acme",
@@ -789,7 +793,7 @@ func TestBOOP511_WebhookAcksDuplicateAfterTTL(t *testing.T) {
 			if err := json.Unmarshal(w.Body.Bytes(), &ack); err != nil {
 				t.Fatalf("decode ack: %v", err)
 			}
-			want := store.BuildJobName("acme", "boop", 7, "aaaaaaa")
+			want := reviewJobName("acme", "acme", "boop", 7, "aaaaaaa", 0)
 			if ack.Status != "duplicate" || ack.Detail != want || ack.Delivery != "delivery-boop-511-webhook" {
 				t.Fatalf("ack = %+v, want duplicate/%s/delivery-boop-511-webhook", ack, want)
 			}
@@ -864,7 +868,7 @@ func TestBOOP511_WebhookRunningRowKeepsCrashResumePath(t *testing.T) {
 			if err := json.Unmarshal(w.Body.Bytes(), &ack); err != nil {
 				t.Fatalf("decode ack: %v", err)
 			}
-			want := store.BuildJobName("acme", "boop", 7, "aaaaaaa")
+			want := reviewJobName("acme", "acme", "boop", 7, "aaaaaaa", 0)
 			if ack.Status != "accepted" || ack.Detail != want {
 				t.Fatalf("ack = %+v, want accepted/%s", ack, want)
 			}
@@ -977,7 +981,7 @@ func TestBOOP511_SubmitJobDuplicateAckNamesTheCanonicalRun(t *testing.T) {
 		t.Fatalf("seed tenant: %v", err)
 	}
 	now := time.Now().UTC()
-	canonical := store.BuildJobName("acme", "boop", 7, "aaaaaaa1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+	canonical := reviewJobName("acme", "acme", "boop", 7, "aaaaaaa1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 0)
 	if _, err := st.UpsertRun(ctx, store.Run{
 		ID: canonical, Owner: "acme", Repo: "boop", PRNumber: 7,
 		CommitSHA: "aaaaaaa1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -1027,7 +1031,7 @@ func TestBOOP511_FailedJobDeleteErrorIsLogged(t *testing.T) {
 	ctx := context.Background()
 	st := openTestStore(t)
 	upsertSeedTenantForHooks(t, st, "acme")
-	canonical := store.BuildJobName("acme", "boop", 7, "aaaaaaa")
+	canonical := reviewJobName("acme", "acme", "boop", 7, "aaaaaaa", 0)
 	failedJob := newJob(canonical, "acme", "boop", 7, "aaaaaaa", time.Hour)
 	failedJob.Status.Failed = 1
 	kube := kubefake.NewSimpleClientset(failedJob)
@@ -1039,7 +1043,7 @@ func TestBOOP511_FailedJobDeleteErrorIsLogged(t *testing.T) {
 	h := newSubmitCoreTestHandler(st, kube)
 	h.logger = slog.New(slog.NewJSONHandler(&logs, nil))
 
-	claimed, status := h.claimJobSlotMode(ctx, "delivery-boop-511-del", "acme", "boop", 7, "aaaaaaa", true, httptest.NewRecorder())
+	claimed, status := h.claimJobSlotMode(ctx, "delivery-boop-511-del", "acme", "acme", "boop", 7, "aaaaaaa", true, httptest.NewRecorder())
 	if !claimed || status != "" {
 		t.Fatalf("claim = (%v, %q), want the slot claimed after the failed delete", claimed, status)
 	}
@@ -1059,7 +1063,7 @@ func TestBOOP511_SubmitJobCoreNonExplicitTerminalAcksDuplicate(t *testing.T) {
 	st := openTestStore(t)
 	upsertSeedTenantForHooks(t, st, "acme")
 	now := time.Now().UTC()
-	canonical := store.BuildJobName("acme", "boop", 7, "aaaaaaa1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+	canonical := reviewJobName("acme", "acme", "boop", 7, "aaaaaaa1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 0)
 	if _, err := st.UpsertRun(ctx, store.Run{
 		ID: canonical, Owner: "acme", Repo: "boop", PRNumber: 7,
 		CommitSHA: "aaaaaaa1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -1094,7 +1098,7 @@ func TestBOOP511_SubmitJobCoreNonExplicitTerminalAcksDuplicate(t *testing.T) {
 	}
 
 	// Running row keeps the canonical name and creates the Job.
-	canonical2 := store.BuildJobName("acme", "boop", 8, "bbbbbbb1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+	canonical2 := reviewJobName("acme", "acme", "boop", 8, "bbbbbbb1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 0)
 	if _, err := st.UpsertRun(ctx, store.Run{
 		ID: canonical2, Owner: "acme", Repo: "boop", PRNumber: 8,
 		CommitSHA: "bbbbbbb1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -1139,7 +1143,7 @@ func TestBOOP511_WebhookFailedJobWithTerminalRowDoesNotDeleteJob(t *testing.T) {
 		t.Fatalf("seed tenant app id: %v", err)
 	}
 	now := time.Now().UTC()
-	jobName := store.BuildJobName("acme", "boop", 7, "aaaaaaa")
+	jobName := reviewJobName("acme", "acme", "boop", 7, "aaaaaaa", 0)
 	if _, err := st.UpsertRun(ctx, store.Run{
 		ID: jobName, Owner: "acme", Repo: "boop", PRNumber: 7,
 		CommitSHA: "aaaaaaa1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",

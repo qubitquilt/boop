@@ -38,10 +38,10 @@ func newTestHandlerWithStoreAndKube(t *testing.T) *Handler {
 	client := fake.NewSimpleClientset(cm)
 	return &Handler{
 		cfg: Config{
-			TargetNamespace:      "dev-tools",
-			JobTokenSecret:       "test-job-token-secret",
-			LLMProvider: "openrouter",
-			OpenRouterModel:      "test-model",
+			TargetNamespace: "dev-tools",
+			JobTokenSecret:  "test-job-token-secret",
+			LLMProvider:     "openrouter",
+			OpenRouterModel: "test-model",
 			// QUB-<identity>: the app identity fields must
 			// survive the rerun path's handler.Config →
 			// templateVars copy. Pin all three populated so
@@ -96,8 +96,8 @@ func TestCreateRerunJob_PersistsLineage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateRerunJob: %v", err)
 	}
-	if newID != "boop-a-b-1-aaaaaaa-r1" {
-		t.Errorf("new id = %q, want boop-a-b-1-aaaaaaa-r1", newID)
+	if newID != rerunID(1) {
+		t.Errorf("new id = %q, want rerunID(1)", newID)
 	}
 	updated, err := h.store.GetRun(ctx, prior.ID)
 	if err != nil {
@@ -237,21 +237,21 @@ func TestCreateRerunJob_NumberedAcrossCalls(t *testing.T) {
 	if err != nil {
 		t.Fatalf("r1: %v", err)
 	}
-	if r1 != "boop-a-b-1-aaaaaaa-r1" {
-		t.Errorf("r1 = %q, want boop-a-b-1-aaaaaaa-r1", r1)
+	if r1 != rerunID(1) {
+		t.Errorf("r1 = %q, want rerunID(1)", r1)
 	}
 	r2, err := h.CreateRerunJob(ctx, prior, "second", RerunTarget{})
 	if err != nil {
 		t.Fatalf("r2: %v", err)
 	}
-	if r2 != "boop-a-b-1-aaaaaaa-r2" {
+	if r2 != rerunID(2) {
 		t.Errorf("r2 = %q, want ...-r2", r2)
 	}
 	r3, err := h.CreateRerunJob(ctx, prior, "third", RerunTarget{})
 	if err != nil {
 		t.Fatalf("r3: %v", err)
 	}
-	if r3 != "boop-a-b-1-aaaaaaa-r3" {
+	if r3 != rerunID(3) {
 		t.Errorf("r3 = %q, want ...-r3", r3)
 	}
 }
@@ -329,7 +329,7 @@ func TestRerunPreview_HappyPath(t *testing.T) {
 	if resp.Prior.RunID != "boop-a-b-1-aaaaaaa" {
 		t.Errorf("prior.run_id = %q", resp.Prior.RunID)
 	}
-	if resp.New.RunID != "boop-a-b-1-aaaaaaa-r1" {
+	if resp.New.RunID != rerunID(1) {
 		t.Errorf("new.run_id = %q, want ...-r1", resp.New.RunID)
 	}
 	if resp.New.Status != string(store.StatusPending) {
@@ -429,7 +429,7 @@ func TestAdminRerun_HappyPath(t *testing.T) {
 	if err := jsonDecode(rr, &resp); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if resp.NewRunID != "boop-a-b-1-aaaaaaa-r1" {
+	if resp.NewRunID != rerunID(1) {
 		t.Errorf("new_run_id = %q, want ...-r1", resp.NewRunID)
 	}
 	if resp.PriorRunID != "boop-a-b-1-aaaaaaa" {
@@ -749,7 +749,6 @@ func TestRerunPost_RetriggerStageAndScope(t *testing.T) {
 	assertJobEnv(t, job, "BOOP_RETRIGGER_SCOPE", "sniff")
 }
 
-
 // A re-run with no stage is a fresh review. It must not carry the
 // prior run's passed list: the runner reads the new run's own state
 // on start, finds a stage a prior run passed, and refuses to review
@@ -774,7 +773,7 @@ func TestAdminRerun_WithoutAStageInheritsNothing(t *testing.T) {
 		t.Fatalf("status = %d, body = %s", rr.Code, rr.Body.String())
 	}
 
-	rows, err := h.store.ListRunStageState(context.Background(), "boop-a-b-1-aaaaaaa-r1")
+	rows, err := h.store.ListRunStageState(context.Background(), rerunID(1))
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -807,7 +806,7 @@ func TestAdminRerun_WithAStageInheritsThePassedListAndNoBudget(t *testing.T) {
 		t.Fatalf("status = %d, body = %s", rr.Code, rr.Body.String())
 	}
 
-	rows, err := h.store.ListRunStageState(context.Background(), "boop-a-b-1-aaaaaaa-r1")
+	rows, err := h.store.ListRunStageState(context.Background(), rerunID(1))
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -849,4 +848,11 @@ func TestAdminRerun_ScopeWithoutAStageIsRejected(t *testing.T) {
 	if pe.Field != "scope" {
 		t.Errorf("field = %q, want %q", pe.Field, "scope")
 	}
+}
+
+// rerunID is the id of the re-review that takes the given attempt
+// (BOOP-522). The prior run's own id stays the opaque string the API
+// addresses it by; the re-review's id is the run identity.
+func rerunID(attempt int) string {
+	return reviewJobName("", "a", "b", 1, "aaaaaaa1234567", attempt)
 }

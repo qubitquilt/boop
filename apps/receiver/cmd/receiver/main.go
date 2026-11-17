@@ -1617,7 +1617,9 @@ func smokeStore(ctx context.Context, st *store.Store, logger *slog.Logger) error
 		return fmt.Errorf("tenant read: id mismatch %q", got.ID)
 	}
 
-	runID := "boop-smoke-boop-1-0000000"
+	// BOOP-522: the run id is the identity, so the smoke row
+	// carries its shape.
+	runID := "boop-review-smoke-boop-0000000ab"
 	now := time.Now().UTC()
 	if _, err := st.UpsertRun(ctx, store.Run{
 		ID: runID, Owner: "smoke", Repo: "boop", PRNumber: 1,

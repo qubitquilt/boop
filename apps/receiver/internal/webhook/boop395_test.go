@@ -210,7 +210,7 @@ func TestSubmitJob_AcquiresOnboardingLeaseInTargetNamespace(t *testing.T) {
 
 	// The review path acquired the SAME Lease object onboarding
 	// created: same namespace, same name, held by this Job.
-	jobName := store.BuildJobName(owner, repo, number, headSHA)
+	jobName := reviewJobName("acme", owner, repo, number, headSHA, 0)
 	if holderAtCreate != jobName {
 		t.Errorf("Lease %s/%s holder at createJob = %q, want %q (the review path must acquire the onboarding Lease in %s)",
 			boop395Namespace, out.LeaseName, holderAtCreate, jobName, boop395Namespace)
@@ -280,7 +280,7 @@ func TestSubmitJob_CreatesReviewJobInTargetNamespace(t *testing.T) {
 
 	// The review Job exists in the configured namespace, stamped
 	// with the same namespace.
-	jobName := store.BuildJobName(owner, repo, number, headSHA)
+	jobName := reviewJobName("acme", owner, repo, number, headSHA, 0)
 	job, err := kube.BatchV1().Jobs(boop395Namespace).Get(ctx, jobName, metav1.GetOptions{})
 	if err != nil {
 		t.Fatalf("review job in %s: %v", boop395Namespace, err)

@@ -170,7 +170,7 @@ Ack body shape (always JSON, status 202):
 ```json
 {
   "status": "accepted",
-  "detail": "boop-foo-bar-42-a1b2c3d",
+  "detail": "boop-review-foo-bar-a1b2c3d5e",
   "delivery": "<X-GitHub-Delivery>",
   "ts": "2026-07-29T12:34:56Z"
 }
@@ -577,6 +577,54 @@ the canonical `runs` row, failing closed on a store error:
 
 A first review (no row), the dashboard re-run, and the retrigger paths
 name their runs explicitly and are untouched.
+
+## The run identity (BOOP-522)
+
+The run id is three things at once: the K8s Job name, the `runs`
+table's primary key, and the URL path segment in every runner POST.
+Its format is therefore a contract, and BOOP-522 replaced the old one.
+
+```
+boop-{facet}-{owner[:10]}-{repo[:10]}-{d10}
+```
+
+- **The facet** is the runner profile's name (`review` today,
+  `review-autofix` with BOOP-565). One axis, not two: the facet
+  values are the profile names, so a Job's name and its run's profile
+  agree by construction.
+- **The owner and the repo** are truncated to ten characters each.
+  The truncation is decoration; uniqueness does not depend on it.
+- **`d10`** is the first ten hex characters of
+  `sha256(tenant | facet | owner | repo | anchor | sha7 | attempt)`,
+  where `anchor` is the pull request the run is about. The digest
+  carries the full values, so two repositories whose names truncate
+  to the same ten characters still get different ids, and two tenants
+  on one GitHub org reviewing the same pull request get different
+  ids.
+- **The attempt** is 0 for the first run of a head SHA and the next
+  number for a re-run. It is the `runs.attempt` column, and it
+  replaced the `-r{N}` suffix the old format put in the name.
+
+The length is `38 + len(facet)`. The longest facet is 14 characters,
+so the longest name is 52 — eleven under the Kubernetes Job name cap
+of 63. The old format had no budget at all and could reach 158
+characters, which the Job create rejects with a 422: a long owner and
+repo already produced a review that never ran.
+
+**Nothing parses a run id.** The coordinates live in columns and in
+the Job's own metadata:
+
+| Where              | What it carries                                                                   |
+| ------------------ | --------------------------------------------------------------------------------- |
+| `runs`             | `owner`, `repo`, `pr_number`, `commit_sha`, `facet`, `attempt`, `tenant_id`       |
+| `runs.workflow_id` | the orchestrator's workflow that owns the run (BOOP-523)                          |
+| Job labels         | `app`, `pr-number`, `sha`, `boop/facet`, `boop/tenant`                            |
+| Job annotations    | `boop/owner`, `boop/repo`, `boop/number`, `boop/sha`, `boop/facet`, `boop/tenant` |
+
+The reconciler and the coalescing path read the annotations and the
+label rather than a name prefix, and the active-review check filters
+by the facet label: a coding run on a pull request is not a review of
+it.
 
 ## Review Job (`jobbuilder.go`)
 

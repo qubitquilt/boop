@@ -38,7 +38,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
+	"strconv"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -64,10 +64,20 @@ func (h *Handler) pendingReviewRead() (pendingReviewReader, bool) {
 }
 
 // hasActiveReviewForPR reports whether any non-terminal review Job for
-// this PR is in the namespace. The Job name carries
-// (owner, repo, number, sha), so the label selector narrows to the PR
-// and the name prefix narrows to the repo. PR numbers repeat across
-// repos, which is why the prefix check is not optional.
+// this PR is in the namespace.
+//
+// The Job carries its coordinates in annotations and its pull request
+// in a label, so the label selector narrows to the pull request and
+// the annotations narrow to the repository. PR numbers repeat across
+// repos, which is why the annotation check is not optional. The name
+// is not read: BOOP-522 made the run id a digest, so a name cannot
+// be matched against a coordinate any more.
+//
+// The facet decides whose review this is. A Job of another runner type
+// — a coding run, an auto-fix — is not an active review of this pull
+// request, and reading it as one would hold back a review that has
+// nothing to do with it. A Job with no facet label predates the facet
+// and is a review.
 func (h *Handler) hasActiveReviewForPR(ctx context.Context, owner, repo string, number int) (bool, error) {
 	if h.kube == nil {
 		return false, nil
@@ -78,10 +88,12 @@ func (h *Handler) hasActiveReviewForPR(ctx context.Context, owner, repo string, 
 	if err != nil {
 		return false, err
 	}
-	prefix := store.BuildJobName(owner, repo, number, "")
 	for i := range jobs.Items {
 		job := &jobs.Items[i]
-		if !strings.HasPrefix(job.Name, prefix) {
+		if job.Annotations["boop/owner"] != owner || job.Annotations["boop/repo"] != repo {
+			continue
+		}
+		if facet := job.Labels["boop/facet"]; facet != "" && facet != reviewFacet {
 			continue
 		}
 		if jobIsTerminal(job) {
@@ -212,7 +224,7 @@ func (h *Handler) handleSynchronize(
 	}
 
 	// No run in flight: this is an ordinary re-review of the new head.
-	if claimed, _ := h.claimJobSlot(ctx, delivery, pr.Owner, pr.Repo, pr.Number, pr.HeadSHA, w); !claimed {
+	if claimed, _ := h.claimJobSlot(ctx, delivery, tenantID, pr.Owner, pr.Repo, pr.Number, pr.HeadSHA, w); !claimed {
 		return
 	}
 	reviewNumber := 1
@@ -365,7 +377,17 @@ func (h *Handler) dispatchPendingReview(ctx context.Context, runID string) {
 		}
 		return
 	}
-	jobName := store.BuildJobName(run.Owner, run.Repo, run.PRNumber, pending.HeadSHA)
+	// BOOP-522: the follow-up run's identity. The tenant and the
+	// facet come from the run it follows, so the follow-up is the
+	// same kind of run on the same repository.
+	jobName := store.BuildJobName(store.JobIdentity{
+		TenantID: run.TenantID,
+		Facet:    store.FacetOrDefault(run.Facet),
+		Owner:    run.Owner,
+		Repo:     run.Repo,
+		Anchor:   strconv.Itoa(run.PRNumber),
+		SHA:      pending.HeadSHA,
+	})
 	switch h.checkJobSlot(ctx, jobName) {
 	case jobSlotActive, jobSlotSucceeded:
 		// A newer delivery or an @BoopPr request already scheduled (or
