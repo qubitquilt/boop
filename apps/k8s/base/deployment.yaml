@@ -176,6 +176,31 @@ spec:
                   name: boop-config
                   key: TENANT_PVC_STORAGE_CLASS
                   optional: true
+            # BOOP-566 / BOOP-567: the runner's isolation. The flag is
+            # off until a node carries the runsc shim and the measured
+            # overhead is under the ceiling in docs/infrastructure.md.
+            # The keys are optional so a boop-config that predates
+            # them does not hold the receiver in
+            # CreateContainerConfigError; the receiver treats an
+            # unset flag as "no isolation".
+            - name: BOOP_RUNNER_ISOLATION
+              valueFrom:
+                configMapKeyRef:
+                  name: boop-config
+                  key: BOOP_RUNNER_ISOLATION
+                  optional: true
+            - name: BOOP_RUNNER_RUNTIME_CLASS
+              valueFrom:
+                configMapKeyRef:
+                  name: boop-config
+                  key: BOOP_RUNNER_RUNTIME_CLASS
+                  optional: true
+            - name: BOOP_RUNNER_NODE_SELECTOR
+              valueFrom:
+                configMapKeyRef:
+                  name: boop-config
+                  key: BOOP_RUNNER_NODE_SELECTOR
+                  optional: true
             - name: WEBHOOK_SECRET
               valueFrom:
                 secretKeyRef:

@@ -130,6 +130,24 @@ func main() {
 		os.Exit(1)
 	}
 
+	// BOOP-566 / BOOP-567: the runner's isolation. Resolved before
+	// the config is built, because a flag that is on without a node
+	// selection has to stop the boot rather than park every review.
+	isolation, err := webhook.IsolationFromEnv(
+		os.Getenv("BOOP_RUNNER_ISOLATION") == "1",
+		os.Getenv("BOOP_RUNNER_RUNTIME_CLASS"),
+		os.Getenv("BOOP_RUNNER_NODE_SELECTOR"),
+	)
+	if err != nil {
+		logger.Error("the runner isolation setting is not usable", "err", err)
+		os.Exit(1)
+	}
+	if isolation.Enabled {
+		logger.Info("the runner jobs run under an isolation runtime",
+			"runtime_class", isolation.RuntimeClass,
+			"node_selector", isolation.NodeSelector)
+	}
+
 	cfg := webhook.Config{
 		Port:            getenv("PORT", "8080"),
 		WebhookSecret:   os.Getenv("WEBHOOK_SECRET"),
@@ -215,6 +233,14 @@ func main() {
 		// the run's model from. Empty (the default) means no
 		// routing: the run keeps its configured model.
 		ModelRoutingJSON: os.Getenv("BOOP_MODEL_ROUTING_JSON"),
+		// BOOP-566 / BOOP-567: the runner's isolation. The flag
+		// is off by default, so the receiver boots exactly as it
+		// does today and the runner Job runs under the cluster's
+		// default runtime. Turning it on requires a node
+		// selection: the receiver refuses to boot without one,
+		// because a runner pod that lands on a node with no shim
+		// would sit pending with no error to read.
+		Isolation: isolation,
 		// Free-signup PoC: the platform App's OAuth surface for
 		// legacy-onboarded tenants (see handler.go Config).
 		PlatformOAuthClientID:     os.Getenv("BOOP_PLATFORM_OAUTH_CLIENT_ID"),

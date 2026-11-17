@@ -13,6 +13,84 @@ See also: [deployment.md](./deployment.md),
 
 ## Runbooks
 
+### gVisor node install (BOOP-566)
+
+**Background.** Runner Jobs can run under gVisor, a userspace kernel:
+the container's system calls are served by `runsc` instead of the
+host's. The RuntimeClass is in the repository
+(`apps/k8s/base/runtimeclass-gvisor.yaml`, handler `runsc`), but the
+class is only a name. A node has to accept the shim before a pod can
+run under it, and that install is an operator step on the node, not a
+manifest.
+
+**What a node needs.**
+
+1. The `runsc` binary and containerd's shim beside it
+   (`containerd-shim-runsc-v1`), installed into the containerd
+   runtime's search path. On k3s the binaries live under
+   `/var/lib/rancher/k3s/data/<hash>/bin/`, and k3s picks up a
+   `runsc` there on its own.
+2. The label `boop.qubitquilt.dev/gvisor=true`. The RuntimeClass
+   schedules on that label, and the receiver stamps the same label as
+   the runner Job's node selection, so a node without the shim is
+   excluded rather than tried.
+3. The `gvisor` RuntimeClass to exist. k3s registers it itself when
+   it finds `runsc` on a node. When it does not, the repository's
+   manifest declares it, and ArgoCD applies it with the rest of the
+   base.
+
+**How it is verified.** Read-only, from outside the node:
+
+```sh
+# the class is registered
+kubectl get runtimeclass gvisor
+
+# the node carries the label
+kubectl get nodes -l boop.qubitquilt.dev/gvisor=true
+
+# the shim is on the node (needs shell access to it)
+sudo -u root ls -l /var/lib/rancher/k3s/data/*/bin/runsc
+```
+
+The third check is the one that matters: the class and the label can
+both be present while the node has no shim, and the pod then stays
+`Pending` with `ContainerCreating` and a `FailedCreate` event that
+says the runtime is unknown.
+
+**What happens when a node is replaced.** The label and the shim are
+per-node, and neither comes from the repository. A new node has to
+get both, or the scheduler will not offer it to a runner pod. Until
+it does, the runner pods land on the remaining labelled nodes, and
+the review queue absorbs the difference.
+
+**Turning the flag on.** `BOOP_RUNNER_ISOLATION=1` in the
+`boop-config` ConfigMap. Before it is turned on, the measured
+overhead has to be under the ceiling in
+[infrastructure.md](./infrastructure.md#runner-isolation-gvisor) and
+the compatibility script (`apps/runner/scripts/gvisor-compat.ts`, BOOP-568) has to
+have run on the node. The flag ships off.
+
+**Turning the flag off, and its retirement criterion.** The flag is a
+switch, not a promise: the credential boundary is the enforcement
+point and the kernel is defence in depth. So the flag goes away when
+the isolation layer stops being part of the product's answer, and the
+criterion is written before it does:
+
+- **What has to be true for the flag to go:** the compatibility
+  script's last measurement is recorded in
+  [infrastructure.md](./infrastructure.md#runner-isolation-gvisor) and
+  the overhead stayed under the ceiling for a full release cycle
+  **or** the tenant-facing promise never depended on the sandbox
+  (the token boundary carried it alone). Either is enough; neither
+  needs to wait for the other.
+- **Who may remove it:** the maintainer, in one PR that deletes the
+  env var, the `RuntimeClass` manifest, and the node label. The
+  `BOOP_RUNNER_ISOLATION` flag is never left set to `0` in a
+  manifest: a flag that reads "off" is a flag nobody reads.
+- **What must not happen:** the flag is not removed while a review
+  runs under the sandbox, and the removal PR records the last
+  measurement it relied on.
+
 ### Tenant-repo Lease stuck after receiver crash (BOOP-16)
 
 **Background.** BOOP-16 serialises per-repo reviews via a
