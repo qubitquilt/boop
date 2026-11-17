@@ -16,6 +16,10 @@ resources:
   - web-admin.yaml
   - config.yaml
   - priority-class.yaml
+  # BOOP-566: the gVisor RuntimeClass. Cluster-scoped and harmless
+  # while no node carries the shim: a pod only lands on it when the
+  # receiver's isolation flag is on.
+  - runtimeclass-gvisor.yaml
 
 # rustfs is NOT part of this build. The rustfs stack (BOOP-17) lives
 # in its own namespace, and a single kustomize build cannot mix

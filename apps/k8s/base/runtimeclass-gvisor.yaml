@@ -1,0 +1,57 @@
+# The gVisor RuntimeClass (BOOP-566).
+#
+# gVisor is a userspace kernel: the container's system calls are
+# served by `runsc` instead of the host's, so a command that escapes
+# the container meets a kernel that is not the host's. The cluster is
+# arm64 and has no KVM, which is why gVisor and not Kata.
+#
+# Three things have to be true before a runner Job can use this class:
+#
+#  1. The node has the `runsc` binary and containerd's runsc shim.
+#      That is an operator step on the node, not a manifest: see
+#      docs/operations.md ("gVisor node install").
+#  2. The node carries the label this class schedules on. A node
+#      without the shim is excluded rather than tried, so a pod that
+#      lands on the wrong node never sits pending with no error.
+#  3. The receiver's isolation flag is on. The flag is
+#      BOOP_RUNNER_ISOLATION=1, and it is its own: the orchestration
+#      flag decides whether a review runs through the durable
+#      workflow, this one decides whether the pod runs under a
+#      userspace kernel.
+#
+# k3s registers this class itself when it finds the `runsc` binary on
+# a node. k3s creates it only when it is missing, so a manifest that
+# declares it here is compatible with that: whichever arrives first
+# wins, and the other finds the object already there.
+#
+# The class carries the node selection as well as the receiver
+# stamping it on the Job. Two places, one value: a pod that names
+# the class without naming the node still lands on a node that can
+# run it.
+---
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata:
+  name: gvisor
+  labels:
+    app: boop
+    # BOOP-566: this class is only usable once a node has the shim.
+    # The label travels with it so an operator can find the class
+    # from the node side as well.
+    boop.qubitquilt.dev/isolation: "gvisor"
+# The handler is the container runtime binary on the node. k3s ships
+# it as `runsc`; the containerd shim beside it is
+# `containerd-shim-runsc-v1`.
+handler: runsc
+scheduling:
+  # The node selection. A node without the label never receives a
+  # pod that names this class.
+  nodeSelector:
+    boop.qubitquilt.dev/gvisor: "true"
+overhead:
+  # The sandbox's own cost, added to the pod's request so the
+  # scheduler does not overcommit a node. This is a scheduling
+  # estimate, not a measurement: the measured overhead is
+  # BOOP-568's number, and the ceiling it must stay under is in
+  # docs/infrastructure.md.
+  podFixed: 100m

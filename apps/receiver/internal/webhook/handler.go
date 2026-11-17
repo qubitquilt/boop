@@ -168,6 +168,16 @@ type Config struct {
 	// `diff_size_routing` flag is on. Empty is the normal case:
 	// no table, no routing, the run keeps its configured model.
 	ModelRoutingJSON string
+	// Isolation is the runner's sandbox setting (BOOP-566,
+	// BOOP-567). It is off by default: the runner Job runs under
+	// the cluster's default container runtime, on any node, exactly
+	// as it does today.
+	//
+	// The flag is its own and is not the orchestration flag: one
+	// decides whether a review runs through the durable workflow,
+	// the other decides whether the pod runs under a userspace
+	// kernel.
+	Isolation IsolationConfig
 	// Free-signup PoC (BOOP-23 legacy onboarding): the
 	// platform App's own OAuth surface, stamped onto every
 	// legacy-onboarded tenant row. Stock GitHub never
