@@ -18,6 +18,7 @@ package webhook
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"strconv"
@@ -96,6 +97,41 @@ func (h *Handler) queueContendedSubmission(ctx context.Context, intent ReviewInt
 	return true, nil
 }
 
+// closeSupersededParkedRun closes the run row of a parked
+// submission whose pull request moved to a new head before the
+// drain started it.
+//
+// The parked submission was acknowledged, so it already has a run
+// row, written pending. When the head moves, the drain reviews the
+// new head instead, and the old row names a SHA nothing will ever
+// review. Left alone it reads as pending for the tenant's whole
+// retention window, which is a review that never ran and never
+// ends.
+//
+// The row is closed with the repo's existing vocabulary: the status
+// becomes canceled, the error says why, and the lineage pointer
+// names the run that replaced it.
+func (h *Handler) closeSupersededParkedRun(ctx context.Context, owner, repo string, prNumber int, parkedSHA, newRunID string) {
+	if h.store == nil {
+		return
+	}
+	priorID := store.BuildJobName(owner, repo, prNumber, parkedSHA)
+	now := time.Now().UTC()
+	if _, err := h.store.UpdateRunStatus(ctx, priorID, store.StatusCanceled, &now, nil,
+		"canceled: the pull request moved to a newer head before the queued review started"); err != nil {
+		if !errors.Is(err, store.ErrUnknownRun) {
+			h.logger.Warn("queue: close superseded parked run", "owner", owner, "repo", repo, "pr", prNumber, "run", priorID, "err", err)
+		}
+		return
+	}
+	if err := h.store.SetSupersededBy(ctx, priorID, newRunID); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		h.logger.Warn("queue: link superseded parked run", "owner", owner, "repo", repo, "pr", prNumber, "run", priorID, "superseded_by", newRunID, "err", err)
+	}
+	h.logger.Info("closed superseded parked run",
+		"owner", owner, "repo", repo, "pr", prNumber, "run", priorID,
+		"parked_sha", parkedSHA, "superseded_by", newRunID)
+}
+
 // drainQueuedReviewForRepo starts at most one queued PR for a repo
 // whose Lease just freed. It is called from the reconciler's
 // terminal-Job pass after every terminal Lease release in the tick,
@@ -161,6 +197,15 @@ func (h *Handler) drainQueuedReviewForRepo(ctx context.Context, job *batchv1.Job
 			// submit survives for the next drain.
 			if err := h.store.DeletePendingReview(ctx, owner, repo, p.PRNumber, p.HeadSHA); err != nil {
 				h.logger.Warn("queue: clear dispatched head", "owner", owner, "repo", repo, "pr", p.PRNumber, "err", err)
+			}
+			// The parked submission already had a run row: it was
+			// written when the delivery was acknowledged, before the
+			// Lease was found busy. When the PR's head moved in the
+			// meantime, that row belongs to a SHA nothing will ever
+			// review, so it would sit pending forever. Close it and
+			// point it at the run that replaces it.
+			if head != p.HeadSHA {
+				h.closeSupersededParkedRun(ctx, owner, repo, p.PRNumber, p.HeadSHA, res.JobName)
 			}
 			h.logger.Info("dispatched queued review",
 				"owner", owner, "repo", repo, "pr", p.PRNumber,

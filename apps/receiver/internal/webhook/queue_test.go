@@ -460,3 +460,127 @@ func TestBOOPQueue_DrainDefersWhenRepoHasALiveReview(t *testing.T) {
 		t.Fatalf("jobs = %d, want 0 (the queued PR must wait)", len(jobs.Items))
 	}
 }
+
+// A Lease that cannot be read is not a busy Lease. The queue drains
+// only after a terminal Job releases the Lease, so a parked delivery
+// whose Lease never existed waits for a release that never comes. The
+// submission has to fail loudly instead.
+func TestBOOPQueue_LeaseAPIFailureIsNotQueued(t *testing.T) {
+	h := newTestHandlerWithStoreAndKube(t)
+	h.cfg.JobImage = "ghcr.io/qubitquilt/boop-runner:dev"
+	ctx := context.Background()
+	seedQueueTenant(t, h)
+	seedQueueLease(t, h, "boop-acme-boop-another-review")
+	// The Lease API fails. Nothing holds the repo.
+	broken := fake.NewSimpleClientset()
+	broken.PrependReactor("get", "leases", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewInternalError(errors.New("apiserver is down"))
+	})
+	h.kube = broken
+	args := queueArgs(8, queueSHA8)
+
+	w := httptest.NewRecorder()
+	accepted, err := h.submitJob(ctx, w, args)
+	if err == nil {
+		t.Fatal("a Lease API failure must fail the submission, not park it")
+	}
+	if accepted {
+		t.Error("a Lease API failure must not run user-visible side effects")
+	}
+	if w.Code != http.StatusInternalServerError {
+		t.Errorf("status = %d, want 500 so GitHub retries; body=%s", w.Code, w.Body.String())
+	}
+	if _, err := h.store.GetPendingReview(ctx, "acme", "boop", 8); err == nil {
+		t.Error("nothing may be parked: no terminal Job will release the Lease")
+	}
+}
+
+// The parked delivery was acknowledged, so it already has a run row.
+// When the pull request moves to a new head before the drain starts
+// it, that row names a SHA nothing will ever review. Left alone it
+// reads as pending for the tenant's whole retention window.
+func TestBOOPQueue_DrainClosesTheParkedRunWhenTheHeadMoved(t *testing.T) {
+	h := newTestHandlerWithStoreAndKube(t)
+	h.cfg.JobImage = "ghcr.io/qubitquilt/boop-runner:dev"
+	ctx := context.Background()
+	seedQueueTenant(t, h)
+	seedQueueLease(t, h, "")
+	h.ghClient = queueGHManager(t, map[int]string{8: queueSHA8New})
+	seedQueuedPR(t, h, 8, queueSHA8)
+	parkedID := store.BuildJobName("acme", "boop", 8, queueSHA8)
+	if _, err := h.store.UpsertRun(ctx, store.Run{
+		ID:             parkedID,
+		Owner:          "acme",
+		Repo:           "boop",
+		PRNumber:       8,
+		CommitSHA:      queueSHA8,
+		BaseRef:        "main",
+		ReviewNumber:   1,
+		Reason:         "pull_request.opened",
+		InstallationID: 12345,
+		TenantID:       "acme",
+		Status:         store.StatusPending,
+		StartedAt:      time.Now().UTC(),
+	}); err != nil {
+		t.Fatalf("seed parked run: %v", err)
+	}
+
+	h.drainQueuedReviewForRepo(ctx, settledQueueJob(), "acme", "boop", map[string]bool{})
+
+	run, err := h.store.GetRun(ctx, parkedID)
+	if err != nil {
+		t.Fatalf("get parked run: %v", err)
+	}
+	if run.Status != store.StatusCanceled {
+		t.Errorf("parked run status = %q, want canceled: a run for a SHA nothing will review must not stay pending", run.Status)
+	}
+	want := store.BuildJobName("acme", "boop", 8, queueSHA8New)
+	if run.SupersededByID != want {
+		t.Errorf("parked run superseded_by = %q, want %q", run.SupersededByID, want)
+	}
+}
+
+// The same head on the next drain reviews the same SHA, so the parked
+// run is the run that starts. It must not be closed.
+func TestBOOPQueue_DrainKeepsTheParkedRunWhenTheHeadHeld(t *testing.T) {
+	h := newTestHandlerWithStoreAndKube(t)
+	h.cfg.JobImage = "ghcr.io/qubitquilt/boop-runner:dev"
+	ctx := context.Background()
+	seedQueueTenant(t, h)
+	seedQueueLease(t, h, "")
+	h.ghClient = queueGHManager(t, map[int]string{8: queueSHA8})
+	seedQueuedPR(t, h, 8, queueSHA8)
+	parkedID := store.BuildJobName("acme", "boop", 8, queueSHA8)
+	if _, err := h.store.UpsertRun(ctx, store.Run{
+		ID:             parkedID,
+		Owner:          "acme",
+		Repo:           "boop",
+		PRNumber:       8,
+		CommitSHA:      queueSHA8,
+		BaseRef:        "main",
+		ReviewNumber:   1,
+		Reason:         "pull_request.opened",
+		InstallationID: 12345,
+		TenantID:       "acme",
+		Status:         store.StatusPending,
+		StartedAt:      time.Now().UTC(),
+	}); err != nil {
+		t.Fatalf("seed parked run: %v", err)
+	}
+
+	h.drainQueuedReviewForRepo(ctx, settledQueueJob(), "acme", "boop", map[string]bool{})
+
+	run, err := h.store.GetRun(ctx, parkedID)
+	if err != nil {
+		t.Fatalf("get parked run: %v", err)
+	}
+	if run.Status == store.StatusCanceled {
+		t.Error("the parked run is the run that starts; it must not be canceled")
+	}
+	if run.Status != store.StatusRunning {
+		t.Errorf("parked run status = %q, want running: the drain admitted this SHA", run.Status)
+	}
+	if run.SupersededByID != "" {
+		t.Errorf("parked run superseded_by = %q, want empty: nothing replaced it", run.SupersededByID)
+	}
+}
