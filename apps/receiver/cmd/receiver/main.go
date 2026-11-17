@@ -1223,34 +1223,12 @@ func main() {
 	// today.
 	var orchestrator *workflow.Orchestrator
 	if cfg.OrchestratorDBOS {
-		orchestrator, err = workflow.New(ctx, workflow.FromEnv(
-			os.Getenv(workflow.EnvSystemDatabaseURL),
-			os.Getenv(workflow.EnvApplicationName),
-			os.Getenv(workflow.EnvApplicationVersion),
-		), logger)
+		orchestrator, err = attachOrchestrator(ctx, h, logger)
 		if err != nil {
 			logger.Error("the durable orchestrator could not start", "err", err)
 			stop()
 			os.Exit(1)
 		}
-		// The system tables have to be in the receiver's own
-		// database. The receiver enqueues inside its own
-		// transaction, and a transaction on one database cannot
-		// enqueue into another: a second database would make the
-		// run row and the workflow two different commits, which is
-		// the gap the reconcile sweep used to close. The sweep is
-		// deleted, so the gap has to be impossible.
-		if h.Store() == nil {
-			logger.Error("the durable orchestrator needs the receiver's database, and the data layer is disabled (BOOP_DATABASE_URL is empty)")
-			stop()
-			os.Exit(1)
-		}
-		if err := workflow.VerifySystemDatabase(ctx, h.Store().DB(), orchestrator.Schema()); err != nil {
-			logger.Error("the durable orchestrator's system database is not the receiver's database", "err", err)
-			stop()
-			os.Exit(1)
-		}
-		h.SetSystemDatabaseProbe(orchestrator)
 		// The boot line an operator reads to confirm the wiring
 		// from `kubectl logs`, without reading the Deployment.
 		logger.Info("the durable orchestrator is wired",
@@ -1291,11 +1269,59 @@ func main() {
 		}
 		cancelDrain()
 	}
+	// The store closes after the drain, never under it. DBOS's
+	// shutdown takes no context, so a drain that overran its window
+	// is still running: it is a goroutine that writes to the store,
+	// and closing the store under it loses a run. The store is left
+	// open for the process exit in that case.
 	if h.Store() != nil {
-		if err := h.Store().Close(); err != nil {
+		if orchestrator != nil && !orchestrator.DrainFinished() {
+			logger.Warn("the DBOS drain is still running; the store is left open for the process exit")
+		} else if err := h.Store().Close(); err != nil {
 			logger.Error("close store", "err", err)
 		}
 	}
+}
+
+// attachOrchestrator wires the durable orchestrator into the
+// receiver (BOOP-523).
+//
+// It creates the DBOS context, proves the system tables are in the
+// receiver's own database, and attaches the probe to the handler.
+// The order is the point: the receiver reads its environment once
+// at boot, so a misconfigured orchestrator has to fail here, loudly
+// and with a named reason, and the probe is attached only after the
+// verification passed. A probe on an unverified database would
+// report on a database the receiver never checked.
+//
+// It is a function so the enabled path is one call a test can make.
+// The pieces are tested separately (the context, the verification,
+// the health handler); the wiring between them is what this
+// exercises.
+func attachOrchestrator(ctx context.Context, h *webhook.Handler, logger *slog.Logger) (*workflow.Orchestrator, error) {
+	orchestrator, err := workflow.New(ctx, workflow.FromEnv(
+		os.Getenv(workflow.EnvSystemDatabaseURL),
+		os.Getenv(workflow.EnvApplicationName),
+		os.Getenv(workflow.EnvApplicationVersion),
+	), logger)
+	if err != nil {
+		return nil, fmt.Errorf("create the DBOS context: %w", err)
+	}
+	// The system tables have to be in the receiver's own database.
+	// The receiver enqueues inside its own transaction, and a
+	// transaction on one database cannot enqueue into another: a
+	// second database would make the run row and the workflow two
+	// different commits, which is the gap the reconcile sweep used
+	// to close. The sweep is deleted, so the gap has to be
+	// impossible.
+	if h.Store() == nil {
+		return nil, fmt.Errorf("the durable orchestrator needs the receiver's database, and the data layer is disabled (BOOP_DATABASE_URL is empty)")
+	}
+	if err := workflow.VerifySystemDatabase(ctx, h.Store().DB(), orchestrator.Schema()); err != nil {
+		return nil, fmt.Errorf("the durable orchestrator's system database is not the receiver's database: %w", err)
+	}
+	h.SetSystemDatabaseProbe(orchestrator)
+	return orchestrator, nil
 }
 
 // seedHomelabTenant writes the homelab tenant row on a

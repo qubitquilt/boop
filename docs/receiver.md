@@ -485,6 +485,13 @@ and the drain is not cut short by a slow request. The drain runs
 before the store closes: a workflow that is mid-step writes to the
 store, and the store has to still be open when it does.
 
+DBOS's shutdown takes no context, so a drain that overruns its window
+cannot be stopped: it keeps running while the receiver tears the rest
+down. The receiver asks the orchestrator whether the drain is done
+before it closes the store, and a drain that is still in flight leaves
+the store open for the process exit. A closed store under a live
+goroutine loses a run.
+
 A drained receiver leaves its parked workflows resumable. DBOS
 cancels the in-flight workflows on the way out and leaves their rows
 `PENDING`, so the next boot under the same application version
