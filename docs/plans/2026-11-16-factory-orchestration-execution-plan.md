@@ -152,7 +152,7 @@ tickets wait on the node.
 - [x] BOOP-522 — the run identity and migration 63
 - [x] BOOP-523 — the DBOS client wiring and the `orchestrator_dbos`
       flag
-- [ ] BOOP-524 — `ReviewIntent` and the shared submit service
+- [x] BOOP-524 — `ReviewIntent` and the shared submit service
 - [ ] BOOP-535 — the definition schema and its contract test
 - [ ] BOOP-536 — the durable event log
 - [x] BOOP-538 — the profile schema and one profile
@@ -182,6 +182,13 @@ reconciler and the coalescing path read the Job's annotations and
 labels instead of a name prefix. The name's length is `38 + len(facet)`,
 52 characters at its longest, which is eleven under the Kubernetes Job
 name cap the old format could reach past.
+
+BOOP-524 landed the same day: one `ReviewIntent` and one submit
+service for the six Job-creation paths. Three resolvers turn a
+delivery, an on-demand request or a prior run into an intent; one
+submit service creates the Job and keeps the ordering every path had
+(the runs row, the Lease, the Job). The predicate gates are one named
+step, and the review number is resolved once, from the coordinate.
 
 BOOP-523 landed the same day: `apps/receiver/internal/workflow` owns
 the DBOS context now — the system database URL, the application name,
