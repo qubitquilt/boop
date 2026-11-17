@@ -204,7 +204,13 @@ func eventSubjectFor(event string, body []byte) eventSubject {
 	return rule(body)
 }
 
-// recordWebhookEvent writes the delivery's event row.
+// claimWebhookEvent claims the delivery and writes its event row.
+//
+// The claim is the gate the dispatch runs behind, and it is atomic:
+// the row is written and the claim taken in one statement, so two
+// concurrent deliveries of the same id cannot both hold it. The one
+// that does not get the claim is told the delivery is a duplicate and
+// does no work.
 //
 // The row is written before the delivery is dispatched, and it is what
 // makes the dedupe durable: a redelivery that arrives after the
@@ -215,13 +221,17 @@ func eventSubjectFor(event string, body []byte) eventSubject {
 // That is the right way round: the row is the authority for the
 // dedupe, and a delivery the receiver cannot record is a delivery it
 // cannot say it handled.
-func (h *Handler) recordWebhookEvent(ctx context.Context, deliveryID, event, tenantID string, installationID int64, hmacOutcome string, body []byte) error {
+//
+// Without a store there is no table to race against, and a delivery
+// with no id is nothing to dedupe, so the claim is trivially held and
+// the delivery is dispatched.
+func (h *Handler) claimWebhookEvent(ctx context.Context, deliveryID, event, tenantID string, installationID int64, hmacOutcome string, body []byte) (bool, error) {
 	if h.store == nil || deliveryID == "" {
-		return nil
+		return true, nil
 	}
 	subject := eventSubjectFor(event, body)
 	payload, truncated := boundEventPayload(body)
-	_, err := h.store.RecordWebhookEvent(ctx, store.WebhookEvent{
+	_, claimed, err := h.store.ClaimWebhookEvent(ctx, store.WebhookEvent{
 		ID:               deliveryID,
 		EventType:        event,
 		TenantID:         tenantID,
@@ -238,9 +248,9 @@ func (h *Handler) recordWebhookEvent(ctx context.Context, deliveryID, event, ten
 		PayloadTruncated: truncated,
 	})
 	if err != nil {
-		return err
+		return false, err
 	}
-	return nil
+	return claimed, nil
 }
 
 // boundEventPayload cuts a delivery's body to the cap and says
@@ -282,10 +292,14 @@ func (h *Handler) deliveryAlreadySeen(ctx context.Context, deliveryID string) (b
 
 // markDeliverySeen records the delivery in the in-memory ring.
 //
-// The ring is a cache in front of the table, and it is written after
-// the table has answered. Writing it earlier would swallow a delivery
-// whose table lookup failed: the ring would claim the delivery, and
-// the retry would be answered as a duplicate.
+// The ring is a cache in front of the table, and it holds the
+// deliveries that finished. Writing it earlier would swallow a
+// delivery whose table lookup failed: the ring would claim the
+// delivery, and the retry would be answered as a duplicate.
+//
+// It is also written only after the delivery finished. A delivery
+// whose handler failed is GitHub's to retry, and a ring entry would
+// answer that retry as a duplicate before the table was consulted.
 func (h *Handler) markDeliverySeen(deliveryID string) {
 	if h.dedup == nil || deliveryID == "" {
 		return
@@ -293,24 +307,44 @@ func (h *Handler) markDeliverySeen(deliveryID string) {
 	h.dedup.seen(deliveryID)
 }
 
-// completeWebhookEvent marks the delivery's handler as finished.
+// completeWebhookEvent records how the delivery's handler finished.
 //
 // The completion is the status the handler answered with. A 2xx or a
-// 3xx means the delivery is done; a 4xx or a 5xx leaves the row
-// "accepted", so GitHub's retry of a failed delivery is processed
-// rather than swallowed as a duplicate.
+// 3xx means the delivery is done: the row says completed, so a
+// redelivery of it is a duplicate, and the ring caches it.
+//
+// A 4xx or a 5xx means the delivery failed: the row says failed, so
+// GitHub's retry of it is processed rather than swallowed as a
+// duplicate. The ring does not hold it, because a ring entry would
+// answer the retry before the table was consulted.
 //
 // A failure here is logged and not fatal: the delivery's work is
 // done, and the row's outcome only decides what happens to a
 // redelivery of it.
 func (h *Handler) completeWebhookEvent(ctx context.Context, deliveryID string, status int) {
-	if h.store == nil || deliveryID == "" {
+	if deliveryID == "" {
 		return
 	}
 	if status >= 400 {
+		// The handler failed. The row says so, so GitHub's retry is
+		// processed rather than swallowed as a duplicate, and the
+		// ring does not hold the delivery: a ring entry would
+		// answer the retry before the table was consulted.
+		if h.store == nil {
+			return
+		}
+		if err := h.store.CompleteWebhookEvent(ctx, deliveryID, store.WebhookEventFailed); err != nil {
+			h.logger.Warn("fail webhook event", "delivery", deliveryID, "err", err)
+		}
 		return
 	}
-	if err := h.store.CompleteWebhookEvent(ctx, deliveryID); err != nil {
-		h.logger.Warn("complete webhook event", "delivery", deliveryID, "err", err)
+	// The delivery finished. The ring caches it whether there is a
+	// store behind it or not: without one the ring is the only
+	// dedupe the receiver has.
+	if h.store != nil {
+		if err := h.store.CompleteWebhookEvent(ctx, deliveryID, store.WebhookEventCompleted); err != nil {
+			h.logger.Warn("complete webhook event", "delivery", deliveryID, "err", err)
+		}
 	}
+	h.markDeliverySeen(deliveryID)
 }

@@ -18,6 +18,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -295,7 +297,9 @@ func TestBOOP536_ARedeliveryAfterARestartIsADuplicate(t *testing.T) {
 //
 // A delivery whose handler failed is not finished, so GitHub's retry
 // is processed rather than swallowed as a duplicate. The row says
-// "accepted", and the retry updates it.
+// "failed", and the ring does not hold the delivery: a ring entry
+// would answer the retry as a duplicate before the table was
+// consulted.
 func TestBOOP536_AFailedDeliveryStaysRetryable(t *testing.T) {
 	st := storetest.Open(t)
 	seedEventTenant(t, st)
@@ -316,18 +320,106 @@ func TestBOOP536_AFailedDeliveryStaysRetryable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the failed delivery was not recorded: %v", err)
 	}
-	if row.Outcome != store.WebhookEventAccepted {
-		t.Errorf("the outcome = %q, want %q (the handler did not finish)", row.Outcome, store.WebhookEventAccepted)
+	if row.Outcome != store.WebhookEventFailed {
+		t.Errorf("the outcome = %q, want %q (the handler failed)", row.Outcome, store.WebhookEventFailed)
 	}
-
-	// The receiver restarts and GitHub retries.
-	h.dedup = newDeliveryDedup(4096)
+	// The ring is a cache of the deliveries that finished. A failed
+	// delivery is not one of them: a ring entry would answer the
+	// retry as a duplicate before the table was consulted.
+	if h.dedup.contains("delivery-1") {
+		t.Error("the ring holds a delivery whose handler failed")
+	}
 	completed, err := st.WebhookEventCompleted(context.Background(), "delivery-1")
 	if err != nil {
 		t.Fatalf("WebhookEventCompleted: %v", err)
 	}
 	if completed {
 		t.Fatal("the failed delivery was read as a duplicate; the retry would be swallowed")
+	}
+}
+
+// TestBOOP536_TheRetryOfAFailedDeliveryIsProcessed pins the retry.
+//
+// The failed delivery is retryable, so GitHub's retry is processed:
+// it takes the claim again and the work happens.
+func TestBOOP536_TheRetryOfAFailedDeliveryIsProcessed(t *testing.T) {
+	st := storetest.Open(t)
+	seedEventTenant(t, st)
+	kube := fake.NewSimpleClientset()
+	var attempts int32
+	kube.PrependReactor("create", "jobs", func(_ ktesting.Action) (bool, runtime.Object, error) {
+		if atomic.AddInt32(&attempts, 1) == 1 {
+			return true, nil, errors.New("simulated kube outage")
+		}
+		return false, nil, nil
+	})
+	h := eventLogHandler(t, st, kube)
+
+	const sha = "7e895631f15f6ba1a542b5cbf68d7dc8d887de82"
+	body := pullRequestBody(t, "acme", "boop", 99, sha, "main", "opened", nil)
+
+	if w := deliverTenant(t, h, eventPullRequest, "delivery-1", body); w.Code != http.StatusInternalServerError {
+		t.Fatalf("the first delivery: status = %d, want 500; body = %s", w.Code, w.Body.String())
+	}
+
+	// The retry: the same delivery id, the receiver still up.
+	w := deliverTenant(t, h, eventPullRequest, "delivery-1", body)
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("the retry: status = %d, want 202; body = %s", w.Code, w.Body.String())
+	}
+	jobs, err := kube.BatchV1().Jobs("dev-tools").List(context.Background(), metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("list jobs: %v", err)
+	}
+	if len(jobs.Items) != 1 {
+		t.Errorf("the retry created %d Jobs, want 1", len(jobs.Items))
+	}
+}
+
+// TestBOOP536_TwoConcurrentDeliveriesDoTheWorkOnce is the claim's
+// guarantee.
+//
+// Two deliveries of the same id can arrive at the same moment. The
+// claim is atomic, so one of them holds it and does the work, and the
+// other is answered as a duplicate: one Job, not two.
+func TestBOOP536_TwoConcurrentDeliveriesDoTheWorkOnce(t *testing.T) {
+	st := storetest.Open(t)
+	seedEventTenant(t, st)
+	kube := fake.NewSimpleClientset()
+	h := eventLogHandler(t, st, kube)
+
+	const sha = "7e895631f15f6ba1a542b5cbf68d7dc8d887de82"
+	body := pullRequestBody(t, "acme", "boop", 99, sha, "main", "opened", nil)
+
+	var wg sync.WaitGroup
+	responses := make([]*httptest.ResponseRecorder, 2)
+	for i := range responses {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			responses[i] = deliverTenant(t, h, eventPullRequest, "delivery-1", body)
+		}(i)
+	}
+	wg.Wait()
+
+	jobs, err := kube.BatchV1().Jobs("dev-tools").List(context.Background(), metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("list jobs: %v", err)
+	}
+	if len(jobs.Items) != 1 {
+		t.Errorf("the two deliveries created %d Jobs, want 1 (the claim is atomic)", len(jobs.Items))
+	}
+	duplicates := 0
+	for i, w := range responses {
+		if w == nil {
+			t.Fatalf("the delivery %d did not answer", i)
+		}
+		if strings.Contains(w.Body.String(), "duplicate") {
+			duplicates++
+		}
+	}
+	if duplicates != 1 {
+		t.Errorf("%d deliveries were answered as duplicates, want 1", duplicates)
 	}
 }
 
@@ -366,9 +458,11 @@ func TestBOOP536_ThePayloadIsBounded(t *testing.T) {
 
 // TestBOOP536_TheRingIsACacheInFrontOfTheTable pins the ring's role.
 //
-// The ring answers in memory; the table answers across a restart. A
-// lookup that fails is an error, not an answer: the receiver does not
-// do the work twice and does not swallow the delivery.
+// The ring answers in memory; the table answers across a restart. It
+// holds the deliveries that finished, and it is written only once
+// the table has answered: a ring entry written first would swallow a
+// delivery whose table lookup failed, because the retry would find
+// the ring's entry and be answered as a duplicate.
 func TestBOOP536_TheRingIsACacheInFrontOfTheTable(t *testing.T) {
 	st := storetest.Open(t)
 	seedEventTenant(t, st)

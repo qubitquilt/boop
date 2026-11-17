@@ -1023,26 +1023,34 @@ func (h *Handler) handleWebhookWithSlug(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 
-	// BOOP-536: the event row. It is written before the
-	// dispatch, so a redelivery that arrives while the dispatch
-	// is running, or after the receiver died in the middle of
-	// it, finds the row and is answered as a duplicate rather
+	// BOOP-536: the claim. The row is written and the claim taken
+	// in one statement, so two concurrent deliveries of the same id
+	// cannot both hold it: the second one is told the delivery is a
+	// duplicate and does no work. The claim is also what makes the
+	// dedupe durable, so a redelivery that arrives while the
+	// dispatch is running, or after the receiver died in the middle
+	// of it, finds the row and is answered as a duplicate rather
 	// than as a first-time event.
 	//
-	// A write failure fails the delivery (a 500, so GitHub
-	// retries it): the row is the authority for the dedupe, and
-	// a delivery the receiver cannot record is a delivery it
-	// cannot say it handled.
+	// A claim failure fails the delivery (a 500, so GitHub retries
+	// it): the row is the authority for the dedupe, and a delivery
+	// the receiver cannot record is a delivery it cannot say it
+	// handled.
 	hmacOutcome := store.WebhookHMACVerified
 	if usedLegacySecret {
 		hmacOutcome = store.WebhookHMACLegacy
 	}
-	if err := h.recordWebhookEvent(ctx, deliveryID, event, tenantID, installationID, hmacOutcome, body); err != nil {
-		h.logger.Warn("record webhook event", "delivery", deliveryID, "event", event, "err", err)
+	claimed, err := h.claimWebhookEvent(ctx, deliveryID, event, tenantID, installationID, hmacOutcome, body)
+	if err != nil {
+		h.logger.Warn("claim webhook event", "delivery", deliveryID, "event", event, "err", err)
 		http.Error(w, "store error", http.StatusInternalServerError)
 		return
 	}
-	h.markDeliverySeen(deliveryID)
+	if !claimed {
+		h.logger.Info("duplicate delivery", "delivery", deliveryID, "event", event)
+		writeAck(w, "duplicate", "delivery id already processed", deliveryID)
+		return
+	}
 
 	// BOOP-536: the dispatch, with the status captured so the
 	// event log can record whether the delivery finished.
