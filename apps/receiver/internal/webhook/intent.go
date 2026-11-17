@@ -12,6 +12,10 @@ package webhook
 // cohort and the retrigger. The second half submits a Job from an
 // intent, and it is the only code that calls buildJob and createJob.
 //
+// The admission policy is not here. Whether a review may run changes
+// on its own schedule, and the intent's wire shape does not change
+// with it: the gates live in policy.go.
+//
 // Nothing enqueues yet. The flag is off and the six paths still submit
 // the way they do today: what lands is the shape, so that the ingress
 // change (BOOP-526) is a routing change rather than a rewrite.
@@ -21,7 +25,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
-	"time"
 
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
@@ -172,106 +175,36 @@ func (i ReviewIntent) MarshalJSON() ([]byte, error) {
 // did not compute at all. The two answers agree in the normal case
 // (one comment per run) and the store's is the honest one: it counts
 // the runs, including the ones that never got to comment.
-func (h *Handler) resolveReviewNumber(ctx context.Context, tenantID, owner, repo string, prNumber int) (int, error) {
+//
+// Without the data layer there are no runs to count, so the count
+// comes from the pull request's own comments: the source the receiver
+// used before the coordinate count existed. A store-disabled install
+// keeps numbering its reviews the way it did, instead of answering 1
+// for every review of a pull request that already has reviews on it.
+func (h *Handler) resolveReviewNumber(ctx context.Context, client ghIssueClientAPI, tenantID, owner, repo string, prNumber int) (int, error) {
 	if h.store == nil {
-		// No data layer: there are no runs to count, so the first
-		// review of the pull request is the first review.
-		return 1, nil
+		if client == nil {
+			// No GitHub client and no store: the count cannot be
+			// read at all. The number is the first one, and the
+			// limitation is logged rather than hidden.
+			h.logger.Warn("no review-number source; the review is numbered 1",
+				"owner", owner, "repo", repo, "pr", prNumber)
+			return 1, nil
+		}
+		count, _, err := client.CountPriorReviews(ctx, owner, repo, prNumber)
+		if err != nil {
+			// The count is unknown, not zero. The number falls back
+			// to 1 and the failure is logged, exactly as the
+			// delivery paths have always done when GitHub could not
+			// answer.
+			h.logger.Warn("count prior reviews without the store", "owner", owner, "repo", repo, "pr", prNumber, "err", err)
+			return 1, nil
+		}
+		return count + 1, nil
 	}
 	count, err := h.store.CountRunsForCoordinate(ctx, tenantID, owner, repo, prNumber, reviewFacet)
 	if err != nil {
 		return 0, fmt.Errorf("count the pull request's runs: %w", err)
 	}
 	return count + 1, nil
-}
-
-// checkReviewGates runs the predicate gates.
-//
-// The gates answer "should this review run at all?", and they run
-// before anything is submitted: a refused review writes no run row and
-// creates no Job. Each gate keeps its current answer:
-//
-//   - pause: a paused tenant is refused with no reset time (an
-//     operator resumes it), and an unverifiable pause fails closed
-//     as pause_unverified rather than as a pause;
-//   - allowed repos: a repository outside the tenant's allow-list is
-//     refused, and never offers a Retry-After (time does not fix an
-//     out-of-allowlist repository);
-//   - monthly budget: a tenant over its monthly cap is rate-limited
-//     until the period rolls over;
-//   - empty skill set: a resolved set with nothing in it is a 422,
-//     because a review without a dispatch menu cannot run.
-//
-// The empty-skill-set gate needs the tenant's inline configuration,
-// and the submit service needs the same documents, so the submit
-// service resolves the configuration once and hands it here.
-//
-// The skip-review-label gate is not here: it is a property of the
-// delivery, and the delivery's handler answers it before it asks for
-// a review at all.
-func (h *Handler) checkReviewGates(ctx context.Context, intent ReviewIntent, labels []string, inline *tenantInline) (submitJobResult, error) {
-	res := submitJobResult{}
-
-	// The skip-review label: a pull request that carries it is not
-	// reviewed. The webhook's delivery handler answers it before it
-	// asks for a review at all, so this arm is the second answer —
-	// the same one, for the paths that arrive with the labels.
-	if hasLabel(labels, skipReviewLabel) {
-		res.Outcome = outcomeRefused
-		res.ResetReason = "skip_review_label"
-		res.Detail = "the pull request carries the skip-review label"
-		return res, nil
-	}
-
-	// The pause gate. A paused tenant is refused with no reset time:
-	// an operator resumes it, and time does not fix a pause. An
-	// unverifiable pause fails closed as pause_unverified rather
-	// than as a pause, so the ack never promises a reset the
-	// receiver cannot see.
-	pause := h.tenantPauseState(ctx, intent.TenantID)
-	if pause != pauseClear {
-		res.Outcome = outcomeRateLimited
-		if pause == pauseSet {
-			res.ResetReason = "tenant_paused"
-			h.logger.Info("tenant paused", "delivery", intent.DeliveryID, "installation", intent.InstallationID, "tenant", intent.TenantID)
-		} else {
-			res.ResetReason = "pause_unverified"
-			h.logger.Warn("tenant pause unverified; failing closed", "delivery", intent.DeliveryID, "installation", intent.InstallationID, "tenant", intent.TenantID)
-		}
-		return res, nil
-	}
-
-	if intent.TenantID == "" {
-		// The legacy path (no tenant) keeps the pre-tenant
-		// behaviour: no tenant policy gates. The pause gate above
-		// still runs, because an unverifiable pause fails closed
-		// whoever it belongs to.
-		return res, nil
-	}
-
-	reason, detail := h.checkAllowedRepos(ctx, intent.TenantID, intent.Owner, intent.Repo)
-	if reason != "" {
-		res.Outcome = outcomeRefused
-		res.ResetReason = reason
-		res.Detail = detail
-		h.logger.Info("repo not in tenant allowlist", "delivery", intent.DeliveryID, "tenant", intent.TenantID, "repo", fmt.Sprintf("%s/%s", intent.Owner, intent.Repo))
-		return res, nil
-	}
-	if reason, resetAt := h.checkMonthlyBudget(ctx, intent.TenantID); reason != "" {
-		res.Outcome = outcomeRateLimited
-		res.ResetReason = reason
-		res.ResetAt = resetAt
-		h.logger.Info("monthly budget cap hit", "delivery", intent.DeliveryID, "tenant", intent.TenantID, "reason", reason, "reset_at", resetAt.Format(time.RFC3339))
-		return res, nil
-	}
-	if inline != nil && inline.SkillsJSON != "" {
-		var resolved struct {
-			Skills []json.RawMessage `json:"skills"`
-			Quota  int               `json:"quota"`
-		}
-		if err := json.Unmarshal([]byte(inline.SkillsJSON), &resolved); err == nil && len(resolved.Skills) == 0 {
-			return res, errEmptySkillSet
-		}
-	}
-	return res, nil
 }

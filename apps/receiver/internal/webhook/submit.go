@@ -37,6 +37,18 @@ type resolvedIntent struct {
 	Inline *tenantInline
 }
 
+// issueClient returns the GitHub client for an installation, or nil
+// when the handler has no GitHub client wired.
+//
+// It is the source the review number falls back to when the data
+// layer is disabled: the pull request's own comments.
+func (h *Handler) issueClient(installationID int64) ghIssueClientAPI {
+	if h.ghClient == nil {
+		return nil
+	}
+	return h.ghClient.ClientFor(installationID)
+}
+
 // resolveIntentFromDelivery resolves the intent for a delivery.
 //
 // The delivery paths — the pull_request webhook, the issue comment,
@@ -122,15 +134,47 @@ func (h *Handler) resolveIntentFromDelivery(ctx context.Context, args submitJobA
 				"resolved_tenant", tenantID)
 			return resolvedIntent{}, res, nil
 		}
-		if t, err := h.store.GetTenant(ctx, args.verifiedTenantID); err != nil {
-			// Best-effort, matching resolveTenantForJob's
-			// contract: log and proceed unattributed rather
-			// than drop a verified delivery.
-			h.logger.Warn("verified tenant lookup", "delivery", args.delivery, "tenant", args.verifiedTenantID, "err", err)
-		} else {
-			tenantID, priorityClass = t.ID, t.PriorityClass
-			reviewMaxDepth = reviewMaxDepthForPlan(t.Plan)
+		// The installation did not resolve to a tenant, but the
+		// delivery verified for one. The run belongs to the verified
+		// tenant, and the receiver cannot do the work without
+		// attributing it: an unattributed review runs on the
+		// platform key, with no tenant policy and no tenant on the
+		// run row. So the attribution is required, and a lookup that
+		// cannot answer fails the delivery closed.
+		if h.store == nil {
+			return resolvedIntent{}, res, fmt.Errorf("the data layer is disabled; the verified tenant %q cannot be resolved", args.verifiedTenantID)
 		}
+		t, err := h.store.GetTenant(ctx, args.verifiedTenantID)
+		if err != nil {
+			if errors.Is(err, store.ErrUnknownTenant) {
+				// The tenant is gone. The delivery verified for a
+				// tenant that no longer exists, so there is nothing
+				// to attribute the work to: refuse it.
+				res.Outcome = outcomeRefused
+				res.ResetReason = "no_tenant"
+				res.Detail = fmt.Sprintf("the delivery verified for tenant %q, which no longer exists", args.verifiedTenantID)
+				h.logger.Warn("verified tenant no longer exists",
+					"delivery", args.delivery,
+					"tenant", args.verifiedTenantID)
+				return resolvedIntent{}, res, nil
+			}
+			// A store that cannot answer is not an answer. The
+			// delivery is refused, and it is refused the way the
+			// pause gate refuses an unverifiable pause: the pause
+			// state could not be read either, so the ack names the
+			// outage and promises no reset. The delivery is not run
+			// unattributed, and nothing is written.
+			h.logger.Error("verified tenant lookup failed",
+				"delivery", args.delivery,
+				"tenant", args.verifiedTenantID,
+				"err", err)
+			res.Outcome = outcomeRateLimited
+			res.ResetReason = "pause_unverified"
+			res.Detail = rateLimitedDetail("pause_unverified", time.Time{})
+			return resolvedIntent{}, res, nil
+		}
+		tenantID, priorityClass = t.ID, t.PriorityClass
+		reviewMaxDepth = reviewMaxDepthForPlan(t.Plan)
 	}
 
 	intent := ReviewIntent{
@@ -280,7 +324,7 @@ func (h *Handler) resolveIntentFromDelivery(ctx context.Context, args submitJobA
 	// BOOP-524: the review number is resolved once, from the
 	// coordinate. It is the attempt dimension of the pull request:
 	// the first review of a pull request is 1.
-	reviewNumber, rerr := h.resolveReviewNumber(ctx, tenantID, args.owner, args.repo, args.number)
+	reviewNumber, rerr := h.resolveReviewNumber(ctx, h.issueClient(args.installationID), tenantID, args.owner, args.repo, args.number)
 	if rerr != nil {
 		return resolvedIntent{}, res, rerr
 	}
@@ -377,7 +421,7 @@ func (h *Handler) resolveIntentFromPriorRun(ctx context.Context, prior store.Run
 
 	// BOOP-524: the review number is resolved once, from the
 	// coordinate.
-	reviewNumber, rerr := h.resolveReviewNumber(ctx, prior.TenantID, prior.Owner, prior.Repo, prior.PRNumber)
+	reviewNumber, rerr := h.resolveReviewNumber(ctx, h.issueClient(prior.InstallationID), prior.TenantID, prior.Owner, prior.Repo, prior.PRNumber)
 	if rerr != nil {
 		return resolvedIntent{}, rerr
 	}

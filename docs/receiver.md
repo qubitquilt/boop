@@ -683,14 +683,21 @@ they run before anything is submitted: a refused review writes no run
 row and creates no Job. Each gate keeps its current answer — the
 pause (a paused tenant is refused with no reset time, an unverifiable
 pause fails closed), the allowed repositories, the monthly budget,
-the skip-review label and the empty skill set.
+the skip-review label and the empty skill set. They live in
+`internal/webhook/policy.go`, not beside the intent: whether a review
+may run changes on its own schedule, and the intent's wire shape does
+not change with it.
 
 **The review number** is resolved once, from the coordinate
 (`tenant_id`, `owner`, `repo`, `pr_number`): the first review of a
 pull request is 1. It used to come from GitHub's count of the bot's
 prior comments, which three paths computed three ways and the re-run
 path did not compute at all. The store's count is the honest one: it
-counts the runs, including the ones that never got to comment.
+counts the runs, including the ones that never got to comment. Without
+the data layer there are no runs to count, so the count comes from the
+pull request's own comments: the source the receiver used before the
+coordinate count existed, so a store-disabled install keeps numbering
+its reviews the way it did instead of answering 1 for every review.
 
 Two consequences of the unification are worth naming:
 
