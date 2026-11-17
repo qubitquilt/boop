@@ -27,8 +27,14 @@ const box: CSSProperties = {
 // write is async, so the busy state is a real state, not a label swap
 // (BOOP-495). Inline colour would beat `hover:` and the states would
 // never paint.
+//
+// The placeholder wears the house placeholder token, the same colour
+// the shared Input uses. The browser's own placeholder colour is half
+// transparent, and against this field it measured 3.38:1 in the light
+// theme, under the 4.5:1 that WCAG 1.4.3 wants (BOOP-544).
 const field =
   "flex-1 rounded-sm border border-input bg-muted px-2 py-1 text-[length:var(--boop-font-size-sm)] text-foreground " +
+  "placeholder:text-text-faint " +
   "focus-visible:ring-3 focus-visible:ring-ring focus-visible:outline-none " +
   "disabled:cursor-not-allowed disabled:opacity-50";
 
