@@ -83,12 +83,22 @@ jobs:
       # BOOP-566 / BOOP-567: the receiver reads the isolation flag,
       # the runtime class and the node selection from the ConfigMap
       # and the Deployment passes them through. The flag ships off.
+      #
+      # The assertion is scoped to the Deployment. The ConfigMap
+      # carries the same names, so a search over the whole rendered
+      # file passes even when the Deployment stops receiving them.
       - name: Assert the isolation wiring
         run: |
           set -euo pipefail
           rendered=/tmp/boop-base.yaml
+          deployment=$(awk 'BEGIN { RS="\n---\n" } /kind: Deployment/ && /name: boop-receiver/ { print }' "$rendered")
+          if [ -z "$deployment" ]; then
+            echo "the receiver Deployment is missing from the rendered base" >&2
+            exit 1
+          fi
           for key in BOOP_RUNNER_ISOLATION BOOP_RUNNER_RUNTIME_CLASS BOOP_RUNNER_NODE_SELECTOR; do
-            grep -q "name: ${key}" "$rendered" || { echo "the receiver Deployment does not carry ${key}" >&2; exit 1; }
+            grep -q -- "- name: ${key}" <<<"$deployment" || { echo "the receiver Deployment does not carry ${key}" >&2; exit 1; }
+            grep -q -- "key: ${key}" <<<"$deployment" || { echo "the receiver Deployment does not read ${key} from the ConfigMap" >&2; exit 1; }
           done
           grep -q 'BOOP_RUNNER_ISOLATION: "0"' "$rendered" || { echo "the isolation flag does not ship off" >&2; exit 1; }
 

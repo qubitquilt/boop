@@ -1903,12 +1903,24 @@ manifest may declare a test that needs a container runtime of its own
 cannot run.
 
 So the runner says so. `lib/sandbox.ts` reads the kernel version
-string, and when the runner is under gVisor and the manifest declares
-a container-runtime test, the `<available-tests>` block carries a
-`<sandbox-note>` that names the step and tells the narrator to report
-a failure there as an environment limitation rather than as a defect
-in the change. A test that cannot run and fails silently reads as a
-defect, and the tenant reads it.
+string (the read lives in that module, so no caller reaches for the
+filesystem itself), and when the runner is under gVisor and the
+manifest declares a container-runtime test, the `<available-tests>`
+block carries a `<sandbox-note>` that names the step and tells the
+narrator to report a failure there as an environment limitation
+rather than as a defect in the change. A test that cannot run and
+fails silently reads as a defect, and the tenant reads it.
+
+**The limitation is expected, so the compatibility check asks for the
+report, not for a nested container.** The gVisor compatibility
+script's check 8 measures what the pod does with a container runtime
+and then takes its verdict from the runner's own `sandbox.ts`: under
+gVisor the runner has to produce the note, and the check passes when
+it does. It fails when the runner would let a container-runtime test
+fail silently. The pod's own behaviour (whether a nested container
+works) is recorded in the artifact as the measurement, not as the
+pass condition, because the runner cannot know the answer without
+running a nested container itself.
 
 The ceilings and the compatibility evidence are in
 [infrastructure.md](./infrastructure.md#runner-isolation-gvisor); the

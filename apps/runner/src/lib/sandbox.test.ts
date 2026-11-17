@@ -5,10 +5,14 @@
 // run, and a silent failure there reads as a defect in the change.
 
 import assert from "node:assert/strict";
+import { unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it } from "node:test";
 
 import {
   detectSandboxRuntime,
+  readProcVersion,
   sandboxTestPathWarning,
   testStepsNeedingContainerRuntime,
 } from "./sandbox.ts";
@@ -40,6 +44,22 @@ describe("detectSandboxRuntime", () => {
   it("does not guess when the file is unreadable", () => {
     const runtime = detectSandboxRuntime(() => undefined);
     assert.equal(runtime, "other");
+  });
+});
+
+describe("readProcVersion", () => {
+  it("reads the file it is given", () => {
+    const path = join(tmpdir(), `boop-sandbox-${process.pid}.txt`);
+    writeFileSync(path, "Linux version 6.1.0 (gvisor) #1 SMP");
+    try {
+      assert.equal(readProcVersion(path), "Linux version 6.1.0 (gvisor) #1 SMP");
+    } finally {
+      unlinkSync(path);
+    }
+  });
+
+  it("does not throw when the path cannot be read", () => {
+    assert.equal(readProcVersion("/boop/no/such/file"), undefined);
   });
 });
 

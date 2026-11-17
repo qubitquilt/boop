@@ -16,6 +16,8 @@
 // The detection is deliberately cheap and never throws: a runner that
 // cannot read /proc runs the review as it always did.
 
+import { readFileSync } from "node:fs";
+
 import type { SetupManifest } from "./setup.ts";
 
 /**
@@ -31,13 +33,31 @@ const CONTAINER_RUNTIME_PATTERN =
   /\b(docker|podman|nerdctl|containerd|docker-compose|docker compose)\b/i;
 
 /**
+ * readProcVersion reads the kernel version string. The file access
+ * lives here, behind this module's boundary: a caller asks what
+ * runtime it is under, and the module owns the read. A path that
+ * cannot be read is not an error: it means "not gVisor".
+ */
+export function readProcVersion(path = "/proc/version"): string | undefined {
+  try {
+    return readFileSync(path, "utf8");
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * detectSandboxRuntime reads the runtime the process is running
  * under. gVisor's `runsc` reports itself in the kernel version
  * string, so `/proc/version` is the signal; every other kernel reads
  * as `other`, and both mean "not gVisor".
+ *
+ * The reader is a parameter so the rule can be tested without a
+ * sandbox, and it defaults to this module's own read of /proc, so a
+ * caller never has to reach for the filesystem itself.
  */
 export function detectSandboxRuntime(
-  readFile: (path: string) => string | undefined,
+  readFile: (path: string) => string | undefined = readProcVersion,
 ): SandboxRuntime {
   const version = readFile("/proc/version");
   if (!version) return "other";

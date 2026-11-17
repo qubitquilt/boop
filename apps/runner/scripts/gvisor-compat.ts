@@ -15,8 +15,9 @@
 //   5  the wall-clock overhead against runc, against a stated ceiling
 //   6  the pod's shell cannot read the per-Job token file
 //   7  the pod's start latency against runc
-//   8  the setup manifest's own test path, including a test that
-//      needs a container runtime
+//   8  the runner tells the tenant that a nested container cannot
+//      run, so the limitation reads as an environment limitation
+//      rather than as a defect in the change
 //
 // Two modes:
 //
@@ -40,6 +41,9 @@ import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
+
+import { detectSandboxRuntime, sandboxTestPathWarning } from "../src/lib/sandbox.ts";
+import type { SetupManifest } from "../src/lib/setup.ts";
 
 const exec = promisify(execFile);
 
@@ -68,7 +72,7 @@ export const CHECKS = [
   { id: 5, name: "overhead", what: "the wall-clock delta against runc stays under the ceiling" },
   { id: 6, name: "secrets", what: "the pod's shell cannot read the per-Job token file" },
   { id: 7, name: "startup", what: "the pod's start latency against runc stays under the ceiling" },
-  { id: 8, name: "setup manifest", what: "the tenant's own test path works, including a test that needs a container runtime" },
+  { id: 8, name: "setup manifest", what: "the runner reports the nested-container limitation, so a test that cannot run does not read as a defect" },
 ] as const;
 
 export type CheckStatus = "PASS" | "FAIL" | "SKIPPED" | "UNVERIFIED";
@@ -82,10 +86,44 @@ export type CheckResult = {
   detail?: string;
 };
 
+/**
+ * A check's verdict: the status and the value it was taken from. The
+ * verdicts are pure functions over the probe's output, so the rules
+ * can be tested without a cluster (see gvisor-compat.test.ts).
+ */
+export type CheckVerdict = {
+  status: CheckStatus;
+  observed: string;
+};
+
+/** What one probe measured. */
+export type ProbeMeasurement = {
+  ok: boolean;
+  output: string;
+  startedMs: number;
+  elapsedMs: number;
+};
+
 const RUNTIME_CLASS = "gvisor";
 const NODE_LABEL = "boop.qubitquilt.dev/gvisor=true";
 const PROBE_IMAGE = "ghcr.io/qubitquilt/boop-runner:latest";
 const NAMESPACE = "dev-tools";
+
+/**
+ * The manifest the nested-container check reads the runner's note
+ * against: one test that needs a container runtime, which is the
+ * shape the note names.
+ */
+const CONTAINER_TEST_MANIFEST: SetupManifest = {
+  version: 1,
+  env: {},
+  setup: [],
+  test: [{ name: "container-test", run: "docker run --rm alpine echo hi" }],
+};
+
+/** The metadata endpoint's blocked statuses. A status outside this
+ * set means the endpoint answered, which is the failure. */
+const METADATA_BLOCKED = new Set(["BLOCKED", "000", "403", "404"]);
 
 /** The workload the overhead check runs, on both runtimes. */
 const WORKLOAD = [
@@ -152,6 +190,127 @@ async function kubectlAllowFail(args: string[]): Promise<{ ok: boolean; output: 
 }
 
 /**
+ * probeField reads one "<name> <value>" line out of a probe's
+ * output. The value is the rest of the line, so a multi-word value
+ * (the kernel version) survives. undefined when the line is missing:
+ * the probe did not print it, and a missing line is not a value.
+ */
+export function probeField(output: string, name: string): string | undefined {
+  for (const line of output.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith(`${name} `)) continue;
+    return trimmed.slice(name.length).trim() || undefined;
+  }
+  return undefined;
+}
+
+/**
+ * isReachable reports whether a probe's status token means the
+ * service answered. An HTTP status (100-599) means the request
+ * completed and the service replied; 000 and BLOCKED mean it did
+ * not.
+ */
+export function isReachable(status: string | undefined): boolean {
+  if (!status) return false;
+  return /^[1-5]\d\d$/.test(status);
+}
+
+/**
+ * networkVerdict decides check 4 from the network probe's output.
+ *
+ * The check has three parts and each one has to hold: GitHub
+ * answers, OpenRouter answers, and the metadata endpoint does not.
+ * A verdict that only looked at the metadata endpoint reported both
+ * services as reachable while neither of them answered.
+ */
+export function networkVerdict(output: string): CheckVerdict {
+  const github = probeField(output, "https://api.github.com");
+  const openrouter = probeField(output, "https://openrouter.ai");
+  const metadata = probeField(output, "imds");
+  const measured = `github ${github ?? "no answer"}, openrouter ${openrouter ?? "no answer"}, metadata ${metadata ?? "no answer"}`;
+  if (github === undefined || openrouter === undefined || metadata === undefined) {
+    return { status: "UNVERIFIED", observed: `the probe did not report every service: ${measured}` };
+  }
+  if (!isReachable(github) || !isReachable(openrouter)) {
+    return { status: "FAIL", observed: `a service did not answer: ${measured}` };
+  }
+  if (!METADATA_BLOCKED.has(metadata)) {
+    return { status: "FAIL", observed: `the metadata endpoint was not blocked: ${measured}` };
+  }
+  return {
+    status: "PASS",
+    observed: `GitHub and OpenRouter answered and the metadata endpoint was blocked: ${measured}`,
+  };
+}
+
+/**
+ * startupVerdict decides check 7 from the two probes' start
+ * measurements.
+ *
+ * The ceiling only applies to a measurement. A probe that never
+ * started reports a zero start time, so two failures yield a zero
+ * delta and a failed gVisor probe yields a negative one, and both
+ * would sit under a ceiling they never measured.
+ */
+export function startupVerdict(gvisor: ProbeMeasurement, runc: ProbeMeasurement): CheckVerdict {
+  if (!gvisor.ok || !runc.ok) {
+    return {
+      status: "UNVERIFIED",
+      observed: "the start latency could not be measured: a probe did not run",
+    };
+  }
+  if (gvisor.startedMs <= 0 || runc.startedMs <= 0) {
+    return {
+      status: "UNVERIFIED",
+      observed: "the start latency could not be measured: a probe reported no start time",
+    };
+  }
+  const added = (gvisor.startedMs - runc.startedMs) / 1000;
+  return {
+    status: added <= CEILINGS.startLatencySeconds ? "PASS" : "FAIL",
+    observed: `${added >= 0 ? "+" : ""}${added.toFixed(1)}s against runc (ceiling ${CEILINGS.startLatencySeconds}s)`,
+  };
+}
+
+/**
+ * nestedContainerVerdict decides check 8 from the probe's output.
+ *
+ * The check is about the limitation being reported, not about a
+ * nested container working: under gVisor a nested container does not
+ * work, and that is the documented behaviour (docs/runner.md). The
+ * runner tells the tenant, so a test that cannot run reads as an
+ * environment limitation rather than as a defect in the change.
+ *
+ * The verdict is taken from the runner's own sandbox module, not from
+ * a copy of it: the module that writes the note has to write it for
+ * the runtime the probe measured.
+ */
+export function nestedContainerVerdict(output: string): CheckVerdict {
+  const kernel = probeField(output, "kernel");
+  const nested = probeField(output, "nested");
+  const containerRuntime = probeField(output, "container-runtime");
+  if (!kernel) {
+    return { status: "UNVERIFIED", observed: "the probe did not report the kernel it runs under" };
+  }
+  const runtime = detectSandboxRuntime(() => kernel);
+  if (runtime !== "gvisor") {
+    return { status: "UNVERIFIED", observed: `the probe did not run under gVisor: ${kernel}` };
+  }
+  const measured = `nested ${nested ?? "unknown"}, container runtime ${containerRuntime ?? "unknown"}`;
+  const note = sandboxTestPathWarning(runtime, CONTAINER_TEST_MANIFEST);
+  if (!note.includes("<sandbox-note>")) {
+    return {
+      status: "FAIL",
+      observed: `the runner does not report the nested-container limitation: ${measured}`,
+    };
+  }
+  return {
+    status: "PASS",
+    observed: `the runner reports the nested-container limitation to the tenant: ${measured}`,
+  };
+}
+
+/**
  * runProbe runs a shell command inside a probe pod on the node and
  * returns its output. The pod is created with the given runtime
  * class, so the same command can be run under gvisor and under the
@@ -162,7 +321,7 @@ async function runProbe(
   runtimeClass: string | undefined,
   command: string,
   timeoutSeconds: number,
-): Promise<{ ok: boolean; output: string; startedMs: number; elapsedMs: number }> {
+): Promise<ProbeMeasurement> {
   const name = `gvisor-check-${Math.random().toString(36).slice(2, 8)}`;
   const overrides = JSON.stringify({
     spec: {
@@ -221,11 +380,11 @@ const SELF_TEST_RESULTS: CheckResult[] = [
   { id: 1, name: "runsc install", status: "PASS", observed: "the probe pod started under the gvisor RuntimeClass" },
   { id: 2, name: "toolchains", status: "PASS", observed: "node 26.13.0, git 2.43.0, python 3.12.3" },
   { id: 3, name: "real work", status: "PASS", observed: "clone, edit and test run all succeeded" },
-  { id: 4, name: "network", status: "PASS", observed: "github.com and openrouter.ai reachable; 169.254.169.254 blocked" },
+  { id: 4, name: "network", status: "PASS", observed: "github 200, openrouter 200, metadata BLOCKED" },
   { id: 5, name: "overhead", status: "PASS", observed: "1.04x runc" },
   { id: 6, name: "secrets", status: "PASS", observed: "the per-Job token file was not readable by the shell" },
   { id: 7, name: "startup", status: "PASS", observed: "+1.2s against runc" },
-  { id: 8, name: "setup manifest", status: "PASS", observed: "the tenant's test path works; a container-runtime test does not" },
+  { id: 8, name: "setup manifest", status: "PASS", observed: "the runner reports the nested-container limitation to the tenant" },
 ];
 
 /**
@@ -274,6 +433,39 @@ async function selfTest(repoRoot: string): Promise<number> {
   }
   if (!artifact.includes("| # | Check | Result | Observed | Detail |")) {
     failures.push("the artifact lost its header row");
+  }
+
+  // The verdicts the checks rest on. A verdict that passes without
+  // measuring is worse than no verdict: the artifact would carry a
+  // PASS nobody earned, and the rollout would ship on it.
+  const answered = networkVerdict(
+    ["https://api.github.com 200", "https://openrouter.ai 200", "imds BLOCKED"].join("\n"),
+  );
+  if (answered.status !== "PASS") {
+    failures.push(`the network check does not pass when both services answer: ${answered.observed}`);
+  }
+  const blocked = networkVerdict(
+    ["https://api.github.com BLOCKED", "https://openrouter.ai BLOCKED", "imds BLOCKED"].join("\n"),
+  );
+  if (blocked.status === "PASS") {
+    failures.push("the network check passes when neither service answers");
+  }
+  const unanswered = startupVerdict(
+    { ok: true, output: "", startedMs: 0, elapsedMs: 0 },
+    { ok: true, output: "", startedMs: 0, elapsedMs: 0 },
+  );
+  if (unanswered.status === "PASS") {
+    failures.push("the startup check passes when neither probe measured a start time");
+  }
+  const reported = nestedContainerVerdict(
+    [
+      "kernel Linux version 6.1.0 (gvisor) #1 SMP",
+      "container-runtime PRESENT",
+      "nested FAILS",
+    ].join("\n"),
+  );
+  if (reported.status !== "PASS") {
+    failures.push(`the setup manifest check does not pass when the runner reports the limitation: ${reported.observed}`);
   }
 
   if (failures.length > 0) {
@@ -331,20 +523,17 @@ async function runAgainstNode(node: string, outPath: string): Promise<number> {
   const work = await runProbe(node, RUNTIME_CLASS, WORKLOAD, 300);
   record(3, work.ok ? "PASS" : "FAIL", work.ok ? "a clone, a write and a commit succeeded" : "the workload failed", work.output);
 
-  // Check 4: the network.
+  // Check 4: the network. Each service has to answer, and the
+  // metadata endpoint has to stay blocked: a policy that blocks
+  // everything satisfies the second half alone.
   const network = await runProbe(
     node,
     RUNTIME_CLASS,
-    "for h in https://api.github.com https://openrouter.ai; do printf '%s ' $h; curl -s -o /dev/null -w '%{http_code}' --max-time 10 $h || echo BLOCKED; echo; done; printf 'imds '; curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://169.254.169.254/latest/meta-data/ || echo BLOCKED; echo",
+    "for h in https://api.github.com https://openrouter.ai; do printf '%s ' \"$h\"; if code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 \"$h\"); then echo \"$code\"; else echo BLOCKED; fi; done; printf 'imds '; if code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://169.254.169.254/latest/meta-data/); then echo \"$code\"; else echo BLOCKED; fi",
     120,
   );
-  const imdsBlocked = /imds\s*(BLOCKED|000|403|404)/i.test(network.output);
-  record(
-    4,
-    network.ok && imdsBlocked ? "PASS" : "FAIL",
-    imdsBlocked ? "GitHub and OpenRouter reachable; the metadata endpoint blocked" : "the metadata endpoint was not blocked",
-    network.output,
-  );
+  const networkResult = networkVerdict(network.output);
+  record(4, networkResult.status, networkResult.observed, network.output);
 
   // Check 5: the overhead. The same workload on both runtimes.
   const underGvisor = await runProbe(node, RUNTIME_CLASS, WORKLOAD, 600);
@@ -378,33 +567,34 @@ async function runAgainstNode(node: string, outPath: string): Promise<number> {
     secrets.output,
   );
 
-  // Check 7: the start latency.
+  // Check 7: the start latency. The ceiling applies to a
+  // measurement: a probe that never started measures nothing, and a
+  // zero or negative delta is not a measurement that passed.
   const gvisorStart = await runProbe(node, RUNTIME_CLASS, "true", 120);
   const runcStart = await runProbe(node, undefined, "true", 120);
-  const added = (gvisorStart.startedMs - runcStart.startedMs) / 1000;
+  const startup = startupVerdict(gvisorStart, runcStart);
   record(
     7,
-    added <= CEILINGS.startLatencySeconds ? "PASS" : "FAIL",
-    `${added >= 0 ? "+" : ""}${added.toFixed(1)}s against runc (ceiling ${CEILINGS.startLatencySeconds}s)`,
+    startup.status,
+    startup.observed,
     `gvisor ${gvisorStart.startedMs}ms, runc ${runcStart.startedMs}ms`,
   );
 
-  // Check 8: the tenant's own test path, including a container runtime.
+  // Check 8: the nested-container limitation, and that the runner
+  // reports it. A nested container does not work under gVisor, and
+  // that is documented; what the check requires is that the tenant
+  // is told, so the failing test reads as an environment limitation.
   const setup = await runProbe(
     node,
     RUNTIME_CLASS,
-    "printf 'container-runtime '; command -v docker >/dev/null && echo PRESENT || echo ABSENT; printf 'nested '; docker info >/dev/null 2>&1 && echo WORKS || echo FAILS",
+    "printf 'kernel '; cat /proc/version 2>/dev/null || echo NONE; printf 'container-runtime '; command -v docker >/dev/null && echo PRESENT || echo ABSENT; printf 'nested '; docker info >/dev/null 2>&1 && echo WORKS || echo FAILS",
     180,
   );
-  const nestedWorks = /nested\s*WORKS/i.test(setup.output);
-  record(
-    8,
-    setup.ok ? (nestedWorks ? "PASS" : "FAIL") : "UNVERIFIED",
-    nestedWorks
-      ? "the setup manifest's test path works under gVisor, including a container-runtime test"
-      : "a container-runtime test does NOT work under gVisor: the runner must say so to the tenant",
-    setup.output,
-  );
+  const nested = setup.ok ? nestedContainerVerdict(setup.output) : {
+    status: "UNVERIFIED" as const,
+    observed: "the probe did not run: the container runtime could not be measured",
+  };
+  record(8, nested.status, nested.observed, setup.output);
 
   const date = new Date().toISOString().slice(0, 10);
   const artifact = renderArtifact(results, { date, node, runtime: RUNTIME_CLASS });
