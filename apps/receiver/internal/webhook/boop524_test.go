@@ -3,6 +3,8 @@ package webhook
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -233,6 +235,195 @@ func TestBOOP524_TheIntentIsJSONSerializable(t *testing.T) {
 		back.RetriggerStage != intent.RetriggerStage || back.InstallationID != intent.InstallationID {
 		t.Errorf("the intent did not survive the round trip:\n got %+v\nwant %+v", back, intent)
 	}
+}
+
+// The wire shape is a contract (BOOP-524).
+//
+// The orchestrator enqueues the intent (BOOP-525), so the JSON is what
+// the workflow reads. The test pins the keys: a field added to the
+// intent has to be added here, in the same commit, or the receiver and
+// the workflow disagree about what a review carries and the change
+// lands without anyone deciding it.
+func TestBOOP524_TheWireShapeIsPinned(t *testing.T) {
+	intent := ReviewIntent{
+		TenantID:          "acme",
+		Owner:             "acme",
+		Repo:              "boop",
+		PRNumber:          7,
+		HeadSHA:           "aaaaaaa",
+		PreviousHeadSHA:   "bbbbbbb",
+		BaseRef:           "main",
+		Profile:           store.ProfileReview,
+		Attempt:           2,
+		ReviewNumber:      3,
+		Reason:            "pull_request.opened",
+		DeliveryID:        "delivery-boop-524",
+		CohortUserID:      4242,
+		TriggeredBy:       "alice",
+		RetriggerScope:    "sniff",
+		RetriggerStage:    "summary",
+		InstallationID:    12345,
+		StatusCommentID:   11,
+		ReactionCommentID: 12,
+		ExplicitRerun:     true,
+		ParentRunID:       "boop-review-acme-boop-1-aaaaaaa",
+		LeaseName:         "boop-acme-acme-boop-lock",
+		PVCName:           "boop-acme-acme-boop",
+		PVCSubPath:        "acme/boop",
+		PriorityClass:     "boop-medium",
+		ReviewMaxDepth:    "apex",
+		ModelRoutingJSON:  "{}",
+		RuntimeClass:      "gvisor",
+		NodeSelector:      map[string]string{"kubernetes.io/os": "linux"},
+		LineageRerun:      true,
+	}
+	raw, err := json.Marshal(intent)
+	if err != nil {
+		t.Fatalf("marshal the intent: %v", err)
+	}
+	var payload map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		t.Fatalf("decode the intent's wire shape %s: %v", raw, err)
+	}
+	got := make([]string, 0, len(payload))
+	for key := range payload {
+		got = append(got, key)
+	}
+	sort.Strings(got)
+	want := []string{
+		"attempt",
+		"base_ref",
+		"cohort_user_id",
+		"delivery_id",
+		"explicit_rerun",
+		"head_sha",
+		"installation_id",
+		"lease_name",
+		"lineage_rerun",
+		"model_routing_json",
+		"node_selector",
+		"owner",
+		"parent_run_id",
+		"pr_number",
+		"previous_head_sha",
+		"priority_class",
+		"profile",
+		"pvc_name",
+		"pvc_sub_path",
+		"reaction_comment_id",
+		"reason",
+		"repo",
+		"retrigger_scope",
+		"retrigger_stage",
+		"review_max_depth",
+		"review_number",
+		"runtime_class",
+		"status_comment_id",
+		"tenant_id",
+		"triggered_by",
+	}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Errorf("the wire shape changed:\n got %v\nwant %v", got, want)
+	}
+}
+
+// BOOP-524: without the data layer the review number comes from the
+// pull request's own comments.
+//
+// The store is the count's home, but a store-disabled install still
+// numbers its reviews, and the number is the label the runner posts
+// ("## Boop re-review #N"). Counting the bot's prior comments is the
+// source the receiver used before the coordinate count existed: a
+// pull request that already carries two reviews is review three, not
+// review one.
+func TestBOOP524_WithoutTheStoreTheReviewNumberComesFromTheComments(t *testing.T) {
+	ctx := context.Background()
+	_, mgr := newRecordingHandlerForTest(t, recordingOpts{
+		prOwner: "acme", prRepo: "boop", prNumber: 7,
+		priorReviews: 2,
+	})
+	// No store: the data layer is disabled.
+	h := &Handler{
+		ghClient: mgr,
+		logger:   slog.New(slog.NewJSONHandler(io.Discard, nil)),
+	}
+	number, err := h.resolveReviewNumber(ctx, h.issueClient(12345), "acme", "acme", "boop", 7)
+	if err != nil {
+		t.Fatalf("resolve the review number: %v", err)
+	}
+	if number != 3 {
+		t.Errorf("review number = %d, want 3 (the pull request already carries two reviews)", number)
+	}
+}
+
+// BOOP-524: a verified delivery is never run unattributed.
+//
+// The delivery verified for a tenant and the receiver could not
+// attribute it. An unattributed review runs on the platform key, with
+// no tenant policy and no tenant on the run row, so the lookup fails
+// the delivery closed: a tenant that is gone is refused, and a store
+// that cannot answer is an error the delivery retries.
+func TestBOOP524_AVerifiedDeliveryIsNotRunUnattributed(t *testing.T) {
+	t.Run("the tenant is gone", func(t *testing.T) {
+		ctx := context.Background()
+		st := openTestStore(t) // no tenant rows: nothing resolves
+		kube := kubefake.NewSimpleClientset()
+		h := newSubmitCoreTestHandler(st, kube)
+
+		_, res, err := h.resolveIntentFromDelivery(ctx, submitJobArgs{
+			delivery:         "delivery-boop-524-ghost",
+			owner:            "acme",
+			repo:             "boop",
+			number:           7,
+			headSHA:          "aaaaaaa",
+			baseRef:          "main",
+			reason:           "pull_request.opened",
+			installationID:   12345,
+			verifiedTenantID: "ghost",
+		})
+		if err != nil {
+			t.Fatalf("resolveIntentFromDelivery: %v", err)
+		}
+		if res.Outcome != outcomeRefused || res.ResetReason != "no_tenant" {
+			t.Errorf("outcome = %v/%s, want refused/no_tenant", res.Outcome, res.ResetReason)
+		}
+	})
+
+	t.Run("the store cannot answer", func(t *testing.T) {
+		ctx := context.Background()
+		st := openTestStore(t)
+		kube := kubefake.NewSimpleClientset()
+		h := newSubmitCoreTestHandler(st, kube)
+		// The store is gone: every read fails, and a failed read is
+		// not an answer.
+		if err := st.Close(); err != nil {
+			t.Fatalf("close the store: %v", err)
+		}
+
+		_, res, err := h.resolveIntentFromDelivery(ctx, submitJobArgs{
+			delivery:         "delivery-boop-524-outage",
+			owner:            "acme",
+			repo:             "boop",
+			number:           7,
+			headSHA:          "aaaaaaa",
+			baseRef:          "main",
+			reason:           "pull_request.opened",
+			installationID:   12345,
+			verifiedTenantID: "acme",
+		})
+		if err != nil {
+			t.Fatalf("resolveIntentFromDelivery: %v", err)
+		}
+		// The delivery is refused, and it is refused the way the
+		// pause gate refuses an unverifiable pause: the outage is
+		// named and no reset is promised.
+		if res.Outcome != outcomeRateLimited || res.ResetReason != "pause_unverified" {
+			t.Errorf("outcome = %v/%s, want rate limited/pause_unverified", res.Outcome, res.ResetReason)
+		}
+		if res.Detail != rateLimitedDetail("pause_unverified", time.Time{}) {
+			t.Errorf("detail = %q, want the outage named", res.Detail)
+		}
+	})
 }
 
 // BOOP-524: the submit service is the only code that builds a review

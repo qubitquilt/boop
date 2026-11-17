@@ -1,0 +1,112 @@
+package webhook
+
+// The admission policy (BOOP-524).
+//
+// The policy answers "should this review run at all?", and the answer
+// changes on its own schedule: an operator pauses a tenant, an
+// allow-list changes, a budget runs out, a skill set is emptied. None
+// of that is part of the intent's wire shape, so the policy lives here
+// and not beside the intent model: a policy change is a change to
+// this file, and the wire contract (intent.go) is a change to that
+// one.
+//
+// The gates run before anything is submitted: a refused review writes
+// no run row and creates no Job.
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"time"
+)
+
+// checkReviewGates runs the predicate gates.
+//
+// The gates answer "should this review run at all?", and they run
+// before anything is submitted: a refused review writes no run row and
+// creates no Job. Each gate keeps its current answer:
+//
+//   - pause: a paused tenant is refused with no reset time (an
+//     operator resumes it), and an unverifiable pause fails closed
+//     as pause_unverified rather than as a pause;
+//   - allowed repos: a repository outside the tenant's allow-list is
+//     refused, and never offers a Retry-After (time does not fix an
+//     out-of-allowlist repository);
+//   - monthly budget: a tenant over its monthly cap is rate-limited
+//     until the period rolls over;
+//   - empty skill set: a resolved set with nothing in it is a 422,
+//     because a review without a dispatch menu cannot run.
+//
+// The empty-skill-set gate needs the tenant's inline configuration,
+// and the submit service needs the same documents, so the submit
+// service resolves the configuration once and hands it here.
+//
+// The skip-review-label gate is not here: it is a property of the
+// delivery, and the delivery's handler answers it before it asks for
+// a review at all.
+func (h *Handler) checkReviewGates(ctx context.Context, intent ReviewIntent, labels []string, inline *tenantInline) (submitJobResult, error) {
+	res := submitJobResult{}
+
+	// The skip-review label: a pull request that carries it is not
+	// reviewed. The webhook's delivery handler answers it before it
+	// asks for a review at all, so this arm is the second answer:
+	// the same one, for the paths that arrive with the labels.
+	if hasLabel(labels, skipReviewLabel) {
+		res.Outcome = outcomeRefused
+		res.ResetReason = "skip_review_label"
+		res.Detail = "the pull request carries the skip-review label"
+		return res, nil
+	}
+
+	// The pause gate. A paused tenant is refused with no reset time:
+	// an operator resumes it, and time does not fix a pause. An
+	// unverifiable pause fails closed as pause_unverified rather
+	// than as a pause, so the ack never promises a reset the
+	// receiver cannot see.
+	pause := h.tenantPauseState(ctx, intent.TenantID)
+	if pause != pauseClear {
+		res.Outcome = outcomeRateLimited
+		if pause == pauseSet {
+			res.ResetReason = "tenant_paused"
+			h.logger.Info("tenant paused", "delivery", intent.DeliveryID, "installation", intent.InstallationID, "tenant", intent.TenantID)
+		} else {
+			res.ResetReason = "pause_unverified"
+			h.logger.Warn("tenant pause unverified; failing closed", "delivery", intent.DeliveryID, "installation", intent.InstallationID, "tenant", intent.TenantID)
+		}
+		return res, nil
+	}
+
+	if intent.TenantID == "" {
+		// The legacy path (no tenant) keeps the pre-tenant
+		// behaviour: no tenant policy gates. The pause gate above
+		// still runs, because an unverifiable pause fails closed
+		// whoever it belongs to.
+		return res, nil
+	}
+
+	reason, detail := h.checkAllowedRepos(ctx, intent.TenantID, intent.Owner, intent.Repo)
+	if reason != "" {
+		res.Outcome = outcomeRefused
+		res.ResetReason = reason
+		res.Detail = detail
+		h.logger.Info("repo not in tenant allowlist", "delivery", intent.DeliveryID, "tenant", intent.TenantID, "repo", fmt.Sprintf("%s/%s", intent.Owner, intent.Repo))
+		return res, nil
+	}
+	if reason, resetAt := h.checkMonthlyBudget(ctx, intent.TenantID); reason != "" {
+		res.Outcome = outcomeRateLimited
+		res.ResetReason = reason
+		res.ResetAt = resetAt
+		h.logger.Info("monthly budget cap hit", "delivery", intent.DeliveryID, "tenant", intent.TenantID, "reason", reason, "reset_at", resetAt.Format(time.RFC3339))
+		return res, nil
+	}
+	if inline != nil && inline.SkillsJSON != "" {
+		var resolved struct {
+			Skills []json.RawMessage `json:"skills"`
+			Quota  int               `json:"quota"`
+		}
+		if err := json.Unmarshal([]byte(inline.SkillsJSON), &resolved); err == nil && len(resolved.Skills) == 0 {
+			return res, errEmptySkillSet
+		}
+	}
+	return res, nil
+}
