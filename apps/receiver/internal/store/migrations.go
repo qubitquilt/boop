@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 60
+const currentSchemaVersion = 61
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -1282,6 +1282,15 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 60: %w", err)
 		}
 		v = 60
+	}
+	// BOOP-532: the frozen-input digests are indexed, so a run can be
+	// found by its inputs. A content address is a lookup key, and a
+	// lookup key without an index is a table scan.
+	if v < 61 {
+		if err := applyBlock(ctx, db, 61, "migrateV61", migrateV61); err != nil {
+			return fmt.Errorf("migration 61: %w", err)
+		}
+		v = 61
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -3700,6 +3709,26 @@ func migrateV59(ctx context.Context, tx *sql.Tx) error {
 	`); err != nil {
 		return fmt.Errorf("migration v59: backfill blob retention: %w", err)
 	}
+	return m.migrationError()
+}
+
+// migrateV61 (BOOP-532) indexes the frozen-input digests.
+//
+// The repo already does content addressing in the right place: as
+// columns, foreign-keyed to the run. `run_input_manifests.digest` holds
+// the SHA-256 of the manifest the runner wrote, per run and kind, and
+// `run_attempts.input_digest` holds the digest the attempt was bound
+// to. What was missing is an index, so "find every run with these
+// inputs" was not a queryable operation: it was a table scan.
+//
+// The indexes are additive. Nothing is dropped and no column changes,
+// so the runner's write path keeps the same statements; the write
+// cost of the two extra index entries is measured in the ticket's
+// test rather than assumed.
+func migrateV61(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v61")
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_run_input_manifests_digest ON run_input_manifests(digest)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_run_attempts_input_digest ON run_attempts(input_digest)`)
 	return m.migrationError()
 }
 
