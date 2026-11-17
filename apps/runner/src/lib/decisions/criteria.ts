@@ -18,9 +18,12 @@
 /**
  * The dimensions the platform owns.
  *
- * The list is closed: a criterion's dimension is one of these, and the
- * contract test checks the list against the API spec's enum, so the
- * two cannot drift.
+ * The list is closed: a criterion's dimension is one of these. The
+ * contract test checks the list against the styleguide's dimension
+ * table, which is the console-side mirror of it, so the two cannot
+ * drift. The API's enum lands with the criterion's API shape
+ * (BOOP-551), and the same test checks it against this list when it
+ * does.
  */
 export const CRITERION_DIMENSIONS = [
   "ticket-completion",

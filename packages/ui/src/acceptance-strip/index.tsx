@@ -18,7 +18,14 @@ import { Badge } from "../components/ui/badge";
  * point of the strip is that nobody has to.
  */
 
-/** One criterion's result, as the strip renders it. */
+/**
+ * One criterion's result, as the strip renders it.
+ *
+ * A criteria list holds one criterion per dimension: the dimension
+ * vocabulary is closed and the definition schema refuses a list that
+ * carries one twice. The dimension is therefore the criterion's
+ * identity here, and it is the React key and the test id.
+ */
 export type AcceptanceCriterion = {
   /**
    * The platform dimension the criterion judges. The strip labels it
@@ -51,15 +58,41 @@ export type AcceptanceCriterion = {
  * strip shows them as words ("Ticket completion"). A dimension with
  * no label here is a dimension the console has not been taught, and
  * it falls back to the raw name.
+ *
+ * The map is frozen: it is shared by every strip on the page, and a
+ * caller that could write to it could change what every strip
+ * renders.
  */
-export const ACCEPTANCE_DIMENSION_LABELS: Record<string, string> = {
-  "ticket-completion": "Ticket completion",
-  "code-correctness": "Code correctness",
-  "change-clarity": "Change clarity",
-  "context-readiness": "Context readiness",
-  "review-coverage": "Review coverage",
-  "finding-severity": "Finding severity",
-};
+export const ACCEPTANCE_DIMENSION_LABELS: Readonly<Record<string, string>> =
+  Object.freeze({
+    "ticket-completion": "Ticket completion",
+    "code-correctness": "Code correctness",
+    "change-clarity": "Change clarity",
+    "context-readiness": "Context readiness",
+    "review-coverage": "Review coverage",
+    "finding-severity": "Finding severity",
+  });
+
+/**
+ * The identity of one criterion in a list.
+ *
+ * The dimension names a criterion. The vocabulary is closed, and the
+ * definition schema holds one criterion per dimension in a list, so
+ * the dimension is the criterion's identity in the console: its React
+ * key and its test id.
+ *
+ * A list that carries the same dimension twice is refused by the
+ * schema. A caller that bypasses the schema still gets two rows that
+ * do not collide, because the second one is numbered.
+ */
+export function acceptanceCriterionId(
+  criterion: AcceptanceCriterion,
+  occurrence: number,
+): string {
+  return occurrence === 0
+    ? criterion.dimension
+    : `${criterion.dimension}-${occurrence + 1}`;
+}
 
 /**
  * The confidence as a percentage.
@@ -148,12 +181,20 @@ export function AcceptanceStrip({
   className?: string;
 }) {
   if (criteria.length === 0) return null;
+  // The identity of a criterion is its dimension, and a list holds
+  // one criterion per dimension (the definition schema refuses a
+  // list that does not). The count is here so a caller that bypasses
+  // the schema still gets rows that do not collide.
+  const occurrences = new Map<string, number>();
   return (
     <ul
       data-testid="acceptance-strip"
       className={cn("m-0 flex list-none flex-col gap-3 p-0", className)}
     >
       {criteria.map((criterion) => {
+        const occurrence = occurrences.get(criterion.dimension) ?? 0;
+        occurrences.set(criterion.dimension, occurrence + 1);
+        const id = acceptanceCriterionId(criterion, occurrence);
         const outcome = acceptanceOutcome(criterion);
         const shape = outcomes[outcome];
         const Icon = shape.icon;
@@ -161,8 +202,8 @@ export function AcceptanceStrip({
         const confidence = criterion.confidence ?? 0;
         return (
           <li
-            key={criterion.dimension}
-            data-testid={`acceptance-criterion-${criterion.dimension}`}
+            key={id}
+            data-testid={`acceptance-criterion-${id}`}
             className="flex flex-col gap-1 border-b border-border pb-3 last:border-b-0 last:pb-0"
           >
             <div className="flex flex-wrap items-center gap-2">
@@ -172,7 +213,7 @@ export function AcceptanceStrip({
               </span>
               <Badge
                 variant="outline"
-                data-testid={`acceptance-outcome-${criterion.dimension}`}
+                data-testid={`acceptance-outcome-${id}`}
                 className={cn(
                   "gap-1.5 rounded-sm bg-transparent px-1.5 py-0 font-medium",
                   shape.fg,
@@ -188,7 +229,7 @@ export function AcceptanceStrip({
             </p>
             <p
               className="m-0 text-xs text-muted-foreground"
-              data-testid={`acceptance-measurement-${criterion.dimension}`}
+              data-testid={`acceptance-measurement-${id}`}
             >
               {measured ? (
                 <>

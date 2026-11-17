@@ -2277,7 +2277,13 @@ the wording of a platform-owned criterion are the platform's.
 
 The definition schema (BOOP-535) refuses a criterion on a dimension the
 platform does not own, so a definition cannot carry a criterion the
-engine has no contract for.
+engine has no contract for. It also enforces the bounds where a
+definition is read: `lib/definition.schema.ts` reads the floor and the
+ceiling from the threshold table and refuses a threshold outside them,
+so a definition cannot carry one either. And a criterion list holds one
+criterion per dimension: the dimension is the criterion's identity in
+the console, so a list that carried one twice would give two criteria
+the same key and the same test id, and the schema refuses such a list.
 
 ## The workflow definition reader (BOOP-535)
 
