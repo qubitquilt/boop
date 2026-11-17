@@ -158,7 +158,7 @@ tickets wait on the node.
 - [x] BOOP-538 — the profile schema and one profile
 - [x] BOOP-552 — the criterion vocabulary and the tenant's threshold
       bounds
-- [ ] BOOP-553 — the theme model and its three states
+- [x] BOOP-553 — the theme model and its three states
 - [ ] BOOP-564 — the narrowed per-Job token (after BOOP-538)
 - [x] BOOP-567 — the gVisor runtime class flag (after BOOP-566)
 - [x] BOOP-568 — the gVisor compatibility script (after BOOP-566)
@@ -182,6 +182,16 @@ reconciler and the coalescing path read the Job's annotations and
 labels instead of a name prefix. The name's length is `38 + len(facet)`,
 52 characters at its longest, which is eleven under the Kubernetes Job
 name cap the old format could reach past.
+
+BOOP-553 landed the same day: a theme is a product area, with three
+states (proposed, confirmed, archived) and only a confirmed theme
+carrying knowledge. A theme the tenant wrote is confirmed on creation;
+the foreman's proposal waits under the console's "Needs confirmation"
+band until the tenant confirms it or renames it and confirms it. A
+rename moves the theme's name and nothing else: the work grouped under
+the old name keeps it, which is why the entries are rows and not a
+count. The receiver lands the table, the five routes and the store;
+the console lands the Knowledge page and the theme list primitive.
 
 BOOP-552 landed the same day: the criterion vocabulary is a closed list
 the platform owns — `ticket-completion`, `code-correctness`,
@@ -393,11 +403,12 @@ the next free number and this ledger is corrected in the same commit.
 | 62     | BOOP-538               | the profiles table                                                       |
 | 63     | BOOP-522               | `runs.workflow_id`, `runs.facet`, `runs.attempt`                         |
 | 64     | BOOP-536               | the event log table                                                      |
-| 65     | BOOP-559               | `runs.anchor_type`, `runs.anchor_ref`, `runs.pr_number` becomes nullable |
-| 66     | BOOP-539 with BOOP-547 | `runs.enqueued_at`, `runs.waiting_on`, the feed's ordering index         |
-| 67     | BOOP-560               | the tickets table                                                        |
-| 68     | BOOP-561               | the edges table                                                          |
-| 69     | BOOP-562               | the routing table                                                        |
+| 65     | BOOP-553               | the themes table                                                         |
+| 66     | BOOP-559               | `runs.anchor_type`, `runs.anchor_ref`, `runs.pr_number` becomes nullable |
+| 67     | BOOP-539 with BOOP-547 | `runs.enqueued_at`, `runs.waiting_on`, the feed's ordering index         |
+| 68     | BOOP-560               | the tickets table                                                        |
+| 69     | BOOP-561               | the edges table                                                          |
+| 70     | BOOP-562               | the routing table                                                        |
 
 **The ledger was renumbered on 2026-11-16.** Two tickets landed
 before BOOP-522, so the numbers moved: BOOP-532 took 61 (it is wave 0) and BOOP-538 took 62, and every row below them moved down by
@@ -420,6 +431,9 @@ wave 1 while BOOP-559 and BOOP-539 are wave 2, so the event log took
 the next free number (64) and every row below it moved down one. The
 rule is the ledger's own: a ticket that lands out of order takes the
 next free number and the table is corrected in the same commit.
+
+**And again the same day.** BOOP-553 landed in wave 1 with the themes
+table, so it took 65 and the rows below it moved down one more.
 
 ---
 

@@ -441,6 +441,47 @@ missing (main.go:202-216).
 | `RETRO_MAX_PER_WINDOW`                                                                       | `20`                                                                    | BOOP-99: hard per-window candidate cap. The five strata take a 60/15/10/10/5 split of it, each floored at one.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `RETRO_MONTHLY_BUDGET_USD`                                                                   | `5.00`                                                                  | BOOP-105: monthly spend ceiling. Checked at the top of every tick, BEFORE any candidate is selected; at or over it the tick logs and dispatches nothing until the calendar month rolls. A parse error falls back to the default, never to `0`.                                                                                                                                                                                                                                                                                                                                                           |
 
+## The tenant's themes (BOOP-553)
+
+A theme is a product area. The foreman groups work into themes and the
+learning runner accumulates knowledge under them, and the tenant may
+also write one.
+
+A theme carries a title, a one-line description of the product area, a
+state and the goal it serves. The states are `proposed`, `confirmed`
+and `archived`, and only a confirmed theme carries knowledge: until a
+theme is confirmed, the foreman does not group work into it and the
+learning runner does not accumulate under it.
+
+**Two ways in.** A theme the tenant wrote is confirmed on creation:
+the tenant is the authority on their own product areas. A theme the
+foreman proposed lands `proposed` and waits under the console's "Needs
+confirmation" band until the tenant confirms it, or renames it and
+confirms it. Both land in the same table.
+
+**A rename moves the theme's name and nothing else.** The work already
+grouped under the theme keeps the name it was grouped under, and the
+theme's id does not move, so the work stays grouped under the same
+theme. The entries are rows for that reason: a count alone could not
+carry the old name.
+
+**The routes** are tenant-admin gated, like the other tenant settings
+surfaces:
+
+| Method  | Path                                         | What it does                               |
+| ------- | -------------------------------------------- | ------------------------------------------ |
+| `GET`   | `/api/tenants/{id}/themes`                   | the themes, proposals first                |
+| `POST`  | `/api/tenants/{id}/themes`                   | write a theme (confirmed on creation)      |
+| `PATCH` | `/api/tenants/{id}/themes/{themeId}`         | rename a theme                             |
+| `POST`  | `/api/tenants/{id}/themes/{themeId}/confirm` | confirm a proposal, with or without a name |
+| `POST`  | `/api/tenants/{id}/themes/{themeId}/archive` | archive a theme                            |
+
+The list carries each theme's entry count and when it last changed, so
+the console's view does not have to ask twice.
+
+The goal the theme serves is the goal's id. The goals table lands with
+BOOP-551, so nothing reads the column yet.
+
 ## The event log (BOOP-536)
 
 The receiver records every delivery it accepts. One row per delivery in

@@ -12,6 +12,7 @@ export const TENANT_PAGE_META: Record<string, PageMeta> = {
   "/runs": { eyebrow: "Workspace", title: "Runs" },
   "/prs": { eyebrow: "Workspace", title: "Pull requests" },
   "/reports": { eyebrow: "Workspace", title: "Reports" },
+  "/knowledge": { eyebrow: "Workspace", title: "Knowledge" },
   "/billing": { eyebrow: "Workspace", title: "Billing" },
   "/audit": { eyebrow: "Workspace", title: "Audit log" },
   "/settings": { eyebrow: "Settings", title: "Settings" },
