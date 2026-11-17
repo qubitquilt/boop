@@ -114,7 +114,7 @@ in-process, posts the result.
 
 The runner's `lib/workflow.ts` walks six macro stages:
 **handshake → fetch → sniff → summary → inlines → cleanup**. The
-`sniff` stage wraps an eleven-step sub-workflow (`REVIEW_SUB_STAGES`):
+`sniff` stage wraps a 32-step sub-workflow (`REVIEW_SUB_STAGES`):
 
 1. **pr-narrative** — local-run only (no-op in prod): the PR
    grounding narrative for the developer flow.

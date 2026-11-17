@@ -23,7 +23,7 @@ sequentially (each with bash, file-read, and test-runner access scoped to
 the PR), collects the findings, runs the validator challenge →
 refine loop to catch things that "stick out as potentially wrong",
 and finally produces a single cohesive narrative. The macro stage 3 is
-the `sniff` stage; the eleven inner sub-stages are the `review`
+the `sniff` stage; the 32 inner sub-stages are the `review`
 sub-workflow.
 
 A failure at any step kills the run. The status thread shows
@@ -31,7 +31,7 @@ progress, but the controller behind it is opaque.
 
 The target shape is a two-level state machine. At the macro level
 the runner walks six ordered stages. At the sub level, the `sniff`
-macro-stage walks a sub-workflow of eleven ordered sub-stages, with
+macro-stage walks a sub-workflow of 32 ordered sub-stages, with
 a bounded challenge/refine loop. Each stage and sub-stage has a
 quality gate. Each has bounded retry. Sub-stages already recorded
 as passed by a prior run skip silently; a macro stage that finds

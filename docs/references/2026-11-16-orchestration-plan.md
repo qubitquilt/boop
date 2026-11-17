@@ -115,7 +115,8 @@ stages (`docs/workflow-contract.md`) do not change.
 
 ```
 webhook -> HMAC + delivery ring -> prs upsert -> DBOS client enqueue
-        (workflow ID review:{tenant}:{repo}:{pr}:{sha},
+        (run ID boop-{facet}-{owner[:10]}-{repo[:10]}-{d10},
+         workflow ID {facet}:{tenant}:{owner}/{repo}@{sha7}:a{attempt},
          partitioned queue, key tenant/repo, concurrency 1)
 
 review workflow (DBOS, in receiver)
@@ -387,8 +388,14 @@ that, and only on an explicit request.
 - **Adapter boundary.** The adapter covers start, signal, status, list, and
   fork. In-workflow `Recv`, `Sleep`, and checkpointing are not portable. An
   earlier statement said otherwise.
-- **Atomic ingress dropped.** Separate databases rule out enqueue in the
-  same transaction as the event row. The reconcile sweep replaces it.
+- **Atomic ingress adopted, not dropped.** An earlier revision put the
+  DBOS system schema in a second database, which ruled out enqueueing in
+  the same transaction as the event row and required a reconcile sweep to
+  close the gap. The maintainer settled the opposite on 2026-11-16: the
+  system schema lives in the receiver's own database under the `dbos`
+  schema, `WithEnqueueTransaction` commits the enqueue with the receiver's
+  own writes, and the reconcile sweep is deleted. This entry is the
+  correction record, not the design.
 - **Review token scope.** The review runner was described as read-only in
   earlier planning. The code mints a full-scope token and pushes autofix
   commits when the flag is on.

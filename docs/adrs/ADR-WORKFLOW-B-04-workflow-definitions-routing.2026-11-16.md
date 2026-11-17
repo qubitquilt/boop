@@ -94,11 +94,16 @@ Semantics pinned here:
   pattern already in the runner: the local verdict is the default; Jev
   overrides when the switch is on. A definition may pin a criterion as
   deterministic-only.
-- **Thresholds default to 0.8.** The default lives in the runner's existing
-  threshold table (`apps/runner/src/lib/decisions/policy.ts`), which is
-  already an operator-readable table rather than a comparison scattered
-  across call sites. A definition may override per criterion or per workflow.
-  Tenant config may override within bounds.
+- **Thresholds default to 0.8.** This is the **definition** default this ADR
+  proposes; it is not a default the runner already applies. The runner's
+  `DECISION_POLICY` table holds a per-decision bar (0.5 for a verdict or an
+  expert severity, 0.6 for evidence and an external claim, 0.7 for the
+  adversary) and no general value at all, so the definition default is a new
+  entry rather than a read of the existing table. It lands with the criterion
+  vocabulary (`BOOP-552`), which is also where the floor and the ceiling
+  live, and it will be recorded in the runner's threshold table so a
+  definition author can read it in one place. A definition may override per
+  criterion or per workflow. Tenant config may override within bounds.
 - **A `noul` threshold applies to the noul value itself** (a noul answer
   carries no separate confidence field, per the runner's decisions policy).
 - **Failure rewinds to the named checkpoint**, not to the stage start. The
@@ -216,8 +221,15 @@ is queryable.
   failure, which is why the digest is verified before the runner starts.
 - **Two schema readers, one file.** The receiver and the runner both read a
   definition, and the split of fields between them is a convention, not a
-  type. A definition field that belongs to the other side is a silent
-  no-op.
+  type. The contract test drives shared fixtures through both readers, so a
+  field the two sides read differently fails the test instead of reading
+  silently. What shared fixtures cannot catch is a field one reader ignores
+  outright, because an ignored field is indistinguishable from an absent
+  one. Closing that means each reader rejecting a field it does not own, and
+  the two readers cannot do that while they are written in two languages.
+  Until one of them does, a field added to the wrong side stays a silent
+  no-op, and the digest proves only that both sides received the same
+  bytes.
 - **Definitions freeze at instance start.** A definition change does not
   touch in-flight instances; the fork path from `ADR-WORKFLOW-B-02` is how
   they migrate.
@@ -227,8 +239,10 @@ is queryable.
 - **Event predicates are a small expression surface.** Scope it to
   comparison and membership on the delivery payload; anything richer becomes
   Go code in the router, not YAML.
-- **The runner's existing 11 sub-stages have to be expressed as a
-  definition.** That is a parity exercise with a real risk of the two
+- **The runner's existing 32 sub-stages have to be expressed as a
+  definition.** `REVIEW_SUB_STAGES` in `apps/runner/src/lib/workflow.ts`
+  holds 32 entries today, grouped under 16 status stages. That is a parity
+  exercise with a real risk of the two
   engines drifting during the migration.
 
 ---
