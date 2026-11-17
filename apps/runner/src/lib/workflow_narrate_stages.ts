@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-
 import {
   appendAdjacentObservations,
   appendAlsoFlaggedSection,
@@ -138,13 +136,7 @@ function availableTestsBlock(deps: Deps, state: State): string {
   // A test that cannot run under the sandbox and fails silently
   // reads as a defect in the change, and the tenant reads it.
   const sandboxWarning = sandboxTestPathWarning(
-    detectSandboxRuntime(() => {
-      try {
-        return readFileSync("/proc/version", "utf8");
-      } catch {
-        return undefined;
-      }
-    }),
+    detectSandboxRuntime(),
     state.setupManifest,
   );
   if (sandboxWarning) {

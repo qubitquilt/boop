@@ -1,0 +1,161 @@
+// BOOP-568: the compatibility script's own verdicts.
+//
+// The cluster run is a maintainer session: the node-dependent checks
+// cannot run in CI, and the self-test only renders the artifact. The
+// verdicts are therefore pure functions over the probe's output, and
+// they are tested here: a verdict that passes without measuring
+// would put a PASS in the artifact that nobody earned, and the
+// rollout ships on that artifact.
+
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import {
+  CEILINGS,
+  CHECKS,
+  isReachable,
+  networkVerdict,
+  nestedContainerVerdict,
+  probeField,
+  startupVerdict,
+} from "./gvisor-compat.ts";
+
+describe("probeField", () => {
+  it("reads the value out of a named line", () => {
+    assert.equal(probeField("nested FAILS", "nested"), "FAILS");
+  });
+
+  it("keeps a multi-word value", () => {
+    assert.equal(
+      probeField("kernel Linux version 6.1.0 (gvisor) #1 SMP", "kernel"),
+      "Linux version 6.1.0 (gvisor) #1 SMP",
+    );
+  });
+
+  it("has no value when the line is missing", () => {
+    assert.equal(probeField("nested FAILS", "kernel"), undefined);
+  });
+});
+
+describe("isReachable", () => {
+  it("reads an http status as reachable", () => {
+    assert.equal(isReachable("200"), true);
+    assert.equal(isReachable("403"), true);
+  });
+
+  it("reads a failed request as unreachable", () => {
+    assert.equal(isReachable("BLOCKED"), false);
+    assert.equal(isReachable("000"), false);
+    assert.equal(isReachable(undefined), false);
+  });
+});
+
+describe("networkVerdict", () => {
+  it("passes when both services answer and the metadata endpoint is blocked", () => {
+    const verdict = networkVerdict(
+      ["https://api.github.com 200", "https://openrouter.ai 200", "imds BLOCKED"].join("\n"),
+    );
+    assert.equal(verdict.status, "PASS");
+  });
+
+  it("fails when neither service answers, however blocked the metadata endpoint is", () => {
+    const verdict = networkVerdict(
+      ["https://api.github.com BLOCKED", "https://openrouter.ai BLOCKED", "imds BLOCKED"].join("\n"),
+    );
+    assert.equal(verdict.status, "FAIL");
+    assert.match(verdict.observed, /a service did not answer/);
+  });
+
+  it("fails when one service does not answer", () => {
+    const verdict = networkVerdict(
+      ["https://api.github.com 200", "https://openrouter.ai BLOCKED", "imds BLOCKED"].join("\n"),
+    );
+    assert.equal(verdict.status, "FAIL");
+  });
+
+  it("fails when the metadata endpoint answers", () => {
+    const verdict = networkVerdict(
+      ["https://api.github.com 200", "https://openrouter.ai 200", "imds 200"].join("\n"),
+    );
+    assert.equal(verdict.status, "FAIL");
+    assert.match(verdict.observed, /metadata endpoint was not blocked/);
+  });
+
+  it("cannot measure when the probe reported nothing", () => {
+    const verdict = networkVerdict("");
+    assert.equal(verdict.status, "UNVERIFIED");
+  });
+});
+
+describe("startupVerdict", () => {
+  const probe = (startedMs: number, ok = true) => ({
+    ok,
+    output: "",
+    startedMs,
+    elapsedMs: 0,
+  });
+
+  it("passes when the delta is under the ceiling", () => {
+    const verdict = startupVerdict(probe(2000), probe(1000));
+    assert.equal(verdict.status, "PASS");
+    assert.match(verdict.observed, /\+1\.0s/);
+  });
+
+  it("fails when the delta is over the ceiling", () => {
+    const verdict = startupVerdict(probe(10_000), probe(1000));
+    assert.equal(verdict.status, "FAIL");
+  });
+
+  it("cannot measure when a probe did not start", () => {
+    const verdict = startupVerdict(probe(0, false), probe(1000));
+    assert.equal(verdict.status, "UNVERIFIED");
+  });
+
+  it("cannot measure when neither probe reported a start time", () => {
+    const verdict = startupVerdict(probe(0), probe(0));
+    assert.equal(verdict.status, "UNVERIFIED");
+  });
+
+  it("cannot measure when the gVisor probe reported a negative delta", () => {
+    const verdict = startupVerdict(probe(0, true), probe(5000));
+    assert.equal(verdict.status, "UNVERIFIED");
+  });
+
+  it("uses the ceiling it documents", () => {
+    const under = CEILINGS.startLatencySeconds * 1000;
+    const verdict = startupVerdict(probe(1000 + under), probe(1000));
+    assert.equal(verdict.status, "PASS");
+  });
+});
+
+describe("nestedContainerVerdict", () => {
+  const gvisorProbe = [
+    "kernel Linux version 6.1.0 (gvisor) #1 SMP",
+    "container-runtime PRESENT",
+    "nested FAILS",
+  ].join("\n");
+
+  it("passes when the runner reports the limitation under gVisor", () => {
+    const verdict = nestedContainerVerdict(gvisorProbe);
+    assert.equal(verdict.status, "PASS");
+    assert.match(verdict.observed, /reports the nested-container limitation/);
+  });
+
+  it("cannot measure when the probe did not run under gVisor", () => {
+    const verdict = nestedContainerVerdict(
+      ["kernel Linux version 6.16.3 (fedora) #1", "nested FAILS"].join("\n"),
+    );
+    assert.equal(verdict.status, "UNVERIFIED");
+  });
+
+  it("cannot measure when the probe did not report its kernel", () => {
+    const verdict = nestedContainerVerdict("nested FAILS");
+    assert.equal(verdict.status, "UNVERIFIED");
+  });
+});
+
+describe("the check list", () => {
+  it("holds the eight checks the artifact lists", () => {
+    assert.equal(CHECKS.length, 8);
+  });
+});
