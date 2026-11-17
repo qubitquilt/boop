@@ -219,7 +219,12 @@ its names: `/api/admin/retro-themes` and `RetroTheme` are unchanged,
 so no consumer breaks.
 
 A pattern is evidence to read, never a decision to apply. Clicking a
-signature narrows the Runs tab to the retrospectives that carry it.
+signature narrows the Runs tab to the retrospectives that produced
+observations: those are the rows that can carry a signature. The narrow
+is by observation count, not by signature, because the Runs payload
+carries no signature mapping and the rollup carries counts and one
+sample run rather than the run list. Which runs carry a signature is
+the retrospective's own detail read.
 
 ## Cross-cutting rules
 
