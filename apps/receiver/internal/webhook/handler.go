@@ -2715,10 +2715,11 @@ type templateVars struct {
 	RunnerImage     string
 	RunnerResources string
 	// Profile is the resolved runner profile (BOOP-538). Its
-	// deadline and its resource class override the receiver's
-	// defaults; the tenant's own override still wins over both.
-	// The zero value means "no profile", which keeps the
-	// receiver's defaults.
+	// deadline overrides the resolved deadline (the tenant's own
+	// deadline override included), and its resource class is the
+	// platform's envelope, which the tenant's own resource values
+	// are applied over per field. The zero value means "no
+	// profile", which keeps the receiver's defaults.
 	Profile store.Profile
 	// BOOP-40: the tenant's decrypted OpenRouter key
 	// (KMS envelope in tenant_secrets). Empty = no BYOK

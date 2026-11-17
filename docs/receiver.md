@@ -292,6 +292,7 @@ Schema v16 (auto-migrated on open). 19 tables:
 | `pr_summaries`             | BOOP-120 PR-scoped structured summaries (PK run_id) that survive run retention.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `tenant_secrets`           | BOOP-40 per-tenant secrets (kind + KMS-encrypted blob + fingerprint + rotation stamps). `openrouter` first.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `tenant_provider_profiles` | Tenant-owned provider profiles: `(tenant_id, slot)` with `review` + optional `classification`, provider/model/base URL/protocol, and a KMS-sealed key + fingerprint. One row per slot; a missing classification row means Decisions are off. Rows are stored but not yet read by job submission, so the slots are inert until that consumer lands.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `profiles`                 | BOOP-538 runner profiles: one row per runner type (`review` today), carrying the token permissions, the repository scope, the enabled tool set, the engine, the Job deadline and the resource class. The receiver resolves one per Job and refuses an unknown name at resolution, before a Job is built.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 
 ### Endpoints
 
@@ -568,18 +569,29 @@ carries:
 - **PriorityClassName** stamped from the tenant's plan via the
   `tenants.priority_class` column (BOOP-20; empty string omits the
   field).
+- **Runner profile (BOOP-538):** the receiver resolves one profile per
+  Job (`profiles` table; `review` today) and refuses an unknown name
+  at resolution, before a Job is built. The profile's deadline
+  overrides the resolved deadline, and its resource class names the
+  platform's resource envelope.
 - **Resources:** parsed from the tenant config's `runner_resources`
   doc (`cpu_request`/`cpu_limit`/`memory_request`/`memory_limit`);
-  zero fields keep the built-in defaults (BOOP-30).
+  zero fields keep the built-in defaults (BOOP-30). The profile's
+  resource class sits between the two (BOOP-538): the class names the
+  platform's envelope, and the tenant's values are applied over it per
+  field, so a tenant that set one field keeps the profile's defaults
+  for the others.
 - **Deadline:** `activeDeadlineSeconds` resolves through
   `resolveJobDeadlineSecs` (`jobbuilder.go`): the tenant's
   `runner_resources.active_deadline_seconds` when set, otherwise 1800 s
   for a first review and 2700 s for a re-review (`ReviewNumber > 1` —
   a re-review re-adjudicates the prior findings and needs the
-  headroom; BOOP-455). The same resolved value rides the env as
-  `BOOP_JOB_DEADLINE_SECS` so the runner can budget its remaining
-  wall time, expires the per-Job token, and (via the run row's
-  review number) bounds the admin run-log stream's fallback.
+  headroom; BOOP-455). The resolved profile's deadline overrides that
+  value when it carries one (BOOP-538). The same resolved value rides
+  the env as `BOOP_JOB_DEADLINE_SECS` so the runner can budget its
+  remaining wall time, and it expires the per-Job token. The admin
+  run-log stream bounds its own fallback with the tenant's live
+  deadline and the run row's review number, not with the profile.
 - **Lifecycle:** `backoffLimit: 0` (QUB-102 — a failed Job stays
   failed; re-run via `boop runs rerun` or a new SHA),
   `activeDeadlineSeconds` (see Deadline above),
