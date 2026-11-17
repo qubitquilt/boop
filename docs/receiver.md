@@ -530,6 +530,19 @@ the Job object in Go per request (BOOP-21); per-tenant variation
 is data, not `__PLACEHOLDER__` substitution. What a review Job
 carries:
 
+- **The runner profile (BOOP-538).** A profile is the runner type as
+  data (`ADR-WORKFLOW-B-03`): the `profiles` table carries the name,
+  the token permissions, the repository scope, the enabled tool set,
+  the `engine` (`opencode`, the runner's embedded host), the Job
+  deadline and the resource class. The receiver resolves the profile
+  when it builds a Job, and an unknown profile name is refused at
+  resolution, not at Job create: the receiver does not build a Job it
+  cannot describe. One profile exists today, `review`, and it
+  reproduces today's behaviour exactly — the full-scope installation
+  token, the App private key mount, the standard deadline. The
+  credential questions are open (`ADR-WORKFLOW-B-03`, questions 2, 3
+  and 4), so nothing narrows a token, removes the App key mount, or
+  splits autofix into its own profile yet.
 - **Env:** `PR_OWNER`, `PR_REPO`, `PR_NUMBER`, `PR_HEAD_SHA`,
   `PR_BASE_REF`, `PR_PREVIOUS_HEAD_SHA` (from the PR payload);
   `GITHUB_APP_ID` (from `boop-secrets`);
@@ -640,6 +653,30 @@ cd apps/receiver
 make test     # go test ./...
 make vet      # go vet ./...
 ```
+
+### The DBOS spike (BOOP-521)
+
+`internal/workflow/spike` is a measurement, not a permanent second
+test suite. It runs the nine checks the Phase 1 engine rests on and
+writes the results to
+`docs/references/<date>-dbos-spike-results.md`, one row per check
+with the measured value and a PASS or a FAIL.
+
+The spike is opt-in, because the receiver's suite is already ten
+minutes of wall clock and the repo's speed discipline says every
+cost is flagged:
+
+```sh
+cd apps/receiver
+BOOP_DBUS_SPIKE=1 \
+BOOP_TEST_DATABASE_URL=postgres://boop:boop@localhost:5432/boop?sslmode=disable \
+  go test ./internal/workflow/spike/ -run TestDBOSSpike -count=1 -v
+```
+
+The run that produced the committed artifact is in
+[references/2026-11-16-dbos-spike-results.md](./references/2026-11-16-dbos-spike-results.md):
+ten of ten checks PASS, against a local Postgres 16.14 with DBOS
+`v1.8.0`.
 
 Coverage by file:
 

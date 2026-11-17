@@ -10,6 +10,46 @@ import "testing"
 // runtime class behind it excludes a node for nothing. The flag is
 // therefore one switch, and it is off by default.
 
+// TestBOOP566_IsolationOffLeavesThePodSpecAlone proves the default
+// install is unchanged: no runtime class, no node selection, so the
+// runner Job runs under the cluster's default runtime on any node.
+func TestBOOP566_IsolationOffLeavesThePodSpecAlone(t *testing.T) {
+	vars := boop345Vars()
+	job, err := buildJob(vars, "dev-tools")
+	if err != nil {
+		t.Fatalf("buildJob: %v", err)
+	}
+	spec := job.Spec.Template.Spec
+	if spec.RuntimeClassName != nil {
+		t.Fatalf("runtimeClassName = %q, want none while the isolation flag is off", *spec.RuntimeClassName)
+	}
+	if len(spec.NodeSelector) != 0 {
+		t.Fatalf("nodeSelector = %v, want none while the isolation flag is off", spec.NodeSelector)
+	}
+}
+
+// TestBOOP567_IsolationOnStampsTheRuntimeClassAndTheNodeSelection
+// proves the two land on the Job spec together.
+func TestBOOP567_IsolationOnStampsTheRuntimeClassAndTheNodeSelection(t *testing.T) {
+	vars := boop345Vars()
+	vars.RuntimeClass = DefaultIsolationRuntimeClass
+	vars.NodeSelector = map[string]string{"boop.qubitquilt.dev/gvisor": "true"}
+	job, err := buildJob(vars, "dev-tools")
+	if err != nil {
+		t.Fatalf("buildJob: %v", err)
+	}
+	spec := job.Spec.Template.Spec
+	if spec.RuntimeClassName == nil {
+		t.Fatal("runtimeClassName is missing while the isolation flag is on")
+	}
+	if *spec.RuntimeClassName != DefaultIsolationRuntimeClass {
+		t.Fatalf("runtimeClassName = %q, want %q", *spec.RuntimeClassName, DefaultIsolationRuntimeClass)
+	}
+	if spec.NodeSelector["boop.qubitquilt.dev/gvisor"] != "true" {
+		t.Fatalf("nodeSelector = %v, want the gvisor node label", spec.NodeSelector)
+	}
+}
+
 // TestBOOP566_TheIsolationFlagNeedsANodeSelection proves the flag
 // without a node selection is refused instead of parking every review.
 func TestBOOP566_TheIsolationFlagNeedsANodeSelection(t *testing.T) {
