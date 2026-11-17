@@ -2,9 +2,14 @@
 //
 // The dimension list is closed and the platform owns it. Two things
 // have to agree with the list: the runner's own evaluation contracts
-// (one per dimension) and the API's enum (the console's list of what
-// a tenant may pick). The API is a different language and a different
-// process, so the agreement is checked here, by reading the spec.
+// (one per dimension) and the console-side mirror of the list, which
+// is the styleguide's dimension table. The API's enum lands with the
+// criterion's API shape (BOOP-551), and the same test checks it
+// against this list when it does.
+//
+// The styleguide and the engine are in different files and different
+// processes, so the agreement has to be measured somewhere, and this
+// is where it is measured.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -76,6 +81,16 @@ test("the styleguide's dimension table is the engine's list", () => {
     styleguideDimensions().sort(),
     [...CRITERION_DIMENSIONS].sort(),
   );
+});
+
+test("the threshold bounds are the documented ones", () => {
+  // The policy is 0.5 to 0.95, with a default of 0.8 (BOOP-552, and
+  // ADR-WORKFLOW-B-04 decision 5). These are the documented values,
+  // not just values that agree with each other: changing all three
+  // would still pass a test that only compared them.
+  assert.equal(CRITERION_THRESHOLD_FLOOR, 0.5);
+  assert.equal(CRITERION_THRESHOLD_CEILING, 0.95);
+  assert.equal(DEFAULT_CRITERION_THRESHOLD, 0.8);
 });
 
 test("the threshold bounds hold the default", () => {

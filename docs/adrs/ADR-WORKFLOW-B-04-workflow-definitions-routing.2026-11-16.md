@@ -195,8 +195,11 @@ the engine evaluates. The dimension is what the engine reads and what a met
 answer means, so a dimension nobody can define an evaluation contract for
 is a dimension the engine cannot judge. The list lives in the runner
 (`apps/runner/src/lib/decisions/criteria.ts`), every dimension on it carries
-its contract, and the API's enum is checked against it by a contract test
-(`apps/runner/src/lib/decisions/criteria.test.ts`).
+its contract, and the console-side mirror of the list is the styleguide's
+dimension table. A contract test
+(`apps/runner/src/lib/decisions/criteria.test.ts`) checks the two lists
+against each other. The API's enum lands with the criterion's API shape
+(BOOP-551), and the same test checks it against the list when it does.
 
 The dimensions are `ticket-completion`, `code-correctness`, `change-clarity`,
 `context-readiness`, `review-coverage` and `finding-severity`.
@@ -215,6 +218,18 @@ the per-decision bars they come from:
   itself as unmet forever.
 - the default sits between them, and it is the value a criterion with no
   threshold of its own inherits.
+
+The bounds are enforced where a definition is read: the definition schema
+(`apps/runner/src/lib/definition.schema.ts`) reads the floor and the
+ceiling from the threshold table and refuses a threshold outside them, so a
+definition cannot carry one.
+
+**A criterion list holds one criterion per dimension.** The dimension is
+the criterion's identity, so a list that carried one twice would give two
+criteria the same key and the same test id in the console. The definition
+schema refuses such a list at the input boundary, and the console's
+acceptance strip numbers a repeated dimension so that a caller which
+bypasses the schema still gets rows that do not collide.
 
 **What the tenant may not change.** The dimension, the stage structure, and
 the wording of a platform-owned criterion. A criterion the platform owns is

@@ -24,6 +24,10 @@ import {
   CRITERION_DIMENSIONS,
   isCriterionDimension,
 } from "./decisions/criteria.ts";
+import {
+  CRITERION_THRESHOLD_CEILING,
+  CRITERION_THRESHOLD_FLOOR,
+} from "./decisions/policy.ts";
 
 /**
  * The three decision primitives a criterion may use.
@@ -76,13 +80,23 @@ const TokenSchema = z
   );
 
 /**
- * A threshold: a probability in (0, 1].
+ * A threshold: a probability inside the tenant's bounds.
  *
- * Zero is excluded on purpose. A threshold of zero accepts every
- * answer, including "the provider said nothing", and a gate that
- * accepts everything is not a gate.
+ * The bounds are the tenant's (BOOP-552): a criterion's threshold is
+ * between the floor and the ceiling, and a criterion that carries none
+ * inherits the default of 0.8. The bounds live in the runner's
+ * threshold table (`decisions/policy.ts`), and the schema reads them
+ * from there, so the two cannot drift.
+ *
+ * The floor is there on purpose: a threshold below it accepts more
+ * than it rejects, and a gate that accepts everything is not a gate.
+ * The ceiling is there for the same reason the other way: a gate at
+ * 0.99 never fires on a real answer.
  */
-const ThresholdSchema = z.number().gt(0).lte(1);
+const ThresholdSchema = z
+  .number()
+  .min(CRITERION_THRESHOLD_FLOOR)
+  .max(CRITERION_THRESHOLD_CEILING);
 
 /**
  * The units Go's duration parser reads, in nanoseconds.
@@ -274,6 +288,37 @@ export const CriterionSchema = z
   });
 
 /**
+ * A criteria list: one criterion per dimension.
+ *
+ * The dimension vocabulary is closed and every dimension carries one
+ * evaluation contract, so two criteria on the same dimension are two
+ * questions judged against the same contract. That is a mistake, and
+ * it is a mistake the console could not render: the dimension is the
+ * criterion's identity there, and two criteria sharing it would share
+ * a key and a test id.
+ *
+ * The rule is enforced here, at the input boundary, so it holds for
+ * every reader of a definition: the contract test and the runner's
+ * own reader both refuse a list that carries a dimension twice.
+ */
+const CriteriaListSchema = z
+  .array(CriterionSchema)
+  .min(1)
+  .superRefine((criteria, ctx) => {
+    const seen = new Set<string>();
+    for (const [index, criterion] of criteria.entries()) {
+      if (seen.has(criterion.dimension)) {
+        ctx.addIssue({
+          code: "custom",
+          path: [index, "dimension"],
+          message: `the dimension ${criterion.dimension} appears twice; a criterion list holds one criterion per dimension`,
+        });
+      }
+      seen.add(criterion.dimension);
+    }
+  });
+
+/**
  * The workflow's goal: what the run delivers and how it is judged.
  *
  * The deliverable is the receiver's field (it names what the run
@@ -284,7 +329,7 @@ export const GoalSchema = z.strictObject({
   deliverable: TokenSchema,
   /** The workflow's default criterion threshold. */
   threshold: ThresholdSchema.optional(),
-  criteria: z.array(CriterionSchema).min(1),
+  criteria: CriteriaListSchema,
 });
 
 /**
@@ -294,7 +339,7 @@ export const GoalSchema = z.strictObject({
  */
 const StageGoalSchema = z.object({
   threshold: ThresholdSchema.optional(),
-  criteria: z.array(CriterionSchema).min(1),
+  criteria: CriteriaListSchema,
 });
 
 /** A stage's retry budget. */
@@ -353,7 +398,7 @@ export const StageSchema = z.strictObject({
    * deterministic check is the gate. A mechanical stage (mode
    * `mechanical`) usually has none.
    */
-  outcome: z.array(CriterionSchema).optional(),
+  outcome: CriteriaListSchema.optional(),
   /** The stage's retry budget. */
   retry: RetrySchema.optional(),
   /**

@@ -601,6 +601,14 @@ compares the confidence with the threshold itself, so a caller cannot
 render a met criterion the number does not support. A criterion that was
 not measured says so; it is not a criterion that failed.
 
+**The dimension is the criterion's identity.** A criterion list holds one
+criterion per dimension: the definition schema refuses a list that carries
+one twice, because two criteria sharing a dimension would share a React key
+and a test id. The strip numbers a repeated dimension, so a caller that
+bypasses the schema still gets rows that do not collide, and the label map
+it reads is frozen, because a caller that could write to it would change
+what every strip on the page renders.
+
 **The bounds are the platform's.** A tenant may set a criterion's threshold
 between 0.5 and 0.95, and a criterion that carries no threshold of its own
 inherits 0.8. The dimension, the stage structure and the wording of a
