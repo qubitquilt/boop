@@ -1217,18 +1217,21 @@ apps/runner/
 │       │   ├── auth.ts             # mintInstallationToken, makeOctokit, cleanupPriorReview
 │       │   ├── comments.ts         # postStatus, postReview, postInlineComments, renderInitialStatusBody
 │       │   └── markers.ts          # boop-state / boop-review-id / boop-head-sha / boop-checkpoint / boop-inline markers
+│       ├── definition.ts            # BOOP-535 the runner's half of a workflow definition: the stage fields, the digest, the threshold order
+│       ├── definition.schema.ts     # BOOP-535 the schema itself: the zod shapes and the rules that hold across a document
+│       ├── definition.contract.test.ts # BOOP-535 the contract test: every definition under workflows/ passes the schema
 │       ├── static_analysis.ts      # BOOP-363 mechanical static-analysis pass (tsc/eslint/oxlint on the changed files, fail-soft)
 │       ├── ste-lint.ts             # mechanical STE linter (drift detection)
 │       ├── ste-lint-agent.ts       # dedicated polisher prompt builder
 │       ├── ste-lint-runner.ts      # adaptive loop driver for the polisher
 │       └── artifacts.ts            # BOOP-19 artifact capture + RustFS presign upload
-├── package.json                    # @octokit/rest, @opencode/sdk 2.2.7, @opencode/plugin 2.2.7, zod 4.6.7, gpt-tokenizer ^4.1.0, jsonwebtoken
+├── package.json                    # @octokit/rest, @opencode/sdk 2.2.7, @opencode/plugin 2.2.7, zod 4.6.7, gpt-tokenizer ^4.1.0, jsonwebtoken, yaml 2.9.1
 ├── tsconfig.json                   # strict + noUncheckedIndexedAccess + allowImportingTsExtensions
 ├── Dockerfile                      # 5-stage build (tokenade 2.0.9, node 26.12.0, bun 1.3.14, BOOP-9 toolchains python/go/jdk/rust, build, runtime); build = bun install --frozen-lockfile + bun x tsc + npm prune --production --ignore-scripts
 └── Makefile                        # install / typecheck / build / test / docker
 ```
 
-The suite holds 127 `*.test.ts` files — 111 under `src/`, 16 under
+The suite holds 158 `*.test.ts` files — 140 under `src/`, 18 under
 `scripts/` (see [Tests](#tests)). One sibling test per module is
 the pattern, with two known gaps: `src/lib/prompt_parts.ts` and
 `src/lib/slots.ts` have no sibling test yet (their coverage is
@@ -1260,6 +1263,7 @@ into the type-checker.
 | `zod` 4.6.7              | Pinned. Request-shape validation for the tool schemas (`lib/tools.ts`); also converted to JSON Schema for the host.                                                                                                                                                                                      |
 | `gpt-tokenizer`          | BPE prompt-token estimates logged per call (`openrouter/tokens.ts`, o200k_base) so an operator can triage an oversized prompt pre-flight.                                                                                                                                                                |
 | `jsonwebtoken`           | Mint the App JWT for installation-token exchange.                                                                                                                                                                                                                                                        |
+| `yaml` 2.9.1             | Pinned. Parses the workflow definitions (BOOP-535): the runner reads the stage-level half of the document.                                                                                                                                                                                               |
 
 Node 26 required (the runner image's runtime; `make test` runs against it).
 
@@ -2243,6 +2247,55 @@ did not finish. The recorded verdicts live on `state.stageVerdicts`. The contrac
 The decision knob reaching the runner is a Job-template env var, not a
 receiver change — the same idiom as `BOOP_VALIDATE_ENABLED` and
 `BOOP_STE_LINT_ENABLED`.
+
+## The workflow definition reader (BOOP-535)
+
+A workflow definition is a YAML document the receiver and the runner
+both read, and they read different halves of it. The runner reads the
+stage-level fields: the stage list, each stage's outcome criteria, its
+retry budget, its rewind target, its deliverable and its dispatch and
+signal. The receiver reads the workflow-level fields: the id, the
+version, the runner profile, the entry, the deadline, the goal's
+deliverable and the dispatch entries.
+
+The split is
+[ADR-WORKFLOW-B-04](./adrs/ADR-WORKFLOW-B-04-workflow-definitions-routing.2026-11-16.md)
+decision 2: the runner interprets a definition's stages, and the
+receiver holds the workflow's position in time. One engine, two views
+of one document.
+
+`lib/definition.ts` is the runner's half and `lib/definition.schema.ts`
+is the schema itself: the zod shapes and the rules that hold across a
+document. The schema's own README is `workflows/README.md`, next to
+the definitions, and the contract test
+(`lib/definition.contract.test.ts`) validates every document in that
+directory, so a malformed definition fails the build rather than a Job.
+
+**The reader is lenient about the other side's fields.**
+`readStageFields` strips the workflow-level fields, so a definition
+carrying a malformed one still runs. The runner is not the component
+that fails on those fields: the receiver is, and the contract test
+catches them before either side sees the file.
+
+**The threshold default is the runner's.** A criterion's threshold is
+its own, then the workflow's, then `DEFAULT_CRITERION_THRESHOLD` (0.8)
+from `lib/decisions/policy.ts` — the same table the per-decision bars
+live in. The schema carries no default: a threshold is a calibration
+knob, and calibration belongs where an operator can read it and later
+tune it against the recorded decision rows.
+
+**The digest is over the bytes.** `definitionDigest` is the sha256 of
+the definition's bytes in hex, and the receiver computes the same
+value in Go. The two implementations are pinned to the same expected
+digest by their tests, so a change to either one that moves the digest
+breaks a test on the other side.
+
+**Nothing carries a definition to a Job yet.** The reader takes bytes,
+and the mechanism that delivers them (a per-Job ConfigMap, like the
+tenant BYOK and provider Secrets, or a mounted one) is still open in
+ADR-WORKFLOW-B-04. No Job carries a definition today, and the
+receiver's own stage walk is still the compiled one, so the runner's
+behaviour does not change with this reader.
 
 ## Prompt construction (`buildBoopPrompt`)
 
