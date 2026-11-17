@@ -178,6 +178,21 @@ type Config struct {
 	// the other decides whether the pod runs under a userspace
 	// kernel.
 	Isolation IsolationConfig
+	// OrchestratorDBOS is the durable orchestrator's platform switch
+	// (BOOP-523). It is off by default, so the receiver behaves
+	// exactly as it does today until someone turns it on: no DBOS
+	// context, no drain, no change to the boot sequence.
+	//
+	// It is an environment variable and not a row in the
+	// feature_flags table. That table has no platform scope, and
+	// the receiver reads its environment once at boot, which is
+	// where a switch like this belongs: a value that is missing or
+	// wrong fails the boot loudly rather than the first delivery.
+	//
+	// The plan calls the flag `orchestrator_dbos`; the environment
+	// variable carries the receiver's `BOOP_` prefix like every
+	// other setting here.
+	OrchestratorDBOS bool
 	// Free-signup PoC (BOOP-23 legacy onboarding): the
 	// platform App's own OAuth surface, stamped onto every
 	// legacy-onboarded tenant row. Stock GitHub never
@@ -331,6 +346,20 @@ type runReader interface {
 	GetRun(ctx context.Context, id string) (store.Run, error)
 }
 
+// SystemDatabaseProbe reports whether the durable orchestrator's
+// system database answers (BOOP-523).
+//
+// The interface lives here so the dependency points one way: the
+// orchestrator package implements it, and this package never imports
+// that one. The health check calls it, and the receiver's main
+// attaches the orchestrator to the handler once it has started.
+type SystemDatabaseProbe interface {
+	// SystemDatabaseReachable returns nil when the system database
+	// answered a query, and an error describing what went wrong
+	// when it did not.
+	SystemDatabaseReachable(ctx context.Context) error
+}
+
 type Handler struct {
 	cfg      Config
 	logger   *slog.Logger
@@ -369,6 +398,13 @@ type Handler struct {
 	// pendingReads; a faulting reader pins the fail-closed arms
 	// without closing the database the handler's other reads share.
 	runReads runReader
+	// systemDatabaseProbe is the durable orchestrator's system
+	// database probe (BOOP-523). It is nil when the orchestrator is
+	// off, which is the default, and the deep health check then
+	// reports the system database as disabled rather than as
+	// reachable. Set through SetSystemDatabaseProbe, once, after the
+	// orchestrator starts and before the HTTP server does.
+	systemDatabaseProbe SystemDatabaseProbe
 	// sessions mints the BOOP-23 / BOOP-24 session
 	// JWTs. Must be the same instance the auth package's
 	// handlers + middleware hold: the logout revocation
@@ -610,6 +646,19 @@ func NewHandler(cfg Config, ghClient ghClientAPI, logger *slog.Logger) (*Handler
 	return h, nil
 }
 
+// SetSystemDatabaseProbe attaches the durable orchestrator's
+// system-database probe to the deep health check.
+//
+// It is called once, after the orchestrator's context is created and
+// before the HTTP server starts. The order is not arbitrary: the
+// orchestrator's context is created after the receiver's store
+// (BOOP-523), so the probe exists only once the handler does, and
+// the health check has to be able to answer before the first request
+// arrives.
+func (h *Handler) SetSystemDatabaseProbe(probe SystemDatabaseProbe) {
+	h.systemDatabaseProbe = probe
+}
+
 func (h *Handler) Health(w http.ResponseWriter, r *http.Request) {
 	// /health?deep=1 runs the store's deep check (Postgres
 	// table-count probe) and
@@ -660,13 +709,31 @@ func (h *Handler) deepHealth(w http.ResponseWriter, r *http.Request) {
 		status = "fail"
 		httpStatus = http.StatusServiceUnavailable
 	}
+	// BOOP-523: the orchestrator's system database. The receiver
+	// cannot orchestrate a review without it, so an unreachable
+	// system database is a failed deep check rather than a note.
+	// With the orchestrator off there is no system database to
+	// reach, and the field says so instead of claiming a success
+	// that was never measured.
+	systemDatabase := "disabled"
+	if h.systemDatabaseProbe != nil {
+		if err := h.systemDatabaseProbe.SystemDatabaseReachable(r.Context()); err != nil {
+			h.logger.Warn("deepHealth: the orchestrator's system database did not answer", "err", err)
+			systemDatabase = "unreachable"
+			status = "fail"
+			httpStatus = http.StatusServiceUnavailable
+		} else {
+			systemDatabase = "reachable"
+		}
+	}
 	body := map[string]any{
-		"status":         status,
-		"quick_check":    result,
-		"runs":           stats.Runs,
-		"telemetry":      stats.Telemetry,
-		"file_bytes":     stats.FileBytes,
-		"freelist_pages": stats.FreelistCount,
+		"status":          status,
+		"quick_check":     result,
+		"runs":            stats.Runs,
+		"telemetry":       stats.Telemetry,
+		"file_bytes":      stats.FileBytes,
+		"freelist_pages":  stats.FreelistCount,
+		"system_database": systemDatabase,
 	}
 	buf, _ := json.Marshal(body)
 	w.WriteHeader(httpStatus)
