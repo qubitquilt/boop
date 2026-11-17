@@ -240,6 +240,7 @@ func (s *Store) ListStuckRuns(ctx context.Context, olderThan time.Duration, limi
 			failure_class, last_heartbeat_at,
 			COALESCE(parent_run_id, ''), COALESCE(superseded_by_id, ''),
 			COALESCE(tenant_id, ''),
+			COALESCE(workflow_id, ''), facet, attempt,
 			created_at, updated_at
 		FROM runs
 		WHERE status = 'running'

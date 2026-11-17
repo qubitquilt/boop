@@ -143,7 +143,7 @@ A footer (added by the runner, not by the skill) reads:
 
 > <sub>Posted by [BoopPr](https://booppr.com) ·
 > [PR `a1b2c3d`](https://app.booppr.com/t/acme/prs/acme/boop/42) ·
-> [review #2](https://app.booppr.com/t/acme/runs/boop-acme-boop-42-a1b2c3d) ·
+> [review #2](https://app.booppr.com/t/acme/runs/boop-review-acme-boop-a1b2c3d5e) ·
 > good boy powered</sub>
 
 The PR label links the tenant PR view and the review label links the

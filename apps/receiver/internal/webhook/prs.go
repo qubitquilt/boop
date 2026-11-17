@@ -350,7 +350,8 @@ func (h *Handler) TenantOnDemandReview(w http.ResponseWriter, r *http.Request) {
 	// readable) or finished. A finished Job is what
 	// BOOP-126 exists for: the tenant deliberately
 	// re-reviews the same SHA as a lineage re-run —
-	// a -r{N} Job name at CountRerunJobsForSHA + 1,
+	// an attempt number one past the runs already recorded for
+	// the coordinate (BOOP-522),
 	// parent_run_id anchored on the prior run. The
 	// webhook path's dedupe is untouched: an
 	// incoming pull_request event for a reviewed SHA
@@ -360,7 +361,10 @@ func (h *Handler) TenantOnDemandReview(w http.ResponseWriter, r *http.Request) {
 	// claimJobSlot — it returns the slot status so
 	// this handler renders its own shape.
 	delivery := fmt.Sprintf("on-demand-%s-%s-%s-%d-%d", tenantID, owner, repo, number, userID)
-	jobName := store.BuildJobName(owner, repo, number, headSHA)
+	// BOOP-522: the run identity. The tenant is part of it, so two
+	// tenants on one GitHub org asking for the same pull request
+	// are two runs.
+	jobName := store.BuildJobName(reviewIdentity(tenantID, owner, repo, number, headSHA, 0))
 	priorRunID := ""
 	isRerun := false
 	switch slot := h.checkJobSlot(r.Context(), jobName); slot {
@@ -371,8 +375,10 @@ func (h *Handler) TenantOnDemandReview(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	case jobSlotSucceeded:
-		sha7 := store.ShortSHA(headSHA)
-		count, cerr := h.store.CountRerunJobsForSHA(r.Context(), owner, repo, number, sha7)
+		// BOOP-522: the re-run takes the next attempt for this
+		// coordinate, so its identity and its Job name differ from
+		// the canonical run's.
+		count, cerr := h.store.CountRunsForCoordinate(r.Context(), tenantID, owner, repo, number, reviewFacet)
 		if cerr != nil {
 			h.logger.Warn("on-demand rerun count", "tenant", tenantID, "pr", fmt.Sprintf("%s/%s#%d", owner, repo, number), "err", cerr)
 			http.Error(w, "store error", http.StatusInternalServerError)
@@ -380,7 +386,7 @@ func (h *Handler) TenantOnDemandReview(w http.ResponseWriter, r *http.Request) {
 		}
 		priorRunID = jobName
 		isRerun = true
-		jobName = store.BuildRerunJobName(owner, repo, number, headSHA, count+1)
+		jobName = store.BuildJobName(reviewIdentity(tenantID, owner, repo, number, headSHA, count))
 	case jobSlotError:
 		http.Error(w, "kube error", http.StatusInternalServerError)
 		return

@@ -145,12 +145,12 @@ boop runs list --owner qubitquilt --repo boop --json | jq '.runs[-1]'
 ### `boop runs get <run-id>`
 
 Show a single run by id (the K8s Job name, e.g.
-`boop-qubitquilt-boop-42-a1b2c3d`) plus its telemetry. Uses the
+`boop-review-qubitquilt-boop-a1b2c3d5e`) plus its telemetry. Uses the
 dedicated `GET /api/runs/{id}` endpoint (not a client-side filter).
 
 ```sh
-boop runs get boop-qubitquilt-boop-42-a1b2c3d
-boop runs get boop-qubitquilt-boop-42-a1b2c3d --json
+boop runs get boop-review-qubitquilt-boop-a1b2c3d5e
+boop runs get boop-review-qubitquilt-boop-a1b2c3d5e --json
 ```
 
 ### `boop runs rerun <run-id>`
@@ -162,8 +162,8 @@ the runner token. POST requests for rerun are retried on
 transient 5xx errors.
 
 ```sh
-boop runs rerun boop-qubitquilt-boop-42-a1b2c3d --reason "fixed the lint failure"
-boop runs rerun boop-qubitquilt-boop-42-a1b2c3d --reason "retry after infra flap" --yes
+boop runs rerun boop-review-qubitquilt-boop-a1b2c3d5e --reason "fixed the lint failure"
+boop runs rerun boop-review-qubitquilt-boop-a1b2c3d5e --reason "retry after infra flap" --yes
 ```
 
 ### `boop stats`

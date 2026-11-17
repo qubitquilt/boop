@@ -96,7 +96,7 @@ func newBOOP377FixtureWithRun(t *testing.T, jobStatus string, runStatus store.Ru
 	// The prior run row, matching the Job the kube fake serves.
 	now := time.Now().UTC()
 	if _, err := st.UpsertRun(ctx, store.Run{
-		ID: "boop-acme-boop-7-aaaaaaa", Owner: "acme", Repo: "boop", PRNumber: 7,
+		ID: boop377Canonical, Owner: "acme", Repo: "boop", PRNumber: 7,
 		CommitSHA: "aaaaaaa1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 		Status:    runStatus,
 		StartedAt: now, CreatedAt: now, UpdatedAt: now, TenantID: "acme",
@@ -110,7 +110,7 @@ func newBOOP377FixtureWithRun(t *testing.T, jobStatus string, runStatus store.Ru
 	kube := fake.NewSimpleClientset()
 	if jobStatus != "none" {
 		orig := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{
-			Name: "boop-acme-boop-7-aaaaaaa", Namespace: "dev-tools",
+			Name: boop377Canonical, Namespace: "dev-tools",
 		}}
 		if jobStatus == "succeeded" {
 			orig.Status = batchv1.JobStatus{Succeeded: 1}
@@ -176,16 +176,16 @@ func TestBOOP510_OnDemandRerunWhenPriorJobGone(t *testing.T) {
 	if body["status"] != "rerun" {
 		t.Errorf("status = %v, want rerun", body["status"])
 	}
-	if body["run_id"] != "boop-acme-boop-7-aaaaaaa-r1" {
+	if body["run_id"] != boop377Attempt(1) {
 		t.Errorf("run_id = %v, want the -r1 name", body["run_id"])
 	}
 
 	// The new run row carries parent_run_id anchored on the prior.
-	got, err := st.GetRun(context.Background(), "boop-acme-boop-7-aaaaaaa-r1")
+	got, err := st.GetRun(context.Background(), boop377Attempt(1))
 	if err != nil {
 		t.Fatalf("rerun row: %v", err)
 	}
-	if got.ParentRunID != "boop-acme-boop-7-aaaaaaa" {
+	if got.ParentRunID != boop377Canonical {
 		t.Errorf("parent_run_id = %q, want the prior run", got.ParentRunID)
 	}
 
@@ -204,7 +204,7 @@ func TestBOOP510_OnDemandRerunWhenPriorJobGone(t *testing.T) {
 		if err := json.Unmarshal([]byte(e.Details), &d); err != nil {
 			t.Fatalf("audit details: %v", err)
 		}
-		if d["rerun"] == true && d["prior_run"] == "boop-acme-boop-7-aaaaaaa" {
+		if d["rerun"] == true && d["prior_run"] == boop377Canonical {
 			audited = true
 		}
 	}
@@ -229,10 +229,10 @@ func TestBOOP510_RunningRowKeepsTheCanonicalName(t *testing.T) {
 	if body["status"] != "queued" {
 		t.Errorf("status = %v, want queued (no rerun for a running row)", body["status"])
 	}
-	if body["run_id"] != "boop-acme-boop-7-aaaaaaa" {
+	if body["run_id"] != boop377Canonical {
 		t.Errorf("run_id = %v, want the canonical name", body["run_id"])
 	}
-	got, err := st.GetRun(context.Background(), "boop-acme-boop-7-aaaaaaa")
+	got, err := st.GetRun(context.Background(), boop377Canonical)
 	if err != nil {
 		t.Fatalf("canonical row: %v", err)
 	}
@@ -253,16 +253,16 @@ func TestBOOP377_RereviewSucceededSHA(t *testing.T) {
 	if body["status"] != "rerun" {
 		t.Errorf("status = %v, want rerun", body["status"])
 	}
-	if body["run_id"] != "boop-acme-boop-7-aaaaaaa-r1" {
+	if body["run_id"] != boop377Attempt(1) {
 		t.Errorf("run_id = %v, want the -r1 name", body["run_id"])
 	}
 
 	// The new run row carries parent_run_id anchored on the prior.
-	got, err := st.GetRun(context.Background(), "boop-acme-boop-7-aaaaaaa-r1")
+	got, err := st.GetRun(context.Background(), boop377Attempt(1))
 	if err != nil {
 		t.Fatalf("rerun row: %v", err)
 	}
-	if got.ParentRunID != "boop-acme-boop-7-aaaaaaa" {
+	if got.ParentRunID != boop377Canonical {
 		t.Errorf("parent_run_id = %q, want the prior run", got.ParentRunID)
 	}
 
@@ -280,7 +280,7 @@ func TestBOOP377_RereviewSucceededSHA(t *testing.T) {
 		if err := json.Unmarshal([]byte(e.Details), &d); err != nil {
 			t.Fatalf("audit details: %v", err)
 		}
-		if d["rerun"] == true && d["prior_run"] == "boop-acme-boop-7-aaaaaaa" {
+		if d["rerun"] == true && d["prior_run"] == boop377Canonical {
 			found = true
 		}
 	}
@@ -291,7 +291,7 @@ func TestBOOP377_RereviewSucceededSHA(t *testing.T) {
 	// A second re-review takes the -r2 slot: re-runs coexist
 	// instead of colliding on a name.
 	code, body = boop377Post(t, srv, token)
-	if code != http.StatusAccepted || body["run_id"] != "boop-acme-boop-7-aaaaaaa-r2" {
+	if code != http.StatusAccepted || body["run_id"] != boop377Attempt(2) {
 		t.Errorf("second re-review = %d/%v, want 202/-r2", code, body["run_id"])
 	}
 }
@@ -316,4 +316,16 @@ func TestBOOP377_UnauthenticatedIs401(t *testing.T) {
 	if code != http.StatusUnauthorized {
 		t.Errorf("status = %d, want 401", code)
 	}
+}
+
+// boop377Canonical is the canonical run id of the fixture's prior
+// run: the run identity's canonical attempt (BOOP-522). The prior
+// run's id is not an arbitrary string any more: it is the identity
+// the receiver computes, so the on-demand path finds it.
+var boop377Canonical = reviewJobName("acme", "acme", "boop", 7, "aaaaaaa1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 0)
+
+// boop377Attempt is the id of the re-review that takes the given
+// attempt.
+func boop377Attempt(attempt int) string {
+	return reviewJobName("acme", "acme", "boop", 7, "aaaaaaa1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", attempt)
 }

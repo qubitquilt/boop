@@ -34,6 +34,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -154,14 +155,23 @@ func (h *Handler) rerunPreview(w http.ResponseWriter, r *http.Request, legacyCon
 	if telem.Model != "" {
 		preview.Prior.Model = telem.Model
 	}
-	sha7 := store.ShortSHA(prior.CommitSHA)
-	count, err := h.store.CountRerunJobsForSHA(r.Context(), prior.Owner, prior.Repo, prior.PRNumber, sha7)
+	// BOOP-522: the proposed name is the identity the re-run would
+	// take: the same run, with the next attempt for its coordinate.
+	count, err := h.store.CountRunsForCoordinate(r.Context(), prior.TenantID, prior.Owner, prior.Repo, prior.PRNumber, store.FacetOrDefault(prior.Facet))
 	if err != nil {
 		h.logger.Warn("rerun preview count", "run", id, "err", err)
 		http.Error(w, "store error", http.StatusInternalServerError)
 		return
 	}
-	newName := store.BuildRerunJobName(prior.Owner, prior.Repo, prior.PRNumber, sha7, count+1)
+	newName := store.BuildJobName(store.JobIdentity{
+		TenantID: prior.TenantID,
+		Facet:    store.FacetOrDefault(prior.Facet),
+		Owner:    prior.Owner,
+		Repo:     prior.Repo,
+		Anchor:   strconv.Itoa(prior.PRNumber),
+		SHA:      prior.CommitSHA,
+		Attempt:  count,
+	})
 	preview.New = rerunPreviewRun{
 		RunID:   newName,
 		JobName: newName,
@@ -466,7 +476,6 @@ func (h *Handler) CreateRerunJob(ctx context.Context, prior store.Run, reason st
 				"prior", prior.ID, "tenant", tenant.ID, "installation", prior.InstallationID)
 		}
 	}
-	sha7 := store.ShortSHA(prior.CommitSHA)
 	// EH-008: the count + insert has a TOCTOU race
 	// when two re-runs of the same prior race. We
 	// retry with count+1 when the store's UNIQUE
@@ -476,11 +485,21 @@ func (h *Handler) CreateRerunJob(ctx context.Context, prior store.Run, reason st
 	const maxRerunAttempts = 8
 	var newName string
 	for attempt := 0; attempt < maxRerunAttempts; attempt++ {
-		count, err := h.store.CountRerunJobsForSHA(ctx, prior.Owner, prior.Repo, prior.PRNumber, sha7)
+		// BOOP-522: the attempt is the count of the runs already
+		// recorded for this coordinate.
+		count, err := h.store.CountRunsForCoordinate(ctx, prior.TenantID, prior.Owner, prior.Repo, prior.PRNumber, store.FacetOrDefault(prior.Facet))
 		if err != nil {
 			return "", fmt.Errorf("count reruns: %w", err)
 		}
-		newName = store.BuildRerunJobName(prior.Owner, prior.Repo, prior.PRNumber, sha7, count+1)
+		newName = store.BuildJobName(store.JobIdentity{
+			TenantID: prior.TenantID,
+			Facet:    store.FacetOrDefault(prior.Facet),
+			Owner:    prior.Owner,
+			Repo:     prior.Repo,
+			Anchor:   strconv.Itoa(prior.PRNumber),
+			SHA:      prior.CommitSHA,
+			Attempt:  count,
+		})
 		_, err = h.store.CreateRerun(ctx, store.Run{
 			ID:             newName,
 			Owner:          prior.Owner,
@@ -495,6 +514,10 @@ func (h *Handler) CreateRerunJob(ctx context.Context, prior store.Run, reason st
 			Status:         store.StatusPending,
 			StartedAt:      time.Now().UTC(),
 			ParentRunID:    prior.ID,
+			// BOOP-522: the re-run records the facet it ran under
+			// and the attempt it took.
+			Facet:   store.FacetOrDefault(prior.Facet),
+			Attempt: count,
 		}, prior.ID)
 		if err == nil {
 			break

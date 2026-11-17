@@ -1344,34 +1344,36 @@ func TestGetRun_UnknownReturnsErrUnknownRun(t *testing.T) {
 	}
 }
 
-// QUB-110: CountRerunJobsForSHA returns 0 for a fresh
-// head SHA and increments as re-runs land. The -r{n}
-// suffix is what makes the count work — a Job name
-// without the suffix (the original) does not match.
-func TestCountRerunJobsForSHA_IncrementsOnReruns(t *testing.T) {
+// QUB-110: the coordinate count returns 0 for a fresh
+// pull request and increments as the pull request's runs
+// land. BOOP-522 moved the count off the run id's suffix
+// and onto the coordinate's columns, so the count is a
+// query over the runs rather than a match against a name
+// prefix.
+func TestCountRunsForCoordinate_IncrementsWithTheRuns(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
-	original := "boop-a-b-1-aaaaaaa"
+	original := "boop-review-a-b-1-aaaaaaa"
 	if _, err := s.UpsertRun(ctx, sampleRun(original, "a", "b", 1, "aaaaaaa", StatusSucceeded, time.Now())); err != nil {
 		t.Fatalf("upsert original: %v", err)
 	}
-	got, err := s.CountRerunJobsForSHA(ctx, "a", "b", 1, "aaaaaaa")
+	got, err := s.CountRunsForCoordinate(ctx, "", "a", "b", 1, ProfileReview)
 	if err != nil {
 		t.Fatalf("count: %v", err)
 	}
-	if got != 0 {
-		t.Errorf("count = %d, want 0 (no reruns yet)", got)
+	if got != 1 {
+		t.Errorf("count = %d, want 1 (the original run)", got)
 	}
 	if _, err := s.UpsertRun(ctx, Run{
-		ID: "boop-a-b-1-aaaaaaa-r1", Owner: "a", Repo: "b", PRNumber: 1,
+		ID: "boop-review-a-b-1-aaaaaaa-r1", Owner: "a", Repo: "b", PRNumber: 1,
 		CommitSHA: "aaaaaaa", BaseRef: "main", Status: StatusSucceeded,
 		StartedAt: time.Now().UTC(),
 	}); err != nil {
 		t.Fatalf("upsert r1: %v", err)
 	}
-	got, _ = s.CountRerunJobsForSHA(ctx, "a", "b", 1, "aaaaaaa")
-	if got != 1 {
-		t.Errorf("count = %d, want 1", got)
+	got, _ = s.CountRunsForCoordinate(ctx, "", "a", "b", 1, ProfileReview)
+	if got != 2 {
+		t.Errorf("count = %d, want 2", got)
 	}
 }
 
