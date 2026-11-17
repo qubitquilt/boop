@@ -381,7 +381,6 @@ func TestSubmitJobCoreRollsBackOnSecretFailure(t *testing.T) {
 		baseRef:        "main",
 		reason:         "pull_request.opened",
 		installationID: 999,
-		reviewNumber:   1,
 		// The tenant resolution needs a verified id; without
 		// one the delivery is refused before buildJob and this
 		// test would pass for the wrong reason.
@@ -445,7 +444,6 @@ func TestSubmitJobCoreWritesTheKeySecret(t *testing.T) {
 		baseRef:          "main",
 		reason:           "pull_request.opened",
 		installationID:   999,
-		reviewNumber:     1,
 		verifiedTenantID: "acme",
 	}); err != nil {
 		t.Fatalf("submitJobCore: %v", err)
@@ -537,7 +535,6 @@ func TestSubmitJobCoreWithNoTenantKeyStaysOnPlatformMount(t *testing.T) {
 		baseRef:          "main",
 		reason:           "pull_request.opened",
 		installationID:   999,
-		reviewNumber:     1,
 		verifiedTenantID: "acme",
 	}); err != nil {
 		t.Fatalf("submitJobCore: %v", err)

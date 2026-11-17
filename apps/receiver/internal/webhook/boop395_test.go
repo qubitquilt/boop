@@ -201,7 +201,6 @@ func TestSubmitJob_AcquiresOnboardingLeaseInTargetNamespace(t *testing.T) {
 		baseRef:          "main",
 		reason:           "pull_request.opened",
 		installationID:   installID,
-		reviewNumber:     1,
 		verifiedTenantID: tenantID,
 	})
 	if ok {
@@ -268,7 +267,6 @@ func TestSubmitJob_CreatesReviewJobInTargetNamespace(t *testing.T) {
 		baseRef:          "main",
 		reason:           "pull_request.opened",
 		installationID:   installID,
-		reviewNumber:     1,
 		verifiedTenantID: tenantID,
 	})
 	if err != nil {

@@ -45,7 +45,6 @@ func TestBOOP510_GatesRunBeforeTheRerunGuard(t *testing.T) {
 		baseRef:          "main",
 		reason:           "pull_request.opened",
 		installationID:   42,
-		reviewNumber:     2,
 		verifiedTenantID: "acme",
 	})
 	if err != nil {
