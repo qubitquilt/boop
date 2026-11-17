@@ -117,6 +117,47 @@ func (s *Store) GetPendingReview(ctx context.Context, owner, repo string, prNumb
 	return p, nil
 }
 
+// ListPendingReviewsForRepo returns the PRs with work waiting for this
+// repository, oldest request first. The queue drain uses it to start
+// exactly one review when the per-repo Lease frees: one row per PR
+// coalesces a burst, and the order makes the longest-waiting PR go
+// first. An empty result means nothing is queued.
+func (s *Store) ListPendingReviewsForRepo(ctx context.Context, owner, repo string) ([]PendingReview, error) {
+	if owner == "" || repo == "" {
+		return nil, ErrEmptyPendingReviewKey
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT COALESCE(tenant_id, ''), owner, repo, pr_number, head_sha,
+			base_ref, installation_id, requested_at
+		FROM pr_pending_reviews
+		WHERE owner = $1 AND repo = $2
+		ORDER BY requested_at ASC
+	`, owner, repo)
+	if err != nil {
+		return nil, fmt.Errorf("store: list pending reviews: %w", err)
+	}
+	defer rows.Close()
+	out := make([]PendingReview, 0)
+	for rows.Next() {
+		var p PendingReview
+		var requestedAt sql.NullTime
+		if err := rows.Scan(
+			&p.TenantID, &p.Owner, &p.Repo, &p.PRNumber, &p.HeadSHA,
+			&p.BaseRef, &p.InstallationID, &requestedAt,
+		); err != nil {
+			return nil, fmt.Errorf("store: list pending reviews scan: %w", err)
+		}
+		if requestedAt.Valid {
+			p.RequestedAt = requestedAt.Time
+		}
+		out = append(out, p)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: list pending reviews rows: %w", err)
+	}
+	return out, nil
+}
+
 // DeletePendingReview removes the PR's pending head ONLY when it still
 // matches headSHA. The compare is the concurrency guard: a newer push
 // that replaced the row between the read and the delete must survive,

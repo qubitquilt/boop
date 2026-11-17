@@ -3,7 +3,9 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
+	"time"
 )
 
 // BOOP-303: the coalesced mid-run push is one row per PR, newest head
@@ -39,6 +41,47 @@ func TestBOOP303_PendingReviewUpsertNewestWins(t *testing.T) {
 	}
 	if got.TenantID != "acme-2" {
 		t.Errorf("tenant = %q, want acme-2", got.TenantID)
+	}
+}
+
+func TestBOOPQueue_ListPendingReviewsForRepoOrdersOldestFirst(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	base := PendingReview{
+		TenantID:       "acme",
+		Owner:          "acme",
+		Repo:           "boop",
+		BaseRef:        "main",
+		InstallationID: 123,
+	}
+	for _, pr := range []int{9, 7, 8} {
+		p := base
+		p.PRNumber = pr
+		p.HeadSHA = fmt.Sprintf("sha%d", pr)
+		if err := s.UpsertPendingReview(ctx, p); err != nil {
+			t.Fatalf("upsert %d: %v", pr, err)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	// A row for another repo must not leak into the drain.
+	other := base
+	other.Repo = "other"
+	other.PRNumber = 1
+	other.HeadSHA = "shaother"
+	if err := s.UpsertPendingReview(ctx, other); err != nil {
+		t.Fatalf("upsert other: %v", err)
+	}
+	got, err := s.ListPendingReviewsForRepo(ctx, "acme", "boop")
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(got) != 3 {
+		t.Fatalf("rows = %d, want 3", len(got))
+	}
+	for i, wantPR := range []int{9, 7, 8} {
+		if got[i].PRNumber != wantPR {
+			t.Errorf("row %d PR = %d, want %d", i, got[i].PRNumber, wantPR)
+		}
 	}
 }
 

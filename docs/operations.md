@@ -93,40 +93,54 @@ section), BOOP-50 (CoW-clone strategy that supersedes
 Lease serialization once it becomes the throughput
 bottleneck).
 
-### SubmitJob waits on Lease (BOOP-16)
+### SubmitJob contends on Lease (BOOP-16)
 
 **Background.** A webhook submission against a tenant-repo
-whose Lease is held by an in-flight review blocks until the
-holder releases. `leaseAcquireMaxWait` is 5 min
-(lease.go:70), but every caller passes the webhook's
-8-second context (`webhookTimeout`, handler.go:492), so the
-effective wait is 8s: a queued review fails with a 500
-inside 8s and GitHub redelivers (with backoff). It does NOT
-block the receiver for 30 min. The submitJob path emits a
-structured `waiting on lease` log line so the run list
-surfaces the queue depth.
+whose Lease is held by an in-flight review does not create a
+Job. `leaseAcquireMaxWait` is 5 min (lease.go:70), but every
+caller passes the webhook's 8-second context
+(`webhookTimeout`, handler.go:492), so the effective wait is
+8s. On contention the receiver now parks the submission as
+one row in `pr_pending_reviews` (keyed on owner/repo/PR
+number, newest head wins), writes the `runs` row as
+`pending`, and acks HTTP 202 with `status: "queued"`. GitHub
+stops redelivering. The reconciler's terminal-Job pass
+starts exactly one queued PR when the Lease frees, resolving
+that PR's current head from GitHub first so a superseded SHA
+is never reviewed. It does NOT block the receiver for 30
+min. The submitJob path emits a structured `queued review on
+lease contention` log line so the queue is visible in logs.
 
 **Symptoms.**
 
 - `kubectl logs -n dev-tools deploy/boop-receiver` shows
-  `waiting on lease boop-<tenant>-<owner>-<name>-lock`
-  followed by `waiting on lease failed` and a 500 response.
-- GitHub's webhook delivery retries the call after the
-  receiver's 500 response.
+  `queued review on lease contention` with the PR and head
+  SHA, in place of the old `waiting on lease failed` + 500.
+- The webhook delivery shows 202 (`queued`), not 500; GitHub
+  does not retry it.
+- The queued run appears as `pending` in `boop runs list`,
+  not as a phantom `running` row.
 
 **Why it happens.** Two reviews submitted while an earlier
 one on the same repo is still in flight. The second
 review's submitJob polls the Lease acquire (5s cadence)
 until the webhook context expires; the holder's Job is
 still running (e.g. a 25-min walkthrough on a slow
-OpenRouter model).
+OpenRouter model). The Lease stays held for the whole Job:
+force-releasing it while the runner is live would clobber
+the shared checkout.
 
-**Recovery.** No operator action required. GitHub
-redelivers, and the acquire resolves once the in-flight
-review's terminal-Job reconciler pass releases the Lease.
-If the wait is consistently > 10 min, file a ticket against
-BOOP-50 — the Lease becomes the throughput bottleneck
-once a single repo needs more than one concurrent review.
+**Recovery.** No operator action required. When the holder's
+Job reaches a terminal state, the reconciler releases the
+Lease and dispatches one queued PR on the same tick. A burst
+drains one PR per release, so a long queue clears over
+several reviews rather than at once. Explicit re-reviews and
+dashboard retries still take the old 500 + GitHub-redelivery
+path: their `-r{N}` name and parent-run identity cannot
+survive the PR-keyed queue. If the wait is consistently >
+10 min, file a ticket against BOOP-50 — the Lease becomes
+the throughput bottleneck once a single repo needs more than
+one concurrent review.
 
 **Diagnosis.**
 
@@ -137,6 +151,8 @@ dev-tools -o jsonpath='{.spec.holderIdentity}'` shows
   blocking Job.
 - `kubectl logs -n dev-tools job/<blocking-job>` shows
   the runner's current stage.
+- `pr_pending_reviews` rows for the repo show what is
+  waiting and `requested_at` shows how long each has waited.
 
 **Related tickets.** BOOP-16, BOOP-50.
 
@@ -148,8 +164,8 @@ repo Lease is **held for the Job's entire duration** — the
 `leaseDurationSeconds` TTL does not clear it; the terminal-Job
 reconciler pass does. A fix Job plus its automatic re-review
 therefore serializes every other PR in that repo behind it, and a
-concurrent PR's webhook pays the standard ~8s → 500 → GitHub
-redelivery path above.
+concurrent PR's webhook takes the standard ~8s → 202 `queued`
+path above and waits for a release.
 
 The fixer slice is tenant-tunable (`BOOP_AUTOFIX_DEADLINE_MS`,
 default 20 min; `BOOP_AUTOFIX_MAX_ITERATIONS`, default 4). Raising

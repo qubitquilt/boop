@@ -1,0 +1,313 @@
+package webhook
+
+// BOOP-QUEUE: a Lease-contended submission is parked and dispatched on
+// release. The properties worth pinning: the ack is 202 "queued", the
+// run row is pending rather than a phantom "running", exactly one queued
+// PR starts on a release, and the drain uses GitHub's current head.
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	batchv1 "k8s.io/api/batch/v1"
+	coordinationv1 "k8s.io/api/coordination/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	boopgithub "github.com/michaelruelas/boop-receiver/internal/github"
+	"github.com/michaelruelas/boop-receiver/internal/store"
+)
+
+const (
+	queueLeaseName = "boop-acme-acme-boop-lock"
+	queueOldSHA    = "aaaaaaa111111111111111111111111111111111"
+	queueSHA8      = "bbbbbbb222222222222222222222222222222222"
+	queueSHA9      = "ccccccc333333333333333333333333333333333"
+	queueSHA8New   = "ddddddd444444444444444444444444444444444"
+)
+
+func seedQueueTenant(t *testing.T, h *Handler) {
+	t.Helper()
+	ctx := context.Background()
+	installID := int64(12345)
+	if _, err := h.store.UpsertTenant(ctx, store.Tenant{
+		ID:                 "acme",
+		DisplayName:        "Acme",
+		Plan:               store.PlanSolo,
+		GitHubAppID:        &installID,
+		MonthlyReviewLimit: 100,
+		StorageQuotaGB:     5,
+	}); err != nil {
+		t.Fatalf("seed tenant: %v", err)
+	}
+	if _, err := h.store.UpsertTenantRepo(ctx, store.TenantRepo{
+		TenantID:        "acme",
+		Owner:           "acme",
+		Name:            "boop",
+		PVCName:         "boop-acme-acme-boop",
+		LeaseName:       queueLeaseName,
+		OnboardingState: store.OnboardingReady,
+	}); err != nil {
+		t.Fatalf("seed tenant_repo: %v", err)
+	}
+}
+
+func seedQueueLease(t *testing.T, h *Handler, holder string) {
+	t.Helper()
+	lease := &coordinationv1.Lease{
+		ObjectMeta: metav1.ObjectMeta{Name: queueLeaseName, Namespace: "dev-tools"},
+	}
+	if holder != "" {
+		lease.Spec.HolderIdentity = &holder
+	}
+	if _, err := h.kube.CoordinationV1().Leases("dev-tools").Create(context.Background(), lease, metav1.CreateOptions{}); err != nil {
+		t.Fatalf("seed lease: %v", err)
+	}
+}
+
+func queueArgs(number int, sha string) submitJobArgs {
+	return submitJobArgs{
+		delivery:         "queue-delivery",
+		owner:            "acme",
+		repo:             "boop",
+		number:           number,
+		headSHA:          sha,
+		baseRef:          "main",
+		reason:           "pull_request.opened",
+		triggeredBy:      "alice",
+		installationID:   12345,
+		reviewNumber:     1,
+		verifiedTenantID: "acme",
+	}
+}
+
+func TestBOOPQueue_LeaseContentionAcksQueuedAndKeepsRunPending(t *testing.T) {
+	h := newTestHandlerWithStoreAndKube(t)
+	h.cfg.JobImage = "ghcr.io/qubitquilt/boop-runner:dev"
+	ctx := context.Background()
+	seedQueueTenant(t, h)
+	seedQueueLease(t, h, "boop-acme-boop-another-review")
+	args := queueArgs(8, queueSHA8)
+
+	w := httptest.NewRecorder()
+	accepted, err := h.submitJob(ctx, w, args)
+	if err != nil {
+		t.Fatalf("submitJob: %v", err)
+	}
+	if accepted {
+		t.Fatal("the queued review must not run user-visible side effects")
+	}
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("status = %d, want 202; body=%s", w.Code, w.Body.String())
+	}
+	var ack struct {
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &ack); err != nil {
+		t.Fatalf("decode ack: %v", err)
+	}
+	if ack.Status != "queued" {
+		t.Errorf("ack status = %q, want queued", ack.Status)
+	}
+	jobs, err := h.kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("list jobs: %v", err)
+	}
+	if len(jobs.Items) != 0 {
+		t.Fatalf("jobs = %d, want 0", len(jobs.Items))
+	}
+	run, err := h.store.GetRun(ctx, store.BuildJobName("acme", "boop", 8, queueSHA8))
+	if err != nil {
+		t.Fatalf("run row: %v", err)
+	}
+	if run.Status != store.StatusPending {
+		t.Errorf("run status = %q, want pending (no phantom running row)", run.Status)
+	}
+	pending, err := h.store.GetPendingReview(ctx, "acme", "boop", 8)
+	if err != nil {
+		t.Fatalf("pending review: %v", err)
+	}
+	if pending.HeadSHA != queueSHA8 {
+		t.Errorf("pending head = %q, want %q", pending.HeadSHA, queueSHA8)
+	}
+}
+
+func TestBOOPQueue_AdmittedRunFlipsToRunning(t *testing.T) {
+	h := newTestHandlerWithStoreAndKube(t)
+	h.cfg.JobImage = "ghcr.io/qubitquilt/boop-runner:dev"
+	ctx := context.Background()
+	seedQueueTenant(t, h)
+	seedQueueLease(t, h, "")
+	args := queueArgs(8, queueSHA8)
+
+	res, err := h.submitJobCore(ctx, args)
+	if err != nil {
+		t.Fatalf("submitJobCore: %v", err)
+	}
+	if res.Outcome != outcomeAccepted {
+		t.Fatalf("outcome = %v, want accepted", res.Outcome)
+	}
+	run, err := h.store.GetRun(ctx, res.JobName)
+	if err != nil {
+		t.Fatalf("run row: %v", err)
+	}
+	if run.Status != store.StatusRunning {
+		t.Errorf("run status = %q, want running after admission", run.Status)
+	}
+}
+
+// queueGHManager serves the PR fetches and comment lists the drain
+// needs, for every PR in heads, through the real GitHub client stack.
+func queueGHManager(t *testing.T, heads map[int]string) *boopgithub.Manager {
+	t.Helper()
+	rt := &recordingRoundTripper{}
+	rt.handler = func(req *http.Request) (*http.Response, error) {
+		switch {
+		case req.URL.Path == "/app":
+			return jsonResp(200, `{"slug":"booppr"}`), nil
+		case req.URL.Path == "/app/installations/12345/access_tokens":
+			return jsonResp(200, `{"token":"ghs_test","expires_at":"2030-01-01T00:00:00Z"}`), nil
+		case strings.HasPrefix(req.URL.Path, "/repos/acme/boop/pulls/"):
+			var number int
+			if _, err := fmt.Sscanf(req.URL.Path, "/repos/acme/boop/pulls/%d", &number); err != nil {
+				return jsonResp(404, `{"message":"not found"}`), nil
+			}
+			sha, ok := heads[number]
+			if !ok {
+				return jsonResp(404, `{"message":"not found"}`), nil
+			}
+			return jsonResp(200, fmt.Sprintf(`{"number":%d,"head":{"sha":%q},"base":{"ref":"main"}}`, number, sha)), nil
+		case strings.HasSuffix(req.URL.Path, "/comments"):
+			return jsonResp(200, `[]`), nil
+		}
+		return jsonResp(404, `{"message":"not found"}`), nil
+	}
+	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("rsa: %v", err)
+	}
+	endpoints, err := boopgithub.FromBase("http://github.test")
+	if err != nil {
+		t.Fatalf("endpoints: %v", err)
+	}
+	return boopgithub.NewManager(boopgithub.AppConfig{
+		AppID:      1,
+		PrivateKey: priv,
+		Endpoints:  endpoints,
+		HTTPClient: &http.Client{Transport: rt},
+	})
+}
+
+func seedQueuedPR(t *testing.T, h *Handler, number int, sha string) {
+	t.Helper()
+	if err := h.store.UpsertPendingReview(context.Background(), store.PendingReview{
+		TenantID:       "acme",
+		Owner:          "acme",
+		Repo:           "boop",
+		PRNumber:       number,
+		HeadSHA:        sha,
+		BaseRef:        "main",
+		InstallationID: 12345,
+	}); err != nil {
+		t.Fatalf("seed pending review: %v", err)
+	}
+}
+
+func settledQueueJob() *batchv1.Job {
+	j := activeReviewJob("acme", "boop", 7, queueOldSHA)
+	j.Status = batchv1.JobStatus{Succeeded: 1}
+	return j
+}
+
+func TestBOOPQueue_DrainStartsOneOldestPR(t *testing.T) {
+	h := newTestHandlerWithStoreAndKube(t)
+	h.cfg.JobImage = "ghcr.io/qubitquilt/boop-runner:dev"
+	ctx := context.Background()
+	seedQueueTenant(t, h)
+	seedQueueLease(t, h, "")
+	h.ghClient = queueGHManager(t, map[int]string{8: queueSHA8, 9: queueSHA9})
+	// PR 8 is queued first, so it has the oldest requested_at and must
+	// be the one the drain starts.
+	seedQueuedPR(t, h, 8, queueSHA8)
+	time.Sleep(time.Millisecond)
+	seedQueuedPR(t, h, 9, queueSHA9)
+
+	h.drainQueuedReviewForRepo(ctx, settledQueueJob(), "acme", "boop", map[string]bool{})
+
+	jobs, err := h.kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("list jobs: %v", err)
+	}
+	if len(jobs.Items) != 1 {
+		t.Fatalf("jobs = %d, want exactly one dispatch", len(jobs.Items))
+	}
+	want := store.BuildJobName("acme", "boop", 8, queueSHA8)
+	if jobs.Items[0].Name != want {
+		t.Errorf("job = %q, want %q (oldest queued PR)", jobs.Items[0].Name, want)
+	}
+	if _, err := h.store.GetPendingReview(ctx, "acme", "boop", 8); err == nil {
+		t.Error("the dispatched row must be cleared")
+	}
+	if _, err := h.store.GetPendingReview(ctx, "acme", "boop", 9); err != nil {
+		t.Errorf("the next queued PR must survive for the next release: %v", err)
+	}
+}
+
+func TestBOOPQueue_DrainUsesCurrentHead(t *testing.T) {
+	h := newTestHandlerWithStoreAndKube(t)
+	h.cfg.JobImage = "ghcr.io/qubitquilt/boop-runner:dev"
+	ctx := context.Background()
+	seedQueueTenant(t, h)
+	seedQueueLease(t, h, "")
+	h.ghClient = queueGHManager(t, map[int]string{8: queueSHA8New})
+	seedQueuedPR(t, h, 8, queueSHA8)
+
+	h.drainQueuedReviewForRepo(ctx, settledQueueJob(), "acme", "boop", map[string]bool{})
+
+	jobs, err := h.kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("list jobs: %v", err)
+	}
+	if len(jobs.Items) != 1 {
+		t.Fatalf("jobs = %d, want 1", len(jobs.Items))
+	}
+	want := store.BuildJobName("acme", "boop", 8, queueSHA8New)
+	if jobs.Items[0].Name != want {
+		t.Errorf("job = %q, want the current head %q", jobs.Items[0].Name, want)
+	}
+	if _, err := h.store.GetPendingReview(ctx, "acme", "boop", 8); err == nil {
+		t.Error("the superseded queued row must be cleared after dispatch")
+	}
+}
+
+func TestBOOPQueue_DrainDefersWhenRepoHasALiveReview(t *testing.T) {
+	h := newTestHandlerWithStoreAndKube(t)
+	h.cfg.JobImage = "ghcr.io/qubitquilt/boop-runner:dev"
+	ctx := context.Background()
+	seedQueueTenant(t, h)
+	seedQueueLease(t, h, "boop-acme-boop-live")
+	h.ghClient = queueGHManager(t, map[int]string{8: queueSHA8})
+	seedQueuedPR(t, h, 8, queueSHA8)
+
+	// The reconciler never calls the drain while a Job for the repo
+	// is active; pin that precondition directly here.
+	active := map[string]bool{
+		store.BuildJobName("acme", "boop", 8, ""): true,
+	}
+	h.drainQueuedReviewForRepo(ctx, settledQueueJob(), "acme", "boop", active)
+
+	jobs, err := h.kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("list jobs: %v", err)
+	}
+	if len(jobs.Items) != 0 {
+		t.Fatalf("jobs = %d, want 0 (the queued PR must wait)", len(jobs.Items))
+	}
+}

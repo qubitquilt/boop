@@ -1769,6 +1769,10 @@ const (
 	outcomeDuplicate                    // a Job already exists for this head SHA, or a terminal canonical run row does (BOOP-511)
 	outcomeRateLimited                  // tenant_paused, pause_unverified, or monthly_budget
 	outcomeRefused                      // repo_not_allowed / tenant_mismatch / no_tenant — policy refusals, never a retry
+	// BOOP-QUEUE: the per-repo Lease is held by another review. The
+	// submission is persisted in pr_pending_reviews and dispatched on
+	// release instead of returning 500 and relying on GitHub's retry.
+	outcomeQueued
 )
 
 // submitJobResult is the structured result of
@@ -1844,6 +1848,13 @@ func (h *Handler) submitJob(ctx context.Context, w http.ResponseWriter, args sub
 	case outcomeRefused:
 		h.logger.Info("submit refused", "delivery", args.delivery, "reason", res.ResetReason)
 		writeAck(w, res.ResetReason, "refused: "+res.Detail, args.delivery)
+		return false, nil
+	case outcomeQueued:
+		// 202 with an explicit status: GitHub stops redelivering and
+		// the reconciler owns the next attempt. The review has not
+		// started, so no user-visible side effects run yet.
+		h.logger.Info("submit queued", "delivery", args.delivery, "detail", res.Detail)
+		writeAck(w, "queued", res.Detail, args.delivery)
 		return false, nil
 	}
 	http.Error(w, "unknown submit outcome", http.StatusInternalServerError)
@@ -2374,9 +2385,14 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 			Reason:         args.reason,
 			InstallationID: args.installationID,
 			TenantID:       tenantID,
-			Status:         store.StatusRunning,
-			StartedAt:      time.Now().UTC(),
-			ParentRunID:    args.parentRunID,
+			// BOOP-QUEUE: the row exists before the Job so the
+			// runner's first telemetry POST can find it. It stays
+			// pending while the Lease is contended and flips to
+			// running only after admission, so a blocked delivery
+			// no longer leaves a phantom "running" row.
+			Status:      store.StatusPending,
+			StartedAt:   time.Now().UTC(),
+			ParentRunID: args.parentRunID,
 		})
 		if err != nil {
 			h.logger.Error("upsert run", "delivery", args.delivery, "job", jobName, "err", err)
@@ -2426,6 +2442,11 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		if err != nil {
 			if errors.Is(err, errLeaseNotProvisioned) {
 				h.logger.Info("lease not provisioned; falling back to legacy work volume", "delivery", args.delivery, "lease", leaseName, "job", jobName)
+			} else if queued, qerr := h.queueContendedSubmission(ctx, args, tenantID, leaseName); qerr == nil && queued {
+				// The delivery is durably parked in pr_pending_reviews.
+				// Ack 202 so GitHub stops retrying; the reconciler
+				// dispatches one queued PR when the Lease frees.
+				return submitJobResult{Outcome: outcomeQueued, JobName: jobName, Detail: leaseName}, nil
 			} else {
 				h.logger.Warn("waiting on lease failed", "delivery", args.delivery, "lease", leaseName, "job", jobName, "err", err)
 				return res, fmt.Errorf("acquire lease: %w", err)
@@ -2472,6 +2493,16 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		}
 		h.logger.Error("create job", "delivery", args.delivery, "job", jobName, "err", err)
 		return res, fmt.Errorf("create job: %w", err)
+	}
+	// BOOP-QUEUE: admission succeeded. The run was written as pending
+	// before the Lease check; flip it to running now that the Job
+	// exists. A failed flip is logged, not fatal: the K8s Job is the
+	// durable side effect, and retrying the webhook would only hit
+	// the duplicate guard.
+	if h.store != nil {
+		if _, err := h.store.UpdateRunStatus(ctx, jobName, store.StatusRunning, nil, nil, ""); err != nil {
+			h.logger.Error("mark queued run running", "delivery", args.delivery, "job", jobName, "err", err)
+		}
 	}
 
 	// BOOP-293: the tenant's BYOK key rides a per-Job Secret the Job
