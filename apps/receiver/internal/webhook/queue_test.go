@@ -233,9 +233,11 @@ func TestBOOPQueue_DrainStartsOneOldestPR(t *testing.T) {
 	seedQueueTenant(t, h)
 	seedQueueLease(t, h, "")
 	h.ghClient = queueGHManager(t, map[int]string{8: queueSHA8, 9: queueSHA9})
-	seedQueuedPR(t, h, 9, queueSHA9)
-	time.Sleep(time.Millisecond)
+	// PR 8 is queued first, so it has the oldest requested_at and must
+	// be the one the drain starts.
 	seedQueuedPR(t, h, 8, queueSHA8)
+	time.Sleep(time.Millisecond)
+	seedQueuedPR(t, h, 9, queueSHA9)
 
 	h.drainQueuedReviewForRepo(ctx, settledQueueJob(), "acme", "boop", map[string]bool{})
 
