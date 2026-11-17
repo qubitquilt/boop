@@ -13,7 +13,7 @@ issues and carry no Kaneo id.
 
 | Kaneo    | Issue                                                   | Status    | Priority | Title                                                                                                                           |
 | -------- | ------------------------------------------------------- | --------- | -------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| BOOP-50  | [#1109](https://github.com/qubitquilt/boop/issues/1109) | In Review | Low      | future — CoW clone per review (replaces BOOP-16)                                                                                |
+| BOOP-50  | [#1109](https://github.com/qubitquilt/boop/issues/1109) | Done      | Low      | future — CoW clone per review (replaces BOOP-16)                                                                                |
 | BOOP-51  | [#1110](https://github.com/qubitquilt/boop/issues/1110) | Icebox    | Low      | future — prebuilt Ruby + image signing + SBOM + provenance + CVE scan                                                           |
 | BOOP-52  | [#1111](https://github.com/qubitquilt/boop/issues/1111) | Icebox    | Low      | future — multi-cluster rollout + per-cluster KMS                                                                                |
 | BOOP-53  | [#1112](https://github.com/qubitquilt/boop/issues/1112) | Icebox    | Low      | future — templated TL;DR fallback for narrator failures                                                                         |
