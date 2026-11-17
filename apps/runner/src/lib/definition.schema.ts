@@ -20,6 +20,11 @@
 
 import { z } from "zod";
 
+import {
+  CRITERION_DIMENSIONS,
+  isCriterionDimension,
+} from "./decisions/criteria.ts";
+
 /**
  * The three decision primitives a criterion may use.
  *
@@ -152,11 +157,24 @@ export const ScoreCriterionSchema = z.strictObject({
  * than one object with three optional fields, so a `choice` criterion
  * without its options is a type error and not a runtime surprise.
  */
-export const CriterionSchema = z.discriminatedUnion("primitive", [
-  NoulCriterionSchema,
-  ChoiceCriterionSchema,
-  ScoreCriterionSchema,
-]);
+export const CriterionSchema = z
+  .discriminatedUnion("primitive", [
+    NoulCriterionSchema,
+    ChoiceCriterionSchema,
+    ScoreCriterionSchema,
+  ])
+  .superRefine((criterion, ctx) => {
+    // BOOP-552: the dimension is platform-fixed and the list is
+    // closed. A criterion on a dimension nobody owns has no
+    // evaluation contract, so the engine would have nothing to
+    // judge it against.
+    if (isCriterionDimension(criterion.dimension)) return;
+    ctx.addIssue({
+      code: "custom",
+      path: ["dimension"],
+      message: `${criterion.dimension} is not a platform dimension (${CRITERION_DIMENSIONS.join(", ")})`,
+    });
+  });
 
 /**
  * The workflow's goal: what the run delivers and how it is judged.

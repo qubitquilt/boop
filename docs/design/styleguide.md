@@ -564,7 +564,8 @@ Two rules:
 | `charts`                        | original | `TimeSeriesChart` / `BarSeriesChart`. Hand-rolled SVG, **not** the shadcn chart block, which would pull `recharts` for output the repo already has.                     |
 | `SpendingBar`                   | new      | the spend/usage bar. Also the bar inside the `AppShell` usage card.                                                                                                     |
 | `Input`                         | new      | the text input.                                                                                                                                                         |
-| `csv`                           | original | `toCsvMatrix` + `downloadCsvFile` utilities.                                                                                                                            |
+| `csv`                           | original | `toCsvMatrix` + `downloadCsvFile` utilities.                                                                                                                            |     |
+| `AcceptanceStrip`               | new      | a goal's criteria, each one's result, the threshold it was measured against, and the confidence as a percentage (BOOP-552).                                             |
 
 Every row above is imported by at least one console. BOOP-495 deleted
 the primitives no page reached (`BarChart`, `DonutLarge`, `DonutChart`,
@@ -572,6 +573,60 @@ the primitives no page reached (`BarChart`, `DonutLarge`, `DonutChart`,
 `MemberRow`, `RepoCard`, `ReviewRow`, `RoleGate`, `StatusDot`, `Toast`,
 `Toggle`) and the registry files only they carried, so the catalog is
 what the product renders rather than what it once planned.
+
+### 7.3 The acceptance strip
+
+`AcceptanceStrip` (`packages/ui/src/acceptance-strip/`) renders a goal's
+criteria and how each one came out. It is a domain primitive: both
+consoles render it, so the threshold a result was measured against is
+shown the same way on both.
+
+**The threshold is on the strip.** "Met" without the bar it cleared is a
+verdict the reader has to take on trust, so the measurement line carries
+the threshold next to the confidence.
+
+**The confidence is a percentage, not a decimal.** "80.4%" reads; "0.804"
+makes the reader do the arithmetic first, which is the thing the strip
+exists to remove. One decimal place, and the trailing ".0" is dropped, so
+0.8 reads as "80%" and a result that cleared the bar by a hair does not
+look identical to the bar itself.
+
+**The accessible name says what the number is.** The visible percentage is
+hidden from assistive technology and a screen-reader-only sentence takes its
+place: "confidence 80.4% measured against a threshold of 80%". The visible
+text carries the same information, and the sentence says what it is.
+
+**The outcome is read from the measurement, not from a flag.** The strip
+compares the confidence with the threshold itself, so a caller cannot
+render a met criterion the number does not support. A criterion that was
+not measured says so; it is not a criterion that failed.
+
+**The bounds are the platform's.** A tenant may set a criterion's threshold
+between 0.5 and 0.95, and a criterion that carries no threshold of its own
+inherits 0.8. The dimension, the stage structure and the wording of a
+platform-owned criterion are the platform's. The bounds live in the
+runner's threshold table (`apps/runner/src/lib/decisions/policy.ts`), and
+the API's description of the criterion carries the same numbers when the
+goal endpoints carry the criterion's shape (BOOP-551).
+
+### 7.4 The criterion vocabulary
+
+A criterion has two halves: the question the tenant writes, and the
+dimension behind it that the engine evaluates. The dimension is
+platform-fixed, and the list is closed.
+
+The list is the engine's (`apps/runner/src/lib/decisions/criteria.ts`),
+and this table is its console-side mirror. The runner's contract test
+reads this table and fails when the two drift.
+
+| Dimension           | What the engine reads                                          | What a met answer means                                     |
+| ------------------- | -------------------------------------------------------------- | ----------------------------------------------------------- |
+| `ticket-completion` | the ticket the change claims to deliver, and the change itself | the change delivers what the ticket asked for               |
+| `code-correctness`  | the change, and the evidence the review gathered about it      | the change is correct and safe to merge                     |
+| `change-clarity`    | the change, and the way it is written                          | a reader can follow the change without asking what it does  |
+| `context-readiness` | the agent's context at the point the stage runs                | the inputs the stage needs are in the agent's context       |
+| `review-coverage`   | what the review read, and what it skipped                      | the review read everything it had to read                   |
+| `finding-severity`  | the finding, and the code it points at                         | the severity assigned to the finding fits what it points at |
 
 ## 8. Accessibility
 

@@ -47,7 +47,7 @@ const WORKFLOWS_DIR = path.join(REPO_ROOT, "workflows");
  * silent.
  */
 const REFERENCE_DIGEST =
-  "0e5474e9e67c889581d4142f9102063f7c6705615fb3e30ecf1a6384cc25cabb";
+  "92b79b9d0c017eddfa38e1538ebfa8b2d7d96baa83ca87ab61e56ee5c1d4849c";
 
 /**
  * The digest both sides pin.
@@ -129,7 +129,7 @@ deadline: 72h
 goal:
   deliverable: thing
   criteria:
-    - dimension: d
+    - dimension: code-correctness
       primitive: noul
       question: q?
 stages:
@@ -148,7 +148,7 @@ deadline: 72h
 goal:
   deliverable: thing
   criteria:
-    - dimension: d
+    - dimension: code-correctness
       primitive: noul
       question: q?
 checkpoints:
@@ -170,7 +170,7 @@ deadline: 72h
 goal:
   deliverable: thing
   criteria:
-    - dimension: d
+    - dimension: code-correctness
       primitive: noul
       question: q?
 stages:
@@ -191,7 +191,7 @@ deadline: 72h
 goal:
   deliverable: thing
   criteria:
-    - dimension: d
+    - dimension: code-correctness
       primitive: noul
       question: q?
       threshold: 1.4
@@ -211,8 +211,27 @@ deadline: 72h
 goal:
   deliverable: thing
   criteria:
-    - dimension: d
+    - dimension: code-correctness
       primitive: choice
+      question: q?
+stages:
+  - id: here
+    deliverable: thing
+`,
+    },
+    {
+      name: "a criterion judges a dimension the platform does not own",
+      document: `
+workflow: broken
+version: 1
+runner_profile: review
+entry: here
+deadline: 72h
+goal:
+  deliverable: thing
+  criteria:
+    - dimension: not-a-platform-dimension
+      primitive: noul
       question: q?
 stages:
   - id: here
@@ -230,7 +249,7 @@ deadline: 72h
 goal:
   deliverable: thing
   criteria:
-    - dimension: d
+    - dimension: code-correctness
       primitive: noul
       question: q?
 stages:
@@ -250,7 +269,7 @@ entry: here
 goal:
   deliverable: thing
   criteria:
-    - dimension: d
+    - dimension: code-correctness
       primitive: noul
       question: q?
 stages:
@@ -269,7 +288,7 @@ deadline: seven days
 goal:
   deliverable: thing
   criteria:
-    - dimension: d
+    - dimension: code-correctness
       primitive: noul
       question: q?
 stages:
@@ -288,7 +307,7 @@ deadline: 72h
 goal:
   deliverable: thing
   criteria:
-    - dimension: d
+    - dimension: code-correctness
       primitive: noul
       question: q?
       threshhold: 0.9
@@ -310,7 +329,7 @@ checkpionts:
 goal:
   deliverable: thing
   criteria:
-    - dimension: d
+    - dimension: code-correctness
       primitive: noul
       question: q?
 stages:
@@ -330,7 +349,7 @@ deadline: 72h
 goal:
   deliverable: thing
   criteria:
-    - dimension: d
+    - dimension: code-correctness
       primitive: noul
       question: q?
 stages:
@@ -367,7 +386,7 @@ deadline:
 goal:
   deliverable: thing
   criteria:
-    - dimension: d
+    - dimension: code-correctness
       primitive: noul
       question: q?
 stages:
@@ -390,7 +409,7 @@ deadline: 72h
 goal:
   deliverable: thing
   criteria:
-    - dimension: d
+    - dimension: code-correctness
       primitive: noul
       question: q?
 stages:

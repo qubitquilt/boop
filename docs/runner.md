@@ -2236,6 +2236,37 @@ The decision knob reaching the runner is a Job-template env var, not a
 receiver change — the same idiom as `BOOP_VALIDATE_ENABLED` and
 `BOOP_STE_LINT_ENABLED`.
 
+### The criterion vocabulary (BOOP-552)
+
+A criterion has two halves: the question the tenant writes, and the
+dimension behind it that the engine evaluates. The dimension is
+platform-fixed, and the list is closed.
+
+`lib/decisions/criteria.ts` owns the list — `ticket-completion`,
+`code-correctness`, `change-clarity`, `context-readiness`,
+`review-coverage`, `finding-severity` — and each dimension's evaluation
+contract: what the engine reads, and what a met answer means. A
+dimension nobody can state a contract for is a dimension the engine
+cannot judge.
+
+The list and the styleguide's dimension table are checked against each
+other by `lib/decisions/criteria.test.ts`, which reads the table. The two
+are in different files and different processes, so the agreement has to be
+measured somewhere. The API's criterion shape lands with the goal
+endpoints that carry it (BOOP-551), and the same test will check the
+API's enum against this list when it does.
+
+The threshold bounds live in `lib/decisions/policy.ts`, beside the
+per-decision bars they come from: the floor is 0.5 (the runner's own
+lowest bar), the ceiling is 0.95 (a gate at 0.99 never fires on a real
+answer), and the default is 0.8. A tenant may set a criterion's
+threshold inside those bounds. The dimension, the stage structure and
+the wording of a platform-owned criterion are the platform's.
+
+The definition schema (BOOP-535) refuses a criterion on a dimension the
+platform does not own, so a definition cannot carry a criterion the
+engine has no contract for.
+
 ## The workflow definition reader (BOOP-535)
 
 A workflow definition is a YAML document the receiver and the runner

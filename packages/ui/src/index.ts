@@ -39,6 +39,10 @@ export * from "./stage-timeline/execution-trace";
 // BOOP-543: the "load more" control both consoles render under a long
 // list. One component, so its focus ring cannot drift between them.
 export * from "./load-more-button";
+// BOOP-552: the acceptance strip. Both consoles render a goal's
+// criteria with it, so the threshold a result was measured against is
+// shown the same way on both.
+export * from "./acceptance-strip";
 
 // BOOP-419: the theme layer and the class utility.
 //
