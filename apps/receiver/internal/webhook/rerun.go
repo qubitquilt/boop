@@ -579,6 +579,14 @@ func (h *Handler) CreateRerunJob(ctx context.Context, prior store.Run, reason st
 		JobName:           newName,
 		// BOOP-538: the resolved profile.
 		Profile: profile,
+		// BOOP-566 / BOOP-567: the isolation. The rerun path
+		// builds its own Job spec, so without these the rerun
+		// would run under the cluster's default runtime on any
+		// node even while the isolation flag is on: a rerun
+		// would quietly drop the sandbox the original review
+		// ran under.
+		RuntimeClass: h.cfg.Isolation.RuntimeClass,
+		NodeSelector: h.cfg.Isolation.NodeSelector,
 		// BOOP-368 / BOOP-369: the retrigger. The runner owns
 		// the stage vocabulary, so the receiver passes the name
 		// through untouched; an empty stage means "resume" and the

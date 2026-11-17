@@ -657,9 +657,9 @@ make vet      # go vet ./...
 ### The DBOS spike (BOOP-521)
 
 `internal/workflow/spike` is a measurement, not a permanent second
-test suite. It runs the nine checks the Phase 1 engine rests on and
+test suite. It runs the ten checks the Phase 1 engine rests on and
 writes the results to
-`docs/references/<date>-dbos-spike-results.md`, one row per check
+`docs/references/dbos-spike-results.md`, one row per check
 with the measured value and a PASS or a FAIL.
 
 The spike is opt-in, because the receiver's suite is already ten
@@ -674,9 +674,17 @@ BOOP_TEST_DATABASE_URL=postgres://boop:boop@localhost:5432/boop?sslmode=disable 
 ```
 
 The run that produced the committed artifact is in
-[references/2026-11-16-dbos-spike-results.md](./references/2026-11-16-dbos-spike-results.md):
-ten of ten checks PASS, against a local Postgres 16.14 with DBOS
-`v1.8.0`.
+[references/dbos-spike-results.md](./references/dbos-spike-results.md):
+nine of ten checks pass, against a local Postgres 16.14 with DBOS
+`v1.8.0`. The one that does not is the pinned application version, and
+the artifact says what it measured: the version on a workflow's own row
+does not keep a later executor from picking the workflow up, so what
+protects a parked workflow is that every deployment in the phase runs
+the same version.
+
+The artifact's name carries no date. The package that owns it rewrites
+it every time the spike runs, so a dated name would break every
+reference to it on every run.
 
 Coverage by file:
 
