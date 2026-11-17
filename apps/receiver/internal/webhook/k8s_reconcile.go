@@ -425,6 +425,10 @@ func (h *Handler) reconcileJobsOnce(ctx context.Context) {
 	// owner/repo annotations cannot name their PR and stay out of the
 	// set; the in-dispatch job-slot check still covers those.
 	activePRs := make(map[string]bool, len(jobs.Items))
+	// BOOP-QUEUE: the repos with a live review, keyed owner/repo. The
+	// per-repo Lease is held while any of these Jobs is active, so a
+	// queued review for that repo must wait for another release.
+	activeRepos := make(map[string]bool, len(jobs.Items))
 	// BOOP-438: every Job identity the List returned, kept so the
 	// settled set can drop entries for Jobs the namespace no longer
 	// has.
@@ -437,6 +441,9 @@ func (h *Handler) reconcileJobsOnce(ctx context.Context) {
 		}
 		if key, ok := reviewPRKey(j); ok {
 			activePRs[key] = true
+		}
+		if owner, repo, ok := reviewRepoKey(j); ok {
+			activeRepos[owner+"/"+repo] = true
 		}
 	}
 	// Finish terminal concerns across the whole list before dispatching.
@@ -506,7 +513,7 @@ func (h *Handler) reconcileJobsOnce(ctx context.Context) {
 	// re-appears simply re-reconciles once.
 	h.pruneSettledJobs(listed)
 	for _, job := range pendingDispatch {
-		h.dispatchPendingHeadIfIdle(ctx, job, activePRs)
+		h.dispatchPendingHeadIfIdle(ctx, job, activePRs, activeRepos)
 	}
 }
 
@@ -695,12 +702,19 @@ func (h *Handler) reconcileJobRunStatus(ctx context.Context, job *batchv1.Job, n
 // start. The call is idempotent (job-slot check + head-guarded delete)
 // and runs on every tick, so a dispatch that lost the Lease to the
 // still-exiting pod retries here.
-func (h *Handler) dispatchPendingHeadIfIdle(ctx context.Context, job *batchv1.Job, activePRs map[string]bool) {
+func (h *Handler) dispatchPendingHeadIfIdle(ctx context.Context, job *batchv1.Job, activePRs, activeRepos map[string]bool) {
 	if key, ok := reviewPRKey(job); ok && activePRs[key] {
 		h.logger.Debug("reconcile: newer review in flight; deferring the pending dispatch", "job", job.Name)
 		return
 	}
-	h.dispatchPendingReview(ctx, job.Name)
+	// If the coalesced dispatch just claimed the repo Lease, do not
+	// make the queue drain wait on it for the rest of this tick.
+	if h.dispatchPendingReview(ctx, job.Name) {
+		return
+	}
+	if owner, repo, ok := reviewRepoKey(job); ok && !activeRepos[owner+"/"+repo] {
+		h.drainQueuedReviewForRepo(ctx, job, owner, repo, activePRs)
+	}
 }
 
 // releaseLeaseForJob releases the BOOP-16 Lease for a
@@ -908,6 +922,15 @@ func reviewPRKey(job *batchv1.Job) (string, bool) {
 		return "", false
 	}
 	return store.BuildJobName(owner, repo, n, ""), true
+}
+
+// reviewRepoKey names the repository a review Job belongs to. The
+// BOOP-QUEUE drain uses it to decide whether this repo's Lease is
+// free: an active Job for the repo means the Lease is held, whatever
+// PR the queued work targets.
+func reviewRepoKey(job *batchv1.Job) (string, string, bool) {
+	owner, repo := job.Annotations["boop/owner"], job.Annotations["boop/repo"]
+	return owner, repo, owner != "" && repo != ""
 }
 
 // jobIsTerminal reports whether the Job is in a state

@@ -339,23 +339,25 @@ func (h *Handler) recordPendingHead(ctx context.Context, runID, latestHead strin
 // dispatchPendingReview starts the one follow-up for the PR's pending
 // head. It is safe to call from both the terminal status handler and
 // every reconciler tick: the job-slot check and the head-guarded delete
-// make it idempotent.
-func (h *Handler) dispatchPendingReview(ctx context.Context, runID string) {
+// make it idempotent. The bool reports whether a Job now exists for
+// this head; the reconciler uses it to avoid queueing another PR on a
+// Lease this very tick just claimed.
+func (h *Handler) dispatchPendingReview(ctx context.Context, runID string) bool {
 	if h.store == nil || h.kube == nil {
-		return
+		return false
 	}
 	run, err := h.store.GetRun(ctx, runID)
 	if err != nil {
-		return
+		return false
 	}
 	read, _ := h.pendingReviewRead()
 	pending, err := read.GetPendingReview(ctx, run.Owner, run.Repo, run.PRNumber)
 	if errors.Is(err, store.ErrUnknownPendingReview) {
-		return
+		return false
 	}
 	if err != nil {
 		h.logger.Warn("coalesce: read pending head", "run", runID, "err", err)
-		return
+		return false
 	}
 	if pending.HeadSHA == run.CommitSHA {
 		// The run already covered this head (the signal arrived after
@@ -363,7 +365,7 @@ func (h *Handler) dispatchPendingReview(ctx context.Context, runID string) {
 		if err := h.store.DeletePendingReview(ctx, run.Owner, run.Repo, run.PRNumber, pending.HeadSHA); err != nil {
 			h.logger.Warn("coalesce: clear same-head pending", "run", runID, "err", err)
 		}
-		return
+		return false
 	}
 	jobName := store.BuildJobName(run.Owner, run.Repo, run.PRNumber, pending.HeadSHA)
 	switch h.checkJobSlot(ctx, jobName) {
@@ -373,11 +375,11 @@ func (h *Handler) dispatchPendingReview(ctx context.Context, runID string) {
 		if err := h.store.DeletePendingReview(ctx, run.Owner, run.Repo, run.PRNumber, pending.HeadSHA); err != nil {
 			h.logger.Warn("coalesce: clear covered pending", "run", runID, "err", err)
 		}
-		return
+		return true
 	case jobSlotError:
 		// Keep the row; the next reconciler tick retries.
 		h.logger.Warn("coalesce: job-slot check failed", "run", runID, "job", jobName)
-		return
+		return false
 	}
 	res, err := h.submitJobCore(ctx, submitJobArgs{
 		delivery:          "coalesced-" + runID,
@@ -398,7 +400,7 @@ func (h *Handler) dispatchPendingReview(ctx context.Context, runID string) {
 		// Keep the row. A lease held by the still-exiting pod is the
 		// common answer here; the reconciler retries after it releases.
 		h.logger.Warn("coalesce: follow-up submit failed", "run", runID, "err", err)
-		return
+		return false
 	}
 	switch res.Outcome {
 	case outcomeAccepted, outcomeDuplicate:
@@ -408,6 +410,11 @@ func (h *Handler) dispatchPendingReview(ctx context.Context, runID string) {
 		h.logger.Info("dispatched coalesced review",
 			"run", runID, "job", res.JobName, "sha", pending.HeadSHA,
 			"previous", run.CommitSHA, "review_number", run.ReviewNumber+1)
+		return true
+	case outcomeQueued:
+		// The repo Lease was taken by another review. submitJobCore
+		// already re-recorded this head; keep the row for the drain.
+		h.logger.Info("coalesced review queued on lease contention; keeping pending head", "run", runID)
 	case outcomeRateLimited:
 		// The cap resets; keep the row so a later tick can dispatch.
 		h.logger.Info("coalesced review rate-limited; keeping pending head",
@@ -421,4 +428,5 @@ func (h *Handler) dispatchPendingReview(ctx context.Context, runID string) {
 			h.logger.Warn("coalesce: clear refused pending", "run", runID, "err", err)
 		}
 	}
+	return false
 }

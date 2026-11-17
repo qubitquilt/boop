@@ -347,6 +347,34 @@ mismatch) drops the row with a warning; a rate-limited submit keeps it
 for a later tick. Delivery-ID dedup is untouched — the follow-up is a
 new Job, not a replay.
 
+### Lease contention queue
+
+The same `pr_pending_reviews` table doubles as the interim durable
+queue for Lease-contended submissions. When `submitJobCore` cannot
+acquire the repo Lease within the webhook context and the submission
+is a normal `pull_request` review, it parks one row (newest head per
+PR), writes the `runs` row as `pending`, and returns `outcomeQueued`.
+`writeAck` answers HTTP 202 with `status: "queued"`, so GitHub stops
+redelivering and the old 500 + redelivery backlog is gone. A queued
+submission runs no user-visible side effects (no reaction). The run
+row flips to `running` only after the Job is admitted, so a blocked
+delivery no longer leaves a phantom `running` row.
+
+The reconciler's terminal-Job pass calls `drainQueuedReviewForRepo`
+for a repo once every terminal Lease release, but only when no Job
+for that repo is active. The drain skips the terminal Job's own PR
+(the BOOP-303 coalesced-head dispatch owns that head), reads each
+queued PR's current head from GitHub, and submits at most one review
+per tick, oldest `requested_at` first. A failed head read fails
+closed and keeps the row; an accepted or duplicate submit clears the
+row with the original queued SHA as the guard. A contention race
+inside the submit re-parks the head, a rate-limit keeps it for a
+later tick, and a policy refusal drops it with a warning. Explicit
+re-reviews (`@BoopPr review`, the on-demand POST) and dashboard
+retries are deliberately not queued — their `-r{N}` name and
+parent-run identity cannot be reconstructed from a PR-keyed row, so
+they keep the old 500 + GitHub-redelivery path.
+
 ## Configuration
 
 Read from env vars at startup. See [secrets.md](./secrets.md) for
@@ -422,9 +450,10 @@ after that go through the issue_comment path (`@BoopPr review`).
 Subsequent pushes and reopens are deliberately not reviewable — a
 fresh review on every push would race with the in-flight one. The
 carve-out is the exception because the fix push arrives while the fix
-Job is still finishing: the Lease serializes the re-review behind it,
-and the webhook's 8s wait 500s into GitHub's redelivery, which lands
-after the terminal-Job pass releases the Lease.
+Job is still finishing: the Lease serializes the re-review behind it.
+The webhook's 8s wait ends in a 202 `queued` ack (see "Lease contention
+queue" below); the reconciler's terminal pass starts the re-review once
+the fix Job releases the Lease.
 
 On a reviewable action, the receiver:
 
@@ -983,7 +1012,9 @@ token or private-key value enters the Job spec. Init mode does not mount
 `boop-runner-config`, because it never reads the skill registry.
 
 At submitJob time the Lease serializes concurrent reviews of the same
-repo. The reconciler's terminal-Job pass releases it with a
+repo; a contended submission is parked and acked 202 `queued` rather
+than failing into GitHub redelivery (see "Lease contention queue"
+above). The reconciler's terminal-Job pass releases it with a
 compare-and-set on `holderIdentity`, preserving a newer live holder.
 It finishes terminal reconciliation and Lease releases across the Job
 list before dispatching any pending heads, including dispatches from
