@@ -471,7 +471,17 @@ before a Job sees the file.
 A definition the receiver cannot describe is refused with the field
 named: the receiver does not run a workflow it cannot say what it is.
 The deadline is read with Go's duration parser, so the schema's
-duration shape is that parser's (`72h`, `90m`, `1h30m`).
+duration shape is that parser's (`72h`, `90m`, `1h30m`), and a
+deadline that is not a budget (zero or less) is refused. The
+identifiers the reader reads (the workflow id, the runner profile, the
+entry, the goal's deliverable and the dispatch entries) have to be
+tokens, the same rule the runner's schema applies.
+
+**The readers share one corpus.**
+`workflows/fixtures/readers.yaml` holds the receiver's reader and the
+runner's schema to one verdict per workflow-level case, and the
+receiver's reader test reads it. A rule one side reads differently
+fails the other side's test.
 
 `DefinitionDigest` is the sha256 of the definition's bytes in hex. The
 receiver computes it and the runner verifies the bytes it received

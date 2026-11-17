@@ -21,6 +21,7 @@ workflows/
   README.md                  this file
   <id>.yaml                  a workflow definition, named after its id
   examples/                  the schema's reference documents
+  fixtures/                  the readers' shared corpus
 ```
 
 A definition is filed as `workflows/<id>.yaml`, and the `workflow`
@@ -32,6 +33,12 @@ every field the schema has, so the schema is held to something real.
 They are not workflows the platform runs. The receiver reads a
 definition by id out of the mounted directory, and the examples are
 not mounted.
+
+The `fixtures/` directory holds the readers' shared corpus
+(`fixtures/readers.yaml`): the cases both readers are held to. Its
+documents are deliberately malformed, so it is not a definition and
+the contract test skips the directory when it walks the definitions.
+See [The readers' shared corpus](#the-readers-shared-corpus) below.
 
 ## The field split
 
@@ -95,7 +102,9 @@ receiver's: the set of children the workflow may start. A stage's
 
 A token is lower-case letters, digits and hyphens, starting with a
 letter or a digit. A duration is the shape Go's `time.ParseDuration`
-reads: `72h`, `90m`, `1h30m`.
+reads: `72h`, `90m`, `1h30m`. A compound duration is one duration
+with several components, and the receiver's parser reads it. A
+deadline is a budget, so it has to be more than zero.
 
 ### The goal
 
@@ -193,6 +202,26 @@ rather than a Job. It checks:
 The test also pins the digest of the reference document, so an
 accidental edit to it shows up in review as a changed line in the
 test.
+
+## The readers' shared corpus
+
+Two programs read a definition: the receiver's reader reads the
+workflow-level fields, and the runner's schema reads the whole
+document. The corpus in `fixtures/readers.yaml` is what both are held
+to, and both sides' tests read it:
+
+- the cases in `workflow_fields` are the fields both readers read. One
+  verdict covers both, so a case the receiver's reader accepts and the
+  runner's schema refuses fails the other side's test;
+- the cases in `runner_fields` are the fields only the runner reads.
+  The receiver's reader does not read them, so it accepts every one
+  of them, and the runner's schema refuses them.
+
+The corpus is what keeps the two readers from drifting. It does not
+remove the duplication: the contract is still implemented twice, in
+two languages. What closes that is one implementation of the contract
+(a generated reader, or one side that serves the other's parse), and
+the corpus is the test that would prove it.
 
 ## Adding a workflow
 

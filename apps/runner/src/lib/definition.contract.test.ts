@@ -39,6 +39,38 @@ const REPO_ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 const WORKFLOWS_DIR = path.join(REPO_ROOT, "workflows");
 
 /**
+ * The readers' shared corpus.
+ *
+ * The receiver's reader and the runner's schema are two readers of one
+ * document, and this file is the corpus both are held to. The
+ * receiver's reader test reads it too, so a rule one side reads
+ * differently fails the other side's test.
+ */
+const READERS_CORPUS = path.join(
+  WORKFLOWS_DIR,
+  "fixtures",
+  "readers.yaml",
+);
+
+/** One case of the shared corpus. */
+type CorpusCase = {
+  name: string;
+  expect: "accept" | "reject";
+  document: string;
+};
+
+/** The shared corpus, as the file holds it. */
+type Corpus = {
+  workflow_fields: CorpusCase[];
+  runner_fields: CorpusCase[];
+};
+
+/** The corpus, read. */
+function readCorpus(): Corpus {
+  return parseYaml(readFileSync(READERS_CORPUS, "utf8")) as Corpus;
+}
+
+/**
  * The digest of the reference definition.
  *
  * It is pinned so an accidental edit to the file shows up in review as
@@ -66,6 +98,9 @@ function definitionFiles(dir: string): string[] {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
+      // The fixtures directory holds the readers' shared corpus, not
+      // definitions: its documents are deliberately malformed.
+      if (entry.name === "fixtures") continue;
       found.push(...definitionFiles(full));
     } else if (/\.ya?ml$/.test(entry.name)) {
       found.push(full);
@@ -93,6 +128,27 @@ test("every definition in the repository passes the contract", () => {
       `${path.relative(REPO_ROOT, file)} does not satisfy the schema: ${problems
         .map((problem) => `${problem.path}: ${problem.message}`)
         .join("; ")}`,
+    );
+  }
+});
+
+test("the shared corpus is the contract both readers are held to", () => {
+  const corpus = readCorpus();
+  // The corpus is a contract: a test that reads nothing proves
+  // nothing.
+  assert.ok(corpus.workflow_fields.length > 0, "the corpus has no case");
+  for (const testCase of [
+    ...corpus.workflow_fields,
+    ...corpus.runner_fields,
+  ]) {
+    const problems = validateDefinition(parseYaml(testCase.document));
+    const accepted = problems.length === 0;
+    assert.equal(
+      accepted,
+      testCase.expect === "accept",
+      `${testCase.name}: the schema ${
+        accepted ? "accepted" : "refused"
+      } a definition the corpus says it ${testCase.expect}s`,
     );
   }
 });
