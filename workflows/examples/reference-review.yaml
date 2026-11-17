@@ -25,7 +25,7 @@ goal:
     - dimension: code-correctness
       primitive: noul
       question: Is the change correct and safe?
-    - dimension: severity-fit
+    - dimension: finding-severity
       primitive: choice
       question: Which severity fits the finding?
       options:
@@ -33,7 +33,7 @@ goal:
         major: The change is wrong in a way users will hit
         minor: The change is wrong in a way users will not hit
       threshold: 0.7
-    - dimension: clarity
+    - dimension: change-clarity
       primitive: score
       question: How clear is the change?
       scale:
@@ -51,7 +51,7 @@ stages:
     mode: agent
     deliverable: populated-context-state
     outcome:
-      - dimension: context
+      - dimension: context-readiness
         primitive: noul
         question: Is the pull request's description in the agent's context?
     retry:
@@ -71,7 +71,7 @@ stages:
     mode: agent
     deliverable: reviewed-findings
     outcome:
-      - dimension: coverage
+      - dimension: review-coverage
         primitive: noul
         question: Did the review read every changed file?
     retry:
@@ -87,7 +87,7 @@ stages:
     mode: agent
     deliverable: review-posted
     outcome:
-      - dimension: summary
+      - dimension: change-clarity
         primitive: noul
         question: Does the summary say what the reader has to fix?
     signal:

@@ -156,7 +156,7 @@ tickets wait on the node.
 - [x] BOOP-535 — the definition schema and its contract test
 - [x] BOOP-536 — the durable event log
 - [x] BOOP-538 — the profile schema and one profile
-- [ ] BOOP-552 — the criterion vocabulary and the tenant's threshold
+- [x] BOOP-552 — the criterion vocabulary and the tenant's threshold
       bounds
 - [ ] BOOP-553 — the theme model and its three states
 - [ ] BOOP-564 — the narrowed per-Job token (after BOOP-538)
@@ -182,6 +182,30 @@ reconciler and the coalescing path read the Job's annotations and
 labels instead of a name prefix. The name's length is `38 + len(facet)`,
 52 characters at its longest, which is eleven under the Kubernetes Job
 name cap the old format could reach past.
+
+BOOP-552 landed the same day: the criterion vocabulary is a closed list
+the platform owns — `ticket-completion`, `code-correctness`,
+`change-clarity`, `context-readiness`, `review-coverage`,
+`finding-severity` — and every dimension carries the engine's
+evaluation contract: what it reads and what a met answer means. The
+tenant may change a criterion's question and its threshold (between
+0.5 and 0.95, with 0.8 as the default a criterion inherits); the
+dimension, the stage structure and a platform-owned criterion's wording
+are the platform's. The console has the acceptance strip, and
+`ADR-WORKFLOW-B-04`'s open question 4 is answered and the ADR amended.
+
+**One adjustment, made the same day.** The ticket puts the bounds in
+"the API's description of the criterion", and the criterion's shapes
+(`Criterion` and `CriterionOverride`) were added to the spec for it.
+The spec's own lint rule then refused them: a component schema that
+nothing references is dead weight, and no path carries a criterion yet.
+The criterion's API shape belongs to the goal endpoints that carry it
+(BOOP-551), so BOOP-552 ships the vocabulary, the bounds and the
+console's strip, and the two API shapes land with BOOP-551. The
+cross-language check moved with it: the runner's contract test now
+reads the styleguide's dimension table, which is the console-side
+mirror of the engine's list, and it will check the API's enum too when
+BOOP-551 lands.
 
 BOOP-536 landed the same day: the receiver records every delivery it
 accepts. `webhook_events` holds one row per delivery, and the delivery
