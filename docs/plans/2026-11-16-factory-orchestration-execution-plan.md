@@ -4,8 +4,12 @@
 > Type: cross-phase execution plan, following the 2026-11-04 backlog
 > execution precedent (no phase number)
 > Scope: BOOP-520 to BOOP-575, 54 tickets
-> Relationship to tickets: every ticket's exit criterion still gates its
-> merge. This plan orders the work, names the collisions, and records the
+> Relationship to tickets: a ticket's exit criterion gates its
+> completion, not necessarily its merge. A change may merge before its
+> exit criterion ran when the remaining criterion needs a change to a
+> live system that nobody has authorised; the ticket then stays open,
+> the board keeps it off `done`, and its tick here stays unticked. This
+> plan orders the work, names the collisions, and records the
 > dependency edges. When the board and this plan disagree, the board wins
 > and this plan takes a correction commit the same day.
 > Related: the three planning records in `docs/references/`, the ADRs in
@@ -115,8 +119,10 @@ today.
 - [x] BOOP-544 — the WCAG measurement gates run against the product,
       not against a fixture built to fail
 - [x] BOOP-545 — the retrospective rollup says "pattern", not "theme"
-- [x] BOOP-566 — the `gvisor` RuntimeClass and a node that accepts the
-      shim
+- [ ] BOOP-566 — the `gvisor` RuntimeClass and a node that accepts the
+      shim. The RuntimeClass, the node selection, the overhead ceiling
+      and the install path landed (#1259); the node itself did not, so
+      the ticket is open
 - [x] BOOP-532 — the frozen-input digests are indexed, so a run can be
       found by its inputs
 
@@ -164,8 +170,13 @@ tickets wait on the node.
       bounds
 - [x] BOOP-553 — the theme model and its three states
 - [ ] BOOP-564 — the narrowed per-Job token (after BOOP-538)
-- [x] BOOP-567 — the gVisor runtime class flag (after BOOP-566)
-- [x] BOOP-568 — the gVisor compatibility script (after BOOP-566)
+- [ ] BOOP-567 — the gVisor runtime class flag (after BOOP-566). The
+      flag, the Job spec and the retirement criterion landed (#1260);
+      the credential-boundary criterion is BOOP-564's work and the
+      node-dependent run is BOOP-566's node
+- [ ] BOOP-568 — the gVisor compatibility script (after BOOP-566). The
+      script, the ceilings and the CI self-test landed (#1261); the
+      node-dependent run and its artifact did not
 
 **Gate.** The identity format is in, the profile schema is in, the
 definition schema is in and its contract test passes, and the
