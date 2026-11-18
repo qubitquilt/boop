@@ -11,6 +11,7 @@ import {
 } from "./summary_reconcile.ts";
 import { unanchoredBullet } from "./summary_format.ts";
 import { inlineLocationKey } from "./github/markers.ts";
+import { detectSandboxRuntime, sandboxTestPathWarning } from "./sandbox.ts";
 import {
   fetchDiffForAnchoring,
   readRepoFileText,
@@ -130,6 +131,17 @@ function availableTestsBlock(deps: Deps, state: State): string {
   let availableTests = state.setupManifest
     ? availableTestsMessage(state.setupManifest)
     : "";
+  // BOOP-568: when the runner is under gVisor and the tenant's
+  // manifest declares a test that needs a nested container, say so.
+  // A test that cannot run under the sandbox and fails silently
+  // reads as a defect in the change, and the tenant reads it.
+  const sandboxWarning = sandboxTestPathWarning(
+    detectSandboxRuntime(),
+    state.setupManifest,
+  );
+  if (sandboxWarning) {
+    availableTests = [availableTests, sandboxWarning].filter(Boolean).join("\n");
+  }
   // BOOP-110: when the repo has a graph, append the tests this PR
   // actually touches. Gated on the same flag AND the same index
   // probe as the briefing + tool, so a repo without a graph is
