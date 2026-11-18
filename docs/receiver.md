@@ -441,6 +441,78 @@ missing (main.go:202-216).
 | `RETRO_MAX_PER_WINDOW`                                                                       | `20`                                                                    | BOOP-99: hard per-window candidate cap. The five strata take a 60/15/10/10/5 split of it, each floored at one.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `RETRO_MONTHLY_BUDGET_USD`                                                                   | `5.00`                                                                  | BOOP-105: monthly spend ceiling. Checked at the top of every tick, BEFORE any candidate is selected; at or over it the tick logs and dispatches nothing until the calendar month rolls. A parse error falls back to the default, never to `0`.                                                                                                                                                                                                                                                                                                                                                           |
 
+## The event log (BOOP-536)
+
+The receiver records every delivery it accepts. One row per delivery in
+`webhook_events`, and the delivery id is the row's primary key.
+
+Before this, the receiver kept its delivery ring in memory (4096
+entries, a one-hour TTL, gone when the pod restarts) and recorded HMAC
+outcomes in `audit_events`. Nothing else survived a restart, so a
+redelivery that arrived after the pod moved was a first-time event.
+
+**The row.** The event type, the delivery id, the tenant, the
+installation, the subject (the pull request, the issue, the comment or
+the installation the delivery is about), the pull request's number, the
+head SHA, the comment's parent, the HMAC outcome, the received time
+and the payload.
+
+**The payload is the short-lived part.** It is kept for seven days
+(`store.DefaultWebhookEventPayloadWindow`), capped at 64 KiB, and the
+row says whether the body it holds is the whole one. The retention
+sweep clears the payload column and nothing else.
+
+**The row has a window too.** A row per delivery is unbounded growth,
+so the row is deleted after ninety days
+(`store.DefaultWebhookEventRowWindow`). The window is the two horizons
+the row has to cover: the dedupe's (a redelivery has to find the row,
+or the receiver does the work twice) and the graph importer's (the
+link graph is built from these rows, and a delivery it has not read
+yet has to still be here). Ninety days is longer than both. What the
+window costs: a redelivery that arrives after it is a first-time
+event, and the graph does not see the deliveries its importer missed
+for longer than the window. The graph's own history is the graph's,
+not this table's. The sweep deletes the rows in bounded batches, so a
+backlog drains over a few sweeps rather than in one long statement.
+
+**The dedupe.** The in-memory ring is the fast path and the table is
+the authority. A redelivery after a receiver restart is therefore a
+redelivery, not a first-time event, and no second Job is created. A
+lookup that fails is an error rather than an answer: the receiver
+answers 500, GitHub retries, and the work is done neither twice nor
+not at all.
+
+**The claim is atomic.** The row is written and the claim taken in one
+statement (`store.ClaimWebhookEvent`), and the dispatch runs behind
+the claim. Two deliveries of the same id that arrive at the same
+moment cannot both hold it: one does the work, and the other is
+answered as a duplicate. The claim is taken when the delivery id is
+unknown and when the previous attempt failed. A row that says the
+delivery finished is not claimable (it is a duplicate), and a row that
+says the delivery was accepted is not claimable while its claim is
+live: the receiver is holding it, and two deliveries must not do the
+work twice. A claim that ran out (`store.DefaultWebhookEventClaimLease`,
+five minutes) is claimable again, so a receiver that died holding it
+does not swallow the delivery for the rest of the row's life.
+
+**A failed delivery stays retryable.** The row's outcome says how the
+handler finished: "completed" for a 2xx or a 3xx, "failed" for a 4xx
+or a 5xx. A delivery that completed is a duplicate when it arrives
+again. A delivery that failed is GitHub's to retry, and the retry
+takes the claim again and refreshes the row's facts. The ring holds
+only the deliveries that finished, and it is written after the table
+has answered: a ring entry written first would swallow a delivery
+whose table lookup failed, and a ring entry written for a failed
+delivery would swallow that delivery's retry.
+
+**The vocabulary.** The event types the receiver acts on are one list
+(`webhookEventTypes`), and each of them has a rule that reads its
+subject out of the payload. The list and the rules are checked against
+each other in both directions, and the dispatch's default branch logs
+an error for an event type the vocabulary names but no handler claims.
+The routing table's default rows are checked against the same
+vocabulary when it lands (BOOP-562).
+
 ## The workflow definition reader (BOOP-535)
 
 A workflow definition is a YAML document the receiver and the runner

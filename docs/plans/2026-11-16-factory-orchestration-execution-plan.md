@@ -154,7 +154,7 @@ tickets wait on the node.
       flag
 - [x] BOOP-524 — `ReviewIntent` and the shared submit service
 - [x] BOOP-535 — the definition schema and its contract test
-- [ ] BOOP-536 — the durable event log
+- [x] BOOP-536 — the durable event log
 - [x] BOOP-538 — the profile schema and one profile
 - [ ] BOOP-552 — the criterion vocabulary and the tenant's threshold
       bounds
@@ -182,6 +182,23 @@ reconciler and the coalescing path read the Job's annotations and
 labels instead of a name prefix. The name's length is `38 + len(facet)`,
 52 characters at its longest, which is eleven under the Kubernetes Job
 name cap the old format could reach past.
+
+BOOP-536 landed the same day: the receiver records every delivery it
+accepts. `webhook_events` holds one row per delivery, and the delivery
+id is the primary key and the dedupe key, so a redelivery after a
+receiver restart is a redelivery rather than a first-time event. The
+in-memory ring is the fast path in front of the table, the payload is
+the short-lived part (seven days, capped at 64 KiB) and the row has a
+window of its own (ninety days), which bounds a row per delivery
+without shortening either horizon the row has to cover: the dedupe's
+and the graph importer's. A delivery whose handler failed stays
+retryable: the row's outcome says how the handler finished, and only a
+finished one is a duplicate. The claim that records the row is atomic,
+so two concurrent deliveries of the same id cannot both do the work.
+The event types the receiver acts on are one list, and each has a rule
+that reads its subject out of the payload; the two are checked against
+each other in both directions, and the routing table's rows will be
+checked against the same list when it lands (BOOP-562).
 
 BOOP-535 landed the same day: `workflows/` holds the definitions, one
 YAML document per workflow named after its id, and `workflows/README.md`
@@ -351,9 +368,9 @@ the next free number and this ledger is corrected in the same commit.
 | 61     | BOOP-532               | the frozen-input digests are indexed                                     |
 | 62     | BOOP-538               | the profiles table                                                       |
 | 63     | BOOP-522               | `runs.workflow_id`, `runs.facet`, `runs.attempt`                         |
-| 64     | BOOP-559               | `runs.anchor_type`, `runs.anchor_ref`, `runs.pr_number` becomes nullable |
-| 65     | BOOP-539 with BOOP-547 | `runs.enqueued_at`, `runs.waiting_on`, the feed's ordering index         |
-| 66     | BOOP-536               | the event log table                                                      |
+| 64     | BOOP-536               | the event log table                                                      |
+| 65     | BOOP-559               | `runs.anchor_type`, `runs.anchor_ref`, `runs.pr_number` becomes nullable |
+| 66     | BOOP-539 with BOOP-547 | `runs.enqueued_at`, `runs.waiting_on`, the feed's ordering index         |
 | 67     | BOOP-560               | the tickets table                                                        |
 | 68     | BOOP-561               | the edges table                                                          |
 | 69     | BOOP-562               | the routing table                                                        |
@@ -373,6 +390,12 @@ one PR, one migration.
 **BOOP-559 after BOOP-522.** The anchor's reference feeds the
 identity's hash, so the anchor cannot be recorded before the
 identity it is part of.
+
+**The ledger was renumbered again on 2026-11-17.** BOOP-536 landed in
+wave 1 while BOOP-559 and BOOP-539 are wave 2, so the event log took
+the next free number (64) and every row below it moved down one. The
+rule is the ledger's own: a ticket that lands out of order takes the
+next free number and the table is corrected in the same commit.
 
 ---
 

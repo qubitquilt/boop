@@ -576,6 +576,26 @@ func (d *deliveryDedup) seen(id string) bool {
 	return false
 }
 
+// contains reports whether this delivery ID was seen within the TTL,
+// without recording it.
+//
+// It is the ring's lookup half, and it exists because the ring is now
+// a cache in front of the durable table (BOOP-536). The receiver asks
+// the table first and records the delivery in the ring only after the
+// table has answered: a ring entry written before the table's answer
+// would swallow a delivery whose table lookup failed, because the
+// retry would find the ring's entry and be answered as a duplicate.
+func (d *deliveryDedup) contains(id string) bool {
+	if d == nil || id == "" {
+		return false
+	}
+	cutoff := time.Now().Add(-time.Hour)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	at, ok := d.entries[id]
+	return ok && at.After(cutoff)
+}
+
 func NewHandler(cfg Config, ghClient ghClientAPI, logger *slog.Logger) (*Handler, error) {
 	kube, err := newInClusterClient()
 	if err != nil {
@@ -849,6 +869,13 @@ func (h *Handler) handleWebhookWithSlug(w http.ResponseWriter, r *http.Request, 
 		verifySecret string
 		tenantID     string
 		lookupOK     bool
+		// usedLegacySecret says the delivery verified against the
+		// platform's own webhook secret rather than a tenant's.
+		// It is the event log's HMAC outcome (BOOP-536): a
+		// delivery that came in on the legacy path with a
+		// tenant's secret resolved by installation is still a
+		// tenant's delivery.
+		usedLegacySecret bool
 	)
 	if slug != "" {
 		secret, id, status := h.resolveVerifySecretBySlug(ctx, slug)
@@ -902,6 +929,7 @@ func (h *Handler) handleWebhookWithSlug(w http.ResponseWriter, r *http.Request, 
 			}
 			verifySecret = h.cfg.WebhookSecret
 			tenantID = ""
+			usedLegacySecret = true
 		}
 	}
 
@@ -974,11 +1002,73 @@ func (h *Handler) handleWebhookWithSlug(w http.ResponseWriter, r *http.Request, 
 	// could trigger a second review on the same head SHA.
 	// We dedup AFTER the HMAC check so an unauthenticated
 	// attacker cannot poison the dedup table.
-	if h.dedup != nil && deliveryID != "" && h.dedup.seen(deliveryID) {
+	//
+	// BOOP-536: the in-memory ring is the fast path and the
+	// event table is the authority. The ring answered "first
+	// time" for a redelivery that arrived after the pod
+	// restarted, because the ring is gone with the pod; the
+	// table does not go anywhere. A lookup that fails is an
+	// error, not an answer: the receiver answers 500 so
+	// GitHub retries, and it does the work neither twice nor
+	// not at all.
+	seen, err := h.deliveryAlreadySeen(ctx, deliveryID)
+	if err != nil {
+		h.logger.Warn("delivery dedupe lookup", "delivery", deliveryID, "event", event, "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	if seen {
 		h.logger.Info("duplicate delivery", "delivery", deliveryID, "event", event)
 		writeAck(w, "duplicate", "delivery id already processed", deliveryID)
 		return
 	}
+
+	// BOOP-536: the claim. The row is written and the claim taken
+	// in one statement, so two concurrent deliveries of the same id
+	// cannot both hold it: the second one is told the delivery is a
+	// duplicate and does no work. The claim is also what makes the
+	// dedupe durable, so a redelivery that arrives while the
+	// dispatch is running, or after the receiver died in the middle
+	// of it, finds the row and is answered as a duplicate rather
+	// than as a first-time event.
+	//
+	// A claim failure fails the delivery (a 500, so GitHub retries
+	// it): the row is the authority for the dedupe, and a delivery
+	// the receiver cannot record is a delivery it cannot say it
+	// handled.
+	hmacOutcome := store.WebhookHMACVerified
+	if usedLegacySecret {
+		hmacOutcome = store.WebhookHMACLegacy
+	}
+	claimed, err := h.claimWebhookEvent(ctx, deliveryID, event, tenantID, installationID, hmacOutcome, body)
+	if err != nil {
+		h.logger.Warn("claim webhook event", "delivery", deliveryID, "event", event, "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	if !claimed {
+		h.logger.Info("duplicate delivery", "delivery", deliveryID, "event", event)
+		writeAck(w, "duplicate", "delivery id already processed", deliveryID)
+		return
+	}
+
+	// BOOP-536: the dispatch, with the status captured so the
+	// event log can record whether the delivery finished.
+	//
+	// The capture wraps every answer the receiver gives this
+	// delivery, the offboarded gate's included: a delivery that
+	// was answered "ignored" is finished, and a redelivery of it
+	// is a duplicate.
+	sw := &statusWriter{ResponseWriter: w}
+	defer func() {
+		// The completion write gets its own context: the
+		// webhook's context is nearly out by the time the
+		// handler answers, and the row's outcome only decides
+		// what happens to a redelivery of this delivery.
+		completeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		h.completeWebhookEvent(completeCtx, deliveryID, sw.status)
+	}()
 
 	// BOOP-43: an offboarded tenant's deliveries ack as
 	// ignored (202) so GitHub stops retrying, but nothing
@@ -987,23 +1077,38 @@ func (h *Handler) handleWebhookWithSlug(w http.ResponseWriter, r *http.Request, 
 	if tenantID != "" && h.store != nil {
 		if t, terr := h.store.GetTenant(ctx, tenantID); terr == nil && t.OffboardedAt != nil {
 			h.logger.Info("offboarded tenant, dropping webhook", "delivery", deliveryID, "tenant", tenantID)
-			writeAck(w, "ignored", "tenant offboarded", deliveryID)
+			writeAck(sw, "ignored", "tenant offboarded", deliveryID)
 			return
 		}
 	}
 
+	h.dispatchWebhookEvent(ctx, sw, deliveryID, installationID, tenantID, slug, event, body)
+}
+
+// dispatchWebhookEvent routes an accepted delivery to its handler.
+//
+// It is the receiver's event switch, and it is a method of its own so
+// the caller can capture the status the handler answered with: the
+// event log's completion is that status.
+//
+// The event type names are the vocabulary's constants, so the switch
+// and the vocabulary cannot drift apart in the source. The default
+// branch checks the vocabulary too: an event type the vocabulary
+// names but no handler claims is a drift, and it is logged as an
+// error rather than answered as an unknown event.
+func (h *Handler) dispatchWebhookEvent(ctx context.Context, w http.ResponseWriter, deliveryID string, installationID int64, tenantID, slug, event string, body []byte) {
 	switch event {
-	case "pull_request":
+	case eventPullRequest:
 		// BOOP-29: tenantID flows in so the prs
 		// upsert can attribute the PR even on actions the
 		// review pipeline ignores.
 		h.handlePullRequest(ctx, w, deliveryID, installationID, tenantID, body)
-	case "issue_comment":
+	case eventIssueComment:
 		// tenantID flows in so the comment-triggered review
 		// attributes to the verified tenant (2026-09-17 review
 		// F2) — the only switch case that previously dropped it.
 		h.handleIssueComment(ctx, w, deliveryID, installationID, tenantID, body)
-	case "installation", "installation_repositories":
+	case eventInstallation, eventInstallationRepositories:
 		// BOOP-23: per-tenant GitHub App onboarding.
 		// The slug-first resolve above already matched
 		// this delivery to a tenant row; the HMAC
@@ -1029,7 +1134,7 @@ func (h *Handler) handleWebhookWithSlug(w http.ResponseWriter, r *http.Request, 
 		// boop-secrets PLATFORM_OAUTH_* keys have not
 		// landed yet.
 		if slug == "" {
-			if event == "installation" {
+			if event == eventInstallation {
 				h.handleLegacyInstallation(ctx, w, deliveryID, body)
 			} else {
 				// installation_repositories on the
@@ -1065,6 +1170,12 @@ func (h *Handler) handleWebhookWithSlug(w http.ResponseWriter, r *http.Request, 
 		}
 		h.handleInstallation(ctx, w, deliveryID, slug, tenantID, body)
 	default:
+		// BOOP-536: an event type the vocabulary names but
+		// the dispatch has no handler for is a drift between
+		// the two. It is an error, not an unknown event.
+		if handlesEventType(event) {
+			h.logger.Error("webhook event vocabulary drift", "delivery", deliveryID, "event", event)
+		}
 		h.logger.Debug("ignored event", "delivery", deliveryID, "event", event)
 		writeAck(w, "ignored", "event not handled", deliveryID)
 	}
