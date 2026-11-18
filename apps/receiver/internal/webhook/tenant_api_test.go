@@ -149,7 +149,9 @@ func TestTenantRuns_WaitingStatusFilter(t *testing.T) {
 	member := sessionToken(t, sessions, "acme", 777, store.RoleMember)
 
 	ctx := context.Background()
-	now := time.Now().UTC().Add(-time.Minute)
+	// Whole seconds survive the Postgres round trip exactly, so the
+	// response assertion can compare the instant, not just presence.
+	now := time.Now().UTC().Add(-time.Minute).Truncate(time.Second)
 	queuedAt := now.Add(time.Minute)
 	parkedAt := now.Add(2 * time.Minute)
 	for _, run := range []store.Run{
@@ -163,11 +165,14 @@ func TestTenantRuns_WaitingStatusFilter(t *testing.T) {
 
 	for _, tc := range []struct {
 		status string
-		want   map[string]bool
+		want   map[string]time.Time
 	}{
-		{"queued", map[string]bool{"boop-acme-boop-w1-1111111": true}},
-		{"parked", map[string]bool{"boop-acme-boop-w2-2222222": true}},
-		{"waiting", map[string]bool{"boop-acme-boop-w1-1111111": true, "boop-acme-boop-w2-2222222": true}},
+		{"queued", map[string]time.Time{"boop-acme-boop-w1-1111111": queuedAt}},
+		{"parked", map[string]time.Time{"boop-acme-boop-w2-2222222": parkedAt}},
+		{"waiting", map[string]time.Time{
+			"boop-acme-boop-w1-1111111": queuedAt,
+			"boop-acme-boop-w2-2222222": parkedAt,
+		}},
 	} {
 		t.Run(tc.status, func(t *testing.T) {
 			code, body := tenantAPIGet(t, srv, member, "/api/tenants/acme/runs?status="+tc.status)
@@ -182,18 +187,22 @@ func TestTenantRuns_WaitingStatusFilter(t *testing.T) {
 				t.Fatalf("runs = %+v, want %d", got.Runs, len(tc.want))
 			}
 			for _, r := range got.Runs {
-				if !tc.want[r.ID] {
+				wantEnqueued, ok := tc.want[r.ID]
+				if !ok {
 					t.Errorf("unexpected run %s in %s filter", r.ID, tc.status)
+					continue
 				}
 				// A waiting run has no start, but the dashboard's
-				// wait label reads enqueued_at. Both halves of that
-				// contract live in the response; pin them here so
-				// dropping the timestamp fails this test.
+				// wait label reads enqueued_at. Pin both the absence
+				// and the exact value: returning created_at would
+				// pass a presence check but render the wrong wait.
 				if r.StartedAt != nil {
 					t.Errorf("run %s: started_at = %v, want absent for a waiting run", r.ID, r.StartedAt)
 				}
 				if r.EnqueuedAt == nil {
 					t.Errorf("run %s: enqueued_at absent; the wait label needs it", r.ID)
+				} else if !r.EnqueuedAt.Equal(wantEnqueued) {
+					t.Errorf("run %s: enqueued_at = %v, want %v", r.ID, r.EnqueuedAt, wantEnqueued)
 				}
 			}
 		})

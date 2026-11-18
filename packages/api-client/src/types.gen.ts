@@ -1679,7 +1679,9 @@ export interface paths {
         /**
          * The cross-tenant runs list (BOOP-132). Same query
          *     grammar as the tenant runs list; every row carries
-         *     its tenant_id. Keyset cursor on (started_at, id);
+         *     its tenant_id. Keyset cursor on
+         *     (COALESCE(started_at, enqueued_at), id), matching the feed
+         *     order: a queued row's enqueue time supplies its position.
          *     status is pending|queued|running|parked|succeeded|failed|canceled.
          */
         get: operations["listAdminRuns"];

@@ -254,12 +254,21 @@ func TestUpdateRunStatus_StampsFirstStart(t *testing.T) {
 		t.Fatalf("seed queued run: %v", err)
 	}
 
+	before := time.Now().UTC().Add(-time.Second)
 	got, err := s.UpdateRunStatus(ctx, in.ID, StatusRunning, nil, nil, "")
 	if err != nil {
 		t.Fatalf("first running status: %v", err)
 	}
+	after := time.Now().UTC().Add(time.Second)
 	if got.StartedAt.IsZero() {
 		t.Fatal("queued run did not get a start when it began running")
+	}
+	// The stamp must be the transition time, not the enqueue time.
+	// A nonzero check alone would pass an implementation that copied
+	// EnqueuedAt, still counting the queue wait as execution time.
+	if got.StartedAt.Before(before) || got.StartedAt.After(after) {
+		t.Errorf("started_at = %v, want a stamp around the running transition [%v, %v], not the enqueued %v",
+			got.StartedAt, before, after, enqueued)
 	}
 	first := got.StartedAt
 
