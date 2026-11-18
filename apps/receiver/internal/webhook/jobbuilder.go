@@ -257,6 +257,11 @@ func buildJob(v templateVars, namespace string) (*batchv1.Job, error) {
 	// ReviewNumber 0 (a legacy path without a number) reads as
 	// "first review" — the tight end. The runner receives the same
 	// value as BOOP_JOB_DEADLINE_SECS.
+	//
+	// BOOP-538: the profile's deadline overrides that resolution.
+	// effectiveJobDeadlineSecs owns the whole decision, so the
+	// Job's activeDeadlineSeconds and the runner's budget signal
+	// are the same number.
 	deadline := effectiveJobDeadlineSecs(v)
 
 	// BOOP-30: the tenant's pod-spec overrides. The image and
@@ -265,6 +270,22 @@ func buildJob(v templateVars, namespace string) (*batchv1.Job, error) {
 	// fall back to the receiver defaults, never fail the submit.
 	jobImage := tenantRunnerImage(v.Image, v.RunnerImage)
 	tenantRequests, tenantLimits, _ := tenantRunnerResources(v.RunnerResources)
+	// BOOP-538: the profile's resource class is the platform's
+	// envelope. It sits between the receiver's defaults and the
+	// tenant's own values, and the tenant's values are applied over
+	// it per field: a tenant that set one field keeps the profile's
+	// defaults for the others.
+	profileRequests, profileLimits := profileResources(v.Profile.ResourceClass)
+	requests := mergeResourceList(corev1.ResourceList{
+		corev1.ResourceCPU:    resource.MustParse(jobCPURequest),
+		corev1.ResourceMemory: resource.MustParse(jobMemRequest),
+	}, profileRequests)
+	requests = mergeResourceList(requests, tenantRequests)
+	limits := mergeResourceList(corev1.ResourceList{
+		corev1.ResourceCPU:    resource.MustParse(jobCPULimit),
+		corev1.ResourceMemory: resource.MustParse(jobMemLimit),
+	}, profileLimits)
+	limits = mergeResourceList(limits, tenantLimits)
 	// Keep the Job token's lifetime in sync with the (possibly
 	// overridden) deadline — see mintJobToken below.
 	//
@@ -368,20 +389,12 @@ func buildJob(v templateVars, namespace string) (*batchv1.Job, error) {
 								// field; unset fields keep the
 								// receiver defaults (mirrored from
 								// the old job-template.yaml).
-								Requests: mergeResourceList(
-									corev1.ResourceList{
-										corev1.ResourceCPU:    resource.MustParse(jobCPURequest),
-										corev1.ResourceMemory: resource.MustParse(jobMemRequest),
-									},
-									tenantRequests,
-								),
-								Limits: mergeResourceList(
-									corev1.ResourceList{
-										corev1.ResourceCPU:    resource.MustParse(jobCPULimit),
-										corev1.ResourceMemory: resource.MustParse(jobMemLimit),
-									},
-									tenantLimits,
-								),
+								// BOOP-538: the profile's resource
+								// class sits under the tenant's
+								// values and over the receiver's
+								// defaults.
+								Requests: requests,
+								Limits:   limits,
 							},
 							VolumeMounts: append([]corev1.VolumeMount{
 								{
@@ -649,6 +662,35 @@ func providerVolumeFor(hasProvider bool, jobName string) []corev1.Volume {
 			},
 		},
 	}}
+}
+
+// profileResources resolves a profile's resource class into the
+// envelope the Job asks for (BOOP-538).
+//
+// The classes are the platform's own. "standard" is what the receiver
+// asks for today; an unknown class falls back to it rather than
+// failing the submit, because a profile that names a class the
+// receiver does not know must not take the reviews down.
+func profileResources(class string) (corev1.ResourceList, corev1.ResourceList) {
+	switch class {
+	case "large":
+		return corev1.ResourceList{
+			corev1.ResourceCPU:    resourceMustParse("1"),
+			corev1.ResourceMemory: resourceMustParse("2Gi"),
+		}, corev1.ResourceList{
+			corev1.ResourceCPU:    resourceMustParse("2"),
+			corev1.ResourceMemory: resourceMustParse("4Gi"),
+		}
+	default:
+		return corev1.ResourceList{}, corev1.ResourceList{}
+	}
+}
+
+// resourceMustParse parses a quantity the profile table carries as a
+// string. The values are the platform's own, so a parse failure is a
+// programming error rather than input.
+func resourceMustParse(value string) resource.Quantity {
+	return resource.MustParse(value)
 }
 
 // priorityClassNameOrEmpty returns the typed Job
@@ -921,10 +963,23 @@ func resolveJobDeadlineSecs(tenantDeadline, reviewNumber int64) int64 {
 // env block. Both buildJob (the pod spec) and reviewJobEnvVars
 // (BOOP_JOB_DEADLINE_SECS, so the runner can budget its remaining
 // wall time) resolve through it — one decision, two consumers.
+//
+// BOOP-538: the profile's deadline overrides that resolution, and
+// it does so here, in the one place both consumers read. A runner
+// that budgeted against a longer deadline than the one Kubernetes
+// enforces keeps doing optional work until the pod is killed, so
+// the Job's activeDeadlineSeconds and the runner's budget signal
+// must be the same number.
 func effectiveJobDeadlineSecs(v templateVars) int64 {
 	reviewNumber, _ := strconv.ParseInt(v.ReviewNumber, 10, 64)
 	_, _, tenantDeadline := tenantRunnerResources(v.RunnerResources)
-	return resolveJobDeadlineSecs(tenantDeadline, reviewNumber)
+	deadline := resolveJobDeadlineSecs(tenantDeadline, reviewNumber)
+	// Zero means the profile does not carry a deadline, which is
+	// the review profile's own value today.
+	if v.Profile.JobDeadlineSeconds > 0 {
+		deadline = int64(v.Profile.JobDeadlineSeconds)
+	}
+	return deadline
 }
 
 // runStreamDeadlineSecs is the admin run-log stream's spelling of
@@ -1090,9 +1145,12 @@ func reviewJobEnvVars(v templateVars, jobToken string) []corev1.EnvVar {
 		// BOOP-455: the Job's effective activeDeadlineSeconds, so the
 		// runner can budget its remaining wall time (skip optional
 		// polish stages when the budget runs low). Mirrors the
-		// deadline buildJob stamps on the spec: tenant override or
-		// the review-kind default. The runner treats an unset/zero
-		// value (local runs) as "no budget signal".
+		// deadline buildJob stamps on the spec: the profile's
+		// deadline (BOOP-538) over the tenant override or the
+		// review-kind default. Both read effectiveJobDeadlineSecs,
+		// so the runner never budgets against a different number
+		// than the one Kubernetes enforces. The runner treats an
+		// unset/zero value (local runs) as "no budget signal".
 		{Name: "BOOP_JOB_DEADLINE_SECS", Value: strconv.FormatInt(effectiveJobDeadlineSecs(v), 10)},
 		// BOOP-368 / BOOP-369: the retrigger. The stage to run
 		// again, and the scope it lives in (empty for a macro
