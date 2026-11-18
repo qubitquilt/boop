@@ -17,6 +17,7 @@ import type { CostRow } from "@boop/ui";
 import { fmtDuration } from "@boop/ui/lib/duration";
 import type { ReactNode } from "react";
 import { useNow } from "../../lib/use-now";
+import { runStartTime } from "../../lib/run-time";
 
 // The run detail's own re-export: the live wrapper formats the
 // same durations this panel does.
@@ -37,8 +38,9 @@ type LensTelemetryRow = components["schemas"]["LensTelemetryRow"];
 export function runDurationMs(run: AdminRunWithDiagnostics): number | null {
   if (typeof run.duration_ms === "number" && run.duration_ms > 0) return run.duration_ms;
   const end = runEndMs(run);
-  if (end == null) return null;
-  const ms = end - new Date(run.started_at).getTime();
+  const start = runStartTime(run);
+  if (end == null || !start) return null;
+  const ms = end - new Date(start).getTime();
   return Number.isFinite(ms) && ms >= 0 ? ms : null;
 }
 
@@ -54,7 +56,8 @@ export function runEndMs(run: AdminRunWithDiagnostics): number | null {
   return Math.max(...ends);
 }
 
-function runningAge(startedAt: string, now: number | null): string {
+function runningAge(startedAt: string | null, now: number | null): string {
+  if (!startedAt) return "running";
   const started = new Date(startedAt).getTime();
   if (Number.isNaN(started) || now == null) return "running";
   return `running · ${fmtDuration(Math.max(0, now - started))}`;
@@ -104,6 +107,7 @@ export function RunHeader({
     now != null &&
     (!run.last_heartbeat_at || now - new Date(run.last_heartbeat_at).getTime() > 90_000);
   const duration = runDurationMs(run);
+  const start = runStartTime(run);
 
   return (
     <Surface
@@ -131,7 +135,9 @@ export function RunHeader({
           >
             PR #{run.pr_number}
           </a>
-          <span>started {run.started_at.slice(0, 16).replace("T", " ")}</span>
+          <span>
+            {start ? `started ${start.slice(0, 16).replace("T", " ")}` : "not started"}
+          </span>
           <span>
             {run.ended_at
               ? `ended ${run.ended_at.slice(0, 16).replace("T", " ")}`
@@ -140,7 +146,7 @@ export function RunHeader({
                 : "end not recorded"}
           </span>
           <span>
-            {duration != null ? fmtDuration(duration) : running ? runningAge(run.started_at, now) : "—"}
+            {duration != null ? fmtDuration(duration) : running ? runningAge(start, now) : "—"}
           </span>
           {staleHeartbeat && (
             <a
@@ -210,7 +216,7 @@ export function StagesPanel({ run }: { run: AdminRunWithDiagnostics }) {
         stages={run.stages}
         artifacts={run.artifacts}
         telemetry={run.lens_telemetry}
-        startedAt={run.started_at}
+        startedAt={runStartTime(run) ?? ""}
         endedAt={run.ended_at}
         showMeta
       />

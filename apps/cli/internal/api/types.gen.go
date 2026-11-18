@@ -368,6 +368,18 @@ const (
 	TenantRunFixPromptResponseIncludePosted     TenantRunFixPromptResponseInclude = "posted"
 )
 
+// Defines values for TenantRunStatusFilter.
+const (
+	TenantFilterCanceled  TenantRunStatusFilter = "canceled"
+	TenantFilterFailed    TenantRunStatusFilter = "failed"
+	TenantFilterParked    TenantRunStatusFilter = "parked"
+	TenantFilterPending   TenantRunStatusFilter = "pending"
+	TenantFilterQueued    TenantRunStatusFilter = "queued"
+	TenantFilterRunning   TenantRunStatusFilter = "running"
+	TenantFilterSucceeded TenantRunStatusFilter = "succeeded"
+	TenantFilterWaiting   TenantRunStatusFilter = "waiting"
+)
+
 // Defines values for ThemeState.
 const (
 	Archived  ThemeState = "archived"
@@ -700,9 +712,11 @@ type AdminRun struct {
 	Reason          *string    `json:"reason,omitempty"`
 	Repo            string     `json:"repo"`
 	ReviewNumber    int        `json:"review_number"`
-	StartedAt       time.Time  `json:"started_at"`
-	Status          RunStatus  `json:"status"`
-	SupersededById  *string    `json:"superseded_by_id,omitempty"`
+
+	// StartedAt Absent while the run is queued.
+	StartedAt      *time.Time `json:"started_at,omitempty"`
+	Status         RunStatus  `json:"status"`
+	SupersededById *string    `json:"superseded_by_id,omitempty"`
 
 	// TenantId Absent on legacy pre-BOOP-10 rows.
 	TenantId  *string   `json:"tenant_id,omitempty"`
@@ -750,9 +764,11 @@ type AdminRunRow struct {
 	Reason          *string    `json:"reason,omitempty"`
 	Repo            string     `json:"repo"`
 	ReviewNumber    int        `json:"review_number"`
-	StartedAt       time.Time  `json:"started_at"`
-	Status          RunStatus  `json:"status"`
-	SupersededById  *string    `json:"superseded_by_id,omitempty"`
+
+	// StartedAt Absent while the run is queued.
+	StartedAt      *time.Time `json:"started_at,omitempty"`
+	Status         RunStatus  `json:"status"`
+	SupersededById *string    `json:"superseded_by_id,omitempty"`
 
 	// Telemetry The run's aggregate telemetry row (the telemetry store table), full admin slice.
 	Telemetry *AdminTelemetry `json:"telemetry,omitempty"`
@@ -776,14 +792,17 @@ type AdminRunWithDiagnostics struct {
 
 	// Attempts The immutable review attempts (#1005), oldest first. #1006 adds
 	// source lineage and the provider/model that executed each attempt.
-	Attempts     []RunAttempt `json:"attempts"`
-	BaseRef      *string      `json:"base_ref,omitempty"`
-	CommitSha    string       `json:"commit_sha"`
-	CreatedAt    time.Time    `json:"created_at"`
-	DurationMs   *int64       `json:"duration_ms,omitempty"`
-	EndedAt      *time.Time   `json:"ended_at,omitempty"`
-	Error        *string      `json:"error,omitempty"`
-	FailureClass *string      `json:"failure_class,omitempty"`
+	Attempts   []RunAttempt `json:"attempts"`
+	BaseRef    *string      `json:"base_ref,omitempty"`
+	CommitSha  string       `json:"commit_sha"`
+	CreatedAt  time.Time    `json:"created_at"`
+	DurationMs *int64       `json:"duration_ms,omitempty"`
+	EndedAt    *time.Time   `json:"ended_at,omitempty"`
+
+	// EnqueuedAt When the workflow was enqueued. Set once, never overwritten; a queued run has no started_at.
+	EnqueuedAt   *time.Time `json:"enqueued_at,omitempty"`
+	Error        *string    `json:"error,omitempty"`
+	FailureClass *string    `json:"failure_class,omitempty"`
 
 	// Id The run id — the K8s Job name.
 	Id              string     `json:"id"`
@@ -817,8 +836,10 @@ type AdminRunWithDiagnostics struct {
 	ReviewNumber int       `json:"review_number"`
 
 	// Stages Receiver-stamped stage rows, ordered by started_at. meta is an opaque JSON string.
-	Stages    []RunStage `json:"stages"`
-	StartedAt time.Time  `json:"started_at"`
+	Stages []RunStage `json:"stages"`
+
+	// StartedAt Absent while the run is queued.
+	StartedAt *time.Time `json:"started_at,omitempty"`
 
 	// Stats One run's analysis-conditions row (BOOP-134), the
 	// `stats` member of the run-detail response. Nullable
@@ -2403,12 +2424,14 @@ type TenantRun struct {
 	ReviewNumber int        `json:"review_number"`
 
 	// Stages BOOP-375: the run's stages. The tenant console draws the same stage list the admin console does, so the two match. The member-facing shape, not the store's row: the persistence `meta` blob does not belong on this surface.
-	Stages      *[]TenantRunStage `json:"stages,omitempty"`
-	StartedAt   time.Time         `json:"started_at"`
-	Status      RunStatus         `json:"status"`
-	StepCount   int               `json:"step_count"`
-	TenantId    *string           `json:"tenant_id,omitempty"`
-	TotalTokens int               `json:"total_tokens"`
+	Stages *[]TenantRunStage `json:"stages,omitempty"`
+
+	// StartedAt Absent while the run is queued.
+	StartedAt   *time.Time `json:"started_at,omitempty"`
+	Status      RunStatus  `json:"status"`
+	StepCount   int        `json:"step_count"`
+	TenantId    *string    `json:"tenant_id,omitempty"`
+	TotalTokens int        `json:"total_tokens"`
 }
 
 // TenantRunEvent Member-facing metadata, without raw artifact identifiers.
@@ -2533,6 +2556,9 @@ type TenantRunStage struct {
 	// Status A stage's outcome. "unknown" means the runner has not reported one.
 	Status RunStageStatus `json:"status"`
 }
+
+// TenantRunStatusFilter Tenant filter values. `waiting` matches both `queued` and `parked`; the individual wire values stay available for deep links.
+type TenantRunStatusFilter string
 
 // TenantRunSummary Member-facing summary projection, capped at 256 KiB of stored input. Unknown stored fields never reach the response. Diagnostic failure narratives and expert skip reasons are replaced with neutral text. Credential-shaped text is redacted as defense in depth, not a general secret detector. Invalid types and bounds fail closed with 500.
 type TenantRunSummary struct {
@@ -2953,8 +2979,8 @@ type ListTenantRunsParams struct {
 	Owner *string `form:"owner,omitempty" json:"owner,omitempty"`
 	Repo  *string `form:"repo,omitempty" json:"repo,omitempty"`
 
-	// Status Tenant words: pending, queued, running, parked, succeeded, failed, canceled, or waiting. `waiting` matches queued and parked; wire values stay available for deep links.
-	Status *string `form:"status,omitempty" json:"status,omitempty"`
+	// Status Tenant words. `waiting` matches queued and parked; wire values stay available for deep links.
+	Status *TenantRunStatusFilter `form:"status,omitempty" json:"status,omitempty"`
 
 	// Limit Unparseable or <=0 is a 400 with the field named (BOOP-76).
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`

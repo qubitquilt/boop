@@ -185,6 +185,16 @@ func TestTenantRuns_WaitingStatusFilter(t *testing.T) {
 				if !tc.want[r.ID] {
 					t.Errorf("unexpected run %s in %s filter", r.ID, tc.status)
 				}
+				// A waiting run has no start, but the dashboard's
+				// wait label reads enqueued_at. Both halves of that
+				// contract live in the response; pin them here so
+				// dropping the timestamp fails this test.
+				if r.StartedAt != nil {
+					t.Errorf("run %s: started_at = %v, want absent for a waiting run", r.ID, r.StartedAt)
+				}
+				if r.EnqueuedAt == nil {
+					t.Errorf("run %s: enqueued_at absent; the wait label needs it", r.ID)
+				}
 			}
 		})
 	}

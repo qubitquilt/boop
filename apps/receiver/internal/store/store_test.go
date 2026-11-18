@@ -203,8 +203,72 @@ func TestUpsertRun_EnqueuedAtImmutable(t *testing.T) {
 	if got.EnqueuedAt == nil || !got.EnqueuedAt.Equal(enqueued) {
 		t.Errorf("enqueued_at moved: %v, want %v", got.EnqueuedAt, enqueued)
 	}
-	if !got.StartedAt.IsZero() {
-		t.Errorf("started_at moved: %v, want zero", got.StartedAt)
+	wantStart := enqueued.Add(30 * time.Minute)
+	if got.StartedAt.IsZero() || !got.StartedAt.Equal(wantStart) {
+		t.Errorf("started_at = %v, want first start %v", got.StartedAt, wantStart)
+	}
+
+	// Once set, started_at is immutable even if a later upsert
+	// arrives with a different start.
+	third := second
+	third.StartedAt = enqueued.Add(2 * time.Hour)
+	got, err = s.UpsertRun(ctx, third)
+	if err != nil {
+		t.Fatalf("upsert after start: %v", err)
+	}
+	if got.StartedAt.IsZero() || !got.StartedAt.Equal(wantStart) {
+		t.Errorf("started_at moved: %v, want %v", got.StartedAt, wantStart)
+	}
+}
+
+// BOOP-547: a row with neither feed timestamp is normalized on
+// insert, so the SQL COALESCE key and the cursor's feedTime agree.
+func TestUpsertRun_FeedTimestampInvariant(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+
+	got, err := s.UpsertRun(ctx, sampleRun("boop-a-b-1-nostartx", "a", "b", 1, "nostartx", StatusPending, time.Time{}))
+	if err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+	if got.EnqueuedAt == nil {
+		t.Fatal("enqueued_at missing for a run with no start")
+	}
+	if !got.EnqueuedAt.Equal(got.CreatedAt) {
+		t.Errorf("enqueued_at = %v, want created_at %v", got.EnqueuedAt, got.CreatedAt)
+	}
+	if !feedTime(got).Equal(*got.EnqueuedAt) {
+		t.Errorf("feedTime = %v, want enqueued_at %v", feedTime(got), got.EnqueuedAt)
+	}
+}
+
+// The runner's first running transition stamps a queued run's
+// start, and a later transition does not move it.
+func TestUpdateRunStatus_StampsFirstStart(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	enqueued := time.Date(2026, 7, 1, 11, 0, 0, 0, time.UTC)
+	in := sampleRun("boop-a-b-1-stampaaa", "a", "b", 1, "stampaaa", StatusQueued, time.Time{})
+	in.EnqueuedAt = &enqueued
+	if _, err := s.UpsertRun(ctx, in); err != nil {
+		t.Fatalf("seed queued run: %v", err)
+	}
+
+	got, err := s.UpdateRunStatus(ctx, in.ID, StatusRunning, nil, nil, "")
+	if err != nil {
+		t.Fatalf("first running status: %v", err)
+	}
+	if got.StartedAt.IsZero() {
+		t.Fatal("queued run did not get a start when it began running")
+	}
+	first := got.StartedAt
+
+	got, err = s.UpdateRunStatus(ctx, in.ID, StatusSucceeded, &first, nil, "")
+	if err != nil {
+		t.Fatalf("terminal status: %v", err)
+	}
+	if !got.StartedAt.Equal(first) {
+		t.Errorf("started_at moved: %v, want %v", got.StartedAt, first)
 	}
 }
 

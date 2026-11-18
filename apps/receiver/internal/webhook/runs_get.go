@@ -172,7 +172,7 @@ func (h *Handler) ListRuns(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]RunWithTelemetry, 0, len(page.Runs))
 	for _, rt := range page.Runs {
-		out = append(out, RunWithTelemetry{Run: rt.Run, Telemetry: rt.Telemetry})
+		out = append(out, newRunWithTelemetry(rt.Run, rt.Telemetry))
 	}
 	writeJSON(w, http.StatusOK, ListRunsResponse{
 		Runs:       out,
@@ -180,13 +180,37 @@ func (h *Handler) ListRuns(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// RunResponse is the wire shape of one run. It deliberately
+// shadows the store's non-pointer StartedAt: a queued run has no
+// start, and a zero time.Time would serialize as year 0001. The
+// shadow field is omitted until the run actually starts.
+type RunResponse struct {
+	store.Run
+	StartedAt *time.Time `json:"started_at,omitempty"`
+}
+
+func optionalTime(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	return &t
+}
+
+func newRunResponse(run store.Run) RunResponse {
+	return RunResponse{Run: run, StartedAt: optionalTime(run.StartedAt)}
+}
+
 // RunWithTelemetry pairs a Run with its Telemetry, if any. The
 // runs table shows cost + tokens on each row, and a
 // separate API call would mean a join on the client side. Cheap
 // to assemble here.
 type RunWithTelemetry struct {
-	store.Run
+	RunResponse
 	Telemetry store.Telemetry `json:"telemetry,omitempty"`
+}
+
+func newRunWithTelemetry(run store.Run, telemetry store.Telemetry) RunWithTelemetry {
+	return RunWithTelemetry{RunResponse: newRunResponse(run), Telemetry: telemetry}
 }
 
 // ListRunsResponse is the body of GET /api/runs.
@@ -222,7 +246,7 @@ func (h *Handler) GetRun(w http.ResponseWriter, r *http.Request) {
 	if t, err := h.store.GetTelemetry(ctx, id); err == nil {
 		telem = t
 	}
-	writeJSON(w, http.StatusOK, RunWithTelemetry{Run: run, Telemetry: telem})
+	writeJSON(w, http.StatusOK, newRunWithTelemetry(run, telem))
 }
 
 // StatsResponse is the body of GET /api/stats. The shape is

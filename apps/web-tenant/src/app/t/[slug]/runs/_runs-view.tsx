@@ -30,6 +30,7 @@ import {
   fmtDuration,
   fmtUSD,
   runDurationMs,
+  runStartTime,
   tenantApi,
 } from "@/lib/client-api";
 import { LocalTime } from "@/app/_components/local-time";
@@ -360,7 +361,12 @@ export function RunsView({
                       </span>
                     );
                   }
-                  return <LocalTime iso={run.started_at} />;
+                  const start = runStartTime(run);
+                  return start ? (
+                    <LocalTime iso={start} />
+                  ) : (
+                    <span className="text-muted-foreground">—</span>
+                  );
                 },
               },
             ]}

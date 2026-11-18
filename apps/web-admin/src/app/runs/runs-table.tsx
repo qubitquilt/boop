@@ -5,6 +5,7 @@ import { fmtDuration } from "@boop/ui/lib/duration";
 import type { AdminRunsResponse } from "@boop/api-client/admin";
 import { useRouter } from "next/navigation";
 import { useNow } from "../../lib/use-now";
+import { runStartTime, waitedLabel } from "../../lib/run-time";
 
 // BOOP-133: the cross-tenant runs table. The tenant cell links into
 // the tenant page; the PR cell links to GitHub. A running row's
@@ -19,21 +20,12 @@ import { useNow } from "../../lib/use-now";
 type Run = AdminRunsResponse["runs"][number];
 
 
-function runningAge(startedAt: string, now: number | null): string {
+function runningAge(startedAt: string | null, now: number | null): string {
+  if (!startedAt) return "running";
   const started = new Date(startedAt).getTime();
   if (Number.isNaN(started)) return "running";
   if (now == null) return "running";
   return `running · ${fmtDuration(Math.max(0, now - started))}`;
-}
-
-// BOOP-547: a queued or parked run has no started_at. The time it has
-// waited comes from enqueued_at, stamped once when the workflow was
-// enqueued.
-function waitedLabel(run: Run, now: number | null): string {
-  if (!run.enqueued_at || now == null) return "waiting";
-  const at = new Date(run.enqueued_at).getTime();
-  if (Number.isNaN(at)) return "waiting";
-  return `waited · ${fmtDuration(Math.max(0, now - at))}`;
 }
 
 // runDurationMs prefers the stamped duration_ms and falls back to
@@ -42,8 +34,9 @@ function waitedLabel(run: Run, now: number | null): string {
 // actually renders — without it a completed run reads "—".
 function runDurationMs(run: Run): number | null {
   if (typeof run.duration_ms === "number" && run.duration_ms > 0) return run.duration_ms;
-  if (!run.ended_at) return null;
-  const ms = new Date(run.ended_at).getTime() - new Date(run.started_at).getTime();
+  const start = runStartTime(run);
+  if (!run.ended_at || !start) return null;
+  const ms = new Date(run.ended_at).getTime() - new Date(start).getTime();
   return Number.isFinite(ms) && ms >= 0 ? ms : null;
 }
 
@@ -116,7 +109,7 @@ export function RunsTable({ runs, selectedId = null, onSelect }: RunsTableProps)
               return <span className="text-muted-foreground">{waitedLabel(r, now)}</span>;
             }
             if (r.status === "running") {
-              return <span className="text-muted-foreground">{runningAge(r.started_at, now)}</span>;
+              return <span className="text-muted-foreground">{runningAge(runStartTime(r), now)}</span>;
             }
             return "—";
           },
@@ -154,9 +147,9 @@ export function RunsTable({ runs, selectedId = null, onSelect }: RunsTableProps)
         },
         {
           key: "started_at",
-          header: "Started",
-          value: (r) => r.started_at,
-          render: (r) => r.started_at.slice(0, 16).replace("T", " "),
+          header: "Started / waited",
+          value: (r) => runStartTime(r),
+          render: (r) => runStartTime(r)?.slice(0, 16).replace("T", " ") ?? "—",
         },
       ]}
       rows={runs}

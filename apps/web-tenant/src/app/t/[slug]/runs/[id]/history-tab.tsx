@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Card, RunStatusBadge, Surface, SurfaceHeaderTitle } from "@boop/ui";
 import type { TenantRunsResponse, TenantRun } from "@boop/api-client/tenant";
-import { fmtUSD } from "@/lib/client-api";
+import { fmtUSD, runStartTime } from "@/lib/client-api";
 import { serverGet } from "@/lib/server-api";
 import { runHistoryPath } from "./_run-api";
 
@@ -23,10 +23,11 @@ export async function HistoryTab({
   );
   const history = recentRuns.runs
     .filter((r) => r.pr_number === run.pr_number)
-    .sort(
-      (a, b) =>
-        new Date(a.started_at).getTime() - new Date(b.started_at).getTime(),
-    );
+    .sort((a, b) => {
+      const startA = runStartTime(a);
+      const startB = runStartTime(b);
+      return (startA ? new Date(startA).getTime() : 0) - (startB ? new Date(startB).getTime() : 0);
+    });
 
   if (history.length === 0) {
     return (
@@ -74,7 +75,10 @@ export async function HistoryTab({
               <RunStatusBadge status={r.status} audience="tenant" />
               <span>{fmtUSD(r.cost_usd)}</span>
               <span className="ms-auto text-xs text-muted-foreground">
-                {new Date(r.started_at).toLocaleString()}
+                {(() => {
+                  const start = runStartTime(r);
+                  return start ? new Date(start).toLocaleString() : "—";
+                })()}
               </span>
             </Card>
           );

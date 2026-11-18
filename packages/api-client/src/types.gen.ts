@@ -2256,6 +2256,11 @@ export interface components {
         };
         /** @enum {string} */
         RunStatus: "pending" | "queued" | "running" | "parked" | "succeeded" | "failed" | "canceled";
+        /**
+         * @description Tenant filter values. `waiting` matches both `queued` and `parked`; the individual wire values stay available for deep links.
+         * @enum {string}
+         */
+        TenantRunStatusFilter: "pending" | "queued" | "running" | "parked" | "succeeded" | "failed" | "canceled" | "waiting";
         TenantRun: {
             id: string;
             owner: string;
@@ -2265,8 +2270,11 @@ export interface components {
             review_number: number;
             reason?: string;
             status: components["schemas"]["RunStatus"];
-            /** Format: date-time */
-            started_at: string;
+            /**
+             * Format: date-time
+             * @description Absent while the run is queued.
+             */
+            started_at?: string;
             /**
              * Format: date-time
              * @description When the workflow was enqueued. Set once, never overwritten; a queued run has no started_at.
@@ -3201,8 +3209,11 @@ export interface components {
             /** @description Absent on legacy pre-BOOP-10 rows. */
             tenant_id?: string;
             status: components["schemas"]["RunStatus"];
-            /** Format: date-time */
-            started_at: string;
+            /**
+             * Format: date-time
+             * @description Absent while the run is queued.
+             */
+            started_at?: string;
             /**
              * Format: date-time
              * @description When the workflow was enqueued. Set once, never overwritten; a queued run has no started_at.
@@ -3277,8 +3288,11 @@ export interface components {
             /** @description Absent on legacy pre-BOOP-10 rows. */
             tenant_id?: string;
             status: components["schemas"]["RunStatus"];
-            /** Format: date-time */
-            started_at: string;
+            /**
+             * Format: date-time
+             * @description Absent while the run is queued.
+             */
+            started_at?: string;
             /**
              * Format: date-time
              * @description When the workflow was enqueued. Set once, never overwritten; a queued run has no started_at.
@@ -3324,8 +3338,16 @@ export interface components {
             /** @description Absent on legacy pre-BOOP-10 rows. */
             tenant_id?: string;
             status: components["schemas"]["RunStatus"];
-            /** Format: date-time */
-            started_at: string;
+            /**
+             * Format: date-time
+             * @description Absent while the run is queued.
+             */
+            started_at?: string;
+            /**
+             * Format: date-time
+             * @description When the workflow was enqueued. Set once, never overwritten; a queued run has no started_at.
+             */
+            enqueued_at?: string;
             /** Format: date-time */
             ended_at?: string;
             /** Format: int64 */
@@ -4875,8 +4897,8 @@ export interface operations {
             query?: {
                 owner?: string;
                 repo?: string;
-                /** @description Tenant words: pending, queued, running, parked, succeeded, failed, canceled, or waiting. `waiting` matches queued and parked; wire values stay available for deep links. */
-                status?: string;
+                /** @description Tenant words. `waiting` matches queued and parked; wire values stay available for deep links. */
+                status?: components["schemas"]["TenantRunStatusFilter"];
                 /** @description Unparseable or <=0 is a 400 with the field named (BOOP-76). */
                 limit?: number;
                 /** @description RFC3339; unparseable is 400. */

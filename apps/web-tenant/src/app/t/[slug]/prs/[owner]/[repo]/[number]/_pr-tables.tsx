@@ -17,7 +17,7 @@ import {
   ToggleGroupItem,
 } from "@boop/ui";
 import type { TenantPRDetailResponse, TenantPRFinding } from "@boop/api-client/tenant";
-import { fmtDateTime, fmtDuration, fmtUSD, runDurationMs } from "@/lib/client-api";
+import { fmtDateTime, fmtDuration, fmtUSD, runDurationMs, runStartTime } from "@/lib/client-api";
 import { githubPullURL } from "@/lib/github";
 import { cn } from "@boop/ui/lib/utils";
 import { PromptAgentDialog } from "@/app/_components/prompt-agent-dialog";
@@ -50,9 +50,11 @@ export function PRDetailTables({
   const rollup = detail.telemetry_rollup;
   const [stateFilter, setStateFilter] = useState<FindingStateFilter>("all");
 
-  const latest = [...detail.runs].sort(
-    (a, b) => new Date(b.started_at).getTime() - new Date(a.started_at).getTime(),
-  )[0];
+  const latest = [...detail.runs].sort((a, b) => {
+    const startA = runStartTime(a);
+    const startB = runStartTime(b);
+    return (startB ? new Date(startB).getTime() : 0) - (startA ? new Date(startA).getTime() : 0);
+  })[0];
   const latestRaised = latest
     ? detail.findings.filter((f) => f.first_seen_run_id === latest.id).length
     : 0;
@@ -256,9 +258,11 @@ export function PRDetailTables({
                 ),
               },
             ]}
-            rows={[...detail.runs].sort(
-              (a, b) => new Date(b.started_at).getTime() - new Date(a.started_at).getTime(),
-            )}
+            rows={[...detail.runs].sort((a, b) => {
+              const startA = runStartTime(a);
+              const startB = runStartTime(b);
+              return (startB ? new Date(startB).getTime() : 0) - (startA ? new Date(startA).getTime() : 0);
+            })}
             rowKey={(r) => r.id}
             defaultSortKey="started_at"
             defaultSortDir="desc"

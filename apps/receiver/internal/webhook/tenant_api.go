@@ -311,7 +311,7 @@ type TenantRunResponse struct {
 	ReviewNumber int             `json:"review_number"`
 	Reason       string          `json:"reason,omitempty"`
 	Status       store.RunStatus `json:"status"`
-	StartedAt    time.Time       `json:"started_at"`
+	StartedAt    *time.Time      `json:"started_at,omitempty"`
 	EnqueuedAt   *time.Time      `json:"enqueued_at,omitempty"`
 	EndedAt      *time.Time      `json:"ended_at,omitempty"`
 	DurationMS   *int64          `json:"duration_ms,omitempty"`
@@ -348,7 +348,7 @@ func newTenantRunResponse(rt store.RunWithTelemetry) TenantRunResponse {
 		ReviewNumber: rt.Run.ReviewNumber,
 		Reason:       rt.Run.Reason,
 		Status:       rt.Run.Status,
-		StartedAt:    rt.Run.StartedAt,
+		StartedAt:    optionalTime(rt.Run.StartedAt),
 		EnqueuedAt:   rt.Run.EnqueuedAt,
 		EndedAt:      rt.Run.EndedAt,
 		DurationMS:   rt.Run.DurationMS,

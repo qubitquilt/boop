@@ -22,6 +22,14 @@ export function fmtUSD(v: number): string {
   return `$${v.toFixed(2)}`;
 }
 
+/** A queued run has no start; its enqueue time is its feed position. */
+export function runStartTime(run: {
+  started_at?: string | null;
+  enqueued_at?: string | null;
+}): string | null {
+  return run.started_at ?? run.enqueued_at ?? null;
+}
+
 /**
  * runDurationMs is the one duration derivation both list pages
  * share (BOOP-130): prefer the stamped duration_ms, fall back to
@@ -34,20 +42,22 @@ export function fmtUSD(v: number): string {
  */
 export function runDurationMs(run: {
   duration_ms?: number | null;
-  started_at: string;
+  started_at?: string | null;
+  enqueued_at?: string | null;
   ended_at?: string | null;
 }): number | null {
   if (typeof run.duration_ms === "number" && run.duration_ms > 0) {
     return run.duration_ms;
   }
-  if (!run.ended_at) return null;
-  const ms =
-    new Date(run.ended_at).getTime() - new Date(run.started_at).getTime();
+  const start = runStartTime(run);
+  if (!run.ended_at || !start) return null;
+  const ms = new Date(run.ended_at).getTime() - new Date(start).getTime();
   return Number.isFinite(ms) && ms >= 0 ? ms : null;
 }
 
 /** fmtDateTime renders an ISO timestamp in the viewer's locale. */
-export function fmtDateTime(iso: string): string {
+export function fmtDateTime(iso: string | null | undefined): string {
+  if (!iso) return "—";
   const d = new Date(iso);
   return d.toLocaleString(undefined, {
     month: "short",

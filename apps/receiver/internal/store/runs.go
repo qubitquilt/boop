@@ -150,10 +150,15 @@ func FacetOrDefault(facet string) string {
 // Mutable fields (status, ended_at, duration_ms, error, updated_at)
 // are always overwritten. Immutable fields (owner, repo, pr_number,
 // commit_sha, base_ref, review_number, reason, installation_id,
-// started_at, enqueued_at) are left alone on UPDATE — they were
-// captured when the run was created and should not drift if a
-// re-delivery races the runner's first status update. A queued run
-// has no started_at yet; its enqueued_at holds its feed position.
+// enqueued_at) are left alone on UPDATE — they were captured when
+// the run was created and should not drift if a re-delivery races
+// the runner's first status update. started_at is immutable once
+// set, but a queued run has no start yet: the first upsert that
+// arrives with a start stamps it, and later ones leave it alone.
+//
+// Every row must have at least one feed timestamp. A caller that
+// supplies neither gets enqueued_at = created_at, so the SQL feed
+// key COALESCE(started_at, enqueued_at) and the cursor agree.
 //
 // BOOP-121: the write runs in one transaction with ensurePR, so
 // the run row and the prs row the runs_pr_fkey demands commit or
@@ -172,6 +177,10 @@ func (s *Store) UpsertRun(ctx context.Context, r Run) (Run, error) {
 	now := time.Now().UTC()
 	if r.CreatedAt.IsZero() {
 		r.CreatedAt = now
+	}
+	if r.StartedAt.IsZero() && r.EnqueuedAt == nil {
+		createdAt := r.CreatedAt
+		r.EnqueuedAt = &createdAt
 	}
 	r.UpdatedAt = now
 
@@ -200,6 +209,7 @@ func (s *Store) UpsertRun(ctx context.Context, r Run) (Run, error) {
 		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)
 		ON CONFLICT(id) DO UPDATE SET
 			status           = excluded.status,
+			started_at       = COALESCE(runs.started_at, excluded.started_at),
 			ended_at         = excluded.ended_at,
 			duration_ms      = excluded.duration_ms,
 			error            = excluded.error,
@@ -291,20 +301,29 @@ func ensurePR(ctx context.Context, q execer, tenantID, owner, repo string, prNum
 // shape.
 func (s *Store) UpdateRunStatus(ctx context.Context, id string, status RunStatus, endedAt *time.Time, durationMS *int64, errMsg string) (Run, error) {
 	now := time.Now().UTC()
+	// A queued row has no start. The runner's first "running"
+	// transition is when it starts, so stamp started_at then and
+	// leave an existing start untouched.
+	var startedAt any
+	if status == StatusRunning {
+		startedAt = now.UTC().Format(time.RFC3339Nano)
+	}
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE runs SET
 			status      = $1,
+			started_at  = COALESCE(started_at, $6),
 			ended_at    = COALESCE($2, ended_at),
 			duration_ms = COALESCE($3, duration_ms),
 			error       = COALESCE(NULLIF($4, ''), error),
 			updated_at  = $5
-		WHERE id = $6
+		WHERE id = $7
 	`,
 		string(status),
 		nullTimePtr(endedAt),
 		nullInt64Ptr(durationMS),
 		errMsg,
 		now.UTC().Format(time.RFC3339Nano),
+		startedAt,
 		id,
 	)
 	if err != nil {
@@ -450,6 +469,10 @@ func (s *Store) CreateRerun(ctx context.Context, next Run, priorID string) (Run,
 	now := time.Now().UTC()
 	if next.CreatedAt.IsZero() {
 		next.CreatedAt = now
+	}
+	if next.StartedAt.IsZero() && next.EnqueuedAt == nil {
+		createdAt := next.CreatedAt
+		next.EnqueuedAt = &createdAt
 	}
 	next.UpdatedAt = now
 
