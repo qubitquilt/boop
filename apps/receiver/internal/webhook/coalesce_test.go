@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -45,14 +46,14 @@ func (f *failingPendingReviewReader) GetPendingReview(ctx context.Context, owner
 const coalesceOldSHA = "aaaaaaa111111111111111111111111111111111"
 const coalesceNewSHA = "fe1a600d000000000000000000000000000000aa"
 
-func activeReviewJob(owner, repo string, number int, sha string) *batchv1.Job {
+func activeReviewJob(tenantID, owner, repo string, number int, sha string) *batchv1.Job {
 	return &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      store.BuildJobName(owner, repo, number, sha),
+			Name:      reviewJobName(tenantID, owner, repo, number, sha, 0),
 			Namespace: "dev-tools",
 			Labels: map[string]string{
 				"app":       "boop",
-				"pr-number": "7",
+				"pr-number": strconv.Itoa(number),
 				"sha":       sha,
 			},
 			// The jobbuilder always stamps these; reviewPRKey reads
@@ -94,13 +95,13 @@ func coalesceHandlerWithRecorder(t *testing.T, currentHead string, pullsErr bool
 }
 
 func succeededReviewJob(owner, repo string, number int, sha string) *batchv1.Job {
-	j := activeReviewJob(owner, repo, number, sha)
+	j := activeReviewJob("acme", owner, repo, number, sha)
 	j.Status = batchv1.JobStatus{Succeeded: 1}
 	return j
 }
 
 func TestBOOP303_MidRunPushCoalescesWithoutASecondJob(t *testing.T) {
-	h := coalesceHandler(t, activeReviewJob("acme", "boop", 7, coalesceOldSHA))
+	h := coalesceHandler(t, activeReviewJob("acme", "acme", "boop", 7, coalesceOldSHA))
 	ctx := context.Background()
 	body := synchronizeBody(t, "alice")
 	w := httptest.NewRecorder()
@@ -143,7 +144,7 @@ func TestBOOP303_PlainPushWithNoActiveRunStartsAReview(t *testing.T) {
 	if len(jobs.Items) != 1 {
 		t.Fatalf("jobs = %d, want 1", len(jobs.Items))
 	}
-	if got := jobs.Items[0].Name; got != store.BuildJobName("acme", "boop", 7, coalesceNewSHA) {
+	if got := jobs.Items[0].Name; got != reviewJobName("acme", "acme", "boop", 7, coalesceNewSHA, 0) {
 		t.Errorf("job = %q, want the new head's Job", got)
 	}
 }
@@ -168,7 +169,7 @@ func seedCoalesceRun(t *testing.T, h *Handler) store.Run {
 	ctx := context.Background()
 	seedCoalesceTenant(t, h)
 	run := store.Run{
-		ID:             store.BuildJobName("acme", "boop", 7, coalesceOldSHA),
+		ID:             reviewJobName("acme", "acme", "boop", 7, coalesceOldSHA, 0),
 		Owner:          "acme",
 		Repo:           "boop",
 		PRNumber:       7,
@@ -228,7 +229,7 @@ func TestBOOP303_TerminalStatusDispatchesOneFollowup(t *testing.T) {
 	if len(jobs.Items) != 1 {
 		t.Fatalf("jobs = %d, want exactly 1 follow-up", len(jobs.Items))
 	}
-	want := store.BuildJobName("acme", "boop", 7, coalesceNewSHA)
+	want := reviewJobName("acme", "acme", "boop", 7, coalesceNewSHA, 0)
 	if jobs.Items[0].Name != want {
 		t.Errorf("follow-up job = %q, want %q", jobs.Items[0].Name, want)
 	}
@@ -282,7 +283,7 @@ func TestBOOP303_RunnerLatestHeadSignalDispatchesAFollowup(t *testing.T) {
 	if len(jobs.Items) != 1 {
 		t.Fatalf("jobs = %d, want 1 from the runner signal", len(jobs.Items))
 	}
-	if jobs.Items[0].Name != store.BuildJobName("acme", "boop", 7, coalesceNewSHA) {
+	if jobs.Items[0].Name != reviewJobName("acme", "acme", "boop", 7, coalesceNewSHA, 0) {
 		t.Errorf("follow-up job = %q", jobs.Items[0].Name)
 	}
 }
@@ -344,7 +345,7 @@ func TestBOOP303_LateDeliveryRecordsTheCurrentHead(t *testing.T) {
 	// receiver asks GitHub for the current head and records THAT, so
 	// the pending row cannot move backwards.
 	fresher := "ddddddd444444444444444444444444444444444"
-	h := coalesceHandlerWithHead(t, fresher, activeReviewJob("acme", "boop", 7, coalesceOldSHA))
+	h := coalesceHandlerWithHead(t, fresher, activeReviewJob("acme", "acme", "boop", 7, coalesceOldSHA))
 	ctx := context.Background()
 	w := httptest.NewRecorder()
 	h.handlePullRequest(ctx, w, "delivery-303-late", 12345, "", []byte(synchronizeBody(t, "alice")))
@@ -426,7 +427,7 @@ func TestBOOP303_FailedHeadReadDoesNotMoveThePendingRowBackwards(t *testing.T) {
 	// A pending row for a newer push must survive untouched; writing
 	// the delivery SHA here would lose the newer push.
 	h, _ := coalesceHandlerWithRecorder(t, coalesceOldSHA, true,
-		activeReviewJob("acme", "boop", 7, coalesceOldSHA))
+		activeReviewJob("acme", "acme", "boop", 7, coalesceOldSHA))
 	ctx := context.Background()
 	if err := h.store.UpsertPendingReview(ctx, store.PendingReview{
 		TenantID: "acme", Owner: "acme", Repo: "boop", PRNumber: 7,
@@ -593,7 +594,7 @@ func TestBOOP303_RunnerSignalKeepsANewerPendingHead(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list jobs: %v", err)
 	}
-	want := store.BuildJobName("acme", "boop", 7, postReadSHA)
+	want := reviewJobName("acme", "acme", "boop", 7, postReadSHA, 0)
 	if len(jobs.Items) != 1 {
 		t.Fatalf("jobs = %d, want exactly 1 follow-up", len(jobs.Items))
 	}
@@ -628,7 +629,7 @@ func TestBOOP303_RunnerSignalReplacesACheckoutSHARow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list jobs: %v", err)
 	}
-	want := store.BuildJobName("acme", "boop", 7, coalesceNewSHA)
+	want := reviewJobName("acme", "acme", "boop", 7, coalesceNewSHA, 0)
 	if len(jobs.Items) != 1 || jobs.Items[0].Name != want {
 		t.Errorf("jobs = %+v, want one follow-up for %q", jobs.Items, want)
 	}

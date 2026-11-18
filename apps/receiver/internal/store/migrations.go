@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 62
+const currentSchemaVersion = 63
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -1299,6 +1299,14 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 62: %w", err)
 		}
 		v = 62
+	}
+	// BOOP-522: the run identity's columns. The workflow id, the
+	// facet and the attempt number.
+	if v < 63 {
+		if err := applyBlock(ctx, db, 63, "migrateV63", migrateV63); err != nil {
+			return fmt.Errorf("migration 63: %w", err)
+		}
+		v = 63
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -3772,6 +3780,47 @@ func migrateV62(ctx context.Context, tx *sql.Tx) error {
 			engine, job_deadline_seconds, resource_class
 		) VALUES ('review', 'full', 'full', '[]'::jsonb, 'opencode', 0, 'standard')
 		ON CONFLICT (name) DO NOTHING`)
+	return m.migrationError()
+}
+
+// migrateV63 (BOOP-522) adds the run identity's columns.
+//
+// The run id stopped being a name and became an identity: a bounded,
+// hashed name that carries the runner's facet and the tenant. Three
+// columns come with it.
+//
+//   - workflow_id is the durable orchestrator's workflow that owns
+//     the run (BOOP-523). It is empty for every run that was not
+//     started through the orchestrator, which is every run today:
+//     the orchestrator's wiring landed, but no path enqueues yet
+//     (BOOP-526). The completion bridge reads it to address the
+//     workflow that is waiting for the runner's terminal POST
+//     (BOOP-527).
+//   - facet is the runner profile's name, and it is the facet the
+//     run identity hashes. The default is the review profile, which
+//     is the only profile that exists today, so every row written
+//     before this migration reads as a review.
+//   - attempt is the run's attempt number: 0 for the first run of a
+//     head SHA, and the next number for a re-run. It replaces the
+//     `-r{N}` suffix in the run id, which made the attempt number a
+//     thing a count of name prefixes had to recover.
+//
+// The indexes are additive. idx_runs_workflow_id is partial over
+// the non-empty values, because the column is empty for every run
+// until the orchestrator starts enqueueing, and an index over the
+// empty strings would be an index over nothing. idx_runs_pr_review
+// covers the pull request's runs and their attempts, which is the
+// count the re-run path makes.
+//
+// The columns are additive and defaulted, so the runner's write path
+// keeps the same statements it had.
+func migrateV63(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v63")
+	m.addColumn("runs", "workflow_id", "TEXT NOT NULL DEFAULT ''")
+	m.addColumn("runs", "facet", "TEXT NOT NULL DEFAULT 'review'")
+	m.addColumn("runs", "attempt", "INTEGER NOT NULL DEFAULT 0")
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_runs_workflow_id ON runs(workflow_id) WHERE workflow_id <> ''`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_runs_pr_review ON runs(tenant_id, owner, repo, pr_number, attempt)`)
 	return m.migrationError()
 }
 

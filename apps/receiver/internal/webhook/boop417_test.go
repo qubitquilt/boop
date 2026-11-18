@@ -394,7 +394,7 @@ func TestSubmitJobCoreRollsBackOnSecretFailure(t *testing.T) {
 		t.Errorf("err = %v, want it to name the Secret create", err)
 	}
 
-	jobName := store.BuildJobName("acme", "boop", 42, "abcdef1234567890")
+	jobName := reviewJobName("acme", "acme", "boop", 42, "abcdef1234567890", 0)
 	if _, gerr := kube.BatchV1().Jobs("dev-tools").Get(ctx, jobName, metav1.GetOptions{}); !apierrors.IsNotFound(gerr) {
 		t.Errorf("Job %s survived the rollback; get err = %v", jobName, gerr)
 	}
@@ -451,7 +451,7 @@ func TestSubmitJobCoreWritesTheKeySecret(t *testing.T) {
 		t.Fatalf("submitJobCore: %v", err)
 	}
 
-	jobName := store.BuildJobName("acme", "boop", 42, "abcdef1234567890")
+	jobName := reviewJobName("acme", "acme", "boop", 42, "abcdef1234567890", 0)
 	job, err := kube.BatchV1().Jobs("dev-tools").Get(ctx, jobName, metav1.GetOptions{})
 	if err != nil {
 		t.Fatalf("get job: %v", err)
@@ -543,7 +543,7 @@ func TestSubmitJobCoreWithNoTenantKeyStaysOnPlatformMount(t *testing.T) {
 		t.Fatalf("submitJobCore: %v", err)
 	}
 
-	jobName := store.BuildJobName("acme", "boop", 42, "abcdef1234567890")
+	jobName := reviewJobName("acme", "acme", "boop", 42, "abcdef1234567890", 0)
 	job, err := kube.BatchV1().Jobs("dev-tools").Get(ctx, jobName, metav1.GetOptions{})
 	if err != nil {
 		t.Fatalf("get job: %v", err)

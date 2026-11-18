@@ -126,14 +126,35 @@ func TestResolveInstallationID(t *testing.T) {
 	}
 }
 
+// RF-006: the canonical helper is store.BuildJobName; the
+// webhook shim was removed. BOOP-522 replaced the format
+// (the pull request left the visible part and the name
+// became a digest), so the contract is pinned from the
+// canonical side, in the store's own package
+// (internal/store/identity_test.go): the shape, the length
+// budget, and the four ways two runs have to differ.
+//
+// This test keeps the receiver's half of it: the receiver
+// builds the identity the same way on every path, so a
+// redelivery finds the run it would otherwise duplicate.
 func TestBuildJobName(t *testing.T) {
-	// RF-006: the canonical helper is store.BuildJobName;
-	// the webhook shim was removed. Test pins the contract
-	// from the canonical side.
-	got := store.BuildJobName("michaelruelas", "homelab-infra", 42, "abc1234567890def")
-	want := "boop-michaelruelas-homelab-infra-42-abc1234"
+	got := reviewJobName("acme", "michaelruelas", "homelab-infra", 42, "abc1234567890def", 0)
+	want := store.BuildJobName(store.JobIdentity{
+		TenantID: "acme",
+		Facet:    store.ProfileReview,
+		Owner:    "michaelruelas",
+		Repo:     "homelab-infra",
+		Anchor:   "42",
+		SHA:      "abc1234567890def",
+	})
 	if got != want {
 		t.Errorf("buildJobName = %q, want %q", got, want)
+	}
+	// The visible part truncates the owner and the repo to ten
+	// characters each, so the name says which repository it is
+	// without growing with the repository's name.
+	if !strings.HasPrefix(got, "boop-review-michaelrue-homelab-in-") {
+		t.Errorf("buildJobName = %q, want the review facet and the truncated owner and repo in the visible part", got)
 	}
 }
 
@@ -365,7 +386,7 @@ func TestSubmitJobCoreStampsPublicPRURL(t *testing.T) {
 		t.Fatalf("submitJobCore outcome = %d, want success", res.Outcome)
 	}
 
-	jobName := store.BuildJobName("qubitquilt", "boop", 513, "f0674163ec69aefa32f4f0e85778bea42fd4df67")
+	jobName := reviewJobName("acme", "qubitquilt", "boop", 513, "f0674163ec69aefa32f4f0e85778bea42fd4df67", 0)
 	job, err := kube.BatchV1().Jobs("dev-tools").Get(ctx, jobName, metav1.GetOptions{})
 	if err != nil {
 		t.Fatalf("get job: %v", err)
@@ -430,7 +451,7 @@ func TestSubmitJobCore_DailyCapRemovedAndPausedTenantRefused(t *testing.T) {
 		t.Fatalf("outcome = %v (reason %q), want accepted despite the legacy daily limit", res.Outcome, res.ResetReason)
 	}
 
-	jobName := store.BuildJobName("qubitquilt", "boop", 513, "bbbbbbb")
+	jobName := reviewJobName("acme", "qubitquilt", "boop", 513, "bbbbbbb", 0)
 	job, err := kube.BatchV1().Jobs("dev-tools").Get(ctx, jobName, metav1.GetOptions{})
 	if err != nil {
 		t.Fatalf("get job: %v", err)
@@ -793,8 +814,10 @@ func TestBuildJob(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildJob: %v", err)
 	}
-	if job.Name != "boop-michaelruelas-homelab-infra-42-abc1234" {
-		t.Errorf("job.Name = %q", job.Name)
+	// BOOP-522: the name is the run identity — the review facet,
+	// the truncated owner and repo, and the digest.
+	if want := reviewJobName("", "michaelruelas", "homelab-infra", 42, "abc1234567890", 0); job.Name != want {
+		t.Errorf("job.Name = %q, want %q", job.Name, want)
 	}
 	// The stamp is exactly the namespace the caller passes — the
 	// value createJob targets. A hardcoded constant here would
@@ -2022,7 +2045,7 @@ func TestSubmitJob_ReleasesLeaseOnCreateJobAlreadyExists(t *testing.T) {
 	}
 
 	leaseName := "boop-acme-alpha-boop-lock"
-	jobName := store.BuildJobName(owner, repo, number, headSHA)
+	jobName := reviewJobName("acme", owner, repo, number, headSHA, 0)
 	// Pre-seed the K8s Job so the create reactor sees an
 	// AlreadyExists conflict.
 	existingJob := newJobForLeaseTest(jobName, owner, repo, number, headSHA)
@@ -2146,7 +2169,7 @@ func TestSubmitJob_DoesNotReleaseLeaseOnSuccess(t *testing.T) {
 		t.Fatalf("submitJob returned ok=false; want true")
 	}
 
-	jobName := store.BuildJobName(owner, repo, number, headSHA)
+	jobName := reviewJobName("acme", owner, repo, number, headSHA, 0)
 	lease, err := kube.CoordinationV1().Leases("dev-tools").Get(ctx, leaseName, metav1.GetOptions{})
 	if err != nil {
 		t.Fatalf("get lease: %v", err)
@@ -2535,7 +2558,7 @@ func TestSubmitJobCoreForwardsModelRoutingJSON(t *testing.T) {
 		t.Fatalf("submitJobCore outcome = %d, want success", res.Outcome)
 	}
 
-	jobName := store.BuildJobName("qubitquilt", "boop", 514, "f0674163ec69aefa32f4f0e85778bea42fd4df67")
+	jobName := reviewJobName("acme", "qubitquilt", "boop", 514, "f0674163ec69aefa32f4f0e85778bea42fd4df67", 0)
 	job, err := kube.BatchV1().Jobs("dev-tools").Get(ctx, jobName, metav1.GetOptions{})
 	if err != nil {
 		t.Fatalf("get job: %v", err)
@@ -2631,7 +2654,7 @@ func TestSubmitJobCore_ProfileWinsOverBYOK(t *testing.T) {
 	if res.Outcome != outcomeAccepted {
 		t.Fatalf("outcome = %v (%s)", res.Outcome, res.ResetReason)
 	}
-	jobName := store.BuildJobName("qubitquilt", "boop", 700, "cccccccccccccccccccccccccccccccccccccccc")
+	jobName := reviewJobName("acme", "qubitquilt", "boop", 700, "cccccccccccccccccccccccccccccccccccccccc", 0)
 	job, err := kube.BatchV1().Jobs("dev-tools").Get(ctx, jobName, metav1.GetOptions{})
 	if err != nil {
 		t.Fatalf("get job: %v", err)

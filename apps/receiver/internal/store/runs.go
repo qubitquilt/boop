@@ -98,6 +98,43 @@ type Run struct {
 	// direct status write from the handler.
 	CancelRequestedAt *time.Time `json:"-"`
 	CancelRequestedBy string     `json:"-"`
+
+	// BOOP-522: the identity's three columns.
+	//
+	// They are the database's, not the API's: the fields are
+	// deliberately json:"-" because the API shape changes with
+	// the console tickets that show them (BOOP-539's status
+	// pairs, BOOP-548's profile name), and a response that grows
+	// a field before the console can render it is a field nobody
+	// reads.
+	//
+	// WorkflowID is the durable orchestrator's workflow that owns
+	// the run (BOOP-523). It is empty for every run that was not
+	// started through the orchestrator, which is every run today:
+	// the orchestrator's wiring landed, but no path enqueues yet
+	// (BOOP-526).
+	WorkflowID string `json:"-"`
+	// Facet is the runner profile's name (BOOP-522). It is the
+	// facet the run identity hashes, so a Job's name and its run's
+	// profile agree by construction.
+	Facet string `json:"-"`
+	// Attempt is the run's attempt number: 0 for the first run of
+	// a head SHA, and the next number for a re-run. It is what
+	// keeps two runs of the same head SHA apart.
+	Attempt int `json:"-"`
+}
+
+// FacetOrDefault returns a run's facet, defaulting to the review
+// profile's name.
+//
+// The column's default is the same value, so a row written by this
+// build and a row written by an older one agree, and the count query
+// (which filters on the facet) finds both.
+func FacetOrDefault(facet string) string {
+	if facet == "" {
+		return ProfileReview
+	}
+	return facet
 }
 
 // UpsertRun inserts the run if it does not exist, or updates the
@@ -151,8 +188,9 @@ func (s *Store) UpsertRun(ctx context.Context, r Run) (Run, error) {
 			failure_class,
 			parent_run_id, superseded_by_id,
 			tenant_id,
+			workflow_id, facet, attempt,
 			created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
 		ON CONFLICT(id) DO UPDATE SET
 			status           = excluded.status,
 			ended_at         = excluded.ended_at,
@@ -169,6 +207,7 @@ func (s *Store) UpsertRun(ctx context.Context, r Run) (Run, error) {
 		nullString(r.FailureClass),
 		nullString(r.ParentRunID), nullString(r.SupersededByID),
 		nullString(r.TenantID),
+		r.WorkflowID, FacetOrDefault(r.Facet), r.Attempt,
 		r.CreatedAt.UTC().Format(time.RFC3339Nano), r.UpdatedAt.UTC().Format(time.RFC3339Nano),
 	); err != nil {
 		return Run{}, fmt.Errorf("store: upsert run: %w", err)
@@ -359,13 +398,14 @@ func (s *Store) SetRunFailureClass(ctx context.Context, id, failureClass string)
 // "WalkDown" pill on the prior row would 404.
 //
 // The next.ID is expected to be the candidate name; the
-// caller computes it from CountRerunJobsForSHA + 1.
+// caller computes it from the coordinate's run count
+// (BOOP-522).
 // The INSERT runs first; if it lands, the UPDATE
 // supersedes the prior. The single-transaction shape
 // guarantees both writes land together or neither does.
 //
 // EH-008: the prior shape had a TOCTOU race between
-// CountRerunJobsForSHA (read) and the INSERT — two
+// the coordinate count (read) and the INSERT — two
 // concurrent re-runs of the same prior would both read
 // count=0, both try to insert "X-r1", and the second
 // would either silently overwrite (ON CONFLICT) or fail.
@@ -422,8 +462,9 @@ func (s *Store) CreateRerun(ctx context.Context, next Run, priorID string) (Run,
 			failure_class,
 			parent_run_id, superseded_by_id,
 			tenant_id,
+			workflow_id, facet, attempt,
 			created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
 	`,
 		next.ID, next.Owner, next.Repo, next.PRNumber, next.CommitSHA, next.BaseRef,
 		next.ReviewNumber, nullString(next.Reason), nullInt64(next.InstallationID), string(next.Status),
@@ -431,6 +472,7 @@ func (s *Store) CreateRerun(ctx context.Context, next Run, priorID string) (Run,
 		nullString(next.FailureClass),
 		nullString(next.ParentRunID), nullString(next.SupersededByID),
 		nullString(next.TenantID),
+		next.WorkflowID, FacetOrDefault(next.Facet), next.Attempt,
 		next.CreatedAt.UTC().Format(time.RFC3339Nano), next.UpdatedAt.UTC().Format(time.RFC3339Nano),
 	); err != nil {
 		if isUniqueConstraintError(err) {
@@ -476,8 +518,8 @@ func (s *Store) CreateRerun(ctx context.Context, next Run, priorID string) (Run,
 }
 
 // ErrDuplicateRerunName is returned by CreateRerun when
-// the candidate name (computed from a stale
-// CountRerunJobsForSHA) collides with a row that landed
+// the candidate name (computed from a stale coordinate
+// count) collides with a row that landed
 // in the gap between the count and the INSERT. The
 // caller (webhook.CreateRerunJob) is expected to retry
 // with a count+1 candidate. EH-008 closes the
@@ -720,6 +762,7 @@ func (s *Store) GetRun(ctx context.Context, id string) (Run, error) {
 			failure_class, last_heartbeat_at,
 			COALESCE(parent_run_id, ''), COALESCE(superseded_by_id, ''),
 			COALESCE(tenant_id, ''),
+			COALESCE(workflow_id, ''), facet, attempt,
 			created_at, updated_at
 		FROM runs WHERE id = $1
 	`, id)
@@ -1029,6 +1072,7 @@ func (s *Store) ListRuns(ctx context.Context, f ListRunsFilter) (ListRunsResult,
 			failure_class, last_heartbeat_at,
 			COALESCE(parent_run_id, ''), COALESCE(superseded_by_id, ''),
 			COALESCE(tenant_id, ''),
+			COALESCE(workflow_id, ''), facet, attempt,
 			created_at, updated_at
 		FROM runs
 		%s
@@ -1117,6 +1161,7 @@ func scanRun(r rowScanner) (Run, error) {
 		&failureClass, &heartbeatPtr,
 		&parentID, &supersededBy,
 		&tenantID,
+		&rr.WorkflowID, &rr.Facet, &rr.Attempt,
 		&createdStr, &updatedStr,
 	); err != nil {
 		return Run{}, err

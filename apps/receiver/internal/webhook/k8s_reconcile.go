@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
@@ -902,15 +903,19 @@ func terminalSince(job *batchv1.Job) (since time.Time, ok bool) {
 
 // reviewPRKey names the PR a review Job belongs to, derived from the
 // Job itself: the boop/owner and boop/repo annotations plus the
-// pr-number label, folded into the job-name prefix. This is NOT the
-// same match hasActiveReviewForPR performs — that one selects on
-// app=boop,pr-number and prefixes with caller-known coordinates, so it
-// never reads these annotations. A Job carrying pr-number but no
-// annotations is therefore in flight to hasActiveReviewForPR and
-// absent from a deferral set built on reviewPRKey; the in-dispatch
-// job-slot check still covers such Jobs. Jobs that carry neither (the
-// retro Job deliberately does not; onboarding-era Jobs may predate
-// them) report not-ok here.
+// pr-number label. This is NOT the same match hasActiveReviewForPR
+// performs — that one selects on app=boop,pr-number and reads the
+// annotations off each Job, so it never builds a key. A Job carrying
+// pr-number but no annotations is therefore in flight to
+// hasActiveReviewForPR and absent from a deferral set built on
+// reviewPRKey; the in-dispatch job-slot check still covers such Jobs.
+// Jobs that carry neither (the retro Job deliberately does not;
+// onboarding-era Jobs may predate them) report not-ok here.
+//
+// The key is the coordinate itself, not a name. BOOP-522 made the run
+// id a digest, so a name cannot be matched against a coordinate any
+// more: the digest hides the pull request, the SHA and the attempt
+// behind ten characters.
 func reviewPRKey(job *batchv1.Job) (string, bool) {
 	owner, repo := job.Annotations["boop/owner"], job.Annotations["boop/repo"]
 	number := job.Labels["pr-number"]
@@ -921,7 +926,23 @@ func reviewPRKey(job *batchv1.Job) (string, bool) {
 	if err != nil || n <= 0 {
 		return "", false
 	}
-	return store.BuildJobName(owner, repo, n, ""), true
+	return reviewPRCoordinate(owner, repo, n), true
+}
+
+// reviewPRCoordinate names the pull request a review belongs to:
+// owner/repo#number. It is the key the reconciler's deferral set is
+// built on, so every lookup of a live review by pull request goes
+// through this one function.
+//
+// It exists because the two sides drifted apart once. BOOP-522 made
+// the run id a digest, so reviewPRKey stopped returning a Job name
+// and started returning this coordinate, while the queue's drain
+// kept looking up a Job name in the same map. The lookup never
+// matched, the drain dispatched a queued review for a pull request
+// that already had a live review, and that dispatch then waited out
+// the Lease backstop instead of deferring.
+func reviewPRCoordinate(owner, repo string, number int) string {
+	return strings.ToLower(owner) + "/" + strings.ToLower(repo) + "#" + strconv.Itoa(number)
 }
 
 // reviewRepoKey names the repository a review Job belongs to. The

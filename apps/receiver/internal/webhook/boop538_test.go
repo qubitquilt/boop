@@ -204,7 +204,7 @@ func TestBOOP538_TheResolvedProfileReachesTheSubmittedJob(t *testing.T) {
 		t.Fatalf("submitJob returned ok=false; want the create to land (status=%d body=%s)", w.Code, w.Body.String())
 	}
 
-	jobName := store.BuildJobName(owner, repo, number, headSHA)
+	jobName := store.BuildJobName(reviewIdentity(tenantID, owner, repo, number, headSHA, 0))
 	job, err := kube.BatchV1().Jobs(boop395Namespace).Get(ctx, jobName, metav1.GetOptions{})
 	if err != nil {
 		t.Fatalf("review job in %s: %v", boop395Namespace, err)

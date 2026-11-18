@@ -5,9 +5,9 @@ package webhook
 // buildJob cannot be reused. Its first 22 lines are five mandatory
 // validations that all assume a PR exists (validateBaseRef,
 // validateInstallationIDString, validatePreviousHeadSHA, validateHeadSHA, a
-// positive PR number), then it hardwires store.BuildJobName(owner, repo, pr,
-// sha7) and mints a Job token against that PR-shaped name. A retrospective
-// has no PR.
+// positive PR number), then it hardwires the review's job name, built from
+// the pull request's coordinates, and mints a Job token against that
+// PR-shaped name. A retrospective has no PR.
 //
 // The differences from a review Job are all deliberate and all visible in
 // one place below — the most important being that this Job gets NO GitHub

@@ -62,7 +62,7 @@ func TestBOOP510_GatesRunBeforeTheRerunGuard(t *testing.T) {
 	// res.JobName would carry the -r1 name even on this refusal. The
 	// canonical name proves the lookup was skipped, not just that no
 	// Job landed.
-	canonical := store.BuildJobName("acme", "boop", 7, "aaaaaaa1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+	canonical := reviewJobName("acme", "acme", "boop", 7, "aaaaaaa1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 0)
 	if res.JobName != canonical {
 		t.Errorf("job name = %q, want the canonical %q (a rename means the guard ran before the gate)", res.JobName, canonical)
 	}

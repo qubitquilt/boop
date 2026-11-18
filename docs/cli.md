@@ -174,8 +174,8 @@ One run through the tenant surface
 (`GET /api/tenants/<id>/runs/<runID>`, BOOP-38 shape):
 
 ```sh
-boop runs get boop-acme-boop-42-a1b2c3d
-boop runs get boop-acme-boop-42-a1b2c3d --json
+boop runs get boop-review-acme-boop-a1b2c3d5e
+boop runs get boop-review-acme-boop-a1b2c3d5e --json
 ```
 
 ### `boop runs prompt <run-id>`
@@ -191,10 +191,10 @@ the full response envelope (findings, coverage counts, filter
 echo):
 
 ```sh
-boop runs prompt boop-acme-boop-42-a1b2c3d > fix-prompt.md
-boop runs prompt boop-acme-boop-42-a1b2c3d --include all      # rejected rows ride along, labeled
-boop runs prompt boop-acme-boop-42-a1b2c3d --include posted   # only what was posted to GitHub
-boop runs prompt boop-acme-boop-42-a1b2c3d --json | jq .counts
+boop runs prompt boop-review-acme-boop-a1b2c3d5e > fix-prompt.md
+boop runs prompt boop-review-acme-boop-a1b2c3d5e --include all      # rejected rows ride along, labeled
+boop runs prompt boop-review-acme-boop-a1b2c3d5e --include posted   # only what was posted to GitHub
+boop runs prompt boop-review-acme-boop-a1b2c3d5e --json | jq .counts
 ```
 
 ### `boop prs list`
@@ -214,8 +214,8 @@ head SHA with 409. The response carries the new run id:
 
 ```sh
 boop prs review qubitquilt/boop#191
-# run accepted: boop-acme-boop-191-beef123
-# follow up with: boop runs get boop-acme-boop-191-beef123
+# run accepted: boop-review-acme-boop-beef12345
+# follow up with: boop runs get boop-review-acme-boop-beef12345
 ```
 
 ### `boop prs prompt <owner>/<repo>#<number>`
@@ -246,7 +246,7 @@ Record review feedback (BOOP-31):
 | `--finding`  | Finding id the feedback targets (repeatable) |
 
 ```sh
-boop feedback post boop-acme-boop-42-a1b2c3d --rating 2 --category noisy --comment "style nit spam" --finding 3
+boop feedback post boop-review-acme-boop-a1b2c3d5e --rating 2 --category noisy --comment "style nit spam" --finding 3
 ```
 
 ### `boop tenant config set <field> <json-value>` (admin only)

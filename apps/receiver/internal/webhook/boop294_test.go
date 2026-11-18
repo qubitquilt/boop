@@ -251,9 +251,15 @@ func TestBOOP294RerunDecryptFailureDoesNotPersist(t *testing.T) {
 	if _, err := h.CreateRerunJob(ctx, prior, "test", RerunTarget{}); !errors.Is(err, errTenantSecretDecrypt) {
 		t.Fatalf("CreateRerunJob error = %v, want decrypt failure", err)
 	}
-	count, err := h.store.CountRerunJobsForSHA(ctx, prior.Owner, prior.Repo, prior.PRNumber, store.ShortSHA(prior.CommitSHA))
-	if err != nil || count != 0 {
-		t.Errorf("rerun count = %d, err = %v; want 0, nil", count, err)
+	// BOOP-522: the count is the coordinate's run count, the prior
+	// run included, so the assertion is that the failed re-run left
+	// the count where it was.
+	count, err := h.store.CountRunsForCoordinate(ctx, prior.TenantID, prior.Owner, prior.Repo, prior.PRNumber, store.FacetOrDefault(prior.Facet))
+	if err != nil {
+		t.Fatalf("count: %v", err)
+	}
+	if count != 1 {
+		t.Errorf("rerun count = %d, want 1 (the prior run, and no re-run persisted)", count)
 	}
 	jobs, err := h.kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{})
 	if err != nil || len(jobs.Items) != 0 {

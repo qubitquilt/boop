@@ -174,11 +174,34 @@ func AcquireLease(ctx context.Context, kube kubernetes.Interface, namespace, lea
 			out, err := client.Update(ctx, lease, metav1.UpdateOptions{})
 			if err != nil {
 				if apierrors.IsConflict(err) {
-					// Another holder claimed it
-					// between our Get and Update.
-					// Sleep and retry.
+					// The Lease changed between our Get and our
+					// Update. That is all a conflict says: the
+					// Lease may now be held by someone else, or it
+					// may still be free and only its bookkeeping
+					// moved. Only a holder is contention, so the
+					// Lease is read again before the wait decides.
+					held, herr := client.Get(ctx, leaseName, metav1.GetOptions{})
+					if herr != nil {
+						// The Lease could not be read, so who
+						// holds it is unknown. That is an API
+						// failure, not contention: it must not be
+						// queued, because a queued delivery with no
+						// holder would never drain.
+						return nil, fmt.Errorf("acquire lease %s: read after conflict: %w", leaseName, herr)
+					}
+					if held.Spec.HolderIdentity == nil || *held.Spec.HolderIdentity == "" {
+						// Still free. Nobody holds it, so this is
+						// not contention either; the wait below
+						// retries the claim.
+						if !sleepCtx(ctx, leaseAcquireBackoff) {
+							return nil, fmt.Errorf("acquire lease %s: still free after a claim conflict: %w", leaseName, ctx.Err())
+						}
+						continue
+					}
+					// Another holder claimed it between our Get
+					// and our Update. Sleep and retry.
 					if !sleepCtx(ctx, leaseAcquireBackoff) {
-						return nil, ctx.Err()
+						return nil, fmt.Errorf("%w: %w", errLeaseHeld, ctx.Err())
 					}
 					continue
 				}
@@ -188,11 +211,11 @@ func AcquireLease(ctx context.Context, kube kubernetes.Interface, namespace, lea
 		}
 		// Held by someone else. Wait + retry.
 		if time.Now().After(deadline) {
-			return nil, fmt.Errorf("acquire lease %s: still held by %q after %s",
-				leaseName, *lease.Spec.HolderIdentity, leaseAcquireMaxWait)
+			return nil, fmt.Errorf("%w: acquire lease %s: still held by %q after %s",
+				errLeaseHeld, leaseName, *lease.Spec.HolderIdentity, leaseAcquireMaxWait)
 		}
 		if !sleepCtx(ctx, leaseAcquireBackoff) {
-			return nil, ctx.Err()
+			return nil, fmt.Errorf("%w: %w", errLeaseHeld, ctx.Err())
 		}
 	}
 }
@@ -300,6 +323,22 @@ func ReleaseLease(ctx context.Context, kube kubernetes.Interface, namespace, lea
 // Tests use errors.Is with the apierrors.IsNotFound check
 // on the underlying error.
 var errLeaseNotProvisioned = errors.New("lease not provisioned")
+
+// errLeaseHeld is the sentinel wrapped into every error that
+// means "another holder has this Lease". It is the difference
+// between a busy Lease and a broken Lease API, and the submit
+// path has to tell them apart: a busy Lease is a contention the
+// durable queue can absorb, while a broken API is a failure the
+// caller must retry.
+//
+// Without the sentinel every acquire failure looked like
+// contention. A transient API error parked the delivery, the
+// reconciler had no terminal Job to release the Lease from, and
+// the review was never started.
+//
+// The sentinel is intentionally not exported, the same way
+// errLeaseNotProvisioned is not.
+var errLeaseHeld = errors.New("lease held by another holder")
 
 // errLeaseStaleRelease is wrapped into the stale-release
 // error: the Lease's holder is a different Job than the
