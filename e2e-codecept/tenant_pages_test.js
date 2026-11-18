@@ -245,8 +245,13 @@ Scenario("the runs status filter lists the badge labels", async ({ I }) => {
   await openTenant(I, { path: "/runs" });
   await I.usePlaywrightTo("inspect the run status filter", async ({ page }) => {
     await page.getByRole("combobox", { name: "Filter by status" }).click();
-    for (const label of ["Pending", "Running", "Completed", "Failed", "Canceled"]) {
+    // BOOP-539: the tenant filter reads the tenant vocabulary, not the
+    // operator wire words. Four live states collapse to three labels.
+    for (const label of ["Starting", "Waiting", "Running", "Completed", "Failed", "Canceled"]) {
       await page.getByRole("option", { name: label, exact: true }).waitFor();
+    }
+    if (await page.getByRole("option", { name: "Pending", exact: true }).count()) {
+      throw new Error("tenant filter still lists the operator word Pending");
     }
   });
   await seeTextLoose(I, "1 total");
