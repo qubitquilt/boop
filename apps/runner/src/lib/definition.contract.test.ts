@@ -23,7 +23,11 @@ import {
   readStageFields,
 } from "./definition.ts";
 import { validateDefinition } from "./definition.schema.ts";
-import { DEFAULT_CRITERION_THRESHOLD } from "./decisions/policy.ts";
+import {
+  CRITERION_THRESHOLD_CEILING,
+  CRITERION_THRESHOLD_FLOOR,
+  DEFAULT_CRITERION_THRESHOLD,
+} from "./decisions/policy.ts";
 
 /**
  * The repository root.
@@ -79,7 +83,7 @@ function readCorpus(): Corpus {
  * silent.
  */
 const REFERENCE_DIGEST =
-  "0e5474e9e67c889581d4142f9102063f7c6705615fb3e30ecf1a6384cc25cabb";
+  "92b79b9d0c017eddfa38e1538ebfa8b2d7d96baa83ca87ab61e56ee5c1d4849c";
 
 /**
  * The digest both sides pin.
@@ -185,7 +189,7 @@ deadline: 72h
 goal:
   deliverable: thing
   criteria:
-    - dimension: d
+    - dimension: code-correctness
       primitive: noul
       question: q?
 stages:
@@ -204,7 +208,7 @@ deadline: 72h
 goal:
   deliverable: thing
   criteria:
-    - dimension: d
+    - dimension: code-correctness
       primitive: noul
       question: q?
 checkpoints:
@@ -226,7 +230,7 @@ deadline: 72h
 goal:
   deliverable: thing
   criteria:
-    - dimension: d
+    - dimension: code-correctness
       primitive: noul
       question: q?
 stages:
@@ -247,7 +251,7 @@ deadline: 72h
 goal:
   deliverable: thing
   criteria:
-    - dimension: d
+    - dimension: code-correctness
       primitive: noul
       question: q?
       threshold: 1.4
@@ -267,8 +271,109 @@ deadline: 72h
 goal:
   deliverable: thing
   criteria:
-    - dimension: d
+    - dimension: code-correctness
       primitive: choice
+      question: q?
+stages:
+  - id: here
+    deliverable: thing
+`,
+    },
+    {
+      name: "a criterion's threshold is below the floor",
+      document: `
+workflow: broken
+version: 1
+runner_profile: review
+entry: here
+deadline: 72h
+goal:
+  deliverable: thing
+  criteria:
+    - dimension: code-correctness
+      primitive: noul
+      question: q?
+      threshold: 0.1
+stages:
+  - id: here
+    deliverable: thing
+`,
+    },
+    {
+      name: "a criterion's threshold is above the ceiling",
+      document: `
+workflow: broken
+version: 1
+runner_profile: review
+entry: here
+deadline: 72h
+goal:
+  deliverable: thing
+  criteria:
+    - dimension: code-correctness
+      primitive: noul
+      question: q?
+      threshold: 0.99
+stages:
+  - id: here
+    deliverable: thing
+`,
+    },
+    {
+      name: "the workflow's threshold is below the floor",
+      document: `
+workflow: broken
+version: 1
+runner_profile: review
+entry: here
+deadline: 72h
+goal:
+  deliverable: thing
+  threshold: 0.2
+  criteria:
+    - dimension: code-correctness
+      primitive: noul
+      question: q?
+stages:
+  - id: here
+    deliverable: thing
+`,
+    },
+    {
+      name: "two criteria judge the same dimension",
+      document: `
+workflow: broken
+version: 1
+runner_profile: review
+entry: here
+deadline: 72h
+goal:
+  deliverable: thing
+  criteria:
+    - dimension: code-correctness
+      primitive: noul
+      question: q?
+    - dimension: code-correctness
+      primitive: noul
+      question: q?
+stages:
+  - id: here
+    deliverable: thing
+`,
+    },
+    {
+      name: "a criterion judges a dimension the platform does not own",
+      document: `
+workflow: broken
+version: 1
+runner_profile: review
+entry: here
+deadline: 72h
+goal:
+  deliverable: thing
+  criteria:
+    - dimension: not-a-platform-dimension
+      primitive: noul
       question: q?
 stages:
   - id: here
@@ -286,7 +391,7 @@ deadline: 72h
 goal:
   deliverable: thing
   criteria:
-    - dimension: d
+    - dimension: code-correctness
       primitive: noul
       question: q?
 stages:
@@ -306,7 +411,7 @@ entry: here
 goal:
   deliverable: thing
   criteria:
-    - dimension: d
+    - dimension: code-correctness
       primitive: noul
       question: q?
 stages:
@@ -325,7 +430,7 @@ deadline: seven days
 goal:
   deliverable: thing
   criteria:
-    - dimension: d
+    - dimension: code-correctness
       primitive: noul
       question: q?
 stages:
@@ -344,7 +449,7 @@ deadline: 72h
 goal:
   deliverable: thing
   criteria:
-    - dimension: d
+    - dimension: code-correctness
       primitive: noul
       question: q?
       threshhold: 0.9
@@ -366,7 +471,7 @@ checkpionts:
 goal:
   deliverable: thing
   criteria:
-    - dimension: d
+    - dimension: code-correctness
       primitive: noul
       question: q?
 stages:
@@ -386,7 +491,7 @@ deadline: 72h
 goal:
   deliverable: thing
   criteria:
-    - dimension: d
+    - dimension: code-correctness
       primitive: noul
       question: q?
 stages:
@@ -423,7 +528,7 @@ deadline:
 goal:
   deliverable: thing
   criteria:
-    - dimension: d
+    - dimension: code-correctness
       primitive: noul
       question: q?
 stages:
@@ -446,13 +551,83 @@ deadline: 72h
 goal:
   deliverable: thing
   criteria:
-    - dimension: d
+    - dimension: code-correctness
       primitive: noul
       question: q?
 stages:
   - id: only-stage
     deliverable: thing
     retry: not-a-retry-policy
+`;
+  assert.throws(() => readStageFields(document), /stage fields are invalid/);
+});
+
+test("the threshold bounds hold at their edges", () => {
+  // The documented tenant range is 0.5 to 0.95. The schema reads the
+  // bounds from the runner's threshold table, and this test says the
+  // edges are inside them and the next step out is not: a definition
+  // with a threshold below the floor or above the ceiling does not
+  // parse.
+  const document = (threshold: number) => `
+workflow: bounded
+version: 1
+runner_profile: review
+entry: here
+deadline: 72h
+goal:
+  deliverable: thing
+  criteria:
+    - dimension: code-correctness
+      primitive: noul
+      question: q?
+      threshold: ${threshold}
+stages:
+  - id: here
+    deliverable: thing
+`;
+  assert.deepEqual(
+    validateDefinition(parseYaml(document(CRITERION_THRESHOLD_FLOOR))),
+    [],
+  );
+  assert.deepEqual(
+    validateDefinition(parseYaml(document(CRITERION_THRESHOLD_CEILING))),
+    [],
+  );
+  assert.ok(
+    validateDefinition(parseYaml(document(CRITERION_THRESHOLD_FLOOR - 0.01)))
+      .length > 0,
+    "a threshold below the floor parsed",
+  );
+  assert.ok(
+    validateDefinition(
+      parseYaml(document(CRITERION_THRESHOLD_CEILING + 0.01)),
+    ).length > 0,
+    "a threshold above the ceiling parsed",
+  );
+});
+
+test("the runner refuses a criteria list that judges a dimension twice", () => {
+  // The dimension is the criterion's identity in the console, so a
+  // list that carries one twice is refused at the input boundary and
+  // not only in the console's rendering.
+  const document = `
+workflow: broken
+version: 1
+runner_profile: review
+entry: only-stage
+deadline: 72h
+goal:
+  deliverable: thing
+  criteria:
+    - dimension: code-correctness
+      primitive: noul
+      question: q?
+    - dimension: code-correctness
+      primitive: noul
+      question: q?
+stages:
+  - id: only-stage
+    deliverable: thing
 `;
   assert.throws(() => readStageFields(document), /stage fields are invalid/);
 });

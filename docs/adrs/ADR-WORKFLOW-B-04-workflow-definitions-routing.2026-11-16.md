@@ -5,6 +5,9 @@
   2026-11-16** (the runner interprets the stages). The remaining open
   questions are listed at the end. Settling them gates the Phase 1d tickets
   (BOOP-533, BOOP-534, BOOP-535).
+- **Amended 2026-11-17**, after BOOP-552 settled open question 4 (the
+  tenant's threshold bounds) and BOOP-535 landed the schema itself. The
+  amendments are marked below.
 
 ---
 
@@ -184,6 +187,64 @@ DBOS child workflows and `Send`/`Recv` carry the mechanics; the definition
 carries the intent. Parent-child links land in the instance rows so lineage
 is queryable.
 
+### 5. The tenant's threshold bounds (settled 2026-11-17)
+
+**The dimension is platform-fixed and the list is closed.** A criterion has
+two halves: the question the tenant writes, and the dimension behind it that
+the engine evaluates. The dimension is what the engine reads and what a met
+answer means, so a dimension nobody can define an evaluation contract for
+is a dimension the engine cannot judge. The list lives in the runner
+(`apps/runner/src/lib/decisions/criteria.ts`), every dimension on it carries
+its contract, and the console-side mirror of the list is the styleguide's
+dimension table. A contract test
+(`apps/runner/src/lib/decisions/criteria.test.ts`) checks the two lists
+against each other. The API's enum lands with the criterion's API shape
+(BOOP-551), and the same test checks it against the list when it does.
+
+The dimensions are `ticket-completion`, `code-correctness`, `change-clarity`,
+`context-readiness`, `review-coverage` and `finding-severity`.
+
+**The threshold is the tenant's, inside bounds.** A tenant may set a
+criterion's threshold between **0.5** and **0.95**. A criterion that
+carries no threshold of its own inherits **0.8**. The bounds live in the
+runner's threshold table (`apps/runner/src/lib/decisions/policy.ts`), beside
+the per-decision bars they come from:
+
+- the floor is the runner's own lowest bar. The per-decision thresholds
+  start at 0.5, and a criterion gate below that would accept more than it
+  rejects.
+- the ceiling is 0.95 because a gate at 0.99 never fires on a real answer,
+  and a gate that never fires is not a gate: it is a criterion that reports
+  itself as unmet forever.
+- the default sits between them, and it is the value a criterion with no
+  threshold of its own inherits.
+
+The bounds are enforced where a definition is read: the definition schema
+(`apps/runner/src/lib/definition.schema.ts`) reads the floor and the
+ceiling from the threshold table and refuses a threshold outside them, so a
+definition cannot carry one.
+
+**A criterion list holds one criterion per dimension.** The dimension is
+the criterion's identity, so a list that carried one twice would give two
+criteria the same key and the same test id in the console. The definition
+schema refuses such a list at the input boundary, and the console's
+acceptance strip numbers a repeated dimension so that a caller which
+bypasses the schema still gets rows that do not collide.
+
+**What the tenant may not change.** The dimension, the stage structure, and
+the wording of a platform-owned criterion. A criterion the platform owns is
+the platform's to word; a tenant-owned one is the tenant's to reword. The
+API carries the two shapes apart: `Criterion` is the platform's, and
+`CriterionOverride` is the tenant's (the question and the threshold, inside
+the bounds). Those two shapes land with the goal endpoints that carry them
+(BOOP-551); the spec's own rule is that a component nothing references is
+dead weight, so a shape ahead of its endpoint does not ship.
+
+**What a tenant may change beyond the threshold.** The question of a
+tenant-owned criterion. The enablements are not settled here: they are a
+tenant-config question (the same table the feature flags live in), and they
+are not part of the criterion's shape.
+
 ---
 
 ## Options considered
@@ -274,9 +335,11 @@ is queryable.
    modelled here as two goal criteria on one run, so the tenant sees one
    review with one verdict carrying two components. Two stages would give two
    verdicts inside one run, which is a stricter reading of "two parts".
-4. **Tenant threshold bounds.** What a tenant may override (thresholds,
-   enablements) versus what stays platform-fixed (stage structure, criteria
-   wording). Needs a product call before tenant config lands.
+4. **Tenant threshold bounds.** Settled on 2026-11-17 (BOOP-552), with the
+   amendment in decision 5 below. What a tenant may override is a
+   criterion's question and its threshold; what stays platform-fixed is the
+   dimension, the stage structure and the wording of a platform-owned
+   criterion.
 
 ---
 
