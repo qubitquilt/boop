@@ -42,7 +42,7 @@ func TestBOOP567_TheSubmitPathCarriesTheConfiguredIsolation(t *testing.T) {
 		baseRef:          "main",
 		reason:           "pull_request.opened",
 		installationID:   999,
-		reviewNumber:     1,
+		attempt:          0,
 		verifiedTenantID: "acme",
 	})
 	if err != nil {

@@ -1,0 +1,210 @@
+package webhook
+
+// The review intent (BOOP-524).
+//
+// Six paths create a review Job and they did not agree on how: three
+// called submitJob and reached submitJobCore, two called submitJobCore
+// directly, and one — the re-run path — built its own Job spec and
+// never touched submitJobCore at all.
+//
+// This file is the shape they agree on. The first half resolves an
+// intent: the coordinates, the profile, the attempt, the reason, the
+// cohort and the retrigger. The second half submits a Job from an
+// intent, and it is the only code that calls buildJob and createJob.
+//
+// The admission policy is not here. Whether a review may run changes
+// on its own schedule, and the intent's wire shape does not change
+// with it: the gates live in policy.go.
+//
+// Nothing enqueues yet. The flag is off and the six paths still submit
+// the way they do today: what lands is the shape, so that the ingress
+// change (BOOP-526) is a routing change rather than a rewrite.
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strconv"
+
+	"github.com/michaelruelas/boop-receiver/internal/store"
+)
+
+// ReviewIntent is the resolved shape of a review request.
+//
+// It is what every path produces and what the submit service takes.
+// The orchestrator enqueues it (BOOP-525), so the shape is the
+// contract between "a path that wants a review" and "the code that
+// creates the Job" — and the JSON tags are that contract's wire form.
+//
+// The fields are the ones a workflow needs to know what it is
+// running. A field that is a receiver-side secret is deliberately
+// absent: the tenant's BYOK key is resolved by the submit service
+// from the intent's tenant, never carried in the intent.
+type ReviewIntent struct {
+	// TenantID is the tenant the review belongs to.
+	TenantID string `json:"tenant_id"`
+	// Owner and Repo are the repository's GitHub coordinates.
+	Owner string `json:"owner"`
+	Repo  string `json:"repo"`
+	// PRNumber is the pull request the review is about.
+	PRNumber int `json:"pr_number"`
+	// HeadSHA is the head the review reads.
+	HeadSHA string `json:"head_sha"`
+	// PreviousHeadSHA is the head the prior review read, when this
+	// review follows one. Empty when there is none.
+	PreviousHeadSHA string `json:"previous_head_sha,omitempty"`
+	// BaseRef is the branch the review is against.
+	BaseRef string `json:"base_ref"`
+	// Profile is the runner profile's name (BOOP-538). It is also
+	// the facet the run identity hashes (BOOP-522), so one axis says
+	// both what runs and what the run is called.
+	Profile string `json:"profile"`
+	// Attempt is the run's attempt number (BOOP-522): 0 for the
+	// first run of a head SHA, and the next number for a re-review.
+	Attempt int `json:"attempt"`
+	// ReviewNumber is the review's number on the pull request: the
+	// first review of a pull request is 1.
+	ReviewNumber int `json:"review_number"`
+	// Reason is why the review was requested.
+	Reason string `json:"reason"`
+	// DeliveryID is the GitHub delivery the review came from. Empty
+	// for a request that did not come from a delivery.
+	DeliveryID string `json:"delivery_id,omitempty"`
+	// CohortUserID is the GitHub user id the feature flags bucket
+	// the run by (BOOP-44 D1). It is the user who triggered the
+	// review for a delivery, and the user who triggered the original
+	// review for a re-run: a re-run re-runs the same review, so it
+	// belongs in the same rollout bucket.
+	CohortUserID int64 `json:"cohort_user_id,omitempty"`
+	// TriggeredBy is the GitHub login the runner attributes the
+	// review to (QUB-99). Empty when the path has no user.
+	TriggeredBy string `json:"triggered_by,omitempty"`
+	// RetriggerScope and RetriggerStage are the retrigger's
+	// coordinates (BOOP-368/369). The receiver does not know the
+	// runner's stage vocabulary, so it passes the names through
+	// untouched. Empty means "resume": the runner continues from
+	// where the prior run stopped.
+	RetriggerScope string `json:"retrigger_scope,omitempty"`
+	RetriggerStage string `json:"retrigger_stage,omitempty"`
+	// InstallationID is the GitHub App installation the delivery
+	// came from.
+	InstallationID int64 `json:"installation_id"`
+	// StatusCommentID and ReactionCommentID are the GitHub comments
+	// the runner updates and reacts on. Empty for a path that has
+	// no comment to update.
+	StatusCommentID   int64 `json:"status_comment_id,omitempty"`
+	ReactionCommentID int64 `json:"reaction_comment_id,omitempty"`
+	// ExplicitRerun marks a deliberate re-review: the on-demand
+	// POST and the @BoopPr review comment. Only a deliberate
+	// re-review takes the next attempt when the prior run is
+	// terminal; an event-driven delivery is not a re-review request,
+	// and renaming it would turn a redelivery into a paid second
+	// review (PR #979 B1).
+	ExplicitRerun bool `json:"explicit_rerun,omitempty"`
+	// ParentRunID is the run this one continues. It is stamped on
+	// the run row's parent_run_id, so the lineage chain stays
+	// readable, and it rides the Job (BOOP-368).
+	ParentRunID string `json:"parent_run_id,omitempty"`
+	// LeaseName is the per-repo serialisation Lease to acquire
+	// (BOOP-16). Empty means no Lease: the re-run path takes none,
+	// because a re-run is operator-initiated and may legitimately
+	// run while the review it re-runs is still going.
+	LeaseName string `json:"lease_name,omitempty"`
+	// PVCName and PVCSubPath are the tenant's work volume
+	// (BOOP-15). Empty means the legacy EmptyDir work volume.
+	PVCName    string `json:"pvc_name,omitempty"`
+	PVCSubPath string `json:"pvc_sub_path,omitempty"`
+	// PriorityClass is the tenant's tier class (BOOP-20). Empty
+	// means the cluster's default.
+	PriorityClass string `json:"priority_class,omitempty"`
+	// ReviewMaxDepth is the deepest review the tenant's plan buys
+	// (BOOP-329). Empty means the base tier, the tight end.
+	ReviewMaxDepth string `json:"review_max_depth,omitempty"`
+	// ModelRoutingJSON is the diff-size routing table (BOOP-309).
+	// Empty means no routing: the run keeps its configured model.
+	ModelRoutingJSON string `json:"model_routing_json,omitempty"`
+	// RuntimeClass and NodeSelector are the runner's isolation
+	// (BOOP-566/567). Both empty means the pod runs under the
+	// cluster's default runtime, on any node.
+	RuntimeClass string            `json:"runtime_class,omitempty"`
+	NodeSelector map[string]string `json:"node_selector,omitempty"`
+	// LineageRerun marks a re-run of a prior run (the dashboard
+	// and the CLI's re-run). Its run row is a lineage row: it links
+	// the prior run and marks the prior superseded, and a name
+	// collision is an error the caller retries rather than a
+	// duplicate to absorb.
+	LineageRerun bool `json:"lineage_rerun,omitempty"`
+}
+
+// JobName is the run id the intent names (BOOP-522).
+//
+// It is the identity, so the name, the run row's primary key and the
+// URL segment in every runner POST are one string.
+func (i ReviewIntent) JobName() string {
+	return store.BuildJobName(store.JobIdentity{
+		TenantID: i.TenantID,
+		Facet:    store.FacetOrDefault(i.Profile),
+		Owner:    i.Owner,
+		Repo:     i.Repo,
+		Anchor:   strconv.Itoa(i.PRNumber),
+		SHA:      i.HeadSHA,
+		Attempt:  i.Attempt,
+	})
+}
+
+// MarshalJSON is the intent's wire form. It exists so the shape is
+// pinned: the orchestrator enqueues the intent (BOOP-525), and a
+// field that cannot be serialized is a field the workflow cannot
+// read.
+func (i ReviewIntent) MarshalJSON() ([]byte, error) {
+	type alias ReviewIntent
+	return json.Marshal(alias(i))
+}
+
+// resolveReviewNumber resolves a pull request's review number.
+//
+// It is the attempt dimension of the pull request: the first review of
+// a pull request is 1, the second is 2. It is resolved from the
+// coordinate — the tenant's, the repository's and the pull request's
+// runs — so every path answers the same question the same way, and
+// the answer is the number of runs that already exist for that pull
+// request plus one.
+//
+// The number used to come from GitHub's count of the bot's prior
+// comments, which three paths computed three ways and the re-run path
+// did not compute at all. The two answers agree in the normal case
+// (one comment per run) and the store's is the honest one: it counts
+// the runs, including the ones that never got to comment.
+//
+// Without the data layer there are no runs to count, so the count
+// comes from the pull request's own comments: the source the receiver
+// used before the coordinate count existed. A store-disabled install
+// keeps numbering its reviews the way it did, instead of answering 1
+// for every review of a pull request that already has reviews on it.
+func (h *Handler) resolveReviewNumber(ctx context.Context, client ghIssueClientAPI, tenantID, owner, repo string, prNumber int) (int, error) {
+	if h.store == nil {
+		if client == nil {
+			// No GitHub client and no store: the count cannot be
+			// read at all. The number is the first one, and the
+			// limitation is logged rather than hidden.
+			h.logger.Warn("no review-number source; the review is numbered 1",
+				"owner", owner, "repo", repo, "pr", prNumber)
+			return 1, nil
+		}
+		count, _, err := client.CountPriorReviews(ctx, owner, repo, prNumber)
+		if err != nil {
+			// The count is unknown, not zero. The number falls back
+			// to 1 and the failure is logged, exactly as the
+			// delivery paths have always done when GitHub could not
+			// answer.
+			h.logger.Warn("count prior reviews without the store", "owner", owner, "repo", repo, "pr", prNumber, "err", err)
+			return 1, nil
+		}
+		return count + 1, nil
+	}
+	count, err := h.store.CountRunsForCoordinate(ctx, tenantID, owner, repo, prNumber, reviewFacet)
+	if err != nil {
+		return 0, fmt.Errorf("count the pull request's runs: %w", err)
+	}
+	return count + 1, nil
+}

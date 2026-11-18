@@ -186,15 +186,19 @@ func TestBOOP538_TheResolvedProfileReachesTheSubmittedJob(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	ok, err := h.submitJob(ctx, w, submitJobArgs{
-		delivery:         delivery,
-		owner:            owner,
-		repo:             repo,
-		number:           number,
-		headSHA:          headSHA,
-		baseRef:          "main",
-		reason:           "pull_request.opened",
-		installationID:   installID,
-		reviewNumber:     1,
+		delivery:       delivery,
+		owner:          owner,
+		repo:           repo,
+		number:         number,
+		headSHA:        headSHA,
+		baseRef:        "main",
+		reason:         "pull_request.opened",
+		installationID: installID,
+		// The intent's review number is resolved by the path that
+		// produces the intent, not by the caller. The attempt is the
+		// one the run id hashes, and this is the first run of this
+		// head SHA, so it is the canonical attempt.
+		attempt:          0,
 		verifiedTenantID: tenantID,
 	})
 	if err != nil {

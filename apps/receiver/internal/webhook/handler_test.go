@@ -376,7 +376,6 @@ func TestSubmitJobCoreStampsPublicPRURL(t *testing.T) {
 		baseRef:          "main",
 		reason:           "pull_request.opened",
 		installationID:   999,
-		reviewNumber:     1,
 		verifiedTenantID: "acme",
 	})
 	if err != nil {
@@ -442,7 +441,7 @@ func TestSubmitJobCore_DailyCapRemovedAndPausedTenantRefused(t *testing.T) {
 	res, err := h.submitJobCore(ctx, submitJobArgs{
 		delivery: "delivery-no-daily-cap", owner: "qubitquilt", repo: "boop", number: 513,
 		headSHA: "bbbbbbb", baseRef: "main", reason: "pull_request.opened",
-		installationID: 999, reviewNumber: 1, verifiedTenantID: "acme",
+		installationID: 999, verifiedTenantID: "acme",
 	})
 	if err != nil {
 		t.Fatalf("submit above legacy daily limit: %v", err)
@@ -468,7 +467,7 @@ func TestSubmitJobCore_DailyCapRemovedAndPausedTenantRefused(t *testing.T) {
 	res, err = h.submitJobCore(ctx, submitJobArgs{
 		delivery: "delivery-paused", owner: "qubitquilt", repo: "boop", number: 514,
 		headSHA: "ccccccc", baseRef: "main", reason: "pull_request.opened",
-		installationID: 999, reviewNumber: 1, verifiedTenantID: "acme",
+		installationID: 999, verifiedTenantID: "acme",
 	})
 	if err != nil {
 		t.Fatalf("submit paused tenant: %v", err)
@@ -587,7 +586,7 @@ func TestSubmitJobCore_StoreOutageFailsClosedAtPauseGate(t *testing.T) {
 	res, err := h.submitJobCore(ctx, submitJobArgs{
 		delivery: "delivery-outage", owner: "qubitquilt", repo: "boop", number: 515,
 		headSHA: "ddddddd", baseRef: "main", reason: "pull_request.opened",
-		installationID: 999, reviewNumber: 1, verifiedTenantID: "acme",
+		installationID: 999, verifiedTenantID: "acme",
 	})
 	if err != nil {
 		t.Fatalf("submit during outage: %v", err)
@@ -626,7 +625,7 @@ func TestSubmitJob_RateLimitedAcksNameTheCause(t *testing.T) {
 	if _, err := h.submitJob(ctx, w, submitJobArgs{
 		delivery: "delivery-outage-ack", owner: "qubitquilt", repo: "boop", number: 516,
 		headSHA: "eeeeeee", baseRef: "main", reason: "pull_request.opened",
-		installationID: 999, reviewNumber: 1, verifiedTenantID: "acme",
+		installationID: 999, verifiedTenantID: "acme",
 	}); err != nil {
 		t.Fatalf("submit during outage: %v", err)
 	}
@@ -655,7 +654,7 @@ func TestSubmitJob_RateLimitedAcksNameTheCause(t *testing.T) {
 	if _, err := h2.submitJob(ctx, w2, submitJobArgs{
 		delivery: "delivery-paused-ack", owner: "qubitquilt", repo: "boop", number: 517,
 		headSHA: "fffffff", baseRef: "main", reason: "pull_request.opened",
-		installationID: 999, reviewNumber: 1, verifiedTenantID: "acme",
+		installationID: 999, verifiedTenantID: "acme",
 	}); err != nil {
 		t.Fatalf("submit paused tenant: %v", err)
 	}
@@ -706,7 +705,7 @@ func TestSubmitJob_RateLimitedAcksNameTheCause(t *testing.T) {
 	if _, err := h3.submitJob(ctx3, w3, submitJobArgs{
 		delivery: "delivery-budget-ack", owner: "qubitquilt", repo: "boop", number: 518,
 		headSHA: "0000000", baseRef: "main", reason: "pull_request.opened",
-		installationID: 999, reviewNumber: 1, verifiedTenantID: "acme",
+		installationID: 999, verifiedTenantID: "acme",
 	}); err != nil {
 		t.Fatalf("submit over budget: %v", err)
 	}
@@ -1484,7 +1483,6 @@ func TestSubmitJob_FallsBackOnConfigMapReadFailure(t *testing.T) {
 		// because pull_request-driven runs have no @user attribution.
 		statusCommentID: 5153677875, // validates the Job runs the status thread
 		installationID:  12345,
-		reviewNumber:    1,
 	})
 
 	// Pull the Job the handler created and assert its image.
@@ -1551,7 +1549,6 @@ func TestSubmitJob_UsesLiveConfigMapWhenAvailable(t *testing.T) {
 		reason:          "pull_request.opened",
 		statusCommentID: 5153677875,
 		installationID:  12345,
-		reviewNumber:    1,
 	})
 	jobs, err := client.BatchV1().Jobs("dev-tools").List(context.Background(), metav1.ListOptions{})
 	if err != nil {
@@ -1978,7 +1975,6 @@ func TestSubmitJob_ReleasesLeaseOnCreateJobFailure(t *testing.T) {
 		baseRef:          "main",
 		reason:           "pull_request.opened",
 		installationID:   installID,
-		reviewNumber:     1,
 		verifiedTenantID: tenantID,
 	})
 	if ok {
@@ -2076,7 +2072,6 @@ func TestSubmitJob_ReleasesLeaseOnCreateJobAlreadyExists(t *testing.T) {
 		baseRef:          "main",
 		reason:           "pull_request.opened",
 		installationID:   installID,
-		reviewNumber:     1,
 		verifiedTenantID: tenantID,
 	})
 	if ok {
@@ -2162,7 +2157,6 @@ func TestSubmitJob_DoesNotReleaseLeaseOnSuccess(t *testing.T) {
 		baseRef:          "main",
 		reason:           "pull_request.opened",
 		installationID:   installID,
-		reviewNumber:     1,
 		verifiedTenantID: tenantID,
 	})
 	if !ok {
@@ -2548,7 +2542,6 @@ func TestSubmitJobCoreForwardsModelRoutingJSON(t *testing.T) {
 		baseRef:          "main",
 		reason:           "pull_request.opened",
 		installationID:   999,
-		reviewNumber:     1,
 		verifiedTenantID: "acme",
 	})
 	if err != nil {
@@ -2645,7 +2638,7 @@ func TestSubmitJobCore_ProfileWinsOverBYOK(t *testing.T) {
 	res, err := h.submitJobCore(ctx, submitJobArgs{
 		delivery: "delivery-profile", owner: "qubitquilt", repo: "boop", number: 700,
 		headSHA: "cccccccccccccccccccccccccccccccccccccccc", baseRef: "main",
-		reason: "pull_request.opened", installationID: 999, reviewNumber: 1,
+		reason: "pull_request.opened", installationID: 999,
 		verifiedTenantID: "acme",
 	})
 	if err != nil {
@@ -2699,7 +2692,7 @@ func TestSubmitJobCore_CorruptProfileKeyAborts(t *testing.T) {
 	_, err := h.submitJobCore(ctx, submitJobArgs{
 		delivery: "delivery-corrupt", owner: "qubitquilt", repo: "boop", number: 701,
 		headSHA: "dddddddddddddddddddddddddddddddddddddddd", baseRef: "main",
-		reason: "pull_request.opened", installationID: 999, reviewNumber: 1,
+		reason: "pull_request.opened", installationID: 999,
 		verifiedTenantID: "acme",
 	})
 	if err == nil {

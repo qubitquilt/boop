@@ -40,8 +40,11 @@ const queueParkTimeout = 5 * time.Second
 // A failed presence read is unknown, not empty: returning the error
 // keeps the old 500 surface rather than writing through it and moving
 // a pending head backwards.
-func (h *Handler) queueContendedSubmission(ctx context.Context, args submitJobArgs, tenantID, leaseName string) (bool, error) {
-	if h.store == nil || args.explicitRerun || args.jobName != "" || args.parentRunID != "" {
+func (h *Handler) queueContendedSubmission(ctx context.Context, intent ReviewIntent, tenantID, leaseName string) (bool, error) {
+	// An explicit re-run is never queued: it names its own run and its
+	// identity is the prior run's, so parking it under a PR key would
+	// lose the lineage.
+	if h.store == nil || intent.ExplicitRerun || intent.ParentRunID != "" {
 		return false, nil
 	}
 	// The Lease wait is what spends the webhook's budget: the
@@ -58,7 +61,7 @@ func (h *Handler) queueContendedSubmission(ctx context.Context, args submitJobAr
 	defer cancel()
 	read, available := h.pendingReviewRead()
 	if available {
-		existing, err := read.GetPendingReview(parkCtx, args.owner, args.repo, args.number)
+		existing, err := read.GetPendingReview(parkCtx, intent.Owner, intent.Repo, intent.PRNumber)
 		switch {
 		case err == nil && existing.HeadSHA != "":
 			// Same head already parked: keep its original place in
@@ -67,35 +70,29 @@ func (h *Handler) queueContendedSubmission(ctx context.Context, args submitJobAr
 			// current head before submitting), so never overwrite
 			// it with an older redelivery.
 			h.logger.Info("submission already queued on lease contention",
-				"delivery", args.delivery, "pr", fmt.Sprintf("%s/%s#%d", args.owner, args.repo, args.number),
-				"pending_sha", existing.HeadSHA, "event_sha", args.headSHA)
+				"delivery", intent.DeliveryID, "pr", fmt.Sprintf("%s/%s#%d", intent.Owner, intent.Repo, intent.PRNumber),
+				"pending_sha", existing.HeadSHA, "event_sha", intent.HeadSHA)
 			return true, nil
 		case err != nil && !errors.Is(err, store.ErrUnknownPendingReview):
-			h.logger.Warn("queue: pending-head read failed", "delivery", args.delivery, "err", err)
+			h.logger.Warn("queue: pending-head read failed", "delivery", intent.DeliveryID, "err", err)
 			return false, err
 		}
 	}
 	if err := h.store.UpsertPendingReview(parkCtx, store.PendingReview{
 		TenantID:       tenantID,
-		Owner:          args.owner,
-		Repo:           args.repo,
-		PRNumber:       args.number,
-		HeadSHA:        args.headSHA,
-		BaseRef:        args.baseRef,
-		InstallationID: args.installationID,
+		Owner:          intent.Owner,
+		Repo:           intent.Repo,
+		PRNumber:       intent.PRNumber,
+		HeadSHA:        intent.HeadSHA,
+		BaseRef:        intent.BaseRef,
+		InstallationID: intent.InstallationID,
 	}); err != nil {
-		h.logger.Warn("queue: record pending head", "delivery", args.delivery, "err", err)
+		h.logger.Warn("queue: record pending head", "delivery", intent.DeliveryID, "err", err)
 		return false, err
 	}
 	h.logger.Info("queued review on lease contention",
-		"delivery", args.delivery, "lease", leaseName, "job", store.BuildJobName(store.JobIdentity{
-			TenantID: tenantID,
-			Owner:    args.owner,
-			Repo:     args.repo,
-			Anchor:   strconv.Itoa(args.number),
-			SHA:      args.headSHA,
-		}),
-		"pr", fmt.Sprintf("%s/%s#%d", args.owner, args.repo, args.number), "sha", args.headSHA)
+		"delivery", intent.DeliveryID, "lease", leaseName, "job", intent.JobName(),
+		"pr", fmt.Sprintf("%s/%s#%d", intent.Owner, intent.Repo, intent.PRNumber), "sha", intent.HeadSHA)
 	return true, nil
 }
 
@@ -139,12 +136,9 @@ func (h *Handler) drainQueuedReviewForRepo(ctx context.Context, job *batchv1.Job
 		if current.BaseRef != "" {
 			base = current.BaseRef
 		}
-		reviewNumber := 1
-		if computed, _, cerr := h.computeReviewNumber(ctx, client, owner, repo, p.PRNumber); cerr == nil {
-			reviewNumber = computed
-		} else {
-			h.logger.Warn("queue: count prior reviews", "owner", owner, "repo", repo, "pr", p.PRNumber, "err", cerr)
-		}
+		// The review number is not computed here. The submit path
+		// resolves it from the coordinate, so the queued dispatch and
+		// the webhook path agree on one number.
 		res, err := h.submitJobCore(ctx, submitJobArgs{
 			delivery:         fmt.Sprintf("queued-%s-%d", p.HeadSHA, p.PRNumber),
 			owner:            owner,
@@ -155,7 +149,6 @@ func (h *Handler) drainQueuedReviewForRepo(ctx context.Context, job *batchv1.Job
 			reason:           "pull_request.queued",
 			triggeredBy:      "BoopPr (queued)",
 			installationID:   p.InstallationID,
-			reviewNumber:     reviewNumber,
 			verifiedTenantID: p.TenantID,
 		})
 		if err != nil {

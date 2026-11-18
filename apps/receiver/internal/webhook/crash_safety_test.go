@@ -105,7 +105,7 @@ func newRecordingHandler(opts recordingOpts) *recordingRoundTripper {
 				"base": {"ref": %q}
 			}`, opts.prNumber, opts.prHeadSHA, opts.prBaseRef)), nil
 		case req.URL.Path == fmt.Sprintf("/repos/%s/%s/issues/%d/comments", opts.prOwner, opts.prRepo, opts.prNumber):
-			return jsonResp(200, `[]`), nil
+			return jsonResp(200, priorReviewComments(opts.priorReviews)), nil
 		case strings.HasPrefix(req.URL.Path, fmt.Sprintf("/repos/%s/%s/issues/comments/", opts.prOwner, opts.prRepo)) && strings.HasSuffix(req.URL.Path, "/reactions"):
 			return jsonResp(200, `{"id":1,"content":"eyes"}`), nil
 		}
@@ -113,6 +113,19 @@ func newRecordingHandler(opts recordingOpts) *recordingRoundTripper {
 		return jsonResp(404, `{"message":"not found: `+req.URL.Path+`"}`), nil
 	}
 	return r
+}
+
+// priorReviewComments builds the comments a pull request carries when
+// the tenant already has that many Boop reviews on it.
+//
+// The bodies are the runner's summary headers, because the count only
+// counts the bot's review comments.
+func priorReviewComments(n int) string {
+	comments := make([]string, 0, n)
+	for i := 0; i < n; i++ {
+		comments = append(comments, fmt.Sprintf(`{"body": "## Boop review\n\nreview %d"}`, i+1))
+	}
+	return "[" + strings.Join(comments, ",") + "]"
 }
 
 func newRecordingHandlerForTest(t *testing.T, opts recordingOpts) (*recordingRoundTripper, *boopgithub.Manager) {

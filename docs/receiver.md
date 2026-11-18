@@ -677,6 +677,90 @@ well, so a redelivery finds the pre-upgrade run instead of reviewing
 the same pull request a second time. The legacy id is only ever
 looked up: it never names a new run.
 
+## The review intent and the submit service (BOOP-524)
+
+Six paths create a review Job: the `pull_request` webhook, the
+`issue_comment` webhook, the `synchronize` webhook, the coalescing
+dispatcher, the on-demand review API and the re-run path. They do not
+agree on how. Three call `submitJob` and reach `submitJobCore`, two
+call `submitJobCore` directly, and the re-run path built its own Job
+spec and never touched `submitJobCore` at all.
+
+There is now one shape for all six.
+
+**The intent** (`internal/webhook/intent.go`) is what a path produces:
+the coordinates, the profile, the attempt, the reason, the cohort, the
+retrigger and the tenant's resolved settings. It is JSON
+serializable, because the orchestrator enqueues it (BOOP-525) and the
+workflow's input is that shape.
+
+**The resolvers** turn a source into an intent:
+
+| Resolver                    | Source                                                     |
+| --------------------------- | ---------------------------------------------------------- |
+| `resolveIntentFromDelivery` | a webhook delivery (pull request, comment, coalesced push) |
+| `resolveIntentFromOnDemand` | the tenant's "Review now" request                          |
+| `resolveIntentFromPriorRun` | a re-run of a prior run                                    |
+
+**The submit service** (`internal/webhook/submit.go`) takes an intent
+and creates the Job. It is the only code that calls `buildJob` and
+`createJob`, and it keeps the ordering every path has always had:
+
+```
+the runs row is written  ->  the Lease is acquired  ->  the Job is created
+```
+
+The order is load-bearing. The runner's first telemetry POST has to
+find the run row (QUB-101), and the Lease has to be held before the
+pod starts (BOOP-16).
+
+**The predicate gates** are one named step (`checkReviewGates`), and
+they run before anything is submitted: a refused review writes no run
+row and creates no Job. Each gate keeps its current answer — the
+pause (a paused tenant is refused with no reset time, an unverifiable
+pause fails closed), the allowed repositories, the monthly budget
+and the skip-review label. They live in `internal/webhook/policy.go`,
+not beside the intent: whether a review may run changes on its own
+schedule, and the intent's wire shape does not change with it.
+
+The empty skill set is the one gate of that step that needs the
+tenant's configuration, so it is a gate of its own
+(`checkEmptySkillSet`) and runs after the configuration is read. That
+is the order the configuration read has always had: the gates answer
+first, so a request the pause, the allow-list or the budget gate
+refuses never reads the tenant's configuration row.
+
+**The review number** is resolved once, from the coordinate
+(`tenant_id`, `owner`, `repo`, `pr_number`): the first review of a
+pull request is 1. It used to come from GitHub's count of the bot's
+prior comments, which three paths computed three ways and the re-run
+path did not compute at all. The store's count is the honest one: it
+counts the runs, including the ones that never got to comment. Without
+the data layer there are no runs to count, so the count comes from the
+pull request's own comments: the source the receiver used before the
+coordinate count existed, so a store-disabled install keeps numbering
+its reviews the way it did instead of answering 1 for every review.
+
+A run that is resumed keeps the number its row already carries. A
+submit that wrote its run row and then failed to create its Job is
+retried, and the retry resumes the same run: counting the row the
+first attempt wrote would answer a second review number for a run
+that is the pull request's first.
+
+Two consequences of the unification are worth naming:
+
+- A re-review's Job now carries its parent's id in
+  `BOOP_PARENT_RUN_ID` and in the `boop/parent-run-id` annotation on
+  every path, not only on the dashboard's re-run. The runner reads the
+  variable for the prompt's prior-run context.
+- The re-run path takes no Lease. It is operator-initiated and may
+  legitimately run while the review it re-runs is still going, so the
+  intent carries no Lease name and the submit service acquires none.
+
+Nothing enqueues yet: the flag is off, the six paths still submit the
+way they do today, and what lands is the shape. The ingress change
+(BOOP-526) is then a routing change rather than a rewrite.
+
 ## Review Job (`jobbuilder.go`)
 
 There is no YAML template. `internal/webhook/jobbuilder.go` builds

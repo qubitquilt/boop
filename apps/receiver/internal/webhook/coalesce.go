@@ -227,15 +227,17 @@ func (h *Handler) handleSynchronize(
 	if claimed, _ := h.claimJobSlot(ctx, delivery, tenantID, pr.Owner, pr.Repo, pr.Number, pr.HeadSHA, w); !claimed {
 		return
 	}
-	reviewNumber := 1
+	// BOOP-524: the review number is resolved once, from the pull
+	// request's runs. The GitHub call stays for the previous head
+	// SHA (the runner's prior-review context).
 	previousHeadSHA := ""
 	if client != nil {
-		var err error
-		reviewNumber, previousHeadSHA, err = h.computeReviewNumber(ctx, client, pr.Owner, pr.Repo, pr.Number)
+		_, lastSHA, err := h.computeReviewNumber(ctx, client, pr.Owner, pr.Repo, pr.Number)
 		if err != nil {
 			h.logger.Warn("count prior reviews", "delivery", delivery, "err", err)
-			reviewNumber = 1
 			previousHeadSHA = ""
+		} else {
+			previousHeadSHA = lastSHA
 		}
 	}
 	accepted, _ := h.submitJob(ctx, w, submitJobArgs{
@@ -250,7 +252,6 @@ func (h *Handler) handleSynchronize(
 		triggeredBy:       pr.SenderLogin,
 		triggeredByUserID: pr.AuthorUserID,
 		installationID:    installationID,
-		reviewNumber:      reviewNumber,
 		labels:            pr.Labels,
 		verifiedTenantID:  tenantID,
 	})
@@ -415,7 +416,6 @@ func (h *Handler) dispatchPendingReview(ctx context.Context, runID string) bool 
 		triggeredBy:       "BoopPr (coalesced push)",
 		triggeredByUserID: 0,
 		installationID:    pending.InstallationID,
-		reviewNumber:      run.ReviewNumber + 1,
 		verifiedTenantID:  pending.TenantID,
 	})
 	if err != nil {
