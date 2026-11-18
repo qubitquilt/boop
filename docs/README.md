@@ -60,11 +60,17 @@ checklist shows completion or the failure block.
 14. **[workflow-engine.md](./workflow-engine.md)** — engine choice for the staged PR review (QUB-87).
 15. **[workflow-contract.md](./workflow-contract.md)** — the durable workflow engine contract: ordered stages, criteria gates, the retrigger cascade, durable state, and the failure budget (BOOP-367).
 16. **[design/](./design/README.md)** — web design: styleguide, landing page, signup funnel, tenant app, super-admin app. The dark + lavender system in [design/styleguide.md](./design/styleguide.md) is the contract; `packages/ui/src/tokens.css` is the implementation.
+    16a. **[references/2026-11-16-console-architecture.md](./references/2026-11-16-console-architecture.md)** — the console's information architecture and flows after the factory lands: the goal, ticket, theme and knowledge entities, the two label layers, the `/queue` route, and the lifecycle strip. A planning record, not a contract.
+    16b. **[references/2026-11-16-factory-decisions.md](./references/2026-11-16-factory-decisions.md)** — the five decisions the factory brief settled: merge authority, themes, the ticket anchor, one runner image, and the learning runner's output. A planning record, not a contract.
+    16c. **[plans/2026-11-16-factory-orchestration-execution-plan.md](./plans/2026-11-16-factory-orchestration-execution-plan.md)** — the build order for BOOP-520 to BOOP-575: the waves that run in parallel, the chains that are sequenced, the migration ledger, and the verification for each wave.
 17. **[agents/change-discipline.md](./agents/change-discipline.md)** — how to change this repo: surfaces, cross-surface contracts, generated files, validation matrix. Read before an edit; the root [AGENTS.md](../AGENTS.md) points here.
 18. **[agents/ticket-discipline.md](./agents/ticket-discipline.md)** — when work becomes a Kaneo ticket, ticket anatomy, and how tickets link to commits, plans, and retros. The fill-in form is [agents/ticket-template.md](./agents/ticket-template.md).
 19. **[agents/pr-discipline.md](./agents/pr-discipline.md)** — commit and PR title conventions, the ticket join key, and the review loop. The PR body template is [`.github/PULL_REQUEST_TEMPLATE.md`](../.github/PULL_REQUEST_TEMPLATE.md).
 20. **[agents/](./agents/README.md)** — the agent docs index: change, ticket, PR, handoff, and release discipline, with read order.
 21. **[agents/speed-discipline.md](./agents/speed-discipline.md)** — speed is foundational: budgets for tests, CI, builds, and deploys; the flagging rule for what crosses them.
+22. **[plans/2026-11-16-factory-orchestration-execution-plan.md](./plans/2026-11-16-factory-orchestration-execution-plan.md)** — the build order for BOOP-520 to BOOP-575: the waves, the chains, the migration ledger, and the per-wave verification.
+23. **[references/dbos-spike-results.md](./references/dbos-spike-results.md)** — the measured results of the DBOS spike (BOOP-521): one row per check, with the observed value and a PASS or a FAIL.
+24. **[references/2026-11-16-orchestration-plan.md](./references/2026-11-16-orchestration-plan.md)**, **[references/2026-11-16-factory-architecture.md](./references/2026-11-16-factory-architecture.md)** — the working plan with the settled decisions and the spike checks, and the end-state system design they add up to. Planning records, not contracts.
 
 The component READMEs (`apps/receiver/README.md`, `apps/runner/README.md`,
 `apps/k8s/base/runner-config/README.md`) are scoped to that component and stay

@@ -1,0 +1,473 @@
+# Execution Plan — the factory: durable substrate, console, and runners
+
+> Date: 2026-11-16
+> Type: cross-phase execution plan, following the 2026-11-04 backlog
+> execution precedent (no phase number)
+> Scope: BOOP-520 to BOOP-575, 54 tickets
+> Relationship to tickets: every ticket's exit criterion still gates its
+> merge. This plan orders the work, names the collisions, and records the
+> dependency edges. When the board and this plan disagree, the board wins
+> and this plan takes a correction commit the same day.
+> Related: the three planning records in `docs/references/`, the ADRs in
+> `docs/adrs/`, and the
+> [2026-11-04 backlog execution plan](./2026-11-04-backlog-execution.md)
+> (predecessor, complete).
+
+---
+
+## Current state
+
+**The board.** 54 tickets: 51 under `BOOP-520` ("receiver — the review
+pipeline runs on a durable orchestrator"), and the three review findings
+under the console audit epic `BOOP-473`. All are in `to-do`. The epic
+has one child epic, `BOOP-550` (the factory's Phase 2 console
+surfaces), which has six, and one child epic `BOOP-569` (the factory's
+runners), which has six. The dependency edges between them are recorded
+on the board, and this plan states the order in prose the board's
+relation graph cannot carry.
+
+**The code.** The receiver creates a Job inside the webhook request. The
+run id is the Job name and can reach 158 characters, past the 63
+character Kubernetes cap. The console knows five run states
+(`pending`, `running`, `succeeded`, `failed`, `canceled`) and two label
+layers are not implemented. The runner's stage walk is a compiled array
+of 32 sub-stages. There is no ticket, no theme, no goal, no edge
+table, and no RuntimeClass anywhere under `apps/k8s/`.
+
+**The migrations.** Schema version 60, so 61 is the next number.
+Migrations are ordered and additive; a landed migration is never
+edited.
+
+**What is already true that this plan does not rebuild.** The attempt
+and digest model landed on 2026-11-13 (`BOOP-1005`, `BOOP-1006`,
+`BOOP-1007`). The durable stage state landed with `BOOP-370`. The
+console's token system has a real axe gate and a negative control that
+must exit nonzero. The `run_input_manifests` and `run_attempts` tables
+already do content addressing the right way: a digest as a column,
+indexed, foreign-keyed to the run. The factory is the layer above that
+work, not a replacement for it.
+
+---
+
+## Decisions
+
+Decisions D1 to D6 were taken by the maintainer on 2026-11-16 and are
+recorded in `docs/references/2026-11-16-orchestration-plan.md`
+("Settled") and, with their rationale, in
+`docs/references/2026-11-16-factory-decisions.md`. They are listed
+here because the execution order depends on them.
+
+| ID  | Question                                                | Decision                                                                                    | Effect on the order                                                                                                         |
+| --- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| D1  | Where does the DBOS system schema live?                 | Same Postgres database as the receiver, schema `dbos`                                       | The webhook handler enqueues inside the same transaction as the `prs` upsert. The reconcile sweep is deleted, not deferred. |
+| D2  | What is the `ApplicationVersion` policy?                | One pinned version for the phase; `dbos.Patch` for code changes                             | No parked workflow is ever stranded, so no fork runbook gates Phase 1.                                                      |
+| D3  | What identifies a workflow?                             | The run id is the Job name; the workflow id is descriptive and stored on `runs.workflow_id` | The terminal POST addresses the workflow by a stored column, not a reconstruction.                                          |
+| D4  | How many Job-creation paths move into the orchestrator? | All six                                                                                     | `BOOP-524` and `BOOP-526` are one slice of real work, not a small one.                                                      |
+| D5  | Is the run id tenant-scoped?                            | The visible part stays owner-keyed; the tenant id goes into the hash                        | The cross-tenant collision is removed at no cost in the visible part.                                                       |
+| D6  | What is the id format?                                  | `boop-{facet}-{owner[:10]}-{repo[:10]}-{d10}`                                               | 38 + `len(facet)` characters, 52 for the longest facet, always under the 63 character cap.                                  |
+
+The five decisions the factory brief itself settled (merge authority,
+themes, the ticket anchor, one runner image, the learning runner's
+output) are in `docs/references/2026-11-16-factory-decisions.md`.
+
+**The split that decides where the engine lives.** The runner
+interprets a definition's stages; the receiver holds the workflow's
+position in time. Per-stage state is the runner's; per-workflow state
+is the receiver's. The receiver never evaluates a criterion. This is
+why `BOOP-533` (the interpreter) is a runner ticket and `BOOP-535`
+(the definition schema) is a runner and receiver ticket, and why
+`BOOP-534` (the PR Review definition) needs no receiver work at all.
+
+---
+
+## Tracks
+
+Six tracks. Tracks 1, 2, 3 and 6 can run in parallel today. Track 4
+needs a node. Track 5 cannot start until its gate lands.
+
+| #   | Track                                      | Tickets                                                                                                                                              | Parallel rule                                                          |
+| --- | ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| 1   | The engine (receiver)                      | BOOP-521, BOOP-522, BOOP-523, BOOP-524, BOOP-525, BOOP-526, BOOP-527, BOOP-528, BOOP-529, BOOP-530, BOOP-531                                         | Serial inside the track; see the critical path                         |
+| 2   | The console (ui, web-admin, web-tenant)    | BOOP-539, BOOP-540, BOOP-541, BOOP-542, BOOP-546, BOOP-547, BOOP-548, BOOP-549, BOOP-550, BOOP-551, BOOP-552, BOOP-553, BOOP-554, BOOP-555, BOOP-556 | Parallel-safe with tracks 1, 3, 4, 5; one OpenAPI file at a time       |
+| 3   | The a11y gate (ci, ui)                     | BOOP-543, BOOP-544, BOOP-545                                                                                                                         | Interleaves with any track; the harness grows with every new primitive |
+| 4   | Isolation (infra, runner, ci)              | BOOP-566, BOOP-567, BOOP-568                                                                                                                         | Independent of the engine; one cluster, so one session at a time       |
+| 5   | The data model (receiver)                  | BOOP-559, BOOP-560, BOOP-561, BOOP-562, BOOP-563                                                                                                     | Serial inside the track; every migration is one PR                     |
+| 6   | The credential boundary (receiver, runner) | BOOP-564, BOOP-565                                                                                                                                   | Parallel-safe with tracks 2, 3, 4; after the profile schema            |
+| 7   | The factory's runners (runner, receiver)   | BOOP-569, BOOP-570, BOOP-571, BOOP-572, BOOP-573, BOOP-574, BOOP-575                                                                                 | Gated: the dispatch path first, the foreman after the coders           |
+
+---
+
+## Waves
+
+A wave is a set of tickets that may all be in flight at once. The
+next wave starts when the current one's gate is met. The gates are
+observable, not a feeling.
+
+### Wave 0 — measurement and the live defects
+
+Nothing in this wave has a blocker. It is the cheapest parallelism in
+the plan, and two of its tickets fix defects that are in shipped code
+today.
+
+- [x] BOOP-521 — the DBOS spike: ten checks, one artifact
+- [x] BOOP-543 — the six translucent focus rings, measured at 1.86:1
+      to 2.61:1 against a 3:1 requirement
+- [x] BOOP-544 — the WCAG measurement gates run against the product,
+      not against a fixture built to fail
+- [x] BOOP-545 — the retrospective rollup says "pattern", not "theme"
+- [x] BOOP-566 — the `gvisor` RuntimeClass and a node that accepts the
+      shim
+- [x] BOOP-532 — the frozen-input digests are indexed, so a run can be
+      found by its inputs
+
+**Gate.** The spike's artifact exists at
+`docs/references/dbos-spike-results.md` with one row per
+check, the observed value, and PASS or FAIL. Every number in it is
+measured. The focus rings are full opacity and the a11y gates run in
+CI.
+
+**Met on 2026-11-16.** Ten of ten checks PASS, every value measured
+against a local Postgres 16.14 with DBOS `v1.8.0`. The six focus
+rings are full opacity, the seven `ring-2` call sites are `ring-3`, and
+`check:a11y` runs the focus, state, avatar and keyboard gates over the
+product's own primitives in CI. The RuntimeClass exists and renders;
+the node that accepts the shim does not, and that install is a
+maintainer session (see [operations.md](../operations.md#gvisor-node-install-boop-566)).
+
+The board carries the same record: BOOP-521, BOOP-532, BOOP-538,
+BOOP-543, BOOP-544, BOOP-545, BOOP-566, BOOP-567 and BOOP-568 are
+`in-review`, each with a comment naming what landed and what ran. A
+ticket moves to `done` when its change is merged, so the nine wait
+there. The three gVisor tickets carry one more line in their comments:
+no node accepts the shim yet, so the install and the measurement it
+produces stay a maintainer session.
+
+### Wave 1 — the foundations
+
+Nine tickets that may run in parallel, because they touch different
+files and different tables. Two of them wait on wave 0: the
+credential boundary waits on the profile schema, and the two gVisor
+tickets wait on the node.
+
+- [ ] BOOP-522 — the run identity and migration 61
+- [ ] BOOP-523 — the DBOS client wiring and the `orchestrator_dbos`
+      flag
+- [ ] BOOP-524 — `ReviewIntent` and the shared submit service
+- [ ] BOOP-535 — the definition schema and its contract test
+- [ ] BOOP-536 — the durable event log
+- [ ] BOOP-538 — the profile schema and one profile
+- [ ] BOOP-552 — the criterion vocabulary and the tenant's threshold
+      bounds
+- [ ] BOOP-553 — the theme model and its three states
+- [ ] BOOP-564 — the narrowed per-Job token (after BOOP-538)
+- [ ] BOOP-567 — the gVisor runtime class flag (after BOOP-566)
+- [ ] BOOP-568 — the gVisor compatibility script (after BOOP-566)
+
+**Gate.** The identity format is in, the profile schema is in, the
+definition schema is in and its contract test passes, and the
+submit service resolves an intent for all six paths with the flag
+off.
+
+**Started on 2026-11-16.** BOOP-538 landed: the `profiles` table, one
+profile (`review`, reproducing today's behaviour exactly), the
+receiver's resolution of it, and the profile's deadline and resource
+class overriding the Job builder's defaults. The rest of the wave is
+open.
+
+### Wave 2 — the identity's dependents, and the console's vocabulary
+
+The identity's dependents cannot land before the identity, because
+they change the same table. The console's vocabulary work lands here
+because it is independent of the engine and the console is what the
+tenant sees.
+
+- [ ] BOOP-539 — the run status grows `queued` and `parked`
+- [ ] BOOP-559 — the run anchors to a subject
+- [ ] BOOP-533 — the runner-side interpreter
+- [ ] BOOP-537 — the `issues` trigger
+- [ ] BOOP-540 — the live timeline's three-valued contract
+- [ ] BOOP-541 — the operator queue
+- [ ] BOOP-546 — the run's own life as a strip
+- [ ] BOOP-547 — the runs feed keeps a queued run in view
+- [ ] BOOP-548 — the profile is a named thing on the run
+- [ ] BOOP-549 — the ticket ledger and the adoption flow
+- [ ] BOOP-555 — the knowledge entry and its provenance
+- [ ] BOOP-562 — the routing table
+- [ ] BOOP-565 — autofix as its own profile
+
+**Gate.** The console can say "Waiting" for a queued run and a parked
+one, and the operator can see what is queued and how long it has
+waited. The admin filter derives its options from the shared label
+map, so the two words for one state are gone.
+
+### Wave 3 — the engine turns on
+
+- [ ] BOOP-525 — the review workflow submits the Job, waits and
+      reconciles
+- [ ] BOOP-526 — the six ingress paths enqueue
+- [ ] BOOP-534 — the PR Review definition, judged on ticket completion
+      and code correctness
+- [ ] BOOP-560 — the ticket is a first-class object
+- [ ] BOOP-570 — a runner can ask the receiver to start a workflow
+- [ ] BOOP-551 — the goal and the initiative
+- [ ] BOOP-561 — the link graph
+
+**Gate.** One review runs end to end through the workflow with the
+flag on in staging, and the receiver survives a restart between the
+Job create and the terminal POST.
+
+### Wave 4 — the engine settles
+
+- [ ] BOOP-527 — the terminal POST wakes the workflow
+- [ ] BOOP-528 — one owner per transition: the reconciler and the
+      Lease
+- [ ] BOOP-529 — the workflow state projected into the stage timeline
+- [ ] BOOP-530 — the DBOS configuration in the Deployment
+- [ ] BOOP-556 — the acceptance result and the merge record
+- [ ] BOOP-554 — the plan model and the foreman's durable plan
+- [ ] BOOP-563 — the tenant's routing and threshold bounds
+
+**Gate.** The flag has been on for a week with no divergence between
+the DBOS timeline and the console, and the flag's retirement
+criterion is written down in `docs/operations.md`.
+
+### Wave 5 — the factory's runners
+
+The epic `BOOP-569` and its six children. This is the brief's
+scenario, and it is the last wave because it needs the engine, the
+profile schema, the routing table, the credential boundary and the
+dispatch path.
+
+- [ ] BOOP-571 — the triage runner
+- [ ] BOOP-572 — the planning runner
+- [ ] BOOP-573 — the coding runner
+- [ ] BOOP-574 — the coding foreman
+- [ ] BOOP-575 — the learning runner
+- [ ] BOOP-550 — the console epic closes with its six children
+
+**Gate.** The brief's scenario runs end to end: issue, triage, plan,
+dispatch, code, pull request, review, feedback, merge, learn.
+
+### Wave 6 — the record
+
+- [ ] BOOP-531 — the documentation pass
+
+**Gate.** `docs/receiver.md`, `docs/runner.md`, `docs/secrets.md` and
+`docs/workflow-contract.md` describe what the code does, and the
+claims guard passes.
+
+---
+
+## Critical path
+
+The engine, because everything after it measures from a workflow that
+exists:
+
+`BOOP-521 -> BOOP-523 -> BOOP-525 -> BOOP-527 -> BOOP-528 -> BOOP-531`
+
+- **BOOP-521 first.** The spike is the first place the DBOS SDK is
+  used, so API churn is discovered in wave 0 rather than inside the
+  receiver. Its check 0 decides D1 and check 6 decides the
+  factory-wide dispatch question.
+- **BOOP-523 before BOOP-525.** The workflow needs a context to run
+  in.
+- **BOOP-525 before BOOP-527.** The completion bridge sends to a
+  workflow that is parked on a `Recv`.
+- **BOOP-528 after BOOP-527.** The reconciler's role changes only
+  once there is one owner for the terminal transition.
+- **BOOP-531 last.** The docs describe what the code does, so they
+  come after the code.
+
+Two more chains run alongside it and are just as long:
+
+`BOOP-522 -> BOOP-559 -> BOOP-561` — the identity, the anchor, the
+graph.
+
+`BOOP-535 -> BOOP-533 -> BOOP-534 -> BOOP-556` — the definition
+schema, the interpreter, the PR Review definition, the acceptance
+result.
+
+And the chain that decides the factory's shape:
+
+`BOOP-521 -> BOOP-570 -> BOOP-574` — the spike's check 6, the
+dispatch path, the foreman.
+
+---
+
+## Migration ledger
+
+Migrations are ordered and additive, and a landed migration is never
+edited. Each PR takes one migration and the next number. The ledger
+below is the planned order; if a ticket lands out of order, it takes
+the next free number and this ledger is corrected in the same commit.
+
+| Number | Ticket                 | Change                                                                   |
+| ------ | ---------------------- | ------------------------------------------------------------------------ |
+| 61     | BOOP-532               | the frozen-input digests are indexed                                     |
+| 62     | BOOP-538               | the profiles table                                                       |
+| 63     | BOOP-522               | `runs.workflow_id`, `runs.facet`, `runs.attempt`                         |
+| 64     | BOOP-559               | `runs.anchor_type`, `runs.anchor_ref`, `runs.pr_number` becomes nullable |
+| 65     | BOOP-539 with BOOP-547 | `runs.enqueued_at`, `runs.waiting_on`, the feed's ordering index         |
+| 66     | BOOP-536               | the event log table                                                      |
+| 67     | BOOP-560               | the tickets table                                                        |
+| 68     | BOOP-561               | the edges table                                                          |
+| 69     | BOOP-562               | the routing table                                                        |
+
+**The ledger was renumbered on 2026-11-16.** Two tickets landed
+before BOOP-522, so the numbers moved: BOOP-532 took 61 (it is wave 0) and BOOP-538 took 62, and every row below them moved down by
+one. The rule is the ledger's own: a ticket that lands out of order
+takes the next free number and the table is corrected in the same
+commit.
+
+**BOOP-539 and BOOP-547 are one slice.** BOOP-539 adds the word
+"Queued" to the console, but the feed sorts on `started_at` and a
+queued run has none. Ship BOOP-539 without BOOP-547 and the word
+appears only on a run detail page you need the id for. They land in
+one PR, one migration.
+
+**BOOP-559 after BOOP-522.** The anchor's reference feeds the
+identity's hash, so the anchor cannot be recorded before the
+identity it is part of.
+
+---
+
+## Cross-track hazards
+
+Same file means sequence. These are the collisions that turn a
+parallel wave into a conflict.
+
+- `apps/receiver/internal/store/runs.go` — BOOP-522, BOOP-539,
+  BOOP-547, BOOP-559 and BOOP-529 all change it. The order is 522,
+  then 559, then 539 with 547.
+- `apps/receiver/internal/store/migrations.go` — one migration per
+  PR. Two migration tickets never open at once.
+- `apps/api/openapi.yaml` — BOOP-539, BOOP-546, BOOP-549, BOOP-552,
+  BOOP-554, BOOP-555, BOOP-556, BOOP-560, BOOP-561, BOOP-562 and
+  BOOP-564 all add to it. Two console tickets touching it are
+  sequential, and each regenerates both client and receiver types in
+  the same commit.
+- `packages/ui/src/tokens.source.ts` — BOOP-539 writes the two new
+  status pairs and BOOP-542 re-issues the styleguide against them.
+  BOOP-539 first.
+- `packages/ui/src/run-status-badge/` — BOOP-539 adds the states,
+  BOOP-540 changes the poller's contract beside it, BOOP-541 and
+  BOOP-548 read it.
+- `apps/web-admin/src/app/runs/` — BOOP-541 adds the queue route,
+  BOOP-546 adds the strip and BOOP-548 adds the badge to the same
+  directory.
+- `apps/receiver/internal/webhook/handler.go` — BOOP-526, BOOP-536,
+  BOOP-537 and BOOP-559 all change the event switch.
+- The a11y harness — BOOP-543 and BOOP-544 own it, and every new
+  console primitive adds a control to it. BOOP-543 and BOOP-544
+  first, or the new primitives ship unguarded.
+- `packages/ui` primitives keep their name, their props and their
+  `data-testid` across a restyle, and the e2e suite asserts on those
+  ids as if they were an API. A console ticket that moves an id is
+  its own PR.
+
+---
+
+## Parallelism rules
+
+1. One worktree and one session per ticket, per the orchestrator
+   skill.
+2. Same file means sequence, per the collision table above.
+3. Cross-surface contracts (Job env vars, API shapes, fixtures) update
+   both sides in the same commit.
+4. The Next column holds at most six tickets and is refilled one at a
+   time in critical-path order; To Do means considered, not chosen.
+5. Gated work never dispatches: no runner ticket before the dispatch
+   path, no routing row before a profile exists, no gVisor rollout
+   before the overhead ceiling is measured.
+6. The cluster is live. Inspect read-only. No `kubectl apply` without
+   an explicit request, and the gVisor node work is a maintainer-run
+   session.
+
+---
+
+## Verification
+
+Per ticket, from the change-discipline validation matrix. Per wave,
+the gate above.
+
+| Wave | Verification                                                                                                                                                                                       |
+| ---- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0    | `make -C apps/receiver test` for the spike; `pnpm typecheck && pnpm lint`; `cd packages/ui && bun test src && bun scripts/check-theme.ts`; the claims guard                                        |
+| 1    | `make -C apps/receiver test`, `make -C apps/receiver vet`, `make -C apps/receiver api-drift` where the OpenAPI shape changed; `pnpm typecheck && pnpm lint`; `pnpm test`; `pnpm format:docs:check` |
+| 2    | the workspace gates, plus `cd packages/ui && bun test src` for the two new status pairs, plus `pnpm test:e2e` for the badge labels, the new route and the strip                                    |
+| 3    | the workspace gates, plus `make -C apps/receiver test` for the workflow and the ingress, plus `pnpm test:e2e`                                                                                      |
+| 4    | the workspace gates, plus `make -C apps/receiver test`, plus a maintainer-run staging session with the flag on                                                                                     |
+| 5    | the workspace gates, plus `make -C apps/runner test` for each new runner                                                                                                                           |
+| 6    | `pnpm format:docs:check` and `.github/scripts/ci-docs-claims-guard.sh`                                                                                                                             |
+
+**The generated files.** `types.gen.ts`, `types.gen.go` and the other
+generated files are never hand-edited. They regenerate in the same
+commit as the source change, and `make -C apps/receiver api-drift` is
+the gate.
+
+---
+
+## What is deliberately not scheduled
+
+Named so nobody mistakes them for forgotten.
+
+- **The gVisor rollout.** The RuntimeClass, the node and the
+  compatibility script are scheduled. Turning it on for real reviews
+  is not: it waits for the measured overhead to be under the ceiling,
+  and for an explicit request.
+- **The App permission ceiling.** Adding a coding permission makes
+  every installation re-accept the App's scopes. That is a decision
+  with a cost attached, not a ticket, and it is `BOOP-564`'s to
+  surface rather than to settle.
+- **The coding trust envelope.** Branch policy, approval gates and
+  cost caps for an N-runner fleet. `BOOP-573` and `BOOP-574` each
+  open with a decision round, because a runner that writes code
+  without a recorded envelope is the thing the factory must not
+  ship.
+- **The merge token's scope, and what happens when branch protection
+  refuses a merge.** The foreman merges; the scope is not settled.
+- **How the foreman matches a ticket to a theme.** The theme model
+  and the proposal flow are scheduled; the matching is not.
+- **The initiative tree's depth.** One level today.
+- **The operator MCP tool servers.** Adopted in principle, gated on
+  standalone operation, and a cluster change nobody has requested.
+- **The criterion dimension vocabulary beyond the two the platform
+  ships.** `BOOP-552` records the bounds; a custom dimension reaching
+  the engine is not scheduled.
+- **A rewrite of the console.** The console's entity model is
+  review-shaped, and the factory's entity is a process. The console
+  architecture records that as the one thing worth changing, and the
+  fix is the anchor and the graph, not a new console.
+
+---
+
+## Maintenance
+
+This plan changes when the board changes, not on a schedule:
+
+- After each merge: tick the wave, refill Next, mark the edge
+  satisfied.
+- When a gate lands (an ADR answer, a decision round, a measured
+  number): unblock the chain in the same commit that records the
+  decision.
+- When the board and this plan disagree: the board wins, and a
+  correction commit lands the same day. A plan that drifts from the
+  board is the plan's bug, per `docs/plans/README.md`.
+
+---
+
+## References
+
+- `docs/references/2026-11-16-orchestration-plan.md` — the working
+  plan, the settled decisions, the spike checks, the phase shape
+- `docs/references/2026-11-16-factory-architecture.md` — the
+  end-state system design
+- `docs/references/2026-11-16-console-architecture.md` — the
+  console's information architecture and the design review
+- `docs/references/2026-11-16-factory-decisions.md` — the five
+  decisions the brief settled
+- `docs/adrs/ADR-WORKFLOW-B-01-durable-state-contract.2026-10-16.md`
+  through `ADR-WORKFLOW-B-04-workflow-definitions-routing.2026-11-16.md`
+- `docs/adrs/ADR-SECURITY-B-01-sandboxed-runner-jobs.2026-11-16.md`
+- `docs/agents/change-discipline.md`, `docs/agents/ticket-discipline.md`
+- The Kaneo BOOP board, epic `BOOP-520`
