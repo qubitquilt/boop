@@ -25,6 +25,18 @@
  * The expected numbers of the negative control live in
  * scripts/contrast-negative-control.html.
  *
+ * A form control's value is text the browser paints inside the
+ * control, so the axe contrast rule can neither locate the text node
+ * nor resolve the background behind it. That limit hid the control's
+ * OWN words: the initial value and the placeholder are the product's
+ * copy, and a contrast regression in either passed the gate. The audit
+ * now measures those words from the rendered pixels, and leaves a value
+ * the reader typed alone: that text is the reader's, not the
+ * product's. The authored words are measured in the resting state; the
+ * focus and hover states change a control's ring and border, not the
+ * words it paints. The per-control expectations live in
+ * scripts/contrast-form-control-control.html.
+ *
  * The RESULT line is the same in all three checkers: a failure is
  * something the run measured and found wrong, an unverified case is
  * one it could not measure at all. Either one fails the run, and the
@@ -38,7 +50,7 @@ import axe from "axe-core";
 import { chromium, type ElementHandle, type Page } from "playwright";
 
 import { AA_LARGE_TEXT, AA_TEXT, installMath } from "./contrast-math.ts";
-import { pixelLengths } from "./pixel-lengths.ts";
+import { installPixelLengths } from "./pixel-lengths.ts";
 
 const targets = process.argv.slice(2);
 if (!targets.length || targets.some((target) => !existsSync(target))) {
@@ -59,11 +71,38 @@ type GradientMeasurement = {
   weight: number;
 };
 
+/** What a form control paints as words, and whether the gate may measure them. */
+type FormControlPaint = {
+  /** A readable target for the report. */
+  target: string;
+  /** Which words the control paints. */
+  kind: "value" | "placeholder";
+  /** The words the control paints. */
+  text: string;
+  /** True when the words are the product's copy and not the reader's. */
+  authored: boolean;
+  /** The colour the words are painted in. */
+  color: string;
+  /** The size the words are painted at. */
+  fontSize: number;
+  /** The weight the words are painted in. */
+  weight: number;
+  /** Finds the control again on the page. */
+  marker: string;
+};
+
+declare global {
+  interface Window {
+    /** The style that hides one control's placeholder while it is measured. */
+    __boopFormProbeStyle?: HTMLStyleElement;
+  }
+}
+
 const browser = await chromium.launch();
 let failures = 0;
 let unverified = 0;
 
-async function audit(page: Page, state: string): Promise<void> {
+async function audit(page: Page, state: string, resting = false): Promise<void> {
   const result = await page.evaluate(async () => {
     // Injected by Playwright; axe evaluates actual descendant text nodes.
     const runner = (window as unknown as { axe: typeof axe }).axe;
@@ -82,6 +121,10 @@ async function audit(page: Page, state: string): Promise<void> {
     failures++;
     console.log(`${state} FAIL ${node.target}: ${node.detail?.replaceAll("\n", " ")}`);
   }
+  // The words a form control paints are measured here, in the resting
+  // state: the focus and hover states change a control's ring and
+  // border, not the words it paints.
+  if (resting) await auditFormControls(page, state);
   for (const node of result.incomplete) {
     // A gradient background is not a pass and not a failure until it is
     // measured. The element is measured here, from the pixels that are
@@ -91,6 +134,21 @@ async function audit(page: Page, state: string): Promise<void> {
       .first()
       .elementHandle()
       .catch(() => null);
+    // A form control's own value is text the browser renders inside
+    // the control, so axe cannot locate the text node and cannot
+    // resolve the background behind it. That is a known limit of the
+    // rule. The control's own words are measured by the form-control
+    // sweep instead: the initial value and the placeholder are the
+    // product's copy. A value the reader typed is not, so it is
+    // reported and left alone. The focus gate measures the control's
+    // indicator, which is what the product paints.
+    const tag = handle ? await handle.evaluate((el) => el.tagName.toLowerCase()) : "";
+    if (tag === "input" || tag === "textarea" || tag === "select") {
+      console.log(
+        `${state} NOTE ${node.target}: a form control's value text is not measurable by the contrast rule (the gate measures the control's authored words; the focus gate measures its indicator)`,
+      );
+      continue;
+    }
     const outcome = handle
       ? await measureGradientText(page, handle)
       : { measured: null, reason: "the element could not be located" };
@@ -113,6 +171,261 @@ async function audit(page: Page, state: string): Promise<void> {
     );
   }
   console.log(`${state}: ${result.passes} text nodes passed, ${result.violations.length} failed, ${result.incomplete.length} incomplete`);
+}
+
+/**
+ * Read every form control that paints words, and what it paints.
+ *
+ * The distinction the gate needs is the DOM's own: `defaultValue` is
+ * the authored initial text, `value` is what the control holds now.
+ * A control nobody typed into has `value === defaultValue`; a control
+ * the reader typed into does not. A placeholder is always the
+ * product's copy: the browser paints it, and the reader never edits
+ * it.
+ *
+ * The control types that paint a widget rather than words (a checkbox,
+ * a radio, a file field, a colour well) are left out: there is no text
+ * to measure on them.
+ */
+async function readFormControls(page: Page): Promise<FormControlPaint[]> {
+  const paints = await page.evaluate(() => {
+    const nonText = ["checkbox", "radio", "file", "image", "range", "color", "hidden"];
+    const controls = Array.from(
+      document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+        'input:not([type="hidden"]), textarea',
+      ),
+    );
+    const found: FormControlPaint[] = [];
+    controls.forEach((el, index) => {
+      const tag = el.tagName.toLowerCase();
+      const type = tag === "input" ? el.type.toLowerCase() : "textarea";
+      if (nonText.includes(type)) return;
+      // A disabled control is exempt under WCAG 1.4.3, so there is
+      // nothing to measure and nothing to report.
+      if (el.disabled) return;
+      const value = el.value ?? "";
+      const initial = el.defaultValue ?? "";
+      const placeholder = el.getAttribute("placeholder") ?? "";
+      const style = getComputedStyle(el);
+      const classes = el.className.toString().trim().split(/\s+/).filter(Boolean);
+      const marker = `probe-${index}`;
+      el.setAttribute("data-boop-form-probe", marker);
+      const base = {
+        target: `${tag}${el.id ? `#${el.id}` : classes[0] ? `.${classes[0]}` : ""}`,
+        marker,
+        fontSize: Number.parseFloat(style.fontSize) || 14,
+        weight: Number.parseInt(style.fontWeight, 10) || 400,
+      };
+      if (value !== "") {
+        found.push({
+          ...base,
+          kind: "value",
+          text: value,
+          authored: value === initial,
+          color: style.color,
+        });
+        return;
+      }
+      if (placeholder !== "") {
+        found.push({
+          ...base,
+          kind: "placeholder",
+          text: placeholder,
+          authored: true,
+          color: getComputedStyle(el, "::placeholder").color,
+        });
+      }
+    });
+    return found;
+  });
+  return paints;
+}
+
+/**
+ * Measure the words a form control paints.
+ *
+ * The words live inside the control, painted by the browser, so there
+ * is no text node for a range to point at. The measurement comes from
+ * the rendered pixels instead: the page is captured with the words
+ * painted and with them hidden, and the pixels that changed are the
+ * glyphs. The background behind each glyph is the same pixel in the
+ * hidden capture, and the foreground is the resolved colour of the
+ * words, composited over that background when it is translucent.
+ */
+async function measureFormControlText(
+  page: Page,
+  paint: FormControlPaint,
+): Promise<{ measured: GradientMeasurement | null; reason: string | null }> {
+  const control = page.locator(`[data-boop-form-probe="${paint.marker}"]`);
+  try {
+    await control.scrollIntoViewIfNeeded({ timeout: 5000 });
+  } catch {
+    return { measured: null, reason: "the control could not be scrolled into the screenshot" };
+  }
+  await page.waitForTimeout(60);
+  // The rect is read after the scroll: a rect read before it points at
+  // a place the control is no longer in.
+  const rect = await control.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return { x: r.x, y: r.y, width: r.width, height: r.height };
+  });
+  const painted = await page.screenshot();
+  await page.evaluate((marker) => {
+    const el = document.querySelector<HTMLElement>(`[data-boop-form-probe="${marker}"]`);
+    if (!el) return;
+    // The element's own inline colour is stashed, not the computed one:
+    // the computed colour comes from a stylesheet rule, and writing it
+    // back as an inline style would freeze that colour for every later
+    // state, so the hover and focus audits would measure a page that is
+    // no longer the one the components ship.
+    el.dataset.boopContrastInlineColor = el.style.getPropertyValue("color");
+    el.dataset.boopContrastColorPriority = el.style.getPropertyPriority("color");
+    el.style.setProperty("color", "transparent", "important");
+    // A placeholder has a colour of its own, so hiding the element's
+    // colour does not hide it. The rule is scoped to the one control
+    // and removed again with the colour.
+    const style = document.createElement("style");
+    style.textContent = `[data-boop-form-probe="${marker}"]::placeholder { color: transparent !important; }`;
+    document.head.appendChild(style);
+    window.__boopFormProbeStyle = style;
+  }, paint.marker);
+  let bare: Buffer;
+  try {
+    bare = await page.screenshot();
+  } finally {
+    await page.evaluate((marker) => {
+      const el = document.querySelector<HTMLElement>(`[data-boop-form-probe="${marker}"]`);
+      if (!el) return;
+      const inline = el.dataset.boopContrastInlineColor ?? "";
+      const priority = el.dataset.boopContrastColorPriority ?? "";
+      if (inline) el.style.setProperty("color", inline, priority);
+      else el.style.removeProperty("color");
+      delete el.dataset.boopContrastInlineColor;
+      delete el.dataset.boopContrastColorPriority;
+      window.__boopFormProbeStyle?.remove();
+      window.__boopFormProbeStyle = undefined;
+    }, paint.marker);
+  }
+
+  const result = await page.evaluate(
+    async ({ withText, withoutText, rect, color, fontSize, weight }) => {
+      const math = window.__boopContrastMath;
+      if (!math) return { ok: false as const, reason: "the contrast helper was not installed in the page" };
+      const painted = await math.loadPixels(withText);
+      const bare = await math.loadPixels(withoutText);
+      if (!painted || !bare) return { ok: false as const, reason: "the screenshot could not be decoded" };
+      const resolved = math.toRgb(color);
+      if (!resolved) return { ok: false as const, reason: "the browser could not resolve the text colour" };
+      const fg = [resolved[0], resolved[1], resolved[2]] as [number, number, number];
+      const alpha = resolved[3];
+      let min = Infinity;
+      let max = 0;
+      let samples = 0;
+      let outside = 0;
+      for (let y = Math.floor(rect.y); y < Math.ceil(rect.y + rect.height); y += 1) {
+        for (let x = Math.floor(rect.x); x < Math.ceil(rect.x + rect.width); x += 1) {
+          if (x < 0 || y < 0 || x >= bare.width || y >= bare.height) {
+            outside += 1;
+            continue;
+          }
+          const i = (y * bare.width + x) * 4;
+          const lit = [painted.data[i] ?? 0, painted.data[i + 1] ?? 0, painted.data[i + 2] ?? 0];
+          const barePixel = [bare.data[i] ?? 0, bare.data[i + 1] ?? 0, bare.data[i + 2] ?? 0];
+          // The glyph is the pixel the hidden capture does not have.
+          const changed =
+            Math.abs(lit[0] - barePixel[0]) +
+            Math.abs(lit[1] - barePixel[1]) +
+            Math.abs(lit[2] - barePixel[2]);
+          if (changed === 0) continue;
+          // A translucent colour is measured as the colour it paints:
+          // the text over the background it sits on.
+          const text =
+            alpha < 1
+              ? ([0, 1, 2].map((k) => alpha * fg[k] + (1 - alpha) * barePixel[k]) as [
+                  number,
+                  number,
+                  number,
+                ])
+              : fg;
+          const r = math.contrast(text, barePixel as [number, number, number]);
+          if (r < min) min = r;
+          if (r > max) max = r;
+          samples += 1;
+        }
+      }
+      // A control that ran off the screenshot was not measured in full,
+      // so the number would be a guess. Fail closed.
+      if (outside > 0) {
+        return { ok: false as const, reason: `${outside} pixels of the control fell outside the screenshot` };
+      }
+      if (!samples) {
+        return { ok: false as const, reason: "the painted words could not be located in the rendered pixels" };
+      }
+      return { ok: true as const, min, max, samples, fontSize, weight };
+    },
+    {
+      withText: painted.toString("base64"),
+      withoutText: bare.toString("base64"),
+      rect,
+      color: paint.color,
+      fontSize: paint.fontSize,
+      weight: paint.weight,
+    },
+  );
+  if (!result.ok) return { measured: null, reason: result.reason };
+  const { min, max, samples, fontSize, weight } = result;
+  return { measured: { min, max, samples, fontSize, weight }, reason: null };
+}
+
+/**
+ * Measure the words every form control paints.
+ *
+ * This is the part the axe contrast rule cannot do. A control's value
+ * is painted by the browser inside the control, so the rule reports it
+ * as an incomplete and stops there, and a control whose words are
+ * only a placeholder is not reported at all. Those words are the
+ * product's copy, so they are measured here, from the rendered pixels.
+ * A value the reader typed is not the product's copy, so it is
+ * reported and left alone.
+ */
+async function auditFormControls(page: Page, state: string): Promise<void> {
+  const paints = await readFormControls(page);
+  if (!paints.length) return;
+  // The measurement scrolls each control into view, so the page is put
+  // back where it was: the audit that follows must measure the page as
+  // it was, not the page the last control left behind.
+  const scroll = await page.evaluate(() => window.scrollY);
+  for (const paint of paints) {
+    const label = `${paint.target} "${paint.text.length > 40 ? `${paint.text.slice(0, 40)}...` : paint.text}"`;
+    if (!paint.authored) {
+      console.log(
+        `${state} NOTE ${label}: the value is the reader's own text, not the product's copy (not measured)`,
+      );
+      continue;
+    }
+    const outcome = await measureFormControlText(page, paint);
+    if (!outcome.measured) {
+      unverified++;
+      console.log(`${state} INCOMPLETE ${label}: (not measured: ${outcome.reason})`);
+      continue;
+    }
+    const measured = outcome.measured;
+    // WCAG 1.4.3: large text is 24px, or 18.66px when it is bold.
+    const isLargeText =
+      measured.fontSize >= 24 || (measured.fontSize >= 18.66 && measured.weight >= 700);
+    const need = isLargeText ? AA_LARGE_TEXT : AA_TEXT;
+    const ok = measured.min >= need;
+    if (!ok) failures++;
+    console.log(
+      `${state} ${ok ? "MEASURED PASS" : "MEASURED FAIL"} ${label}: ${measured.min.toFixed(2)}:1 (need ${need}) across ${measured.samples} rendered pixels (worst), ${measured.max.toFixed(2)}:1 (best)`,
+    );
+  }
+  await page.evaluate((y) => window.scrollTo(0, y), scroll);
+  await page.evaluate(() => {
+    for (const el of document.querySelectorAll("[data-boop-form-probe]")) {
+      el.removeAttribute("data-boop-form-probe");
+    }
+  });
 }
 
 
@@ -262,8 +575,11 @@ try {
     await page.addStyleTag({ content: "*,*::before,*::after { transition-duration: 0s !important; animation-duration: 0s !important; }" });
     await page.addScriptTag({ content: axe.source });
     // The contrast math is one helper, installed in the page so Node
-    // and the page read the same rule.
+    // and the page read the same rule. The pixel-length helper is
+    // installed the same way: the shadow test below runs inside the
+    // page, where a Node-side import is not in scope.
     await installMath(page);
+    await installPixelLengths(page);
     const controls = page.locator(selector);
     const count = await controls.count();
     if (!count) throw new Error(`${target}: zero controls; no measurement`);
@@ -279,7 +595,7 @@ try {
       }),
     );
     console.log(`PAGE ${target}: ${count} controls; disabled controls exempt; focus indicator visibility checked, SVG and focus indicator contrast not measured`);
-    await audit(page, "default");
+    await audit(page, "default", true);
 
     // Observe actual Tab focus, not programmatic focus. A roving widget's
     // root can forward the same Tab stop to a child; its items beyond that
@@ -340,6 +656,8 @@ try {
             return layers;
           };
           const previousLayers = shadowLayers(before?.boxShadow ?? "none");
+          const pixelLengths = window.__boopPixelLengths?.pixelLengths;
+          if (!pixelLengths) throw new Error("the pixel-length helper was not installed in the page");
           const shadowChanged = shadowLayers(style.boxShadow).some((layer) => {
             if (previousLayers.includes(layer)) return false;
             const color = layer.match(/(?:rgba?|oklab|oklch|color)\([^)]*\)/i)?.[0];

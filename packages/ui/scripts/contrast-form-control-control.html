@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>form control contrast control</title>
+    <!--
+      Control for the form-control words in scripts/check-state-contrast.ts
+      (BOOP-544).
+
+      A form control's value is painted by the browser inside the control,
+      so the axe contrast rule can neither locate the text node nor resolve
+      the background behind it. That limit used to hide the control's own
+      words: the initial value and the placeholder are the product's copy,
+      and a contrast regression in either passed the gate.
+
+      The checker measures those words from the rendered pixels. The cases
+      below have hand-computable ratios, and
+      e2e-codecept/state-contrast.test.mjs asserts the measured numbers
+      rather than only the exit code.
+
+        1. #fail-placeholder  #777777 on #ffffff = 4.48:1 (needs 4.5)  FAIL
+        2. #pass-placeholder  #767676 on #ffffff = 4.54:1 (needs 4.5)  PASS
+        3. #fail-value        #777777 on #ffffff = 4.48:1 (needs 4.5)  FAIL
+           (the authored initial value of a textarea)
+        4. #typed-value       the reader's own text                    NOT MEASURED
+           (the value no longer matches the authored defaultValue, so it
+           is the reader's text and not the product's copy)
+        5. #disabled          a disabled control is exempt             NOT MEASURED
+    -->
+    <style>
+      body {
+        background: #ffffff;
+        color: #111111;
+        font-family: system-ui, sans-serif;
+        padding: 24px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        align-items: flex-start;
+      }
+      input,
+      textarea {
+        font-size: 14px;
+        font-weight: 400;
+        padding: 8px 12px;
+        border: 0;
+      }
+      #fail-placeholder,
+      #typed-value,
+      #disabled {
+        background: #ffffff;
+        color: #777777;
+      }
+      #pass-placeholder {
+        background: #ffffff;
+        color: #767676;
+      }
+      #fail-placeholder::placeholder,
+      #disabled::placeholder {
+        color: #777777;
+      }
+      #pass-placeholder::placeholder {
+        color: #767676;
+      }
+      #fail-value {
+        background: #ffffff;
+        color: #777777;
+      }
+    </style>
+  </head>
+  <body>
+    <input id="fail-placeholder" type="text" placeholder="Fail placeholder" />
+    <input id="pass-placeholder" type="text" placeholder="Pass placeholder" />
+    <textarea id="fail-value">Fail value</textarea>
+    <input id="typed-value" type="text" value="Authored value" />
+    <input id="disabled" type="text" placeholder="Disabled placeholder" disabled />
+    <script>
+      // The reader typed into the field, so the value no longer matches
+      // the authored defaultValue. The checker must report it and leave
+      // it alone.
+      document.getElementById("typed-value").value = "Typed by the reader";
+    </script>
+  </body>
+</html>

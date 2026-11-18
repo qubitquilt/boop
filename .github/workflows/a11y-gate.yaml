@@ -1,0 +1,137 @@
+# The accessibility measurement gate (BOOP-544).
+#
+# The repo owns four WCAG measurement scripts under packages/ui/scripts
+# and, before this workflow, no job ran any of them. The one gate that
+# did run pointed the state checker at `scripts/contrast-negative-control.html`,
+# a fixture built to fail: it proves the checker detects failures and
+# never proves the product passes. The six translucent focus rings of
+# 2026-11-16 survived exactly that long.
+#
+# This job runs the checkers over the product's own primitives, mounted
+# by the state harness, in both themes. The harness is generated, so it
+# is built here rather than committed; a stale harness would measure an
+# old build.
+#
+# The negative control still fails, and the e2e suite asserts that it
+# does (`e2e-codecept/state-contrast.test.mjs`). This job does not need
+# to assert it twice: the point of the control is that the checker can
+# still fail, and the e2e job proves that on every run.
+#
+# Path-filtered: this workflow only ever reads packages/ui and the
+# three web apps' sources, so a change to the receiver or the runner
+# cannot drift it.
+
+name: a11y-gate
+
+on:
+  pull_request:
+    paths:
+      - 'packages/ui/**'
+      - 'apps/web-admin/**'
+      - 'apps/web-tenant/**'
+      - 'apps/web-site/**'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - 'package.json'
+      - '.github/workflows/a11y-gate.yaml'
+  push:
+    branches: [main]
+    paths:
+      - 'packages/ui/**'
+      - 'apps/web-admin/**'
+      - 'apps/web-tenant/**'
+      - 'apps/web-site/**'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - 'package.json'
+      - '.github/workflows/a11y-gate.yaml'
+
+# Queue-time: see `docs/agents/speed-discipline.md` — the fix is the
+# `homelab-infra` scale-set, not this file.
+concurrency:
+  group: a11y-gate-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+
+jobs:
+  a11y:
+    # The browser is a headless Chromium from the Playwright bundle,
+    # not a secret and not a credential. A fork's pull request runs
+    # the same public code against a public checkout, so there is
+    # nothing here to protect.
+    runs-on: boop-runner-set
+    timeout-minutes: 15
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /tmp/ms-playwright
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+
+      # bun runs the harness build and the four checkers. The pin is
+      # the same one theme-drift.yaml and e2e.yaml use.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.3.14
+
+      # pnpm comes from npm, not pnpm/action-setup: this repo's action
+      # allowlist does not include it, and Node 26 no longer ships
+      # Corepack. Same line the other workflows run.
+      - name: Install pnpm
+        run: npm install -g pnpm@12.5.1
+
+      - name: Resolve the pnpm store path
+        id: pnpm-store
+        run: |
+          set -euo pipefail
+          path="$(pnpm store path --silent)"
+          if [ -z "$path" ]; then
+            echo "pnpm store path --silent produced no output" >&2
+            exit 1
+          fi
+          echo "path=$path" >> "$GITHUB_OUTPUT"
+
+      - name: Cache the pnpm store
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pnpm-store-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            pnpm-store-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Install the workspace
+        run: pnpm install --frozen-lockfile
+
+      # ~90MB of browser. The key uses the resolved Playwright version,
+      # not the lockfile hash: the browser set moves only when
+      # Playwright does, so an unrelated dependency bump keeps its hit.
+      - name: Resolve the Playwright version
+        id: playwright-version
+        run: |
+          set -euo pipefail
+          version="$(pnpm exec playwright --version | awk '{print $NF}')"
+          if [ -z "$version" ]; then
+            echo "pnpm exec playwright --version produced no output" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Playwright browsers
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.PLAYWRIGHT_BROWSERS_PATH }}
+          key: ms-playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright-version.outputs.version }}
+          restore-keys: |
+            ms-playwright-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Install Chromium
+        run: pnpm exec playwright install chromium
+
+      # The gate itself. A failure prints the measured ratio and the
+      # control it read, and exits nonzero: 1 for a failure, 3 for a
+      # case the checker could not measure.
+      - name: Run the accessibility gates
+        run: pnpm --filter @boop/ui check:a11y

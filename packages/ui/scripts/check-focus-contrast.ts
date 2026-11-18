@@ -197,33 +197,37 @@ async function resolveSurfaces(
  * The width of the ring the control paints, read from its computed
  * shadow: the widest spread among its layers. Null when the control
  * paints no shadow at all.
+ *
+ * The shadow string is read in the page and parsed here. A closure
+ * that reaches for `pixelLengths` inside `page.evaluate` cannot see
+ * it: the function body runs in the browser, where the Node-side
+ * import does not exist, and the evaluation fails with a
+ * ReferenceError instead of a measurement.
  */
 async function paintedRingWidth(control: Locator): Promise<number | null> {
-  return control.evaluate((el) => {
-    const shadow = getComputedStyle(el).boxShadow;
-    const layers: string[] = [];
-    let depth = 0;
-    let start = 0;
-    for (let i = 0; i < shadow.length; i++) {
-      if (shadow[i] === "(") depth++;
-      else if (shadow[i] === ")") depth--;
-      else if (shadow[i] === "," && depth === 0) {
-        layers.push(shadow.slice(start, i).trim());
-        start = i + 1;
-      }
+  const shadow = await control.evaluate((el) => getComputedStyle(el).boxShadow);
+  const layers: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < shadow.length; i++) {
+    if (shadow[i] === "(") depth++;
+    else if (shadow[i] === ")") depth--;
+    else if (shadow[i] === "," && depth === 0) {
+      layers.push(shadow.slice(start, i).trim());
+      start = i + 1;
     }
-    layers.push(shadow.slice(start).trim());
-    let width = 0;
-    for (const layer of layers) {
-      const lengths = pixelLengths(
-        layer.replace(/(?:rgba?|oklab|oklch|color)\([^)]*\)/gi, ""),
-      );
-      if (lengths.length < 4) continue;
-      const spread = Number.parseFloat(lengths[3] ?? "0");
-      if (spread > width) width = spread;
-    }
-    return width > 0 ? width : null;
-  });
+  }
+  layers.push(shadow.slice(start).trim());
+  let width = 0;
+  for (const layer of layers) {
+    const lengths = pixelLengths(
+      layer.replace(/(?:rgba?|oklab|oklch|color)\([^)]*\)/gi, ""),
+    );
+    if (lengths.length < 4) continue;
+    const spread = Number.parseFloat(lengths[3] ?? "0");
+    if (spread > width) width = spread;
+  }
+  return width > 0 ? width : null;
 }
 
 /**
