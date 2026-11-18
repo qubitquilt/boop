@@ -71,7 +71,7 @@ export async function HistoryTab({
               >
                 review #{r.review_number}
               </Link>
-              <RunStatusBadge status={r.status} />
+              <RunStatusBadge status={r.status} audience="tenant" />
               <span>{fmtUSD(r.cost_usd)}</span>
               <span className="ms-auto text-xs text-muted-foreground">
                 {new Date(r.started_at).toLocaleString()}

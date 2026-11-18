@@ -50,11 +50,15 @@ func (h *Handler) AdminRunsList(w http.ResponseWriter, r *http.Request) {
 		Cursor:   q.Get("cursor"),
 	}
 	if s := q.Get("status"); s != "" {
+		// Operators keep every wire word distinct: a queued run
+		// waits for a slot, a parked run waits for an event, and
+		// their remedies differ.
 		switch rs := store.RunStatus(s); rs {
-		case store.StatusPending, store.StatusRunning, store.StatusSucceeded, store.StatusFailed, store.StatusCanceled:
+		case store.StatusPending, store.StatusQueued, store.StatusRunning,
+			store.StatusParked, store.StatusSucceeded, store.StatusFailed, store.StatusCanceled:
 			f.Status = rs
 		default:
-			writeListParamError(w, "status", "must be one of: pending, running, succeeded, failed, canceled")
+			writeListParamError(w, "status", "must be one of: pending, queued, running, parked, succeeded, failed, canceled")
 			return
 		}
 	}

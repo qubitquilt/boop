@@ -54,7 +54,7 @@ export function HomeRecentRuns({
         {
           key: "status",
           header: "Status",
-          render: (run) => <RunStatusBadge status={run.status} />,
+          render: (run) => <RunStatusBadge status={run.status} audience="tenant" />,
         },
         {
           key: "cost",

@@ -26,6 +26,16 @@ function runningAge(startedAt: string, now: number | null): string {
   return `running · ${fmtDuration(Math.max(0, now - started))}`;
 }
 
+// BOOP-547: a queued or parked run has no started_at. The time it has
+// waited comes from enqueued_at, stamped once when the workflow was
+// enqueued.
+function waitedLabel(run: Run, now: number | null): string {
+  if (!run.enqueued_at || now == null) return "waiting";
+  const at = new Date(run.enqueued_at).getTime();
+  if (Number.isNaN(at)) return "waiting";
+  return `waited · ${fmtDuration(Math.max(0, now - at))}`;
+}
+
 // runDurationMs prefers the stamped duration_ms and falls back to
 // ended_at - started_at. The receiver deliberately never stamps
 // duration_ms on the runner path, so the fallback is the one that
@@ -102,6 +112,9 @@ export function RunsTable({ runs, selectedId = null, onSelect }: RunsTableProps)
           render: (r) => {
             const ms = runDurationMs(r);
             if (ms != null) return fmtDuration(ms);
+            if (r.status === "queued" || r.status === "parked") {
+              return <span className="text-muted-foreground">{waitedLabel(r, now)}</span>;
+            }
             if (r.status === "running") {
               return <span className="text-muted-foreground">{runningAge(r.started_at, now)}</span>;
             }

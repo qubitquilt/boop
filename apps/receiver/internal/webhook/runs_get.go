@@ -118,7 +118,7 @@ func (h *Handler) ListInstallations(w http.ResponseWriter, r *http.Request) {
 //	to=rfc3339      inclusive upper bound on started_at
 //	owner=...       exact match on owner
 //	repo=...        exact match on repo
-//	status=...      one of pending|running|succeeded|failed
+//	status=...      one of pending|queued|running|parked|succeeded|failed|canceled
 //	installation=   exact match on installation_id
 //	cursor=...      keyset cursor from a previous response
 //	limit=N         page size, clamped to 1..200, default 50

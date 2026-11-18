@@ -87,7 +87,7 @@ export default async function RunDetailPage(props: {
         }
         actions={
           <>
-            <RunStatusBadge status={run.status} />
+            <RunStatusBadge status={run.status} audience="tenant" />
             <PromptAgentDialog slug={slug} source={{ kind: "run", runID }} />
             <Link
               href={`/t/${encodeURIComponent(slug)}/prs/${encodeURIComponent(run.owner)}/${encodeURIComponent(run.repo)}/${run.pr_number}`}

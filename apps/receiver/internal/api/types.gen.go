@@ -221,7 +221,9 @@ const (
 const (
 	RunStatusCanceled  RunStatus = "canceled"
 	RunStatusFailed    RunStatus = "failed"
+	RunStatusParked    RunStatus = "parked"
 	RunStatusPending   RunStatus = "pending"
+	RunStatusQueued    RunStatus = "queued"
 	RunStatusRunning   RunStatus = "running"
 	RunStatusSucceeded RunStatus = "succeeded"
 )
@@ -672,16 +674,19 @@ type AdminRetrospectivesResponse struct {
 }
 
 // AdminRun One run row (the runs store table). status is
-// pending | running | succeeded | failed | canceled —
-// the values the runs table persists. A canceled run
-// (BOOP-143) stays out of every success-rate
-// denominator.
+// pending | queued | running | parked | succeeded |
+// failed | canceled — the values the runs table
+// persists. A canceled run (BOOP-143) stays out of
+// every success-rate denominator.
 type AdminRun struct {
-	BaseRef      *string    `json:"base_ref,omitempty"`
-	CommitSha    string     `json:"commit_sha"`
-	CreatedAt    time.Time  `json:"created_at"`
-	DurationMs   *int64     `json:"duration_ms,omitempty"`
-	EndedAt      *time.Time `json:"ended_at,omitempty"`
+	BaseRef    *string    `json:"base_ref,omitempty"`
+	CommitSha  string     `json:"commit_sha"`
+	CreatedAt  time.Time  `json:"created_at"`
+	DurationMs *int64     `json:"duration_ms,omitempty"`
+	EndedAt    *time.Time `json:"ended_at,omitempty"`
+
+	// EnqueuedAt When the workflow was enqueued. Set once, never overwritten; a queued run has no started_at.
+	EnqueuedAt   *time.Time `json:"enqueued_at,omitempty"`
 	Error        *string    `json:"error,omitempty"`
 	FailureClass *string    `json:"failure_class,omitempty"`
 
@@ -724,11 +729,14 @@ type AdminRunLogsResponse struct {
 
 // AdminRunRow One list row — the run fields plus its telemetry object when the run has one.
 type AdminRunRow struct {
-	BaseRef      *string    `json:"base_ref,omitempty"`
-	CommitSha    string     `json:"commit_sha"`
-	CreatedAt    time.Time  `json:"created_at"`
-	DurationMs   *int64     `json:"duration_ms,omitempty"`
-	EndedAt      *time.Time `json:"ended_at,omitempty"`
+	BaseRef    *string    `json:"base_ref,omitempty"`
+	CommitSha  string     `json:"commit_sha"`
+	CreatedAt  time.Time  `json:"created_at"`
+	DurationMs *int64     `json:"duration_ms,omitempty"`
+	EndedAt    *time.Time `json:"ended_at,omitempty"`
+
+	// EnqueuedAt When the workflow was enqueued. Set once, never overwritten; a queued run has no started_at.
+	EnqueuedAt   *time.Time `json:"enqueued_at,omitempty"`
 	Error        *string    `json:"error,omitempty"`
 	FailureClass *string    `json:"failure_class,omitempty"`
 
@@ -797,10 +805,10 @@ type AdminRunWithDiagnostics struct {
 	Owner      string         `json:"owner"`
 
 	// ParentRun One run row (the runs store table). status is
-	// pending | running | succeeded | failed | canceled —
-	// the values the runs table persists. A canceled run
-	// (BOOP-143) stays out of every success-rate
-	// denominator.
+	// pending | queued | running | parked | succeeded |
+	// failed | canceled — the values the runs table
+	// persists. A canceled run (BOOP-143) stays out of
+	// every success-rate denominator.
 	ParentRun    *AdminRun `json:"parent_run,omitempty"`
 	ParentRunId  *string   `json:"parent_run_id,omitempty"`
 	PrNumber     int       `json:"pr_number"`
@@ -822,10 +830,10 @@ type AdminRunWithDiagnostics struct {
 	Status RunStatus `json:"status"`
 
 	// SupersededBy One run row (the runs store table). status is
-	// pending | running | succeeded | failed | canceled —
-	// the values the runs table persists. A canceled run
-	// (BOOP-143) stays out of every success-rate
-	// denominator.
+	// pending | queued | running | parked | succeeded |
+	// failed | canceled — the values the runs table
+	// persists. A canceled run (BOOP-143) stays out of
+	// every success-rate denominator.
 	SupersededBy   *AdminRun `json:"superseded_by,omitempty"`
 	SupersededById *string   `json:"superseded_by_id,omitempty"`
 
@@ -2376,10 +2384,13 @@ type TenantRollup struct {
 
 // TenantRun defines model for TenantRun.
 type TenantRun struct {
-	CommitSha    string     `json:"commit_sha"`
-	CostUsd      float32    `json:"cost_usd"`
-	DurationMs   *int       `json:"duration_ms,omitempty"`
-	EndedAt      *time.Time `json:"ended_at,omitempty"`
+	CommitSha  string     `json:"commit_sha"`
+	CostUsd    float32    `json:"cost_usd"`
+	DurationMs *int       `json:"duration_ms,omitempty"`
+	EndedAt    *time.Time `json:"ended_at,omitempty"`
+
+	// EnqueuedAt When the workflow was enqueued. Set once, never overwritten; a queued run has no started_at.
+	EnqueuedAt   *time.Time `json:"enqueued_at,omitempty"`
 	Error        *string    `json:"error,omitempty"`
 	Id           string     `json:"id"`
 	InputTokens  int        `json:"input_tokens"`
@@ -2939,9 +2950,11 @@ type GetTenantReportParamsDimension string
 
 // ListTenantRunsParams defines parameters for ListTenantRuns.
 type ListTenantRunsParams struct {
-	Owner  *string    `form:"owner,omitempty" json:"owner,omitempty"`
-	Repo   *string    `form:"repo,omitempty" json:"repo,omitempty"`
-	Status *RunStatus `form:"status,omitempty" json:"status,omitempty"`
+	Owner *string `form:"owner,omitempty" json:"owner,omitempty"`
+	Repo  *string `form:"repo,omitempty" json:"repo,omitempty"`
+
+	// Status Tenant words: pending, queued, running, parked, succeeded, failed, canceled, or waiting. `waiting` matches queued and parked; wire values stay available for deep links.
+	Status *string `form:"status,omitempty" json:"status,omitempty"`
 
 	// Limit Unparseable or <=0 is a 400 with the field named (BOOP-76).
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`

@@ -204,7 +204,7 @@ export default function ReposSettingsPage(props: {
                 key: "state",
                 header: "State",
                 render: (r) => (
-                  <RunStatusBadge status={stateToStatus(r.onboarding_state)} />
+                  <RunStatusBadge status={stateToStatus(r.onboarding_state)} audience="tenant" />
                 ),
               },
               {

@@ -171,6 +171,117 @@ func TestUpsertRun_UpdatePreservesImmutable(t *testing.T) {
 	}
 }
 
+// BOOP-547: enqueued_at is written once and never overwritten, and a
+// queued run keeps a NULL started_at until its Job actually starts.
+func TestUpsertRun_EnqueuedAtImmutable(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+
+	enqueued := time.Date(2026, 7, 1, 11, 0, 0, 0, time.UTC)
+	in := sampleRun("boop-a-b-1-queuedaaa", "a", "b", 1, "queuedaaa", StatusQueued, time.Time{})
+	in.EnqueuedAt = &enqueued
+	got, err := s.UpsertRun(ctx, in)
+	if err != nil {
+		t.Fatalf("upsert queued run: %v", err)
+	}
+	if got.EnqueuedAt == nil || !got.EnqueuedAt.Equal(enqueued) {
+		t.Errorf("enqueued_at = %v, want %v", got.EnqueuedAt, enqueued)
+	}
+	if !got.StartedAt.IsZero() {
+		t.Errorf("started_at = %v, want zero (queued)", got.StartedAt)
+	}
+
+	later := enqueued.Add(time.Hour)
+	second := in
+	second.Status = StatusRunning
+	second.StartedAt = enqueued.Add(30 * time.Minute)
+	second.EnqueuedAt = &later
+	got, err = s.UpsertRun(ctx, second)
+	if err != nil {
+		t.Fatalf("upsert running update: %v", err)
+	}
+	if got.EnqueuedAt == nil || !got.EnqueuedAt.Equal(enqueued) {
+		t.Errorf("enqueued_at moved: %v, want %v", got.EnqueuedAt, enqueued)
+	}
+	if !got.StartedAt.IsZero() {
+		t.Errorf("started_at moved: %v, want zero", got.StartedAt)
+	}
+}
+
+func TestListRuns_QueuedFeedPosition(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	base := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
+
+	older := sampleRun("boop-a-b-1-aaaaaaa", "a", "b", 1, "aaaaaaa", StatusSucceeded, base)
+	running := sampleRun("boop-a-b-2-bbbbbbb", "a", "b", 2, "bbbbbbb", StatusRunning, base.Add(2*time.Hour))
+	queued := sampleRun("boop-a-b-3-ccccccc", "a", "b", 3, "ccccccc", StatusQueued, time.Time{})
+	enqueued := base.Add(3 * time.Hour)
+	queued.EnqueuedAt = &enqueued
+	for _, r := range []Run{older, running, queued} {
+		if _, err := s.UpsertRun(ctx, r); err != nil {
+			t.Fatalf("seed %s: %v", r.ID, err)
+		}
+	}
+
+	page, err := s.ListRuns(ctx, ListRunsFilter{Limit: 10})
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	want := []string{queued.ID, running.ID, older.ID}
+	if len(page.Runs) != len(want) {
+		t.Fatalf("len = %d, want %d", len(page.Runs), len(want))
+	}
+	for i, id := range want {
+		if page.Runs[i].ID != id {
+			t.Errorf("row %d = %s, want %s", i, page.Runs[i].ID, id)
+		}
+	}
+
+	// The cursor must carry the enqueue time, not the zero started_at.
+	first, err := s.ListRuns(ctx, ListRunsFilter{Limit: 1})
+	if err != nil || len(first.Runs) != 1 || first.Runs[0].ID != queued.ID {
+		t.Fatalf("first page = %+v, err %v", first, err)
+	}
+	second, err := s.ListRuns(ctx, ListRunsFilter{Cursor: first.NextCursor, Limit: 1})
+	if err != nil || len(second.Runs) != 1 || second.Runs[0].ID != running.ID {
+		t.Fatalf("second page = %+v, err %v", second, err)
+	}
+}
+
+func TestListRuns_StatusesBeforeKeyset(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	base := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
+
+	queued := sampleRun("boop-a-b-1-aaaaaaa", "a", "b", 1, "aaaaaaa", StatusQueued, time.Time{})
+	qAt := base.Add(3 * time.Hour)
+	queued.EnqueuedAt = &qAt
+	parked := sampleRun("boop-a-b-2-bbbbbbb", "a", "b", 2, "bbbbbbb", StatusParked, time.Time{})
+	pAt := base.Add(2 * time.Hour)
+	parked.EnqueuedAt = &pAt
+	running := sampleRun("boop-a-b-3-ccccccc", "a", "b", 3, "ccccccc", StatusRunning, base.Add(4*time.Hour))
+	for _, r := range []Run{queued, parked, running} {
+		if _, err := s.UpsertRun(ctx, r); err != nil {
+			t.Fatalf("seed %s: %v", r.ID, err)
+		}
+	}
+
+	f := ListRunsFilter{Statuses: []RunStatus{StatusQueued, StatusParked}, Limit: 1}
+	first, err := s.ListRuns(ctx, f)
+	if err != nil || len(first.Runs) != 1 || first.Runs[0].ID != queued.ID {
+		t.Fatalf("first waiting page = %+v, err %v", first, err)
+	}
+	f.Cursor = first.NextCursor
+	second, err := s.ListRuns(ctx, f)
+	if err != nil || len(second.Runs) != 1 || second.Runs[0].ID != parked.ID {
+		t.Fatalf("second waiting page = %+v, err %v", second, err)
+	}
+	if second.NextCursor != "" {
+		t.Errorf("waiting feed has a third page: %q", second.NextCursor)
+	}
+}
+
 func TestUpdateRunStatus_Narrow(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
@@ -505,6 +616,10 @@ func TestListRuns_KeysetPagination(t *testing.T) {
 	}
 }
 
+// BOOP-547: a queued run has no started_at. Its enqueue stamp
+// must place it in the feed and in the keyset cursor, and the
+// tenant's one Waiting filter must match both waiting states
+// before LIMIT is applied.
 // SP-006: the bulk fetch returns the page with each run
 // paired with its telemetry. Runs without a telemetry row
 // get a zero-valued Telemetry (not a hard error) so the

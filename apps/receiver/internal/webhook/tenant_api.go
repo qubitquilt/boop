@@ -160,12 +160,17 @@ func (h *Handler) TenantRuns(w http.ResponseWriter, r *http.Request) {
 		// runs table persists. An unknown value would
 		// reach the store filter and render as an empty
 		// page — a 400 names the typo instead.
-		// BOOP-143: canceled is a real status now.
+		// BOOP-539: queued and parked are real statuses now. The
+		// tenant's one "Waiting" option spans both; expand it before
+		// the store applies keyset pagination.
 		switch rs := store.RunStatus(s); rs {
-		case store.StatusPending, store.StatusRunning, store.StatusSucceeded, store.StatusFailed, store.StatusCanceled:
+		case "waiting":
+			f.Statuses = []store.RunStatus{store.StatusQueued, store.StatusParked}
+		case store.StatusPending, store.StatusQueued, store.StatusRunning,
+			store.StatusParked, store.StatusSucceeded, store.StatusFailed, store.StatusCanceled:
 			f.Status = rs
 		default:
-			writeListParamError(w, "status", "must be one of: pending, running, succeeded, failed, canceled")
+			writeListParamError(w, "status", "must be one of: pending, queued, running, parked, succeeded, failed, canceled, waiting")
 			return
 		}
 	}
@@ -307,6 +312,7 @@ type TenantRunResponse struct {
 	Reason       string          `json:"reason,omitempty"`
 	Status       store.RunStatus `json:"status"`
 	StartedAt    time.Time       `json:"started_at"`
+	EnqueuedAt   *time.Time      `json:"enqueued_at,omitempty"`
 	EndedAt      *time.Time      `json:"ended_at,omitempty"`
 	DurationMS   *int64          `json:"duration_ms,omitempty"`
 	Error        string          `json:"error,omitempty"`
@@ -343,6 +349,7 @@ func newTenantRunResponse(rt store.RunWithTelemetry) TenantRunResponse {
 		Reason:       rt.Run.Reason,
 		Status:       rt.Run.Status,
 		StartedAt:    rt.Run.StartedAt,
+		EnqueuedAt:   rt.Run.EnqueuedAt,
 		EndedAt:      rt.Run.EndedAt,
 		DurationMS:   rt.Run.DurationMS,
 		Error:        rt.Run.Error,

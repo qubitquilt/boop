@@ -419,8 +419,8 @@ the next free number and this ledger is corrected in the same commit.
 | 63     | BOOP-522               | `runs.workflow_id`, `runs.facet`, `runs.attempt`                         |
 | 64     | BOOP-536               | the event log table                                                      |
 | 65     | BOOP-553               | the themes table                                                         |
-| 66     | BOOP-559               | `runs.anchor_type`, `runs.anchor_ref`, `runs.pr_number` becomes nullable |
-| 67     | BOOP-539 with BOOP-547 | `runs.enqueued_at`, `runs.waiting_on`, the feed's ordering index         |
+| 66     | BOOP-539 with BOOP-547 | `runs.enqueued_at`, the feed's ordering index                            |
+| 67     | BOOP-559               | `runs.anchor_type`, `runs.anchor_ref`, `runs.pr_number` becomes nullable |
 | 68     | BOOP-560               | the tickets table                                                        |
 | 69     | BOOP-561               | the edges table                                                          |
 | 70     | BOOP-562               | the routing table                                                        |
@@ -435,7 +435,9 @@ commit.
 "Queued" to the console, but the feed sorts on `started_at` and a
 queued run has none. Ship BOOP-539 without BOOP-547 and the word
 appears only on a run detail page you need the id for. They land in
-one PR, one migration.
+one PR, one migration (number 66, the next free). `waiting_on` is
+deferred: neither ticket defines a writer or tenant visibility for
+it, and the console's parked sub-line is status-based.
 
 **BOOP-559 after BOOP-522.** The anchor's reference feeds the
 identity's hash, so the anchor cannot be recorded before the

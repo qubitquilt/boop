@@ -106,7 +106,7 @@ export function PRDetailTables({
         {latest ? (
           <div className="flex flex-col gap-3">
             <div className="flex flex-wrap items-center gap-2">
-              <RunStatusBadge status={latest.status} />
+              <RunStatusBadge status={latest.status} audience="tenant" />
               <Badge variant="outline" className="font-mono">
                 review #{latest.review_number}
               </Badge>

@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 65
+const currentSchemaVersion = 66
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -1321,6 +1321,13 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 65: %w", err)
 		}
 		v = 65
+	}
+	// BOOP-539 with BOOP-547: the queued run's feed position.
+	if v < 66 {
+		if err := applyBlock(ctx, db, 66, "migrateV66", migrateV66); err != nil {
+			return fmt.Errorf("migration 66: %w", err)
+		}
+		v = 66
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -3930,6 +3937,27 @@ func migrateV65(ctx context.Context, tx *sql.Tx) error {
 	// idx_theme_entries_theme feeds the theme's entry count, which
 	// the list reads for every theme it returns.
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_theme_entries_theme ON theme_entries(theme_id)`)
+	return m.migrationError()
+}
+
+// migrateV66 (BOOP-539 with BOOP-547) gives a queued run a feed
+// position before its Job exists. enqueued_at is written once, when
+// the workflow is enqueued, and never updated: started_at stays the
+// immutable start time for every run that has one.
+//
+// started_at was NOT NULL because every run used to have a Job at
+// insertion time. A queued row does not, so the column becomes
+// nullable. Existing rows are untouched — no backfill, no rewrite of
+// a landed migration. The feed orders and paginates on
+// COALESCE(started_at, enqueued_at), and the matching expression
+// index serves that order without a sort.
+func migrateV66(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v66")
+	m.addColumn("runs", "enqueued_at", "TIMESTAMPTZ")
+	if _, err := tx.ExecContext(ctx, `ALTER TABLE runs ALTER COLUMN started_at DROP NOT NULL`); err != nil {
+		return fmt.Errorf("migration v66: make started_at nullable: %w", err)
+	}
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_runs_feed_order ON runs ((COALESCE(started_at, enqueued_at)) DESC, id DESC)`)
 	return m.migrationError()
 }
 

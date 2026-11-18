@@ -15,6 +15,7 @@ import {
   ToggleGroup,
   ToggleGroupItem,
 } from "@boop/ui";
+import { RUN_STATUS_LABELS } from "@boop/ui";
 import type { AdminTenantEntry } from "@boop/api-client/admin";
 
 // The /runs filter bar. Everything rides the URL query string
@@ -22,12 +23,14 @@ import type { AdminTenantEntry } from "@boop/api-client/admin";
 // push a new URL directly, the free-text fields submit as a
 // GET form. A filtered view is a shareable link.
 
+// Derived from the badge's operator map. The old hand-rolled list said
+// "Succeeded" where the badge says "Completed" and omitted canceled;
+// one source closes both drifts and adds queued and parked.
 const STATUS_PILLS: { key: string; label: string }[] = [
   { key: "", label: "All" },
-  { key: "running", label: "Running" },
-  { key: "pending", label: "Pending" },
-  { key: "succeeded", label: "Succeeded" },
-  { key: "failed", label: "Failed" },
+  ...(Object.keys(RUN_STATUS_LABELS) as (keyof typeof RUN_STATUS_LABELS)[]).map(
+    (key) => ({ key, label: RUN_STATUS_LABELS[key] }),
+  ),
 ];
 
 export type RunsFiltersProps = {
@@ -79,7 +82,7 @@ export function RunsFilters(props: RunsFiltersProps) {
       data-testid="runs-filters"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
-        {/* One choice of five: a ToggleGroup, which is a named radio group
+        {/* One status at a time: a ToggleGroup, a named radio group
             with arrow-key movement. The URL's empty status means "All",
             and that is the "all" item because group values cannot be empty. */}
         <ToggleGroup

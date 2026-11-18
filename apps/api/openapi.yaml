@@ -561,7 +561,7 @@ paths:
         - { $ref: "#/components/parameters/TenantID" }
         - { name: owner, in: query, schema: { type: string } }
         - { name: repo, in: query, schema: { type: string } }
-        - { name: status, in: query, schema: { $ref: "#/components/schemas/RunStatus" } }
+        - { name: status, in: query, schema: { type: string }, description: "Tenant words: pending, queued, running, parked, succeeded, failed, canceled, or waiting. `waiting` matches queued and parked; wire values stay available for deep links." }
         - { name: limit, in: query, schema: { type: integer, minimum: 1, default: 50 }, description: "Unparseable or <=0 is a 400 with the field named (BOOP-76)." }
         - { name: from, in: query, schema: { type: string, format: date-time }, description: "RFC3339; unparseable is 400." }
         - { name: to, in: query, schema: { type: string, format: date-time }, description: "RFC3339; unparseable is 400." }
@@ -2388,7 +2388,7 @@ paths:
         The cross-tenant runs list (BOOP-132). Same query
         grammar as the tenant runs list; every row carries
         its tenant_id. Keyset cursor on (started_at, id);
-        status is pending|running|succeeded|failed.
+        status is pending|queued|running|parked|succeeded|failed|canceled.
       security: [{ boopSession: [] }]
       parameters:
         - { name: tenant, in: query, schema: { type: string }, description: "Exact tenant-id match. Legacy runs (tenant_id NULL) match no tenant filter." }
@@ -3152,7 +3152,7 @@ components:
           description: Required; audited.
     RunStatus:
       type: string
-      enum: [pending, running, succeeded, failed, canceled]
+      enum: [pending, queued, running, parked, succeeded, failed, canceled]
     TenantRun:
       type: object
       required: [id, owner, repo, pr_number, commit_sha, review_number, status, started_at, model, input_tokens, output_tokens, total_tokens, cost_usd, step_count]
@@ -3166,6 +3166,7 @@ components:
         reason: { type: string }
         status: { $ref: "#/components/schemas/RunStatus" }
         started_at: { type: string, format: date-time }
+        enqueued_at: { type: string, format: date-time, description: "When the workflow was enqueued. Set once, never overwritten; a queued run has no started_at." }
         ended_at: { type: string, format: date-time }
         duration_ms: { type: integer }
         error: { type: string }
@@ -4409,10 +4410,10 @@ components:
       required: [id, owner, repo, pr_number, commit_sha, review_number, installation_id, status, started_at, created_at, updated_at]
       description: |
         One run row (the runs store table). status is
-        pending | running | succeeded | failed | canceled —
-        the values the runs table persists. A canceled run
-        (BOOP-143) stays out of every success-rate
-        denominator.
+        pending | queued | running | parked | succeeded |
+        failed | canceled — the values the runs table
+        persists. A canceled run (BOOP-143) stays out of
+        every success-rate denominator.
       properties:
         id: { type: string, description: The run id — the K8s Job name. }
         owner: { type: string }
@@ -4426,6 +4427,7 @@ components:
         tenant_id: { type: string, description: Absent on legacy pre-BOOP-10 rows. }
         status: { $ref: "#/components/schemas/RunStatus" }
         started_at: { type: string, format: date-time }
+        enqueued_at: { type: string, format: date-time, description: "When the workflow was enqueued. Set once, never overwritten; a queued run has no started_at." }
         ended_at: { type: string, format: date-time }
         duration_ms: { type: integer, format: int64 }
         error: { type: string }
@@ -4481,6 +4483,7 @@ components:
         tenant_id: { type: string, description: Absent on legacy pre-BOOP-10 rows. }
         status: { $ref: "#/components/schemas/RunStatus" }
         started_at: { type: string, format: date-time }
+        enqueued_at: { type: string, format: date-time, description: "When the workflow was enqueued. Set once, never overwritten; a queued run has no started_at." }
         ended_at: { type: string, format: date-time }
         duration_ms: { type: integer, format: int64 }
         error: { type: string }

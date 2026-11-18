@@ -12,8 +12,9 @@ import {
   Input,
   Label,
   PageContainer,
-  RUN_STATUS_LABELS,
   RunStatusBadge,
+  TENANT_RUN_STATUS_FILTER_OPTIONS,
+  type TenantRunStatusFilterValue,
   Select,
   SelectContent,
   SelectGroup,
@@ -24,7 +25,7 @@ import {
   Surface,
   SurfaceHeaderTitle,
 } from "@boop/ui";
-import type { RunStatus, TenantRunsResponse } from "@boop/api-client/tenant";
+import type { TenantRunsResponse } from "@boop/api-client/tenant";
 import {
   fmtDuration,
   fmtUSD,
@@ -35,6 +36,7 @@ import { LocalTime } from "@/app/_components/local-time";
 import { tenantActionError } from "@/lib/action-error";
 import { prTitleMap } from "@/lib/pr-titles";
 import { useCursorFeed } from "@/lib/use-cursor-feed";
+import { useNow } from "@/lib/use-now";
 import { FeedList } from "@/app/_components/feed-list";
 
 /**
@@ -45,15 +47,14 @@ import { FeedList } from "@/app/_components/feed-list";
  * (debounced) or the reader pages forward.
  */
 
-// Derived from the badge labels (including Canceled), so the filter
-// and the badge cannot drift on a relabel.
-const STATUS_OPTIONS: { value: RunStatus; label: string }[] = (
-  Object.keys(RUN_STATUS_LABELS) as RunStatus[]
-).map((value) => ({ value, label: RUN_STATUS_LABELS[value] }));
+// The tenant filter reads the badge's tenant vocabulary. One Waiting
+// option spans queued and parked; the receiver expands it before
+// keyset pagination.
+const STATUS_OPTIONS = TENANT_RUN_STATUS_FILTER_OPTIONS;
 
 type RunQuery = {
   repo: string;
-  status: RunStatus | "";
+  status: TenantRunStatusFilterValue | "";
   mine: boolean;
   triggeredByMe: boolean;
 };
@@ -72,6 +73,16 @@ function queryToKey(query: RunQuery): string {
   if (query.mine) params.set("mine", "true");
   if (query.triggeredByMe) params.set("triggered_by", "true");
   return params.toString();
+}
+
+type TenantRun = TenantRunsResponse["runs"][number];
+
+function waitedLabel(run: TenantRun, now: number | null): string {
+  if (!run.enqueued_at) return "Waiting";
+  if (now == null) return "Waiting";
+  const at = new Date(run.enqueued_at).getTime();
+  if (Number.isNaN(at)) return "Waiting";
+  return `Waited ${fmtDuration(Math.max(0, now - at))}`;
 }
 
 export function RunsView({
@@ -104,6 +115,7 @@ export function RunsView({
     };
   }, [slug]);
   const router = useRouter();
+  const now = useNow();
 
   const {
     query,
@@ -194,7 +206,7 @@ export function RunsView({
             onValueChange={(v) =>
               setQuery((q) => ({
                 ...q,
-                status: v === "all" ? "" : (v as RunStatus),
+                status: v === "all" ? "" : (v as TenantRunStatusFilterValue),
               }))
             }
           >
@@ -311,7 +323,7 @@ export function RunsView({
               {
                 key: "status",
                 header: "Status",
-                render: (run) => <RunStatusBadge status={run.status} />,
+                render: (run) => <RunStatusBadge status={run.status} audience="tenant" />,
               },
               {
                 key: "model",
@@ -338,9 +350,18 @@ export function RunsView({
               },
               {
                 key: "started",
-                header: "Started",
+                header: "Started / waited",
                 className: "whitespace-nowrap",
-                render: (run) => <LocalTime iso={run.started_at} />,
+                render: (run) => {
+                  if (run.status === "queued" || run.status === "parked") {
+                    return (
+                      <span title={run.enqueued_at ?? undefined}>
+                        {waitedLabel(run, now)}
+                      </span>
+                    );
+                  }
+                  return <LocalTime iso={run.started_at} />;
+                },
               },
             ]}
           />

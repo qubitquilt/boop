@@ -67,6 +67,8 @@
   --tier-info-border: oklch(0.8659 0.0468 255.37);
   --status-pending-fg: oklch(0.4710 0.0615 296.04);
   --status-pending-bg: oklch(0.9530 0.0178 300.06);
+  --status-parked-fg: oklch(0.5175 0.0701 238.18);
+  --status-parked-bg: oklch(0.9569 0.0118 239.91);
   --status-running-fg: oklch(0.5345 0.1290 252.33);
   --status-running-bg: oklch(0.9588 0.0154 257.20);
   --status-succeeded-fg: oklch(0.5292 0.1031 156.22);
@@ -210,6 +212,8 @@
   --tier-info-border: oklch(0.3642 0.0644 251.44);
   --status-pending-fg: oklch(0.7137 0.0192 261.32);
   --status-pending-bg: oklch(0.2336 0.0492 290.93);
+  --status-parked-fg: oklch(0.7445 0.0724 235.56);
+  --status-parked-bg: oklch(0.2739 0.0397 248.11);
   --status-running-fg: oklch(0.6784 0.1176 259.89);
   --status-running-bg: oklch(0.2602 0.0454 260.49);
   --status-succeeded-fg: oklch(0.7311 0.1233 156.00);
@@ -284,6 +288,8 @@
   --color-tier-info-border: var(--tier-info-border);
   --color-status-pending-fg: var(--status-pending-fg);
   --color-status-pending-bg: var(--status-pending-bg);
+  --color-status-parked-fg: var(--status-parked-fg);
+  --color-status-parked-bg: var(--status-parked-bg);
   --color-status-running-fg: var(--status-running-fg);
   --color-status-running-bg: var(--status-running-bg);
   --color-status-succeeded-fg: var(--status-succeeded-fg);

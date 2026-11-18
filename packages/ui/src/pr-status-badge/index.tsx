@@ -3,6 +3,7 @@ import {
   CheckIcon,
   CircleDotIcon,
   CircleIcon,
+  ClockIcon,
   MinusIcon,
   XIcon,
 } from "lucide-react";
@@ -17,9 +18,13 @@ import { Badge } from "../components/ui/badge";
 //   "none" | "in_flight" | "reviewed" | "skipped" | "failed"
 // — we map them to friendlier display labels below.
 type PrStatus = components["schemas"]["TrackedPRReviewStatus"];
+// BOOP-539: `none` already covers both "never requested" and "waiting
+// to start". The vocabulary gains its own word for the second case;
+// the wire enum stays permissive here until a writer stamps it.
+type PrBadgeStatus = PrStatus | "queued";
 
 export type PrStatusBadgeProps = {
-  status: PrStatus;
+  status: PrBadgeStatus;
 };
 
 type Icon = ComponentType<SVGProps<SVGSVGElement>>;
@@ -29,8 +34,9 @@ type Icon = ComponentType<SVGProps<SVGSVGElement>>;
  * read this map too, so a relabel (BOOP-130's succeeded → Completed
  * shape) cannot drift the filter from the badge.
  */
-export const PR_STATUS_LABELS: Record<PrStatus, string> = {
+export const PR_STATUS_LABELS: Record<PrBadgeStatus, string> = {
   none: "Not reviewed",
+  queued: "Queued",
   in_flight: "In flight",
   reviewed: "Reviewed",
   skipped: "Skipped",
@@ -43,7 +49,7 @@ export const PR_STATUS_LABELS: Record<PrStatus, string> = {
 // boxes in every browser. A lucide icon is the shape the styleguide
 // promised and the shadcn icon library the package already ships.
 const states: Record<
-  PrStatus,
+  PrBadgeStatus,
   { fg: string; bg: string; border: string; icon: Icon; label: string }
 > = {
   none: {
@@ -52,6 +58,13 @@ const states: Record<
     border: "border-border",
     icon: CircleIcon,
     label: PR_STATUS_LABELS.none,
+  },
+  queued: {
+    fg: "text-status-pending-fg",
+    bg: "bg-status-pending-bg",
+    border: "border-transparent",
+    icon: ClockIcon,
+    label: PR_STATUS_LABELS.queued,
   },
   in_flight: {
     fg: "text-status-running-fg",

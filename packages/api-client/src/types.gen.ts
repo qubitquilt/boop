@@ -1680,7 +1680,7 @@ export interface paths {
          * The cross-tenant runs list (BOOP-132). Same query
          *     grammar as the tenant runs list; every row carries
          *     its tenant_id. Keyset cursor on (started_at, id);
-         *     status is pending|running|succeeded|failed.
+         *     status is pending|queued|running|parked|succeeded|failed|canceled.
          */
         get: operations["listAdminRuns"];
         put?: never;
@@ -2255,7 +2255,7 @@ export interface components {
             override_reason: string;
         };
         /** @enum {string} */
-        RunStatus: "pending" | "running" | "succeeded" | "failed" | "canceled";
+        RunStatus: "pending" | "queued" | "running" | "parked" | "succeeded" | "failed" | "canceled";
         TenantRun: {
             id: string;
             owner: string;
@@ -2267,6 +2267,11 @@ export interface components {
             status: components["schemas"]["RunStatus"];
             /** Format: date-time */
             started_at: string;
+            /**
+             * Format: date-time
+             * @description When the workflow was enqueued. Set once, never overwritten; a queued run has no started_at.
+             */
+            enqueued_at?: string;
             /** Format: date-time */
             ended_at?: string;
             duration_ms?: number;
@@ -3176,10 +3181,10 @@ export interface components {
         };
         /**
          * @description One run row (the runs store table). status is
-         *     pending | running | succeeded | failed | canceled —
-         *     the values the runs table persists. A canceled run
-         *     (BOOP-143) stays out of every success-rate
-         *     denominator.
+         *     pending | queued | running | parked | succeeded |
+         *     failed | canceled — the values the runs table
+         *     persists. A canceled run (BOOP-143) stays out of
+         *     every success-rate denominator.
          */
         AdminRun: {
             /** @description The run id — the K8s Job name. */
@@ -3198,6 +3203,11 @@ export interface components {
             status: components["schemas"]["RunStatus"];
             /** Format: date-time */
             started_at: string;
+            /**
+             * Format: date-time
+             * @description When the workflow was enqueued. Set once, never overwritten; a queued run has no started_at.
+             */
+            enqueued_at?: string;
             /** Format: date-time */
             ended_at?: string;
             /** Format: int64 */
@@ -3269,6 +3279,11 @@ export interface components {
             status: components["schemas"]["RunStatus"];
             /** Format: date-time */
             started_at: string;
+            /**
+             * Format: date-time
+             * @description When the workflow was enqueued. Set once, never overwritten; a queued run has no started_at.
+             */
+            enqueued_at?: string;
             /** Format: date-time */
             ended_at?: string;
             /** Format: int64 */
@@ -4860,7 +4875,8 @@ export interface operations {
             query?: {
                 owner?: string;
                 repo?: string;
-                status?: components["schemas"]["RunStatus"];
+                /** @description Tenant words: pending, queued, running, parked, succeeded, failed, canceled, or waiting. `waiting` matches queued and parked; wire values stay available for deep links. */
+                status?: string;
                 /** @description Unparseable or <=0 is a 400 with the field named (BOOP-76). */
                 limit?: number;
                 /** @description RFC3339; unparseable is 400. */

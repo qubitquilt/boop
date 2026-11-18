@@ -236,7 +236,7 @@ func (s *Store) ListStuckRuns(ctx context.Context, olderThan time.Duration, limi
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, owner, repo, pr_number, commit_sha, base_ref,
 			review_number, reason, installation_id, status,
-			started_at, ended_at, duration_ms, error,
+			started_at, enqueued_at, ended_at, duration_ms, error,
 			failure_class, last_heartbeat_at,
 			COALESCE(parent_run_id, ''), COALESCE(superseded_by_id, ''),
 			COALESCE(tenant_id, ''),
