@@ -1,0 +1,468 @@
+// The definition contract test (BOOP-535).
+//
+// A workflow definition is a YAML document two programs read. This
+// test is the contract: it validates every definition in the
+// repository against the schema, so a malformed definition fails here
+// rather than in a Job.
+//
+// It also pins what the two sides agree on, and proves the split: the
+// receiver reads the workflow-level fields, the runner reads the
+// stage-level ones, and each side ignores the other's.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { parse as parseYaml } from "yaml";
+
+import {
+  criterionThreshold,
+  definitionDigest,
+  digestMatches,
+  readStageFields,
+} from "./definition.ts";
+import { validateDefinition } from "./definition.schema.ts";
+import { DEFAULT_CRITERION_THRESHOLD } from "./decisions/policy.ts";
+
+/**
+ * The repository root.
+ *
+ * The path is resolved from this file rather than from the working
+ * directory, so the test reads the same definitions whether it runs
+ * from `apps/runner` (the Makefile) or from the repository root (the
+ * CI's runner command).
+ */
+const REPO_ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
+
+/** Where the definitions live. */
+const WORKFLOWS_DIR = path.join(REPO_ROOT, "workflows");
+
+/**
+ * The readers' shared corpus.
+ *
+ * The receiver's reader and the runner's schema are two readers of one
+ * document, and this file is the corpus both are held to. The
+ * receiver's reader test reads it too, so a rule one side reads
+ * differently fails the other side's test.
+ */
+const READERS_CORPUS = path.join(
+  WORKFLOWS_DIR,
+  "fixtures",
+  "readers.yaml",
+);
+
+/** One case of the shared corpus. */
+type CorpusCase = {
+  name: string;
+  expect: "accept" | "reject";
+  document: string;
+};
+
+/** The shared corpus, as the file holds it. */
+type Corpus = {
+  workflow_fields: CorpusCase[];
+  runner_fields: CorpusCase[];
+};
+
+/** The corpus, read. */
+function readCorpus(): Corpus {
+  return parseYaml(readFileSync(READERS_CORPUS, "utf8")) as Corpus;
+}
+
+/**
+ * The digest of the reference definition.
+ *
+ * It is pinned so an accidental edit to the file shows up in review as
+ * a changed line in this test. A deliberate edit changes the pin in
+ * the same commit, which is the point: the edit is visible, not
+ * silent.
+ */
+const REFERENCE_DIGEST =
+  "0e5474e9e67c889581d4142f9102063f7c6705615fb3e30ecf1a6384cc25cabb";
+
+/**
+ * The digest both sides pin.
+ *
+ * The receiver computes the digest in Go and the runner verifies it
+ * here, so the two implementations are pinned to the same expected
+ * value for the same bytes. A change to either one that moves the
+ * digest breaks a test on the other side.
+ */
+const SHARED_DIGEST =
+  "f5c8c16248d27f5c20ffe42213208e7f35d35541e1c35e6bb0f785f5ae7ee2df";
+
+/** Every YAML document under a directory, sorted. */
+function definitionFiles(dir: string): string[] {
+  const found: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      // The fixtures directory holds the readers' shared corpus, not
+      // definitions: its documents are deliberately malformed.
+      if (entry.name === "fixtures") continue;
+      found.push(...definitionFiles(full));
+    } else if (/\.ya?ml$/.test(entry.name)) {
+      found.push(full);
+    }
+  }
+  return found.sort();
+}
+
+test("every definition in the repository passes the contract", () => {
+  const files = definitionFiles(WORKFLOWS_DIR);
+  // A contract test that validates nothing is not a contract. The
+  // reference definition is the floor.
+  assert.ok(
+    files.length > 0,
+    `no definition found under ${WORKFLOWS_DIR}: the schema would ship untested`,
+  );
+  for (const file of files) {
+    const problems = validateDefinition(
+      parseYaml(readFileSync(file, "utf8")),
+      path.basename(file),
+    );
+    assert.deepEqual(
+      problems,
+      [],
+      `${path.relative(REPO_ROOT, file)} does not satisfy the schema: ${problems
+        .map((problem) => `${problem.path}: ${problem.message}`)
+        .join("; ")}`,
+    );
+  }
+});
+
+test("the shared corpus is the contract both readers are held to", () => {
+  const corpus = readCorpus();
+  // The corpus is a contract: a test that reads nothing proves
+  // nothing.
+  assert.ok(corpus.workflow_fields.length > 0, "the corpus has no case");
+  for (const testCase of [
+    ...corpus.workflow_fields,
+    ...corpus.runner_fields,
+  ]) {
+    const problems = validateDefinition(parseYaml(testCase.document));
+    const accepted = problems.length === 0;
+    assert.equal(
+      accepted,
+      testCase.expect === "accept",
+      `${testCase.name}: the schema ${
+        accepted ? "accepted" : "refused"
+      } a definition the corpus says it ${testCase.expect}s`,
+    );
+  }
+});
+
+test("the reference definition's digest is pinned", () => {
+  const file = path.join(WORKFLOWS_DIR, "examples", "reference-review.yaml");
+  const bytes = readFileSync(file);
+  assert.equal(definitionDigest(bytes), REFERENCE_DIGEST);
+  // The digest is of the bytes, so it is stable across a re-read and
+  // it does not depend on how the YAML was parsed.
+  assert.equal(definitionDigest(bytes), definitionDigest(bytes));
+});
+
+test("the digest both sides pin is the sha256 of the bytes", () => {
+  assert.equal(definitionDigest("workflow: pin\n"), SHARED_DIGEST);
+  assert.ok(digestMatches("workflow: pin\n", SHARED_DIGEST));
+  assert.ok(!digestMatches("workflow: pin\n", `${SHARED_DIGEST}00`));
+  // A missing expectation is not a match: a Job that carries no
+  // digest has nothing to verify against.
+  assert.ok(!digestMatches("workflow: pin\n", undefined));
+  assert.ok(!digestMatches("workflow: pin\n", ""));
+});
+
+test("a malformed definition fails the contract", () => {
+  const cases: { name: string; document: string; fileName?: string }[] = [
+    {
+      name: "the entry names a stage that does not exist",
+      document: `
+workflow: broken
+version: 1
+runner_profile: review
+entry: nowhere
+deadline: 72h
+goal:
+  deliverable: thing
+  criteria:
+    - dimension: d
+      primitive: noul
+      question: q?
+stages:
+  - id: here
+    deliverable: thing
+`,
+    },
+    {
+      name: "a stage rewinds to a checkpoint that does not exist",
+      document: `
+workflow: broken
+version: 1
+runner_profile: review
+entry: here
+deadline: 72h
+goal:
+  deliverable: thing
+  criteria:
+    - dimension: d
+      primitive: noul
+      question: q?
+checkpoints:
+  - frozen
+stages:
+  - id: here
+    deliverable: thing
+    rewind_to: missing
+`,
+    },
+    {
+      name: "two stages share an id",
+      document: `
+workflow: broken
+version: 1
+runner_profile: review
+entry: here
+deadline: 72h
+goal:
+  deliverable: thing
+  criteria:
+    - dimension: d
+      primitive: noul
+      question: q?
+stages:
+  - id: here
+    deliverable: thing
+  - id: here
+    deliverable: other
+`,
+    },
+    {
+      name: "a criterion's threshold is out of range",
+      document: `
+workflow: broken
+version: 1
+runner_profile: review
+entry: here
+deadline: 72h
+goal:
+  deliverable: thing
+  criteria:
+    - dimension: d
+      primitive: noul
+      question: q?
+      threshold: 1.4
+stages:
+  - id: here
+    deliverable: thing
+`,
+    },
+    {
+      name: "a choice criterion carries no options",
+      document: `
+workflow: broken
+version: 1
+runner_profile: review
+entry: here
+deadline: 72h
+goal:
+  deliverable: thing
+  criteria:
+    - dimension: d
+      primitive: choice
+      question: q?
+stages:
+  - id: here
+    deliverable: thing
+`,
+    },
+    {
+      name: "a stage dispatches a child the workflow does not declare",
+      document: `
+workflow: broken
+version: 1
+runner_profile: review
+entry: here
+deadline: 72h
+goal:
+  deliverable: thing
+  criteria:
+    - dimension: d
+      primitive: noul
+      question: q?
+stages:
+  - id: here
+    deliverable: thing
+    dispatch:
+      workflow: triage
+`,
+    },
+    {
+      name: "the workflow's deadline is missing",
+      document: `
+workflow: broken
+version: 1
+runner_profile: review
+entry: here
+goal:
+  deliverable: thing
+  criteria:
+    - dimension: d
+      primitive: noul
+      question: q?
+stages:
+  - id: here
+    deliverable: thing
+`,
+    },
+    {
+      name: "the workflow's deadline is not a duration",
+      document: `
+workflow: broken
+version: 1
+runner_profile: review
+entry: here
+deadline: seven days
+goal:
+  deliverable: thing
+  criteria:
+    - dimension: d
+      primitive: noul
+      question: q?
+stages:
+  - id: here
+    deliverable: thing
+`,
+    },
+    {
+      name: "a criterion carries a key the schema does not know",
+      document: `
+workflow: broken
+version: 1
+runner_profile: review
+entry: here
+deadline: 72h
+goal:
+  deliverable: thing
+  criteria:
+    - dimension: d
+      primitive: noul
+      question: q?
+      threshhold: 0.9
+stages:
+  - id: here
+    deliverable: thing
+`,
+    },
+    {
+      name: "the workflow carries a key the schema does not know",
+      document: `
+workflow: broken
+version: 1
+runner_profile: review
+entry: here
+deadline: 72h
+checkpionts:
+  - frozen
+goal:
+  deliverable: thing
+  criteria:
+    - dimension: d
+      primitive: noul
+      question: q?
+stages:
+  - id: here
+    deliverable: thing
+`,
+    },
+    {
+      name: "the file is named after another workflow",
+      fileName: "elsewhere.yaml",
+      document: `
+workflow: broken
+version: 1
+runner_profile: review
+entry: here
+deadline: 72h
+goal:
+  deliverable: thing
+  criteria:
+    - dimension: d
+      primitive: noul
+      question: q?
+stages:
+  - id: here
+    deliverable: thing
+`,
+    },
+  ];
+
+  for (const testCase of cases) {
+    const problems = validateDefinition(
+      parseYaml(testCase.document),
+      testCase.fileName,
+    );
+    assert.ok(
+      problems.length > 0,
+      `${testCase.name}: the contract accepted a malformed definition`,
+    );
+  }
+});
+
+test("the runner ignores the workflow-level fields", () => {
+  // The receiver's fields, one of them malformed. The runner does not
+  // read them, so it reads its own fields and runs. The receiver's
+  // reader is the one that refuses this document, and the contract
+  // test is what catches it before either side sees the file.
+  const document = `
+workflow: tolerance
+version: 1
+runner_profile: review
+entry: only-stage
+deadline:
+  unexpected: map
+goal:
+  deliverable: thing
+  criteria:
+    - dimension: d
+      primitive: noul
+      question: q?
+stages:
+  - id: only-stage
+    deliverable: thing
+`;
+  const fields = readStageFields(document);
+  assert.equal(fields.stages.length, 1);
+  assert.equal(fields.stages[0]?.id, "only-stage");
+  assert.equal(fields.goal?.criteria.length, 1);
+});
+
+test("the runner refuses a malformed stage field", () => {
+  const document = `
+workflow: broken
+version: 1
+runner_profile: review
+entry: only-stage
+deadline: 72h
+goal:
+  deliverable: thing
+  criteria:
+    - dimension: d
+      primitive: noul
+      question: q?
+stages:
+  - id: only-stage
+    deliverable: thing
+    retry: not-a-retry-policy
+`;
+  assert.throws(() => readStageFields(document), /stage fields are invalid/);
+});
+
+test("a criterion inherits the threshold in order", () => {
+  // The criterion's own threshold wins, then the workflow's, then the
+  // runner's default of 0.8 — which lives in the threshold table, not
+  // in the schema.
+  assert.equal(criterionThreshold({ threshold: 0.5 }, 0.9), 0.5);
+  assert.equal(criterionThreshold({}, 0.9), 0.9);
+  assert.equal(criterionThreshold({}, undefined), 0.8);
+  assert.equal(DEFAULT_CRITERION_THRESHOLD, 0.8);
+});

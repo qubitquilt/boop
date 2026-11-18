@@ -155,6 +155,20 @@ export const DECISION_POLICY: Record<DecisionName, DecisionPolicy> = {
   mined_rule_promote: { enabled: false, minConfidence: 0.7 },
 };
 
+/**
+ * The default threshold a workflow criterion gates on (BOOP-535).
+ *
+ * It lives here, in the runner's threshold table, rather than in the
+ * definition schema, because a threshold is a calibration knob and
+ * calibration belongs where an operator can read it: the same table
+ * that holds the per-decision bars, in the same file, under the same
+ * discipline (raise it on the recorded distribution, not on a hunch).
+ *
+ * A definition may override it per criterion or per workflow. This
+ * value is what a criterion that overrides neither inherits.
+ */
+export const DEFAULT_CRITERION_THRESHOLD = 0.8;
+
 /** `pr_type` → `BOOP_DECISION_PR_TYPE`. */
 export function decisionEnvKey(name: DecisionName): string {
   return `BOOP_DECISION_${name.toUpperCase()}`;

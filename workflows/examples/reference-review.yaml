@@ -1,0 +1,100 @@
+# The reference definition (BOOP-535).
+#
+# It exercises every field the schema has, so the contract test has
+# something to hold the schema to. It is not a workflow the platform
+# runs: it lives under `examples/`, the receiver reads a definition by
+# id out of the mounted directory, and the examples are not mounted.
+#
+# The platform's first real definition, the PR Review workflow, lands
+# with BOOP-534.
+
+workflow: reference-review
+version: 1
+runner_profile: review
+entry: context-gathering
+deadline: 72h
+
+goal:
+  deliverable: review-posted
+  threshold: 0.8
+  criteria:
+    - dimension: ticket-completion
+      primitive: noul
+      question: Does the change deliver what the ticket asked for?
+      threshold: 0.8
+    - dimension: code-correctness
+      primitive: noul
+      question: Is the change correct and safe?
+    - dimension: severity-fit
+      primitive: choice
+      question: Which severity fits the finding?
+      options:
+        blocker: The change breaks the product
+        major: The change is wrong in a way users will hit
+        minor: The change is wrong in a way users will not hit
+      threshold: 0.7
+    - dimension: clarity
+      primitive: score
+      question: How clear is the change?
+      scale:
+        - unreadable
+        - mostly clear
+        - clear
+      threshold: 0.75
+
+checkpoints:
+  - frozen-inputs
+  - context-gathering
+
+stages:
+  - id: context-gathering
+    mode: agent
+    deliverable: populated-context-state
+    outcome:
+      - dimension: context
+        primitive: noul
+        question: Is the pull request's description in the agent's context?
+    retry:
+      attempts: 3
+      backoff: exponential
+    rewind_to: frozen-inputs
+
+  - id: static-analysis
+    mode: mechanical
+    deliverable: mechanical-findings
+    retry:
+      attempts: 1
+      backoff: none
+    rewind_to: frozen-inputs
+
+  - id: review
+    mode: agent
+    deliverable: reviewed-findings
+    outcome:
+      - dimension: coverage
+        primitive: noul
+        question: Did the review read every changed file?
+    retry:
+      attempts: 3
+      backoff: exponential
+    rewind_to: context-gathering
+    dispatch:
+      workflow: triage
+      payload:
+        source: review
+
+  - id: report
+    mode: agent
+    deliverable: review-posted
+    outcome:
+      - dimension: summary
+        primitive: noul
+        question: Does the summary say what the reader has to fix?
+    signal:
+      topic: review-progress
+      payload:
+        stage: report
+
+dispatch:
+  - workflow: triage
+    profile: triage
