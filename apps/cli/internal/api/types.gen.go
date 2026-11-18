@@ -51,6 +51,7 @@ const (
 	ExpertFailure  ArtifactKind = "expert_failure"
 	Index          ArtifactKind = "index"
 	Logs           ArtifactKind = "logs"
+	Manifest       ArtifactKind = "manifest"
 	Prompt         ArtifactKind = "prompt"
 	Response       ArtifactKind = "response"
 	Summary        ArtifactKind = "summary"
@@ -141,6 +142,19 @@ const (
 	ReviewFeedbackCategoryWrong    ReviewFeedbackCategory = "wrong"
 )
 
+// Defines values for RunAttemptStatus.
+const (
+	RunAttemptStatusDigestMismatch RunAttemptStatus = "digest_mismatch"
+	RunAttemptStatusFailed         RunAttemptStatus = "failed"
+	RunAttemptStatusPassed         RunAttemptStatus = "passed"
+	RunAttemptStatusRunning        RunAttemptStatus = "running"
+)
+
+// Defines values for RunAttemptComparisonReportKind.
+const (
+	AttemptComparison RunAttemptComparisonReportKind = "attempt-comparison"
+)
+
 // Defines values for RunEventKind.
 const (
 	RunEventKindExpert    RunEventKind = "expert"
@@ -175,6 +189,18 @@ const (
 	RunEventInputStatusUnknown  RunEventInputStatus = "unknown"
 )
 
+// Defines values for RunManifestKind.
+const (
+	RunManifestKindConfiguration RunManifestKind = "configuration"
+	RunManifestKindInput         RunManifestKind = "input"
+)
+
+// Defines values for RunManifestRecordKind.
+const (
+	RunManifestRecordKindConfiguration RunManifestRecordKind = "configuration"
+	RunManifestRecordKindInput         RunManifestRecordKind = "input"
+)
+
 // Defines values for RunStageStatus.
 const (
 	RunStageStatusFailed   RunStageStatus = "failed"
@@ -195,7 +221,9 @@ const (
 const (
 	RunStatusCanceled  RunStatus = "canceled"
 	RunStatusFailed    RunStatus = "failed"
+	RunStatusParked    RunStatus = "parked"
 	RunStatusPending   RunStatus = "pending"
+	RunStatusQueued    RunStatus = "queued"
 	RunStatusRunning   RunStatus = "running"
 	RunStatusSucceeded RunStatus = "succeeded"
 )
@@ -340,6 +368,25 @@ const (
 	TenantRunFixPromptResponseIncludePosted     TenantRunFixPromptResponseInclude = "posted"
 )
 
+// Defines values for TenantRunStatusFilter.
+const (
+	TenantFilterCanceled  TenantRunStatusFilter = "canceled"
+	TenantFilterFailed    TenantRunStatusFilter = "failed"
+	TenantFilterParked    TenantRunStatusFilter = "parked"
+	TenantFilterPending   TenantRunStatusFilter = "pending"
+	TenantFilterQueued    TenantRunStatusFilter = "queued"
+	TenantFilterRunning   TenantRunStatusFilter = "running"
+	TenantFilterSucceeded TenantRunStatusFilter = "succeeded"
+	TenantFilterWaiting   TenantRunStatusFilter = "waiting"
+)
+
+// Defines values for ThemeState.
+const (
+	Archived  ThemeState = "archived"
+	Confirmed ThemeState = "confirmed"
+	Proposed  ThemeState = "proposed"
+)
+
 // Defines values for TierSkillQuotaTier.
 const (
 	TierSkillQuotaTierEnterprise TierSkillQuotaTier = "enterprise"
@@ -350,11 +397,11 @@ const (
 
 // Defines values for TrackedPRReviewStatus.
 const (
-	Failed   TrackedPRReviewStatus = "failed"
-	InFlight TrackedPRReviewStatus = "in_flight"
-	None     TrackedPRReviewStatus = "none"
-	Reviewed TrackedPRReviewStatus = "reviewed"
-	Skipped  TrackedPRReviewStatus = "skipped"
+	TrackedPRReviewStatusFailed   TrackedPRReviewStatus = "failed"
+	TrackedPRReviewStatusInFlight TrackedPRReviewStatus = "in_flight"
+	TrackedPRReviewStatusNone     TrackedPRReviewStatus = "none"
+	TrackedPRReviewStatusReviewed TrackedPRReviewStatus = "reviewed"
+	TrackedPRReviewStatusSkipped  TrackedPRReviewStatus = "skipped"
 )
 
 // Defines values for GetPlatformByTenantParamsSort.
@@ -639,16 +686,19 @@ type AdminRetrospectivesResponse struct {
 }
 
 // AdminRun One run row (the runs store table). status is
-// pending | running | succeeded | failed | canceled —
-// the values the runs table persists. A canceled run
-// (BOOP-143) stays out of every success-rate
-// denominator.
+// pending | queued | running | parked | succeeded |
+// failed | canceled — the values the runs table
+// persists. A canceled run (BOOP-143) stays out of
+// every success-rate denominator.
 type AdminRun struct {
-	BaseRef      *string    `json:"base_ref,omitempty"`
-	CommitSha    string     `json:"commit_sha"`
-	CreatedAt    time.Time  `json:"created_at"`
-	DurationMs   *int64     `json:"duration_ms,omitempty"`
-	EndedAt      *time.Time `json:"ended_at,omitempty"`
+	BaseRef    *string    `json:"base_ref,omitempty"`
+	CommitSha  string     `json:"commit_sha"`
+	CreatedAt  time.Time  `json:"created_at"`
+	DurationMs *int64     `json:"duration_ms,omitempty"`
+	EndedAt    *time.Time `json:"ended_at,omitempty"`
+
+	// EnqueuedAt When the workflow was enqueued. Set once, never overwritten; a queued run has no started_at.
+	EnqueuedAt   *time.Time `json:"enqueued_at,omitempty"`
 	Error        *string    `json:"error,omitempty"`
 	FailureClass *string    `json:"failure_class,omitempty"`
 
@@ -662,9 +712,11 @@ type AdminRun struct {
 	Reason          *string    `json:"reason,omitempty"`
 	Repo            string     `json:"repo"`
 	ReviewNumber    int        `json:"review_number"`
-	StartedAt       time.Time  `json:"started_at"`
-	Status          RunStatus  `json:"status"`
-	SupersededById  *string    `json:"superseded_by_id,omitempty"`
+
+	// StartedAt Absent while the run is queued.
+	StartedAt      *time.Time `json:"started_at,omitempty"`
+	Status         RunStatus  `json:"status"`
+	SupersededById *string    `json:"superseded_by_id,omitempty"`
 
 	// TenantId Absent on legacy pre-BOOP-10 rows.
 	TenantId  *string   `json:"tenant_id,omitempty"`
@@ -691,11 +743,14 @@ type AdminRunLogsResponse struct {
 
 // AdminRunRow One list row — the run fields plus its telemetry object when the run has one.
 type AdminRunRow struct {
-	BaseRef      *string    `json:"base_ref,omitempty"`
-	CommitSha    string     `json:"commit_sha"`
-	CreatedAt    time.Time  `json:"created_at"`
-	DurationMs   *int64     `json:"duration_ms,omitempty"`
-	EndedAt      *time.Time `json:"ended_at,omitempty"`
+	BaseRef    *string    `json:"base_ref,omitempty"`
+	CommitSha  string     `json:"commit_sha"`
+	CreatedAt  time.Time  `json:"created_at"`
+	DurationMs *int64     `json:"duration_ms,omitempty"`
+	EndedAt    *time.Time `json:"ended_at,omitempty"`
+
+	// EnqueuedAt When the workflow was enqueued. Set once, never overwritten; a queued run has no started_at.
+	EnqueuedAt   *time.Time `json:"enqueued_at,omitempty"`
 	Error        *string    `json:"error,omitempty"`
 	FailureClass *string    `json:"failure_class,omitempty"`
 
@@ -709,9 +764,11 @@ type AdminRunRow struct {
 	Reason          *string    `json:"reason,omitempty"`
 	Repo            string     `json:"repo"`
 	ReviewNumber    int        `json:"review_number"`
-	StartedAt       time.Time  `json:"started_at"`
-	Status          RunStatus  `json:"status"`
-	SupersededById  *string    `json:"superseded_by_id,omitempty"`
+
+	// StartedAt Absent while the run is queued.
+	StartedAt      *time.Time `json:"started_at,omitempty"`
+	Status         RunStatus  `json:"status"`
+	SupersededById *string    `json:"superseded_by_id,omitempty"`
 
 	// Telemetry The run's aggregate telemetry row (the telemetry store table), full admin slice.
 	Telemetry *AdminTelemetry `json:"telemetry,omitempty"`
@@ -726,12 +783,24 @@ type AdminRunRow struct {
 // lineage ids are set — one hop each, never a walk.
 type AdminRunWithDiagnostics struct {
 	// Artifacts The run's artifact rows — ids, kinds, sizes, sha256. No presigned URLs here.
-	Artifacts    []Artifact `json:"artifacts"`
-	BaseRef      *string    `json:"base_ref,omitempty"`
-	CommitSha    string     `json:"commit_sha"`
-	CreatedAt    time.Time  `json:"created_at"`
-	DurationMs   *int64     `json:"duration_ms,omitempty"`
-	EndedAt      *time.Time `json:"ended_at,omitempty"`
+	Artifacts []Artifact `json:"artifacts"`
+
+	// AttemptComparisons The live A/B reports (#1006), oldest target attempt first. The
+	// report names both attempts' input, configuration and code
+	// digests and their provider/model values.
+	AttemptComparisons []RunAttemptComparison `json:"attempt_comparisons"`
+
+	// Attempts The immutable review attempts (#1005), oldest first. #1006 adds
+	// source lineage and the provider/model that executed each attempt.
+	Attempts   []RunAttempt `json:"attempts"`
+	BaseRef    *string      `json:"base_ref,omitempty"`
+	CommitSha  string       `json:"commit_sha"`
+	CreatedAt  time.Time    `json:"created_at"`
+	DurationMs *int64       `json:"duration_ms,omitempty"`
+	EndedAt    *time.Time   `json:"ended_at,omitempty"`
+
+	// EnqueuedAt When the workflow was enqueued. Set once, never overwritten; a queued run has no started_at.
+	EnqueuedAt   *time.Time `json:"enqueued_at,omitempty"`
 	Error        *string    `json:"error,omitempty"`
 	FailureClass *string    `json:"failure_class,omitempty"`
 
@@ -742,13 +811,23 @@ type AdminRunWithDiagnostics struct {
 
 	// LensTelemetry One row per (run, lens); ordered cost-desc.
 	LensTelemetry []LensTelemetryRow `json:"lens_telemetry"`
-	Owner         string             `json:"owner"`
+
+	// Manifests The freeze manifests (#1003), one per kind. blob_verified is
+	// the read-back result; blob_missing is the explicit failed
+	// recording signal, never inferred from an absent row.
+	Manifests []RunInputManifest `json:"manifests"`
+
+	// ModelCalls The model-call ledger (#1003), oldest first. Each entry carries
+	// the request and response digests and an explicit missing-byte
+	// flag per half.
+	ModelCalls []RunModelCall `json:"model_calls"`
+	Owner      string         `json:"owner"`
 
 	// ParentRun One run row (the runs store table). status is
-	// pending | running | succeeded | failed | canceled —
-	// the values the runs table persists. A canceled run
-	// (BOOP-143) stays out of every success-rate
-	// denominator.
+	// pending | queued | running | parked | succeeded |
+	// failed | canceled — the values the runs table
+	// persists. A canceled run (BOOP-143) stays out of
+	// every success-rate denominator.
 	ParentRun    *AdminRun `json:"parent_run,omitempty"`
 	ParentRunId  *string   `json:"parent_run_id,omitempty"`
 	PrNumber     int       `json:"pr_number"`
@@ -757,8 +836,10 @@ type AdminRunWithDiagnostics struct {
 	ReviewNumber int       `json:"review_number"`
 
 	// Stages Receiver-stamped stage rows, ordered by started_at. meta is an opaque JSON string.
-	Stages    []RunStage `json:"stages"`
-	StartedAt time.Time  `json:"started_at"`
+	Stages []RunStage `json:"stages"`
+
+	// StartedAt Absent while the run is queued.
+	StartedAt *time.Time `json:"started_at,omitempty"`
 
 	// Stats One run's analysis-conditions row (BOOP-134), the
 	// `stats` member of the run-detail response. Nullable
@@ -770,10 +851,10 @@ type AdminRunWithDiagnostics struct {
 	Status RunStatus `json:"status"`
 
 	// SupersededBy One run row (the runs store table). status is
-	// pending | running | succeeded | failed | canceled —
-	// the values the runs table persists. A canceled run
-	// (BOOP-143) stays out of every success-rate
-	// denominator.
+	// pending | queued | running | parked | succeeded |
+	// failed | canceled — the values the runs table
+	// persists. A canceled run (BOOP-143) stays out of
+	// every success-rate denominator.
 	SupersededBy   *AdminRun `json:"superseded_by,omitempty"`
 	SupersededById *string   `json:"superseded_by_id,omitempty"`
 
@@ -781,8 +862,12 @@ type AdminRunWithDiagnostics struct {
 	Telemetry *AdminTelemetry `json:"telemetry,omitempty"`
 
 	// TenantId Absent on legacy pre-BOOP-10 rows.
-	TenantId  *string   `json:"tenant_id,omitempty"`
-	UpdatedAt time.Time `json:"updated_at"`
+	TenantId *string `json:"tenant_id,omitempty"`
+
+	// ToolCalls The tool-call ledger (#1003), oldest first. missing_bytes marks
+	// a tool output that was not stored.
+	ToolCalls []RunToolCall `json:"tool_calls"`
+	UpdatedAt time.Time     `json:"updated_at"`
 }
 
 // AdminRunsResponse defines model for AdminRunsResponse.
@@ -1409,6 +1494,132 @@ type ReviewFeedback struct {
 // ReviewFeedbackCategory defines model for ReviewFeedback.Category.
 type ReviewFeedbackCategory string
 
+// RunAttempt One immutable review attempt (#1005). #1006 adds the source attempt
+// whose frozen inputs it re-used and the live provider/model.
+type RunAttempt struct {
+	Attempt int `json:"attempt"`
+
+	// CodeDigest The PR head SHA.
+	CodeDigest string `json:"code_digest"`
+
+	// ConfigurationDigest SHA-256 of the canonical resolved-configuration manifest.
+	ConfigurationDigest string     `json:"configuration_digest"`
+	CreatedAt           time.Time  `json:"created_at"`
+	FinishedAt          *time.Time `json:"finished_at,omitempty"`
+
+	// InputDigest SHA-256 of the canonical input manifest; empty before the freeze boundary.
+	InputDigest string `json:"input_digest"`
+
+	// Model The run model that executed this attempt.
+	Model *string `json:"model,omitempty"`
+
+	// Provider The LLM provider that executed this attempt.
+	Provider *string `json:"provider,omitempty"`
+	RunId    string  `json:"run_id"`
+
+	// SourceAttempt The source attempt number; absent on a first attempt.
+	SourceAttempt *int `json:"source_attempt,omitempty"`
+
+	// SourceRunId The run whose attempt supplied the frozen inputs; absent on a first attempt.
+	SourceRunId *string          `json:"source_run_id,omitempty"`
+	Status      RunAttemptStatus `json:"status"`
+}
+
+// RunAttemptStatus defines model for RunAttempt.Status.
+type RunAttemptStatus string
+
+// RunAttemptComparison One live A/B report (#1006). report is the runner's canonical JSON:
+// both attempts' input/configuration/code digests, provider/model
+// values, input_match, and per-finding added/removed/changed/unchanged
+// rows keyed on the cross-run finding identity.
+type RunAttemptComparison struct {
+	CreatedAt time.Time `json:"created_at"`
+
+	// Report The runner's per-finding A/B report.
+	Report        RunAttemptComparisonReport `json:"report"`
+	RunId         string                     `json:"run_id"`
+	SourceAttempt int                        `json:"source_attempt"`
+	SourceRunId   string                     `json:"source_run_id"`
+	TargetAttempt int                        `json:"target_attempt"`
+}
+
+// RunAttemptComparisonChange A paired finding whose fields changed between attempts.
+type RunAttemptComparisonChange struct {
+	Fields []string `json:"fields"`
+	Key    string   `json:"key"`
+
+	// Source One finding in a comparison report. key is the cross-run provenance identity; empty means unkeyed.
+	Source RunAttemptComparisonFinding `json:"source"`
+
+	// Target One finding in a comparison report. key is the cross-run provenance identity; empty means unkeyed.
+	Target RunAttemptComparisonFinding `json:"target"`
+}
+
+// RunAttemptComparisonCounts defines model for RunAttemptComparisonCounts.
+type RunAttemptComparisonCounts struct {
+	Added     int `json:"added"`
+	Changed   int `json:"changed"`
+	Removed   int `json:"removed"`
+	Source    int `json:"source"`
+	Target    int `json:"target"`
+	Unchanged int `json:"unchanged"`
+}
+
+// RunAttemptComparisonFinding One finding in a comparison report. key is the cross-run provenance identity; empty means unkeyed.
+type RunAttemptComparisonFinding struct {
+	Headline       string `json:"headline"`
+	Id             string `json:"id"`
+	Key            string `json:"key"`
+	Kind           string `json:"kind"`
+	Lens           string `json:"lens"`
+	Line           int    `json:"line"`
+	Path           string `json:"path"`
+	Posted         bool   `json:"posted"`
+	Rationale      string `json:"rationale"`
+	RejectedReason string `json:"rejectedReason"`
+	Severity       string `json:"severity"`
+}
+
+// RunAttemptComparisonFindings defines model for RunAttemptComparisonFindings.
+type RunAttemptComparisonFindings struct {
+	Added     []RunAttemptComparisonFinding `json:"added"`
+	Changed   []RunAttemptComparisonChange  `json:"changed"`
+	Removed   []RunAttemptComparisonFinding `json:"removed"`
+	Unchanged []RunAttemptComparisonFinding `json:"unchanged"`
+	Unkeyed   struct {
+		Source []RunAttemptComparisonFinding `json:"source"`
+		Target []RunAttemptComparisonFinding `json:"target"`
+	} `json:"unkeyed"`
+}
+
+// RunAttemptComparisonReport The runner's per-finding A/B report.
+type RunAttemptComparisonReport struct {
+	CodeDigest          string                       `json:"code_digest"`
+	ConfigurationDigest string                       `json:"configuration_digest"`
+	Counts              RunAttemptComparisonCounts   `json:"counts"`
+	Findings            RunAttemptComparisonFindings `json:"findings"`
+	InputDigest         string                       `json:"input_digest"`
+
+	// InputsMatch Both attempts are bound to the same frozen input digest.
+	InputsMatch               bool                           `json:"inputs_match"`
+	Kind                      RunAttemptComparisonReportKind `json:"kind"`
+	Model                     string                         `json:"model"`
+	Provider                  string                         `json:"provider"`
+	RunId                     string                         `json:"run_id"`
+	SourceAttempt             int                            `json:"source_attempt"`
+	SourceCodeDigest          string                         `json:"source_code_digest"`
+	SourceConfigurationDigest string                         `json:"source_configuration_digest"`
+	SourceInputDigest         string                         `json:"source_input_digest"`
+	SourceModel               string                         `json:"source_model"`
+	SourceProvider            string                         `json:"source_provider"`
+	SourceRunId               string                         `json:"source_run_id"`
+	TargetAttempt             int                            `json:"target_attempt"`
+	Version                   int                            `json:"version"`
+}
+
+// RunAttemptComparisonReportKind defines model for RunAttemptComparisonReport.Kind.
+type RunAttemptComparisonReportKind string
+
 // RunEvent defines model for RunEvent.
 type RunEvent struct {
 	// ArtifactFilename Filename only; consecutive dots are not allowed. This identifier does not grant artifact access.
@@ -1509,6 +1720,103 @@ type RunEventsRequest struct {
 	Events []RunEventInput `json:"events"`
 }
 
+// RunInputManifest One freeze manifest (#1003). kind is `input` (the canonical
+// prompt-input digest set) or `configuration` (the resolved model,
+// flag, budget, and threshold values). The digest is the SHA-256 of
+// the canonical manifest JSON; the object key is content-addressed
+// by it.
+type RunInputManifest = RunManifest
+
+// RunManifest One freeze manifest (#1003). kind is `input` (the canonical
+// prompt-input digest set) or `configuration` (the resolved model,
+// flag, budget, and threshold values). The digest is the SHA-256 of
+// the canonical manifest JSON; the object key is content-addressed
+// by it.
+type RunManifest struct {
+	// BlobMissing Explicit failed-recording signal.
+	BlobMissing bool `json:"blob_missing"`
+
+	// BlobVerified The blob was read back and its digest matched.
+	BlobVerified bool `json:"blob_verified"`
+
+	// Digest SHA-256 hex of the canonical manifest JSON.
+	Digest string `json:"digest"`
+
+	// InputCount Number of top-level entries in the manifest body (input entries, or configuration sections).
+	InputCount int64           `json:"input_count"`
+	Kind       RunManifestKind `json:"kind"`
+	RecordedAt time.Time       `json:"recorded_at"`
+	RunId      string          `json:"run_id"`
+
+	// S3Key Empty when the upload failed.
+	S3Key      string     `json:"s3_key"`
+	SizeBytes  int64      `json:"size_bytes"`
+	VerifiedAt *time.Time `json:"verified_at,omitempty"`
+}
+
+// RunManifestKind defines model for RunManifest.Kind.
+type RunManifestKind string
+
+// RunManifestRecord defines model for RunManifestRecord.
+type RunManifestRecord struct {
+	// Digest SHA-256 hex of the canonical manifest JSON.
+	Digest     string `json:"digest"`
+	InputCount *int64 `json:"input_count,omitempty"`
+
+	// Key Content-addressed object key; empty when the upload failed.
+	Key  *string               `json:"key,omitempty"`
+	Kind RunManifestRecordKind `json:"kind"`
+
+	// Missing Explicit failed-recording signal.
+	Missing   *bool  `json:"missing,omitempty"`
+	SizeBytes *int64 `json:"size_bytes,omitempty"`
+
+	// Verified The runner read the blob back and its digest matched.
+	Verified *bool `json:"verified,omitempty"`
+}
+
+// RunManifestRecordKind defines model for RunManifestRecord.Kind.
+type RunManifestRecordKind string
+
+// RunModelCall One model-call ledger row (#1003). The digests are the locally
+// computed hashes of the request and response bytes; request_missing
+// and response_missing are explicit, so a failed artifact upload
+// cannot read as a recorded call.
+type RunModelCall struct {
+	CallId           string    `json:"call_id"`
+	CostUsd          *float64  `json:"cost_usd,omitempty"`
+	InputTokens      *int64    `json:"input_tokens,omitempty"`
+	Model            string    `json:"model"`
+	OutputTokens     *int64    `json:"output_tokens,omitempty"`
+	RecordedAt       time.Time `json:"recorded_at"`
+	RequestFilename  string    `json:"request_filename"`
+	RequestMissing   bool      `json:"request_missing"`
+	RequestSha256    string    `json:"request_sha256"`
+	ResponseFilename string    `json:"response_filename"`
+	ResponseMissing  bool      `json:"response_missing"`
+	ResponseSha256   string    `json:"response_sha256"`
+	RunId            string    `json:"run_id"`
+	Scope            string    `json:"scope"`
+	Stage            string    `json:"stage"`
+}
+
+// RunModelCallRecord defines model for RunModelCallRecord.
+type RunModelCallRecord struct {
+	CallId           string   `json:"call_id"`
+	CostUsd          *float64 `json:"cost_usd,omitempty"`
+	InputTokens      *int64   `json:"input_tokens,omitempty"`
+	Model            *string  `json:"model,omitempty"`
+	OutputTokens     *int64   `json:"output_tokens,omitempty"`
+	RequestFilename  *string  `json:"request_filename,omitempty"`
+	RequestMissing   *bool    `json:"request_missing,omitempty"`
+	RequestSha256    string   `json:"request_sha256"`
+	ResponseFilename *string  `json:"response_filename,omitempty"`
+	ResponseMissing  *bool    `json:"response_missing,omitempty"`
+	ResponseSha256   string   `json:"response_sha256"`
+	Scope            *string  `json:"scope,omitempty"`
+	Stage            string   `json:"stage"`
+}
+
 // RunStage One run_stages row. Timestamps are receiver-stamped (one clock for the whole waterfall). BOOP-372: the scope says which macro stage a sub-stage lives in (empty for a macro stage), the status is the stage's outcome, and the attempts is the retry budget it spent.
 type RunStage struct {
 	// Attempts The retry budget the stage has spent.
@@ -1568,6 +1876,36 @@ type RunStatsReviewDepth string
 
 // RunStatus defines model for RunStatus.
 type RunStatus string
+
+// RunToolCall One tool-call ledger row (#1003). missing_bytes is the explicit
+// status for the tool output; exit_code is the process result the
+// runner recorded.
+type RunToolCall struct {
+	ArgsSha256     string    `json:"args_sha256"`
+	CallId         string    `json:"call_id"`
+	ExitCode       *int64    `json:"exit_code,omitempty"`
+	MissingBytes   bool      `json:"missing_bytes"`
+	OutputFilename string    `json:"output_filename"`
+	OutputSha256   string    `json:"output_sha256"`
+	RecordedAt     time.Time `json:"recorded_at"`
+	RunId          string    `json:"run_id"`
+	Scope          string    `json:"scope"`
+	Stage          string    `json:"stage"`
+	Tool           string    `json:"tool"`
+}
+
+// RunToolCallRecord defines model for RunToolCallRecord.
+type RunToolCallRecord struct {
+	ArgsSha256     string  `json:"args_sha256"`
+	CallId         string  `json:"call_id"`
+	ExitCode       *int64  `json:"exit_code,omitempty"`
+	MissingBytes   *bool   `json:"missing_bytes,omitempty"`
+	OutputFilename *string `json:"output_filename,omitempty"`
+	OutputSha256   string  `json:"output_sha256"`
+	Scope          *string `json:"scope,omitempty"`
+	Stage          string  `json:"stage"`
+	Tool           string  `json:"tool"`
+}
 
 // RunnerFinding defines model for RunnerFinding.
 type RunnerFinding struct {
@@ -2067,10 +2405,13 @@ type TenantRollup struct {
 
 // TenantRun defines model for TenantRun.
 type TenantRun struct {
-	CommitSha    string     `json:"commit_sha"`
-	CostUsd      float32    `json:"cost_usd"`
-	DurationMs   *int       `json:"duration_ms,omitempty"`
-	EndedAt      *time.Time `json:"ended_at,omitempty"`
+	CommitSha  string     `json:"commit_sha"`
+	CostUsd    float32    `json:"cost_usd"`
+	DurationMs *int       `json:"duration_ms,omitempty"`
+	EndedAt    *time.Time `json:"ended_at,omitempty"`
+
+	// EnqueuedAt When the workflow was enqueued. Set once, never overwritten; a queued run has no started_at.
+	EnqueuedAt   *time.Time `json:"enqueued_at,omitempty"`
 	Error        *string    `json:"error,omitempty"`
 	Id           string     `json:"id"`
 	InputTokens  int        `json:"input_tokens"`
@@ -2083,12 +2424,14 @@ type TenantRun struct {
 	ReviewNumber int        `json:"review_number"`
 
 	// Stages BOOP-375: the run's stages. The tenant console draws the same stage list the admin console does, so the two match. The member-facing shape, not the store's row: the persistence `meta` blob does not belong on this surface.
-	Stages      *[]TenantRunStage `json:"stages,omitempty"`
-	StartedAt   time.Time         `json:"started_at"`
-	Status      RunStatus         `json:"status"`
-	StepCount   int               `json:"step_count"`
-	TenantId    *string           `json:"tenant_id,omitempty"`
-	TotalTokens int               `json:"total_tokens"`
+	Stages *[]TenantRunStage `json:"stages,omitempty"`
+
+	// StartedAt Absent while the run is queued.
+	StartedAt   *time.Time `json:"started_at,omitempty"`
+	Status      RunStatus  `json:"status"`
+	StepCount   int        `json:"step_count"`
+	TenantId    *string    `json:"tenant_id,omitempty"`
+	TotalTokens int        `json:"total_tokens"`
 }
 
 // TenantRunEvent Member-facing metadata, without raw artifact identifiers.
@@ -2214,6 +2557,9 @@ type TenantRunStage struct {
 	Status RunStageStatus `json:"status"`
 }
 
+// TenantRunStatusFilter Tenant filter values. `waiting` matches both `queued` and `parked`; the individual wire values stay available for deep links.
+type TenantRunStatusFilter string
+
 // TenantRunSummary Member-facing summary projection, capped at 256 KiB of stored input. Unknown stored fields never reach the response. Diagnostic failure narratives and expert skip reasons are replaced with neutral text. Credential-shaped text is redacted as defense in depth, not a general secret detector. Invalid types and bounds fail closed with 500.
 type TenantRunSummary struct {
 	Classification *struct {
@@ -2301,6 +2647,60 @@ type TenantSummary struct {
 	PlanLimits  PlanLimits `json:"plan_limits"`
 	RepoCount   int        `json:"repo_count"`
 }
+
+// TenantThemeConfirmRequest defines model for TenantThemeConfirmRequest.
+type TenantThemeConfirmRequest struct {
+	// Title The theme's new name. Absent keeps the proposed name; present
+	// renames the theme on the way in.
+	Title *string `json:"title,omitempty"`
+}
+
+// TenantThemeCreateRequest defines model for TenantThemeCreateRequest.
+type TenantThemeCreateRequest struct {
+	// Description The one-line description of the product area.
+	Description *string `json:"description,omitempty"`
+	Title       string  `json:"title"`
+}
+
+// TenantThemeRenameRequest defines model for TenantThemeRenameRequest.
+type TenantThemeRenameRequest struct {
+	Title string `json:"title"`
+}
+
+// TenantThemesResponse defines model for TenantThemesResponse.
+type TenantThemesResponse struct {
+	Themes []Theme `json:"themes"`
+}
+
+// Theme One product area (BOOP-553). The entry count is how much work is
+// grouped under the theme, and the change time is when the theme
+// last changed.
+type Theme struct {
+	CreatedAt   time.Time `json:"created_at"`
+	Description *string   `json:"description,omitempty"`
+	EntryCount  int       `json:"entry_count"`
+
+	// GoalId The goal the theme serves. The goals table lands with
+	// BOOP-551, so nothing reads it yet.
+	GoalId *string `json:"goal_id,omitempty"`
+	Id     string  `json:"id"`
+
+	// State Where a theme sits (BOOP-553). A proposed theme is waiting for the
+	// tenant to confirm it, and it carries nothing: the foreman does not
+	// group work into it and the learning runner does not accumulate
+	// under it. A confirmed theme carries knowledge. An archived theme
+	// keeps its history and carries nothing new.
+	State     ThemeState `json:"state"`
+	Title     string     `json:"title"`
+	UpdatedAt time.Time  `json:"updated_at"`
+}
+
+// ThemeState Where a theme sits (BOOP-553). A proposed theme is waiting for the
+// tenant to confirm it, and it carries nothing: the foreman does not
+// group work into it and the learning runner does not accumulate
+// under it. A confirmed theme carries knowledge. An archived theme
+// keeps its history and carries nothing new.
+type ThemeState string
 
 // TierSkillQuota defines model for TierSkillQuota.
 type TierSkillQuota struct {
@@ -2576,9 +2976,11 @@ type GetTenantReportParamsDimension string
 
 // ListTenantRunsParams defines parameters for ListTenantRuns.
 type ListTenantRunsParams struct {
-	Owner  *string    `form:"owner,omitempty" json:"owner,omitempty"`
-	Repo   *string    `form:"repo,omitempty" json:"repo,omitempty"`
-	Status *RunStatus `form:"status,omitempty" json:"status,omitempty"`
+	Owner *string `form:"owner,omitempty" json:"owner,omitempty"`
+	Repo  *string `form:"repo,omitempty" json:"repo,omitempty"`
+
+	// Status Tenant words. `waiting` matches queued and parked; wire values stay available for deep links.
+	Status *TenantRunStatusFilter `form:"status,omitempty" json:"status,omitempty"`
 
 	// Limit Unparseable or <=0 is a 400 with the field named (BOOP-76).
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
@@ -2689,8 +3091,17 @@ type AppendRunEventsJSONRequestBody = RunEventsRequest
 // RecordRunnerFindingsJSONRequestBody defines body for RecordRunnerFindings for application/json ContentType.
 type RecordRunnerFindingsJSONRequestBody RecordRunnerFindingsJSONBody
 
+// RecordRunManifestJSONRequestBody defines body for RecordRunManifest for application/json ContentType.
+type RecordRunManifestJSONRequestBody = RunManifestRecord
+
+// RecordRunModelCallJSONRequestBody defines body for RecordRunModelCall for application/json ContentType.
+type RecordRunModelCallJSONRequestBody = RunModelCallRecord
+
 // LegacyRerunRunJSONRequestBody defines body for LegacyRerunRun for application/json ContentType.
 type LegacyRerunRunJSONRequestBody = AdminRerunRequest
+
+// RecordRunToolCallJSONRequestBody defines body for RecordRunToolCall for application/json ContentType.
+type RecordRunToolCallJSONRequestBody = RunToolCallRecord
 
 // PatchTenantConfigFieldJSONRequestBody defines body for PatchTenantConfigField for application/json ContentType.
 type PatchTenantConfigFieldJSONRequestBody = FieldDocument
@@ -2715,6 +3126,15 @@ type RecordTenantFeedbackJSONRequestBody = FeedbackRequest
 
 // PutTenantSecretJSONRequestBody defines body for PutTenantSecret for application/json ContentType.
 type PutTenantSecretJSONRequestBody = TenantSecretPutRequest
+
+// CreateTenantThemeJSONRequestBody defines body for CreateTenantTheme for application/json ContentType.
+type CreateTenantThemeJSONRequestBody = TenantThemeCreateRequest
+
+// RenameTenantThemeJSONRequestBody defines body for RenameTenantTheme for application/json ContentType.
+type RenameTenantThemeJSONRequestBody = TenantThemeRenameRequest
+
+// ConfirmTenantThemeJSONRequestBody defines body for ConfirmTenantTheme for application/json ContentType.
+type ConfirmTenantThemeJSONRequestBody = TenantThemeConfirmRequest
 
 // CliCallbackJSONRequestBody defines body for CliCallback for application/json ContentType.
 type CliCallbackJSONRequestBody = CLICallbackRequest

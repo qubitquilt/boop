@@ -10,17 +10,19 @@ import (
 	"time"
 )
 
-// RunStatus is the lifecycle state of a single review. The values
-// are the same as the K8s Job's humanStatus ("Running", "Complete",
-// "Failed") plus "pending" for the moment between webhook accept
-// and Job start, and "queued" for a re-delivery that was deduped
-// before the runner took over. The strings are stable: the
-// dashboard reads them directly.
+// RunStatus is the lifecycle state of a single review. The terminal
+// values mirror the K8s Job's humanStatus; "pending" is the moment
+// between webhook accept and Job start, "queued" waits for a free
+// slot, and "parked" waits for a Job, a human, or a child workflow.
+// Neither queued nor parked is running or terminal. The strings are
+// stable: the dashboards read them directly.
 type RunStatus string
 
 const (
 	StatusPending   RunStatus = "pending"
+	StatusQueued    RunStatus = "queued"
 	StatusRunning   RunStatus = "running"
+	StatusParked    RunStatus = "parked"
 	StatusSucceeded RunStatus = "succeeded"
 	StatusFailed    RunStatus = "failed"
 	// BOOP-143 (maintainer decision: new status, cap-exempt):
@@ -78,9 +80,13 @@ type Run struct {
 	// installation_id, because a tenant can own multiple
 	// installs (homelab + production under one slug)
 	// and the cap should be tenant-scoped.
-	TenantID        string     `json:"tenant_id,omitempty"`
-	Status          RunStatus  `json:"status"`
-	StartedAt       time.Time  `json:"started_at"`
+	TenantID  string    `json:"tenant_id,omitempty"`
+	Status    RunStatus `json:"status"`
+	StartedAt time.Time `json:"started_at"`
+	// BOOP-547: when the workflow was enqueued. Set once on insert and
+	// never overwritten, so a queued run has a feed position before its
+	// Job exists and before started_at is stamped.
+	EnqueuedAt      *time.Time `json:"enqueued_at,omitempty"`
 	EndedAt         *time.Time `json:"ended_at,omitempty"`
 	DurationMS      *int64     `json:"duration_ms,omitempty"`
 	Error           string     `json:"error,omitempty"`
@@ -144,9 +150,15 @@ func FacetOrDefault(facet string) string {
 // Mutable fields (status, ended_at, duration_ms, error, updated_at)
 // are always overwritten. Immutable fields (owner, repo, pr_number,
 // commit_sha, base_ref, review_number, reason, installation_id,
-// started_at) are left alone on UPDATE — they were captured at
-// webhook time and should not drift if a re-delivery races the
-// runner's first status update.
+// enqueued_at) are left alone on UPDATE — they were captured when
+// the run was created and should not drift if a re-delivery races
+// the runner's first status update. started_at is immutable once
+// set, but a queued run has no start yet: the first upsert that
+// arrives with a start stamps it, and later ones leave it alone.
+//
+// Every row must have at least one feed timestamp. A caller that
+// supplies neither gets enqueued_at = created_at, so the SQL feed
+// key COALESCE(started_at, enqueued_at) and the cursor agree.
 //
 // BOOP-121: the write runs in one transaction with ensurePR, so
 // the run row and the prs row the runs_pr_fkey demands commit or
@@ -166,6 +178,10 @@ func (s *Store) UpsertRun(ctx context.Context, r Run) (Run, error) {
 	if r.CreatedAt.IsZero() {
 		r.CreatedAt = now
 	}
+	if r.StartedAt.IsZero() && r.EnqueuedAt == nil {
+		createdAt := r.CreatedAt
+		r.EnqueuedAt = &createdAt
+	}
 	r.UpdatedAt = now
 
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -184,15 +200,16 @@ func (s *Store) UpsertRun(ctx context.Context, r Run) (Run, error) {
 		INSERT INTO runs (
 			id, owner, repo, pr_number, commit_sha, base_ref,
 			review_number, reason, installation_id, status,
-			started_at, ended_at, duration_ms, error,
+			started_at, enqueued_at, ended_at, duration_ms, error,
 			failure_class,
 			parent_run_id, superseded_by_id,
 			tenant_id,
 			workflow_id, facet, attempt,
 			created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)
 		ON CONFLICT(id) DO UPDATE SET
 			status           = excluded.status,
+			started_at       = COALESCE(runs.started_at, excluded.started_at),
 			ended_at         = excluded.ended_at,
 			duration_ms      = excluded.duration_ms,
 			error            = excluded.error,
@@ -203,7 +220,7 @@ func (s *Store) UpsertRun(ctx context.Context, r Run) (Run, error) {
 	`,
 		r.ID, r.Owner, r.Repo, r.PRNumber, r.CommitSHA, r.BaseRef,
 		r.ReviewNumber, nullString(r.Reason), nullInt64(r.InstallationID), string(r.Status),
-		r.StartedAt.UTC().Format(time.RFC3339Nano), nullTimePtr(r.EndedAt), nullInt64Ptr(r.DurationMS), nullString(r.Error),
+		nullTimeValue(r.StartedAt), nullTimePtr(r.EnqueuedAt), nullTimePtr(r.EndedAt), nullInt64Ptr(r.DurationMS), nullString(r.Error),
 		nullString(r.FailureClass),
 		nullString(r.ParentRunID), nullString(r.SupersededByID),
 		nullString(r.TenantID),
@@ -284,20 +301,29 @@ func ensurePR(ctx context.Context, q execer, tenantID, owner, repo string, prNum
 // shape.
 func (s *Store) UpdateRunStatus(ctx context.Context, id string, status RunStatus, endedAt *time.Time, durationMS *int64, errMsg string) (Run, error) {
 	now := time.Now().UTC()
+	// A queued row has no start. The runner's first "running"
+	// transition is when it starts, so stamp started_at then and
+	// leave an existing start untouched.
+	var startedAt any
+	if status == StatusRunning {
+		startedAt = now.UTC().Format(time.RFC3339Nano)
+	}
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE runs SET
 			status      = $1,
+			started_at  = COALESCE(started_at, $6),
 			ended_at    = COALESCE($2, ended_at),
 			duration_ms = COALESCE($3, duration_ms),
 			error       = COALESCE(NULLIF($4, ''), error),
 			updated_at  = $5
-		WHERE id = $6
+		WHERE id = $7
 	`,
 		string(status),
 		nullTimePtr(endedAt),
 		nullInt64Ptr(durationMS),
 		errMsg,
 		now.UTC().Format(time.RFC3339Nano),
+		startedAt,
 		id,
 	)
 	if err != nil {
@@ -444,6 +470,10 @@ func (s *Store) CreateRerun(ctx context.Context, next Run, priorID string) (Run,
 	if next.CreatedAt.IsZero() {
 		next.CreatedAt = now
 	}
+	if next.StartedAt.IsZero() && next.EnqueuedAt == nil {
+		createdAt := next.CreatedAt
+		next.EnqueuedAt = &createdAt
+	}
 	next.UpdatedAt = now
 
 	// BOOP-121: the rerun and its PR row commit together, same
@@ -458,17 +488,17 @@ func (s *Store) CreateRerun(ctx context.Context, next Run, priorID string) (Run,
 		INSERT INTO runs (
 			id, owner, repo, pr_number, commit_sha, base_ref,
 			review_number, reason, installation_id, status,
-			started_at, ended_at, duration_ms, error,
+			started_at, enqueued_at, ended_at, duration_ms, error,
 			failure_class,
 			parent_run_id, superseded_by_id,
 			tenant_id,
 			workflow_id, facet, attempt,
 			created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)
 	`,
 		next.ID, next.Owner, next.Repo, next.PRNumber, next.CommitSHA, next.BaseRef,
 		next.ReviewNumber, nullString(next.Reason), nullInt64(next.InstallationID), string(next.Status),
-		next.StartedAt.UTC().Format(time.RFC3339Nano), nullTimePtr(next.EndedAt), nullInt64Ptr(next.DurationMS), nullString(next.Error),
+		nullTimeValue(next.StartedAt), nullTimePtr(next.EnqueuedAt), nullTimePtr(next.EndedAt), nullInt64Ptr(next.DurationMS), nullString(next.Error),
 		nullString(next.FailureClass),
 		nullString(next.ParentRunID), nullString(next.SupersededByID),
 		nullString(next.TenantID),
@@ -758,7 +788,7 @@ func (s *Store) GetRun(ctx context.Context, id string) (Run, error) {
 	row := s.db.QueryRowContext(ctx, `
 		SELECT id, owner, repo, pr_number, commit_sha, base_ref,
 			review_number, reason, installation_id, status,
-			started_at, ended_at, duration_ms, error,
+			started_at, enqueued_at, ended_at, duration_ms, error,
 			failure_class, last_heartbeat_at,
 			COALESCE(parent_run_id, ''), COALESCE(superseded_by_id, ''),
 			COALESCE(tenant_id, ''),
@@ -779,9 +809,13 @@ func (s *Store) GetRun(ctx context.Context, id string) (Run, error) {
 // cursor is the (started_at, id) of the last item in the previous
 // page, or empty for the first page. Limit is clamped to 1..200.
 type ListRunsFilter struct {
-	Owner          string
-	Repo           string
-	Status         RunStatus
+	Owner  string
+	Repo   string
+	Status RunStatus
+	// Statuses is an OR set used by the tenant's "Waiting" filter.
+	// It is applied before keyset pagination; Status remains the
+	// single-value filter every other caller uses.
+	Statuses       []RunStatus
 	FailureClass   string
 	From           time.Time
 	To             time.Time
@@ -961,12 +995,14 @@ func scanTelemetryInto(t *Telemetry, r rowScanner) error {
 	return nil
 }
 
-// ListRuns returns runs ordered newest-first by (started_at, id).
-// Pagination is keyset-style on (started_at DESC, id DESC): the
-// cursor encodes the boundary, and the SQL adds a `started_at < ?`
-// (or `started_at = ? AND id < ?`) WHERE clause. Keyset is the
-// right choice here because the run table is append-mostly and the
-// "rows per page" shape matches the dashboard's infinite-scroll.
+// ListRuns returns runs ordered newest-first by the effective feed
+// time, COALESCE(started_at, enqueued_at), then by id. A queued run
+// has no started_at yet, so its enqueue time is what keeps it in
+// view. Pagination is keyset-style on that same pair: the cursor
+// encodes the boundary and the SQL adds the matching `<` (or `=`
+// and `id <`) WHERE clause before LIMIT. Keyset is the right choice
+// here because the run table is append-mostly and the "rows per
+// page" shape matches the dashboard's infinite-scroll.
 //
 // The dashboard never paginates more than 200 rows at a time;
 // arbitrary deep history is the stats endpoint's job.
@@ -991,6 +1027,15 @@ func (s *Store) ListRuns(ctx context.Context, f ListRunsFilter) (ListRunsResult,
 	}
 	if f.Status != "" {
 		cb.add("status = ?", string(f.Status))
+	}
+	// BOOP-539: the tenant's one "Waiting" option matches both live
+	// states before keyset pagination; an OR after LIMIT would skip
+	// rows. Operators keep the individual wire-state filters.
+	if len(f.Statuses) > 0 {
+		cb.addRaw("status IN (" + cb.placeholders(len(f.Statuses)) + ")")
+		for _, s := range f.Statuses {
+			cb.argOnly(string(s))
+		}
 	}
 	if f.FailureClass != "" {
 		cb.add("failure_class = ?", f.FailureClass)
@@ -1054,7 +1099,7 @@ func (s *Store) ListRuns(ctx context.Context, f ListRunsFilter) (ListRunsResult,
 		// the rows were written with; otherwise the driver would
 		// pick its own default format and the comparison would
 		// miss every row.
-		cb.add("(started_at < ? OR (started_at = ? AND id < ?))", cs.UTC(), cs.UTC(), id)
+		cb.add("(COALESCE(started_at, enqueued_at) < ? OR (COALESCE(started_at, enqueued_at) = ? AND id < ?))", cs.UTC(), cs.UTC(), id)
 	}
 	limitPh := cb.arg(limit + 1)
 	args := cb.argsSnapshot()
@@ -1068,7 +1113,7 @@ func (s *Store) ListRuns(ctx context.Context, f ListRunsFilter) (ListRunsResult,
 	q := fmt.Sprintf(`
 		SELECT id, owner, repo, pr_number, commit_sha, base_ref,
 			review_number, reason, installation_id, status,
-			started_at, ended_at, duration_ms, error,
+			started_at, enqueued_at, ended_at, duration_ms, error,
 			failure_class, last_heartbeat_at,
 			COALESCE(parent_run_id, ''), COALESCE(superseded_by_id, ''),
 			COALESCE(tenant_id, ''),
@@ -1076,7 +1121,7 @@ func (s *Store) ListRuns(ctx context.Context, f ListRunsFilter) (ListRunsResult,
 			created_at, updated_at
 		FROM runs
 		%s
-		ORDER BY started_at DESC, id DESC
+		ORDER BY COALESCE(started_at, enqueued_at) DESC, id DESC
 		LIMIT %s
 	`, where, limitPh)
 
@@ -1101,10 +1146,22 @@ func (s *Store) ListRuns(ctx context.Context, f ListRunsFilter) (ListRunsResult,
 	next := ""
 	if len(out) > limit {
 		last := out[limit-1]
-		next = encodeCursor(last.StartedAt, last.ID)
+		next = encodeCursor(feedTime(last), last.ID)
 		out = out[:limit]
 	}
 	return ListRunsResult{Runs: out, NextCursor: next}, nil
+}
+
+// feedTime is the sort key the feed and its cursor share. A queued
+// row has no started_at, so its enqueued_at supplies the position.
+func feedTime(r Run) time.Time {
+	if !r.StartedAt.IsZero() {
+		return r.StartedAt
+	}
+	if r.EnqueuedAt != nil {
+		return *r.EnqueuedAt
+	}
+	return r.CreatedAt
 }
 
 // encodeCursor / decodeCursor are the boundary format for keyset
@@ -1139,7 +1196,8 @@ func scanRun(r rowScanner) (Run, error) {
 	var (
 		rr           Run
 		status       string
-		startedStr   string
+		startedPtr   sql.NullString
+		enqueuedPtr  sql.NullString
 		endedPtr     sql.NullString
 		durPtr       sql.NullInt64
 		errPtr       sql.NullString
@@ -1157,7 +1215,7 @@ func scanRun(r rowScanner) (Run, error) {
 	if err := r.Scan(
 		&rr.ID, &rr.Owner, &rr.Repo, &rr.PRNumber, &rr.CommitSHA, &baseRef,
 		&rr.ReviewNumber, &reason, &installID, &status,
-		&startedStr, &endedPtr, &durPtr, &errPtr,
+		&startedPtr, &enqueuedPtr, &endedPtr, &durPtr, &errPtr,
 		&failureClass, &heartbeatPtr,
 		&parentID, &supersededBy,
 		&tenantID,
@@ -1176,8 +1234,15 @@ func scanRun(r rowScanner) (Run, error) {
 	if installID.Valid {
 		rr.InstallationID = installID.Int64
 	}
-	if t, err := time.Parse(time.RFC3339Nano, startedStr); err == nil {
-		rr.StartedAt = t
+	if startedPtr.Valid {
+		if t, err := time.Parse(time.RFC3339Nano, startedPtr.String); err == nil {
+			rr.StartedAt = t
+		}
+	}
+	if enqueuedPtr.Valid {
+		if t, err := time.Parse(time.RFC3339Nano, enqueuedPtr.String); err == nil {
+			rr.EnqueuedAt = &t
+		}
 	}
 	if endedPtr.Valid {
 		if t, err := time.Parse(time.RFC3339Nano, endedPtr.String); err == nil {
@@ -1229,6 +1294,16 @@ func nullTimePtr(p *time.Time) any {
 		return nil
 	}
 	return p.UTC().Format(time.RFC3339Nano)
+}
+
+// nullTimeValue writes a zero time as NULL. A queued run has no
+// started_at until its Job exists; storing year 1 instead would put
+// it at the wrong end of the feed and defeat COALESCE.
+func nullTimeValue(t time.Time) any {
+	if t.IsZero() {
+		return nil
+	}
+	return t.UTC().Format(time.RFC3339Nano)
 }
 
 // nullBytes returns nil for an empty slice (which is what

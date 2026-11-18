@@ -210,6 +210,39 @@ func TestAdminRuns_GateAndList(t *testing.T) {
 	}
 }
 
+func TestAdminRuns_QueuedParkedFilters(t *testing.T) {
+	srv, st := newAdminRunsFixture(t)
+	pa := adminRunsFixtureToken(t)
+	ctx := context.Background()
+
+	at := time.Now().UTC().Add(-time.Minute)
+	for _, run := range []store.Run{
+		{ID: "boop-acme-boop-queued-1111111", Owner: "acme", Repo: "boop", PRNumber: 11, CommitSHA: "1111111", BaseRef: "main", ReviewNumber: 1, InstallationID: 1, Status: store.StatusQueued, EnqueuedAt: &at, TenantID: "acme"},
+		{ID: "boop-other-boop-parked-2222222", Owner: "other", Repo: "canon", PRNumber: 12, CommitSHA: "2222222", BaseRef: "main", ReviewNumber: 1, InstallationID: 2, Status: store.StatusParked, EnqueuedAt: &at, TenantID: "other"},
+	} {
+		if _, err := st.UpsertRun(ctx, run); err != nil {
+			t.Fatalf("seed %s: %v", run.ID, err)
+		}
+	}
+
+	for _, tc := range []struct{ status, want string }{
+		{"queued", "boop-acme-boop-queued-1111111"},
+		{"parked", "boop-other-boop-parked-2222222"},
+	} {
+		code, body := tenantAPIGet(t, srv, pa, "/api/admin/runs?status="+tc.status)
+		if code != http.StatusOK {
+			t.Fatalf("%s: status = %d, want 200; body=%s", tc.status, code, body)
+		}
+		var got AdminRunsResponse
+		if err := json.Unmarshal([]byte(body), &got); err != nil {
+			t.Fatalf("%s: decode: %v; body=%s", tc.status, err, body)
+		}
+		if len(got.Runs) != 1 || got.Runs[0].ID != tc.want {
+			t.Errorf("%s: runs = %+v, want only %s", tc.status, got.Runs, tc.want)
+		}
+	}
+}
+
 func TestAdminRuns_DetailSections(t *testing.T) {
 	srv, _ := newAdminRunsFixture(t)
 	pa := adminRunsFixtureToken(t)

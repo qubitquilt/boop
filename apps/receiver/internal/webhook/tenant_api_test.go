@@ -140,6 +140,75 @@ func tenantAPIGet(t *testing.T, srv *httptest.Server, tok, path string) (int, st
 // uses, at bad-request status), a non-positive limit is a 400,
 // an unknown ?status is a 400, and absent params keep today's
 // defaults (the default page, no status filter).
+func TestTenantRuns_WaitingStatusFilter(t *testing.T) {
+	srv, st := newTenantAPIFixture(t)
+	sessions, err := auth.NewSessionManager("test-session-jwt-secret")
+	if err != nil {
+		t.Fatalf("session manager: %v", err)
+	}
+	member := sessionToken(t, sessions, "acme", 777, store.RoleMember)
+
+	ctx := context.Background()
+	// Whole seconds survive the Postgres round trip exactly, so the
+	// response assertion can compare the instant, not just presence.
+	now := time.Now().UTC().Add(-time.Minute).Truncate(time.Second)
+	queuedAt := now.Add(time.Minute)
+	parkedAt := now.Add(2 * time.Minute)
+	for _, run := range []store.Run{
+		{ID: "boop-acme-boop-w1-1111111", Owner: "acme", Repo: "boop", PRNumber: 21, CommitSHA: "1111111", BaseRef: "main", ReviewNumber: 1, InstallationID: 1, Status: store.StatusQueued, EnqueuedAt: &queuedAt, TenantID: "acme"},
+		{ID: "boop-acme-boop-w2-2222222", Owner: "acme", Repo: "boop", PRNumber: 22, CommitSHA: "2222222", BaseRef: "main", ReviewNumber: 1, InstallationID: 1, Status: store.StatusParked, EnqueuedAt: &parkedAt, TenantID: "acme"},
+	} {
+		if _, err := st.UpsertRun(ctx, run); err != nil {
+			t.Fatalf("seed %s: %v", run.ID, err)
+		}
+	}
+
+	for _, tc := range []struct {
+		status string
+		want   map[string]time.Time
+	}{
+		{"queued", map[string]time.Time{"boop-acme-boop-w1-1111111": queuedAt}},
+		{"parked", map[string]time.Time{"boop-acme-boop-w2-2222222": parkedAt}},
+		{"waiting", map[string]time.Time{
+			"boop-acme-boop-w1-1111111": queuedAt,
+			"boop-acme-boop-w2-2222222": parkedAt,
+		}},
+	} {
+		t.Run(tc.status, func(t *testing.T) {
+			code, body := tenantAPIGet(t, srv, member, "/api/tenants/acme/runs?status="+tc.status)
+			if code != http.StatusOK {
+				t.Fatalf("status = %d, want 200; body=%s", code, body)
+			}
+			var got TenantRunsResponse
+			if err := json.Unmarshal([]byte(body), &got); err != nil {
+				t.Fatalf("decode: %v; body=%s", err, body)
+			}
+			if len(got.Runs) != len(tc.want) {
+				t.Fatalf("runs = %+v, want %d", got.Runs, len(tc.want))
+			}
+			for _, r := range got.Runs {
+				wantEnqueued, ok := tc.want[r.ID]
+				if !ok {
+					t.Errorf("unexpected run %s in %s filter", r.ID, tc.status)
+					continue
+				}
+				// A waiting run has no start, but the dashboard's
+				// wait label reads enqueued_at. Pin both the absence
+				// and the exact value: returning created_at would
+				// pass a presence check but render the wrong wait.
+				if r.StartedAt != nil {
+					t.Errorf("run %s: started_at = %v, want absent for a waiting run", r.ID, r.StartedAt)
+				}
+				if r.EnqueuedAt == nil {
+					t.Errorf("run %s: enqueued_at absent; the wait label needs it", r.ID)
+				} else if !r.EnqueuedAt.Equal(wantEnqueued) {
+					t.Errorf("run %s: enqueued_at = %v, want %v", r.ID, r.EnqueuedAt, wantEnqueued)
+				}
+			}
+		})
+	}
+}
+
 func TestTenantRuns_LimitStatusValidation(t *testing.T) {
 	srv, st := newTenantAPIFixture(t)
 	sessions, err := auth.NewSessionManager("test-session-jwt-secret")

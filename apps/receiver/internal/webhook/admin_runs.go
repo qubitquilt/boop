@@ -50,11 +50,15 @@ func (h *Handler) AdminRunsList(w http.ResponseWriter, r *http.Request) {
 		Cursor:   q.Get("cursor"),
 	}
 	if s := q.Get("status"); s != "" {
+		// Operators keep every wire word distinct: a queued run
+		// waits for a slot, a parked run waits for an event, and
+		// their remedies differ.
 		switch rs := store.RunStatus(s); rs {
-		case store.StatusPending, store.StatusRunning, store.StatusSucceeded, store.StatusFailed, store.StatusCanceled:
+		case store.StatusPending, store.StatusQueued, store.StatusRunning,
+			store.StatusParked, store.StatusSucceeded, store.StatusFailed, store.StatusCanceled:
 			f.Status = rs
 		default:
-			writeListParamError(w, "status", "must be one of: pending, running, succeeded, failed, canceled")
+			writeListParamError(w, "status", "must be one of: pending, queued, running, parked, succeeded, failed, canceled")
 			return
 		}
 	}
@@ -109,7 +113,7 @@ func (h *Handler) AdminRunsList(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]RunWithTelemetry, 0, len(page.Runs))
 	for _, rt := range page.Runs {
-		out = append(out, RunWithTelemetry{Run: rt.Run, Telemetry: rt.Telemetry})
+		out = append(out, newRunWithTelemetry(rt.Run, rt.Telemetry))
 	}
 	writeJSON(w, http.StatusOK, AdminRunsResponse{Runs: out, NextCursor: page.NextCursor})
 }
@@ -126,7 +130,7 @@ type ModelCallResponse store.ModelCall
 type ToolCallResponse store.ToolCall
 
 type AdminRunWithDiagnostics struct {
-	store.Run
+	RunResponse
 	Telemetry     store.Telemetry       `json:"telemetry,omitempty"`
 	Stages        []store.RunStage      `json:"stages"`
 	LensTelemetry []store.LensTelemetry `json:"lens_telemetry"`
@@ -148,8 +152,8 @@ type AdminRunWithDiagnostics struct {
 	// when the runner posted one — absent (never null)
 	// otherwise.
 	Stats        *store.RunStats `json:"stats,omitempty"`
-	ParentRun    *store.Run      `json:"parent_run,omitempty"`
-	SupersededBy *store.Run      `json:"superseded_by,omitempty"`
+	ParentRun    *RunResponse    `json:"parent_run,omitempty"`
+	SupersededBy *RunResponse    `json:"superseded_by,omitempty"`
 }
 
 // AdminRunGet handles GET /api/admin/runs/{id}. Telemetry
@@ -181,7 +185,7 @@ func (h *Handler) AdminRunGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp := AdminRunWithDiagnostics{
-		Run:                run,
+		RunResponse:        newRunResponse(run),
 		Stages:             []store.RunStage{},
 		LensTelemetry:      []store.LensTelemetry{},
 		Artifacts:          []store.Artifact{},
@@ -300,7 +304,8 @@ func (h *Handler) AdminRunGet(w http.ResponseWriter, r *http.Request) {
 		parent, err := h.store.GetRun(ctx, run.ParentRunID)
 		switch {
 		case err == nil:
-			resp.ParentRun = &parent
+			p := newRunResponse(parent)
+			resp.ParentRun = &p
 		case !errors.Is(err, store.ErrUnknownRun):
 			h.logger.Warn("admin get run parent", "id", id, "err", err)
 			http.Error(w, "store error", http.StatusInternalServerError)
@@ -311,7 +316,8 @@ func (h *Handler) AdminRunGet(w http.ResponseWriter, r *http.Request) {
 		succ, err := h.store.GetRun(ctx, run.SupersededByID)
 		switch {
 		case err == nil:
-			resp.SupersededBy = &succ
+			s := newRunResponse(succ)
+			resp.SupersededBy = &s
 		case !errors.Is(err, store.ErrUnknownRun):
 			h.logger.Warn("admin get run successor", "id", id, "err", err)
 			http.Error(w, "store error", http.StatusInternalServerError)
