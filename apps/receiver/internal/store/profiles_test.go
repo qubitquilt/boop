@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 )
 
@@ -30,9 +31,16 @@ func TestBOOP538_TheProfileSchemaCarriesTheTokenBoundary(t *testing.T) {
 	if !ok {
 		t.Fatalf("no review profile: %+v", profiles)
 	}
-	// The review profile cannot push: contents: read.
-	if got := review.TokenPermissions["contents"]; got != "read" {
-		t.Fatalf("the review profile contents permission = %q, want read", got)
+	// The review profile cannot push: contents: read. Assert the
+	// complete map so a dropped permission fails this test.
+	wantReview := map[string]string{
+		"contents":      "read",
+		"metadata":      "read",
+		"issues":        "write",
+		"pull_requests": "write",
+	}
+	if fmt.Sprint(review.TokenPermissions) != fmt.Sprint(wantReview) {
+		t.Fatalf("the review permission set = %v, want exactly %v", review.TokenPermissions, wantReview)
 	}
 	if got := review.RepositoryScope; got != "repo" {
 		t.Fatalf("the review profile repository scope = %q, want repo", got)
@@ -52,21 +60,18 @@ func TestBOOP538_TheProfileSchemaCarriesTheTokenBoundary(t *testing.T) {
 		t.Fatalf("no review-autofix profile: %+v", profiles)
 	}
 	// The autofix profile can push (to the branch the run is given,
-	// and to nothing else — that bound is the runner's), and nothing
-	// more than contents: the rest matches the review profile.
-	if got := autofix.TokenPermissions["contents"]; got != "write" {
-		t.Fatalf("the review-autofix profile contents permission = %q, want write", got)
+	// and to nothing else — that bound is the runner's), and carries
+	// exactly the review profile's remaining set: contents: write
+	// instead of contents: read, and nothing more. Assert the complete
+	// map so a dropped permission fails this test.
+	wantAutofix := map[string]string{
+		"contents":      "write",
+		"metadata":      "read",
+		"issues":        "write",
+		"pull_requests": "write",
 	}
-	for name, access := range autofix.TokenPermissions {
-		switch name {
-		case "contents":
-		case "metadata", "issues", "pull_requests":
-			if access != review.TokenPermissions[name] {
-				t.Errorf("permission %q = %q, want the review profile's %q", name, access, review.TokenPermissions[name])
-			}
-		default:
-			t.Errorf("the review-autofix profile carries unexpected permission %q", name)
-		}
+	if fmt.Sprint(autofix.TokenPermissions) != fmt.Sprint(wantAutofix) {
+		t.Fatalf("the review-autofix permission set = %v, want exactly %v", autofix.TokenPermissions, wantAutofix)
 	}
 	if autofix.RepositoryScope != "repo" {
 		t.Fatalf("the review-autofix profile repository scope = %q, want repo", autofix.RepositoryScope)

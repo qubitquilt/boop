@@ -32,7 +32,7 @@ import type { Ctx, Deps, OctokitLike, State } from "../types.ts";
 
 const execAsync = promisify(realExecFile);
 
-function fakeOctokit(args: { headRef?: string; pushFails?: never } = {}): {
+function fakeOctokit(args: { headRef?: string; headRepo?: string; pushFails?: never } = {}): {
   octokit: OctokitLike;
   calls: { createComment: Array<{ body: string }>; pullsGet: number };
 } {
@@ -48,7 +48,7 @@ function fakeOctokit(args: { headRef?: string; pushFails?: never } = {}): {
       pulls: {
         get: async () => {
           calls.pullsGet++;
-          return { data: { head: { ref: args.headRef ?? "patch-1" } } };
+          return { data: { head: { ref: args.headRef ?? "patch-1", ...(args.headRepo ? { repo: { full_name: args.headRepo } } : {}) } } };
         },
       },
     },
@@ -467,4 +467,29 @@ test("ship refuses to push when the declared branch is not a safe ref", async ()
     assert.equal(calls.createComment.length, 0, "no skip comment for an unverifiable branch ref");
     assert.equal((state as { autofixReport?: unknown }).autofixReport, undefined, "nothing shipped");
   }
+});
+
+// BOOP-565: a fork PR's head branch lives in the fork, not the base
+// repository the Job cloned. The fix push must never land on the
+// base repository's same-named branch — and the per-Job token
+// cannot reach the fork anyway. Refuse before git runs.
+test("ship: a fork PR is refused; no push, no comment, fork_pr reason", async () => {
+  const git = fakeGit({});
+  const { octokit, calls } = fakeOctokit({ headRef: "patch-1", headRepo: "octocat/boop" });
+  const state = { findings: [], octokit };
+  const report = verifiedReport();
+  await shipAutoFix(
+    makeCtx({}),
+    makeDeps(git.fn),
+    state as never,
+    report,
+  );
+  assert.equal(
+    git.calls.filter((c) => c.startsWith("push")).length,
+    0,
+    "no push argv for a fork PR",
+  );
+  assert.equal(calls.createComment.length, 0, "forks are a normal outcome; no comment");
+  assert.match(report.skip?.reason ?? "", /^fork_pr:/);
+  assert.equal(report.pushed, undefined);
 });

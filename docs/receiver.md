@@ -1041,6 +1041,10 @@ carries:
   per-Job refresh endpoint exists; long-running coding profiles must
   revisit this before they ship. The per-Job HMAC token is minted
   with the same effective deadline plus the 5-minute drain grace.
+- **The one bounded retry on the mint:** a transient GitHub API
+  failure is retried once (a short pause, no other side effects)
+  before the submission fails closed — no Job, no unauthenticated
+  runner — and the pending run row is closed.
 - **Resources:** parsed from the tenant config's `runner_resources`
   doc (`cpu_request`/`cpu_limit`/`memory_request`/`memory_limit`);
   zero fields keep the built-in defaults (BOOP-30). The profile's

@@ -952,7 +952,7 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 		h.closePendingRunIfPending(ctx, intent.JobName(),
 			"canceled: submission failed before the Job landed")
 		h.logger.Error("mint installation token", "delivery", intent.DeliveryID, "job", intent.JobName(), "err", mintErr)
-		return res, fmt.Errorf("mint installation token: %w", mintErr)
+		return res, mintErr
 	}
 
 	created, err := h.createJob(ctx, job)
@@ -984,9 +984,14 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 	// BOOP-564: the narrowed installation token rides a per-Job
 	// Secret the Job mounts as a 0400 file — the same pointer
 	// contract as the BYOK key. Written after the Job so the Secret
-	// can carry an ownerReference; a failed write deletes the Job.
+	// can carry an ownerReference; a failed write deletes the Job
+	// and closes the run row it would have carried — a run flipped
+	// to running whose Job was deleted will never produce a terminal
+	// update on its own (BOOP-564, adversarial review TRAP-1).
 	if err := h.writeGitHubTokenSecretOrRollback(ctx, created, installationToken); err != nil {
 		h.logger.Error("create github token secret", "delivery", intent.DeliveryID, "job", intent.JobName(), "err", err)
+		h.closeRolledBackRun(ctx, intent.JobName(),
+			"canceled: the Job was rolled back after the token Secret write failed")
 		return res, err
 	}
 
@@ -999,12 +1004,16 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 	if providerBundle.ConfigJSON != "" {
 		if err := h.writeTenantProviderSecretOrRollback(ctx, created, providerBundle.ConfigJSON, providerBundle.Key); err != nil {
 			h.logger.Error("create tenant provider secret", "delivery", intent.DeliveryID, "job", intent.JobName(), "err", err)
+			h.closeRolledBackRun(ctx, intent.JobName(),
+				"canceled: the Job was rolled back after the provider Secret write failed")
 			return res, err
 		}
 	}
 	if byokKey != "" {
 		if err := h.writeTenantKeySecretOrRollback(ctx, created, byokKey); err != nil {
 			h.logger.Error("create tenant key secret", "delivery", intent.DeliveryID, "job", intent.JobName(), "err", err)
+			h.closeRolledBackRun(ctx, intent.JobName(),
+				"canceled: the Job was rolled back after the tenant key Secret write failed")
 			return res, err
 		}
 	}

@@ -229,18 +229,22 @@ func TestBOOP294RerunSecretFailureRollsBackJob(t *testing.T) {
 	if !rowExistedAtJobCreate {
 		t.Error("the run row was not yet persisted when the Job was created (QUB-101: row before Job)")
 	}
-	// BOOP-294 review F2: after the rollback the rerun row the runner's
-	// first POST targets is still pending, and the prior still carries
-	// the superseded_by_id lineage. rowExistedAtJobCreate above is what
-	// pins the QUB-101 ordering — these post-rollback assertions cannot
-	// distinguish it from a refactor that moved the row write between
-	// createJob and the Secret write, which leaves the same shape.
+	// BOOP-294 review F2 (updated with the BOOP-564 adversarial
+	// review's TRAP-1): after the rollback, the rerun row is canceled —
+	// the Job it tracked was deleted, nothing will ever produce a
+	// terminal update for it, and leaving it pending/running forever
+	// poisoned every subsequent submission for the tenant. The prior
+	// still carries the superseded_by_id lineage. rowExistedAtJobCreate
+	// above pins the QUB-101 ordering — these post-rollback assertions
+	// cannot distinguish it from a refactor that moved the row write
+	// between createJob and the Secret write, which leaves the same
+	// shape.
 	row, err := h.store.GetRun(ctx, id)
 	if err != nil {
 		t.Fatalf("get rerun row after rollback: %v", err)
 	}
-	if row.Status != store.StatusPending {
-		t.Errorf("rerun row status = %q, want pending", row.Status)
+	if row.Status != store.StatusCanceled {
+		t.Errorf("rerun row status = %q, want canceled (the Job it tracked was rolled back)", row.Status)
 	}
 	if row.TenantID != "acme" {
 		t.Errorf("rerun row tenant = %q, want acme", row.TenantID)

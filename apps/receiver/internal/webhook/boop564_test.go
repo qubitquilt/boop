@@ -14,6 +14,7 @@ package webhook
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -21,8 +22,12 @@ import (
 	"testing"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/michaelruelas/boop-receiver/internal/store"
 	"github.com/michaelruelas/boop-receiver/internal/store/storetest"
@@ -703,5 +708,90 @@ func TestBOOP565_RerunPreservesThePriorFacet(t *testing.T) {
 				t.Errorf("rerun BOOP_PROFILE = %q, want %q", env["BOOP_PROFILE"], tc.wantFacet)
 			}
 		})
+	}
+}
+
+// BOOP-564 adversarial review (composition tests, finding
+// token-secret-rollback-composition): a failure to create the
+// -github-token Secret AFTER the Job exists must surface the error,
+// delete the Job, and leave the run row closed — never marked
+// running forever with no Job behind it (finding TRAP-1).
+func TestBOOP564_TheGitHubTokenSecretFailureRollsBackTheJobAndClosesTheRun(t *testing.T) {
+	ctx := context.Background()
+	mint := &recordingMint{token: "narrowed-test-token"}
+	kube := fake.NewSimpleClientset()
+	kube.PrependReactor("create", "secrets", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		create, ok := a.(k8stesting.CreateAction)
+		if !ok {
+			return false, nil, nil
+		}
+		secret, ok := create.GetObject().(*corev1.Secret)
+		if !ok || !strings.HasSuffix(secret.Name, "-github-token") {
+			return false, nil, nil
+		}
+		return true, nil, apierrors.NewInternalError(errors.New("etcd unavailable"))
+	})
+	s := openTestStore(t)
+	h := testHandlerWithMint(t, s, kube, mint.mint)
+
+	res, err := submitForTest(t, h)
+	if err == nil {
+		t.Fatalf("submitJobCore error = nil, want the Secret failure surfaced (outcome %v)", res.Outcome)
+	}
+	if !strings.Contains(err.Error(), "github token secret") {
+		t.Errorf("error = %v, want it to name the token Secret create", err)
+	}
+
+	jobName := store.BuildJobName(reviewIdentity("acme", "qubitquilt", "boop", 42, "abcdef0123456789abcdef0123456789abcdef01", 0))
+	if _, gerr := kube.BatchV1().Jobs("dev-tools").Get(ctx, jobName, metav1.GetOptions{}); !apierrors.IsNotFound(gerr) {
+		t.Errorf("Job %s survived the rollback; get err = %v", jobName, gerr)
+	}
+
+	// The run row must be canceled, not left running with nothing
+	// behind it.
+	run, rerr := s.GetRun(ctx, jobName)
+	if rerr != nil {
+		t.Fatalf("get run row after rollback: %v", rerr)
+	}
+	if run.Status != store.StatusCanceled {
+		t.Errorf("run row status = %q, want canceled (the Job it tracked was rolled back)", run.Status)
+	}
+}
+
+// The same rollback contract on the onboarding path: a failed
+// -github-token Secret create deletes the init Job it was written
+// for. The init path has no run row to close — the Job is the whole
+// durable side effect — so it asserts the Job is gone.
+func TestBOOP564_TheInitGitHubTokenSecretFailureRollsBackTheInitJob(t *testing.T) {
+	ctx := context.Background()
+	mint := &recordingMint{token: "init-narrowed-token"}
+	kube := fake.NewSimpleClientset()
+	kube.PrependReactor("create", "secrets", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		create, ok := a.(k8stesting.CreateAction)
+		if !ok {
+			return false, nil, nil
+		}
+		secret, ok := create.GetObject().(*corev1.Secret)
+		if !ok || !strings.HasSuffix(secret.Name, "-github-token") {
+			return false, nil, nil
+		}
+		return true, nil, apierrors.NewInternalError(errors.New("etcd unavailable"))
+	})
+	s := openTestStore(t)
+	h := testHandlerWithMint(t, s, kube, mint.mint)
+	seedTenant(t, s, "acme")
+
+	if _, err := h.OnboardTenantRepo(ctx, "acme", "alpha", "repo", "main"); err == nil {
+		t.Fatal("OnboardTenantRepo error = nil, want the Secret failure surfaced")
+	} else if !strings.Contains(err.Error(), "github token secret") {
+		t.Errorf("error = %v, want it to name the token Secret create", err)
+	}
+
+	jobs, lerr := kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{})
+	if lerr != nil {
+		t.Fatalf("list jobs: %v", lerr)
+	}
+	if len(jobs.Items) != 0 {
+		t.Errorf("init Jobs = %d, want 0 — the rollback deletes the Job the token was for", len(jobs.Items))
 	}
 }

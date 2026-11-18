@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
@@ -112,6 +113,15 @@ func installationTokenScope(profile store.Profile, repo string) ([]string, error
 // at submission time — one mint per Job, never a shared or cached
 // credential.
 //
+// The one bounded retry (BOOP-564): a transient GitHub API failure
+// would otherwise cancel the run with nothing durable behind it, and
+// GitHub's own redelivery policy for failed App webhooks is not a
+// contract this code can lean on. The mint is idempotent and carries
+// no side effects, so one short retry after a brief pause covers the
+// common single-call blip; a persistent failure still fails the
+// submission closed — no Job, no unauthenticated runner — and the
+// run row is closed by the caller.
+//
 // Tests inject Handler.jobTokenMinter; a nil ghClient with a nil
 // minter is a submission failure, never a silently uncredentialed
 // Job.
@@ -123,12 +133,26 @@ func (h *Handler) mintJobInstallationToken(ctx context.Context, installationID i
 	if len(profile.TokenPermissions) == 0 {
 		return "", fmt.Errorf("profile %q declares no token_permissions", profile.Name)
 	}
-	if h.jobTokenMinter != nil {
-		return h.jobTokenMinter(ctx, installationID, profile.TokenPermissions, repositories)
+	mint := func() (string, error) {
+		if h.jobTokenMinter != nil {
+			return h.jobTokenMinter(ctx, installationID, profile.TokenPermissions, repositories)
+		}
+		if h.ghClient == nil {
+			return "", fmt.Errorf("github client not configured; refusing to build a Job without its credential")
+		}
+		client := h.ghClient.ClientFor(installationID)
+		return client.CreateNarrowedInstallationToken(ctx, profile.TokenPermissions, repositories)
 	}
-	if h.ghClient == nil {
-		return "", fmt.Errorf("github client not configured; refusing to build a Job without its credential")
+	token, err := mint()
+	if err == nil {
+		return token, nil
 	}
-	client := h.ghClient.ClientFor(installationID)
-	return client.CreateNarrowedInstallationToken(ctx, profile.TokenPermissions, repositories)
+	h.logger.Warn("retrying the installation token mint",
+		"installation", installationID, "err", err)
+	time.Sleep(300 * time.Millisecond)
+	token, err = mint()
+	if err != nil {
+		return "", fmt.Errorf("mint installation token: %w", err)
+	}
+	return token, nil
 }

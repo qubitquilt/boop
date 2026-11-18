@@ -172,20 +172,48 @@ async function discardWorkingTree(
 // resolveHeadRef: the clone may be a detached checkout at
 // PR_HEAD_SHA, so the push target is the PR's head branch, fetched
 // once via the octokit the runner already holds.
-async function resolveHeadRef(ctx: Ctx, octokit: OctokitLike | null | undefined): Promise<string | null> {
+//
+// The head branch of a fork PR lives in the fork, not the base
+// repository the Job cloned: a push to `refs/heads/<name>` from
+// `origin` would create or update a same-named branch in the BASE
+// repository instead of the PR's fork branch. The resolution also
+// reports the head repository; a fork PR is refused before any git
+// write (BOOP-565), and the per-Job token cannot reach the fork
+// anyway (it is repository-scoped to the base repository).
+type HeadResolution = { ref: string; fork: boolean; headRepository: string | null };
+
+async function resolveHeadRef(
+  ctx: Ctx,
+  octokit: OctokitLike | null | undefined,
+): Promise<HeadResolution | null> {
   if (!octokit || typeof octokit.rest?.pulls?.get !== "function") return null;
+  let data: unknown;
   try {
-    const { data } = await octokit.rest.pulls.get({
+    const { data: payload } = await octokit.rest.pulls.get({
       owner: ctx.prOwner,
       repo: ctx.prRepo,
       pull_number: Number(ctx.prNumber),
     });
-    const ref = (data as { head?: { ref?: string } }).head?.ref;
-    if (typeof ref !== "string" || !isSafeFixBranch(ref)) return null;
-    return ref;
+    data = payload;
   } catch {
     return null;
   }
+  const head = (data as { head?: { ref?: unknown; repo?: { full_name?: unknown } | null } }).head;
+  const ref = head?.ref;
+  if (typeof ref !== "string" || !isSafeFixBranch(ref)) return null;
+  // The PR's head repository is set by GitHub, not by the author —
+  // a fork's full_name never equals the base repository's. An absent
+  // head.repo (a wire shape the real API always returns) reads as
+  // same-repository; GitHub cannot make it absent for a fork PR.
+  const headRepo = head?.repo;
+  if (headRepo && typeof headRepo.full_name === "string") {
+    const sameRepo = headRepo.full_name.toLowerCase() === `${ctx.prOwner}/${ctx.prRepo}`.toLowerCase();
+    if (!sameRepo) {
+      return { ref, fork: true, headRepository: headRepo.full_name };
+    }
+    return { ref, fork: false, headRepository: headRepo.full_name };
+  }
+  return { ref, fork: false, headRepository: null };
 }
 
 export function buildFixCommitMessage(report: AutofixReport): string {
@@ -378,13 +406,28 @@ export async function shipAutoFix(
     return;
   }
 
-  const headRef = await resolveHeadRef(ctx, octokit);
-  if (headRef === null) {
+  const head = await resolveHeadRef(ctx, octokit);
+  if (head === null) {
     deps.errlog("autofix", "could not resolve the PR head branch; not shipping", {});
     report.skip = { kind: "unverified", reason: "head branch unresolved" };
     await discardWorkingTree(deps, ctx, repoDir, false);
     return;
   }
+  if (head.fork) {
+    // Fork PRs: the fix push would land on the base repository's
+    // same-named branch instead of the PR's fork branch, which is
+    // never what the run intended — and the repository-scoped token
+    // cannot push to the fork anyway. The terminal status fix row
+    // shows this reason; no comment is posted (forks are a normal
+    // outcome, not an error).
+    deps.log("autofix", "fork PR: the fix push targets the PR's head repository; not shipping", {
+      head_repository: head.headRepository,
+    });
+    report.skip = { kind: "unverified", reason: "fork_pr: the fix push targets the PR's head repository; not shipping" };
+    await discardWorkingTree(deps, ctx, repoDir, false);
+    return;
+  }
+  const headRef = head.ref;
   let refspec: string;
   try {
     refspec = fixPushRefspec(headRef);

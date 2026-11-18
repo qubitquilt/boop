@@ -3509,7 +3509,11 @@ the next `git checkout -B boop-review` into a conflict.
 - **Push.** `git push origin HEAD:refs/heads/<head-ref>` — the head
   branch resolved once from the PR (`pulls.get`; the clone may be a
   detached checkout). No force, no new branch, ever. The push
-  reuses the fetch stage's credential store.
+  reuses the fetch stage's credential store. A fork PR's head branch
+  lives in the fork, so the push would land on the base repository's
+  same-named branch instead of the PR's — fork PRs are refused before
+  any git write (the per-Job token is repository-scoped to the base
+  repository and cannot reach the fork anyway).
 - **Skip paths — one comment shape, three reasons.** Race (the
   branch moved; `@BoopPr review` restarts), over-bounds (the
   structured cap reason quoted verbatim), permission (push 414 —
