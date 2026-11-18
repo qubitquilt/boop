@@ -787,7 +787,9 @@ export interface paths {
         put?: never;
         /**
          * Confirm a proposed theme (tenant admin). A title with it renames
-         *     the theme on the way in.
+         *     the theme on the way in. Only a proposal can be confirmed: a
+         *     theme that is already confirmed, or one the tenant archived, is
+         *     refused with 409.
          */
         post: operations["confirmTenantTheme"];
         delete?: never;
@@ -5567,6 +5569,15 @@ export interface operations {
             };
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            /** @description The theme is not proposed, so there is nothing to confirm. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
             422: components["responses"]["ValidationFailed"];
             503: components["responses"]["DataLayerDisabled"];
         };
