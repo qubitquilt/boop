@@ -28,3 +28,20 @@ data:
   # category list (max 2 per request); unrecognized values are
   # dropped silently.
   OPENROUTER_APP_CATEGORIES: "cloud-agent"
+  # BOOP-566 / BOOP-567: the runner's isolation.
+  #
+  # BOOP_RUNNER_ISOLATION is the flag. It is "0" here, and it stays
+  # "0" until two things are true: a node carries the runsc shim
+  # (docs/operations.md, "gVisor node install"), and the measured
+  # gVisor overhead is under the ceiling in docs/infrastructure.md.
+  # The class alone changes nothing; a runner Job names it only when
+  # this flag is on.
+  BOOP_RUNNER_ISOLATION: "0"
+  # The RuntimeClass the runner pod runs under. Empty would mean the
+  # cluster default, so the name is spelled out here; the receiver
+  # defaults to the same value when the variable is unset.
+  BOOP_RUNNER_RUNTIME_CLASS: "gvisor"
+  # The node selection that lands runner Jobs on a node that accepts
+  # the shim. It is a label, not a taint: a node that cannot run the
+  # runner is excluded rather than tried.
+  BOOP_RUNNER_NODE_SELECTOR: "boop.qubitquilt.dev/gvisor=true"

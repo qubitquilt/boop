@@ -189,6 +189,45 @@ from `BOOP_JOB_TOKEN_SECRET`; GitHub + OpenRouter creds mounted as
 `BOOP_SESSION_JWT_SECRET`; warned if empty: `BOOP_PLATFORM_ADMIN_IDS`.
 Full inventory + rotation: [secrets.md](./secrets.md).
 
+## Runner isolation (gVisor)
+
+Runner Jobs can run under a userspace kernel (gVisor) instead of the
+host's. The class is `apps/k8s/base/runtimeclass-gvisor.yaml`
+(handler `runsc`), and the receiver stamps it on a runner pod only
+when `BOOP_RUNNER_ISOLATION=1`.
+
+**The overhead ceiling: 10%.** The median wall clock of the same
+workload under gVisor must be at most **1.1x** the wall clock under
+`runc` on the same node, and the pod's start latency must not grow by
+more than **5s** at p99. The measurement is
+`apps/runner/scripts/gvisor-compat.ts` (BOOP-568). A run that breaches
+the ceiling does not ship: the flag stays off, and the class exists
+with nothing pointing at it. A review that crosses its
+`activeDeadlineSeconds` because the sandbox is slower converts an
+isolation win into a review failure.
+
+**The node dependency.** The class is useless without a node that
+accepts the shim. A node needs the `runsc` binary and containerd's
+`containerd-shim-runsc-v1`, and it carries the label
+`boop.qubitquilt.dev/gvisor=true`. The class schedules on that label,
+and the receiver stamps the same label as the Job's node selection,
+so a node that cannot run the runner is excluded rather than tried.
+The install path is an operator step:
+[operations.md](./operations.md#gvisor-node-install-boop-566).
+
+**The results artifact.** The compatibility run writes
+`docs/references/<date>-gvisor-compat-results.md`, one row per check
+with the measured value and a PASS or FAIL. No artifact exists yet:
+the node-dependent run is a maintainer session, and the cluster has
+no node that accepts the shim.
+
+**State on 2026-11-16.** No node in the cluster accepts the shim, and
+the cluster has no `gvisor` RuntimeClass of its own (k3s registers
+that class only when it finds `runsc` on a node). Verified read-only:
+`kubectl get runtimeclasses` lists `crun`, `lunatic`, `nvidia`,
+`spin`, `wasmedge` and `wasmtime`, and no node carries the label. The
+flag therefore ships off.
+
 ## Cluster surfaces
 
 - **pugquilt (home):** kustomize, `apps/k8s/overlays/pugquilt`,
