@@ -552,7 +552,7 @@ func isUniqueConstraintError(err error) bool {
 // failure_class, etc. stay exactly as the runner left
 // them; only the new lineage pointer lands.
 //
-// Returns sql.ErrNoRows if the prior has been pruned —
+// Returns ErrUnknownRun if the prior has been pruned —
 // the re-run flow treats that as a non-fatal no-op so
 // the new run row still lands and the operator's
 // "show me the lineage" view is consistent (the prior
@@ -576,7 +576,7 @@ func (s *Store) SetSupersededBy(ctx context.Context, priorID, newID string) erro
 		return fmt.Errorf("store: set superseded by rows: %w", err)
 	}
 	if n == 0 {
-		return sql.ErrNoRows
+		return ErrUnknownRun
 	}
 	return nil
 }

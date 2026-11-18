@@ -858,6 +858,18 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 					res.Detail = intent.LeaseName
 					return res, nil
 				}
+				// The Lease was held, but the park failed (or the
+				// park was a no-op for an explicit re-run): surface
+				// the park failure rather than masking it behind the
+				// acquire error, and close the pending run row so it
+				// does not sit pending forever.
+				if qerr != nil {
+					h.logger.Warn("waiting on lease failed; queue park failed",
+						"delivery", intent.DeliveryID, "lease", intent.LeaseName, "job", intent.JobName(), "err", qerr)
+					h.closePendingRunIfPending(ctx, intent.JobName(),
+						"canceled: submission failed before the Job landed")
+					return res, fmt.Errorf("acquire lease: queue parked review: %w", qerr)
+				}
 				h.logger.Warn("waiting on lease failed", "delivery", intent.DeliveryID, "lease", intent.LeaseName, "job", intent.JobName(), "err", err)
 				return res, fmt.Errorf("acquire lease: %w", err)
 			} else {
@@ -867,6 +879,12 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 				// queued PR after a terminal Job releases the
 				// Lease, and no Job exists. Fail loudly and let
 				// GitHub retry instead of losing the review.
+				//
+				// The run row was written pending before the lease
+				// check. No Job will ever flip it, so close it
+				// rather than leave it pending forever.
+				h.closePendingRunIfPending(ctx, intent.JobName(),
+					"canceled: submission failed before the Job landed")
 				h.logger.Error("lease api error; not queueing", "delivery", intent.DeliveryID, "lease", intent.LeaseName, "job", intent.JobName(), "err", err)
 				return res, fmt.Errorf("acquire lease: %w", err)
 			}

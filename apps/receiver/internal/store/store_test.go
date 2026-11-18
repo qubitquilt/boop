@@ -1749,3 +1749,15 @@ func TestListStuckRuns_FiltersByHeartbeat(t *testing.T) {
 		t.Errorf("got %d stuck, want 2 (the two running-without-recent-hb rows)", len(got))
 	}
 }
+
+// SetSupersededBy returns ErrUnknownRun for an unknown
+// id, like every other store method that signals "the
+// run does not exist" (RD-003). The queue path depends
+// on it for the missing-row case, so it must not leak
+// sql.ErrNoRows to callers.
+func TestSetSupersededBy_UnknownRunReturnsErrUnknownRun(t *testing.T) {
+	s := newTestStore(t)
+	if err := s.SetSupersededBy(context.Background(), "no-such-run", "no-such-next"); !errors.Is(err, ErrUnknownRun) {
+		t.Errorf("err = %v, want ErrUnknownRun", err)
+	}
+}
