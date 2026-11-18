@@ -1,16 +1,21 @@
 package store
 
-// The runner profiles (BOOP-538, ADR-WORKFLOW-B-03).
+// The runner profiles (BOOP-538, BOOP-564, BOOP-565, ADR-WORKFLOW-B-03).
 //
 // A profile is the runner type as data. The receiver resolves one per
 // Job, and the profile's fields override the Job builder's defaults.
 //
-// One profile exists today, `review`, and it reproduces today's
-// behaviour exactly: the full-scope installation token, the App
-// private key mount, the standard deadline and the standard resource
-// envelope. The credential questions are open (ADR-WORKFLOW-B-03,
-// questions 2, 3 and 4), so nothing here narrows a token, removes the
-// App key mount, or splits autofix into its own profile.
+// Two profiles exist today, `review` and `review-autofix`. The
+// profile's token_permissions carries the installation-token
+// permission set the Job may mint for itself: a JSON object mapping
+// GitHub permission names to `read` or `write`. The `review` profile
+// cannot push (contents: read); the `review-autofix` profile can push
+// (contents: write) to the branch the run is given, and the runner
+// refuses a push to any other branch. The profile row is the only
+// place a permission set is defined — never a constant in the
+// receiver — so a token is narrowed by exactly what the profile
+// declares, and the App's own permission set is the ceiling no
+// profile can exceed.
 //
 // The profile's name is the facet the run identity hashes (BOOP-522),
 // so a Job's name and its run's profile agree by construction.
@@ -27,6 +32,32 @@ import (
 // profile carries the name.
 var ErrUnknownProfile = errors.New("store: unknown profile")
 
+// tokenPermissionValue is the set of access levels a profile may
+// declare. Anything else is refused at read time: the receiver never
+// mints a token it cannot describe.
+var tokenPermissionValue = map[string]bool{"read": true, "write": true}
+
+// decodeTokenPermissions parses the token_permissions column (a JSON
+// object of permission name → access level) and validates every value.
+// An empty set is refused: a token with no permissions would only ever
+// fail the run it was minted for, and a profile that declares none is a
+// data bug, not a behaviour.
+func decodeTokenPermissions(raw string) (map[string]string, error) {
+	permissions := map[string]string{}
+	if err := json.Unmarshal([]byte(raw), &permissions); err != nil {
+		return nil, fmt.Errorf("decode the permission set: %w", err)
+	}
+	if len(permissions) == 0 {
+		return nil, fmt.Errorf("the permission set is empty")
+	}
+	for name, access := range permissions {
+		if !tokenPermissionValue[access] {
+			return nil, fmt.Errorf("permission %q has access %q, want read or write", name, access)
+		}
+	}
+	return permissions, nil
+}
+
 // The profile names the platform ships.
 //
 // A profile's name is also the run's facet (BOOP-522): one axis, not
@@ -34,16 +65,19 @@ var ErrUnknownProfile = errors.New("store: unknown profile")
 // one facet, so a Job's name and its run's profile agree by
 // construction.
 //
-// Only `review` exists as a profile today. The rest are the runners
-// the factory phase adds (BOOP-565, BOOP-571 to BOOP-575). The list
-// is complete anyway, because the run identity's length budget is a
-// function of the facet: the budget has to hold for every facet the
-// platform may use, not only the ones that exist today.
+// Only `review` and `review-autofix` exist as profiles today. The
+// rest are the runners the factory phase adds (BOOP-571 to
+// BOOP-575). The list is complete anyway, because the run identity's
+// length budget is a function of the facet: the budget has to hold for
+// every facet the platform may use, not only the ones that exist today.
 const (
-	// ProfileReview is the review runner's profile.
+	// ProfileReview is the review runner's profile. Reviews and
+	// comments; its token cannot push.
 	ProfileReview = "review"
 	// ProfileReviewAutofix is the auto-fix runner's profile
-	// (BOOP-565). It does not exist yet.
+	// (BOOP-565): it reviews, comments, and pushes the fix commit
+	// to the branch the run is given — the PR's head branch — and
+	// to nothing else. Its token carries contents: write.
 	ProfileReviewAutofix = "review-autofix"
 	// ProfileTriage is the triage runner's profile (BOOP-571). It
 	// does not exist yet.
@@ -97,12 +131,15 @@ type Profile struct {
 	// Name is the profile's name. It is the facet the run identity
 	// hashes, so it has to be a stable, DNS-safe token.
 	Name string `json:"name"`
-	// TokenPermissions is the permission set the Job's token carries.
-	// "full" is today's behaviour: the installation token the
-	// receiver mints with the App's own scopes.
-	TokenPermissions string `json:"token_permissions"`
-	// RepositoryScope is the scope the token may act on: "full" is
-	// the whole installation.
+	// TokenPermissions is the permission set the Job's installation
+	// token is narrowed to: a JSON object mapping GitHub permission
+	// names to "read" or "write" (e.g.
+	// {"contents":"read","issues":"write"}). It cannot exceed the
+	// App's own ceiling.
+	TokenPermissions map[string]string `json:"token_permissions"`
+	// RepositoryScope is the scope the token may act on: "repo" is
+	// the single repository the run targets; "full" is the whole
+	// installation.
 	RepositoryScope string `json:"repository_scope"`
 	// EnabledTools is the tool set the runner may use. Empty means
 	// every tool the image ships.
@@ -124,16 +161,17 @@ func (s *Store) GetProfile(ctx context.Context, name string) (Profile, error) {
 		return Profile{}, ErrUnknownProfile
 	}
 	var (
-		p       Profile
-		tools   []byte
-		enabled sql.NullString
+		p           Profile
+		permissions []byte
+		tools       []byte
+		enabled     sql.NullString
 	)
 	err := s.db.QueryRowContext(ctx, `
 		SELECT name, token_permissions, repository_scope, enabled_tools,
 			engine, job_deadline_seconds, resource_class
 		FROM profiles
 		WHERE name = $1
-	`, name).Scan(&p.Name, &p.TokenPermissions, &p.RepositoryScope, &tools,
+	`, name).Scan(&p.Name, &permissions, &p.RepositoryScope, &tools,
 		&p.Engine, &p.JobDeadlineSeconds, &enabled)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -141,6 +179,11 @@ func (s *Store) GetProfile(ctx context.Context, name string) (Profile, error) {
 		}
 		return Profile{}, fmt.Errorf("store: get profile: %w", err)
 	}
+	perms, err := decodeTokenPermissions(string(permissions))
+	if err != nil {
+		return Profile{}, fmt.Errorf("store: get profile %q: %w", name, err)
+	}
+	p.TokenPermissions = perms
 	p.ResourceClass = enabled.String
 	if len(tools) > 0 {
 		if err := json.Unmarshal(tools, &p.EnabledTools); err != nil {
@@ -165,14 +208,20 @@ func (s *Store) ListProfiles(ctx context.Context) ([]Profile, error) {
 	var out []Profile
 	for rows.Next() {
 		var (
-			p       Profile
-			tools   []byte
-			enabled sql.NullString
+			p           Profile
+			permissions []byte
+			tools       []byte
+			enabled     sql.NullString
 		)
-		if err := rows.Scan(&p.Name, &p.TokenPermissions, &p.RepositoryScope, &tools,
+		if err := rows.Scan(&p.Name, &permissions, &p.RepositoryScope, &tools,
 			&p.Engine, &p.JobDeadlineSeconds, &enabled); err != nil {
 			return nil, fmt.Errorf("store: scan profile: %w", err)
 		}
+		perms, err := decodeTokenPermissions(string(permissions))
+		if err != nil {
+			return nil, fmt.Errorf("store: list profiles: decode the permission set of %q: %w", p.Name, err)
+		}
+		p.TokenPermissions = perms
 		p.ResourceClass = enabled.String
 		if len(tools) > 0 {
 			if err := json.Unmarshal(tools, &p.EnabledTools); err != nil {

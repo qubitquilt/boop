@@ -361,10 +361,22 @@ func TestSubmitJobCoreRollsBackOnSecretFailure(t *testing.T) {
 	kube := fake.NewSimpleClientset()
 	h := newSubmitCoreTestHandler(st, kube)
 	h.kmsProvider = kms.NewNoop()
-	// Break only the Secret create; the Job create still works,
-	// so the rollback is what stands between the operator and a
-	// 30-minute ContainerCreating pod.
-	kube.PrependReactor("create", "secrets", func(k8stesting.Action) (bool, runtime.Object, error) {
+	// Break only the tenant-key Secret create; the github-token
+	// Secret (BOOP-564, written first) and the Job create still
+	// work, so the rollback is what stands between the operator
+	// and a 30-minute ContainerCreating pod.
+	kube.PrependReactor("create", "secrets", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		create, ok := a.(k8stesting.CreateAction)
+		if !ok {
+			return false, nil, nil
+		}
+		secret, ok := create.GetObject().(*corev1.Secret)
+		if !ok {
+			return false, nil, nil
+		}
+		if !strings.HasSuffix(secret.Name, "-byok") {
+			return false, nil, nil
+		}
 		return true, nil, apierrors.NewInternalError(errors.New("etcd unavailable"))
 	})
 	// BOOP-294 review F2: record whether the run row existed when the

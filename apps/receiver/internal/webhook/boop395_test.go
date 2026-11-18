@@ -69,10 +69,11 @@ func newBOOP395Handler(t *testing.T, objs ...runtime.Object) (*Handler, *fake.Cl
 			JobImage:        "ghcr.io/qubitquilt/boop-runner:dev",
 			JobTokenSecret:  "test-job-token-secret",
 		},
-		store:  s,
-		kube:   kube,
-		logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
-		dedup:  newDeliveryDedup(4096),
+		store:          s,
+		kube:           kube,
+		logger:         slog.New(slog.NewJSONHandler(io.Discard, nil)),
+		dedup:          newDeliveryDedup(4096),
+		jobTokenMinter: stubJobInstallationToken,
 	}
 	return h, kube, s
 }

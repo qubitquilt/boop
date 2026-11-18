@@ -37,10 +37,24 @@ import (
 //
 // The facet and the profile are one axis, not two: the facet values
 // are the profile names, so a Job's name and its run's profile agree
-// by construction. The review profile is the only profile that
-// exists today; the auto-fix profile (BOOP-565) gets its own
-// sibling of reviewIdentity when it lands.
+// by construction.
 const reviewFacet = store.ProfileReview
+
+// facetIdentity is reviewIdentity for an explicit facet (BOOP-522,
+// BOOP-565). The run's facet is the profile it runs under, so an
+// auto-fix run and a review of the same head SHA are two runs with
+// two ids.
+func facetIdentity(tenantID, owner, repo string, number int, sha string, attempt int, facet string) store.JobIdentity {
+	return store.JobIdentity{
+		TenantID: tenantID,
+		Facet:    facet,
+		Owner:    owner,
+		Repo:     repo,
+		Anchor:   strconv.Itoa(number),
+		SHA:      sha,
+		Attempt:  attempt,
+	}
+}
 
 // reviewIdentity builds the run identity for a review Job.
 //
@@ -49,13 +63,5 @@ const reviewFacet = store.ProfileReview
 // already recorded for the tenant's, the repository's, the pull
 // request's and the facet's coordinate.
 func reviewIdentity(tenantID, owner, repo string, number int, sha string, attempt int) store.JobIdentity {
-	return store.JobIdentity{
-		TenantID: tenantID,
-		Facet:    reviewFacet,
-		Owner:    owner,
-		Repo:     repo,
-		Anchor:   strconv.Itoa(number),
-		SHA:      sha,
-		Attempt:  attempt,
-	}
+	return facetIdentity(tenantID, owner, repo, number, sha, attempt, reviewFacet)
 }

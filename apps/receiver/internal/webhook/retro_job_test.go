@@ -212,7 +212,7 @@ func TestBOOP345_RetroJobHasNoGitHubAccess(t *testing.T) {
 			}
 		}
 	}
-	if volumeNames[privateKeyVolume] {
+	if volumeNames["github-app-private-key"] {
 		t.Error("the private key volume must not be present")
 	}
 	if volumeNames["work"] {

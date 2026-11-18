@@ -437,7 +437,7 @@ missing (main.go:202-216).
 | `RECONCILER_INTERVAL`                                                                        | store default                                                           | QUB-108 Job reconciler cadence.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `INGRESS_ROUTE_INTERVAL`                                                                     | 30s                                                                     | BOOP-22 IngressRoute controller cadence.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `RETRO_SAMPLER_INTERVAL`                                                                     | `0`                                                                     | BOOP-99 retrospective sampler cadence. **`0`/empty/negative disables the loop entirely** — the feature's default state is off, so the tables and write path can sit in production with no producer. Floored at `1m`. It also paces the BOOP-442 submission-retry pass, so killing the loop pauses retries too.                                                                                                                                                                                                                                                                                           |
-| `RETRO_REPO_ALLOWLIST`                                                                       | `qubitquilt/boop`                                                       | BOOP-99: comma-separated `owner/name` entries the sampler may pick from. **This allowlist is the gate** — it is deliberately not a feature flag, because flags affect runner behaviour only, never receiver routing.                                                                                                                                                                                                                                                                                                                                                                                     |
+| `RETRO_REPO_ALLOWLIST`                                                                       | `qubitquilt/boop`                                                       | BOOP-99: comma-separated `owner/name` entries the sampler may pick from. **This allowlist is the gate** — it is deliberately not a feature flag, because flags affect runner behaviour only, never receiver routing — with the one deliberate exception: the `auto_fix` flag (BOOP-565) selects the run's profile, review → review-autofix; no other flag routes.                                                                                                                                                                                                                                        |
 | `RETRO_MAX_PER_WINDOW`                                                                       | `20`                                                                    | BOOP-99: hard per-window candidate cap. The five strata take a 60/15/10/10/5 split of it, each floored at one.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `RETRO_MONTHLY_BUDGET_USD`                                                                   | `5.00`                                                                  | BOOP-105: monthly spend ceiling. Checked at the top of every tick, BEFORE any candidate is selected; at or over it the tick logs and dispatches nothing until the calendar month rolls. A parse error falls back to the default, never to `0`.                                                                                                                                                                                                                                                                                                                                                           |
 
@@ -967,23 +967,26 @@ carries:
   splits autofix into its own profile yet.
 - **Env:** `PR_OWNER`, `PR_REPO`, `PR_NUMBER`, `PR_HEAD_SHA`,
   `PR_BASE_REF`, `PR_PREVIOUS_HEAD_SHA` (from the PR payload);
-  `GITHUB_APP_ID` (from `boop-secrets`);
-  `GITHUB_APP_INSTALLATION_ID` (forwarded to the runner, not read
-  by the receiver); `BOOP_STATUS_COMMENT_ID`, `BOOP_REACTION_COMMENT_ID`,
+  `BOOP_PROFILE` (the resolved profile's name);
+  `BOOP_GITHUB_TOKEN_PATH` (a pointer to the mounted narrowed
+  installation token); `BOOP_STATUS_COMMENT_ID`, `BOOP_REACTION_COMMENT_ID`,
   `BOOP_REVIEW_NUMBER` (from the request); `BOOP_DASHBOARD_URL`,
   `BOOP_DASHBOARD_TOKEN`, `BOOP_JOB_NAME`; `OPENROUTER_MODEL`,
   `OPENROUTER_HTTP_REFERER`/`_APP_TITLE`/`_APP_CATEGORIES`;
-  `BOOP_GITHUB_APP_PRIVATE_KEY_PATH`, `BOOP_OPENROUTER_API_KEY_PATH`;
+  `BOOP_OPENROUTER_API_KEY_PATH`;
   `BOOP_MODEL_ROUTING_JSON` (BOOP-309 — the diff-size routing table
   the runner picks the run's model from, forwarded from the
   receiver's own optional env var of the same name);
   `BOOP_CONFIG_SRC`;
   plus the BOOP-30 inline config JSONs and BOOP-15 PVC vars.
-- **Secrets are file mounts, not env:** `GITHUB_APP_PRIVATE_KEY` and
-  `OPENROUTER_API_KEY` mount from `boop-secrets` at `defaultMode 0400`;
-  the runner reads them via the `BOOP_*_PATH` env vars. A
+- **Secrets are file mounts, not env:** `OPENROUTER_API_KEY` mounts
+  from `boop-secrets` at `defaultMode 0400`; the runner reads it via
+  `BOOP_OPENROUTER_API_KEY_PATH`. The GitHub credential the run uses is
+  a per-Job installation token the receiver minted for the run's
+  profile — mounted the same way, carried as
+  `BOOP_GITHUB_TOKEN_PATH`, never as a value in the spec. A
   prompt-injected LLM reading `/proc/self/environ` cannot exfiltrate
-  them.
+  either.
 - **The tenant's own BYOK key (BOOP-293, BOOP-440)** is no different. When
   `tenant_secrets` holds an `openrouter` row, the submit, rerun, and
   retrospective paths resolve the current key and write a per-Job
@@ -1004,11 +1007,40 @@ carries:
 - **PriorityClassName** stamped from the tenant's plan via the
   `tenants.priority_class` column (BOOP-20; empty string omits the
   field).
-- **Runner profile (BOOP-538):** the receiver resolves one profile per
-  Job (`profiles` table; `review` today) and refuses an unknown name
-  at resolution, before a Job is built. The profile's deadline
-  overrides the resolved deadline, and its resource class names the
-  platform's resource envelope.
+- **Runner profile (BOOP-538, BOOP-564, BOOP-565):** the receiver
+  resolves one profile per Job (`profiles` table; `review` and
+  `review-autofix` today) and refuses an unknown name at resolution,
+  before a Job is built. When the run's resolved feature flags carry
+  `auto_fix=true`, a webhook submission is dispatched as
+  `review-autofix` (BOOP-565: the run executes under that profile and
+  its facet enters the run id, so two runs of one head SHA differ by
+  facet). That is the only receiver routing any flag performs. A
+  re-run inherits the facet of the run it re-runs regardless of the
+  current flag state. The profile's deadline overrides the
+  resolved deadline, and its resource class names the platform's
+  resource envelope. The profile's `token_permissions` (a JSON object
+  of GitHub permission names to `read`/`write`) and
+  `repository_scope` (`repo` = the run's repository, `full` = the
+  whole installation) are the data the receiver mints the Job's
+  installation token from. The `review` profile cannot push
+  (`contents: read`); `review-autofix` can (`contents: write`,
+  pushed only to the branch the run is given). The App private key
+  (`GITHUB_APP_PRIVATE_KEY`) is mounted nowhere in a runner Job: the
+  receiver mints the token at submit time, one per Job, and writes it
+  into a per-Job Secret `<job-name>-github-token` with an
+  `ownerReference` to the Job, which the TTL reaps with the Job. The
+  pod mounts it as a 0400 file at `/secrets/github-token`. The
+  runner reads the file and holds no App credential.
+- **Installation-token lifetime:** an installation token lasts one
+  hour, so the effective `activeDeadlineSeconds` — the tenant's
+  `runner_resources` override and the profile's deadline included —
+  is capped at 3300 seconds (`installationDeadlineCapSecs`,
+  below the one-hour TTL `installationTokenTTLSecs`). A run killed
+  by the deadline has already finished; a deadline beyond the token's
+  life would be killed by an expired credential instead. No
+  per-Job refresh endpoint exists; long-running coding profiles must
+  revisit this before they ship. The per-Job HMAC token is minted
+  with the same effective deadline plus the 5-minute drain grace.
 - **Resources:** parsed from the tenant config's `runner_resources`
   doc (`cpu_request`/`cpu_limit`/`memory_request`/`memory_limit`);
   zero fields keep the built-in defaults (BOOP-30). The profile's
@@ -1483,12 +1515,14 @@ including when the row read itself fails — the write hands in the
 empty value, the INSERT coerces it to `main`, and the
 "empty means no change" COALESCE contract the tenant credential
 columns use protects whatever a conflicting row already records.
-The Job reads `GITHUB_APP_ID` from `boop-secrets` and takes
-`GITHUB_APP_INSTALLATION_ID` from the tenant's `github_app_id`. The App
-private key is a read-only `SubPath` file mount from the same Secret,
-with mode `0400`, exactly as on a review Job; no GitHub installation
-token or private-key value enters the Job spec. Init mode does not mount
-`boop-runner-config`, because it never reads the skill registry.
+The Job takes the installation id from the tenant's `github_app_id`.
+Like a review Job, the init Job holds no App credential: the receiver
+mints a narrowed installation token (`contents: read`, the one
+repository) and mounts it as a 0400 file at `/secrets/github-token`,
+written into a per-Job Secret with an `ownerReference` to the Job; no
+installation token or private-key value enters the Job spec. Init mode
+does not mount `boop-runner-config`, because it never reads the skill
+registry.
 
 At submitJob time the Lease serializes concurrent reviews of the same
 repo; a contended submission is parked and acked 202 `queued` rather

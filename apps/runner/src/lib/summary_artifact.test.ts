@@ -106,8 +106,7 @@ test("buildSummaryArtifact populates files_touched with a production-shaped conf
     PR_NUMBER: "627",
     PR_HEAD_SHA: "0123456789abcdef0123456789abcdef01234567",
     PR_BASE_REF: "main",
-    GITHUB_APP_ID: "12345",
-    GITHUB_APP_INSTALLATION_ID: "67890",
+    BOOP_GITHUB_TOKEN_PATH: "/fake/github-token",
     BOOP_REPO_DIR: "/work/repo",
   });
   assert.equal("paths" in ctx, false, "production loadConfig does not build ctx.paths");

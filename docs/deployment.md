@@ -653,8 +653,8 @@ surface for OTHER clusters. It wraps `apps/k8s/base` +
 
 ## GitHub App setup
 
-Each tenant onboards its own GitHub App (BOOP-23). Required
-configuration per App:
+There is one platform App; each tenant installs it on its org
+(BOOP-23). Required configuration:
 
 - **Webhook URL:** per-tenant — `https://hooks.booppr.com/webhook/<slug>`
   (the slug is the tenant id; the receiver's Traefik IngressRoute
@@ -707,9 +707,10 @@ configuration per App:
   permissions. The organization `Members: read` permission above is
   what makes that read succeed — a scope checkbox is not involved.
 - **Installation:** per tenant org/repo. `GITHUB_APP_INSTALLATION_ID`
-  is no longer read by the receiver itself — `jobbuilder.go` only
-  forwards it to the review Job; the per-tenant App's credentials
-  (App ID + encrypted secret) live in the tenants row.
+  is no longer read by the receiver itself, and no runner Job carries
+  it: the receiver mints a narrowed installation token per Job from
+  the tenant's installation id (held on the tenants row) and mounts
+  it as a 0400 file the runner reads at handshake (BOOP-564).
 
 The App's PEM private key (`GITHUB_APP_PRIVATE_KEY`) is stored in
 OpenBao at `secret/dev-tools/boop`.

@@ -31,7 +31,7 @@ import { isReviewDepth } from "./review_depth.ts";
 // Default secret mount paths. Overridable via env for tests and for
 // future relocations; the receiver's Job template currently mounts at
 // these locations.
-export const DEFAULT_PRIVATE_KEY_PATH = "/secrets/github-app-private-key";
+export const DEFAULT_GITHUB_TOKEN_PATH = "/secrets/github-token";
 export const DEFAULT_OPENROUTER_KEY_PATH = "/secrets/openrouter-api-key";
 
 // BOOP-533: the definition delivery contract. The receiver passes the
@@ -250,9 +250,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   prBody?: string;
   repoDir: string;
   configSrc: string;
-  githubAppId: string;
-  githubAppInstallationId: string;
-  privateKeyPath: string;
+  githubTokenPath: string;
+  /** The profile the run executes under (BOOP_PROFILE). Default `review`. */
+  runnerProfile: string;
   openrouterKeyPath: string;
   statusCommentId: number | null;
   reactionCommentId: number | null;
@@ -434,20 +434,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
       throw new Error(`missing required env var: ${name}`);
     }
   }
+  // The runner holds no App credential (BOOP-564): the Job mounts a
+  // per-Job narrowed installation token as a 0400 file and points
+  // BOOP_GITHUB_TOKEN_PATH at it. A local `bun run review` sets no
+  // pointer and gets the local (no-GitHub) run; production always
+  // carries the pointer and fails loud at handshake otherwise.
   const localMode =
-    env.BOOP_LOCAL_REVIEW === "1" ||
-    // Heuristic: when both App fields are empty, treat as local
-    // (avoids a misconfigured `bun run review` failing loud at
-    // config-load time). The handshake stage still errors if
-    // it tries to mint without a key.
-    (!env.GITHUB_APP_ID && !env.GITHUB_APP_INSTALLATION_ID);
-
-  if (!env.GITHUB_APP_ID && !localMode) {
-    throw new Error("missing required env var: GITHUB_APP_ID");
-  }
-  if (!env.GITHUB_APP_INSTALLATION_ID && !localMode) {
-    throw new Error("missing required env var: GITHUB_APP_INSTALLATION_ID");
-  }
+    env.BOOP_LOCAL_REVIEW === "1" || !env.BOOP_GITHUB_TOKEN_PATH;
 
   return {
     prOwner: env.PR_OWNER as string,
@@ -473,10 +466,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
     // overrides unseal them on macOS workstations.
     repoDir: env.BOOP_REPO_DIR || "/work/repo",
     configSrc: env.BOOP_CONFIG_SRC || "/home/runner/.config/runner",
-    githubAppId: env.GITHUB_APP_ID as string,
-    githubAppInstallationId: env.GITHUB_APP_INSTALLATION_ID as string,
-    privateKeyPath:
-      env.BOOP_GITHUB_APP_PRIVATE_KEY_PATH || DEFAULT_PRIVATE_KEY_PATH,
+    githubTokenPath:
+      env.BOOP_GITHUB_TOKEN_PATH || DEFAULT_GITHUB_TOKEN_PATH,
+    runnerProfile: env.BOOP_PROFILE || "review",
     openrouterKeyPath:
       env.BOOP_OPENROUTER_API_KEY_PATH || DEFAULT_OPENROUTER_KEY_PATH,
     statusCommentId: parsePositiveInt(env.BOOP_STATUS_COMMENT_ID),

@@ -95,9 +95,17 @@ export type Ctx = {
   // definition selects the bundled parity definition.
   workflowDigest?: string | null;
   workflowDefinitionPath?: string;
-  githubAppId: string;
-  githubAppInstallationId: string;
-  privateKeyPath: string;
+  // BOOP-564: the runner holds no App credential. The Job mounts a
+  // per-Job narrowed installation token as a 0400 file and points
+  // BOOP_GITHUB_TOKEN_PATH at it; config always supplies the path
+  // (the default is the receiver's mount path).
+  githubTokenPath: string;
+  // BOOP-565: the profile the run executes under (BOOP_PROFILE),
+  // the facet the run identity hashes. Only `review-autofix` may
+  // push; `review` reaches the fix stage at most as a refusal.
+  // Optional so a test fixture ctx stays small; production loadConfig
+  // always supplies it (default `review`).
+  runnerProfile?: string;
   openrouterKeyPath: string;
   statusCommentId: number | null;
   reactionCommentId: number | null;
@@ -489,7 +497,6 @@ export type Deps = {
   featureFlags?: import("./lib/flags.ts").FeatureFlags;
 
   // GitHub / Octokit
-  jwt: JwtLike;
   fetchImpl: FetchLike;
   OctokitCtor?: OctokitCtorLike;
 
@@ -2093,14 +2100,6 @@ export type OctokitLike = {
 };
 
 export type OctokitCtorLike = new (args: { auth: string }) => OctokitLike;
-
-export type JwtLike = {
-  sign: (
-    payload: Record<string, unknown>,
-    secret: string,
-    options: Record<string, unknown>,
-  ) => string;
-};
 
 export type FetchLike = (
   url: string,

@@ -40,6 +40,32 @@ const BOT_NAME = "BoopPr[bot]";
 const BOT_EMAIL = "BoopPr[bot]@users.noreply.github.com";
 const PUSH_TIMEOUT_MS = 120_000;
 
+// The one refspec the fix path may push (BOOP-565). The branch is
+// the branch the run declares: the PR's head branch, resolved once
+// per run from the PR API. A push to any other branch is refused —
+// the refspec is built here from a branch name validated against
+// exactly what git accepts, and shipPush re-validates the refspec it
+// is handed before invoking git. The PR author names their own
+// branch, so this validation is load-bearing, not ceremonial: a
+// ref that does not fit will never reach the pusher.
+export function fixPushRefspec(branch: string): string {
+  if (!isSafeFixBranch(branch)) {
+    throw new Error(`refusing to push: ${JSON.stringify(branch)} is not a safe branch name`);
+  }
+  return `HEAD:refs/heads/${branch}`;
+}
+
+export function isSafeFixBranch(branch: string): boolean {
+  if (!branch || branch.length > 255) return false;
+  if (branch.startsWith("-") || branch.startsWith("/") || branch.endsWith("/")) return false;
+  if (branch.startsWith(".") || branch.endsWith(".")) return false;
+  if (branch.endsWith(".lock")) return false;
+  if (branch.includes("..") || branch.includes("//") || branch.includes(" ")) return false;
+  return /^[A-Za-z0-9._\-/]+$/.test(branch);
+}
+
+const FIX_PUSH_REFSPEC = /^HEAD:refs\/heads\/[A-Za-z0-9._\-/]+$/;
+
 // The runner's own git writes (stage, commit, push, discard). These
 // are the runner's, never the agent's — BOOP-159 keeps the agent's
 // git surface read-only precisely so this file is the one place git
@@ -89,12 +115,22 @@ async function shipPush(
   deps: Deps,
   ctx: Ctx,
   repoDir: string,
-  headRef: string,
+  refspec: string,
 ): Promise<PushFailure | null> {
+  // Defense in depth: the caller built this refspec through
+  // fixPushRefspec; anything else — a branch that slipped a
+  // validation, or a refspec string from anywhere else — is
+  // refused before git is invoked.
+  if (!FIX_PUSH_REFSPEC.test(refspec)) {
+    return {
+      kind: "error",
+      detail: `refusing to push: ${JSON.stringify(refspec)} is not HEAD:refs/heads/<branch>`,
+    };
+  }
   try {
     await deps.execFile(
       "git",
-      ["push", "origin", `HEAD:refs/heads/${headRef}`],
+      ["push", "origin", refspec],
       { cwd: repoDir, timeout: PUSH_TIMEOUT_MS, env: shipEnv(ctx, deps), stdio: ["ignore", "pipe", "pipe"] },
     );
     return null;
@@ -145,7 +181,7 @@ async function resolveHeadRef(ctx: Ctx, octokit: OctokitLike | null | undefined)
       pull_number: Number(ctx.prNumber),
     });
     const ref = (data as { head?: { ref?: string } }).head?.ref;
-    if (typeof ref !== "string" || !/^[A-Za-z0-9._\-/]+$/.test(ref)) return null;
+    if (typeof ref !== "string" || !isSafeFixBranch(ref)) return null;
     return ref;
   } catch {
     return null;
@@ -311,7 +347,7 @@ export async function shipAutoFix(
 
   // Local-review mode: the local CLI is the unmetered personal
   // reviewer; nothing it produces ships anywhere.
-  if (!ctx.githubAppId) {
+  if (ctx.localReview) {
     report.skip = { kind: "local", reason: "local review mode; nothing ships" };
     deps.log("autofix", report.skip.reason);
     await discardWorkingTree(deps, ctx, repoDir, false);
@@ -346,6 +382,18 @@ export async function shipAutoFix(
   if (headRef === null) {
     deps.errlog("autofix", "could not resolve the PR head branch; not shipping", {});
     report.skip = { kind: "unverified", reason: "head branch unresolved" };
+    await discardWorkingTree(deps, ctx, repoDir, false);
+    return;
+  }
+  let refspec: string;
+  try {
+    refspec = fixPushRefspec(headRef);
+  } catch (err) {
+    deps.errlog("autofix", "declared branch is not a safe branch name; not shipping", {
+      branch: headRef,
+      err: String(err instanceof Error ? err.message : err),
+    });
+    report.skip = { kind: "unverified", reason: "declared branch is not a safe branch name" };
     await discardWorkingTree(deps, ctx, repoDir, false);
     return;
   }
@@ -406,7 +454,7 @@ export async function shipAutoFix(
   }
   const sha = (await shipGit(deps, ctx, repoDir, ["rev-parse", "HEAD"]))?.trim() ?? "";
 
-  const pushFailure = await shipPush(deps, ctx, repoDir, headRef);
+  const pushFailure = await shipPush(deps, ctx, repoDir, refspec);
   if (pushFailure !== null) {
     if (pushFailure.kind === "race" || pushFailure.kind === "permission") {
       const reason = renderSkipReason(pushFailure.kind, "");

@@ -15,7 +15,6 @@ import {
   renderArtifactsBlock,
 } from "./github/comments.ts";
 import {
-  mintInstallationToken,
   makeOctokit,
   ensureStatusComment,
   renderInitialStatusBody,
@@ -104,60 +103,6 @@ test("makeOctokit wraps the auth in an Octokit-shaped object", () => {
   const FakeOctokit = function (init) { this.init = init; };
   const oct = makeOctokit("tok", { OctokitCtor: FakeOctokit });
   assert.deepEqual(oct.init, { auth: "tok" });
-});
-
-// --- mintInstallationToken ---------------------------------------------
-
-test("mintInstallationToken POSTs to /access_tokens and returns the token", async () => {
-  const calls = [];
-  const fetchImpl = async (url, opts) => {
-    calls.push({ url, opts });
-    return { ok: true, json: async () => ({ token: "ghs_inst_123" }) };
-  };
-  const deps = {
-    jwt: { sign: () => "fake-jwt" },
-    fetchImpl,
-    log: () => {},
-  };
-  const tok = await mintInstallationToken("12345", "priv-key", "67890", deps);
-  assert.equal(tok, "ghs_inst_123");
-  assert.equal(calls.length, 1);
-  assert.match(calls[0].url, /\/app\/installations\/67890\/access_tokens/);
-  assert.equal(calls[0].opts.method, "POST");
-  assert.equal(calls[0].opts.headers.Authorization, "Bearer fake-jwt");
-});
-
-test("mintInstallationToken throws on HTTP error", async () => {
-  const fetchImpl = async () => ({ ok: false, status: 401, text: async () => "unauthorized" });
-  const deps = {
-    jwt: { sign: () => "fake-jwt" },
-    fetchImpl,
-    log: () => {},
-  };
-  await assert.rejects(
-    () => mintInstallationToken("1", "k", "2", deps),
-    /mint installation token: 401/,
-  );
-});
-
-test("mintInstallationToken signs an RS256 JWT with the app id", async () => {
-  let signedPayload;
-  const deps = {
-    jwt: { sign: (payload, key, opts) => {
-      signedPayload = { payload, key, opts };
-      return "fake-jwt";
-    }},
-    fetchImpl: async () => ({ ok: true, json: async () => ({ token: "x" }) }),
-    log: () => {},
-  };
-  await mintInstallationToken("12345", "priv-key", "67890", deps);
-  assert.equal(signedPayload.key, "priv-key");
-  assert.equal(signedPayload.opts.algorithm, "RS256");
-  assert.equal(signedPayload.payload.iss, "12345");
-  // exp is 600s ahead of "now", and iat is 30s behind "now", so
-  // exp - iat == 630.
-  assert.equal(signedPayload.payload.exp - signedPayload.payload.iat, 630);
-  assert.ok(signedPayload.payload.iat <= Math.floor(Date.now() / 1000));
 });
 
 // --- postStatus --------------------------------------------------------

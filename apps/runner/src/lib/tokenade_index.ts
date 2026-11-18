@@ -22,7 +22,7 @@
 //  2. Bounded. Every call carries a timeout and an output cap.
 //  3. Minimal env. The child gets an explicit allowlist, never
 //     process.env. The runner's environment holds OPENROUTER_API_KEY,
-//     GITHUB_APP_* and job tokens (see `tokenade_cli.ts`).
+//     the GitHub token mount and job tokens (see `tokenade_cli.ts`).
 //
 // CLI facts this module depends on (verified against tokenade 2.0.9):
 //

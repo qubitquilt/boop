@@ -1,6 +1,7 @@
 package webhook
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -42,11 +43,22 @@ type recordingRoundTripper struct {
 type recordedCall struct {
 	Method string
 	Path   string
+	// Body is the request payload for calls that carry one (the
+	// access-token mint's narrowing). Empty for the rest.
+	Body string
 }
 
 func (r *recordingRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	var body []byte
+	if req.Body != nil {
+		data, err := io.ReadAll(req.Body)
+		if err == nil {
+			body = data
+			req.Body = io.NopCloser(bytes.NewReader(body))
+		}
+	}
 	r.mu.Lock()
-	r.calls = append(r.calls, recordedCall{Method: req.Method, Path: req.URL.Path})
+	r.calls = append(r.calls, recordedCall{Method: req.Method, Path: req.URL.Path, Body: string(body)})
 	r.mu.Unlock()
 	return r.handler(req)
 }
@@ -93,8 +105,8 @@ func newRecordingHandler(opts recordingOpts) *recordingRoundTripper {
 		switch {
 		case req.URL.Path == "/app":
 			return jsonResp(200, `{"slug":"booppr"}`), nil
-		case req.URL.Path == fmt.Sprintf("/app/installations/%d/access_tokens", 12345):
-			return jsonResp(200, `{"token":"ghs_test","expires_at":"2030-01-01T00:00:00Z"}`), nil
+		case strings.HasPrefix(req.URL.Path, "/app/installations/") && strings.HasSuffix(req.URL.Path, "/access_tokens"):
+			return jsonResp(200, `{"token":"ghs_narrowed_test","expires_at":"2030-01-01T00:00:00Z"}`), nil
 		case req.URL.Path == fmt.Sprintf("/repos/%s/%s/pulls/%d", opts.prOwner, opts.prRepo, opts.prNumber):
 			if opts.pullsErr {
 				return jsonResp(500, `{"message":"boom"}`), nil

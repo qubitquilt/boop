@@ -250,10 +250,10 @@ export type BenchRunnerEnvInput = {
  * env contract, the same mapping `scripts/review.ts` uses for a local
  * review: local mode (no App mint), the OpenRouter key by file path,
  * status/reaction comment ids unset (no GitHub side effects), and the
- * PR coordinates from the contract. GITHUB_APP_* are deleted even if
- * the caller's env carries them — the handshake's local-mode branch
- * keys off `!ctx.githubAppId`, and a stray App id would route the run
- * into the mint path and fail on the missing key.
+ * PR coordinates from the contract. GITHUB_APP_* and the token pointer
+ * are deleted even if the caller's env carries them — the handshake's
+ * local-mode branch keys off ctx.localReview, and a stray App id or
+ * token pointer would route the run into the real-credential path.
  */
 export function buildBenchRunnerEnv(input: BenchRunnerEnvInput): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...input.baseEnv };
@@ -284,11 +284,13 @@ export function buildBenchRunnerEnv(input: BenchRunnerEnvInput): NodeJS.ProcessE
   if (!env.OPENROUTER_HTTP_REFERER) env.OPENROUTER_HTTP_REFERER = "https://qubitquilt.dev/boop";
   if (!env.OPENROUTER_APP_TITLE) env.OPENROUTER_APP_TITLE = "BoopPr";
   if (!env.OPENROUTER_APP_CATEGORIES) env.OPENROUTER_APP_CATEGORIES = "cloud-agent";
-  // The bench container holds no GitHub App credentials; make the
-  // local-mode branch fire regardless of what the caller's env had.
+  // The bench container holds no GitHub App credentials and no
+  // per-Job token; make the local-mode branch fire regardless of
+  // what the caller's env had.
   delete env.GITHUB_APP_ID;
   delete env.GITHUB_APP_INSTALLATION_ID;
   delete env.BOOP_GITHUB_APP_PRIVATE_KEY_PATH;
+  delete env.BOOP_GITHUB_TOKEN_PATH;
   // The credential was staged to its 0400 file above; the env the
   // pipeline is configured from must not also carry it in plaintext.
   // Removing every accepted source name keeps the configured env

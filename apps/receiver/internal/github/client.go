@@ -6,7 +6,9 @@ package github
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 
@@ -26,6 +28,12 @@ type Client struct {
 }
 
 const githubCallTimeout = 5 * time.Second
+
+// repositoryNameRegex permits the characters GitHub allows in a
+// repository name. The narrowed-token mint validates against it so an
+// operator-maintained profile scope cannot smuggle a path segment or a
+// glob into the access-token API call.
+var repositoryNameRegex = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
 // newAPIClient builds a go-github client pointed at the Manager's
 // resolved base. go-github defaults BaseURL to api.github.com, so
@@ -375,3 +383,93 @@ func (c *Client) UpdateIssueComment(ctx context.Context, owner, repo string, com
 }
 
 func ptrString(s string) *string { return &s }
+
+// CreateNarrowedInstallationToken mints a one-hour installation token
+// for this installation, narrowed to the given permissions (and to the
+// named repositories, when repositories is non-empty: names only,
+// never owner/repo pairs — go-github passes them to GitHub as the
+// token's repository filter).
+//
+// Unlike installationClient's token this does NOT populate the
+// receiver's shared cache: the cached token is the receiver's own
+// full-scope credential for management calls, and a per-Job narrowed
+// token must never be mistaken for it. Every call mints fresh, which
+// is what a per-Job credential wants — one mint per Job.
+//
+// A nil or empty permission set is refused: a token with no
+// permissions would fail the Job it was minted for, and a name with no
+// access level is a caller bug, not a scope GitHub can grant.
+func (c *Client) CreateNarrowedInstallationToken(ctx context.Context, permissions map[string]string, repositories []string) (string, error) {
+	for name, access := range permissions {
+		if access != "read" && access != "write" {
+			return "", fmt.Errorf("narrowed token: permission %q has access %q, want read or write", name, access)
+		}
+	}
+	if len(permissions) == 0 {
+		// A token with no permission entries is a full-scope token to
+		// GitHub. Refuse rather than silently mint the widest
+		// credential the App can produce.
+		return "", fmt.Errorf("narrowed token: no permission set declared")
+	}
+	for _, repo := range repositories {
+		if !repositoryNameRegex.MatchString(repo) {
+			return "", fmt.Errorf("narrowed token: repository name %q is not a valid reference", repo)
+		}
+	}
+	jwtStr, err := c.m.appJWT(time.Now())
+	if err != nil {
+		return "", fmt.Errorf("mint app JWT: %w", err)
+	}
+	app := c.newAPIClient(jwtStr)
+	perms, err := installationPermissions(permissions)
+	if err != nil {
+		return "", err
+	}
+	opts := &github.InstallationTokenOptions{Permissions: perms}
+	if len(repositories) > 0 {
+		opts.Repositories = repositories
+	}
+	tok, _, err := app.Apps.CreateInstallationToken(ctx, c.installationID, opts)
+	if err != nil {
+		return "", fmt.Errorf("create narrowed installation token: %w", err)
+	}
+	return tok.GetToken(), nil
+}
+
+// installationPermissions maps the profile's permission set — a
+// permission name → access level JSON object, exactly what the
+// profiles table stores — onto go-github's typed struct by json tag.
+// A name the library does not know is refused: the receiver never
+// mints a permission set it cannot name, and an operator moving the
+// profile row past what this App can hold fails loudly at mint time
+// instead of GitHub silently dropping the permission.
+func installationPermissions(permissions map[string]string) (*github.InstallationPermissions, error) {
+	perms := &github.InstallationPermissions{}
+	v := reflect.ValueOf(perms).Elem()
+	t := v.Type()
+	known := make(map[string]int, t.NumField())
+	for i := 0; i < t.NumField(); i++ {
+		tag := strings.Split(t.Field(i).Tag.Get("json"), ",")[0]
+		if tag == "" || tag == "-" {
+			continue
+		}
+		known[tag] = i
+	}
+	for name, access := range permissions {
+		idx, ok := known[name]
+		if !ok {
+			return nil, fmt.Errorf("narrowed token: permission %q is not a permission GitHub reports for an installation", name)
+		}
+		field := v.Field(idx)
+		switch field.Kind() {
+		case reflect.Pointer:
+			if field.Type().Elem().Kind() != reflect.String {
+				return nil, fmt.Errorf("narrowed token: permission %q maps to a non-string field", name)
+			}
+			field.Set(reflect.ValueOf(&access))
+		default:
+			return nil, fmt.Errorf("narrowed token: permission %q maps to kind %s, want pointer to string", name, field.Kind())
+		}
+	}
+	return perms, nil
+}

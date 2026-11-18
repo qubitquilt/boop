@@ -77,6 +77,38 @@ func (h *Handler) createJob(ctx context.Context, job *batchv1.Job) (*batchv1.Job
 	return created, err
 }
 
+// createGitHubTokenSecret writes the run's narrowed GitHub
+// installation token into a per-Job Secret so the Job can mount it as
+// a 0400 file (BOOP-564).
+//
+// Same lifecycle and failure contract as the BYOK Secret: called
+// after createJob (the ownerReference needs the server-assigned UID),
+// deleted with the Job by TTLSecondsAfterFinished. It rides the same
+// write-and-rollback helper as the tenant paths — a failed Secret
+// create deletes the Job it was for and fails the submission.
+func (h *Handler) createGitHubTokenSecret(ctx context.Context, job *batchv1.Job, token string) error {
+	if token == "" || job == nil {
+		return nil
+	}
+	return h.createOwnedJobSecret(ctx, job, githubTokenSecretName(job.Name), "github token", map[string]string{githubTokenSecretKey: token})
+}
+
+// writeGitHubTokenSecretOrRollback shares the failure contract with
+// the BYOK and provider secrets: a failed write deletes the Job and
+// fails the submission.
+func (h *Handler) writeGitHubTokenSecretOrRollback(ctx context.Context, createdJob *batchv1.Job, token string) error {
+	if err := h.createGitHubTokenSecret(ctx, createdJob, token); err != nil {
+		rollbackCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if delErr := h.deleteJob(rollbackCtx, createdJob.Name); delErr != nil && !isNotFound(delErr) {
+			h.logger.Warn("rollback job delete after github token secret failure",
+				"job", createdJob.Name, "err", delErr)
+		}
+		return fmt.Errorf("create github token secret: %w", err)
+	}
+	return nil
+}
+
 // createTenantKeySecret writes the tenant's decrypted BYOK
 // OpenRouter key into a per-Job Secret so the Job can mount it
 // as a file (BOOP-293).

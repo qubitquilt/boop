@@ -35,6 +35,12 @@ type resolvedIntent struct {
 	// skills, the models, the pod spec). Nil when the tenant has no
 	// row or the data layer is disabled.
 	Inline *tenantInline
+	// Flags is the run's resolved feature-flag set (BOOP-44 D1),
+	// resolved once at intent construction so the env stamp and the
+	// auto_fix routing answer from one read. Nil on the paths that
+	// do not resolve one (a lineage re-run carries none — the submit
+	// service resolves fresh, matching how the env stamp behaves).
+	Flags map[string]bool
 }
 
 // issueClient returns the GitHub client for an installation, or nil
@@ -177,6 +183,19 @@ func (h *Handler) resolveIntentFromDelivery(ctx context.Context, args submitJobA
 		reviewMaxDepth = reviewMaxDepthForPlan(t.Plan)
 	}
 
+	// BOOP-565 (the one receiver routing the auto_fix flag
+	// performs — the maintainer's 2026-11-18 call): a run whose
+	// resolved flags carry auto_fix=true is dispatched as
+	// review-autofix, whose token carries contents: write and pushes
+	// only to the branch the run is given — so an auto-fix review
+	// and a plain review of one head SHA are two runs with two ids,
+	// and the fix stage's gate holds for the plain review. Every
+	// other flag gates runner behavior only, never routing.
+	// Fail-open: an unresolvable set is review behaviour, the
+	// conservative default.
+	runFlags := h.resolveFeatureFlagSetForSubmit(ctx, tenantID, args.owner, args.repo, args.triggeredByUserID)
+	runProfile := profileForFlags(runFlags)
+
 	intent := ReviewIntent{
 		TenantID:        tenantID,
 		Owner:           args.owner,
@@ -187,7 +206,7 @@ func (h *Handler) resolveIntentFromDelivery(ctx context.Context, args submitJobA
 		BaseRef:         args.baseRef,
 		// The profile is the facet (BOOP-522): one axis, so a
 		// Job's name and its run's profile agree by construction.
-		Profile: reviewFacet,
+		Profile: runProfile,
 		// The attempt the caller decided, when it decided one: the
 		// on-demand path resolves the attempt itself, because its
 		// slot check has already answered whether this is a
@@ -335,7 +354,7 @@ func (h *Handler) resolveIntentFromDelivery(ctx context.Context, args submitJobA
 			// already recorded for this coordinate, so the re-run's
 			// identity differs from the canonical one and its Job
 			// name does too.
-			count, cerr := h.store.CountRunsForCoordinate(ctx, tenantID, args.owner, args.repo, args.number, reviewFacet)
+			count, cerr := h.store.CountRunsForCoordinate(ctx, tenantID, args.owner, args.repo, args.number, runProfile)
 			if cerr != nil {
 				return resolvedIntent{}, res, fmt.Errorf("count reruns: %w", cerr)
 			}
@@ -353,7 +372,7 @@ func (h *Handler) resolveIntentFromDelivery(ctx context.Context, args submitJobA
 	// A resumed run keeps the number its row already carries, so
 	// the number is resolved only when there is no row to resume.
 	if intent.ReviewNumber == 0 {
-		reviewNumber, rerr := h.resolveReviewNumber(ctx, h.issueClient(args.installationID), tenantID, args.owner, args.repo, args.number)
+		reviewNumber, rerr := h.resolveReviewNumber(ctx, h.issueClient(args.installationID), tenantID, args.owner, args.repo, args.number, runProfile)
 		if rerr != nil {
 			return resolvedIntent{}, res, rerr
 		}
@@ -362,7 +381,7 @@ func (h *Handler) resolveIntentFromDelivery(ctx context.Context, args submitJobA
 
 	res.JobName = intent.JobName()
 	res.ParentRunID = intent.ParentRunID
-	return resolvedIntent{Intent: intent, Inline: inline}, res, nil
+	return resolvedIntent{Intent: intent, Inline: inline, Flags: runFlags}, res, nil
 }
 
 // resolveIntentFromOnDemand resolves the intent for an on-demand
@@ -459,7 +478,7 @@ func (h *Handler) resolveIntentFromPriorRun(ctx context.Context, prior store.Run
 
 	// BOOP-524: the review number is resolved once, from the
 	// coordinate.
-	reviewNumber, rerr := h.resolveReviewNumber(ctx, h.issueClient(prior.InstallationID), prior.TenantID, prior.Owner, prior.Repo, prior.PRNumber)
+	reviewNumber, rerr := h.resolveReviewNumber(ctx, h.issueClient(prior.InstallationID), prior.TenantID, prior.Owner, prior.Repo, prior.PRNumber, store.FacetOrDefault(prior.Facet))
 	if rerr != nil {
 		return resolvedIntent{}, rerr
 	}
@@ -508,14 +527,16 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 	// consecutiveFallbackAlertAt uses in a row.
 	image, _ := h.resolveJobImageForSubmit(ctx)
 
-	// BOOP-44 D1: feature-flag resolution. Ordered after
-	// the policy gates and before the spec build (the plan's
-	// contract: flags can influence the Job spec via the
-	// runner's accessor, but never receiver routing). The
-	// bucketed user hash is the trigger's GitHub user id
-	// (0 when absent — a legacy-path run is bucket 0, so
-	// rollout_pct=100 still reaches it).
-	featureFlagsJSON := h.resolveFeatureFlagsForSubmit(ctx, intent.TenantID, intent.Owner, intent.Repo, intent.CohortUserID)
+	// BOOP-44 D1: the feature-flag stamp, and the BOOP-565
+	// auto_fix routing answer, from the set the intent resolved once
+	// at construction. The rerun path carries no set on the intent,
+	// so it resolves fresh here — the same answer the env stamp
+	// always got, at the price of one indexed read.
+	runFlags := resolved.Flags
+	if runFlags == nil {
+		runFlags = h.resolveFeatureFlagSetForSubmit(ctx, intent.TenantID, intent.Owner, intent.Repo, intent.CohortUserID)
+	}
+	featureFlagsJSON := marshalFeatureFlags(runFlags)
 
 	// BOOP-49: the pr_type_experts default pools. Global (not
 	// per-tenant); resolved at submit time so an admin edit takes
@@ -916,6 +937,24 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 		}
 	}()
 
+	// BOOP-564: the run's narrowed installation token. Minted here,
+	// at the last point before the Job is created — the TTL has to
+	// cover the work, not the queue time, so one mint per Job at
+	// submission time. The token never rides the spec: the Job mounts
+	// a 0400 file from a per-Job Secret the submit path writes right
+	// after createJob, and the effective deadline (tenant override
+	// included) is capped below the token's one-hour TTL so the
+	// credential outlives the work. A failed mint fails the
+	// submission: no Job, no unauthenticated runner, GitHub's 5xx
+	// retry policy replays the delivery.
+	installationToken, mintErr := h.mintJobInstallationToken(ctx, intent.InstallationID, profile, intent.Repo)
+	if mintErr != nil {
+		h.closePendingRunIfPending(ctx, intent.JobName(),
+			"canceled: submission failed before the Job landed")
+		h.logger.Error("mint installation token", "delivery", intent.DeliveryID, "job", intent.JobName(), "err", mintErr)
+		return res, fmt.Errorf("mint installation token: %w", mintErr)
+	}
+
 	created, err := h.createJob(ctx, job)
 	if err == nil && h.store != nil && !intent.LineageRerun {
 		// BOOP-QUEUE: admission succeeded. The run was written as
@@ -940,6 +979,15 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 		}
 		h.logger.Error("create job", "delivery", intent.DeliveryID, "job", intent.JobName(), "err", err)
 		return res, fmt.Errorf("create job: %w", err)
+	}
+
+	// BOOP-564: the narrowed installation token rides a per-Job
+	// Secret the Job mounts as a 0400 file — the same pointer
+	// contract as the BYOK key. Written after the Job so the Secret
+	// can carry an ownerReference; a failed write deletes the Job.
+	if err := h.writeGitHubTokenSecretOrRollback(ctx, created, installationToken); err != nil {
+		h.logger.Error("create github token secret", "delivery", intent.DeliveryID, "job", intent.JobName(), "err", err)
+		return res, err
 	}
 
 	// BOOP-293: the tenant's BYOK key rides a per-Job Secret the Job

@@ -181,7 +181,11 @@ func (i ReviewIntent) MarshalJSON() ([]byte, error) {
 // used before the coordinate count existed. A store-disabled install
 // keeps numbering its reviews the way it did, instead of answering 1
 // for every review of a pull request that already has reviews on it.
-func (h *Handler) resolveReviewNumber(ctx context.Context, client ghIssueClientAPI, tenantID, owner, repo string, prNumber int) (int, error) {
+//
+// facet names the run's profile, so the count is the coordinate's
+// runs under the profile this run executes — the same facet the run
+// identity hashes.
+func (h *Handler) resolveReviewNumber(ctx context.Context, client ghIssueClientAPI, tenantID, owner, repo string, prNumber int, facet string) (int, error) {
 	if h.store == nil {
 		if client == nil {
 			// No GitHub client and no store: the count cannot be
@@ -202,7 +206,7 @@ func (h *Handler) resolveReviewNumber(ctx context.Context, client ghIssueClientA
 		}
 		return count + 1, nil
 	}
-	count, err := h.store.CountRunsForCoordinate(ctx, tenantID, owner, repo, prNumber, reviewFacet)
+	count, err := h.store.CountRunsForCoordinate(ctx, tenantID, owner, repo, prNumber, facet)
 	if err != nil {
 		return 0, fmt.Errorf("count the pull request's runs: %w", err)
 	}

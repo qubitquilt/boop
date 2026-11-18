@@ -40,7 +40,9 @@ export function recordingDeps(overrides = {}) {
   const defaultExpert = async () => ({ findings: [] });
   return {
     calls,
-    fs: { readFile: async () => "fake" },
+    fs: {
+      readFile: async (p: string) => (String(p).includes("github-token") ? "ghs_token" : "fake"),
+    },
     jwt: { sign: () => "fake-jwt" },
     fetchImpl: async () => ({ ok: true, json: async () => ({ token: "ghs_token" }), text: async () => "" }),
     log: (stage: string, msg: string, extra?: unknown) => calls.log.push({ stage, msg, extra }),
@@ -118,10 +120,10 @@ export const fakeCtx = {
   prNumber: 1,
   prHeadSha: "0123456789abcdef0123456789abcdef01234567",
   prBaseRef: "main",
-  githubAppId: "1",
-  githubAppInstallationId: "1",
-  privateKeyPath: "/fake/pk",
+  githubTokenPath: "/fake/github-token",
+  runnerProfile: "review",
   openrouterKeyPath: "/fake/or",
+  localReview: false,
   reviewNumber: 1,
   statusCommentId: 111,
   steLintEnabled: true,
@@ -294,8 +296,7 @@ export function productionRunnerCtx(): Ctx {
     PR_NUMBER: "627",
     PR_HEAD_SHA: "0123456789abcdef0123456789abcdef01234567",
     PR_BASE_REF: "main",
-    GITHUB_APP_ID: "12345",
-    GITHUB_APP_INSTALLATION_ID: "67890",
+    BOOP_GITHUB_TOKEN_PATH: "/fake/github-token",
     BOOP_REPO_DIR: "/work/repo",
     BOOP_FEATURE_FLAGS_JSON: JSON.stringify({ code_graph: true }),
   });
