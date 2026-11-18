@@ -720,6 +720,19 @@ func main() {
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleAdmin, h.TenantProviderPut)))
 	mux.HandleFunc("DELETE /api/tenants/{id}/providers/{slot}",
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleAdmin, h.TenantProviderDelete)))
+	// BOOP-553: the tenant's themes. Tenant-admin only: a theme
+	// is the tenant's own taxonomy, and the taxonomy is the
+	// tenant's to shape.
+	mux.HandleFunc("GET /api/tenants/{id}/themes", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleAdmin, h.TenantThemesGet))))
+	mux.HandleFunc("POST /api/tenants/{id}/themes", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleAdmin, h.TenantThemeCreate))))
+	mux.HandleFunc("PATCH /api/tenants/{id}/themes/{themeId}", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleAdmin, h.TenantThemeRename))))
+	mux.HandleFunc("POST /api/tenants/{id}/themes/{themeId}/confirm", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleAdmin, h.TenantThemeConfirm))))
+	mux.HandleFunc("POST /api/tenants/{id}/themes/{themeId}/archive", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleAdmin, h.TenantThemeArchive))))
 	// BOOP-41: repos + members management. Tenant-admin
 	// only; repos reuse the onboarding core, members guard
 	// the last admin in the store (409 on the block).

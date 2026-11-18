@@ -47,6 +47,7 @@ const EXPECTED_TITLE: Record<string, string> = {
   "/t/acme/audit": "Audit log",
   "/t/acme/billing": "Billing",
   "/t/acme/home": "Overview",
+  "/t/acme/knowledge": "Knowledge",
   "/t/acme/prs": "Pull requests",
   "/t/acme/prs/qubitquilt/boop/357": "qubitquilt/boop#357",
   "/t/acme/reports": "Reports",

@@ -995,6 +995,125 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/themes:
+    get:
+      tags: [tenant]
+      operationId: listTenantThemes
+      summary: |
+        The tenant's themes (tenant admin). The proposals come first, then
+        the confirmed ones by name, then the archived ones. Every theme
+        carries its entry count and when it last changed.
+      security: [{ boopSession: [] }]
+      parameters: [{ $ref: "#/components/parameters/TenantID" }]
+      responses:
+        "200":
+          description: The tenant's themes.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantThemesResponse" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+    post:
+      tags: [tenant]
+      operationId: createTenantTheme
+      summary: |
+        Create a theme the tenant wrote (tenant admin). It is confirmed on
+        creation: the tenant is the authority on their own product areas.
+      security: [{ boopSession: [] }]
+      parameters: [{ $ref: "#/components/parameters/TenantID" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TenantThemeCreateRequest" }
+      responses:
+        "201":
+          description: The created theme.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Theme" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/themes/{themeId}:
+    patch:
+      tags: [tenant]
+      operationId: renameTenantTheme
+      summary: |
+        Rename a theme (tenant admin). The work already grouped under the
+        theme keeps the name it was grouped under.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { name: themeId, in: path, required: true, schema: { type: string, minLength: 1 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TenantThemeRenameRequest" }
+      responses:
+        "200":
+          description: The renamed theme.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Theme" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/themes/{themeId}/confirm:
+    post:
+      tags: [tenant]
+      operationId: confirmTenantTheme
+      summary: |
+        Confirm a proposed theme (tenant admin). A title with it renames
+        the theme on the way in. Only a proposal can be confirmed: a
+        theme that is already confirmed, or one the tenant archived, is
+        refused with 409.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { name: themeId, in: path, required: true, schema: { type: string, minLength: 1 } }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TenantThemeConfirmRequest" }
+      responses:
+        "200":
+          description: The confirmed theme.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Theme" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: The theme is not proposed, so there is nothing to confirm.
+          content:
+            text/plain:
+              schema: { type: string }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/themes/{themeId}/archive:
+    post:
+      tags: [tenant]
+      operationId: archiveTenantTheme
+      summary: |
+        Archive a theme (tenant admin). The theme keeps its history and
+        its entries, and it carries nothing new.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { name: themeId, in: path, required: true, schema: { type: string, minLength: 1 } }
+      responses:
+        "200":
+          description: The archived theme.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Theme" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
   /api/tenants/{id}/repos:
     get:
       tags: [tenant]
@@ -4968,6 +5087,67 @@ components:
             Absent when the runner never reported one — the run
             predates the depth ladder, or its stats POST failed.
         recorded_at: { type: string, format: date-time }
+    ThemeState:
+      type: string
+      enum: [proposed, confirmed, archived]
+      description: |
+        Where a theme sits (BOOP-553). A proposed theme is waiting for the
+        tenant to confirm it, and it carries nothing: the foreman does not
+        group work into it and the learning runner does not accumulate
+        under it. A confirmed theme carries knowledge. An archived theme
+        keeps its history and carries nothing new.
+    Theme:
+      type: object
+      required: [id, title, state, entry_count, created_at, updated_at]
+      description: |
+        One product area (BOOP-553). The entry count is how much work is
+        grouped under the theme, and the change time is when the theme
+        last changed.
+      properties:
+        id: { type: string }
+        title: { type: string }
+        description: { type: string }
+        state: { $ref: "#/components/schemas/ThemeState" }
+        goal_id:
+          type: string
+          description: |
+            The goal the theme serves. The goals table lands with
+            BOOP-551, so nothing reads it yet.
+        entry_count: { type: integer, minimum: 0 }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    TenantThemesResponse:
+      type: object
+      required: [themes]
+      properties:
+        themes: { type: array, items: { $ref: "#/components/schemas/Theme" } }
+    TenantThemeCreateRequest:
+      type: object
+      additionalProperties: false
+      required: [title]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 120 }
+        description:
+          type: string
+          maxLength: 200
+          description: The one-line description of the product area.
+    TenantThemeRenameRequest:
+      type: object
+      additionalProperties: false
+      required: [title]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 120 }
+    TenantThemeConfirmRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 120
+          description: |
+            The theme's new name. Absent keeps the proposed name; present
+            renames the theme on the way in.
   responses:
     Unauthorized:
       description: Missing or invalid session.

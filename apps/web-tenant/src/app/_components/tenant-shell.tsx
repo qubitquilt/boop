@@ -36,6 +36,7 @@ const PRIMARY: NavLink[] = [
   { key: "prs", label: "Pull requests", href: "/prs" },
   { key: "runs", label: "Runs", href: "/runs" },
   { key: "reports", label: "Reports", href: "/reports" },
+  { key: "knowledge", label: "Knowledge", href: "/knowledge" },
   { key: "billing", label: "Billing", href: "/billing" },
 ];
 
