@@ -20,7 +20,7 @@
     "test:coverage": "bun test --coverage --coverage-reporter=lcov --coverage-dir coverage src/*.test.ts"
   },
   "devDependencies": {
-    "@redocly/cli": "^2.76.0",
+    "@redocly/cli": "^2.78.0",
     "openapi-typescript": "^7.13.0",
     "typescript": "^5.9.3"
   }
