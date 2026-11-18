@@ -31,25 +31,36 @@ export function runStartTime(run: {
 }
 
 /**
+ * The execution start is the real start, never the enqueue time. A run
+ * canceled or failed while still queued has an enqueue time and an end
+ * but no start; its wait is not execution time. Feed position and wait
+ * labels use runStartTime; runtime math uses this.
+ */
+export function runExecutionStart(run: {
+  started_at?: string | null;
+}): string | null {
+  return run.started_at ?? null;
+}
+
+/**
  * runDurationMs is the one duration derivation both list pages
  * share (BOOP-130): prefer the stamped duration_ms, fall back to
  * ended_at - started_at. The fallback is the shape
  * runs_post.go's comment documents and expects: the receiver
  * deliberately refuses to stamp duration_ms (QUB-113 / EH-003),
  * so a helper both pages call is what keeps them from drifting.
- * Null when the run has not ended (an in-flight review renders
- * a dash placeholder, not a running clock).
+ * Null when the run has not ended or never started. A queued run
+ * that ended without running has no execution duration, only a wait.
  */
 export function runDurationMs(run: {
   duration_ms?: number | null;
   started_at?: string | null;
-  enqueued_at?: string | null;
   ended_at?: string | null;
 }): number | null {
   if (typeof run.duration_ms === "number" && run.duration_ms > 0) {
     return run.duration_ms;
   }
-  const start = runStartTime(run);
+  const start = runExecutionStart(run);
   if (!run.ended_at || !start) return null;
   const ms = new Date(run.ended_at).getTime() - new Date(start).getTime();
   return Number.isFinite(ms) && ms >= 0 ? ms : null;

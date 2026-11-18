@@ -17,7 +17,7 @@ import type { CostRow } from "@boop/ui";
 import { fmtDuration } from "@boop/ui/lib/duration";
 import type { ReactNode } from "react";
 import { useNow } from "../../lib/use-now";
-import { runStartTime } from "../../lib/run-time";
+import { runExecutionStart, runStartTime } from "../../lib/run-time";
 
 // The run detail's own re-export: the live wrapper formats the
 // same durations this panel does.
@@ -38,7 +38,7 @@ type LensTelemetryRow = components["schemas"]["LensTelemetryRow"];
 export function runDurationMs(run: AdminRunWithDiagnostics): number | null {
   if (typeof run.duration_ms === "number" && run.duration_ms > 0) return run.duration_ms;
   const end = runEndMs(run);
-  const start = runStartTime(run);
+  const start = runExecutionStart(run);
   if (end == null || !start) return null;
   const ms = end - new Date(start).getTime();
   return Number.isFinite(ms) && ms >= 0 ? ms : null;
@@ -107,7 +107,7 @@ export function RunHeader({
     now != null &&
     (!run.last_heartbeat_at || now - new Date(run.last_heartbeat_at).getTime() > 90_000);
   const duration = runDurationMs(run);
-  const start = runStartTime(run);
+  const start = runExecutionStart(run);
 
   return (
     <Surface

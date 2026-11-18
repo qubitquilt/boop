@@ -5,7 +5,7 @@ import { fmtDuration } from "@boop/ui/lib/duration";
 import type { AdminRunsResponse } from "@boop/api-client/admin";
 import { useRouter } from "next/navigation";
 import { useNow } from "../../lib/use-now";
-import { runStartTime, waitedLabel } from "../../lib/run-time";
+import { runExecutionStart, runStartTime, waitedLabel } from "../../lib/run-time";
 
 // BOOP-133: the cross-tenant runs table. The tenant cell links into
 // the tenant page; the PR cell links to GitHub. A running row's
@@ -34,7 +34,7 @@ function runningAge(startedAt: string | null, now: number | null): string {
 // actually renders — without it a completed run reads "—".
 function runDurationMs(run: Run): number | null {
   if (typeof run.duration_ms === "number" && run.duration_ms > 0) return run.duration_ms;
-  const start = runStartTime(run);
+  const start = runExecutionStart(run);
   if (!run.ended_at || !start) return null;
   const ms = new Date(run.ended_at).getTime() - new Date(start).getTime();
   return Number.isFinite(ms) && ms >= 0 ? ms : null;
@@ -109,7 +109,7 @@ export function RunsTable({ runs, selectedId = null, onSelect }: RunsTableProps)
               return <span className="text-muted-foreground">{waitedLabel(r, now)}</span>;
             }
             if (r.status === "running") {
-              return <span className="text-muted-foreground">{runningAge(runStartTime(r), now)}</span>;
+              return <span className="text-muted-foreground">{runningAge(runExecutionStart(r), now)}</span>;
             }
             return "—";
           },

@@ -14,6 +14,18 @@ export function runStartTime(run: {
 }
 
 /**
+ * The execution start is the real start, never the enqueue time. A run
+ * that ends while still queued has an end and an enqueue time but no
+ * start; counting its wait as runtime mislabels queue time as execution.
+ * Feed position and wait labels use runStartTime; runtime math uses this.
+ */
+export function runExecutionStart(run: {
+  started_at?: string | null;
+}): string | null {
+  return run.started_at ?? null;
+}
+
+/**
  * waitedLabel turns a queued or parked run's enqueue time into the
  * elapsed wait the dashboard shows. Without enqueued_at it degrades
  * to a bare "waiting" — the distinction is the contract the tenant
