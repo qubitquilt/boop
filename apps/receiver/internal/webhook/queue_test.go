@@ -192,6 +192,56 @@ func TestBOOPQueue_LeaseAPIFailureIsNotQueued(t *testing.T) {
 	}
 }
 
+// A conflict on the claim says the Lease changed, not that someone
+// holds it. The Lease may still be free, and a free Lease is not
+// contention: a delivery parked against it would wait for a release
+// that never comes, because no Job holds it.
+//
+// The reactor makes the claim conflict once and leaves the Lease free,
+// which is exactly the case the sentinel must not claim.
+func TestBOOPQueue_AClaimConflictOnAFreeLeaseIsNotQueued(t *testing.T) {
+	h := newTestHandlerWithStoreAndKube(t)
+	h.cfg.JobImage = "ghcr.io/qubitquilt/boop-runner:dev"
+	ctx := context.Background()
+	seedQueueTenant(t, h)
+	seedQueueLease(t, h, "")
+	args := queueArgs(8, queueSHA8)
+
+	// The Lease is free. The first claim conflicts, and the Lease is
+	// still free when the acquire reads it again.
+	client := fake.NewSimpleClientset()
+	// Every claim conflicts. The Lease stays free, so the acquire
+	// retries until its budget runs out.
+	client.PrependReactor("update", "leases", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewConflict(
+			coordinationv1.Resource("leases"), queueLeaseName, errors.New("the lease changed"))
+	})
+	h.kube = client
+	if _, err := client.CoordinationV1().Leases("dev-tools").Create(ctx, &coordinationv1.Lease{
+		ObjectMeta: metav1.ObjectMeta{Name: queueLeaseName, Namespace: "dev-tools"},
+	}, metav1.CreateOptions{}); err != nil {
+		t.Fatalf("seed lease: %v", err)
+	}
+
+	// The acquire retries until its budget runs out. The bound is the
+	// production one: the webhook's own eight seconds, shortened so
+	// the test does not wait for it.
+	submitCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+
+	w := httptest.NewRecorder()
+	accepted, err := h.submitJob(submitCtx, w, args)
+	if err == nil {
+		t.Fatal("a claim conflict on a free Lease must fail the submission, not park it")
+	}
+	if accepted {
+		t.Error("a claim conflict on a free Lease must not run user-visible side effects")
+	}
+	if _, err := h.store.GetPendingReview(ctx, "acme", "boop", 8); err == nil {
+		t.Error("nothing may be parked: no holder will release a free Lease")
+	}
+}
+
 func TestBOOPQueue_AdmittedRunFlipsToRunning(t *testing.T) {
 	h := newTestHandlerWithStoreAndKube(t)
 	h.cfg.JobImage = "ghcr.io/qubitquilt/boop-runner:dev"

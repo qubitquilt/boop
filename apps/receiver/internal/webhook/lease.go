@@ -174,9 +174,32 @@ func AcquireLease(ctx context.Context, kube kubernetes.Interface, namespace, lea
 			out, err := client.Update(ctx, lease, metav1.UpdateOptions{})
 			if err != nil {
 				if apierrors.IsConflict(err) {
-					// Another holder claimed it
-					// between our Get and Update.
-					// Sleep and retry.
+					// The Lease changed between our Get and our
+					// Update. That is all a conflict says: the
+					// Lease may now be held by someone else, or it
+					// may still be free and only its bookkeeping
+					// moved. Only a holder is contention, so the
+					// Lease is read again before the wait decides.
+					held, herr := client.Get(ctx, leaseName, metav1.GetOptions{})
+					if herr != nil {
+						// The Lease could not be read, so who
+						// holds it is unknown. That is an API
+						// failure, not contention: it must not be
+						// queued, because a queued delivery with no
+						// holder would never drain.
+						return nil, fmt.Errorf("acquire lease %s: read after conflict: %w", leaseName, herr)
+					}
+					if held.Spec.HolderIdentity == nil || *held.Spec.HolderIdentity == "" {
+						// Still free. Nobody holds it, so this is
+						// not contention either; the wait below
+						// retries the claim.
+						if !sleepCtx(ctx, leaseAcquireBackoff) {
+							return nil, fmt.Errorf("acquire lease %s: still free after a claim conflict: %w", leaseName, ctx.Err())
+						}
+						continue
+					}
+					// Another holder claimed it between our Get
+					// and our Update. Sleep and retry.
 					if !sleepCtx(ctx, leaseAcquireBackoff) {
 						return nil, fmt.Errorf("%w: %w", errLeaseHeld, ctx.Err())
 					}
