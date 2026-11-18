@@ -442,3 +442,70 @@ test("a workflow goal halt round trips through the terminal status", () => {
   );
   assert.deepEqual(parseHaltReason(wire), reason);
 });
+
+test("outcome retries wait the definition's declared backoff", async () => {
+  for (const [backoff, expected] of [
+    ["none", [0]],
+    ["exponential", [1000]],
+  ] as const) {
+    const sleeps: number[] = [];
+    let bCalls = 0;
+    const decide = async (req: { state: unknown }) => {
+      const stage = (req.state as { stage?: string }).stage;
+      if (stage === "b") bCalls += 1;
+      // `b`'s first criterion is unmet; every other judgment passes.
+      const noul = stage === "b" && bCalls === 1 ? 0.1 : 0.99;
+      return {
+        answers: { outcome_0: { type: "noul", noul } },
+        usage: { input_tokens: 1, output_tokens: 1 },
+      };
+    };
+    const deps = recordingDeps({
+      sleep: async (ms: number) => {
+        sleeps.push(ms);
+      },
+      env: {
+        OPENROUTER_API_KEY: "test-key",
+        BOOP_DECISION_WORKFLOW_OUTCOME: "1",
+      },
+      decide,
+    });
+    const criterion = {
+      dimension: "context-readiness" as const,
+      primitive: "noul" as const,
+      question: "Did the stage finish?",
+    };
+    const definition: StageFields = {
+      stages: [
+        {
+          id: "a",
+          deliverable: "a-done",
+          retry: { attempts: 3, backoff: "none" },
+          outcome: [criterion],
+        },
+        {
+          id: "b",
+          deliverable: "b-done",
+          retry: { attempts: 3, backoff },
+          rewind_to: "a",
+          outcome: [criterion],
+        },
+      ],
+    };
+    const state: State = {
+      passed: [],
+      sub: {},
+      _subWorkflowOf: "sniff",
+      workflowDefinition: definition,
+    };
+    await runSubWorkflow(
+      [stub("a", []), stub("b", [])],
+      { ...fakeCtx } as Ctx,
+      deps as unknown as Deps,
+      {},
+      state,
+    );
+    assert.deepEqual(sleeps, expected, `${backoff}: outcome retry waits the declared curve`);
+    assert.equal(state.haltReason, undefined, `${backoff}: the retry succeeds`);
+  }
+});

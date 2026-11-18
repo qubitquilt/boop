@@ -1096,16 +1096,11 @@ async function walkStages(
     let stageOk = true;
     let stageErr: unknown;
     try {
-      await withRetry(
-        stage,
-        ctx,
-        stageDeps,
-        overrides,
-        state,
+      await withRetry(stage, ctx, stageDeps, overrides, state, {
         attemptScope,
-        stageSpan,
-        retryBudget?.(stage),
-      );
+        eventSpan: stageSpan,
+        budget: retryBudget?.(stage),
+      });
     } catch (err) {
       stageOk = false;
       stageErr = err;
@@ -1595,6 +1590,21 @@ export async function runSubWorkflow(
           },
         };
       }
+      // An outcome retry is a retry too: wait the definition's
+      // declared curve before re-running from the checkpoint, the
+      // same way a gate or run failure waits before its next attempt.
+      const backoff = definitionStageFields.retry?.backoff ?? "exponential";
+      const baseMs =
+        typeof deps.stageBackoffBaseMs === "number"
+          ? deps.stageBackoffBaseMs
+          : DEFAULT_BACKOFF_BASE_MS;
+      const capMs =
+        typeof deps.stageBackoffMaxMs === "number"
+          ? deps.stageBackoffMaxMs
+          : DEFAULT_BACKOFF_MAX_MS;
+      await (deps.sleep || defaultSleep)(
+        backoff === "none" ? 0 : backoffMs(spent, baseMs, capMs),
+      );
       return { rewindTo: checkpoint };
     },
   });
@@ -1623,12 +1633,18 @@ type RetryPolicy = {
 
 type StageRetryBudget = { attempts: number; backoff: "none" | "exponential" };
 
+/** The per-stage retry context, grouped so the call list stays short. */
+type RetryContext = {
+  attemptScope: string;
+  eventSpan?: EventSpan;
+  budget?: StageRetryBudget;
+};
+
 function retryPolicy(
   stage: Stage,
   deps: Deps,
   state: State,
-  attemptScope: string,
-  budget?: StageRetryBudget,
+  retry: Pick<RetryContext, "attemptScope" | "budget">,
 ): RetryPolicy {
   const maxAttempts =
     typeof deps.stageMaxAttempts === "number"
@@ -1642,15 +1658,15 @@ function retryPolicy(
     typeof deps.stageBackoffMaxMs === "number"
       ? deps.stageBackoffMaxMs
       : DEFAULT_BACKOFF_MAX_MS;
-  const key = stageKey(attemptScope, stage.id);
-  const backoff = budget?.backoff ?? "exponential";
+  const key = stageKey(retry.attemptScope, stage.id);
+  const backoff = retry.budget?.backoff ?? "exponential";
   // A definition's count is the ceiling, not a boolean. An injected
   // runner-wide ceiling (the test seam) still caps it, so the existing
   // suites keep their one-attempt failure paths.
   const definitionAttempts =
-    budget && typeof deps.stageMaxAttempts === "number"
-      ? Math.min(budget.attempts, deps.stageMaxAttempts)
-      : budget?.attempts;
+    retry.budget && typeof deps.stageMaxAttempts === "number"
+      ? Math.min(retry.budget.attempts, deps.stageMaxAttempts)
+      : retry.budget?.attempts;
   return {
     attempts: definitionAttempts ?? (stage.retryable ? maxAttempts : 1),
     key,
@@ -1739,17 +1755,13 @@ async function withRetry(
   deps: Deps,
   overrides: Overrides,
   state: State,
-  // BOOP-373: the scope the attempt count is keyed by. It is
-  // threaded in rather than read off a marker, so the key and the
-  // scope cannot disagree. A sub-workflow that runs without its host
-  // passes `UNSCOPED`, and its counts land under the unscoped scope
-  // — the run logs that, because the next pod looks under the host's
-  // key.
-  attemptScope: string,
-  eventSpan?: EventSpan,
-  budget?: StageRetryBudget,
+  // BOOP-373: the scope the attempt count is keyed by is threaded in
+  // rather than read off a marker, so the key and the scope cannot
+  // disagree. A sub-workflow without its host passes `UNSCOPED`, and
+  // its counts land under that key where the next pod looks.
+  retry: RetryContext,
 ): Promise<void> {
-  const policy = retryPolicy(stage, deps, state, attemptScope, budget);
+  const policy = retryPolicy(stage, deps, state, retry);
   // BOOP-373: the retry budget is durable. The count of the attempts
   // a stage already spent travels with the durable state, so a pod
   // death between two attempts does not hand the stage a fresh
@@ -1763,8 +1775,8 @@ async function withRetry(
   for (let attempt = policy.spent + 1; attempt <= policy.attempts; attempt++) {
     const pre = await stage.gate(state, ctx, deps);
     if (!pre.ok) {
-      if (attempt < policy.attempts) eventSpan?.transition("retrying");
-      const retry = await handleGateRejection(
+      if (attempt < policy.attempts) retry.eventSpan?.transition("retrying");
+      const shouldContinue = await handleGateRejection(
         stage,
         pre.reason,
         attempt,
@@ -1773,7 +1785,7 @@ async function withRetry(
         state,
         policy,
       );
-      if (!retry) return;
+      if (!shouldContinue) return;
       continue;
     }
 
@@ -1781,7 +1793,7 @@ async function withRetry(
       await stage.run(ctx, deps, overrides, state);
       return;
     } catch (err) {
-      if (attempt < policy.attempts && !isNonRetryable(err)) eventSpan?.transition("retrying");
+      if (attempt < policy.attempts && !isNonRetryable(err)) retry.eventSpan?.transition("retrying");
       await handleRunRejection(stage, err, attempt, ctx, deps, state, policy);
     }
   }

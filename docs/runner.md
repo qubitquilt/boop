@@ -2362,8 +2362,8 @@ off), against the criterion's threshold. The definition's `retry`
 count is the numeric ceiling for ordinary stage failures too, and
 its `backoff` curve is used between attempts; an injected runner-wide
 ceiling still caps the count. An unmet criterion spends one durable
-attempt and rewinds to the checkpoint named by `rewind_to`; an
-exhausted budget halts. A rewind clears the passed markers it
+attempt, waits the declared backoff and rewinds to the checkpoint
+named by `rewind_to`; an exhausted budget halts. A rewind clears the passed markers it
 repeats, and a halting stage is not left marked passed. The
 definition's `goal.criteria` are judged once the defined stages and
 the delivery stages are done, with the same backstop; an unmet goal
