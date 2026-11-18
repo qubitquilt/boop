@@ -106,19 +106,27 @@ Before creating anything for a ticket:
 
 ```sh
 # 0. The status helper — define it once per session.
-#    set_status <issue-number> "<Status option>" "status:<label>"
-#    Sets the project Status field and swaps the status label together.
+#    set_status <issue-number> "<Status option>"
+#    Sets the project Status field and rewrites the status label to
+#    match, in one call each. One argument, so the two cannot disagree.
 set_status() {
-  issue="$1"; value="$2"; label="$3"
+  issue="$1"; status="$2"
+  case "$status" in
+    "Todo")        label="status:to-do" ;;
+    "Next")        label="status:next" ;;
+    "In Progress") label="status:in-progress" ;;
+    "In Review")   label="status:in-review" ;;
+    "Done")        label="status:done" ;;
+    "Icebox")      label="status:icebox" ;;
+    *) echo "set_status: unknown status '$status'" >&2; return 2 ;;
+  esac
   gh project item-edit 3 --owner qubitquilt \
     --url "https://github.com/qubitquilt/boop/issues/$issue" \
-    --field "Status" --value "$value" || return 1
-  for old in status:to-do status:next status:in-progress \
-             status:in-review status:done status:icebox; do
-    [ "$old" = "$label" ] || \
-      gh issue edit "$issue" -R qubitquilt/boop --remove-label "$old"
-  done
-  gh issue edit "$issue" -R qubitquilt/boop --add-label "$label"
+    --field "Status" --value "$status" || return 1
+  gh api "repos/qubitquilt/boop/issues/$issue" --method PATCH --input - <<EOF
+{"labels": $(gh api "repos/qubitquilt/boop/issues/$issue" \
+  --jq "[.labels[].name | select(startswith(\"status:\")|not)] + [\"$label\"]")}
+EOF
 }
 
 # 1. Branch — must pre-exist; unset upstream so the branch doesn't track main
@@ -138,7 +146,7 @@ opencode api post /api/session/<id>/prompt -d "$(cat /tmp/opencode/body.json)"
 # 5. Link on the board
 gh issue comment <N> -R qubitquilt/boop \
   --body "Session <id> is implementing this in <worktree>"
-set_status <N> "In Progress" "status:in-progress"
+set_status <N> "In Progress"
 ```
 
 `set_status` is the helper from
@@ -482,7 +490,7 @@ not patience.
   exact checks and results, what did NOT run, and where any live-only exit
   criterion will be observed. Closing moves the Status field to `Done`
   but leaves the `status:*` label alone, so run
-  `set_status <N> "Done" "status:done"` after the close. Do not infer
+  `set_status <N> "Done"` after the close. Do not infer
   that work is complete from a merged PR alone. If production evidence
   is still required, keep the ticket `In Review` with the remaining
   evidence and owner named. Only after closeout, inspect
@@ -508,7 +516,7 @@ not patience.
 Close superseded tickets with an evidence comment (code line or landed
 PR). Sub-issue fragments close with their parent. Never delete tickets;
 a closed issue with a comment is the record. Close the issue **and**
-run `set_status <N> "Done" "status:done"`, so the field and the label
+run `set_status <N> "Done"`, so the field and the label
 agree. Board comments are the shared memory between sessions and
 orchestrators — link session ids, PR numbers, and merge commits there.
 

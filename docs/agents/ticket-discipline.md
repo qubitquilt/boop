@@ -131,30 +131,48 @@ closing an issue moves the field to `Done` and leaves the label alone.
 Move both, every time, or the board and the issue list disagree about
 which tickets are open.
 
-Use one helper for a status change. It sets the field, drops every
-other status label, and adds the new one:
+Use one helper for a status change. It takes the board option once
+and derives the label from it, so the two cannot be given values that
+disagree. It then rewrites the issue's whole label set in one call,
+keeping every non-status label and replacing the status one:
 
 ```sh
-# set_status <issue-number> "<Status option>" "status:<label>"
+# set_status <issue-number> "<Status option>"
 set_status() {
-  issue="$1"; value="$2"; label="$3"
+  issue="$1"; status="$2"
+  case "$status" in
+    "Todo")        label="status:to-do" ;;
+    "Next")        label="status:next" ;;
+    "In Progress") label="status:in-progress" ;;
+    "In Review")   label="status:in-review" ;;
+    "Done")        label="status:done" ;;
+    "Icebox")      label="status:icebox" ;;
+    *) echo "set_status: unknown status '$status'" >&2; return 2 ;;
+  esac
   gh project item-edit 3 --owner qubitquilt \
     --url "https://github.com/qubitquilt/boop/issues/$issue" \
-    --field "Status" --value "$value" || return 1
-  for old in status:to-do status:next status:in-progress \
-             status:in-review status:done status:icebox; do
-    [ "$old" = "$label" ] || \
-      gh issue edit "$issue" -R qubitquilt/boop --remove-label "$old"
-  done
-  gh issue edit "$issue" -R qubitquilt/boop --add-label "$label"
+    --field "Status" --value "$status" || return 1
+  gh api "repos/qubitquilt/boop/issues/$issue" --method PATCH --input - <<EOF
+{"labels": $(gh api "repos/qubitquilt/boop/issues/$issue" \
+  --jq "[.labels[].name | select(startswith(\"status:\")|not)] + [\"$label\"]")}
+EOF
 }
-
-set_status 422 "In Progress" "status:in-progress"
 ```
 
-Removing a label the issue does not carry is an error, so the loop
-skips the label it is about to add. `gh issue edit` prints the issue
-URL on success; ignore that line.
+Then call it with the issue number and the board option:
+
+```sh
+set_status 422 "In Progress"
+```
+
+An unknown status is rejected before anything is written, so a typo
+cannot leave the field and the label disagreeing.
+
+The label rewrite is one `PATCH` of the whole set, not a series of
+removals. `gh issue edit --remove-label` fails when the label does not
+exist in the repository, which under `set -e` would stop the helper
+before it added the new label and leave the issue with no status
+label at all. The `PATCH` cannot fail that way.
 
 Setting the fields directly:
 
@@ -294,7 +312,7 @@ fix the ticket, not the next reader's assumptions.
   label matches:
 
   ```sh
-  set_status <N> "Done" "status:done"
+  set_status <N> "Done"
   ```
 
   Reopening does not move the Status field back either, so a reopened
