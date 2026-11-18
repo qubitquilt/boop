@@ -3687,5 +3687,8 @@ test("run: an unmet workflow goal halts the production path", async () => {
     /workflow_halt code=workflow_goal_unmet dimension=ticket-completion met=0 total=1/,
     "the failed status carries the machine-readable halt",
   );
+  // The goal is judged only after all 32 defined sub-stages passed;
+  // a sub-stage count of one would still satisfy a timing-only check.
+  assert.equal(state.sub?.sniff?.length, 32);
   assert.ok(state.stageTiming && state.stageTiming.length > 0);
 });

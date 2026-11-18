@@ -1560,6 +1560,16 @@ export async function runSubWorkflow(
       });
       if (verdict.met) return;
 
+      // The body passed its gate, but the definition's criteria did
+      // not. Un-pass the stage BEFORE the durable write and the
+      // backoff wait: a pod that dies during either must resume with
+      // this stage still pending, not skip it as already passed.
+      if (macroId && Array.isArray(state.sub?.[macroId])) {
+        state.sub[macroId] = (state.sub[macroId] as string[]).filter(
+          (id) => id !== stage.id,
+        );
+      }
+
       // An unmet criterion spends one attempt of this stage's budget
       // and rewinds to the checkpoint, not to the stage start. The
       // count is durable, so a pod that dies between the two attempts
@@ -1572,14 +1582,6 @@ export async function runSubWorkflow(
       await spendAttempt(key, spent, ctx, deps, state);
       const checkpoint = definitionStageFields.rewind_to ?? "frozen-inputs";
       if (spent >= max) {
-        // The body passed its gate, but the definition's criteria did
-        // not. Do not leave a passed marker for a stage that halted:
-        // a resumed pod must re-run it rather than skip it.
-        if (macroId && Array.isArray(state.sub?.[macroId])) {
-          state.sub[macroId] = (state.sub[macroId] as string[]).filter(
-            (id) => id !== stage.id,
-          );
-        }
         return {
           halt: {
             code: "retry_budget_exhausted",

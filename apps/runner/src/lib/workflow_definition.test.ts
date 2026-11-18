@@ -506,6 +506,59 @@ test("outcome retries wait the definition's declared backoff", async () => {
       state,
     );
     assert.deepEqual(sleeps, expected, `${backoff}: outcome retry waits the declared curve`);
+    assert.equal(bCalls, 2, `${backoff}: the retried judgment actually ran`);
     assert.equal(state.haltReason, undefined, `${backoff}: the retry succeeds`);
   }
+});
+
+test("an unmet outcome is not marked passed during the backoff wait", async () => {
+  let state: State | undefined;
+  let markersAtSleep: string[] | undefined;
+  const deps = recordingDeps({
+    sleep: async () => {
+      // This is the state snapshot spendAttempt just persisted. A pod
+      // dying here must not resume with `a` marked passed.
+      markersAtSleep = [...(state?.sub?.sniff ?? [])];
+    },
+    env: {
+      OPENROUTER_API_KEY: "test-key",
+      BOOP_DECISION_WORKFLOW_OUTCOME: "1",
+    },
+    decide: async () => ({
+      answers: { outcome_0: { type: "noul", noul: 0.1 } },
+      usage: { input_tokens: 1, output_tokens: 1 },
+    }),
+  });
+  const criterion = {
+    dimension: "context-readiness" as const,
+    primitive: "noul" as const,
+    question: "Did the stage finish?",
+  };
+  const definition: StageFields = {
+    stages: [
+      {
+        id: "a",
+        deliverable: "a-done",
+        retry: { attempts: 2, backoff: "exponential" },
+        rewind_to: "frozen-inputs",
+        outcome: [criterion],
+      },
+    ],
+  };
+  state = {
+    passed: [],
+    sub: { sniff: [] },
+    _subWorkflowOf: "sniff",
+    workflowDefinition: definition,
+  };
+  await runSubWorkflow(
+    [stub("a", [])],
+    { ...fakeCtx } as Ctx,
+    deps as unknown as Deps,
+    {},
+    state,
+  );
+  assert.ok(markersAtSleep, "the backoff was awaited");
+  assert.equal(markersAtSleep.includes("a"), false);
+  assert.equal(state.sub?.sniff?.includes("a"), false);
 });
