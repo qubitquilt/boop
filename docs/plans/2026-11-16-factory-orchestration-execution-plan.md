@@ -150,18 +150,18 @@ credential boundary waits on the profile schema, and the two gVisor
 tickets wait on the node.
 
 - [ ] BOOP-522 — the run identity and migration 61
-- [ ] BOOP-523 — the DBOS client wiring and the `orchestrator_dbos`
+- [x] BOOP-523 — the DBOS client wiring and the `orchestrator_dbos`
       flag
 - [ ] BOOP-524 — `ReviewIntent` and the shared submit service
 - [ ] BOOP-535 — the definition schema and its contract test
 - [ ] BOOP-536 — the durable event log
-- [ ] BOOP-538 — the profile schema and one profile
+- [x] BOOP-538 — the profile schema and one profile
 - [ ] BOOP-552 — the criterion vocabulary and the tenant's threshold
       bounds
 - [ ] BOOP-553 — the theme model and its three states
 - [ ] BOOP-564 — the narrowed per-Job token (after BOOP-538)
-- [ ] BOOP-567 — the gVisor runtime class flag (after BOOP-566)
-- [ ] BOOP-568 — the gVisor compatibility script (after BOOP-566)
+- [x] BOOP-567 — the gVisor runtime class flag (after BOOP-566)
+- [x] BOOP-568 — the gVisor compatibility script (after BOOP-566)
 
 **Gate.** The identity format is in, the profile schema is in, the
 definition schema is in and its contract test passes, and the
@@ -171,8 +171,20 @@ off.
 **Started on 2026-11-16.** BOOP-538 landed: the `profiles` table, one
 profile (`review`, reproducing today's behaviour exactly), the
 receiver's resolution of it, and the profile's deadline and resource
-class overriding the Job builder's defaults. The rest of the wave is
-open.
+class overriding the Job builder's defaults.
+
+BOOP-523 landed the same day: `apps/receiver/internal/workflow` owns
+the DBOS context now — the system database URL, the application name,
+the pinned version (`phase1`), the `dbos` schema, the health probe
+and the drain. The receiver creates the context after the store and
+before the HTTP server starts, refuses to boot without a system
+database URL, and proves at boot that the system tables are in the
+receiver's own database. The flag is `BOOP_ORCHESTRATOR_DBOS=1`, off
+by default, and it is an environment variable rather than a
+`feature_flags` row: that table has no platform scope. The plan
+calls the flag `orchestrator_dbos`; the variable carries the
+receiver's `BOOP_` prefix like every other setting. The rest of the
+wave is open.
 
 ### Wave 2 — the identity's dependents, and the console's vocabulary
 
