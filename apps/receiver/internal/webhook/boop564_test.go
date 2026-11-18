@@ -795,3 +795,84 @@ func TestBOOP564_TheInitGitHubTokenSecretFailureRollsBackTheInitJob(t *testing.T
 		t.Errorf("init Jobs = %d, want 0 — the rollback deletes the Job the token was for", len(jobs.Items))
 	}
 }
+
+// BOOP-564 bounded retry (PR #1291 follow-ups F1, F2): one transient
+// mint failure recovers on the second call, returning that second
+// token; a persistent failure makes exactly two attempts and returns
+// an error; a canceled context ends the pause early and never makes
+// the second attempt. The paused duration is bounded so the test
+// does not pay the full 300ms per case.
+func TestBOOP564_MintRetryRecoversExhaustsAndRespectsCancellation(t *testing.T) {
+	profile := store.Profile{
+		Name:             store.ProfileReview,
+		TokenPermissions: map[string]string{"contents": "read", "metadata": "read", "issues": "write", "pull_requests": "write"},
+		RepositoryScope:  "repo",
+	}
+
+	t.Run("recovers on the second attempt", func(t *testing.T) {
+		calls := 0
+		h := &Handler{
+			logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
+			jobTokenMinter: func(ctx context.Context, installationID int64, permissions map[string]string, repositories []string) (string, error) {
+				calls++
+				if calls == 1 {
+					return "", fmt.Errorf("transient GitHub error")
+				}
+				return "token-from-second-attempt", nil
+			},
+		}
+		token, err := h.mintJobInstallationToken(context.Background(), 999, profile, "boop")
+		if err != nil {
+			t.Fatalf("mint: %v, want a successful retry", err)
+		}
+		if token != "token-from-second-attempt" {
+			t.Errorf("token = %q, want the second attempt's token", token)
+		}
+		if calls != 2 {
+			t.Errorf("mint calls = %d, want exactly 2", calls)
+		}
+	})
+
+	t.Run("exhausts after two attempts", func(t *testing.T) {
+		calls := 0
+		h := &Handler{
+			logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
+			jobTokenMinter: func(ctx context.Context, installationID int64, permissions map[string]string, repositories []string) (string, error) {
+				calls++
+				return "", fmt.Errorf("persistent GitHub error")
+			},
+		}
+		if _, err := h.mintJobInstallationToken(context.Background(), 999, profile, "boop"); err == nil {
+			t.Fatal("mint error = nil, want the persistent failure surfaced")
+		}
+		if calls != 2 {
+			t.Errorf("mint calls = %d, want exactly 2 (bounded retry, no loop)", calls)
+		}
+	})
+
+	t.Run("canceled context ends the pause early", func(t *testing.T) {
+		// Cancel while the first attempt is in flight, so the
+		// context-aware timer sees the cancellation instead of
+		// sleeping out the full pause (F1).
+		ctx, cancel := context.WithCancel(context.Background())
+		calls := 0
+		h := &Handler{
+			logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
+			jobTokenMinter: func(ctx context.Context, installationID int64, permissions map[string]string, repositories []string) (string, error) {
+				calls++
+				cancel()
+				return "", fmt.Errorf("transient GitHub error")
+			},
+		}
+		start := time.Now()
+		if _, err := h.mintJobInstallationToken(ctx, 999, profile, "boop"); err == nil {
+			t.Fatal("mint error = nil, want the canceled context surfaced")
+		}
+		if calls != 1 {
+			t.Errorf("mint calls = %d, want 1 — cancellation must stop the retry", calls)
+		}
+		if elapsed := time.Since(start); elapsed >= mintRetryPause {
+			t.Errorf("mint took %v, want a cancellation-aware pause shorter than %v", elapsed, mintRetryPause)
+		}
+	})
+}

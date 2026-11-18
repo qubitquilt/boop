@@ -3513,7 +3513,10 @@ the next `git checkout -B boop-review` into a conflict.
   lives in the fork, so the push would land on the base repository's
   same-named branch instead of the PR's — fork PRs are refused before
   any git write (the per-Job token is repository-scoped to the base
-  repository and cannot reach the fork anyway).
+  repository and cannot reach the fork anyway). An unresolvable head
+  repository (a deleted source repo — GitHub returns `head.repo:
+null`) is refused for the same reason: an unknown push target is
+  never assumed to be the base repository.
 - **Skip paths — one comment shape, three reasons.** Race (the
   branch moved; `@BoopPr review` restarts), over-bounds (the
   structured cap reason quoted verbatim), permission (push 414 —

@@ -177,10 +177,13 @@ async function discardWorkingTree(
 // repository the Job cloned: a push to `refs/heads/<name>` from
 // `origin` would create or update a same-named branch in the BASE
 // repository instead of the PR's fork branch. The resolution also
-// reports the head repository; a fork PR is refused before any git
-// write (BOOP-565), and the per-Job token cannot reach the fork
-// anyway (it is repository-scoped to the base repository).
-type HeadResolution = { ref: string; fork: boolean; headRepository: string | null };
+// reports the head repository; anything other than a verified
+// same-repository head PR is refused before any git write (BOOP-565):
+// a fork's head is out of the per-Job token's scope anyway, and an
+// absent or null head.repo (the source repository was deleted)
+// leaves the push target unknown — never assume it is the base
+// repository.
+type HeadResolution = { ref: string; repository: "same" | "fork" | "unknown"; headRepository: string | null };
 
 async function resolveHeadRef(
   ctx: Ctx,
@@ -203,17 +206,16 @@ async function resolveHeadRef(
   if (typeof ref !== "string" || !isSafeFixBranch(ref)) return null;
   // The PR's head repository is set by GitHub, not by the author —
   // a fork's full_name never equals the base repository's. An absent
-  // head.repo (a wire shape the real API always returns) reads as
-  // same-repository; GitHub cannot make it absent for a fork PR.
+  // or null head.repo (GitHub returns null when the source
+  // repository is deleted) leaves the push target unknown; a head
+  // repository that cannot be named is refused, never assumed to be
+  // the base repository.
   const headRepo = head?.repo;
-  if (headRepo && typeof headRepo.full_name === "string") {
-    const sameRepo = headRepo.full_name.toLowerCase() === `${ctx.prOwner}/${ctx.prRepo}`.toLowerCase();
-    if (!sameRepo) {
-      return { ref, fork: true, headRepository: headRepo.full_name };
-    }
-    return { ref, fork: false, headRepository: headRepo.full_name };
+  if (headRepo === null || headRepo === undefined || typeof headRepo.full_name !== "string") {
+    return { ref, repository: "unknown", headRepository: null };
   }
-  return { ref, fork: false, headRepository: null };
+  const sameRepo = headRepo.full_name.toLowerCase() === `${ctx.prOwner}/${ctx.prRepo}`.toLowerCase();
+  return { ref, repository: sameRepo ? "same" : "fork", headRepository: headRepo.full_name };
 }
 
 export function buildFixCommitMessage(report: AutofixReport): string {
@@ -413,17 +415,30 @@ export async function shipAutoFix(
     await discardWorkingTree(deps, ctx, repoDir, false);
     return;
   }
-  if (head.fork) {
-    // Fork PRs: the fix push would land on the base repository's
-    // same-named branch instead of the PR's fork branch, which is
-    // never what the run intended — and the repository-scoped token
-    // cannot push to the fork anyway. The terminal status fix row
-    // shows this reason; no comment is posted (forks are a normal
-    // outcome, not an error).
-    deps.log("autofix", "fork PR: the fix push targets the PR's head repository; not shipping", {
+  if (head.repository !== "same") {
+    if (head.repository === "fork") {
+      // Fork PRs: the fix push would land on the base repository's
+      // same-named branch instead of the PR's fork branch, which is
+      // never what the run intended — and the repository-scoped token
+      // cannot push to the fork anyway. The terminal status fix row
+      // shows this reason; no comment is posted (forks are a normal
+      // outcome, not an error).
+      deps.log("autofix", "fork PR: the fix push targets the PR's head repository; not shipping", {
+        head_repository: head.headRepository,
+      });
+      report.skip = { kind: "unverified", reason: "fork_pr: the fix push targets the PR's head repository; not shipping" };
+      await discardWorkingTree(deps, ctx, repoDir, false);
+      return;
+    }
+    // Unresolvable head repository (e.g. the source repository was
+    // deleted — GitHub returns head.repo: null): the push target is
+    // unknown, so refuse to ship rather than assume the base
+    // repository. Fail closed, the same posture as an unverifiable
+    // tree.
+    deps.errlog("autofix", "could not determine the PR's head repository; not shipping", {
       head_repository: head.headRepository,
     });
-    report.skip = { kind: "unverified", reason: "fork_pr: the fix push targets the PR's head repository; not shipping" };
+    report.skip = { kind: "unverified", reason: "head_repository_unresolvable: the PR's head repository could not be determined; not shipping" };
     await discardWorkingTree(deps, ctx, repoDir, false);
     return;
   }

@@ -32,7 +32,7 @@ import type { Ctx, Deps, OctokitLike, State } from "../types.ts";
 
 const execAsync = promisify(realExecFile);
 
-function fakeOctokit(args: { headRef?: string; headRepo?: string; pushFails?: never } = {}): {
+function fakeOctokit(args: { headRef?: string; headRepo?: string | null; pushFails?: never } = {}): {
   octokit: OctokitLike;
   calls: { createComment: Array<{ body: string }>; pullsGet: number };
 } {
@@ -48,7 +48,8 @@ function fakeOctokit(args: { headRef?: string; headRepo?: string; pushFails?: ne
       pulls: {
         get: async () => {
           calls.pullsGet++;
-          return { data: { head: { ref: args.headRef ?? "patch-1", ...(args.headRepo ? { repo: { full_name: args.headRepo } } : {}) } } };
+          const repo = args.headRepo === undefined ? "o/r" : args.headRepo;
+          return { data: { head: { ref: args.headRef ?? "patch-1", ...(repo === null ? {} : { repo: { full_name: repo } }) } } };
         },
       },
     },
@@ -491,5 +492,29 @@ test("ship: a fork PR is refused; no push, no comment, fork_pr reason", async ()
   );
   assert.equal(calls.createComment.length, 0, "forks are a normal outcome; no comment");
   assert.match(report.skip?.reason ?? "", /^fork_pr:/);
+  assert.equal(report.pushed, undefined);
+});
+
+test("ship: an unresolvable head repository is refused; no push, no comment, unresolvable reason", async () => {
+  // GitHub returns head.repo: null when a PR's source repository is
+  // deleted. The push target is then unknown, so the ship step
+  // refuses rather than assuming the base repository.
+  const git = fakeGit({});
+  const { octokit, calls } = fakeOctokit({ headRef: "patch-1", headRepo: null });
+  const state = { findings: [], octokit };
+  const report = verifiedReport();
+  await shipAutoFix(
+    makeCtx({}),
+    makeDeps(git.fn),
+    state as never,
+    report,
+  );
+  assert.equal(
+    git.calls.filter((c) => c.startsWith("push")).length,
+    0,
+    "no push argv when the head repository cannot be determined",
+  );
+  assert.equal(calls.createComment.length, 0, "no comment for an unresolvable head repository");
+  assert.match(report.skip?.reason ?? "", /^head_repository_unresolvable:/);
   assert.equal(report.pushed, undefined);
 });

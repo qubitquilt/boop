@@ -23,6 +23,11 @@ import (
 // profile does not exist.
 var ErrUnknownProfile = store.ErrUnknownProfile
 
+// mintRetryPause is the wait between the two installation-token
+// mint attempts. It is a context-aware timer, not a bare Sleep, so a
+// canceled or timed-out webhook stops waiting immediately.
+const mintRetryPause = 300 * time.Millisecond
+
 // resolveProfile reads the profile the Job is built for. An empty name
 // is the review profile: today every Job the receiver creates is a
 // review.
@@ -149,7 +154,18 @@ func (h *Handler) mintJobInstallationToken(ctx context.Context, installationID i
 	}
 	h.logger.Warn("retrying the installation token mint",
 		"installation", installationID, "err", err)
-	time.Sleep(300 * time.Millisecond)
+	// Context-aware pause: a canceled webhook ends the wait early
+	// instead of holding its handler goroutine for the full interval,
+	// and a burst of transient failures cannot pile up handlers on a
+	// plain time.Sleep. A cancellation during the pause is itself a
+	// failed mint — the caller fails the submission closed.
+	timer := time.NewTimer(mintRetryPause)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+	case <-ctx.Done():
+		return "", fmt.Errorf("mint installation token: %w", ctx.Err())
+	}
 	token, err = mint()
 	if err != nil {
 		return "", fmt.Errorf("mint installation token: %w", err)
