@@ -10,6 +10,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -19,7 +20,11 @@ import (
 
 	batchv1 "k8s.io/api/batch/v1"
 	coordinationv1 "k8s.io/api/coordination/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 
 	boopgithub "github.com/michaelruelas/boop-receiver/internal/github"
 	"github.com/michaelruelas/boop-receiver/internal/store"
@@ -151,6 +156,39 @@ func TestBOOPQueue_LeaseContentionAcksQueuedAndKeepsRunPending(t *testing.T) {
 	}
 	if pending.HeadSHA != queueSHA8 {
 		t.Errorf("pending head = %q, want %q", pending.HeadSHA, queueSHA8)
+	}
+}
+
+// A broken Lease API is not contention. Nothing holds the repo, so no
+// terminal Job will ever release the Lease and a parked delivery would
+// never drain. The submission has to fail loudly instead.
+func TestBOOPQueue_LeaseAPIFailureIsNotQueued(t *testing.T) {
+	h := newTestHandlerWithStoreAndKube(t)
+	h.cfg.JobImage = "ghcr.io/qubitquilt/boop-runner:dev"
+	ctx := context.Background()
+	seedQueueTenant(t, h)
+	seedQueueLease(t, h, "boop-acme-boop-another-review")
+	// The Lease API fails. Nothing holds the repo.
+	broken := fake.NewSimpleClientset()
+	broken.PrependReactor("get", "leases", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewInternalError(errors.New("apiserver is down"))
+	})
+	h.kube = broken
+	args := queueArgs(8, queueSHA8)
+
+	w := httptest.NewRecorder()
+	accepted, err := h.submitJob(ctx, w, args)
+	if err == nil {
+		t.Fatal("a Lease API failure must fail the submission, not park it")
+	}
+	if accepted {
+		t.Error("a Lease API failure must not run user-visible side effects")
+	}
+	if w.Code != http.StatusInternalServerError {
+		t.Errorf("status = %d, want 500 so GitHub retries; body=%s", w.Code, w.Body.String())
+	}
+	if _, err := h.store.GetPendingReview(ctx, "acme", "boop", 8); err == nil {
+		t.Error("nothing may be parked: no terminal Job will release the Lease")
 	}
 }
 

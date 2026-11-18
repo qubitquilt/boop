@@ -360,6 +360,13 @@ queue for Lease-contended submissions. When `submitJobCore` cannot
 acquire the repo Lease within the webhook context and the submission
 is a normal `pull_request` review, it parks one row (newest head per
 PR), writes the `runs` row as `pending`, and returns `outcomeQueued`.
+
+Only a busy Lease is queued. The acquire wraps every "another holder
+has this Lease" error in the `errLeaseHeld` sentinel, and the submit
+path queues on that sentinel alone. A Lease API failure is not
+contention: nothing holds the repo, so no terminal Job will ever
+release the Lease and a parked row would never drain. That failure
+stays a 500 so GitHub retries, and the review is not lost.
 `writeAck` answers HTTP 202 with `status: "queued"`, so GitHub stops
 redelivering and the old 500 + redelivery backlog is gone. A queued
 submission runs no user-visible side effects (no reaction). The run

@@ -178,7 +178,7 @@ func AcquireLease(ctx context.Context, kube kubernetes.Interface, namespace, lea
 					// between our Get and Update.
 					// Sleep and retry.
 					if !sleepCtx(ctx, leaseAcquireBackoff) {
-						return nil, ctx.Err()
+						return nil, fmt.Errorf("%w: %w", errLeaseHeld, ctx.Err())
 					}
 					continue
 				}
@@ -188,11 +188,11 @@ func AcquireLease(ctx context.Context, kube kubernetes.Interface, namespace, lea
 		}
 		// Held by someone else. Wait + retry.
 		if time.Now().After(deadline) {
-			return nil, fmt.Errorf("acquire lease %s: still held by %q after %s",
-				leaseName, *lease.Spec.HolderIdentity, leaseAcquireMaxWait)
+			return nil, fmt.Errorf("%w: acquire lease %s: still held by %q after %s",
+				errLeaseHeld, leaseName, *lease.Spec.HolderIdentity, leaseAcquireMaxWait)
 		}
 		if !sleepCtx(ctx, leaseAcquireBackoff) {
-			return nil, ctx.Err()
+			return nil, fmt.Errorf("%w: %w", errLeaseHeld, ctx.Err())
 		}
 	}
 }
@@ -300,6 +300,22 @@ func ReleaseLease(ctx context.Context, kube kubernetes.Interface, namespace, lea
 // Tests use errors.Is with the apierrors.IsNotFound check
 // on the underlying error.
 var errLeaseNotProvisioned = errors.New("lease not provisioned")
+
+// errLeaseHeld is the sentinel wrapped into every error that
+// means "another holder has this Lease". It is the difference
+// between a busy Lease and a broken Lease API, and the submit
+// path has to tell them apart: a busy Lease is a contention the
+// durable queue can absorb, while a broken API is a failure the
+// caller must retry.
+//
+// Without the sentinel every acquire failure looked like
+// contention. A transient API error parked the delivery, the
+// reconciler had no terminal Job to release the Lease from, and
+// the review was never started.
+//
+// The sentinel is intentionally not exported, the same way
+// errLeaseNotProvisioned is not.
+var errLeaseHeld = errors.New("lease held by another holder")
 
 // errLeaseStaleRelease is wrapped into the stale-release
 // error: the Lease's holder is a different Job than the

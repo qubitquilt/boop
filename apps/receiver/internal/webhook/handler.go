@@ -2620,13 +2620,32 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		if err != nil {
 			if errors.Is(err, errLeaseNotProvisioned) {
 				h.logger.Info("lease not provisioned; falling back to legacy work volume", "delivery", args.delivery, "lease", leaseName, "job", jobName)
-			} else if queued, qerr := h.queueContendedSubmission(ctx, args, tenantID, leaseName); qerr == nil && queued {
-				// The delivery is durably parked in pr_pending_reviews.
-				// Ack 202 so GitHub stops retrying; the reconciler
-				// dispatches one queued PR when the Lease frees.
-				return submitJobResult{Outcome: outcomeQueued, JobName: jobName, Detail: leaseName}, nil
-			} else {
+			} else if errors.Is(err, errLeaseHeld) {
+				// Real contention: another holder has the repo's
+				// Lease. The delivery is durably parked in
+				// pr_pending_reviews and acknowledged with 202 so
+				// GitHub stops retrying; the reconciler dispatches
+				// one queued PR when the Lease frees.
+				//
+				// Only a held Lease reaches this branch. A Lease
+				// API failure is not contention: nothing holds the
+				// Lease, so no terminal Job will ever release it
+				// and the parked row would never drain. That
+				// failure has to stay a 500 so GitHub retries.
+				queued, qerr := h.queueContendedSubmission(ctx, args, tenantID, leaseName)
+				if qerr == nil && queued {
+					return submitJobResult{Outcome: outcomeQueued, JobName: jobName, Detail: leaseName}, nil
+				}
 				h.logger.Warn("waiting on lease failed", "delivery", args.delivery, "lease", leaseName, "job", jobName, "err", err)
+				return res, fmt.Errorf("acquire lease: %w", err)
+			} else {
+				// The Lease API failed, not the Lease being busy.
+				// Nothing is holding the repo, so the queue cannot
+				// drain this delivery: the reconciler only starts a
+				// queued PR after a terminal Job releases the
+				// Lease, and no Job exists. Fail loudly and let
+				// GitHub retry instead of losing the review.
+				h.logger.Error("lease api error; not queueing", "delivery", args.delivery, "lease", leaseName, "job", jobName, "err", err)
 				return res, fmt.Errorf("acquire lease: %w", err)
 			}
 		} else {
