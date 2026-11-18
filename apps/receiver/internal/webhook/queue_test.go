@@ -88,7 +88,6 @@ func queueArgs(number int, sha string) submitJobArgs {
 		reason:           "pull_request.opened",
 		triggeredBy:      "alice",
 		installationID:   12345,
-		reviewNumber:     1,
 		verifiedTenantID: "acme",
 	}
 }
