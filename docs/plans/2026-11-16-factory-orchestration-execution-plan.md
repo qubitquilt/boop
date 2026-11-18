@@ -292,14 +292,14 @@ they change the same table. The console's vocabulary work lands here
 because it is independent of the engine and the console is what the
 tenant sees.
 
-- [ ] BOOP-539 — the run status grows `queued` and `parked`
+- [x] BOOP-539 — the run status grows `queued` and `parked`
 - [ ] BOOP-559 — the run anchors to a subject
-- [ ] BOOP-533 — the runner-side interpreter
+- [x] BOOP-533 — the runner-side interpreter
 - [ ] BOOP-537 — the `issues` trigger
 - [ ] BOOP-540 — the live timeline's three-valued contract
 - [ ] BOOP-541 — the operator queue
 - [ ] BOOP-546 — the run's own life as a strip
-- [ ] BOOP-547 — the runs feed keeps a queued run in view
+- [x] BOOP-547 — the runs feed keeps a queued run in view
 - [ ] BOOP-548 — the profile is a named thing on the run
 - [ ] BOOP-549 — the ticket ledger and the adoption flow
 - [ ] BOOP-555 — the knowledge entry and its provenance
