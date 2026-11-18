@@ -18,7 +18,6 @@ package webhook
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"strconv"
@@ -97,6 +96,36 @@ func (h *Handler) queueContendedSubmission(ctx context.Context, intent ReviewInt
 	return true, nil
 }
 
+// closePendingRunIfPending closes a run row, but only if it is still
+// pending. It returns true when the row was canceled. Used when a
+// submission wrote a pending row and then could not proceed: the row
+// would otherwise sit pending for the tenant's whole retention window.
+// A run in any other state is left alone — it reached a terminal state
+// and rewriting it as canceled would clobber a real outcome.
+func (h *Handler) closePendingRunIfPending(ctx context.Context, runID, reason string) bool {
+	if h.store == nil {
+		return false
+	}
+	run, err := h.store.GetRun(ctx, runID)
+	if err != nil {
+		if !errors.Is(err, store.ErrUnknownRun) {
+			h.logger.Warn("queue: read run to close", "run", runID, "err", err)
+		}
+		return false
+	}
+	if run.Status != store.StatusPending {
+		return false
+	}
+	now := time.Now().UTC()
+	if _, err := h.store.UpdateRunStatus(ctx, runID, store.StatusCanceled, &now, nil, reason); err != nil {
+		if !errors.Is(err, store.ErrUnknownRun) {
+			h.logger.Warn("queue: close pending run", "run", runID, "err", err)
+		}
+		return false
+	}
+	return true
+}
+
 // closeSupersededParkedRun closes the run row of a parked
 // submission whose pull request moved to a new head before the
 // drain started it.
@@ -111,20 +140,18 @@ func (h *Handler) queueContendedSubmission(ctx context.Context, intent ReviewInt
 // The row is closed with the repo's existing vocabulary: the status
 // becomes canceled, the error says why, and the lineage pointer
 // names the run that replaced it.
-func (h *Handler) closeSupersededParkedRun(ctx context.Context, owner, repo string, prNumber int, parkedSHA, newRunID string) {
+func (h *Handler) closeSupersededParkedRun(ctx context.Context, tenantID, owner, repo string, prNumber int, parkedSHA, newRunID string) {
 	if h.store == nil {
 		return
 	}
-	priorID := store.BuildJobName(owner, repo, prNumber, parkedSHA)
-	now := time.Now().UTC()
-	if _, err := h.store.UpdateRunStatus(ctx, priorID, store.StatusCanceled, &now, nil,
-		"canceled: the pull request moved to a newer head before the queued review started"); err != nil {
-		if !errors.Is(err, store.ErrUnknownRun) {
-			h.logger.Warn("queue: close superseded parked run", "owner", owner, "repo", repo, "pr", prNumber, "run", priorID, "err", err)
-		}
+	priorID := store.BuildJobName(reviewIdentity(tenantID, owner, repo, prNumber, parkedSHA, 0))
+	if !h.closePendingRunIfPending(ctx, priorID,
+		"canceled: the pull request moved to a newer head before the queued review started") {
+		// Not pending (terminal, or already gone): nothing to
+		// close, and linking a completed run is misleading.
 		return
 	}
-	if err := h.store.SetSupersededBy(ctx, priorID, newRunID); err != nil && !errors.Is(err, sql.ErrNoRows) {
+	if err := h.store.SetSupersededBy(ctx, priorID, newRunID); err != nil && !errors.Is(err, store.ErrUnknownRun) {
 		h.logger.Warn("queue: link superseded parked run", "owner", owner, "repo", repo, "pr", prNumber, "run", priorID, "superseded_by", newRunID, "err", err)
 	}
 	h.logger.Info("closed superseded parked run",
@@ -205,7 +232,7 @@ func (h *Handler) drainQueuedReviewForRepo(ctx context.Context, job *batchv1.Job
 			// review, so it would sit pending forever. Close it and
 			// point it at the run that replaces it.
 			if head != p.HeadSHA {
-				h.closeSupersededParkedRun(ctx, owner, repo, p.PRNumber, p.HeadSHA, res.JobName)
+				h.closeSupersededParkedRun(ctx, p.TenantID, owner, repo, p.PRNumber, p.HeadSHA, res.JobName)
 			}
 			h.logger.Info("dispatched queued review",
 				"owner", owner, "repo", repo, "pr", p.PRNumber,
