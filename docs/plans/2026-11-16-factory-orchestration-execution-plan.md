@@ -134,13 +134,17 @@ product's own primitives in CI. The RuntimeClass exists and renders;
 the node that accepts the shim does not, and that install is a
 maintainer session (see [operations.md](../operations.md#gvisor-node-install-boop-566)).
 
-The board carries the same record: BOOP-521, BOOP-532, BOOP-538,
-BOOP-543, BOOP-544, BOOP-545, BOOP-566, BOOP-567 and BOOP-568 are
-`in-review`, each with a comment naming what landed and what ran. A
-ticket moves to `done` when its change is merged, so the nine wait
-there. The three gVisor tickets carry one more line in their comments:
-no node accepts the shim yet, so the install and the measurement it
-produces stay a maintainer session.
+The board carries the same record. BOOP-521, BOOP-532, BOOP-538,
+BOOP-543, BOOP-544 and BOOP-545 are `done`: their changes are merged
+(#1256, #1257, #1258, #1088, #1254, #1255) and each issue carries a
+comment naming the pull request and the validation that ran.
+
+The three gVisor tickets are `in-progress`, not `done`. Their code
+landed (#1259, #1260, #1261) and the manifests, the flag and the
+script are in the repository, but their exit criteria did not run: no
+node accepts the shim yet, so the install and the measurement it
+produces stay a maintainer session. A ticket is `done` when its exit
+criterion ran, not when its code merged.
 
 ### Wave 1 — the foundations
 
