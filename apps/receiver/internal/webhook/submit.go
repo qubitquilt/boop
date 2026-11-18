@@ -417,6 +417,14 @@ func (h *Handler) resolveIntentFromPriorRun(ctx context.Context, prior store.Run
 		ReviewMaxDepth: h.reviewMaxDepthForTenant(ctx, prior.TenantID),
 		// BOOP-309: the diff-size routing table.
 		ModelRoutingJSON: h.cfg.ModelRoutingJSON,
+		// BOOP-566 / BOOP-567: the isolation. The re-run path
+		// builds its own intent, so without these the re-run's Job
+		// would carry no runtime class and no node selection, and a
+		// re-run would quietly drop the sandbox the original review
+		// ran under while the flag is on. Both stay empty unless
+		// the flag is on, so a default install is unchanged.
+		RuntimeClass: h.cfg.Isolation.RuntimeClass,
+		NodeSelector: h.cfg.Isolation.NodeSelector,
 	}
 
 	// BOOP-524: the review number is resolved once, from the
