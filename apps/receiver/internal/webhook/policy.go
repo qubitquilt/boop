@@ -38,13 +38,18 @@ import (
 //     because a review without a dispatch menu cannot run.
 //
 // The empty-skill-set gate needs the tenant's inline configuration,
-// and the submit service needs the same documents, so the submit
-// service resolves the configuration once and hands it here.
+// so it is a gate of its own: checkEmptySkillSet. The submit service
+// runs the gates here first, reads the configuration only once they
+// have passed, and then runs that one gate.
+//
+// The split is what keeps the read after the gates. The gates here
+// answer without the configuration, so a request the pause,
+// allow-list or budget gate refuses never reads the tenant's row.
 //
 // The skip-review-label gate is not here: it is a property of the
 // delivery, and the delivery's handler answers it before it asks for
 // a review at all.
-func (h *Handler) checkReviewGates(ctx context.Context, intent ReviewIntent, labels []string, inline *tenantInline) (submitJobResult, error) {
+func (h *Handler) checkReviewGates(ctx context.Context, intent ReviewIntent, labels []string) (submitJobResult, error) {
 	res := submitJobResult{}
 
 	// The skip-review label: a pull request that carries it is not
@@ -99,14 +104,27 @@ func (h *Handler) checkReviewGates(ctx context.Context, intent ReviewIntent, lab
 		h.logger.Info("monthly budget cap hit", "delivery", intent.DeliveryID, "tenant", intent.TenantID, "reason", reason, "reset_at", resetAt.Format(time.RFC3339))
 		return res, nil
 	}
-	if inline != nil && inline.SkillsJSON != "" {
-		var resolved struct {
-			Skills []json.RawMessage `json:"skills"`
-			Quota  int               `json:"quota"`
-		}
-		if err := json.Unmarshal([]byte(inline.SkillsJSON), &resolved); err == nil && len(resolved.Skills) == 0 {
-			return res, errEmptySkillSet
-		}
-	}
 	return res, nil
+}
+
+// checkEmptySkillSet is the BOOP-49 D7 gate: a resolved set that is
+// empty (every eligible skill disabled, or the allow-list excludes
+// everything) is a 422, because a review without a dispatch menu
+// cannot run.
+//
+// It is separate from the other gates because it is the one gate that
+// needs the tenant's inline configuration. The caller reads the
+// configuration once the other gates have passed and hands it here.
+func checkEmptySkillSet(inline *tenantInline) error {
+	if inline == nil || inline.SkillsJSON == "" {
+		return nil
+	}
+	var resolved struct {
+		Skills []json.RawMessage `json:"skills"`
+		Quota  int               `json:"quota"`
+	}
+	if err := json.Unmarshal([]byte(inline.SkillsJSON), &resolved); err == nil && len(resolved.Skills) == 0 {
+		return errEmptySkillSet
+	}
+	return nil
 }

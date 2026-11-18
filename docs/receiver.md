@@ -718,11 +718,17 @@ pod starts (BOOP-16).
 they run before anything is submitted: a refused review writes no run
 row and creates no Job. Each gate keeps its current answer — the
 pause (a paused tenant is refused with no reset time, an unverifiable
-pause fails closed), the allowed repositories, the monthly budget,
-the skip-review label and the empty skill set. They live in
-`internal/webhook/policy.go`, not beside the intent: whether a review
-may run changes on its own schedule, and the intent's wire shape does
-not change with it.
+pause fails closed), the allowed repositories, the monthly budget
+and the skip-review label. They live in `internal/webhook/policy.go`,
+not beside the intent: whether a review may run changes on its own
+schedule, and the intent's wire shape does not change with it.
+
+The empty skill set is the one gate of that step that needs the
+tenant's configuration, so it is a gate of its own
+(`checkEmptySkillSet`) and runs after the configuration is read. That
+is the order the configuration read has always had: the gates answer
+first, so a request the pause, the allow-list or the budget gate
+refuses never reads the tenant's configuration row.
 
 **The review number** is resolved once, from the coordinate
 (`tenant_id`, `owner`, `repo`, `pr_number`): the first review of a
@@ -734,6 +740,12 @@ the data layer there are no runs to count, so the count comes from the
 pull request's own comments: the source the receiver used before the
 coordinate count existed, so a store-disabled install keeps numbering
 its reviews the way it did instead of answering 1 for every review.
+
+A run that is resumed keeps the number its row already carries. A
+submit that wrote its run row and then failed to create its Job is
+retried, and the retry resumes the same run: counting the row the
+first attempt wrote would answer a second review number for a run
+that is the pull request's first.
 
 Two consequences of the unification are worth naming:
 

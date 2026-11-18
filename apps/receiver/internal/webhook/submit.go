@@ -218,6 +218,23 @@ func (h *Handler) resolveIntentFromDelivery(ctx context.Context, args submitJobA
 	// the ack names the run the delivery would have created.
 	res.JobName = intent.JobName()
 
+	// The predicate gates. They run before anything is submitted,
+	// and each of them keeps the answer it has today.
+	//
+	// They run before the tenant's configuration is read, so a
+	// request the pause, allow-list or budget gate refuses never
+	// reads that row. That is the order the gates have always run
+	// in, and the order the configuration read's own comment
+	// describes.
+	gate, gerr := h.checkReviewGates(ctx, intent, args.labels)
+	if gerr != nil {
+		return resolvedIntent{}, res, gerr
+	}
+	if gate.Outcome != outcomeAccepted {
+		gate.JobName = intent.JobName()
+		return resolvedIntent{}, gate, nil
+	}
+
 	// BOOP-30: per-tenant config inline. The ticket's
 	// "last thing the handler does before submitJob" —
 	// after the policy gates so a refused review never
@@ -227,15 +244,11 @@ func (h *Handler) resolveIntentFromDelivery(ctx context.Context, args submitJobA
 	// the runner uses its built-in defaults.
 	inline := h.resolveTenantConfigInline(ctx, tenantID)
 
-	// The predicate gates. They run before anything is submitted,
-	// and each of them keeps the answer it has today.
-	gate, gerr := h.checkReviewGates(ctx, intent, args.labels, inline)
-	if gerr != nil {
-		return resolvedIntent{}, res, gerr
-	}
-	if gate.Outcome != outcomeAccepted {
-		gate.JobName = intent.JobName()
-		return resolvedIntent{}, gate, nil
+	// The one gate that needs the configuration the read above just
+	// fetched. A resolved set with nothing in it is a 422: the
+	// review cannot run without a dispatch menu.
+	if serr := checkEmptySkillSet(inline); serr != nil {
+		return resolvedIntent{}, res, serr
 	}
 
 	// BOOP-15: tenant PVC lookup. The receiver resolves
@@ -293,6 +306,18 @@ func (h *Handler) resolveIntentFromDelivery(ctx context.Context, args submitJobA
 			// run's state.
 			return resolvedIntent{}, res, fmt.Errorf("prior run lookup: %w", err)
 		}
+		if err == nil && !runAllowsRerun(prior.Status) {
+			// The run row exists and is not terminal: this submit
+			// resumes it. The row already carries the review number
+			// it was given, so the resumed run keeps that number.
+			//
+			// Without this the count below would include the row
+			// this very submit wrote, and the retry would answer a
+			// different number than the first attempt did: a run
+			// that failed to create its Job would be reviewed as
+			// the pull request's second review.
+			intent.ReviewNumber = prior.ReviewNumber
+		}
 		if err == nil && runAllowsRerun(prior.Status) {
 			if !intent.ExplicitRerun {
 				h.logger.Info("duplicate submit, canonical run already terminal",
@@ -324,11 +349,16 @@ func (h *Handler) resolveIntentFromDelivery(ctx context.Context, args submitJobA
 	// BOOP-524: the review number is resolved once, from the
 	// coordinate. It is the attempt dimension of the pull request:
 	// the first review of a pull request is 1.
-	reviewNumber, rerr := h.resolveReviewNumber(ctx, h.issueClient(args.installationID), tenantID, args.owner, args.repo, args.number)
-	if rerr != nil {
-		return resolvedIntent{}, res, rerr
+	//
+	// A resumed run keeps the number its row already carries, so
+	// the number is resolved only when there is no row to resume.
+	if intent.ReviewNumber == 0 {
+		reviewNumber, rerr := h.resolveReviewNumber(ctx, h.issueClient(args.installationID), tenantID, args.owner, args.repo, args.number)
+		if rerr != nil {
+			return resolvedIntent{}, res, rerr
+		}
+		intent.ReviewNumber = reviewNumber
 	}
-	intent.ReviewNumber = reviewNumber
 
 	res.JobName = intent.JobName()
 	res.ParentRunID = intent.ParentRunID

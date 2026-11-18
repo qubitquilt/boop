@@ -92,6 +92,133 @@ func TestBOOP524_TheIntentResolvesFromADelivery(t *testing.T) {
 	}
 }
 
+// A request the pause gate refuses must not read the tenant's
+// configuration row. The gates answer without the configuration, so
+// the read happens after them: a refused request does no work it does
+// not need, and the configuration read's own comment says so.
+//
+// The read is made observable by counting the scans of the
+// configuration table: a refused request must leave that counter
+// where it was.
+func TestBOOP524_ARefusedRequestDoesNotReadTheTenantConfiguration(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+	upsertSeedTenantForHooks(t, st, "acme")
+	kube := kubefake.NewSimpleClientset()
+	h := newSubmitCoreTestHandler(st, kube)
+
+	// The tenant is paused, so the pause gate refuses it.
+	if err := st.PauseTenant(ctx, "acme", true); err != nil {
+		t.Fatalf("pause the tenant: %v", err)
+	}
+
+	// Hold the configuration table under a lock that any read of it
+	// would wait on. The pause gate reads the tenants table, so it
+	// is unaffected; a read of the configuration would block until
+	// the context ran out.
+	lockConn, err := st.DB().Conn(ctx)
+	if err != nil {
+		t.Fatalf("take a connection: %v", err)
+	}
+	defer lockConn.Close()
+	if _, err := lockConn.ExecContext(ctx, `BEGIN`); err != nil {
+		t.Fatalf("begin the lock transaction: %v", err)
+	}
+	if _, err := lockConn.ExecContext(ctx, `LOCK TABLE tenant_config IN ACCESS EXCLUSIVE MODE`); err != nil {
+		t.Fatalf("lock the configuration table: %v", err)
+	}
+
+	// A context with a budget: a blocking read would spend it.
+	readCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+
+	resolved, res, err := h.resolveIntentFromDelivery(readCtx, submitJobArgs{
+		delivery:          "delivery-boop-524",
+		owner:             "acme",
+		repo:              "boop",
+		number:            7,
+		headSHA:           "aaaaaaa",
+		baseRef:           "main",
+		reason:            "pull_request.opened",
+		installationID:    12345,
+		triggeredBy:       "alice",
+		triggeredByUserID: 4242,
+		verifiedTenantID:  "acme",
+	})
+	if err != nil {
+		t.Fatalf("resolveIntentFromDelivery: %v", err)
+	}
+	if res.Outcome != outcomeRateLimited || res.ResetReason != "tenant_paused" {
+		t.Fatalf("outcome = %v, reason = %q; want rate limited tenant_paused", res.Outcome, res.ResetReason)
+	}
+	// The refused request carries no configuration: it never read it.
+	if resolved.Inline != nil {
+		t.Errorf("the refused request read the tenant configuration: %+v", resolved.Inline)
+	}
+	// And the read never happened: the context still has its budget,
+	// so nothing waited on the lock the read would have blocked on.
+	if readCtx.Err() != nil {
+		t.Errorf("the refused request waited on the configuration table: %v", readCtx.Err())
+	}
+}
+
+// A submit that wrote its run row but failed to create its Job is
+// retried by GitHub. The retry resumes the same run, so it must
+// answer the same review number: the row the first attempt wrote is
+// the row the retry counts, and without care the retry answers the
+// pull request's second review for a run that is its first.
+func TestBOOP524_AResumedRunKeepsItsReviewNumber(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+	upsertSeedTenantForHooks(t, st, "acme")
+	kube := kubefake.NewSimpleClientset()
+	h := newSubmitCoreTestHandler(st, kube)
+
+	args := submitJobArgs{
+		delivery:          "delivery-boop-524",
+		owner:             "acme",
+		repo:              "boop",
+		number:            7,
+		headSHA:           "aaaaaaa",
+		baseRef:           "main",
+		reason:            "pull_request.opened",
+		installationID:    12345,
+		triggeredBy:       "alice",
+		triggeredByUserID: 4242,
+		verifiedTenantID:  "acme",
+	}
+
+	// The first attempt: the run row is written, then the Job
+	// creation fails and the delivery is retried.
+	if _, err := st.UpsertRun(ctx, store.Run{
+		ID:             reviewJobName("acme", "acme", "boop", 7, "aaaaaaa", 0),
+		TenantID:       "acme",
+		Owner:          "acme",
+		Repo:           "boop",
+		PRNumber:       7,
+		CommitSHA:      "aaaaaaa",
+		BaseRef:        "main",
+		ReviewNumber:   1,
+		InstallationID: 12345,
+		Status:         store.StatusPending,
+		StartedAt:      time.Now().UTC(),
+		Facet:          store.ProfileReview,
+	}); err != nil {
+		t.Fatalf("seed the run row: %v", err)
+	}
+
+	resolved, res, err := h.resolveIntentFromDelivery(ctx, args)
+	if err != nil {
+		t.Fatalf("resolveIntentFromDelivery: %v", err)
+	}
+	if res.Outcome != outcomeAccepted {
+		t.Fatalf("outcome = %v, want accepted", res.Outcome)
+	}
+	if got := resolved.Intent.ReviewNumber; got != 1 {
+		t.Errorf("review number = %d, want 1 (the resumed run keeps the number its row carries)", got)
+	}
+}
+
 // The intent an on-demand request resolves.
 func TestBOOP524_TheIntentResolvesFromAnOnDemandRequest(t *testing.T) {
 	ctx := context.Background()

@@ -56,9 +56,33 @@ func TestBOOP524_TheRerunKeepsWhatThePriorReviewCarried(t *testing.T) {
 	}
 	if _, err := st.UpsertPR(ctx, store.PR{
 		TenantID: "acme", Owner: "acme", Repo: "boop", PRNumber: 7,
-		HeadSHA: "aaaaaaa", State: "open", TriggeredByUserID: 4242,
+		HeadSHA: "aaaaaaa", State: "open",
 	}); err != nil {
 		t.Fatalf("seed the pull request: %v", err)
+	}
+	// The attribution is stamped with the store's own call. The
+	// upsert above writes it only on insert, and the run's own write
+	// creates the row first, so this is how the receiver records it.
+	if err := st.MarkPRTriggeredBy(ctx, "acme", "acme", "boop", 7, 4242, "alice"); err != nil {
+		t.Fatalf("mark the pull request's trigger: %v", err)
+	}
+
+	// Two feature flags that tell the cohorts apart. A flag is in
+	// for a bucket when its rollout is above that bucket, so:
+	//
+	//   - cohort_probe, rollout 1: in for bucket 0 only.
+	//   - always_on, rollout 100: in for every bucket.
+	//
+	// User 4242 is bucket 42, so the re-run must carry the first as
+	// absent and the second as on. A re-run that resolved the flags
+	// for bucket 0 would carry the first as on.
+	for _, f := range []store.FeatureFlag{
+		{TenantID: "acme", FlagKey: "cohort_probe", Enabled: true, RolloutPct: 1},
+		{TenantID: "acme", FlagKey: "always_on", Enabled: true, RolloutPct: 100},
+	} {
+		if _, err := st.UpsertFeatureFlag(ctx, f); err != nil {
+			t.Fatalf("seed the feature flag %q: %v", f.FlagKey, err)
+		}
 	}
 
 	// The tenant's stored provider: the re-run carries the tenant's
@@ -103,11 +127,25 @@ func TestBOOP524_TheRerunKeepsWhatThePriorReviewCarried(t *testing.T) {
 	// The cohort: the feature flags are resolved for the user who
 	// triggered the original review, so the re-run lands in the
 	// same rollout (BOOP-31).
-	flags := map[string]any{}
+	//
+	// The flag's value is asserted, not just its shape: a flag that
+	// is in for the original user's bucket and out for bucket 0
+	// tells the two cohorts apart. A re-run that resolved the flags
+	// for the wrong cohort would carry the flag as off.
+	flags := map[string]bool{}
 	if raw := env["BOOP_FEATURE_FLAGS_JSON"]; raw != "" {
 		if err := json.Unmarshal([]byte(raw), &flags); err != nil {
 			t.Errorf("the feature flags are not JSON: %q", raw)
 		}
+	}
+	// The flags were resolved at all.
+	if !flags["always_on"] {
+		t.Errorf("the always-on flag is not in the re-run's flags: %v", flags)
+	}
+	// And the cohort-sensitive one is out, which is what says the
+	// re-run landed in bucket 42 and not in bucket 0.
+	if flags["cohort_probe"] {
+		t.Errorf("the cohort flag is on: the re-run resolved the flags for bucket 0, not the original user's cohort (bucket %d)", 4242%100)
 	}
 	// The provider: the re-run carries the tenant's stored provider
 	// profile. The profile is resolved by the submit service from the
