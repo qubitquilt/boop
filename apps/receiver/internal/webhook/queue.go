@@ -69,7 +69,13 @@ func (h *Handler) queueContendedSubmission(ctx context.Context, args submitJobAr
 		return false, err
 	}
 	h.logger.Info("queued review on lease contention",
-		"delivery", args.delivery, "lease", leaseName, "job", store.BuildJobName(args.owner, args.repo, args.number, args.headSHA),
+		"delivery", args.delivery, "lease", leaseName, "job", store.BuildJobName(store.JobIdentity{
+			TenantID: tenantID,
+			Owner:    args.owner,
+			Repo:     args.repo,
+			Anchor:   strconv.Itoa(args.number),
+			SHA:      args.headSHA,
+		}),
 		"pr", fmt.Sprintf("%s/%s#%d", args.owner, args.repo, args.number), "sha", args.headSHA)
 	return true, nil
 }
@@ -98,7 +104,11 @@ func (h *Handler) drainQueuedReviewForRepo(ctx context.Context, job *batchv1.Job
 		settledPR = n
 	}
 	for _, p := range pending {
-		if p.PRNumber == settledPR || activePRs[store.BuildJobName(owner, repo, p.PRNumber, "")] {
+		if p.PRNumber == settledPR || activePRs[store.BuildJobName(store.JobIdentity{
+			Owner:  owner,
+			Repo:   repo,
+			Anchor: strconv.Itoa(p.PRNumber),
+		})] {
 			continue
 		}
 		client := h.ghClient.ClientFor(p.InstallationID)

@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -88,6 +89,19 @@ func queueArgs(number int, sha string) submitJobArgs {
 	}
 }
 
+// queueJobName is the run id of a queued review of PR number on the test
+// repository. The identity is a struct now, so the test names the same
+// coordinates the receiver does.
+func queueJobName(number int, sha string) string {
+	return store.BuildJobName(store.JobIdentity{
+		TenantID: "acme",
+		Owner:    "acme",
+		Repo:     "boop",
+		Anchor:   strconv.Itoa(number),
+		SHA:      sha,
+	})
+}
+
 func TestBOOPQueue_LeaseContentionAcksQueuedAndKeepsRunPending(t *testing.T) {
 	h := newTestHandlerWithStoreAndKube(t)
 	h.cfg.JobImage = "ghcr.io/qubitquilt/boop-runner:dev"
@@ -123,7 +137,7 @@ func TestBOOPQueue_LeaseContentionAcksQueuedAndKeepsRunPending(t *testing.T) {
 	if len(jobs.Items) != 0 {
 		t.Fatalf("jobs = %d, want 0", len(jobs.Items))
 	}
-	run, err := h.store.GetRun(ctx, store.BuildJobName("acme", "boop", 8, queueSHA8))
+	run, err := h.store.GetRun(ctx, queueJobName(8, queueSHA8))
 	if err != nil {
 		t.Fatalf("run row: %v", err)
 	}
@@ -221,7 +235,7 @@ func seedQueuedPR(t *testing.T, h *Handler, number int, sha string) {
 }
 
 func settledQueueJob() *batchv1.Job {
-	j := activeReviewJob("acme", "boop", 7, queueOldSHA)
+	j := activeReviewJob("acme", "acme", "boop", 7, queueOldSHA)
 	j.Status = batchv1.JobStatus{Succeeded: 1}
 	return j
 }
@@ -248,7 +262,7 @@ func TestBOOPQueue_DrainStartsOneOldestPR(t *testing.T) {
 	if len(jobs.Items) != 1 {
 		t.Fatalf("jobs = %d, want exactly one dispatch", len(jobs.Items))
 	}
-	want := store.BuildJobName("acme", "boop", 8, queueSHA8)
+	want := queueJobName(8, queueSHA8)
 	if jobs.Items[0].Name != want {
 		t.Errorf("job = %q, want %q (oldest queued PR)", jobs.Items[0].Name, want)
 	}
@@ -278,7 +292,7 @@ func TestBOOPQueue_DrainUsesCurrentHead(t *testing.T) {
 	if len(jobs.Items) != 1 {
 		t.Fatalf("jobs = %d, want 1", len(jobs.Items))
 	}
-	want := store.BuildJobName("acme", "boop", 8, queueSHA8New)
+	want := queueJobName(8, queueSHA8New)
 	if jobs.Items[0].Name != want {
 		t.Errorf("job = %q, want the current head %q", jobs.Items[0].Name, want)
 	}
@@ -299,7 +313,7 @@ func TestBOOPQueue_DrainDefersWhenRepoHasALiveReview(t *testing.T) {
 	// The reconciler never calls the drain while a Job for the repo
 	// is active; pin that precondition directly here.
 	active := map[string]bool{
-		store.BuildJobName("acme", "boop", 8, ""): true,
+		queueJobName(8, ""): true,
 	}
 	h.drainQueuedReviewForRepo(ctx, settledQueueJob(), "acme", "boop", active)
 
