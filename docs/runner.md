@@ -2358,9 +2358,16 @@ executor registry: it still owns every gate and run body, so the
 existing workflow suite is the parity bar. Each stage's outcome
 criteria are evaluated deterministically first (the compiled gate's
 verdict), Jev second (`BOOP_DECISION_WORKFLOW_OUTCOME=1`, default
-off), against the criterion's threshold. An unmet criterion spends
-one durable attempt and rewinds to the checkpoint named by
-`rewind_to`; an exhausted budget halts.
+off), against the criterion's threshold. The definition's `retry`
+count is the numeric ceiling for ordinary stage failures too, and
+its `backoff` curve is used between attempts; an injected runner-wide
+ceiling still caps the count. An unmet criterion spends one durable
+attempt and rewinds to the checkpoint named by `rewind_to`; an
+exhausted budget halts. A rewind clears the passed markers it
+repeats, and a halting stage is not left marked passed. The
+definition's `goal.criteria` are judged once the defined stages and
+the delivery stages are done, with the same backstop; an unmet goal
+halts with its own reason.
 
 A halt or refusal is written to the terminal status as a
 machine-readable reason, not prose. The wire shape is the existing
@@ -2373,8 +2380,9 @@ workflow_halt code=<code> <field>=<value> ...
 with a closed code set: `definition_digest_mismatch` (expected,
 actual), `definition_input_incomplete` (missing),
 `definition_unreadable` (path), `definition_invalid` (detail),
-`unknown_definition_stage` (stage) and `retry_budget_exhausted`
-(stage, spent, max, checkpoint). For example:
+`unknown_definition_stage` (stage), `workflow_goal_unmet` (dimension,
+met, total) and `retry_budget_exhausted` (stage, spent, max,
+checkpoint). For example:
 
 ```
 workflow_halt code=retry_budget_exhausted stage=narrate spent=3 max=3 checkpoint=gather

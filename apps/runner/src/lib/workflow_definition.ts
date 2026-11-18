@@ -70,6 +70,12 @@ export type WorkflowHaltReason =
   | { code: "definition_invalid"; detail: string }
   | { code: "unknown_definition_stage"; stage: string }
   | {
+      code: "workflow_goal_unmet";
+      dimension: string;
+      met: number;
+      total: number;
+    }
+  | {
       code: "retry_budget_exhausted";
       stage: string;
       spent: number;
@@ -118,6 +124,13 @@ export function formatHaltReason(reason: WorkflowHaltReason): string {
       break;
     case "unknown_definition_stage":
       fields = [["stage", reason.stage]];
+      break;
+    case "workflow_goal_unmet":
+      fields = [
+        ["dimension", reason.dimension],
+        ["met", reason.met],
+        ["total", reason.total],
+      ];
       break;
     case "retry_budget_exhausted":
       fields = [
@@ -174,6 +187,12 @@ export function parseHaltReason(value: string | null | undefined): WorkflowHaltR
       return { code, detail: text("detail") };
     case "unknown_definition_stage":
       return { code, stage: text("stage") };
+    case "workflow_goal_unmet": {
+      const met = count("met");
+      const total = count("total");
+      if (met === null || total === null) return null;
+      return { code, dimension: text("dimension"), met, total };
+    }
     case "retry_budget_exhausted": {
       const spent = count("spent");
       const max = count("max");
@@ -291,6 +310,34 @@ export function definitionStage(
   id: string,
 ): DefinitionStage | undefined {
   return definition.stages.find((stage) => stage.id === id);
+}
+
+/**
+ * Judge the workflow's declared goal once the defined stages are done.
+ *
+ * The local verdict here is a real observable fact: the walk reached
+ * its end with every stage passing. With Jev off that is the verdict;
+ * with the switch on, the goal criteria can override it.
+ */
+export async function evaluateWorkflowGoal(
+  definition: StageFields,
+  ctx: Ctx,
+  deps: Deps,
+): Promise<{ met: boolean; verdicts: CriterionVerdict[] }> {
+  const criteria = definition.goal?.criteria;
+  if (!criteria || criteria.length === 0) return { met: true, verdicts: [] };
+  return evaluateStageOutcome(
+    { id: "goal", deliverable: "workflow-goal", outcome: criteria },
+    definition.goal?.threshold,
+    {
+      stageId: "goal",
+      intent: "complete the workflow's declared goal",
+      outcome: "every defined stage passed",
+      deterministicMet: true,
+    },
+    ctx,
+    deps,
+  );
 }
 
 /** The stage outcome facts the criteria judge. */

@@ -142,6 +142,7 @@ import { ensureAttemptInputBound } from "./attempt.ts";
 import {
   definitionStage,
   evaluateStageOutcome,
+  evaluateWorkflowGoal,
   formatHaltReason,
   parseHaltReason,
   type WorkflowHaltReason,
@@ -897,6 +898,15 @@ type WalkStagesConfig = {
   ) => void | Promise<void | { rewindTo?: string; halt?: WorkflowHaltReason }>;
   /** A stage the interpreter rewound past, so its passed marker can go. */
   onRewind?: (rewound: readonly Stage[]) => void;
+  /**
+   * A definition's numeric retry budget for a stage. The compiled
+   * `retryable` flag only says whether a stage has a budget; the
+   * definition carries how many attempts and which backoff curve.
+   * Returning undefined keeps the compiled runner-wide policy.
+   */
+  retryBudget?: (
+    stage: Stage,
+  ) => { attempts: number; backoff: "none" | "exponential" } | undefined;
   // BOOP-373: the scope the attempt count is keyed by. It has three
   // values: the empty string for a macro stage, the macro stage's id
   // for a sub-stage, and `UNSCOPED` for a sub-workflow that ran
@@ -1038,6 +1048,7 @@ async function walkStages(
     onEnd = async () => {},
     onPass = () => {},
     onRewind = () => {},
+    retryBudget,
     attemptScope,
     cascadeFrom,
     rebuildInherited = false,
@@ -1085,7 +1096,16 @@ async function walkStages(
     let stageOk = true;
     let stageErr: unknown;
     try {
-      await withRetry(stage, ctx, stageDeps, overrides, state, attemptScope, stageSpan);
+      await withRetry(
+        stage,
+        ctx,
+        stageDeps,
+        overrides,
+        state,
+        attemptScope,
+        stageSpan,
+        retryBudget?.(stage),
+      );
     } catch (err) {
       stageOk = false;
       stageErr = err;
@@ -1187,7 +1207,7 @@ export async function runStages(
     return state;
   }
   const macroCascadeFrom = macroCascadeStage(retrigger);
-  await walkStages(STAGES, ctx, deps, overrides, state, {
+  const macroWalk = await walkStages(STAGES, ctx, deps, overrides, state, {
     // BOOP-373: a macro stage's attempt count is keyed by its own
     // id; the scope is empty.
     attemptScope: "",
@@ -1294,6 +1314,33 @@ export async function runStages(
       await onStagePassed(stage.id, state);
     },
   });
+  // BOOP-533: the definition's goal is judged at the workflow's
+  // completion point, after the macro stages that deliver it. The
+  // local verdict is "every defined stage passed"; Jev can override
+  // it through the same backstop the stage criteria use.
+  if (
+    state.workflowDefinition &&
+    "ok" in macroWalk &&
+    !state.parseFailed
+  ) {
+    const goal = await evaluateWorkflowGoal(state.workflowDefinition, ctx, deps);
+    if (!goal.met) {
+      const unmet = goal.verdicts.find((verdict) => !verdict.met);
+      const halt: WorkflowHaltReason = {
+        code: "workflow_goal_unmet",
+        dimension: unmet?.dimension ?? "unknown",
+        met: goal.verdicts.filter((verdict) => verdict.met).length,
+        total: goal.verdicts.length,
+      };
+      state.haltReason = halt;
+      state.failureReason = formatHaltReason(halt);
+      state.parseFailed = true;
+      deps.errlog("workflow", "the workflow goal was not met", {
+        reason: state.failureReason,
+      });
+      await deps.postStatus("failed", state.failureReason);
+    }
+  }
   return state;
 }
 
@@ -1330,13 +1377,13 @@ export async function runSubWorkflow(
       await deps.postStatus("failed", state.failureReason);
       return;
     }
-    walkList = definition.stages.map((candidate) => {
-      const compiled = stages.find((stage) => stage.id === candidate.id)!;
-      const attempts = candidate.retry?.attempts;
-      return attempts === undefined
-        ? compiled
-        : { ...compiled, retryable: attempts > 1 };
-    });
+    // Order comes from the definition; the compiled stage keeps its
+    // own gate, body and retryable flag. The definition's numeric
+    // budget is passed to the retry policy below, not flattened into
+    // a boolean here — `attempts: 2` and `attempts: 3` must differ.
+    walkList = definition.stages.map(
+      (candidate) => stages.find((stage) => stage.id === candidate.id)!,
+    );
   }
   // The host scope, derived once. The guard and the scope arguments
   // read this one value, so they cannot disagree about what a
@@ -1384,6 +1431,21 @@ export async function runSubWorkflow(
         (id) => !ids.has(id),
       );
     },
+    // BOOP-533: carry the definition's exact count and backoff into
+    // the compiled retry policy. Compiled stages without a definition
+    // keep the runner-wide limit and exponential curve.
+    retryBudget: definition
+      ? (stage) => {
+          const retry = definitionStage(definition, stage.id)?.retry;
+          if (!retry?.attempts && !retry?.backoff) return undefined;
+          return {
+            attempts:
+              retry?.attempts ??
+              (stage.retryable ? DEFAULT_MAX_ATTEMPTS : 1),
+            backoff: retry?.backoff ?? "exponential",
+          };
+        }
+      : undefined,
     // BOOP-373: a sub-stage's attempt count is keyed by the macro
     // stage it lives in, the same key the durable state uses. A
     // missing host is logged above and keys under the unscoped
@@ -1483,6 +1545,13 @@ export async function runSubWorkflow(
           stageId: stage.id,
           intent: stage.description,
           outcome: stage.output,
+          // The local verdict IS the compiled gate's acceptance:
+          // onPass runs only after the gate passed and the body
+          // returned, so a stage that reached this point is met
+          // locally. The semantic question is Jev's job, and Jev
+          // is off by default to keep parity with the compiled
+          // walk. `backstopMet` lets a Jev answer override either
+          // way when the switch is on.
           deterministicMet: true,
         },
         ctx,
@@ -1508,6 +1577,14 @@ export async function runSubWorkflow(
       await spendAttempt(key, spent, ctx, deps, state);
       const checkpoint = definitionStageFields.rewind_to ?? "frozen-inputs";
       if (spent >= max) {
+        // The body passed its gate, but the definition's criteria did
+        // not. Do not leave a passed marker for a stage that halted:
+        // a resumed pod must re-run it rather than skip it.
+        if (macroId && Array.isArray(state.sub?.[macroId])) {
+          state.sub[macroId] = (state.sub[macroId] as string[]).filter(
+            (id) => id !== stage.id,
+          );
+        }
         return {
           halt: {
             code: "retry_budget_exhausted",
@@ -1537,14 +1614,22 @@ export async function runSubWorkflow(
 
 type RetryPolicy = {
   attempts: number;
-  baseMs: number;
-  capMs: number;
   key: string;
   spent: number;
   sleep: (ms: number) => Promise<unknown>;
+  /** The wait before the next attempt: the definition's curve, or the runner's. */
+  delay: (attempt: number) => number;
 };
 
-function retryPolicy(stage: Stage, deps: Deps, state: State, attemptScope: string): RetryPolicy {
+type StageRetryBudget = { attempts: number; backoff: "none" | "exponential" };
+
+function retryPolicy(
+  stage: Stage,
+  deps: Deps,
+  state: State,
+  attemptScope: string,
+  budget?: StageRetryBudget,
+): RetryPolicy {
   const maxAttempts =
     typeof deps.stageMaxAttempts === "number"
       ? deps.stageMaxAttempts
@@ -1558,13 +1643,21 @@ function retryPolicy(stage: Stage, deps: Deps, state: State, attemptScope: strin
       ? deps.stageBackoffMaxMs
       : DEFAULT_BACKOFF_MAX_MS;
   const key = stageKey(attemptScope, stage.id);
+  const backoff = budget?.backoff ?? "exponential";
+  // A definition's count is the ceiling, not a boolean. An injected
+  // runner-wide ceiling (the test seam) still caps it, so the existing
+  // suites keep their one-attempt failure paths.
+  const definitionAttempts =
+    budget && typeof deps.stageMaxAttempts === "number"
+      ? Math.min(budget.attempts, deps.stageMaxAttempts)
+      : budget?.attempts;
   return {
-    attempts: stage.retryable ? maxAttempts : 1,
-    baseMs,
-    capMs,
+    attempts: definitionAttempts ?? (stage.retryable ? maxAttempts : 1),
     key,
     spent: state.stageAttempts?.[key] ?? 0,
     sleep: deps.sleep || defaultSleep,
+    delay: (attempt) =>
+      backoff === "none" ? 0 : backoffMs(attempt, baseMs, capMs),
   };
 }
 
@@ -1616,7 +1709,7 @@ async function handleGateRejection(
     max: policy.attempts,
     reason,
   });
-  await policy.sleep(backoff(attempt, policy.baseMs, policy.capMs));
+  await policy.sleep(policy.delay(attempt));
   return true;
 }
 
@@ -1637,7 +1730,7 @@ async function handleRunRejection(
     max: policy.attempts,
     err: String(err instanceof Error ? err.message : err),
   });
-  await policy.sleep(backoff(attempt, policy.baseMs, policy.capMs));
+  await policy.sleep(policy.delay(attempt));
 }
 
 async function withRetry(
@@ -1654,8 +1747,9 @@ async function withRetry(
   // key.
   attemptScope: string,
   eventSpan?: EventSpan,
+  budget?: StageRetryBudget,
 ): Promise<void> {
-  const policy = retryPolicy(stage, deps, state, attemptScope);
+  const policy = retryPolicy(stage, deps, state, attemptScope, budget);
   // BOOP-373: the retry budget is durable. The count of the attempts
   // a stage already spent travels with the durable state, so a pod
   // death between two attempts does not hand the stage a fresh
@@ -1729,7 +1823,7 @@ async function spendAttempt(
   // so nothing was lost and nothing reset.
 }
 
-function backoff(attempt: number, baseMs: number, capMs: number): number {
+function backoffMs(attempt: number, baseMs: number, capMs: number): number {
   const ms = baseMs * Math.pow(2, attempt - 1);
   return Math.min(ms, capMs);
 }

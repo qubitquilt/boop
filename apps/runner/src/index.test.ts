@@ -3619,3 +3619,25 @@ test("run: a linked attempt reads its source snapshot and records the comparison
   assert.equal(payload.report.counts.source, 1);
   assert.equal(payload.report.counts.removed, 1);
 });
+
+test("run: a pinned definition with no bytes halts before any stage", async () => {
+  const state = await run(
+    {
+      ...env,
+      BOOP_WORKFLOW_DIGEST: "0".repeat(64),
+      BOOP_WORKFLOW_DEFINITION_PATH: "/tmp/boop-1043-no-definition.yaml",
+    },
+    standardOverrides(),
+  );
+  assert.deepEqual(state.haltReason, {
+    code: "definition_input_incomplete",
+    missing: "bytes",
+  });
+  assert.equal(
+    state.failureReason,
+    "workflow_halt code=definition_input_incomplete missing=bytes",
+  );
+  // runStages never ran, so no stage started or passed.
+  assert.equal(state.stageTiming, undefined);
+  assert.deepEqual(state.passed, []);
+});

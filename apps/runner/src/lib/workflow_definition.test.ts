@@ -14,6 +14,7 @@ import { DEFAULT_WORKFLOW_DEFINITION_PATH } from "./config.ts";
 import { definitionDigest, digestMatches } from "./definition.ts";
 import {
   evaluateStageOutcome,
+  evaluateWorkflowGoal,
   formatHaltReason,
   loadWorkflowDefinition,
   parseHaltReason,
@@ -234,7 +235,7 @@ test("the outcome evaluator: deterministic first, Jev second", async () => {
   assert.equal(yes.verdicts[0]!.source, "jev");
 });
 
-test("an unmet outcome rewinds to the checkpoint and spends one attempt", async () => {
+test("an unmet outcome rewinds and clears persisted passed markers", async () => {
   const runOrder: string[] = [];
   const deps = recordingDeps({
     // The compiled retry ceiling stays at its default; the
@@ -256,13 +257,18 @@ test("an unmet outcome rewinds to the checkpoint and spends one attempt", async 
   });
   const state: State = {
     passed: [],
-    sub: {},
+    // A prior pod persisted both stages as passed. The macro retrigger
+    // rebuilds them, so they still run, and the rewind must clear the
+    // markers for the stages it repeats.
+    sub: { sniff: ["a", "b"] },
+    inheritedSub: { sniff: ["a", "b"] },
     _subWorkflowOf: "sniff",
     workflowDefinition: twoStageDefinition(),
   };
+  const ctx = { ...fakeCtx, retriggerStage: "sniff", retriggerScope: null } as Ctx;
   await runSubWorkflow(
     [stub("a", runOrder), stub("b", runOrder)],
-    { ...fakeCtx } as Ctx,
+    ctx,
     deps as unknown as Deps,
     {},
     state,
@@ -271,6 +277,9 @@ test("an unmet outcome rewinds to the checkpoint and spends one attempt", async 
   // `b` failed its criterion, rewound to `a`, `a` passed again, and
   // `b` failed once more and spent its last attempt.
   assert.deepEqual(runOrder, ["a", "b", "a", "b"]);
+  // Without the rewind callback the stale markers would read
+  // ["a", "b", "a"]: only `a` survives, re-added by its second pass.
+  assert.deepEqual(state.sub?.sniff, ["a"]);
   assert.deepEqual(state.haltReason, {
     code: "retry_budget_exhausted",
     stage: "b",
@@ -285,4 +294,151 @@ test("an unmet outcome rewinds to the checkpoint and spends one attempt", async 
   // The sub-workflow records the halt on state; the terminal POST is
   // the orchestrator's job (index.ts), not the walk's.
   assert.equal(state.parseFailed, true);
+});
+
+test("the definition owns stage order, not the compiled registry", async () => {
+  const runOrder: string[] = [];
+  const definition: StageFields = {
+    stages: [
+      { id: "b", deliverable: "b-done", retry: { attempts: 1 } },
+      { id: "a", deliverable: "a-done", retry: { attempts: 1 } },
+    ],
+  };
+  const deps = recordingDeps({ sleep: async () => {} });
+  const state: State = {
+    passed: [],
+    sub: {},
+    _subWorkflowOf: "sniff",
+    workflowDefinition: definition,
+  };
+  // The registry is deliberately in the opposite order.
+  await runSubWorkflow(
+    [stub("a", runOrder), stub("b", runOrder)],
+    { ...fakeCtx } as Ctx,
+    deps as unknown as Deps,
+    {},
+    state,
+  );
+  assert.deepEqual(runOrder, ["b", "a"]);
+});
+
+test("a definition's numeric attempt count bounds ordinary stage failures", async () => {
+  let runs = 0;
+  const failing: Stage = {
+    ...stub("a", []),
+    run: async () => {
+      runs += 1;
+      throw new Error("boom");
+    },
+  };
+  const deps = recordingDeps({ sleep: async () => {} });
+  const definition: StageFields = {
+    stages: [{ id: "a", deliverable: "a-done", retry: { attempts: 2, backoff: "none" } }],
+  };
+  const state: State = {
+    passed: [],
+    sub: {},
+    _subWorkflowOf: "sniff",
+    workflowDefinition: definition,
+  };
+  // The runner-wide ceiling is 3; the definition's 2 must win.
+  await assert.rejects(
+    runSubWorkflow([failing], { ...fakeCtx } as Ctx, deps as unknown as Deps, {}, state),
+    /boom/,
+  );
+  assert.equal(runs, 2);
+  assert.deepEqual(Object.values(state.stageAttempts ?? {}), [2]);
+});
+
+test("a definition's backoff curve is carried into the retry policy", async () => {
+  for (const [backoff, expected] of [
+    ["none", [0, 0]],
+    ["exponential", [1000, 2000]],
+  ] as const) {
+    const sleeps: number[] = [];
+    let runs = 0;
+    const flaky: Stage = {
+      ...stub("a", []),
+      run: async () => {
+        runs += 1;
+        if (runs < 3) throw new Error("again");
+      },
+    };
+    const deps = recordingDeps({
+      sleep: async (ms: number) => {
+        sleeps.push(ms);
+      },
+    });
+    const definition: StageFields = {
+      stages: [{ id: "a", deliverable: "a-done", retry: { attempts: 3, backoff } }],
+    };
+    const state: State = {
+      passed: [],
+      sub: {},
+      _subWorkflowOf: "sniff",
+      workflowDefinition: definition,
+    };
+    await runSubWorkflow(
+      [flaky],
+      { ...fakeCtx } as Ctx,
+      deps as unknown as Deps,
+      {},
+      state,
+    );
+    assert.equal(runs, 3, `${backoff}: all three attempts run`);
+    assert.deepEqual(sleeps, expected, `${backoff}: the declared curve is used`);
+  }
+});
+
+test("the workflow goal is evaluated with the same deterministic/Jev backstop", async () => {
+  const definition: StageFields = {
+    goal: {
+      threshold: 0.8,
+      criteria: [
+        {
+          dimension: "ticket-completion",
+          primitive: "noul",
+          question: "Does the review deliver what the ticket asked for?",
+        },
+      ],
+    },
+    stages: [{ id: "a", deliverable: "a-done" }],
+  };
+  const ctx = { jobName: "boop-goal", decisionModel: null } as unknown as Ctx;
+  const deps = (decide?: Deps["decide"], env: Record<string, string> = {}) =>
+    ({ log: () => {}, errlog: () => {}, env, decide }) as unknown as Deps;
+
+  const local = await evaluateWorkflowGoal(definition, ctx, deps());
+  assert.equal(local.met, true, "every defined stage passed is the local verdict");
+  assert.equal(local.verdicts[0]!.source, "deterministic");
+
+  const armed = { BOOP_DECISION_WORKFLOW_OUTCOME: "1" };
+  const unmet = await evaluateWorkflowGoal(
+    definition,
+    ctx,
+    deps(
+      async () => ({
+        answers: { outcome_0: { type: "noul", noul: 0.1 } },
+        usage: { input_tokens: 1, output_tokens: 1 },
+      }),
+      armed,
+    ),
+  );
+  assert.equal(unmet.met, false);
+  assert.equal(unmet.verdicts[0]!.dimension, "ticket-completion");
+});
+
+test("a workflow goal halt round trips through the terminal status", () => {
+  const reason: WorkflowHaltReason = {
+    code: "workflow_goal_unmet",
+    dimension: "ticket-completion",
+    met: 1,
+    total: 2,
+  };
+  const wire = formatHaltReason(reason);
+  assert.equal(
+    wire,
+    "workflow_halt code=workflow_goal_unmet dimension=ticket-completion met=1 total=2",
+  );
+  assert.deepEqual(parseHaltReason(wire), reason);
 });
