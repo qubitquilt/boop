@@ -926,7 +926,23 @@ func reviewPRKey(job *batchv1.Job) (string, bool) {
 	if err != nil || n <= 0 {
 		return "", false
 	}
-	return strings.ToLower(owner) + "/" + strings.ToLower(repo) + "#" + number, true
+	return reviewPRCoordinate(owner, repo, n), true
+}
+
+// reviewPRCoordinate names the pull request a review belongs to:
+// owner/repo#number. It is the key the reconciler's deferral set is
+// built on, so every lookup of a live review by pull request goes
+// through this one function.
+//
+// It exists because the two sides drifted apart once. BOOP-522 made
+// the run id a digest, so reviewPRKey stopped returning a Job name
+// and started returning this coordinate, while the queue's drain
+// kept looking up a Job name in the same map. The lookup never
+// matched, the drain dispatched a queued review for a pull request
+// that already had a live review, and that dispatch then waited out
+// the Lease backstop instead of deferring.
+func reviewPRCoordinate(owner, repo string, number int) string {
+	return strings.ToLower(owner) + "/" + strings.ToLower(repo) + "#" + strconv.Itoa(number)
 }
 
 // reviewRepoKey names the repository a review Job belongs to. The

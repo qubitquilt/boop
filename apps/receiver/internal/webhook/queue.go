@@ -21,11 +21,18 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
 
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
+
+// queueParkTimeout is the budget for the durable park write: the
+// presence read and the upsert that records the queued head. It is
+// short because the write is a single row, and it exists because
+// the caller's own budget is normally already spent.
+const queueParkTimeout = 5 * time.Second
 
 // queueContendedSubmission parks a submission whose Lease acquire
 // failed. It returns true only when the work is durably queued (or was
@@ -37,9 +44,21 @@ func (h *Handler) queueContendedSubmission(ctx context.Context, args submitJobAr
 	if h.store == nil || args.explicitRerun || args.jobName != "" || args.parentRunID != "" {
 		return false, nil
 	}
+	// The Lease wait is what spends the webhook's budget: the
+	// acquire gives up when the context expires, which is why the
+	// submission is being parked at all. Parking is the receiver's
+	// commitment to run the review, so the write gets its own short
+	// budget instead of inheriting one that has already run out.
+	//
+	// Without this the durable write fails with the expired context
+	// and the delivery falls back to the 500 the queue exists to
+	// remove. The lease release below this point already works the
+	// same way, for the same reason.
+	parkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), queueParkTimeout)
+	defer cancel()
 	read, available := h.pendingReviewRead()
 	if available {
-		existing, err := read.GetPendingReview(ctx, args.owner, args.repo, args.number)
+		existing, err := read.GetPendingReview(parkCtx, args.owner, args.repo, args.number)
 		switch {
 		case err == nil && existing.HeadSHA != "":
 			// Same head already parked: keep its original place in
@@ -56,7 +75,7 @@ func (h *Handler) queueContendedSubmission(ctx context.Context, args submitJobAr
 			return false, err
 		}
 	}
-	if err := h.store.UpsertPendingReview(ctx, store.PendingReview{
+	if err := h.store.UpsertPendingReview(parkCtx, store.PendingReview{
 		TenantID:       tenantID,
 		Owner:          args.owner,
 		Repo:           args.repo,
@@ -104,11 +123,7 @@ func (h *Handler) drainQueuedReviewForRepo(ctx context.Context, job *batchv1.Job
 		settledPR = n
 	}
 	for _, p := range pending {
-		if p.PRNumber == settledPR || activePRs[store.BuildJobName(store.JobIdentity{
-			Owner:  owner,
-			Repo:   repo,
-			Anchor: strconv.Itoa(p.PRNumber),
-		})] {
+		if p.PRNumber == settledPR || activePRs[reviewPRCoordinate(owner, repo, p.PRNumber)] {
 			continue
 		}
 		client := h.ghClient.ClientFor(p.InstallationID)

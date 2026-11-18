@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -90,16 +89,10 @@ func queueArgs(number int, sha string) submitJobArgs {
 }
 
 // queueJobName is the run id of a queued review of PR number on the test
-// repository. The identity is a struct now, so the test names the same
-// coordinates the receiver does.
+// repository. It calls the receiver's own identity builder, so the test
+// names a run exactly the way the receiver does and cannot drift from it.
 func queueJobName(number int, sha string) string {
-	return store.BuildJobName(store.JobIdentity{
-		TenantID: "acme",
-		Owner:    "acme",
-		Repo:     "boop",
-		Anchor:   strconv.Itoa(number),
-		SHA:      sha,
-	})
+	return store.BuildJobName(reviewIdentity("acme", "acme", "boop", number, sha, 0))
 }
 
 func TestBOOPQueue_LeaseContentionAcksQueuedAndKeepsRunPending(t *testing.T) {
@@ -110,8 +103,16 @@ func TestBOOPQueue_LeaseContentionAcksQueuedAndKeepsRunPending(t *testing.T) {
 	seedQueueLease(t, h, "boop-acme-boop-another-review")
 	args := queueArgs(8, queueSHA8)
 
+	// The Lease is held by another review, so the acquire has to give
+	// up before the submission can be parked. The production path
+	// bounds that with the webhook's own budget; a test with no
+	// deadline waits the five minute backstop, which is long enough
+	// to push the package past the test timeout.
+	submitCtx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+
 	w := httptest.NewRecorder()
-	accepted, err := h.submitJob(ctx, w, args)
+	accepted, err := h.submitJob(submitCtx, w, args)
 	if err != nil {
 		t.Fatalf("submitJob: %v", err)
 	}
@@ -301,19 +302,66 @@ func TestBOOPQueue_DrainUsesCurrentHead(t *testing.T) {
 	}
 }
 
+// The drain's deferral set and its lookup must agree on the key. They
+// drifted apart once: BOOP-522 made the run id a digest, so the
+// reconciler's key became the coordinate while the drain kept looking
+// up a Job name. The lookup never matched, and the drain dispatched a
+// queued review for a pull request that already had a live review.
+//
+// This test builds the deferral set the way the reconciler builds it,
+// from the Job itself, so the two cannot drift apart again.
+func TestBOOPQueue_DrainDefersOnTheReconcilersOwnKey(t *testing.T) {
+	h := newTestHandlerWithStoreAndKube(t)
+	h.cfg.JobImage = "ghcr.io/qubitquilt/boop-runner:dev"
+	ctx := context.Background()
+	seedQueueTenant(t, h)
+	// The Lease is free on purpose. A held Lease would park a wrong
+	// dispatch on contention and leave no Job behind, so the test
+	// would pass for the wrong reason. With a free Lease a wrong
+	// dispatch creates a Job and the assertion below fails.
+	seedQueueLease(t, h, "")
+	h.ghClient = queueGHManager(t, map[int]string{8: queueSHA8})
+	seedQueuedPR(t, h, 8, queueSHA8)
+
+	// The live review for the queued pull request, exactly as the
+	// reconciler sees it: the key comes from the Job's own
+	// annotations and labels.
+	live := activeReviewJob("acme", "acme", "boop", 8, queueSHA8)
+	key, ok := reviewPRKey(live)
+	if !ok {
+		t.Fatal("the live review must name its pull request")
+	}
+	active := map[string]bool{key: true}
+
+	h.drainQueuedReviewForRepo(ctx, settledQueueJob(), "acme", "boop", active)
+
+	jobs, err := h.kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("list jobs: %v", err)
+	}
+	if len(jobs.Items) != 0 {
+		t.Fatalf("jobs = %d, want 0 (the queued PR must wait for the live review)", len(jobs.Items))
+	}
+}
+
 func TestBOOPQueue_DrainDefersWhenRepoHasALiveReview(t *testing.T) {
 	h := newTestHandlerWithStoreAndKube(t)
 	h.cfg.JobImage = "ghcr.io/qubitquilt/boop-runner:dev"
 	ctx := context.Background()
 	seedQueueTenant(t, h)
-	seedQueueLease(t, h, "boop-acme-boop-live")
+	// A free Lease, so a wrong dispatch creates a Job and the
+	// assertion below fails. A held Lease would park the dispatch on
+	// contention instead and hide it.
+	seedQueueLease(t, h, "")
 	h.ghClient = queueGHManager(t, map[int]string{8: queueSHA8})
 	seedQueuedPR(t, h, 8, queueSHA8)
 
 	// The reconciler never calls the drain while a Job for the repo
-	// is active; pin that precondition directly here.
+	// is active; pin that precondition directly here. The key is the
+	// coordinate the reconciler builds, not a Job name: BOOP-522 made
+	// the run id a digest, so the two no longer look alike.
 	active := map[string]bool{
-		queueJobName(8, ""): true,
+		reviewPRCoordinate("acme", "boop", 8): true,
 	}
 	h.drainQueuedReviewForRepo(ctx, settledQueueJob(), "acme", "boop", active)
 

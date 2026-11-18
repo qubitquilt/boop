@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -52,7 +53,7 @@ func activeReviewJob(tenantID, owner, repo string, number int, sha string) *batc
 			Namespace: "dev-tools",
 			Labels: map[string]string{
 				"app":       "boop",
-				"pr-number": "7",
+				"pr-number": strconv.Itoa(number),
 				"sha":       sha,
 			},
 			// The jobbuilder always stamps these; reviewPRKey reads
