@@ -357,6 +357,101 @@ func (s *Store) ListToolCalls(ctx context.Context, runID string) ([]ToolCall, er
 	return out, nil
 }
 
+// ListRunsByInputDigest returns the runs whose frozen inputs carry the
+// digest, from both places a frozen input is recorded: the manifest
+// row the runner wrote, and the attempt the digest was bound to.
+//
+// The manifest branch matches input manifests only. The table holds
+// the configuration manifest next to the input manifest, and a
+// configuration digest is not a frozen input: a run found through one
+// would answer a question about the inputs that was never asked.
+//
+// The digest is a content address, so it is a lookup key: this is the
+// query the two indexes exist for. An empty digest is refused rather
+// than answered with every run, because an empty address is not an
+// address.
+func (s *Store) ListRunsByInputDigest(ctx context.Context, digest string) ([]string, error) {
+	if !isSHA256Hex(digest) {
+		return nil, errors.New("store: ListRunsByInputDigest: digest must be 64 lowercase hex characters")
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT run_id FROM run_input_manifests WHERE digest = $1 AND kind = 'input'
+		UNION
+		SELECT run_id FROM run_attempts WHERE input_digest = $1
+		ORDER BY run_id ASC
+	`, digest)
+	if err != nil {
+		return nil, fmt.Errorf("store: list runs by input digest: %w", err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var runID string
+		if err := rows.Scan(&runID); err != nil {
+			return nil, fmt.Errorf("store: scan run by input digest: %w", err)
+		}
+		out = append(out, runID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: list runs by input digest rows: %w", err)
+	}
+	return out, nil
+}
+
+// ListAttemptsByInputDigest returns the attempts bound to the digest,
+// newest first within each run. It is the lookup behind the replay
+// and the benchmark: given the inputs a run used, which attempts
+// executed them.
+//
+// The order is the newest attempt first, because the caller asks
+// "which attempt ran these inputs most recently": the replay and the
+// benchmark both want the freshest execution of a set of inputs, and
+// the attempt number is what orders them. Ascending order would put
+// the stale attempt in front of the one that ran last.
+func (s *Store) ListAttemptsByInputDigest(ctx context.Context, digest string) ([]RunAttempt, error) {
+	if !isSHA256Hex(digest) {
+		return nil, errors.New("store: ListAttemptsByInputDigest: digest must be 64 lowercase hex characters")
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT run_id, attempt, input_digest, configuration_digest, code_digest,
+			status, source_run_id, source_attempt, model, provider,
+			created_at, finished_at
+		FROM run_attempts
+		WHERE input_digest = $1
+		ORDER BY run_id ASC, attempt DESC
+	`, digest)
+	if err != nil {
+		return nil, fmt.Errorf("store: list attempts by input digest: %w", err)
+	}
+	defer rows.Close()
+	var out []RunAttempt
+	for rows.Next() {
+		var (
+			a          RunAttempt
+			createdAt  string
+			finishedAt sql.NullString
+		)
+		if err := rows.Scan(&a.RunID, &a.Attempt, &a.InputDigest, &a.ConfigurationDigest,
+			&a.CodeDigest, &a.Status, &a.SourceRunID, &a.SourceAttempt, &a.Model,
+			&a.Provider, &createdAt, &finishedAt); err != nil {
+			return nil, fmt.Errorf("store: scan attempt by input digest: %w", err)
+		}
+		if t, err := time.Parse(time.RFC3339Nano, createdAt); err == nil {
+			a.CreatedAt = t
+		}
+		if finishedAt.Valid {
+			if t, err := time.Parse(time.RFC3339Nano, finishedAt.String); err == nil {
+				a.FinishedAt = &t
+			}
+		}
+		out = append(out, a)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: list attempts by input digest rows: %w", err)
+	}
+	return out, nil
+}
+
 func validateManifestKind(kind string) error {
 	if kind != "input" && kind != "configuration" {
 		return fmt.Errorf("store: unknown manifest kind %q", kind)
