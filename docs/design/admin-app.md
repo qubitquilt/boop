@@ -201,6 +201,31 @@ The persona pool CRUD (BOOP-48 forward ref): list of persona entries
 response under the proposed persona, and renders the result inline so
 the admin reads what the model would actually post before saving.
 
+## `/retrospectives`
+
+Three tabs over the retrospective loop: **Runs**, **Patterns**, and
+**Stratum health**. Runs is one row per analysed run, with the
+stratum first because it changes what a number means. Stratum health
+is computed from the loaded page, so a stratum with no rows shows
+zeros rather than disappearing.
+
+**The rollup tab says "Patterns", not "Themes" (BOOP-545).** The
+factory's theme is a product area — a grouping the coding foreman and
+the learning runner share — and the retrospective rollup is a
+different thing entirely: a signature, a subsystem, and how often the
+signature recurred across runs. Two different things under one word
+reads as one concept, so the screen says "pattern" and the API keeps
+its names: `/api/admin/retro-themes` and `RetroTheme` are unchanged,
+so no consumer breaks.
+
+A pattern is evidence to read, never a decision to apply. Clicking a
+signature narrows the Runs tab to the retrospectives that produced
+observations: those are the rows that can carry a signature. The narrow
+is by observation count, not by signature, because the Runs payload
+carries no signature mapping and the rollup carries counts and one
+sample run rather than the run list. Which runs carry a signature is
+the retrospective's own detail read.
+
 ## Cross-cutting rules
 
 - **Every write audits.** If an action does not produce an audit row,

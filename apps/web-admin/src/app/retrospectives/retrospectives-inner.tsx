@@ -23,7 +23,7 @@ type RetroRow = components["schemas"]["AdminRetrospective"];
 type ThemeResponse = components["schemas"]["AdminRetroThemesResponse"];
 type Theme = components["schemas"]["RetroTheme"];
 
-type Tab = "runs" | "themes" | "health";
+type Tab = "runs" | "patterns" | "health";
 
 const STRATA = [
   "baseline",
@@ -105,19 +105,24 @@ function RetroInner() {
 
   const listQuery = stratum ? `?stratum=${encodeURIComponent(stratum)}` : "";
   const list = useApiData<RetroListResponse>(`/api/admin/retrospectives${listQuery}`);
-  // The themes endpoint REFUSES an unfiltered read, so the page must always
-  // send one. `min_occurrences=1` is the least surprising default.
-  const themes = useApiData<ThemeResponse>(
-    tab === "themes" ? "/api/admin/retro-themes?min_occurrences=1" : null,
+  // The rollup endpoint REFUSES an unfiltered read, so the page must
+  // always send one. `min_occurrences=1` is the least surprising
+  // default. The path and the schema names still say "themes": the API
+  // is a contract, and this page renames the word on the screen only.
+  const patterns = useApiData<ThemeResponse>(
+    tab === "patterns" ? "/api/admin/retro-themes?min_occurrences=1" : null,
   );
 
   const rows = useMemo<RetroRow[]>(() => {
     const all = list.data?.retrospectives ?? [];
     if (!signatureFilter) return all;
-    // A signature click filters Runs to the retrospectives carrying it. The
-    // observations are per-retrospective, so a client-side filter is the
-    // only way without a second endpoint; it is honest about being a
-    // narrowing of what is already loaded.
+    // A signature click narrows Runs to the retrospectives that produced
+    // observations: they are the rows that can carry the signature. The
+    // narrow cannot be by the signature itself, because the Runs payload
+    // carries no signature mapping and the rollup carries counts and one
+    // sample run rather than the run list. Resolving a signature to its
+    // runs needs the receiver to filter, or a detail read of every
+    // retrospective on the page.
     return all.filter((r) => r.observations_count > 0);
   }, [list.data, signatureFilter]);
 
@@ -198,7 +203,7 @@ function RetroInner() {
         {(
           [
             ["runs", "Runs"],
-            ["themes", "Themes"],
+            ["patterns", "Patterns"],
             ["health", "Stratum health"],
           ] as [Tab, string][]
         ).map(([key, label]) => (
@@ -215,7 +220,7 @@ function RetroInner() {
               title="Runs"
               subtitle={
                 signatureFilter
-                  ? `Filtered to retrospectives carrying ${signatureFilter}.`
+                  ? `Filtered to the retrospectives with observations, the ones that can carry ${signatureFilter}.`
                   : "One row per analysed run. Stratum is the leftmost column because it changes what a number means."
               }
             />
@@ -258,12 +263,12 @@ function RetroInner() {
         </Surface>
       )}
 
-      {tab === "themes" && (
+      {tab === "patterns" && (
         <Surface
           header={
             <SurfaceHeaderTitle
-              title="Themes"
-              subtitle="The rollup, most frequent first. Click a signature to narrow the Runs tab. A theme is evidence to read, never a decision to apply — see the runbook's decision checklist."
+              title="Patterns"
+              subtitle="The rollup, most frequent first. Click a signature to narrow the Runs tab. A pattern is evidence to read, never a decision to apply — see the runbook's decision checklist."
             />
           }
         >
@@ -302,9 +307,9 @@ function RetroInner() {
               },
               { key: "claim", header: "Sample claim", render: (t) => t.sample_claim ?? "—" },
             ]}
-            rows={themes.data?.themes ?? []}
+            rows={patterns.data?.themes ?? []}
             rowKey={(t) => `${t.subsystem}:${t.signature}`}
-            emptyLabel="No themes yet. Either the loop is off, the allowlist is wrong, or the rubric is emitting unaggregatable signatures — in that order."
+            emptyLabel="No patterns yet. Either the loop is off, the allowlist is wrong, or the rubric is emitting unaggregatable signatures — in that order."
           />
         </Surface>
       )}

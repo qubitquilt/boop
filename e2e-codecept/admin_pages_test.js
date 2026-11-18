@@ -176,11 +176,11 @@ Scenario("a stratum chip narrows the runs list", async ({ I }) => {
   I.see("qubitquilt/boop#233");
 });
 
-Scenario("the themes tab rolls up signatures and links one back to Runs", async ({ I }) => {
+Scenario("the patterns tab rolls up signatures and links one back to Runs", async ({ I }) => {
   await openAdmin(I, "/retrospectives");
   I.waitForText("qubitquilt/boop#233", 20);
 
-  I.click({ role: "button", name: "Themes", exact: true });
+  I.click({ role: "button", name: "Patterns", exact: true });
   await seeTextLoose(I, "kill-filter.over-reject.no-anchor");
   I.see("kill_filter");
   I.see("9 of 34 rejected findings had no path:line anchor");
@@ -192,9 +192,11 @@ Scenario("the themes tab rolls up signatures and links one back to Runs", async 
   });
   await seeTextLoose(
     I,
-    "Filtered to retrospectives carrying kill-filter.over-reject.no-anchor.",
+    "Filtered to the retrospectives with observations, the ones that can carry kill-filter.over-reject.no-anchor.",
   );
-  // Only rows with observations survive the signature filter.
+  // Only rows with observations survive the filter. The narrow is by
+  // observation count, not by signature: the Runs payload carries no
+  // signature mapping.
   await I.usePlaywrightTo("the unobserved row is gone", async ({ page }) => {
     await page
       .getByText("higharc/product#23929")
