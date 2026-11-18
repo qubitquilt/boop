@@ -11,8 +11,8 @@ ticket id in parens when the work belongs to one.
 ## Ticket
 
 <!-- One of:
-  - Closes BOOP-NNN — the exit criterion this PR fulfills
-  - Part of BOOP-NNN — one slice of a multi-PR ticket
+  - Closes #NNN — the exit criterion this PR fulfills
+  - Part of #NNN — one slice of a multi-PR ticket
   - None — a commit-sized change with no ticket, per
     docs/agents/ticket-discipline.md
 -->

@@ -182,7 +182,7 @@ the conversation.
 - [docs/agents/change-discipline.md](./docs/agents/change-discipline.md) — read before editing
 - [docs/agents/](./docs/agents/README.md) — the agent docs index: ticket, PR, handoff, and release discipline
 - [docs/development.md](./docs/development.md) — local setup, test commands, change-impact map
-- [Kaneo BOOP board](https://kaneo.qubitquilt.dev) — planned and landed work
+- [GitHub board](https://github.com/orgs/qubitquilt/projects/3) — planned and landed work (issues in `qubitquilt/boop`)
 - [docs/secrets.md](./docs/secrets.md) — credential inventory
 - [docs/operations.md](./docs/operations.md) — operator runbooks
 - [apps/cli/AGENTS.md](./apps/cli/AGENTS.md) — CLI-specific guide

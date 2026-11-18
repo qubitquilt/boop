@@ -10,7 +10,7 @@
 
 An ADR records a **product decision settled before any code lands** (`docs/agents/change-discipline.md` §Always-On Constraints; `docs/agents/pr-discipline.md` §Before opening; `docs/agents/ticket-discipline.md` §When a ticket exists).
 
-Not a plan (`docs/plans/` — how to build), not a retro (`docs/retros/` — what happened), not a ticket (`kaneo BOO board` — the contract to build). The ADR is the durable record of the decision itself: what was settled, which threads and tickets it serves, what it unblocks, and what was explicitly excluded.
+Not a plan (`docs/plans/` — how to build), not a retro (`docs/retros/` — what happened), not a ticket (the GitHub board — the contract to build). The ADR is the durable record of the decision itself: what was settled, which threads and tickets it serves, what it unblocks, and what was explicitly excluded.
 
 ---
 
@@ -95,4 +95,4 @@ The `docs/plans/2026-10-16-decisions.md` file is superseded; its content is pres
 - Naming: `docs/adrs/NAMING.md`
 - Planning: `docs/plans/README.md`
 - Discipline: `docs/agents/change-discipline.md`, `docs/agents/pr-discipline.md`, `docs/agents/ticket-discipline.md`
-- Board: Kaneo BOOP (`BOO-296`, `BOO-331`, `BOOP-297`–`375`, `BOOP-514`–`521`)
+- Board: [project 3 in the qubitquilt organization](https://github.com/orgs/qubitquilt/projects/3), issues in `qubitquilt/boop`. Migrated tickets keep their old Kaneo id in the board field **Kaneo**; `docs/agents/ticket-map.md` maps old ids to issues.
