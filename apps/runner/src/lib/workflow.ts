@@ -139,6 +139,13 @@ import { RUNNER_CALL_TIMEOUT_MS } from "./config.ts";
 import { stageKey, writeDurableStageState } from "./workflow_state.ts";
 import { FREEZE_STAGE_ID } from "./prompt_inputs.ts";
 import { ensureAttemptInputBound } from "./attempt.ts";
+import {
+  definitionStage,
+  evaluateStageOutcome,
+  formatHaltReason,
+  parseHaltReason,
+  type WorkflowHaltReason,
+} from "./workflow_definition.ts";
 import { startEventSpan, withEventContext, type EventSpan } from "./run_events.ts";
 import type {
   Ctx,
@@ -876,7 +883,20 @@ type WalkStagesConfig = {
     ok: boolean,
     err?: unknown,
   ) => void | Promise<void>;
-  onPass?: (stage: Stage, stageDeps: Deps) => void | Promise<void>;
+  /**
+   * What a stage that passed asks the walk to do next.
+   *
+   * A definition outcome that was not met either rewinds to its named
+   * checkpoint or, when its budget is spent, halts. Both are returned
+   * from `onPass` so the walk owns the index change and the terminal
+   * reason, not the stage's outcome evaluator.
+   */
+  onPass?: (
+    stage: Stage,
+    stageDeps: Deps,
+  ) => void | Promise<void | { rewindTo?: string; halt?: WorkflowHaltReason }>;
+  /** A stage the interpreter rewound past, so its passed marker can go. */
+  onRewind?: (rewound: readonly Stage[]) => void;
   // BOOP-373: the scope the attempt count is keyed by. It has three
   // values: the empty string for a macro stage, the macro stage's id
   // for a sub-stage, and `UNSCOPED` for a sub-workflow that ran
@@ -1017,6 +1037,7 @@ async function walkStages(
     onStart = () => {},
     onEnd = async () => {},
     onPass = () => {},
+    onRewind = () => {},
     attemptScope,
     cascadeFrom,
     rebuildInherited = false,
@@ -1029,8 +1050,9 @@ async function walkStages(
     cascadeFrom === undefined ? -1 : stages.findIndex((s) => s.id === cascadeFrom);
   const cascade = { active: cascadeIndex >= 0, index: cascadeIndex };
   let index = 0;
-  for (const stage of stages) {
+  while (index < stages.length) {
     const i = index;
+    const stage = stages[i]!;
     index += 1;
     const passed = await skipList();
     const inherited = inheritedList().includes(stage.id);
@@ -1076,7 +1098,32 @@ async function walkStages(
       await onEnd(stage, stageOk && !newlyFailed, stageErr);
     }
     if (state.parseFailed) return { parseFailed: true };
-    await onPass(stage, stageDeps);
+    const outcome = await onPass(stage, stageDeps);
+    if (outcome?.halt) {
+      return { aborted: true, reason: formatHaltReason(outcome.halt) };
+    }
+    if (outcome?.rewindTo) {
+      // A checkpoint that names a stage rewinds to that stage. The
+      // frozen-input checkpoint is the position before the first
+      // stage, so it rewinds to the top of the list. A checkpoint
+      // that names neither is a malformed definition: fail closed
+      // rather than silently running on from the wrong place.
+      const target =
+        outcome.rewindTo === "frozen-inputs"
+          ? 0
+          : stages.findIndex((candidate) => candidate.id === outcome.rewindTo);
+      if (target < 0) {
+        return {
+          aborted: true,
+          reason: formatHaltReason({
+            code: "unknown_definition_stage",
+            stage: outcome.rewindTo,
+          }),
+        };
+      }
+      onRewind(stages.slice(target, i + 1));
+      index = target;
+    }
   }
   return { ok: true };
 }
@@ -1259,6 +1306,38 @@ export async function runSubWorkflow(
 ): Promise<void> {
   const macroId = state._subWorkflowOf;
   const postStage = (deps.postStage as typeof defaultPostStage | undefined) || defaultPostStage;
+  // BOOP-533: the definition owns the stage list when one reached this
+  // Job. The compiled table is the executor registry: it still owns
+  // every gate and run body, and the definition picks only the order,
+  // the retry budget and the rewind target. With no definition the
+  // walk is the compiled list, which is what the existing suites pin.
+  const definition = state.workflowDefinition;
+  let walkList: readonly Stage[] = stages;
+  if (definition) {
+    const missing = definition.stages.find(
+      (candidate) => !stages.some((stage) => stage.id === candidate.id),
+    );
+    if (missing) {
+      // A definition naming a stage this runner cannot execute is a
+      // refusal, not a reason to run the stages it did recognize.
+      const halt: WorkflowHaltReason = {
+        code: "unknown_definition_stage",
+        stage: missing.id,
+      };
+      state.haltReason = halt;
+      state.failureReason = formatHaltReason(halt);
+      state.parseFailed = true;
+      await deps.postStatus("failed", state.failureReason);
+      return;
+    }
+    walkList = definition.stages.map((candidate) => {
+      const compiled = stages.find((stage) => stage.id === candidate.id)!;
+      const attempts = candidate.retry?.attempts;
+      return attempts === undefined
+        ? compiled
+        : { ...compiled, retryable: attempts > 1 };
+    });
+  }
   // The host scope, derived once. The guard and the scope arguments
   // read this one value, so they cannot disagree about what a
   // missing host means: an empty-string host is no host, and it
@@ -1294,7 +1373,17 @@ export async function runSubWorkflow(
   // The macro cascade is what tells the sub-workflow that the review
   // is being rebuilt from scratch rather than resumed.
   const macroCascadeFrom = macroCascadeStage(retrigger);
-  await walkStages(stages, ctx, deps, overrides, state, {
+  const walkResult = await walkStages(walkList, ctx, deps, overrides, state, {
+    // BOOP-533: a rewind un-passes the stages it repeats. The passed
+    // list is the durable resume state, so a pod death after the
+    // rewind must not skip the work that has to run again.
+    onRewind: (rewound) => {
+      if (!macroId || !state.sub?.[macroId]) return;
+      const ids = new Set(rewound.map((stage) => stage.id));
+      state.sub[macroId] = (state.sub[macroId] as string[]).filter(
+        (id) => !ids.has(id),
+      );
+    },
     // BOOP-373: a sub-stage's attempt count is keyed by the macro
     // stage it lives in, the same key the durable state uses. A
     // missing host is logged above and keys under the unscoped
@@ -1379,8 +1468,71 @@ export async function runSubWorkflow(
       // Fire-and-forget checklist update for the sniff
       // sub-workflow stages (dispatch, kill-filter, narrate, …).
       updateChecklistForStage(ctx, deps, state, stage.id);
+
+      // BOOP-533: the definition's outcome criteria are judged here,
+      // after the compiled gate accepted the stage and its body
+      // returned. Deterministic first, Jev second; with the switch
+      // off the compiled verdict stands and no request is issued.
+      if (!definition) return;
+      const definitionStageFields = definitionStage(definition, stage.id);
+      if (!definitionStageFields) return;
+      const verdict = await evaluateStageOutcome(
+        definitionStageFields,
+        definition.goal?.threshold,
+        {
+          stageId: stage.id,
+          intent: stage.description,
+          outcome: stage.output,
+          deterministicMet: true,
+        },
+        ctx,
+        stageDeps,
+      );
+      deps.log("workflow", `stage ${stage.id} outcome criteria evaluated`, {
+        met: verdict.met,
+        criteria: verdict.verdicts.map(
+          (item) => `${item.dimension}=${item.met ? "met" : "unmet"}:${item.source}`,
+        ),
+      });
+      if (verdict.met) return;
+
+      // An unmet criterion spends one attempt of this stage's budget
+      // and rewinds to the checkpoint, not to the stage start. The
+      // count is durable, so a pod that dies between the two attempts
+      // does not get a fresh budget.
+      const key = stageKey(hostScope, stage.id);
+      const spent = (state.stageAttempts?.[key] ?? 0) + 1;
+      const max =
+        definitionStageFields.retry?.attempts ??
+        (stage.retryable ? DEFAULT_MAX_ATTEMPTS : 1);
+      await spendAttempt(key, spent, ctx, deps, state);
+      const checkpoint = definitionStageFields.rewind_to ?? "frozen-inputs";
+      if (spent >= max) {
+        return {
+          halt: {
+            code: "retry_budget_exhausted",
+            stage: stage.id,
+            spent,
+            max,
+            checkpoint,
+          },
+        };
+      }
+      return { rewindTo: checkpoint };
     },
   });
+  // BOOP-533: an interpreter halt is the sub-workflow's terminal
+  // outcome. The walk returned it as a reason string; parse it back
+  // into the structured halt the terminal status carries. Non-halt
+  // aborts keep their existing behavior untouched.
+  if ("aborted" in walkResult && walkResult.reason) {
+    const halt = parseHaltReason(walkResult.reason);
+    if (halt) {
+      state.haltReason = halt;
+      state.failureReason = walkResult.reason;
+      state.parseFailed = true;
+    }
+  }
 }
 
 type RetryPolicy = {

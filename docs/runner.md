@@ -2337,12 +2337,52 @@ value in Go. The two implementations are pinned to the same expected
 digest by their tests, so a change to either one that moves the digest
 breaks a test on the other side.
 
-**Nothing carries a definition to a Job yet.** The reader takes bytes,
-and the mechanism that delivers them (a per-Job ConfigMap, like the
-tenant BYOK and provider Secrets, or a mounted one) is still open in
-ADR-WORKFLOW-B-04. No Job carries a definition today, and the
-receiver's own stage walk is still the compiled one, so the runner's
-behaviour does not change with this reader.
+**How a definition reaches a Job (BOOP-533).** The runner reads the
+definition from one fixed, read-only path,
+`/home/runner/.config/runner/workflow.yaml` (overridable with
+`BOOP_WORKFLOW_DEFINITION_PATH` for local runs). The receiver passes
+the hex sha256 of the exact bytes as `BOOP_WORKFLOW_DIGEST`. The
+maintainer's Option A ruling settles the rollout:
+
+- Neither bytes nor digest present: the runner uses the bundled
+  `workflows/pr-review.yaml`, whose 32 stages are the existing
+  `REVIEW_SUB_STAGES` in the same order with the same compiled gates.
+  Current Jobs are unchanged.
+- Either input present: both are required. A missing file or digest
+  and a digest mismatch all refuse to start; no stage runs. The
+  digest is computed over the bytes before the first stage.
+
+The interpreter reads the stage list, retry budgets and rewind targets
+from the definition. The compiled table in `lib/workflow.ts` is the
+executor registry: it still owns every gate and run body, so the
+existing workflow suite is the parity bar. Each stage's outcome
+criteria are evaluated deterministically first (the compiled gate's
+verdict), Jev second (`BOOP_DECISION_WORKFLOW_OUTCOME=1`, default
+off), against the criterion's threshold. An unmet criterion spends
+one durable attempt and rewinds to the checkpoint named by
+`rewind_to`; an exhausted budget halts.
+
+A halt or refusal is written to the terminal status as a
+machine-readable reason, not prose. The wire shape is the existing
+`reason` field with the grammar:
+
+```
+workflow_halt code=<code> <field>=<value> ...
+```
+
+with a closed code set: `definition_digest_mismatch` (expected,
+actual), `definition_input_incomplete` (missing),
+`definition_unreadable` (path), `definition_invalid` (detail),
+`unknown_definition_stage` (stage) and `retry_budget_exhausted`
+(stage, spent, max, checkpoint). For example:
+
+```
+workflow_halt code=retry_budget_exhausted stage=narrate spent=3 max=3 checkpoint=gather
+```
+
+`formatHaltReason` and `parseHaltReason` in
+`lib/workflow_definition.ts` are the two halves. The runner reports
+the halt; it does not decide what the receiver does next.
 
 ## Prompt construction (`buildBoopPrompt`)
 

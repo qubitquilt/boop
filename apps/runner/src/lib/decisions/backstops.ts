@@ -54,6 +54,31 @@ const CONFIDENCE_CRITERIA: Record<string, string> = {
   low: "the review is thin, hedged, or several findings are speculative",
 };
 
+/**
+ * The C7 backstop, generalized for workflow outcome criteria (BOOP-533).
+ *
+ * The local verdict is the default. A decisions answer overrides it
+ * only when it carries a readable probability: an absent, failed or
+ * unparseable answer is not a "no", it is no signal at all. The
+ * threshold belongs to the definition, so it is passed in rather than
+ * read from the per-decision policy table.
+ *
+ * `source` is on the result so the run log can say which judge
+ * decided. With the workflow-outcome switch off (the default) every
+ * verdict is `deterministic`, which is what keeps the parity
+ * definition byte-identical in behavior to the compiled walk.
+ */
+export function backstopMet(
+  deterministicMet: boolean,
+  probability: number | null,
+  threshold: number,
+): { met: boolean; source: "deterministic" | "jev" } {
+  if (probability === null || !Number.isFinite(probability)) {
+    return { met: deterministicMet, source: "deterministic" };
+  }
+  return { met: probability >= threshold, source: "jev" };
+}
+
 async function decider(
   deps: Deps,
   ctx: Ctx,
