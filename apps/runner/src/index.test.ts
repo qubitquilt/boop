@@ -3619,3 +3619,76 @@ test("run: a linked attempt reads its source snapshot and records the comparison
   assert.equal(payload.report.counts.source, 1);
   assert.equal(payload.report.counts.removed, 1);
 });
+
+test("run: a pinned definition with no bytes halts before any stage", async () => {
+  const state = await run(
+    {
+      ...env,
+      BOOP_WORKFLOW_DIGEST: "0".repeat(64),
+      BOOP_WORKFLOW_DEFINITION_PATH: "/tmp/boop-1043-no-definition.yaml",
+    },
+    standardOverrides(),
+  );
+  assert.deepEqual(state.haltReason, {
+    code: "definition_input_incomplete",
+    missing: "bytes",
+  });
+  assert.equal(
+    state.failureReason,
+    "workflow_halt code=definition_input_incomplete missing=bytes",
+  );
+  // runStages never ran, so no stage started or passed.
+  assert.equal(state.stageTiming, undefined);
+  assert.deepEqual(state.passed, []);
+});
+
+test("run: an unmet workflow goal halts the production path", async () => {
+  let failedStatus: string | undefined;
+  const octokit = fakeOctokit({
+    updateComment: (args: { body: string }) => {
+      failedStatus = args.body;
+      return { data: { id: 1, body: args.body } };
+    },
+  });
+  // Every defined stage passes its criterion; only the workflow goal
+  // is unmet. The bundled parity definition is in play (no bytes, no
+  // digest), so all 32 stages still run before the goal is judged.
+  const decide = async (req: { state: unknown }) => {
+    const stage = (req.state as { stage?: string }).stage;
+    return {
+      answers: {
+        outcome_0: {
+          type: "noul",
+          noul: stage === "goal" ? 0.1 : 0.99,
+        },
+      },
+      usage: { input_tokens: 1, output_tokens: 1 },
+    };
+  };
+
+  const state = await run(
+    { ...env, BOOP_DECISION_WORKFLOW_OUTCOME: "1" },
+    standardOverrides({ makeOctokit: () => octokit, decide }),
+  );
+
+  assert.deepEqual(state.haltReason, {
+    code: "workflow_goal_unmet",
+    dimension: "ticket-completion",
+    met: 0,
+    total: 1,
+  });
+  assert.equal(
+    state.failureReason,
+    "workflow_halt code=workflow_goal_unmet dimension=ticket-completion met=0 total=1",
+  );
+  assert.equal(state.parseFailed, true);
+  assert.match(
+    failedStatus ?? "",
+    /workflow_halt code=workflow_goal_unmet dimension=ticket-completion met=0 total=1/,
+    "the failed status carries the machine-readable halt",
+  );
+  // The goal is judged only after all 32 defined sub-stages passed;
+  // a sub-stage count of one would still satisfy a timing-only check.
+  assert.equal(state.sub?.sniff?.length, 32);
+  assert.ok(state.stageTiming && state.stageTiming.length > 0);
+});

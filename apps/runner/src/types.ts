@@ -90,6 +90,11 @@ export type Ctx = {
   previousHeadSha: string | null;
   repoDir: string;
   configSrc: string;
+  // BOOP-533: optional so a test fixture ctx stays small. Production
+  // loadConfig always supplies both. A null digest with no mounted
+  // definition selects the bundled parity definition.
+  workflowDigest?: string | null;
+  workflowDefinitionPath?: string;
   githubAppId: string;
   githubAppInstallationId: string;
   privateKeyPath: string;
@@ -1070,6 +1075,13 @@ export type State = {
   // Soft-fail flag (a gate or abort path set it).
   parseFailed?: boolean;
   failureReason?: string;
+  // BOOP-533: the definition the interpreter walks. Set once before
+  // the first stage; absent only on a path that never loaded one (a
+  // test that calls runStages directly). `haltReason` is the
+  // machine-readable terminal reason, never prose.
+  workflowDefinition?: import("./lib/definition.schema.ts").StageFields;
+  workflowDigest?: string;
+  haltReason?: import("./lib/workflow_definition.ts").WorkflowHaltReason;
 
   // Per-stage wall-time record. Populated by runStages'
   // onStart/onEnd hooks so the artifact carries a per-stage

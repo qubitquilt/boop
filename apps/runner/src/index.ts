@@ -69,6 +69,10 @@ import {
   applyAttemptAcquisition,
 } from "./lib/attempt.ts";
 import {
+  formatHaltReason,
+  loadWorkflowDefinition,
+} from "./lib/workflow_definition.ts";
+import {
   compareAttemptFindings,
   fetchAttemptFindings,
   recordAttemptComparison,
@@ -659,6 +663,39 @@ async function runReview(
     })();
   };
   process.on("SIGTERM", onSigterm);
+
+  // BOOP-533: resolve and verify the workflow definition before the
+  // first stage. With neither bytes nor digest this is the bundled
+  // parity definition; with either one, both are required and the
+  // digest is checked over the exact bytes. Every refusal lands on
+  // the terminal status as a machine-readable halt reason, and no
+  // stage runs.
+  const definitionLoad = await loadWorkflowDefinition({
+    digest: ctx.workflowDigest,
+    path: ctx.workflowDefinitionPath,
+    readFile: (path) => fs.readFile(path),
+  });
+  if (!definitionLoad.ok) {
+    state.haltReason = definitionLoad.halt;
+    state.failureReason = formatHaltReason(definitionLoad.halt);
+    stopHeartbeat();
+    process.removeListener("SIGTERM", onSigterm);
+    await postDashboardStatus(
+      "failed",
+      ctx,
+      { log: deps.log, errlog: deps.errlog, fetchImpl: deps.fetchImpl },
+      state.failureReason,
+    );
+    await deps.postStatus("failed", state.failureReason);
+    await cleanup.runAll();
+    return state;
+  }
+  state.workflowDefinition = definitionLoad.definition;
+  state.workflowDigest = definitionLoad.digest;
+  log.log("workflow", `definition resolved (${definitionLoad.source})`, {
+    digest: definitionLoad.digest,
+    stages: definitionLoad.definition.stages.length,
+  });
 
   // #1005: acquire the immutable review attempt before any stage runs.
   // A running attempt with matching digests is resumed; a changed digest

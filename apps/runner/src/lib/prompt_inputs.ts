@@ -443,6 +443,11 @@ export const NON_PROMPT_ENV: readonly NonPromptEnv[] = [
       "BOOP_TENANT_REPO",
       "BOOP_VERIFICATION_SCRATCH_DIR",
       "BOOP_WORKDIR",
+      // BOOP-533: the definition's content address and mount path are
+      // read at boot to select the stage list. Neither is a prompt
+      // input: the digest pins bytes, the path locates the mount.
+      "BOOP_WORKFLOW_DEFINITION_PATH",
+      "BOOP_WORKFLOW_DIGEST",
       "BOOP_BENCH_KEY_PATH",
       "GITHUB_APP_ID",
       "GITHUB_APP_INSTALLATION_ID",

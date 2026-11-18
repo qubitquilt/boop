@@ -34,6 +34,13 @@ import { isReviewDepth } from "./review_depth.ts";
 export const DEFAULT_PRIVATE_KEY_PATH = "/secrets/github-app-private-key";
 export const DEFAULT_OPENROUTER_KEY_PATH = "/secrets/openrouter-api-key";
 
+// BOOP-533: the definition delivery contract. The receiver passes the
+// digest as BOOP_WORKFLOW_DIGEST and mounts the bytes at a fixed,
+// read-only path. The path is overridable for local runs and tests,
+// the same way repoDir and configSrc are; production never sets it.
+export const DEFAULT_WORKFLOW_DEFINITION_PATH =
+  "/home/runner/.config/runner/workflow.yaml";
+
 // Hard ceiling on the OpenRouter SDK call. The Job has a 30-min
 // activeDeadlineSeconds; keep some headroom for the post-review work.
 // The constant name is preserved (it predates the SDK cutover) so
@@ -323,6 +330,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   // and the per-decision switches live in policy.ts, which reads
   // `Deps.env` at the gate rather than a field here.
   decisionModel: string | null;
+  // BOOP-533: the definition's content address and its mount path.
+  // Both reach the loader through the resolved config so a Job reads
+  // env once at boot. Null digest + no mounted bytes is the bundled
+  // parity definition; either one alone is a refusal.
+  workflowDigest: string | null;
+  workflowDefinitionPath: string;
   // BOOP-15: when the receiver has provisioned a tenant
   // PVC for this repo (BOOP-14), tenantRepo is the
   // "(tenant_id, owner, name)" triple and repoMountPath is
@@ -614,6 +627,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
     // receiver's reviewJobEnvVars, so no receiver change is needed
     // for these either.
     decisionModel: env.BOOP_DECISION_MODEL || null,
+    workflowDigest: env.BOOP_WORKFLOW_DIGEST || null,
+    workflowDefinitionPath:
+      env.BOOP_WORKFLOW_DEFINITION_PATH || DEFAULT_WORKFLOW_DEFINITION_PATH,
     // Per-call timeouts. Defaults are generous (Q1 2026
     // "let it fly"); operators tighten via BOOP_*_TIMEOUT_MS.
     // The parsePositiveInt-with-default helper caps at 1
