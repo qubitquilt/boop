@@ -191,33 +191,35 @@ func AnchorTypeOrDefault(v string) string {
 	return v
 }
 
-// normalizeAnchor applies the column defaults and rejects values
-// outside the closed list. Every run write calls it before ensurePR,
-// so the rejection is the store's, never the caller's. An unset
-// reference on a PR run falls back to the PR number, which is what
-// every pre-BOOP-559 caller writes.
+// NormalizeAnchor applies the column defaults to an anchor: an unset
+// type is "pr", and an unset reference on a PR is its number. Both
+// the identity code and the store call this, so the hash input and
+// the persisted columns cannot drift when one path changes.
+func NormalizeAnchor(anchorType, anchorRef string, prNumber int) (string, string) {
+	anchorType = AnchorTypeOrDefault(anchorType)
+	if anchorRef == "" && prNumber > 0 {
+		anchorRef = strconv.Itoa(prNumber)
+	}
+	return anchorType, anchorRef
+}
+
+// normalizeAnchor applies the defaults and rejects values outside the
+// closed list. Every run write calls it before ensurePR, so the
+// rejection is the store's, never the caller's.
 func normalizeAnchor(r *Run) error {
-	r.AnchorType = AnchorTypeOrDefault(r.AnchorType)
+	r.AnchorType, r.AnchorRef = NormalizeAnchor(r.AnchorType, r.AnchorRef, r.PRNumber)
 	if !ValidAnchorType(r.AnchorType) {
 		return fmt.Errorf("store: invalid anchor_type %q (want pr, ticket, branch, repo)", r.AnchorType)
-	}
-	if r.AnchorRef == "" && r.PRNumber > 0 {
-		r.AnchorRef = strconv.Itoa(r.PRNumber)
 	}
 	return nil
 }
 
-// Anchor returns the run's anchor type and reference, defaulting the
-// PR shape for rows written before BOOP-559. Every path that rebuilds
-// a run's identity uses this, so the anchor in the name and the
-// anchor in the columns are one value.
+// Anchor returns the run's anchor, defaulting the PR shape for rows
+// written before BOOP-559. Every path that rebuilds a run's identity
+// uses this, so the anchor in the name and the anchor in the columns
+// are one value.
 func (r Run) Anchor() (string, string) {
-	typ := AnchorTypeOrDefault(r.AnchorType)
-	ref := r.AnchorRef
-	if ref == "" && r.PRNumber > 0 {
-		ref = strconv.Itoa(r.PRNumber)
-	}
-	return typ, ref
+	return NormalizeAnchor(r.AnchorType, r.AnchorRef, r.PRNumber)
 }
 
 // UpsertRun inserts the run if it does not exist, or updates the
@@ -1341,6 +1343,11 @@ func scanRun(r rowScanner) (Run, error) {
 	if prNumber.Valid {
 		rr.PRNumber = int(prNumber.Int64)
 	}
+	// Migration 68 leaves anchor_ref = '' on rows written before the
+	// anchor columns existed. A PR row still has its number, so read
+	// it back as the PR anchor the row always was — otherwise the
+	// API serves an empty reference for every pre-upgrade review.
+	rr.AnchorType, rr.AnchorRef = NormalizeAnchor(rr.AnchorType, rr.AnchorRef, rr.PRNumber)
 	if installID.Valid {
 		rr.InstallationID = installID.Int64
 	}

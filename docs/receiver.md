@@ -823,13 +823,16 @@ boop-{facet}-{owner[:10]}-{repo[:10]}-{d10}
 - **The owner and the repo** are truncated to ten characters each.
   The truncation is decoration; uniqueness does not depend on it.
 - **`d10`** is the first ten hex characters of
-  `sha256(tenant | facet | owner | repo | anchor_type | anchor_ref | sha7 | attempt)`.
-  The two anchor halves name the subject the run is about (BOOP-559):
-  a review of a SHA on a pull request and a planning run of the same
-  SHA on a ticket are two runs. The digest carries the full values,
-  so two repositories whose names truncate to the same ten characters
-  still get different ids, and two tenants on one GitHub org reviewing
-  the same pull request get different ids.
+  `sha256(tenant | facet | owner | repo | anchor* | sha7 | attempt)`,
+  where `anchor*` is the anchor's hash tokens (BOOP-559). A PR anchor
+  hashes the bare pull request number, exactly as BOOP-522 did, so a
+  redelivery after the anchor model landed still resolves the run the
+  old receiver named. Every other anchor type hashes both `anchor_type`
+  and `anchor_ref`, so a review of a SHA on a pull request and a
+  planning run of the same SHA on a ticket are two runs. The digest
+  carries the full values, so two repositories whose names truncate to
+  the same ten characters still get different ids, and two tenants on
+  one GitHub org reviewing the same pull request get different ids.
 - **The attempt** is 0 for the first run of a head SHA and the next
   number for a re-run. It is the `runs.attempt` column, and it
   replaced the `-r{N}` suffix the old format put in the name.

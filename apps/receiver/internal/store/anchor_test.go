@@ -181,6 +181,42 @@ func TestBOOP559_LegacyCallersDefaultToThePRAnchor(t *testing.T) {
 	}
 }
 
+// A row written before migration 68 has anchor_ref = ”. Reading it
+// back must still report the PR anchor: the number is on the row, and
+// the API describes anchor_ref as the PR number for a pr anchor.
+func TestBOOP559_LegacyRowReadsWithThePRAnchorRef(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	anchorSeedTenant(t, s)
+	// The FK is live for new rows, so the PR the legacy run names has
+	// to exist even though the run row itself bypasses the store.
+	if err := s.EnsurePR(ctx, "acme", "acme", "boop", 31); err != nil {
+		t.Fatalf("seed pr 31: %v", err)
+	}
+
+	if _, err := s.db.ExecContext(ctx, `
+		INSERT INTO runs (id, owner, repo, pr_number, commit_sha, status, started_at, created_at, updated_at, tenant_id)
+		VALUES ('boop-review-acme-boop-31-legacy', 'acme', 'boop', 31, 'abc1234', 'succeeded', now(), now(), now(), 'acme')
+	`); err != nil {
+		t.Fatalf("plant pre-migration row: %v", err)
+	}
+	var storedType, storedRef string
+	if err := s.db.QueryRowContext(ctx, `SELECT anchor_type, anchor_ref FROM runs WHERE id = 'boop-review-acme-boop-31-legacy'`).Scan(&storedType, &storedRef); err != nil {
+		t.Fatalf("read raw anchor: %v", err)
+	}
+	if storedType != string(AnchorTypePR) || storedRef != "" {
+		t.Fatalf("planted row = (%q, %q), want the migration defaults (pr, '')", storedType, storedRef)
+	}
+
+	got, err := s.GetRun(ctx, "boop-review-acme-boop-31-legacy")
+	if err != nil {
+		t.Fatalf("get legacy row: %v", err)
+	}
+	if got.AnchorType != string(AnchorTypePR) || got.AnchorRef != "31" {
+		t.Errorf("anchor read back = (%q, %q), want (pr, 31)", got.AnchorType, got.AnchorRef)
+	}
+}
+
 // The composite FK is untouched by the migration. It still exists as
 // NOT VALID (no revalidation), it still rejects a row whose PR row is
 // missing, and a NULL pr_number does not make it check.
@@ -290,5 +326,49 @@ func TestBOOP559_MigrationDefaultsAreAdditive(t *testing.T) {
 	}
 	if anchorType != string(AnchorTypePR) || anchorRef != "" || !prIsNull {
 		t.Errorf("defaults = (%q, %q, pr NULL %v), want (pr, '', true)", anchorType, anchorRef, prIsNull)
+	}
+}
+
+// A non-PR run's attempt count must see runs of that anchor. The PR
+// count keys on pr_number, which is NULL for these rows, so it cannot
+// tell two tickets apart — and would answer zero for both.
+func TestBOOP559_CountRunsForAnchorSeparatesNonPRAnchors(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	anchorSeedTenant(t, s)
+
+	for _, ref := range []string{"BOOP-559", "BOOP-560"} {
+		if _, err := s.UpsertRun(ctx, Run{
+			ID:         "boop-planning-acme-boop-" + ref + "-0a1b2c",
+			TenantID:   "acme",
+			Owner:      "acme",
+			Repo:       "boop",
+			PRNumber:   0,
+			AnchorType: string(AnchorTypeTicket),
+			AnchorRef:  ref,
+			Facet:      ProfilePlanning,
+			CommitSHA:  "abc1234",
+			Status:     StatusPending,
+			StartedAt:  time.Now().UTC(),
+		}); err != nil {
+			t.Fatalf("upsert %s: %v", ref, err)
+		}
+	}
+
+	for ref, want := range map[string]int{"BOOP-559": 1, "BOOP-560": 1, "BOOP-999": 0} {
+		got, err := s.CountRunsForAnchor(ctx, "acme", "acme", "boop", string(AnchorTypeTicket), ref, ProfilePlanning)
+		if err != nil {
+			t.Fatalf("count %s: %v", ref, err)
+		}
+		if got != want {
+			t.Errorf("count for %s = %d, want %d", ref, got, want)
+		}
+	}
+	got, err := s.CountRunsForCoordinate(ctx, "acme", "acme", "boop", 0, ProfilePlanning)
+	if err != nil {
+		t.Fatalf("PR count: %v", err)
+	}
+	if got != 0 {
+		t.Errorf("PR count for a no-PR coordinate = %d, want 0", got)
 	}
 }

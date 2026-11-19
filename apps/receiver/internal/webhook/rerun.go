@@ -155,13 +155,13 @@ func (h *Handler) rerunPreview(w http.ResponseWriter, r *http.Request, legacyCon
 	// BOOP-522: the proposed name is the identity the re-run would
 	// take: the same run and anchor, with the next attempt for its
 	// coordinate.
-	count, err := h.store.CountRunsForCoordinate(r.Context(), prior.TenantID, prior.Owner, prior.Repo, prior.PRNumber, store.FacetOrDefault(prior.Facet))
+	anchorType, anchorRef := prior.Anchor()
+	count, err := h.countRunsForAnchor(r.Context(), prior.TenantID, prior.Owner, prior.Repo, anchorType, anchorRef, prior.PRNumber, store.FacetOrDefault(prior.Facet))
 	if err != nil {
 		h.logger.Warn("rerun preview count", "run", id, "err", err)
 		http.Error(w, "store error", http.StatusInternalServerError)
 		return
 	}
-	anchorType, anchorRef := prior.Anchor()
 	newName := store.BuildJobName(store.JobIdentity{
 		TenantID:   prior.TenantID,
 		Facet:      store.FacetOrDefault(prior.Facet),

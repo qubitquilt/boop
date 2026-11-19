@@ -24,7 +24,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strconv"
 
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
@@ -150,12 +149,7 @@ type ReviewIntent struct {
 // this one helper, so the Job name and the run row's anchor columns
 // cannot disagree.
 func (i ReviewIntent) anchor() (string, string) {
-	typ := store.AnchorTypeOrDefault(i.AnchorType)
-	ref := i.AnchorRef
-	if ref == "" && i.PRNumber > 0 {
-		ref = strconv.Itoa(i.PRNumber)
-	}
-	return typ, ref
+	return store.NormalizeAnchor(i.AnchorType, i.AnchorRef, i.PRNumber)
 }
 
 // JobName is the run id the intent names (BOOP-522).

@@ -424,7 +424,8 @@ func (h *Handler) resolveIntentFromPriorRun(ctx context.Context, prior store.Run
 	// constraint fires; the bounded loop caps the
 	// "stuck" surface if the race is somehow hotter
 	// than the design assumes.
-	count, err := h.store.CountRunsForCoordinate(ctx, prior.TenantID, prior.Owner, prior.Repo, prior.PRNumber, store.FacetOrDefault(prior.Facet))
+	anchorType, anchorRef := prior.Anchor()
+	count, err := h.countRunsForAnchor(ctx, prior.TenantID, prior.Owner, prior.Repo, anchorType, anchorRef, prior.PRNumber, store.FacetOrDefault(prior.Facet))
 	if err != nil {
 		return resolvedIntent{}, fmt.Errorf("count reruns: %w", err)
 	}
@@ -441,8 +442,8 @@ func (h *Handler) resolveIntentFromPriorRun(ctx context.Context, prior store.Run
 
 	// BOOP-559: a re-run keeps the prior run's anchor. It is the
 	// same run with the next attempt, even when the subject is not
-	// a pull request.
-	anchorType, anchorRef := prior.Anchor()
+	// a pull request. anchorType / anchorRef were resolved above for
+	// the attempt count, so the name and the row use one value.
 	intent := ReviewIntent{
 		TenantID:   prior.TenantID,
 		Owner:      prior.Owner,

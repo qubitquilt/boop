@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	kubefake "k8s.io/client-go/kubernetes/fake"
+
 	"github.com/michaelruelas/boop-receiver/internal/auth"
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
@@ -124,5 +126,92 @@ func TestBOOP559_TenantRunsFilterToTheReviewFacet(t *testing.T) {
 	}
 	if !strings.Contains(body, "facet") {
 		t.Errorf("the 400 does not name the facet parameter: %s", body)
+	}
+}
+
+// A run written before migration 68 has an empty anchor_ref on the
+// row. The member-facing projection fills it from the PR number, so
+// the API never serves an empty reference for a PR run.
+func TestBOOP559_TenantResponseFillsTheLegacyAnchorRef(t *testing.T) {
+	got := newTenantRunResponse(store.RunWithTelemetry{Run: store.Run{
+		ID:       "boop-review-acme-boop-31-legacy",
+		PRNumber: 31,
+	}})
+	if got.AnchorType != string(store.AnchorTypePR) || got.AnchorRef != "31" {
+		t.Errorf("anchor on the wire = (%q, %q), want (pr, 31)", got.AnchorType, got.AnchorRef)
+	}
+}
+
+// A ticket run has no PR, so its rerun's attempt comes from the anchor
+// count, not the PR count. Drive one through the rerun resolver and the
+// run-row write: the name the row is keyed by and the anchor columns
+// must be one identity. The Job build itself still requires a positive
+// PR number and is out of this ticket's scope.
+func TestBOOP559_TicketRerunKeepsOneIdentity(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+	upsertSeedTenantForHooks(t, st, "acme")
+	h := newSubmitCoreTestHandler(st, kubefake.NewSimpleClientset())
+
+	prior := store.Run{
+		ID:         "boop-planning-acme-boop-0a1b2c3d4e",
+		TenantID:   "acme",
+		Owner:      "acme",
+		Repo:       "boop",
+		PRNumber:   0,
+		AnchorType: string(store.AnchorTypeTicket),
+		AnchorRef:  "BOOP-559",
+		// Only the review profile is seeded in this fixture; the
+		// anchor, not the facet, is what this test exercises.
+		Facet:          store.ProfileReview,
+		CommitSHA:      "aaaaaaa",
+		BaseRef:        "main",
+		ReviewNumber:   1,
+		InstallationID: 12345,
+		Status:         store.StatusSucceeded,
+		StartedAt:      time.Now().UTC(),
+	}
+	if _, err := st.UpsertRun(ctx, prior); err != nil {
+		t.Fatalf("seed ticket run: %v", err)
+	}
+
+	resolved, err := h.resolveIntentFromPriorRun(ctx, prior, "replan", RerunTarget{})
+	if err != nil {
+		t.Fatalf("resolveIntentFromPriorRun: %v", err)
+	}
+	intent := resolved.Intent
+	if intent.Attempt != 1 {
+		t.Errorf("attempt = %d, want 1 (the ticket anchor already has one run)", intent.Attempt)
+	}
+	if intent.AnchorType != string(store.AnchorTypeTicket) || intent.AnchorRef != "BOOP-559" {
+		t.Errorf("intent anchor = (%q, %q), want (ticket, BOOP-559)", intent.AnchorType, intent.AnchorRef)
+	}
+	if intent.JobName() == prior.ID {
+		t.Errorf("rerun reused the prior run id %q", prior.ID)
+	}
+
+	// This is the run row submitIntent would write for the intent.
+	row, err := st.CreateRerun(ctx, store.Run{
+		ID:          intent.JobName(),
+		TenantID:    intent.TenantID,
+		Owner:       intent.Owner,
+		Repo:        intent.Repo,
+		PRNumber:    intent.PRNumber,
+		AnchorType:  intent.AnchorType,
+		AnchorRef:   intent.AnchorRef,
+		Facet:       intent.Profile,
+		CommitSHA:   intent.HeadSHA,
+		BaseRef:     intent.BaseRef,
+		Status:      store.StatusPending,
+		StartedAt:   time.Now().UTC(),
+		ParentRunID: intent.ParentRunID,
+		Attempt:     intent.Attempt,
+	}, prior.ID)
+	if err != nil {
+		t.Fatalf("write the rerun row: %v", err)
+	}
+	if row.AnchorType != string(store.AnchorTypeTicket) || row.AnchorRef != "BOOP-559" || row.Attempt != 1 || row.PRNumber != 0 {
+		t.Errorf("persisted run = (anchor %q/%q, attempt %d, pr %d), want (ticket/BOOP-559, 1, 0)",
+			row.AnchorType, row.AnchorRef, row.Attempt, row.PRNumber)
 	}
 }

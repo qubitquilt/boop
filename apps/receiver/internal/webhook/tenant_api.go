@@ -362,13 +362,14 @@ type TenantRunResponse struct {
 // member-facing DTO. The telemetry fields zero when the run
 // has no telemetry row yet (a queued/running review).
 func newTenantRunResponse(rt store.RunWithTelemetry) TenantRunResponse {
+	anchorType, anchorRef := rt.Run.Anchor()
 	return TenantRunResponse{
 		ID:           rt.Run.ID,
 		Owner:        rt.Run.Owner,
 		Repo:         rt.Run.Repo,
 		PRNumber:     rt.Run.PRNumber,
-		AnchorType:   rt.Run.AnchorType,
-		AnchorRef:    rt.Run.AnchorRef,
+		AnchorType:   anchorType,
+		AnchorRef:    anchorRef,
 		CommitSHA:    rt.Run.CommitSHA,
 		ReviewNumber: rt.Run.ReviewNumber,
 		Reason:       rt.Run.Reason,

@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"strings"
 	"testing"
 	"time"
@@ -347,5 +349,32 @@ func TestBOOP559_AnchorTypeAndRefAreBothInTheHash(t *testing.T) {
 	// the Job name keeps its length budget.
 	if len(BuildJobName(review)) != len(BuildJobName(planning)) {
 		t.Errorf("the anchor changed the name's length: %d and %d", len(BuildJobName(review)), len(BuildJobName(planning)))
+	}
+}
+
+// A PR run's id is unchanged by BOOP-559. Recomputing the pre-change
+// digest independently (tenant|facet|owner|repo|PR|sha7|attempt) is
+// the only honest way to pin this: calling Digest would only compare
+// the new code with itself.
+func TestBOOP559_PRAnchorKeepsTheBOOP522Digest(t *testing.T) {
+	id := JobIdentity{
+		TenantID:   "acme",
+		Facet:      ProfileReview,
+		Owner:      "qubitquilt",
+		Repo:       "boop",
+		AnchorType: string(AnchorTypePR),
+		AnchorRef:  "42",
+		SHA:        "f0674163ec69aefa32f4f0e85778bea42fd4df67",
+	}
+	oldInput := "acme|review|qubitquilt|boop|42|f067416|0"
+	old := sha256.Sum256([]byte(oldInput))
+	want := hex.EncodeToString(old[:])[:10]
+	if got := id.Digest(); got != want {
+		t.Errorf("PR digest = %q, want the pre-BOOP-559 %q (input %q)", got, want, oldInput)
+	}
+	// An empty type from a legacy caller hashes the same way.
+	id.AnchorType = ""
+	if got := id.Digest(); got != want {
+		t.Errorf("legacy untyped PR digest = %q, want %q", got, want)
 	}
 }
