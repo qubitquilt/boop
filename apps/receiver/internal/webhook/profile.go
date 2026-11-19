@@ -160,7 +160,11 @@ func (h *Handler) mintJobInstallationToken(ctx context.Context, installationID i
 	// caller fails the submission closed. (Uncanceled requests still
 	// wait the whole pause; this timer buys early cancellation, not
 	// shorter waits.)
-	timer := time.NewTimer(mintRetryPause)
+	pause := h.mintRetryPause
+	if pause == 0 {
+		pause = mintRetryPause
+	}
+	timer := time.NewTimer(pause)
 	defer timer.Stop()
 	select {
 	case <-timer.C:

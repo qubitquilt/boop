@@ -906,4 +906,34 @@ func TestBOOP564_MintRetryRecoversExhaustsAndRespectsCancellation(t *testing.T) 
 			t.Errorf("mint took %v, want the pause cut short by cancellation (< %v)", elapsed, mintRetryPause)
 		}
 	})
+
+	t.Run("timer/context race: cancellation wins even when the timer case is selected", func(t *testing.T) {
+		// This test must fail if the post-timer ctx.Err() guard is
+		// removed. With a ~zero pause and a context already canceled
+		// by the first mint, BOTH select cases are ready when the
+		// select runs; Go picks one at random. Without the guard,
+		// the timer branch would start a second mint about half the
+		// time. Repeated iterations make that near-certain, while
+		// with the guard every iteration returns after one call.
+		for i := 0; i < 64; i++ {
+			ctx, cancel := context.WithCancel(context.Background())
+			calls := 0
+			h := &Handler{
+				logger:         slog.New(slog.NewJSONHandler(io.Discard, nil)),
+				mintRetryPause: time.Nanosecond,
+				jobTokenMinter: func(ctx context.Context, installationID int64, permissions map[string]string, repositories []string) (string, error) {
+					calls++
+					cancel()
+					return "", fmt.Errorf("transient GitHub error")
+				},
+			}
+			if _, err := h.mintJobInstallationToken(ctx, 999, profile, "boop"); err == nil {
+				t.Fatalf("iteration %d: mint error = nil, want the canceled context surfaced", i)
+			}
+			if calls != 1 {
+				t.Fatalf("iteration %d: mint calls = %d, want 1 — cancellation must win the timer race", i, calls)
+			}
+			cancel()
+		}
+	})
 }

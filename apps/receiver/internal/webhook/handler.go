@@ -376,6 +376,11 @@ type Handler struct {
 	// ghClient with a nil mint is a submission failure, never a
 	// silently uncredentialed Job.
 	jobTokenMinter jobInstallationTokenMinter
+	// mintRetryPause is the wait between the two mint attempts. Zero
+	// (the production default) uses the package constant; a small
+	// positive value is a test seam that makes the timer/context race
+	// deterministic to exercise.
+	mintRetryPause time.Duration
 	// dyn is the dynamic client the BOOP-43 offboard
 	// endpoint uses for the IngressRoute delete. nil is
 	// legal (production builds it per call via
