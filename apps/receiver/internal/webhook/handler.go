@@ -2063,6 +2063,11 @@ type submitJobResult struct {
 	ResetAt     time.Time // populated for outcome == outcomeRateLimited; zero for tenant_paused (an operator resumes the tenant, so no reset is promised)
 	ResetReason string    // populated for outcome == outcomeRateLimited
 	Detail      string    // populated for outcome == outcomeDuplicate
+	// ActiveDeadlineSeconds is the effective deadline the built Job
+	// carries (BOOP-525). It is read from the Job spec, so the
+	// workflow's receive timeout is derived from the same number the
+	// Job is enforced under. Zero only when no Job was built.
+	ActiveDeadlineSeconds int64
 }
 
 // submitJob is the webhook path's wrapper around
