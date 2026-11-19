@@ -154,15 +154,23 @@ func (h *Handler) mintJobInstallationToken(ctx context.Context, installationID i
 	}
 	h.logger.Warn("retrying the installation token mint",
 		"installation", installationID, "err", err)
-	// Context-aware pause: a canceled webhook ends the wait early
-	// instead of holding its handler goroutine for the full interval,
-	// and a burst of transient failures cannot pile up handlers on a
-	// plain time.Sleep. A cancellation during the pause is itself a
-	// failed mint — the caller fails the submission closed.
+	// Context-aware pause: a canceled or timed-out webhook ends the
+	// wait early instead of sitting out the full interval. A
+	// cancellation during the pause is itself a failed mint — the
+	// caller fails the submission closed. (Uncanceled requests still
+	// wait the whole pause; this timer buys early cancellation, not
+	// shorter waits.)
 	timer := time.NewTimer(mintRetryPause)
 	defer timer.Stop()
 	select {
 	case <-timer.C:
+		// The timer and the context can become ready together, and
+		// Go's select picks at random when both cases are ready.
+		// Cancellation must win: never start a second mint for a
+		// request that is already dead.
+		if cerr := ctx.Err(); cerr != nil {
+			return "", fmt.Errorf("mint installation token: %w", cerr)
+		}
 	case <-ctx.Done():
 		return "", fmt.Errorf("mint installation token: %w", ctx.Err())
 	}

@@ -32,7 +32,7 @@ import type { Ctx, Deps, OctokitLike, State } from "../types.ts";
 
 const execAsync = promisify(realExecFile);
 
-function fakeOctokit(args: { headRef?: string; headRepo?: string | null; pushFails?: never } = {}): {
+function fakeOctokit(args: { headRef?: string; headRepo?: string | null; omitRepo?: boolean; pushFails?: never } = {}): {
   octokit: OctokitLike;
   calls: { createComment: Array<{ body: string }>; pullsGet: number };
 } {
@@ -48,8 +48,15 @@ function fakeOctokit(args: { headRef?: string; headRepo?: string | null; pushFai
       pulls: {
         get: async () => {
           calls.pullsGet++;
-          const repo = args.headRepo === undefined ? "o/r" : args.headRepo;
-          return { data: { head: { ref: args.headRef ?? "patch-1", ...(repo === null ? {} : { repo: { full_name: repo } }) } } };
+          // Three distinct wire shapes: a valid head repo, an
+          // explicit null (deleted source repo — GitHub's actual
+          // payload), and an absent property. The resolver must fail
+          // closed for both of the latter; only a named, same-repo
+          // head may ship.
+          const repoField = args.omitRepo
+            ? {}
+            : { repo: args.headRepo === null ? null : { full_name: args.headRepo ?? "o/r" } };
+          return { data: { head: { ref: args.headRef ?? "patch-1", ...repoField } } };
         },
       },
     },
@@ -497,24 +504,30 @@ test("ship: a fork PR is refused; no push, no comment, fork_pr reason", async ()
 
 test("ship: an unresolvable head repository is refused; no push, no comment, unresolvable reason", async () => {
   // GitHub returns head.repo: null when a PR's source repository is
-  // deleted. The push target is then unknown, so the ship step
-  // refuses rather than assuming the base repository.
-  const git = fakeGit({});
-  const { octokit, calls } = fakeOctokit({ headRef: "patch-1", headRepo: null });
-  const state = { findings: [], octokit };
-  const report = verifiedReport();
-  await shipAutoFix(
-    makeCtx({}),
-    makeDeps(git.fn),
-    state as never,
-    report,
-  );
-  assert.equal(
-    git.calls.filter((c) => c.startsWith("push")).length,
-    0,
-    "no push argv when the head repository cannot be determined",
-  );
-  assert.equal(calls.createComment.length, 0, "no comment for an unresolvable head repository");
-  assert.match(report.skip?.reason ?? "", /^head_repository_unresolvable:/);
-  assert.equal(report.pushed, undefined);
+  // deleted. Both that exact payload and an absent repo property
+  // leave the push target unknown, so the ship step refuses rather
+  // than assuming the base repository.
+  for (const shape of [
+    { name: "explicit null (deleted source repo)", args: { headRef: "patch-1", headRepo: null } },
+    { name: "absent repo property", args: { headRef: "patch-1", omitRepo: true } },
+  ]) {
+    const git = fakeGit({});
+    const { octokit, calls } = fakeOctokit(shape.args);
+    const state = { findings: [], octokit };
+    const report = verifiedReport();
+    await shipAutoFix(
+      makeCtx({}),
+      makeDeps(git.fn),
+      state as never,
+      report,
+    );
+    assert.equal(
+      git.calls.filter((c) => c.startsWith("push")).length,
+      0,
+      `${shape.name}: no push argv when the head repository cannot be determined`,
+    );
+    assert.equal(calls.createComment.length, 0, `${shape.name}: no comment`);
+    assert.match(report.skip?.reason ?? "", /^head_repository_unresolvable:/, shape.name);
+    assert.equal(report.pushed, undefined);
+  }
 });

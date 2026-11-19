@@ -875,4 +875,35 @@ func TestBOOP564_MintRetryRecoversExhaustsAndRespectsCancellation(t *testing.T) 
 			t.Errorf("mint took %v, want a cancellation-aware pause shorter than %v", elapsed, mintRetryPause)
 		}
 	})
+
+	t.Run("cancellation during the pause stops the retry", func(t *testing.T) {
+		// The first mint fails immediately; cancel a little later,
+		// while the context-aware pause is in flight. Whichever
+		// select case becomes ready, cancellation must win — no
+		// second mint and no waiting out the full interval.
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		go func() {
+			time.Sleep(20 * time.Millisecond)
+			cancel()
+		}()
+		calls := 0
+		h := &Handler{
+			logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
+			jobTokenMinter: func(ctx context.Context, installationID int64, permissions map[string]string, repositories []string) (string, error) {
+				calls++
+				return "", fmt.Errorf("transient GitHub error")
+			},
+		}
+		start := time.Now()
+		if _, err := h.mintJobInstallationToken(ctx, 999, profile, "boop"); err == nil {
+			t.Fatal("mint error = nil, want the canceled context surfaced")
+		}
+		if calls != 1 {
+			t.Errorf("mint calls = %d, want 1 — cancellation during the pause must stop the retry", calls)
+		}
+		if elapsed := time.Since(start); elapsed >= mintRetryPause {
+			t.Errorf("mint took %v, want the pause cut short by cancellation (< %v)", elapsed, mintRetryPause)
+		}
+	})
 }
