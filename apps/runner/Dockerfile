@@ -210,6 +210,14 @@ RUN set -eux; \
 # encodes version) so a downgrade attack or version drift shows
 # up immediately as a 404. BUN_VERSION is bumped in lockstep
 # with the version the local dev loop + CI run on.
+#
+# BOOP-460: the amd64 asset is the `baseline` build. The default
+# x64 binary is compiled for Haswell and needs AVX2, so it dies
+# with "Illegal instruction" on the older native x86-64 builder
+# this bench image is built on (an i7-3720QM with AVX but no
+# AVX2). The baseline build omits the AVX2 code paths and runs
+# there; it is a little slower and otherwise identical. The
+# arm64 asset needs no variant, since arm64 has no AVX2.
 FROM mirror.gcr.io/library/ubuntu:24.04 AS bun
 ARG TARGETARCH
 ARG BUN_VERSION
@@ -220,7 +228,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 RUN set -eux; \
     case "${TARGETARCH:-arm64}" in \
       arm64) BUN_ASSET="bun-linux-aarch64" ;; \
-      amd64) BUN_ASSET="bun-linux-x64" ;; \
+      amd64) BUN_ASSET="bun-linux-x64-baseline" ;; \
       *) echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
     esac; \
     curl -fsSL "https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/${BUN_ASSET}.zip" \
