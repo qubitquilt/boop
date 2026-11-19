@@ -38,7 +38,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strconv"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -380,16 +379,18 @@ func (h *Handler) dispatchPendingReview(ctx context.Context, runID string) bool 
 		}
 		return false
 	}
-	// BOOP-522: the follow-up run's identity. The tenant and the
-	// facet come from the run it follows, so the follow-up is the
-	// same kind of run on the same repository.
+	// BOOP-522: the follow-up run's identity. The tenant, the facet
+	// and the anchor come from the run it follows, so the follow-up
+	// is the same kind of run about the same subject.
+	anchorType, anchorRef := run.Anchor()
 	jobName := store.BuildJobName(store.JobIdentity{
-		TenantID: run.TenantID,
-		Facet:    store.FacetOrDefault(run.Facet),
-		Owner:    run.Owner,
-		Repo:     run.Repo,
-		Anchor:   strconv.Itoa(run.PRNumber),
-		SHA:      pending.HeadSHA,
+		TenantID:   run.TenantID,
+		Facet:      store.FacetOrDefault(run.Facet),
+		Owner:      run.Owner,
+		Repo:       run.Repo,
+		AnchorType: anchorType,
+		AnchorRef:  anchorRef,
+		SHA:        pending.HeadSHA,
 	})
 	switch h.checkJobSlot(ctx, jobName) {
 	case jobSlotActive, jobSlotSucceeded:

@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 67
+const currentSchemaVersion = 68
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -1339,6 +1339,16 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 67: %w", err)
 		}
 		v = 67
+	}
+	// BOOP-559: the run names the subject it is about. The pull
+	// request becomes one possible anchor rather than the only one,
+	// so pr_number becomes nullable. Additive and defaulted: every
+	// existing row reads as a PR anchor.
+	if v < 68 {
+		if err := applyBlock(ctx, db, 68, "migrateV68", migrateV68); err != nil {
+			return fmt.Errorf("migration 68: %w", err)
+		}
+		v = 68
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -4035,5 +4045,30 @@ func migrateV60(ctx context.Context, tx *sql.Tx) error {
 		return fmt.Errorf("migration v60: drop due index: %w", err)
 	}
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_blob_retention_due ON blob_retention(last_attempt_at ASC NULLS FIRST, retain_until ASC) WHERE state = 'live'`)
+	return m.migrationError()
+}
+
+// migrateV68 (BOOP-559) gives a run an anchor: the subject it is about.
+//
+// A run used to require a pull request — pr_number was NOT NULL — so a
+// triage, planning or coding run, which has no PR yet, could not be
+// recorded. The PR becomes one possible anchor rather than the only
+// one: anchor_type says what kind of subject it is (the closed list is
+// owned by the store), and anchor_ref names it. A review keeps writing
+// both the anchor and pr_number, so every PR-scoped query is unchanged.
+//
+// Both columns are additive and defaulted, so every existing row reads
+// as a PR anchor with an empty reference and the migration never
+// rewrites a landed row. pr_number becomes nullable in this same block
+// (the runs-to-prs composite FK is MATCH SIMPLE, so a NULL simply stops
+// the constraint from checking — no constraint is dropped or
+// recreated, and a row with a PR is still checked).
+func migrateV68(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v68")
+	m.addColumn("runs", "anchor_type", "TEXT NOT NULL DEFAULT 'pr'")
+	m.addColumn("runs", "anchor_ref", "TEXT NOT NULL DEFAULT ''")
+	if _, err := tx.ExecContext(ctx, `ALTER TABLE runs ALTER COLUMN pr_number DROP NOT NULL`); err != nil {
+		return fmt.Errorf("migration v68: make pr_number nullable: %w", err)
+	}
 	return m.migrationError()
 }

@@ -40,20 +40,32 @@ import (
 // by construction.
 const reviewFacet = store.ProfileReview
 
+// anchorIdentity builds the identity for an explicit anchor
+// (BOOP-559). Both halves of the anchor ride the digest, so the
+// same SHA under two anchors produces two run ids. The caller
+// owns what a subject is; the identity only hashes it.
+func anchorIdentity(tenantID, owner, repo, anchorType, anchorRef, sha string, attempt int, facet string) store.JobIdentity {
+	return store.JobIdentity{
+		TenantID:   tenantID,
+		Facet:      facet,
+		Owner:      owner,
+		Repo:       repo,
+		AnchorType: anchorType,
+		AnchorRef:  anchorRef,
+		SHA:        sha,
+		Attempt:    attempt,
+	}
+}
+
 // facetIdentity is reviewIdentity for an explicit facet (BOOP-522,
 // BOOP-565). The run's facet is the profile it runs under, so an
 // auto-fix run and a review of the same head SHA are two runs with
-// two ids.
+// two ids. Its anchor is the pull request: the PR number is both
+// the anchor reference and the pr_number column (BOOP-559).
 func facetIdentity(tenantID, owner, repo string, number int, sha string, attempt int, facet string) store.JobIdentity {
-	return store.JobIdentity{
-		TenantID: tenantID,
-		Facet:    facet,
-		Owner:    owner,
-		Repo:     repo,
-		Anchor:   strconv.Itoa(number),
-		SHA:      sha,
-		Attempt:  attempt,
-	}
+	return anchorIdentity(tenantID, owner, repo,
+		string(store.AnchorTypePR), strconv.Itoa(number),
+		sha, attempt, facet)
 }
 
 // reviewIdentity builds the run identity for a review Job.

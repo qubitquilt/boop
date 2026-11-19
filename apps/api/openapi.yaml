@@ -561,6 +561,7 @@ paths:
         - { $ref: "#/components/parameters/TenantID" }
         - { name: owner, in: query, schema: { type: string } }
         - { name: repo, in: query, schema: { type: string } }
+        - { name: facet, in: query, schema: { $ref: "#/components/schemas/TenantRunFacetFilter" }, description: "The runner profile's runs to list. Defaults to review (BOOP-559); an unknown value is a 400." }
         - { name: status, in: query, schema: { $ref: "#/components/schemas/TenantRunStatusFilter" }, description: "Tenant words. `waiting` matches queued and parked; wire values stay available for deep links." }
         - { name: limit, in: query, schema: { type: integer, minimum: 1, default: 50 }, description: "Unparseable or <=0 is a 400 with the field named (BOOP-76)." }
         - { name: from, in: query, schema: { type: string, format: date-time }, description: "RFC3339; unparseable is 400." }
@@ -3152,6 +3153,17 @@ components:
         override_reason:
           type: string
           description: Required; audited.
+    AnchorType:
+      type: string
+      enum: [pr, ticket, branch, repo]
+      x-enum-varnames: [AnchorTypePr, AnchorTypeTicket, AnchorTypeBranch, AnchorTypeRepo]
+      description: The kind of subject a run is about (BOOP-559). The store owns this closed list.
+    TenantRunFacetFilter:
+      type: string
+      enum: [review, review-autofix, triage, planning, coding, coding-foreman, learning]
+      x-enum-varnames: [FacetReview, FacetReviewAutofix, FacetTriage, FacetPlanning, FacetCoding, FacetCodingForeman, FacetLearning]
+      default: review
+      description: The runner profile whose runs the tenant list shows. Defaults to review (BOOP-559).
     RunStatus:
       type: string
       enum: [pending, queued, running, parked, succeeded, failed, canceled]
@@ -3164,12 +3176,14 @@ components:
         `parked`; the individual wire values stay available for deep links.
     TenantRun:
       type: object
-      required: [id, owner, repo, pr_number, commit_sha, review_number, status, model, input_tokens, output_tokens, total_tokens, cost_usd, step_count]
+      required: [id, owner, repo, pr_number, anchor_type, anchor_ref, commit_sha, review_number, status, model, input_tokens, output_tokens, total_tokens, cost_usd, step_count]
       properties:
         id: { type: string }
         owner: { type: string }
         repo: { type: string }
-        pr_number: { type: integer }
+        pr_number: { type: integer, description: "Absent (0 on the wire) when the run has no pull request." }
+        anchor_type: { $ref: "#/components/schemas/AnchorType" }
+        anchor_ref: { type: string, description: "The subject's reference: the PR number for a pr anchor." }
         commit_sha: { type: string }
         review_number: { type: integer }
         reason: { type: string }
@@ -4416,7 +4430,7 @@ components:
         message: { type: string }
     AdminRun:
       type: object
-      required: [id, owner, repo, pr_number, commit_sha, review_number, installation_id, status, created_at, updated_at]
+      required: [id, owner, repo, pr_number, anchor_type, anchor_ref, commit_sha, review_number, installation_id, status, created_at, updated_at]
       description: |
         One run row (the runs store table). status is
         pending | queued | running | parked | succeeded |
@@ -4427,7 +4441,9 @@ components:
         id: { type: string, description: The run id — the K8s Job name. }
         owner: { type: string }
         repo: { type: string }
-        pr_number: { type: integer }
+        pr_number: { type: integer, description: "Absent (0 on the wire) when the run has no pull request." }
+        anchor_type: { $ref: "#/components/schemas/AnchorType" }
+        anchor_ref: { type: string, description: "The subject's reference: the PR number for a pr anchor." }
         commit_sha: { type: string }
         base_ref: { type: string }
         review_number: { type: integer }
@@ -4477,13 +4493,15 @@ components:
         error_body: { type: string }
     AdminRunRow:
       type: object
-      required: [id, owner, repo, pr_number, commit_sha, review_number, installation_id, status, created_at, updated_at]
+      required: [id, owner, repo, pr_number, anchor_type, anchor_ref, commit_sha, review_number, installation_id, status, created_at, updated_at]
       description: One list row — the run fields plus its telemetry object when the run has one.
       properties:
         id: { type: string, description: The run id — the K8s Job name. }
         owner: { type: string }
         repo: { type: string }
-        pr_number: { type: integer }
+        pr_number: { type: integer, description: "Absent (0 on the wire) when the run has no pull request." }
+        anchor_type: { $ref: "#/components/schemas/AnchorType" }
+        anchor_ref: { type: string, description: "The subject's reference: the PR number for a pr anchor." }
         commit_sha: { type: string }
         base_ref: { type: string }
         review_number: { type: integer }
@@ -4513,7 +4531,7 @@ components:
         next_cursor: { type: string }
     AdminRunWithDiagnostics:
       type: object
-      required: [id, owner, repo, pr_number, commit_sha, review_number, installation_id, status, created_at, updated_at, stages, lens_telemetry, artifacts, manifests, model_calls, tool_calls, attempts, attempt_comparisons]
+      required: [id, owner, repo, pr_number, anchor_type, anchor_ref, commit_sha, review_number, installation_id, status, created_at, updated_at, stages, lens_telemetry, artifacts, manifests, model_calls, tool_calls, attempts, attempt_comparisons]
       description: |
         The run-detail aggregation (BOOP-132). parent_run /
         superseded_by carry the linked run rows when the
@@ -4522,7 +4540,9 @@ components:
         id: { type: string, description: The run id — the K8s Job name. }
         owner: { type: string }
         repo: { type: string }
-        pr_number: { type: integer }
+        pr_number: { type: integer, description: "Absent (0 on the wire) when the run has no pull request." }
+        anchor_type: { $ref: "#/components/schemas/AnchorType" }
+        anchor_ref: { type: string, description: "The subject's reference: the PR number for a pr anchor." }
         commit_sha: { type: string }
         base_ref: { type: string }
         review_number: { type: integer }

@@ -140,12 +140,13 @@ func TestResolveInstallationID(t *testing.T) {
 func TestBuildJobName(t *testing.T) {
 	got := reviewJobName("acme", "michaelruelas", "homelab-infra", 42, "abc1234567890def", 0)
 	want := store.BuildJobName(store.JobIdentity{
-		TenantID: "acme",
-		Facet:    store.ProfileReview,
-		Owner:    "michaelruelas",
-		Repo:     "homelab-infra",
-		Anchor:   "42",
-		SHA:      "abc1234567890def",
+		TenantID:   "acme",
+		Facet:      store.ProfileReview,
+		Owner:      "michaelruelas",
+		Repo:       "homelab-infra",
+		AnchorType: string(store.AnchorTypePR),
+		AnchorRef:  "42",
+		SHA:        "abc1234567890def",
 	})
 	if got != want {
 		t.Errorf("buildJobName = %q, want %q", got, want)

@@ -45,6 +45,14 @@ const (
 	AdminTenantReposResponseReposOnboardingStateStale        AdminTenantReposResponseReposOnboardingState = "stale"
 )
 
+// Defines values for AnchorType.
+const (
+	AnchorTypeBranch AnchorType = "branch"
+	AnchorTypePr     AnchorType = "pr"
+	AnchorTypeRepo   AnchorType = "repo"
+	AnchorTypeTicket AnchorType = "ticket"
+)
+
 // Defines values for ArtifactKind.
 const (
 	Diff           ArtifactKind = "diff"
@@ -359,6 +367,17 @@ const (
 	Pending     TenantRunEventDetailState = "pending"
 	Unavailable TenantRunEventDetailState = "unavailable"
 	Withheld    TenantRunEventDetailState = "withheld"
+)
+
+// Defines values for TenantRunFacetFilter.
+const (
+	FacetCoding        TenantRunFacetFilter = "coding"
+	FacetCodingForeman TenantRunFacetFilter = "coding-foreman"
+	FacetLearning      TenantRunFacetFilter = "learning"
+	FacetPlanning      TenantRunFacetFilter = "planning"
+	FacetReview        TenantRunFacetFilter = "review"
+	FacetReviewAutofix TenantRunFacetFilter = "review-autofix"
+	FacetTriage        TenantRunFacetFilter = "triage"
 )
 
 // Defines values for TenantRunFixPromptResponseInclude.
@@ -691,6 +710,11 @@ type AdminRetrospectivesResponse struct {
 // persists. A canceled run (BOOP-143) stays out of
 // every success-rate denominator.
 type AdminRun struct {
+	// AnchorRef The subject's reference: the PR number for a pr anchor.
+	AnchorRef string `json:"anchor_ref"`
+
+	// AnchorType The kind of subject a run is about (BOOP-559). The store owns this closed list.
+	AnchorType AnchorType `json:"anchor_type"`
 	BaseRef    *string    `json:"base_ref,omitempty"`
 	CommitSha  string     `json:"commit_sha"`
 	CreatedAt  time.Time  `json:"created_at"`
@@ -708,10 +732,12 @@ type AdminRun struct {
 	LastHeartbeatAt *time.Time `json:"last_heartbeat_at,omitempty"`
 	Owner           string     `json:"owner"`
 	ParentRunId     *string    `json:"parent_run_id,omitempty"`
-	PrNumber        int        `json:"pr_number"`
-	Reason          *string    `json:"reason,omitempty"`
-	Repo            string     `json:"repo"`
-	ReviewNumber    int        `json:"review_number"`
+
+	// PrNumber Absent (0 on the wire) when the run has no pull request.
+	PrNumber     int     `json:"pr_number"`
+	Reason       *string `json:"reason,omitempty"`
+	Repo         string  `json:"repo"`
+	ReviewNumber int     `json:"review_number"`
 
 	// StartedAt Absent while the run is queued.
 	StartedAt      *time.Time `json:"started_at,omitempty"`
@@ -743,6 +769,11 @@ type AdminRunLogsResponse struct {
 
 // AdminRunRow One list row — the run fields plus its telemetry object when the run has one.
 type AdminRunRow struct {
+	// AnchorRef The subject's reference: the PR number for a pr anchor.
+	AnchorRef string `json:"anchor_ref"`
+
+	// AnchorType The kind of subject a run is about (BOOP-559). The store owns this closed list.
+	AnchorType AnchorType `json:"anchor_type"`
 	BaseRef    *string    `json:"base_ref,omitempty"`
 	CommitSha  string     `json:"commit_sha"`
 	CreatedAt  time.Time  `json:"created_at"`
@@ -760,10 +791,12 @@ type AdminRunRow struct {
 	LastHeartbeatAt *time.Time `json:"last_heartbeat_at,omitempty"`
 	Owner           string     `json:"owner"`
 	ParentRunId     *string    `json:"parent_run_id,omitempty"`
-	PrNumber        int        `json:"pr_number"`
-	Reason          *string    `json:"reason,omitempty"`
-	Repo            string     `json:"repo"`
-	ReviewNumber    int        `json:"review_number"`
+
+	// PrNumber Absent (0 on the wire) when the run has no pull request.
+	PrNumber     int     `json:"pr_number"`
+	Reason       *string `json:"reason,omitempty"`
+	Repo         string  `json:"repo"`
+	ReviewNumber int     `json:"review_number"`
 
 	// StartedAt Absent while the run is queued.
 	StartedAt      *time.Time `json:"started_at,omitempty"`
@@ -782,6 +815,12 @@ type AdminRunRow struct {
 // superseded_by carry the linked run rows when the
 // lineage ids are set — one hop each, never a walk.
 type AdminRunWithDiagnostics struct {
+	// AnchorRef The subject's reference: the PR number for a pr anchor.
+	AnchorRef string `json:"anchor_ref"`
+
+	// AnchorType The kind of subject a run is about (BOOP-559). The store owns this closed list.
+	AnchorType AnchorType `json:"anchor_type"`
+
 	// Artifacts The run's artifact rows — ids, kinds, sizes, sha256. No presigned URLs here.
 	Artifacts []Artifact `json:"artifacts"`
 
@@ -828,12 +867,14 @@ type AdminRunWithDiagnostics struct {
 	// failed | canceled — the values the runs table
 	// persists. A canceled run (BOOP-143) stays out of
 	// every success-rate denominator.
-	ParentRun    *AdminRun `json:"parent_run,omitempty"`
-	ParentRunId  *string   `json:"parent_run_id,omitempty"`
-	PrNumber     int       `json:"pr_number"`
-	Reason       *string   `json:"reason,omitempty"`
-	Repo         string    `json:"repo"`
-	ReviewNumber int       `json:"review_number"`
+	ParentRun   *AdminRun `json:"parent_run,omitempty"`
+	ParentRunId *string   `json:"parent_run_id,omitempty"`
+
+	// PrNumber Absent (0 on the wire) when the run has no pull request.
+	PrNumber     int     `json:"pr_number"`
+	Reason       *string `json:"reason,omitempty"`
+	Repo         string  `json:"repo"`
+	ReviewNumber int     `json:"review_number"`
 
 	// Stages Receiver-stamped stage rows, ordered by started_at. meta is an opaque JSON string.
 	Stages []RunStage `json:"stages"`
@@ -983,6 +1024,9 @@ type AdminTenantReposResponse struct {
 
 // AdminTenantReposResponseReposOnboardingState defines model for AdminTenantReposResponse.Repos.OnboardingState.
 type AdminTenantReposResponseReposOnboardingState string
+
+// AnchorType The kind of subject a run is about (BOOP-559). The store owns this closed list.
+type AnchorType string
 
 // Artifact One artifacts row (BOOP-18). The download flow is BOOP-127's by-id shape; this lists only. BOOP-372: the stage says which stage produced the artifact (empty for a run-level artifact). BOOP-413: the scope is the scope of that stage — the macro stage a sub-stage lives in; empty for a macro stage and for a run-level artifact — so the timeline's (scope, stage) key matches the artifact to exactly one row.
 type Artifact struct {
@@ -2405,6 +2449,11 @@ type TenantRollup struct {
 
 // TenantRun defines model for TenantRun.
 type TenantRun struct {
+	// AnchorRef The subject's reference: the PR number for a pr anchor.
+	AnchorRef string `json:"anchor_ref"`
+
+	// AnchorType The kind of subject a run is about (BOOP-559). The store owns this closed list.
+	AnchorType AnchorType `json:"anchor_type"`
 	CommitSha  string     `json:"commit_sha"`
 	CostUsd    float32    `json:"cost_usd"`
 	DurationMs *int       `json:"duration_ms,omitempty"`
@@ -2418,10 +2467,12 @@ type TenantRun struct {
 	Model        string     `json:"model"`
 	OutputTokens int        `json:"output_tokens"`
 	Owner        string     `json:"owner"`
-	PrNumber     int        `json:"pr_number"`
-	Reason       *string    `json:"reason,omitempty"`
-	Repo         string     `json:"repo"`
-	ReviewNumber int        `json:"review_number"`
+
+	// PrNumber Absent (0 on the wire) when the run has no pull request.
+	PrNumber     int     `json:"pr_number"`
+	Reason       *string `json:"reason,omitempty"`
+	Repo         string  `json:"repo"`
+	ReviewNumber int     `json:"review_number"`
 
 	// Stages BOOP-375: the run's stages. The tenant console draws the same stage list the admin console does, so the two match. The member-facing shape, not the store's row: the persistence `meta` blob does not belong on this surface.
 	Stages *[]TenantRunStage `json:"stages,omitempty"`
@@ -2493,6 +2544,9 @@ type TenantRunEventPage struct {
 	NextCursor int64            `json:"next_cursor"`
 	RunId      string           `json:"run_id"`
 }
+
+// TenantRunFacetFilter The runner profile whose runs the tenant list shows. Defaults to review (BOOP-559).
+type TenantRunFacetFilter string
 
 // TenantRunFixPromptFinding One findings row in the run-scope fix prompt (BOOP-481).
 type TenantRunFixPromptFinding struct {
@@ -2978,6 +3032,9 @@ type GetTenantReportParamsDimension string
 type ListTenantRunsParams struct {
 	Owner *string `form:"owner,omitempty" json:"owner,omitempty"`
 	Repo  *string `form:"repo,omitempty" json:"repo,omitempty"`
+
+	// Facet The runner profile's runs to list. Defaults to review (BOOP-559); an unknown value is a 400.
+	Facet *TenantRunFacetFilter `form:"facet,omitempty" json:"facet,omitempty"`
 
 	// Status Tenant words. `waiting` matches queued and parked; wire values stay available for deep links.
 	Status *TenantRunStatusFilter `form:"status,omitempty" json:"status,omitempty"`

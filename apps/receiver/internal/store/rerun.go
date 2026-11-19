@@ -28,7 +28,7 @@ package store
 // The visible part is decoration. Uniqueness comes from d10, the
 // first ten hex characters of a digest over the whole coordinate:
 //
-//	d10 = hex10(sha256(tenant | facet | owner | repo | anchor | sha7 | attempt))
+//	d10 = hex10(sha256(tenant | facet | owner | repo | anchor_type | anchor_ref | sha7 | attempt))
 //
 // The digest carries the *full* owner and repo, so two repositories
 // whose names truncate to the same ten characters still get different
@@ -93,11 +93,14 @@ type JobIdentity struct {
 	// Owner and Repo are the repository's GitHub coordinates.
 	Owner string
 	Repo  string
-	// Anchor is the reference of the subject the run is about. For
-	// a review it is the pull request's number; the anchor model
-	// (BOOP-559) generalises it. The caller passes it, so the
+	// AnchorType and AnchorRef name the subject the run is about
+	// (BOOP-559). For a review the type is "pr" and the reference
+	// is the pull request's number; a planning run names a ticket
+	// instead. Both ride the digest, so the same SHA under two
+	// anchors produces two run ids. The caller passes them, so the
 	// identity does not have to know what a subject is.
-	Anchor string
+	AnchorType string
+	AnchorRef  string
 	// SHA is the head SHA the run reviews.
 	SHA string
 	// Attempt is the run's attempt number. The first run of a head
@@ -118,7 +121,8 @@ func (id JobIdentity) Digest() string {
 		id.Facet,
 		strings.ToLower(id.Owner),
 		strings.ToLower(id.Repo),
-		id.Anchor,
+		id.AnchorType,
+		id.AnchorRef,
 		ShortSHA(id.SHA),
 		strconv.Itoa(id.Attempt),
 	}, "|")))

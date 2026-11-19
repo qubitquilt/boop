@@ -197,10 +197,16 @@ func (h *Handler) resolveIntentFromDelivery(ctx context.Context, args submitJobA
 	runProfile := profileForFlags(runFlags)
 
 	intent := ReviewIntent{
-		TenantID:        tenantID,
-		Owner:           args.owner,
-		Repo:            args.repo,
-		PRNumber:        args.number,
+		TenantID: tenantID,
+		Owner:    args.owner,
+		Repo:     args.repo,
+		PRNumber: args.number,
+		// BOOP-559: a review names its pull request as the anchor.
+		// The number stays on the row as an attribute for the
+		// existing PR-scoped queries; the anchor also rides the
+		// identity's hash.
+		AnchorType:      string(store.AnchorTypePR),
+		AnchorRef:       strconv.Itoa(args.number),
 		HeadSHA:         args.headSHA,
 		PreviousHeadSHA: args.previousHeadSHA,
 		BaseRef:         args.baseRef,
@@ -433,12 +439,18 @@ func (h *Handler) resolveIntentFromPriorRun(ctx context.Context, prior store.Run
 		cohort = pr.TriggeredByUserID
 	}
 
+	// BOOP-559: a re-run keeps the prior run's anchor. It is the
+	// same run with the next attempt, even when the subject is not
+	// a pull request.
+	anchorType, anchorRef := prior.Anchor()
 	intent := ReviewIntent{
-		TenantID: prior.TenantID,
-		Owner:    prior.Owner,
-		Repo:     prior.Repo,
-		PRNumber: prior.PRNumber,
-		HeadSHA:  prior.CommitSHA,
+		TenantID:   prior.TenantID,
+		Owner:      prior.Owner,
+		Repo:       prior.Repo,
+		PRNumber:   prior.PRNumber,
+		AnchorType: anchorType,
+		AnchorRef:  anchorRef,
+		HeadSHA:    prior.CommitSHA,
 		// A re-run does not chain: the prior's previous head SHA is
 		// irrelevant.
 		PreviousHeadSHA: "",
@@ -747,11 +759,14 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 	// Empty when the tenant cannot be resolved (legacy single-
 	// tenant installs), preserving the pre-BOOP-21 row shape.
 	if h.store != nil {
+		anchorType, anchorRef := intent.anchor()
 		run := store.Run{
 			ID:             intent.JobName(),
 			Owner:          intent.Owner,
 			Repo:           intent.Repo,
 			PRNumber:       intent.PRNumber,
+			AnchorType:     anchorType,
+			AnchorRef:      anchorRef,
 			CommitSHA:      intent.HeadSHA,
 			BaseRef:        intent.BaseRef,
 			ReviewNumber:   intent.ReviewNumber,

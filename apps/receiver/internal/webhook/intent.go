@@ -46,8 +46,17 @@ type ReviewIntent struct {
 	// Owner and Repo are the repository's GitHub coordinates.
 	Owner string `json:"owner"`
 	Repo  string `json:"repo"`
-	// PRNumber is the pull request the review is about.
+	// PRNumber is the pull request the review is about. It stays
+	// on the run row as an attribute (BOOP-559); it is no longer
+	// the only kind of subject a run can name.
 	PRNumber int `json:"pr_number"`
+	// AnchorType and AnchorRef name the subject the run is about
+	// (BOOP-559). The store owns the closed list of types. A PR
+	// review carries "pr" and the PR number; a future ticket or
+	// branch run carries its own kind. Both ride the identity's
+	// hash, so two anchors on one SHA are two runs.
+	AnchorType string `json:"anchor_type"`
+	AnchorRef  string `json:"anchor_ref"`
 	// HeadSHA is the head the review reads.
 	HeadSHA string `json:"head_sha"`
 	// PreviousHeadSHA is the head the prior review read, when this
@@ -136,19 +145,34 @@ type ReviewIntent struct {
 	LineageRerun bool `json:"lineage_rerun,omitempty"`
 }
 
+// anchor returns the intent's anchor, defaulting the PR shape for
+// callers that predate BOOP-559. Every path that names a run uses
+// this one helper, so the Job name and the run row's anchor columns
+// cannot disagree.
+func (i ReviewIntent) anchor() (string, string) {
+	typ := store.AnchorTypeOrDefault(i.AnchorType)
+	ref := i.AnchorRef
+	if ref == "" && i.PRNumber > 0 {
+		ref = strconv.Itoa(i.PRNumber)
+	}
+	return typ, ref
+}
+
 // JobName is the run id the intent names (BOOP-522).
 //
 // It is the identity, so the name, the run row's primary key and the
 // URL segment in every runner POST are one string.
 func (i ReviewIntent) JobName() string {
+	anchorType, anchorRef := i.anchor()
 	return store.BuildJobName(store.JobIdentity{
-		TenantID: i.TenantID,
-		Facet:    store.FacetOrDefault(i.Profile),
-		Owner:    i.Owner,
-		Repo:     i.Repo,
-		Anchor:   strconv.Itoa(i.PRNumber),
-		SHA:      i.HeadSHA,
-		Attempt:  i.Attempt,
+		TenantID:   i.TenantID,
+		Facet:      store.FacetOrDefault(i.Profile),
+		Owner:      i.Owner,
+		Repo:       i.Repo,
+		AnchorType: anchorType,
+		AnchorRef:  anchorRef,
+		SHA:        i.HeadSHA,
+		Attempt:    i.Attempt,
 	})
 }
 

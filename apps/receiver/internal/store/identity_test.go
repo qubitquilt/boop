@@ -16,12 +16,13 @@ import (
 
 func TestBOOP522_TheNameCarriesTheFacetAndADigest(t *testing.T) {
 	id := JobIdentity{
-		TenantID: "acme",
-		Facet:    ProfileReview,
-		Owner:    "qubitquilt",
-		Repo:     "boop",
-		Anchor:   "513",
-		SHA:      "f0674163ec69aefa32f4f0e85778bea42fd4df67",
+		TenantID:   "acme",
+		Facet:      ProfileReview,
+		Owner:      "qubitquilt",
+		Repo:       "boop",
+		AnchorType: string(AnchorTypePR),
+		AnchorRef:  "513",
+		SHA:        "f0674163ec69aefa32f4f0e85778bea42fd4df67",
 	}
 	name := BuildJobName(id)
 
@@ -63,12 +64,13 @@ func TestBOOP522_TheNameFitsTheJobNameCap(t *testing.T) {
 		// budget must hold for the length that exists, not for a
 		// typical one.
 		id := JobIdentity{
-			TenantID: "a-tenant-with-a-long-name",
-			Facet:    facet,
-			Owner:    strings.Repeat("o", 39),
-			Repo:     strings.Repeat("r", 100),
-			Anchor:   "12345",
-			SHA:      "f0674163ec69aefa32f4f0e85778bea42fd4df67",
+			TenantID:   "a-tenant-with-a-long-name",
+			Facet:      facet,
+			Owner:      strings.Repeat("o", 39),
+			Repo:       strings.Repeat("r", 100),
+			AnchorType: string(AnchorTypePR),
+			AnchorRef:  "12345",
+			SHA:        "f0674163ec69aefa32f4f0e85778bea42fd4df67",
 		}
 		name := BuildJobName(id)
 		if len(name) != 38+len(facet) {
@@ -81,11 +83,12 @@ func TestBOOP522_TheNameFitsTheJobNameCap(t *testing.T) {
 	// A short owner and repo make a shorter name, never a longer
 	// one.
 	short := BuildJobName(JobIdentity{
-		Facet:  ProfileReview,
-		Owner:  "a",
-		Repo:   "b",
-		Anchor: "1",
-		SHA:    "aaaaaaa",
+		Facet:      ProfileReview,
+		Owner:      "a",
+		Repo:       "b",
+		AnchorType: string(AnchorTypePR),
+		AnchorRef:  "1",
+		SHA:        "aaaaaaa",
 	})
 	if len(short) != 38+len(ProfileReview)-18 {
 		t.Errorf("the short name is %d characters, want %d", len(short), 38+len(ProfileReview)-18)
@@ -101,11 +104,12 @@ func TestBOOP522_TheNameFitsTheJobNameCap(t *testing.T) {
 // asked to tell them apart.
 func TestBOOP522_TwoReposThatTruncateAlikeGetDifferentIds(t *testing.T) {
 	base := JobIdentity{
-		TenantID: "acme",
-		Facet:    ProfileReview,
-		Owner:    "qubitquilt",
-		Anchor:   "7",
-		SHA:      "aaaaaaa",
+		TenantID:   "acme",
+		Facet:      ProfileReview,
+		Owner:      "qubitquilt",
+		AnchorType: string(AnchorTypePR),
+		AnchorRef:  "7",
+		SHA:        "aaaaaaa",
 	}
 	first := base
 	first.Repo = "boop-pr-1234567890-alpha"
@@ -126,11 +130,12 @@ func TestBOOP522_TwoReposThatTruncateAlikeGetDifferentIds(t *testing.T) {
 // the same head SHA are two runs.
 func TestBOOP522_TwoTenantsGetDifferentIds(t *testing.T) {
 	base := JobIdentity{
-		Facet:  ProfileReview,
-		Owner:  "qubitquilt",
-		Repo:   "boop",
-		Anchor: "7",
-		SHA:    "aaaaaaa",
+		Facet:      ProfileReview,
+		Owner:      "qubitquilt",
+		Repo:       "boop",
+		AnchorType: string(AnchorTypePR),
+		AnchorRef:  "7",
+		SHA:        "aaaaaaa",
 	}
 	first := base
 	first.TenantID = "acme"
@@ -146,12 +151,13 @@ func TestBOOP522_TwoTenantsGetDifferentIds(t *testing.T) {
 // is what tells them apart.
 func TestBOOP522_TwoAttemptsGetDifferentIds(t *testing.T) {
 	base := JobIdentity{
-		TenantID: "acme",
-		Facet:    ProfileReview,
-		Owner:    "qubitquilt",
-		Repo:     "boop",
-		Anchor:   "7",
-		SHA:      "aaaaaaa",
+		TenantID:   "acme",
+		Facet:      ProfileReview,
+		Owner:      "qubitquilt",
+		Repo:       "boop",
+		AnchorType: string(AnchorTypePR),
+		AnchorRef:  "7",
+		SHA:        "aaaaaaa",
 	}
 	first := base
 	second := base
@@ -166,11 +172,12 @@ func TestBOOP522_TwoAttemptsGetDifferentIds(t *testing.T) {
 // facet is what tells them apart.
 func TestBOOP522_TwoFacetsGetDifferentIds(t *testing.T) {
 	base := JobIdentity{
-		TenantID: "acme",
-		Owner:    "qubitquilt",
-		Repo:     "boop",
-		Anchor:   "7",
-		SHA:      "aaaaaaa",
+		TenantID:   "acme",
+		Owner:      "qubitquilt",
+		Repo:       "boop",
+		AnchorType: string(AnchorTypePR),
+		AnchorRef:  "7",
+		SHA:        "aaaaaaa",
 	}
 	first := base
 	first.Facet = ProfileReview
@@ -194,9 +201,9 @@ func TestBOOP522_TheAnchorRidesTheDigest(t *testing.T) {
 		SHA:      "aaaaaaa",
 	}
 	first := base
-	first.Anchor = "7"
+	first.AnchorRef = "7"
 	second := base
-	second.Anchor = "8"
+	second.AnchorRef = "8"
 
 	if BuildJobName(first) == BuildJobName(second) {
 		t.Errorf("two pull requests share the id %q", BuildJobName(first))
@@ -306,5 +313,39 @@ func TestBOOP522_TheBudgetHoldsForEveryFacet(t *testing.T) {
 		if strings.ContainsAny(facet, "ABCDEFGHIJKLMNOPQRSTUVWXYZ_.") {
 			t.Errorf("the facet %q is not a DNS-1123 token", facet)
 		}
+	}
+}
+
+// BOOP-559: both halves of the anchor ride the digest. A review of a
+// SHA on a pull request and a planning run of the same SHA on a ticket
+// are two runs; changing either half of the anchor changes the id.
+func TestBOOP559_AnchorTypeAndRefAreBothInTheHash(t *testing.T) {
+	base := JobIdentity{
+		TenantID: "acme",
+		Facet:    ProfileReview,
+		Owner:    "qubitquilt",
+		Repo:     "boop",
+		SHA:      "f0674163ec69aefa32f4f0e85778bea42fd4df67",
+	}
+	review := base
+	review.AnchorType = string(AnchorTypePR)
+	review.AnchorRef = "42"
+	planning := base
+	planning.AnchorType = string(AnchorTypeTicket)
+	planning.AnchorRef = "42"
+	otherTicket := base
+	otherTicket.AnchorType = string(AnchorTypeTicket)
+	otherTicket.AnchorRef = "43"
+
+	if BuildJobName(review) == BuildJobName(planning) {
+		t.Errorf("a PR review and a ticket plan of the same SHA share the id %q", BuildJobName(review))
+	}
+	if BuildJobName(planning) == BuildJobName(otherTicket) {
+		t.Errorf("two different tickets of the same SHA share the id %q", BuildJobName(planning))
+	}
+	// The visible part is unchanged: the anchor is digest-only, so
+	// the Job name keeps its length budget.
+	if len(BuildJobName(review)) != len(BuildJobName(planning)) {
+		t.Errorf("the anchor changed the name's length: %d and %d", len(BuildJobName(review)), len(BuildJobName(planning)))
 	}
 }

@@ -420,10 +420,11 @@ the next free number and this ledger is corrected in the same commit.
 | 64     | BOOP-536               | the event log table                                                      |
 | 65     | BOOP-553               | the themes table                                                         |
 | 66     | BOOP-539 with BOOP-547 | `runs.enqueued_at`, the feed's ordering index                            |
-| 67     | BOOP-559               | `runs.anchor_type`, `runs.anchor_ref`, `runs.pr_number` becomes nullable |
-| 68     | BOOP-560               | the tickets table                                                        |
-| 69     | BOOP-561               | the edges table                                                          |
-| 70     | BOOP-562               | the routing table                                                        |
+| 67     | BOOP-564, BOOP-565     | narrowed installation tokens and the autofix profile                     |
+| 68     | BOOP-559               | `runs.anchor_type`, `runs.anchor_ref`, `runs.pr_number` becomes nullable |
+| 69     | BOOP-560               | the tickets table                                                        |
+| 70     | BOOP-561               | the edges table                                                          |
+| 71     | BOOP-562               | the routing table                                                        |
 
 **The ledger was renumbered on 2026-11-16.** Two tickets landed
 before BOOP-522, so the numbers moved: BOOP-532 took 61 (it is wave 0) and BOOP-538 took 62, and every row below them moved down by
@@ -451,6 +452,11 @@ next free number and the table is corrected in the same commit.
 
 **And again the same day.** BOOP-553 landed in wave 1 with the themes
 table, so it took 65 and the rows below it moved down one more.
+
+**And once more on 2026-11-18.** BOOP-564 and BOOP-565 landed as one PR
+with the profile-token migration, so they took 67 and BOOP-559 — the
+next migration in sequence — takes 68. Every row below it moved down
+one more, by the ledger's own rule.
 
 ---
 

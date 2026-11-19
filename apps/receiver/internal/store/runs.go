@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/jackc/pgx/v5/pgconn"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -128,6 +129,13 @@ type Run struct {
 	// a head SHA, and the next number for a re-run. It is what
 	// keeps two runs of the same head SHA apart.
 	Attempt int `json:"-"`
+
+	// BOOP-559: the anchor is the subject the run is about. The PR
+	// becomes one possible anchor rather than the only one. Both
+	// columns are API fields: the console needs to know what a run
+	// is about, and the identity hashes both of them.
+	AnchorType string `json:"anchor_type"`
+	AnchorRef  string `json:"anchor_ref"`
 }
 
 // FacetOrDefault returns a run's facet, defaulting to the review
@@ -141,6 +149,75 @@ func FacetOrDefault(facet string) string {
 		return ProfileReview
 	}
 	return facet
+}
+
+// AnchorType is the kind of subject a run is about (BOOP-559). The
+// list is closed: a value outside it is a bug in the caller, not a
+// subject the store should guess at.
+type AnchorType string
+
+const (
+	AnchorTypePR     AnchorType = "pr"
+	AnchorTypeTicket AnchorType = "ticket"
+	AnchorTypeBranch AnchorType = "branch"
+	AnchorTypeRepo   AnchorType = "repo"
+)
+
+// AnchorTypes is the closed list the store accepts. It is the same
+// order the migration's default and the API enum use.
+var AnchorTypes = []AnchorType{
+	AnchorTypePR,
+	AnchorTypeTicket,
+	AnchorTypeBranch,
+	AnchorTypeRepo,
+}
+
+// ValidAnchorType reports whether v is one of the closed list.
+func ValidAnchorType(v string) bool {
+	for _, t := range AnchorTypes {
+		if string(t) == v {
+			return true
+		}
+	}
+	return false
+}
+
+// AnchorTypeOrDefault returns v, or "pr" for an unset anchor — the
+// same default the migration stamps on every existing row.
+func AnchorTypeOrDefault(v string) string {
+	if v == "" {
+		return string(AnchorTypePR)
+	}
+	return v
+}
+
+// normalizeAnchor applies the column defaults and rejects values
+// outside the closed list. Every run write calls it before ensurePR,
+// so the rejection is the store's, never the caller's. An unset
+// reference on a PR run falls back to the PR number, which is what
+// every pre-BOOP-559 caller writes.
+func normalizeAnchor(r *Run) error {
+	r.AnchorType = AnchorTypeOrDefault(r.AnchorType)
+	if !ValidAnchorType(r.AnchorType) {
+		return fmt.Errorf("store: invalid anchor_type %q (want pr, ticket, branch, repo)", r.AnchorType)
+	}
+	if r.AnchorRef == "" && r.PRNumber > 0 {
+		r.AnchorRef = strconv.Itoa(r.PRNumber)
+	}
+	return nil
+}
+
+// Anchor returns the run's anchor type and reference, defaulting the
+// PR shape for rows written before BOOP-559. Every path that rebuilds
+// a run's identity uses this, so the anchor in the name and the
+// anchor in the columns are one value.
+func (r Run) Anchor() (string, string) {
+	typ := AnchorTypeOrDefault(r.AnchorType)
+	ref := r.AnchorRef
+	if ref == "" && r.PRNumber > 0 {
+		ref = strconv.Itoa(r.PRNumber)
+	}
+	return typ, ref
 }
 
 // UpsertRun inserts the run if it does not exist, or updates the
@@ -183,6 +260,9 @@ func (s *Store) UpsertRun(ctx context.Context, r Run) (Run, error) {
 		r.EnqueuedAt = &createdAt
 	}
 	r.UpdatedAt = now
+	if err := normalizeAnchor(&r); err != nil {
+		return Run{}, err
+	}
 
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -205,8 +285,9 @@ func (s *Store) UpsertRun(ctx context.Context, r Run) (Run, error) {
 			parent_run_id, superseded_by_id,
 			tenant_id,
 			workflow_id, facet, attempt,
+			anchor_type, anchor_ref,
 			created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26)
 		ON CONFLICT(id) DO UPDATE SET
 			status           = excluded.status,
 			started_at       = COALESCE(runs.started_at, excluded.started_at),
@@ -218,13 +299,14 @@ func (s *Store) UpsertRun(ctx context.Context, r Run) (Run, error) {
 			superseded_by_id = excluded.superseded_by_id,
 			updated_at       = excluded.updated_at
 	`,
-		r.ID, r.Owner, r.Repo, r.PRNumber, r.CommitSHA, r.BaseRef,
+		r.ID, r.Owner, r.Repo, nullInt64(int64(r.PRNumber)), r.CommitSHA, r.BaseRef,
 		r.ReviewNumber, nullString(r.Reason), nullInt64(r.InstallationID), string(r.Status),
 		nullTimeValue(r.StartedAt), nullTimePtr(r.EnqueuedAt), nullTimePtr(r.EndedAt), nullInt64Ptr(r.DurationMS), nullString(r.Error),
 		nullString(r.FailureClass),
 		nullString(r.ParentRunID), nullString(r.SupersededByID),
 		nullString(r.TenantID),
 		r.WorkflowID, FacetOrDefault(r.Facet), r.Attempt,
+		r.AnchorType, r.AnchorRef,
 		r.CreatedAt.UTC().Format(time.RFC3339Nano), r.UpdatedAt.UTC().Format(time.RFC3339Nano),
 	); err != nil {
 		return Run{}, fmt.Errorf("store: upsert run: %w", err)
@@ -259,14 +341,20 @@ func (s *Store) EnsurePR(ctx context.Context, tenantID, owner, repo string, prNu
 // UpsertPR owns the descriptive columns, and an ensure must
 // never touch last_seen_at or state). No-op when the tenant is
 // empty: a prs row cannot exist without its tenant, and a run
-// with no tenant is FK-exempt by MATCH SIMPLE.
+// with no tenant is FK-exempt by MATCH SIMPLE. A run with no
+// pull request skips the ensure entirely (BOOP-559): a NULL
+// pr_number stops the composite FK from checking, so there is
+// no prs row to create.
 //
 // q is the transaction the caller's run insert will use — the
 // pair commits or fails together, which is the whole point of
 // routing this through the caller's transaction rather than
 // the pool.
 func ensurePR(ctx context.Context, q execer, tenantID, owner, repo string, prNumber int) error {
-	if tenantID == "" || owner == "" || repo == "" || prNumber <= 0 {
+	if prNumber <= 0 {
+		return nil
+	}
+	if tenantID == "" || owner == "" || repo == "" {
 		return fmt.Errorf("store: ensurePR: empty key (tenant=%q owner=%q repo=%q pr=%d)", tenantID, owner, repo, prNumber)
 	}
 	if _, err := q.ExecContext(ctx, `
@@ -475,6 +563,9 @@ func (s *Store) CreateRerun(ctx context.Context, next Run, priorID string) (Run,
 		next.EnqueuedAt = &createdAt
 	}
 	next.UpdatedAt = now
+	if err := normalizeAnchor(&next); err != nil {
+		return Run{}, err
+	}
 
 	// BOOP-121: the rerun and its PR row commit together, same
 	// as UpsertRun. Legacy runs with no tenant remain FK-exempt.
@@ -493,16 +584,18 @@ func (s *Store) CreateRerun(ctx context.Context, next Run, priorID string) (Run,
 			parent_run_id, superseded_by_id,
 			tenant_id,
 			workflow_id, facet, attempt,
+			anchor_type, anchor_ref,
 			created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26)
 	`,
-		next.ID, next.Owner, next.Repo, next.PRNumber, next.CommitSHA, next.BaseRef,
+		next.ID, next.Owner, next.Repo, nullInt64(int64(next.PRNumber)), next.CommitSHA, next.BaseRef,
 		next.ReviewNumber, nullString(next.Reason), nullInt64(next.InstallationID), string(next.Status),
 		nullTimeValue(next.StartedAt), nullTimePtr(next.EnqueuedAt), nullTimePtr(next.EndedAt), nullInt64Ptr(next.DurationMS), nullString(next.Error),
 		nullString(next.FailureClass),
 		nullString(next.ParentRunID), nullString(next.SupersededByID),
 		nullString(next.TenantID),
 		next.WorkflowID, FacetOrDefault(next.Facet), next.Attempt,
+		next.AnchorType, next.AnchorRef,
 		next.CreatedAt.UTC().Format(time.RFC3339Nano), next.UpdatedAt.UTC().Format(time.RFC3339Nano),
 	); err != nil {
 		if isUniqueConstraintError(err) {
@@ -786,7 +879,8 @@ func (s *Store) MarkCanceledRuns(ctx context.Context) (int64, error) {
 // update it.
 func (s *Store) GetRun(ctx context.Context, id string) (Run, error) {
 	row := s.db.QueryRowContext(ctx, `
-		SELECT id, owner, repo, pr_number, commit_sha, base_ref,
+		SELECT id, owner, repo, pr_number,
+			COALESCE(anchor_type, 'pr'), COALESCE(anchor_ref, ''), commit_sha, base_ref,
 			review_number, reason, installation_id, status,
 			started_at, enqueued_at, ended_at, duration_ms, error,
 			failure_class, last_heartbeat_at,
@@ -847,6 +941,12 @@ type ListRunsFilter struct {
 	// Both zero values mean "no filter".
 	AuthorUserID      int64
 	TriggeredByUserID int64
+	// Facet narrows the page to one runner profile. The tenant runs
+	// list defaults it to "review" (BOOP-559), so a planning or
+	// coding run does not appear in a list about reviews. Empty
+	// means no constraint — the operator dashboards' behavior is
+	// unchanged.
+	Facet string
 }
 
 // ListRunsResult is the page returned by ListRuns.
@@ -1046,6 +1146,11 @@ func (s *Store) ListRuns(ctx context.Context, f ListRunsFilter) (ListRunsResult,
 	if f.TenantID != "" {
 		cb.add("tenant_id = ?", f.TenantID)
 	}
+	// BOOP-559: the facet filter is applied before keyset pagination,
+	// like every other filter here.
+	if f.Facet != "" {
+		cb.add("facet = ?", f.Facet)
+	}
 	// BOOP-122: the PR detail page's runs table rides the
 	// BOOP-121 idx_runs_pr index — per-PR, newest-first.
 	if f.PRNumber != 0 {
@@ -1111,7 +1216,8 @@ func (s *Store) ListRuns(ctx context.Context, f ListRunsFilter) (ListRunsResult,
 	// limit+1 lets us tell whether another page exists without a
 	// second COUNT query.
 	q := fmt.Sprintf(`
-		SELECT id, owner, repo, pr_number, commit_sha, base_ref,
+		SELECT id, owner, repo, pr_number,
+			COALESCE(anchor_type, 'pr'), COALESCE(anchor_ref, ''), commit_sha, base_ref,
 			review_number, reason, installation_id, status,
 			started_at, enqueued_at, ended_at, duration_ms, error,
 			failure_class, last_heartbeat_at,
@@ -1209,11 +1315,12 @@ func scanRun(r rowScanner) (Run, error) {
 		parentID     string
 		supersededBy string
 		tenantID     string
+		prNumber     sql.NullInt64
 		createdStr   string
 		updatedStr   string
 	)
 	if err := r.Scan(
-		&rr.ID, &rr.Owner, &rr.Repo, &rr.PRNumber, &rr.CommitSHA, &baseRef,
+		&rr.ID, &rr.Owner, &rr.Repo, &prNumber, &rr.AnchorType, &rr.AnchorRef, &rr.CommitSHA, &baseRef,
 		&rr.ReviewNumber, &reason, &installID, &status,
 		&startedPtr, &enqueuedPtr, &endedPtr, &durPtr, &errPtr,
 		&failureClass, &heartbeatPtr,
@@ -1231,6 +1338,9 @@ func scanRun(r rowScanner) (Run, error) {
 	rr.ParentRunID = parentID
 	rr.SupersededByID = supersededBy
 	rr.TenantID = tenantID
+	if prNumber.Valid {
+		rr.PRNumber = int(prNumber.Int64)
+	}
 	if installID.Valid {
 		rr.InstallationID = installID.Int64
 	}
