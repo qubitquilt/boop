@@ -406,6 +406,66 @@ export function adminRetrospectivesFixture(query) {
 }
 
 /**
+ * BOOP-541: the live states the operator queue reads. Kept separate
+ * from adminRunsFixture so the runs feed's own scenarios keep their two
+ * historical rows; a status-filtered read includes these, the way the
+ * real feed's status filter does.
+ */
+export function adminQueueFixture() {
+  const ago = (minutes) => new Date(Date.now() - minutes * 60_000).toISOString();
+  const base = {
+    owner: "qubitquilt",
+    repo: "boop",
+    review_number: 1,
+    installation_id: 1,
+    tenant_id: "acme",
+  };
+  return [
+    {
+      ...base,
+      id: "run-queue-old",
+      pr_number: 410,
+      commit_sha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      status: "queued",
+      enqueued_at: ago(45),
+      created_at: ago(45),
+      updated_at: ago(45),
+    },
+    {
+      ...base,
+      id: "run-queue-new",
+      pr_number: 411,
+      commit_sha: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      status: "queued",
+      enqueued_at: ago(8),
+      created_at: ago(8),
+      updated_at: ago(8),
+    },
+    {
+      ...base,
+      id: "run-parked-1",
+      pr_number: 412,
+      commit_sha: "cccccccccccccccccccccccccccccccccccccccc",
+      status: "parked",
+      enqueued_at: ago(22),
+      created_at: ago(22),
+      updated_at: ago(22),
+    },
+    {
+      ...base,
+      id: "run-running-1",
+      pr_number: 413,
+      commit_sha: "dddddddddddddddddddddddddddddddddddddddd",
+      status: "running",
+      enqueued_at: ago(20),
+      started_at: ago(12),
+      created_at: ago(20),
+      updated_at: ago(12),
+    },
+  ];
+}
+
+/**
  * BOOP-133: the global runs surface. Filtered server-side like the real
  * receiver: the page forwards ?status/?tenant/?owner/?repo into the
  * query, so the mock narrows the same way.
@@ -413,7 +473,7 @@ export function adminRetrospectivesFixture(query) {
 export function adminRunsQuery(query) {
   let runs = adminRunsFixture();
   const status = query.get("status");
-  if (status) runs = runs.filter((r) => r.status === status);
+  if (status) runs = [...runs, ...adminQueueFixture()].filter((r) => r.status === status);
   const tenant = query.get("tenant");
   if (tenant) runs = runs.filter((r) => r.tenant_id === tenant);
   const owner = query.get("owner");

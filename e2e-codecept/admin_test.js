@@ -25,6 +25,7 @@ Scenario("gated routes bounce to login without a session", async ({ I }) => {
   for (const path of [
     "/tenants",
     "/runs",
+    "/queue",
     "/system",
     "/metrics",
     "/audit",
@@ -60,6 +61,7 @@ Feature("Admin navigation");
 const NAV = [
   { key: "tenants", label: "Tenants", path: "/tenants" },
   { key: "runs", label: "Runs", path: "/runs" },
+  { key: "queue", label: "Queue", path: "/queue" },
   { key: "metrics", label: "Metrics", path: "/metrics" },
   { key: "audit", label: "Audit", path: "/audit" },
   { key: "billing", label: "Billing", path: "/billing" },
@@ -93,7 +95,7 @@ Scenario("nav items are real anchors, so cmd-click opens a tab", async ({ I }) =
 
 Feature("Admin pages render with fixture data");
 
-for (const path of ["/", "/tenants", "/runs", "/metrics", "/audit", "/billing", "/settings"]) {
+for (const path of ["/", "/tenants", "/runs", "/queue", "/metrics", "/audit", "/billing", "/settings"]) {
   Scenario(`${path} renders without a console error`, async ({ I }) => {
     await openAdmin(I, path);
     I.seeElement("body");
@@ -481,6 +483,64 @@ Scenario("the sign-in page has exactly one page-level heading", async ({ I }) =>
     const headings = await page.locator("h1").allInnerTexts();
     if (headings.length !== 1) throw new Error(`h1 count is ${headings.length}: ${JSON.stringify(headings)}`);
     if (headings[0].trim() !== "Sign in") throw new Error(`h1 reads "${headings[0]}"`);
+  });
+  I.seeNoConsoleErrors();
+});
+
+Feature("Admin operator queue");
+
+Scenario("the queue shows waiting and running work in separate bounded sections", async ({ I }) => {
+  await openAdmin(I, "/queue");
+  I.seeElement('[data-testid="queue-view"]');
+  I.seeElement('[data-testid="queue-section-queued"]');
+  I.seeElement('[data-testid="queue-section-parked"]');
+  I.seeElement('[data-testid="queue-section-running"]');
+
+  await I.usePlaywrightTo("the oldest wait leads and only it is amber", async ({ page }) => {
+    const queued = page.locator('[data-testid="queue-table-queued"] [data-testid^="queue-row-"]');
+    const ids = await queued.evaluateAll((rows) =>
+      rows.map((r) => r.getAttribute("data-testid")),
+    );
+    if (ids[0] !== "queue-row-run-queue-old") {
+      throw new Error(`oldest wait did not lead: ${JSON.stringify(ids)}`);
+    }
+    const oldWait = page.locator('[data-testid="queue-wait-run-queue-old"] span').first();
+    const cls = (await oldWait.getAttribute("class")) ?? "";
+    if (!cls.includes("text-tier-followup")) {
+      throw new Error(`a long wait is not follow-up amber: ${cls}`);
+    }
+    const runningFor = page.locator('[data-testid="queue-running-for-run-running-1"]');
+    const runningCls = (await runningFor.getAttribute("class")) ?? "";
+    if (runningCls.includes("text-tier-followup")) {
+      throw new Error("running for must never be coloured");
+    }
+  });
+
+  // The shared status badges, unchanged: the queue adds no badge of its own.
+  I.seeElement('[data-testid="run-status-queued"]');
+  I.seeElement('[data-testid="run-status-parked"]');
+  I.seeElement('[data-testid="run-status-running"]');
+  // Both waits and the park reason are named in plain words.
+  await seeTextLoose(I, "for a free slot in qubitquilt/boop");
+  await seeTextLoose(I, "for the review to finish, or for approval");
+  I.dontSee("Unroutable");
+  I.seeNoConsoleErrors();
+});
+
+Scenario("the queue is a table with no horizontal scroll on a phone", async ({ I }) => {
+  I.resizeWindow(VIEWPORTS.phone.width, VIEWPORTS.phone.height);
+  await openAdmin(I, "/queue");
+  await seeElementVisible(I, '[data-testid="queue-table-queued"]');
+  await I.usePlaywrightTo("no page-level horizontal scroll", async ({ page }) => {
+    const overflow = await page.evaluate(() => {
+      const de = document.documentElement;
+      return { scrollWidth: de.scrollWidth, clientWidth: de.clientWidth };
+    });
+    if (overflow.scrollWidth > overflow.clientWidth + 1) {
+      throw new Error(
+        `queue scrolls ${overflow.scrollWidth - overflow.clientWidth}px sideways`,
+      );
+    }
   });
   I.seeNoConsoleErrors();
 });

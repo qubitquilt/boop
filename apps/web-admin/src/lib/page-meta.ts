@@ -11,6 +11,7 @@ export const ADMIN_PAGE_META: Record<string, PageMeta> = {
   "/login": { eyebrow: "Platform", title: "Sign in" },
   "/tenants": { eyebrow: "Platform", title: "Tenants" },
   "/runs": { eyebrow: "Runs", title: "Runs" },
+  "/queue": { eyebrow: "Runs", title: "Queue" },
   "/system": { eyebrow: "Platform", title: "System" },
   "/metrics": { eyebrow: "Platform", title: "Metrics" },
   "/metrics/series": { eyebrow: "Metrics", title: "Series explorer" },

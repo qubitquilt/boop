@@ -134,6 +134,50 @@ actions, each behind a type-the-slug confirm modal:
    consequence, requires the slug, and the button reads
    `Offboard acme` — no unlabeled "Confirm".
 
+## `/queue`
+
+The operator's answer to "what is waiting, for whom, and how long has it
+waited" (BOOP-541). Its own primary nav item beside Runs, not a filter
+on the runs feed: the queue asks what the platform is doing now and
+what is stuck, while the runs feed asks what happened.
+
+The page makes three bounded reads of the receiver's cross-tenant runs
+feed (`GET /api/admin/runs`, one per live status) and never queries the
+orchestrator's system tables. Each read takes up to 200 rows, sorts
+them by wait descending, and shows at most 25. The oldest wait leads.
+A failed section says so beside the sections that loaded; it never
+erases them.
+
+| Section | What it answers                                | Last column  |
+| ------- | ---------------------------------------------- | ------------ |
+| Queued  | Which reviews wait for a free repository slot  | Waits behind |
+| Parked  | Which reviews wait for an event                | Park reason  |
+| Running | What is in flight, for contrast with the waits | Waiting on   |
+
+Every section uses the same columns and the same `RunStatusBadge` as
+the runs list:
+
+| Column       | Rule                                                                                             |
+| ------------ | ------------------------------------------------------------------------------------------------ |
+| Waited       | Elapsed from `enqueued_at`, never from `started_at` or `created_at`. The only coloured column.   |
+| Running for  | Elapsed from `started_at`. Never coloured: a running Job at forty minutes is normal.             |
+| State        | The shared operator badge and label map. An unknown state reads "No runner", never "Unroutable". |
+| Tenant       | Links to the tenant detail.                                                                      |
+| Repo / PR    | `owner/repo` plus a GitHub pull-request link.                                                    |
+| Final column | What the run waits behind, its park reason, or a note that it is running.                        |
+
+A wait past a display cap paints `tier-followup` amber. It never paints
+red: a queue wait is a ceiling, not a failure, and the cap is a
+presentation threshold in this page, not a platform setting. The cap
+and the row bound are named constants beside the wait helpers, and a
+unit test pins them.
+
+On every width the queue is a table, not a card list. Fixed percentage
+tracks and wrapping cells keep it inside its card with no horizontal
+scroll. Tenant, repo and PR links keep the focus ring and the shared
+badge test ids. Each section's empty state names its filter ("Nothing
+matches the queued filter") and says what the section would show.
+
 ## `/metrics`
 
 Platform health, `<TimeRangePicker>`-scoped (BOOP-44):
