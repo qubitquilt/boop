@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	openapi "github.com/michaelruelas/boop-receiver/internal/api"
@@ -154,18 +155,43 @@ func (h *Handler) TenantRuns(w http.ResponseWriter, r *http.Request) {
 		Owner:    q.Get("owner"),
 		Repo:     q.Get("repo"),
 		Cursor:   q.Get("cursor"),
+		// BOOP-559: this list is about reviews. A planning or
+		// coding run is a different facet and stays out unless
+		// the caller names it explicitly. The default is one
+		// value; ?facet= is the one query parameter that
+		// overrides it.
+		Facet: store.ProfileReview,
+	}
+	if facet := q.Get("facet"); facet != "" {
+		known := false
+		for _, candidate := range store.Facets {
+			if facet == candidate {
+				known = true
+				break
+			}
+		}
+		if !known {
+			writeListParamError(w, "facet", "must be one of: "+strings.Join(store.Facets, ", "))
+			return
+		}
+		f.Facet = facet
 	}
 	if s := q.Get("status"); s != "" {
 		// BOOP-76: validate ?status against the values the
 		// runs table persists. An unknown value would
 		// reach the store filter and render as an empty
 		// page — a 400 names the typo instead.
-		// BOOP-143: canceled is a real status now.
+		// BOOP-539: queued and parked are real statuses now. The
+		// tenant's one "Waiting" option spans both; expand it before
+		// the store applies keyset pagination.
 		switch rs := store.RunStatus(s); rs {
-		case store.StatusPending, store.StatusRunning, store.StatusSucceeded, store.StatusFailed, store.StatusCanceled:
+		case "waiting":
+			f.Statuses = []store.RunStatus{store.StatusQueued, store.StatusParked}
+		case store.StatusPending, store.StatusQueued, store.StatusRunning,
+			store.StatusParked, store.StatusSucceeded, store.StatusFailed, store.StatusCanceled:
 			f.Status = rs
 		default:
-			writeListParamError(w, "status", "must be one of: pending, running, succeeded, failed, canceled")
+			writeListParamError(w, "status", "must be one of: pending, queued, running, parked, succeeded, failed, canceled, waiting")
 			return
 		}
 	}
@@ -302,11 +328,14 @@ type TenantRunResponse struct {
 	Owner        string          `json:"owner"`
 	Repo         string          `json:"repo"`
 	PRNumber     int             `json:"pr_number"`
+	AnchorType   string          `json:"anchor_type"`
+	AnchorRef    string          `json:"anchor_ref"`
 	CommitSHA    string          `json:"commit_sha"`
 	ReviewNumber int             `json:"review_number"`
 	Reason       string          `json:"reason,omitempty"`
 	Status       store.RunStatus `json:"status"`
-	StartedAt    time.Time       `json:"started_at"`
+	StartedAt    *time.Time      `json:"started_at,omitempty"`
+	EnqueuedAt   *time.Time      `json:"enqueued_at,omitempty"`
 	EndedAt      *time.Time      `json:"ended_at,omitempty"`
 	DurationMS   *int64          `json:"duration_ms,omitempty"`
 	Error        string          `json:"error,omitempty"`
@@ -333,16 +362,20 @@ type TenantRunResponse struct {
 // member-facing DTO. The telemetry fields zero when the run
 // has no telemetry row yet (a queued/running review).
 func newTenantRunResponse(rt store.RunWithTelemetry) TenantRunResponse {
+	anchorType, anchorRef := rt.Run.Anchor()
 	return TenantRunResponse{
 		ID:           rt.Run.ID,
 		Owner:        rt.Run.Owner,
 		Repo:         rt.Run.Repo,
 		PRNumber:     rt.Run.PRNumber,
+		AnchorType:   anchorType,
+		AnchorRef:    anchorRef,
 		CommitSHA:    rt.Run.CommitSHA,
 		ReviewNumber: rt.Run.ReviewNumber,
 		Reason:       rt.Run.Reason,
 		Status:       rt.Run.Status,
-		StartedAt:    rt.Run.StartedAt,
+		StartedAt:    optionalTime(rt.Run.StartedAt),
+		EnqueuedAt:   rt.Run.EnqueuedAt,
 		EndedAt:      rt.Run.EndedAt,
 		DurationMS:   rt.Run.DurationMS,
 		Error:        rt.Run.Error,

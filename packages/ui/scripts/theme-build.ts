@@ -122,6 +122,8 @@ export const THEME_COLORS = [
   "tier-info-border",
   "status-pending-fg",
   "status-pending-bg",
+  "status-parked-fg",
+  "status-parked-bg",
   "status-running-fg",
   "status-running-bg",
   "status-succeeded-fg",

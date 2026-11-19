@@ -320,7 +320,7 @@ dashboard* file names in `internal/webhook/` are now
 | Endpoint                        | Purpose                                                                                                                                                                                                                                                                                                                                                               |
 | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET /api/installations`        | One row per App installation: `id`, `account_login`, `account_type`, `repository_selection`, `installed_at`. Cached for 5 min; refreshed by a background poller so the GET is a cheap table read.                                                                                                                                                                     |
-| `GET /api/runs`                 | Paginated list of runs. Query string: `owner`, `repo`, `status`, `installation`, `from` (RFC3339), `to` (RFC3339), `cursor`, `limit` (clamped 1..200). Newest-first by `started_at`. Each row carries its telemetry (if recorded) inline so the runs page is a single fetch.                                                                                          |
+| `GET /api/runs`                 | Paginated list of runs. Query string: `owner`, `repo`, `status`, `installation`, `from` (RFC3339), `to` (RFC3339), `cursor`, `limit` (clamped 1..200). Newest-first by `COALESCE(started_at, enqueued_at)` so a queued run stays in view. Each row carries its telemetry (if recorded) inline so the runs page is a single fetch.                                     |
 | `GET /api/runs/{id}`            | Single run by id. Returns the same `RunWithTelemetry` shape as each row in the list endpoint. 404 if the run does not exist.                                                                                                                                                                                                                                          |
 | `GET /api/stats`                | Aggregations: `summary` (totals + p50/p95 duration + unique repos/installs), `buckets` (time series, day/hour/week), `by_repo` (leaderboard, top 50 by run count), `by_model` (cost + token breakdown). Query: `from`, `to`, `bucket`.                                                                                                                                |
 | `POST /api/runs/{id}/telemetry` | Body: `{model, provider, input_tokens, output_tokens, reasoning_tokens, cache_read_tokens, cache_write_tokens, cost_usd, step_count}`. Idempotent (REPLACE on conflict). 404 if the run does not exist.                                                                                                                                                               |
@@ -437,7 +437,7 @@ missing (main.go:202-216).
 | `RECONCILER_INTERVAL`                                                                        | store default                                                           | QUB-108 Job reconciler cadence.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `INGRESS_ROUTE_INTERVAL`                                                                     | 30s                                                                     | BOOP-22 IngressRoute controller cadence.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `RETRO_SAMPLER_INTERVAL`                                                                     | `0`                                                                     | BOOP-99 retrospective sampler cadence. **`0`/empty/negative disables the loop entirely** — the feature's default state is off, so the tables and write path can sit in production with no producer. Floored at `1m`. It also paces the BOOP-442 submission-retry pass, so killing the loop pauses retries too.                                                                                                                                                                                                                                                                                           |
-| `RETRO_REPO_ALLOWLIST`                                                                       | `qubitquilt/boop`                                                       | BOOP-99: comma-separated `owner/name` entries the sampler may pick from. **This allowlist is the gate** — it is deliberately not a feature flag, because flags affect runner behaviour only, never receiver routing.                                                                                                                                                                                                                                                                                                                                                                                     |
+| `RETRO_REPO_ALLOWLIST`                                                                       | `qubitquilt/boop`                                                       | BOOP-99: comma-separated `owner/name` entries the sampler may pick from. **This allowlist is the gate** — it is deliberately not a feature flag, because flags affect runner behaviour only, never receiver routing — with the one deliberate exception: the `auto_fix` flag (BOOP-565) selects the run's profile, review → review-autofix; no other flag routes.                                                                                                                                                                                                                                        |
 | `RETRO_MAX_PER_WINDOW`                                                                       | `20`                                                                    | BOOP-99: hard per-window candidate cap. The five strata take a 60/15/10/10/5 split of it, each floored at one.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `RETRO_MONTHLY_BUDGET_USD`                                                                   | `5.00`                                                                  | BOOP-105: monthly spend ceiling. Checked at the top of every tick, BEFORE any candidate is selected; at or over it the tick logs and dispatches nothing until the calendar month rolls. A parse error falls back to the default, never to `0`.                                                                                                                                                                                                                                                                                                                                                           |
 
@@ -703,9 +703,33 @@ executor that owns it comes back, and the executor identity defaults
 to `local`. Run a single receiver replica until the phase revisits
 it (`ADR-WORKFLOW-B-02`).
 
-**What is not wired yet.** No queue and no workflow are registered:
-that is BOOP-525. Nothing enqueues, so the orchestrator's presence
-changes the receiver's boot and its health check and nothing else.
+**The review workflow.** The receiver registers one durable workflow
+(`review`) on the partitioned `review` queue (BOOP-525). It takes a
+`ReviewIntent` and owns a run in three steps:
+
+1. Submit through the shared submit service. The step is idempotent: a
+   step that re-runs after a crash finds the Job already there and the
+   submit service answers with a duplicate, which is success. The
+   submit service keeps its own ordering — the `runs` row, then the
+   Lease, then the Job — so the workflow never builds a Job itself.
+2. Receive the runner's terminal POST on a topic derived from the run
+   id. The wait is the Job's `activeDeadlineSeconds` (1800 for a first
+   review, 2700 for a re-review, tenant or profile overridable) plus
+   the runner's five-minute post-deadline grace. It is a derivation,
+   not a constant.
+3. Reconcile: verify the terminal status, record it, finish the review
+   attempt, and clear the coalesced pending review row for this run's
+   head. The workflow owns that clear; a failed submit never reaches
+   this step, so the pending row stays in place.
+
+The workflow is driven directly by its tests, with the submit edge and
+the store injected. No ingress enqueues it yet (that is BOOP-526), and
+the receiver's test suite gains no cluster dependency: the submit edge
+is faked or backed by the fake K8s client, never a live Job. The runner's
+terminal POST does not wake the receive yet: that is the completion
+bridge (BOOP-527), and moving terminal ownership out of the HTTP path is
+BOOP-528. The workflow is not relied on for a live review until those
+land.
 
 ## Provider handoff
 
@@ -823,12 +847,16 @@ boop-{facet}-{owner[:10]}-{repo[:10]}-{d10}
 - **The owner and the repo** are truncated to ten characters each.
   The truncation is decoration; uniqueness does not depend on it.
 - **`d10`** is the first ten hex characters of
-  `sha256(tenant | facet | owner | repo | anchor | sha7 | attempt)`,
-  where `anchor` is the pull request the run is about. The digest
-  carries the full values, so two repositories whose names truncate
-  to the same ten characters still get different ids, and two tenants
-  on one GitHub org reviewing the same pull request get different
-  ids.
+  `sha256(tenant | facet | owner | repo | anchor* | sha7 | attempt)`,
+  where `anchor*` is the anchor's hash tokens (BOOP-559). A PR anchor
+  hashes the bare pull request number, exactly as BOOP-522 did, so a
+  redelivery after the anchor model landed still resolves the run the
+  old receiver named. Every other anchor type hashes both `anchor_type`
+  and `anchor_ref`, so a review of a SHA on a pull request and a
+  planning run of the same SHA on a ticket are two runs. The digest
+  carries the full values, so two repositories whose names truncate to
+  the same ten characters still get different ids, and two tenants on
+  one GitHub org reviewing the same pull request get different ids.
 - **The attempt** is 0 for the first run of a head SHA and the next
   number for a re-run. It is the `runs.attempt` column, and it
   replaced the `-r{N}` suffix the old format put in the name.
@@ -842,12 +870,23 @@ repo already produced a review that never ran.
 **Nothing parses a run id.** The coordinates live in columns and in
 the Job's own metadata:
 
-| Where              | What it carries                                                                   |
-| ------------------ | --------------------------------------------------------------------------------- |
-| `runs`             | `owner`, `repo`, `pr_number`, `commit_sha`, `facet`, `attempt`, `tenant_id`       |
-| `runs.workflow_id` | the orchestrator's workflow that owns the run (BOOP-523)                          |
-| Job labels         | `app`, `pr-number`, `sha`, `boop/facet`, `boop/tenant`                            |
-| Job annotations    | `boop/owner`, `boop/repo`, `boop/number`, `boop/sha`, `boop/facet`, `boop/tenant` |
+| Where              | What it carries                                                                                          |
+| ------------------ | -------------------------------------------------------------------------------------------------------- |
+| `runs`             | `owner`, `repo`, `pr_number`, `anchor_type`, `anchor_ref`, `commit_sha`, `facet`, `attempt`, `tenant_id` |
+| `runs.workflow_id` | the orchestrator's workflow that owns the run (BOOP-523)                                                 |
+| Job labels         | `app`, `pr-number`, `sha`, `boop/facet`, `boop/tenant`                                                   |
+| Job annotations    | `boop/owner`, `boop/repo`, `boop/number`, `boop/sha`, `boop/facet`, `boop/tenant`                        |
+
+**The anchor (BOOP-559).** A run names the subject it is about.
+`anchor_type` is a closed list owned by the store — `pr`, `ticket`,
+`branch`, `repo` — and `anchor_ref` names that subject. A review writes
+`pr` and the pull request number, and keeps the number in `pr_number`,
+so every PR-scoped query is unchanged. `pr_number` is nullable: a
+triage, planning or coding run has no pull request yet and skips
+`ensurePR`. The runs-to-prs composite FK stays NOT VALID and MATCH
+SIMPLE, so a NULL number does not make it check and a row with a PR is
+still checked. `GET /api/tenants/{id}/runs` filters to the `review`
+facet by default; `?facet=` is the one override.
 
 The reconciler and the coalescing path read the annotations and the
 label rather than a name prefix, and the active-review check filters
@@ -967,23 +1006,26 @@ carries:
   splits autofix into its own profile yet.
 - **Env:** `PR_OWNER`, `PR_REPO`, `PR_NUMBER`, `PR_HEAD_SHA`,
   `PR_BASE_REF`, `PR_PREVIOUS_HEAD_SHA` (from the PR payload);
-  `GITHUB_APP_ID` (from `boop-secrets`);
-  `GITHUB_APP_INSTALLATION_ID` (forwarded to the runner, not read
-  by the receiver); `BOOP_STATUS_COMMENT_ID`, `BOOP_REACTION_COMMENT_ID`,
+  `BOOP_PROFILE` (the resolved profile's name);
+  `BOOP_GITHUB_TOKEN_PATH` (a pointer to the mounted narrowed
+  installation token); `BOOP_STATUS_COMMENT_ID`, `BOOP_REACTION_COMMENT_ID`,
   `BOOP_REVIEW_NUMBER` (from the request); `BOOP_DASHBOARD_URL`,
   `BOOP_DASHBOARD_TOKEN`, `BOOP_JOB_NAME`; `OPENROUTER_MODEL`,
   `OPENROUTER_HTTP_REFERER`/`_APP_TITLE`/`_APP_CATEGORIES`;
-  `BOOP_GITHUB_APP_PRIVATE_KEY_PATH`, `BOOP_OPENROUTER_API_KEY_PATH`;
+  `BOOP_OPENROUTER_API_KEY_PATH`;
   `BOOP_MODEL_ROUTING_JSON` (BOOP-309 — the diff-size routing table
   the runner picks the run's model from, forwarded from the
   receiver's own optional env var of the same name);
   `BOOP_CONFIG_SRC`;
   plus the BOOP-30 inline config JSONs and BOOP-15 PVC vars.
-- **Secrets are file mounts, not env:** `GITHUB_APP_PRIVATE_KEY` and
-  `OPENROUTER_API_KEY` mount from `boop-secrets` at `defaultMode 0400`;
-  the runner reads them via the `BOOP_*_PATH` env vars. A
+- **Secrets are file mounts, not env:** `OPENROUTER_API_KEY` mounts
+  from `boop-secrets` at `defaultMode 0400`; the runner reads it via
+  `BOOP_OPENROUTER_API_KEY_PATH`. The GitHub credential the run uses is
+  a per-Job installation token the receiver minted for the run's
+  profile — mounted the same way, carried as
+  `BOOP_GITHUB_TOKEN_PATH`, never as a value in the spec. A
   prompt-injected LLM reading `/proc/self/environ` cannot exfiltrate
-  them.
+  either.
 - **The tenant's own BYOK key (BOOP-293, BOOP-440)** is no different. When
   `tenant_secrets` holds an `openrouter` row, the submit, rerun, and
   retrospective paths resolve the current key and write a per-Job
@@ -1004,11 +1046,44 @@ carries:
 - **PriorityClassName** stamped from the tenant's plan via the
   `tenants.priority_class` column (BOOP-20; empty string omits the
   field).
-- **Runner profile (BOOP-538):** the receiver resolves one profile per
-  Job (`profiles` table; `review` today) and refuses an unknown name
-  at resolution, before a Job is built. The profile's deadline
-  overrides the resolved deadline, and its resource class names the
-  platform's resource envelope.
+- **Runner profile (BOOP-538, BOOP-564, BOOP-565):** the receiver
+  resolves one profile per Job (`profiles` table; `review` and
+  `review-autofix` today) and refuses an unknown name at resolution,
+  before a Job is built. When the run's resolved feature flags carry
+  `auto_fix=true`, a webhook submission is dispatched as
+  `review-autofix` (BOOP-565: the run executes under that profile and
+  its facet enters the run id, so two runs of one head SHA differ by
+  facet). That is the only receiver routing any flag performs. A
+  re-run inherits the facet of the run it re-runs regardless of the
+  current flag state. The profile's deadline overrides the
+  resolved deadline, and its resource class names the platform's
+  resource envelope. The profile's `token_permissions` (a JSON object
+  of GitHub permission names to `read`/`write`) and
+  `repository_scope` (`repo` = the run's repository, `full` = the
+  whole installation) are the data the receiver mints the Job's
+  installation token from. The `review` profile cannot push
+  (`contents: read`); `review-autofix` can (`contents: write`,
+  pushed only to the branch the run is given). The App private key
+  (`GITHUB_APP_PRIVATE_KEY`) is mounted nowhere in a runner Job: the
+  receiver mints the token at submit time, one per Job, and writes it
+  into a per-Job Secret `<job-name>-github-token` with an
+  `ownerReference` to the Job, which the TTL reaps with the Job. The
+  pod mounts it as a 0400 file at `/secrets/github-token`. The
+  runner reads the file and holds no App credential.
+- **Installation-token lifetime:** an installation token lasts one
+  hour, so the effective `activeDeadlineSeconds` — the tenant's
+  `runner_resources` override and the profile's deadline included —
+  is capped at 3300 seconds (`installationDeadlineCapSecs`,
+  below the one-hour TTL `installationTokenTTLSecs`). A run killed
+  by the deadline has already finished; a deadline beyond the token's
+  life would be killed by an expired credential instead. No
+  per-Job refresh endpoint exists; long-running coding profiles must
+  revisit this before they ship. The per-Job HMAC token is minted
+  with the same effective deadline plus the 5-minute drain grace.
+- **The one bounded retry on the mint:** a transient GitHub API
+  failure is retried once (a short pause, no other side effects)
+  before the submission fails closed — no Job, no unauthenticated
+  runner — and the pending run row is closed.
 - **Resources:** parsed from the tenant config's `runner_resources`
   doc (`cpu_request`/`cpu_limit`/`memory_request`/`memory_limit`);
   zero fields keep the built-in defaults (BOOP-30). The profile's
@@ -1483,12 +1558,14 @@ including when the row read itself fails — the write hands in the
 empty value, the INSERT coerces it to `main`, and the
 "empty means no change" COALESCE contract the tenant credential
 columns use protects whatever a conflicting row already records.
-The Job reads `GITHUB_APP_ID` from `boop-secrets` and takes
-`GITHUB_APP_INSTALLATION_ID` from the tenant's `github_app_id`. The App
-private key is a read-only `SubPath` file mount from the same Secret,
-with mode `0400`, exactly as on a review Job; no GitHub installation
-token or private-key value enters the Job spec. Init mode does not mount
-`boop-runner-config`, because it never reads the skill registry.
+The Job takes the installation id from the tenant's `github_app_id`.
+Like a review Job, the init Job holds no App credential: the receiver
+mints a narrowed installation token (`contents: read`, the one
+repository) and mounts it as a 0400 file at `/secrets/github-token`,
+written into a per-Job Secret with an `ownerReference` to the Job; no
+installation token or private-key value enters the Job spec. Init mode
+does not mount `boop-runner-config`, because it never reads the skill
+registry.
 
 At submitJob time the Lease serializes concurrent reviews of the same
 repo; a contended submission is parked and acked 202 `queued` rather

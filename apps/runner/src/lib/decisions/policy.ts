@@ -69,7 +69,11 @@ export type DecisionName =
   // BOOP-484 — the project-rule escalation severity and the
   // mined-rule promotion gate. Both default-off.
   | "rule_escalate"
-  | "mined_rule_promote";
+  | "mined_rule_promote"
+  // BOOP-533 — the interpreter's per-stage outcome criteria. The
+  // deterministic stage gate is the default; Jev overrides when this
+  // switch is on. Ships dark like every decision that adds behavior.
+  | "workflow_outcome";
 
 export type DecisionPolicy = {
   /** Whether the decision issues a request when nothing overrides it. */
@@ -108,6 +112,23 @@ export type DecisionPolicy = {
  * distribution, not on a hunch — a threshold that rejects most
  * answers silently disables the decision it guards.
  */
+/**
+ * The default threshold a workflow criterion gates on (BOOP-535).
+ *
+ * It lives here, in the runner's threshold table, rather than in the
+ * definition schema, because a threshold is a calibration knob and
+ * calibration belongs where an operator can read it: the same table
+ * that holds the per-decision bars, in the same file, under the same
+ * discipline (raise it on the recorded distribution, not on a hunch).
+ *
+ * A definition may override it per criterion or per workflow. This
+ * value is what a criterion that overrides neither inherits.
+ *
+ * Declared above the policy table because the workflow-outcome row
+ * uses it as its runner default.
+ */
+export const DEFAULT_CRITERION_THRESHOLD = 0.8;
+
 export const DECISION_POLICY: Record<DecisionName, DecisionPolicy> = {
   pr_type: { enabled: true, minConfidence: 0.5 },
   verdict: { enabled: true, minConfidence: 0.5 },
@@ -153,21 +174,11 @@ export const DECISION_POLICY: Record<DecisionName, DecisionPolicy> = {
   // requirement; an unpromoted rule costs one lost suggestion.
   rule_escalate: { enabled: false, minConfidence: 0.7 },
   mined_rule_promote: { enabled: false, minConfidence: 0.7 },
+  // BOOP-533: this row is the switch and the runner's default bar. A
+  // criterion's own threshold, then the definition's, win over it;
+  // the row is what a definition that names neither inherits.
+  workflow_outcome: { enabled: false, minConfidence: DEFAULT_CRITERION_THRESHOLD },
 };
-
-/**
- * The default threshold a workflow criterion gates on (BOOP-535).
- *
- * It lives here, in the runner's threshold table, rather than in the
- * definition schema, because a threshold is a calibration knob and
- * calibration belongs where an operator can read it: the same table
- * that holds the per-decision bars, in the same file, under the same
- * discipline (raise it on the recorded distribution, not on a hunch).
- *
- * A definition may override it per criterion or per workflow. This
- * value is what a criterion that overrides neither inherits.
- */
-export const DEFAULT_CRITERION_THRESHOLD = 0.8;
 
 /**
  * The bounds a tenant may set a criterion's threshold within

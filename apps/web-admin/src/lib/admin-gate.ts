@@ -12,6 +12,7 @@
 export const ADMIN_GATED_PREFIXES = [
   "/tenants",
   "/runs",
+  "/queue",
   "/system",
   "/metrics",
   "/audit",

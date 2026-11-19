@@ -32,10 +32,15 @@ const (
 	// Volume and mount names. Kept short and stable so a kubectl
 	// describe on a failed Job reads naturally.
 	runnerConfigVolume  = "runner-config"
-	privateKeyVolume    = "github-app-private-key"
 	openrouterKeyVolume = "openrouter-api-key"
 	workVolume          = "work"
 	tmpVolume           = "tmp"
+	// The per-Job Secret carrying this run's narrowed GitHub
+	// installation token (BOOP-564). Created after the Job with an
+	// ownerReference; the pod mounts it as a 0400 file at
+	// githubTokenMountPath and reads it at handshake. The App
+	// private key never enters the Job.
+	githubTokenVolume = "github-token"
 	// BOOP-293: the per-Job Secret carrying the tenant's own
 	// BYOK OpenRouter key. The volume is only added when the
 	// tenant stored a key; see tenantKeyVolume.
@@ -53,8 +58,12 @@ const (
 	// when templateVars.PVCName is non-empty (the BOOP-14
 	// onboarding path). Legacy single-tenant clusters
 	// (no BOOP-14) keep the EmptyDir work volume.
-	tenantRepoVolume       = "tenant-repo"
-	privateKeyMountPath    = "/secrets/github-app-private-key"
+	tenantRepoVolume = "tenant-repo"
+	// Data key inside the per-Job Secret. Matches the key
+	// name pattern the other per-Job Secrets use so the mount's
+	// SubPath and the runner's readSecretFile label stay in step.
+	githubTokenSecretKey   = "GITHUB_TOKEN"
+	githubTokenMountPath   = "/secrets/github-token"
 	openrouterKeyMountPath = "/secrets/openrouter-api-key"
 	// BOOP-293: where the tenant's own BYOK key mounts. A
 	// distinct path from openrouterKeyMountPath so both
@@ -115,6 +124,16 @@ const (
 	// stages when the remaining budget runs low (runner-side budget
 	// discipline lives in apps/runner/src/lib/workflow.ts).
 	jobReReviewActiveDeadlineSecs = 2700
+
+	// installationTokenTTLSecs is GitHub's installation-token
+	// lifetime. The effective active deadline — tenant override
+	// included — is capped below it so the credential outlives the
+	// work it was minted for: a run killed by the deadline has
+	// already finished, and a deadline beyond the token's life
+	// would be killed by an expired credential instead. The rule is
+	// one sentence in docs/receiver.md.
+	installationTokenTTLSecs    = 3600
+	installationDeadlineCapSecs = 3300
 
 	// Resource requests and limits. Mirrored from the old
 	// job-template.yaml so capacity planning does not regress.
@@ -304,12 +323,13 @@ func buildJob(v templateVars, namespace string) (*batchv1.Job, error) {
 	facet := store.FacetOrDefault(v.Facet)
 	if jobName == "" {
 		jobName = store.BuildJobName(store.JobIdentity{
-			TenantID: v.TenantID,
-			Facet:    facet,
-			Owner:    v.Owner,
-			Repo:     v.Repo,
-			Anchor:   strconv.Itoa(number),
-			SHA:      v.SHA,
+			TenantID:   v.TenantID,
+			Facet:      facet,
+			Owner:      v.Owner,
+			Repo:       v.Repo,
+			AnchorType: string(store.AnchorTypePR),
+			AnchorRef:  strconv.Itoa(number),
+			SHA:        v.SHA,
 		})
 	}
 
@@ -450,15 +470,12 @@ func buildJob(v templateVars, namespace string) (*batchv1.Job, error) {
 									MountPath: runnerConfigMountPath,
 								},
 								{
-									Name:     privateKeyVolume,
+									Name:     githubTokenVolume,
 									ReadOnly: true,
 									// SubPath pins the mount to a single
-									// key from the Secret. Without it the
-									// whole Secret would appear as a
-									// directory of files; SubPath scopes
-									// the exposure to the one key.
-									SubPath:   "GITHUB_APP_PRIVATE_KEY",
-									MountPath: privateKeyMountPath,
+									// token from the per-Job Secret.
+									SubPath:   githubTokenSecretKey,
+									MountPath: githubTokenMountPath,
 								},
 								{
 									Name:      openrouterKeyVolume,
@@ -537,13 +554,18 @@ func buildJob(v templateVars, namespace string) (*batchv1.Job, error) {
 							},
 						},
 						{
-							Name: privateKeyVolume,
+							Name: githubTokenVolume,
 							VolumeSource: corev1.VolumeSource{
 								Secret: &corev1.SecretVolumeSource{
-									SecretName:  boopSecretsName,
+									SecretName:  githubTokenSecretName(jobName),
 									DefaultMode: ptrInt32(secretFileMode),
+									// Not optional: a pod that starts
+									// without its repository credential
+									// has no way to do the work, and a
+									// silent unauthenticated clone is
+									// worse than a ContainerCreating pod.
 									Items: []corev1.KeyToPath{
-										{Key: "GITHUB_APP_PRIVATE_KEY", Path: "GITHUB_APP_PRIVATE_KEY"},
+										{Key: githubTokenSecretKey, Path: githubTokenSecretKey},
 									},
 								},
 							},
@@ -609,6 +631,19 @@ func providerKeyPath(configJSON, key string) string {
 func ptrInt32(v int32) *int32 { return &v }
 func ptrInt64(v int64) *int64 { return &v }
 func ptrBool(v bool) *bool    { return &v }
+
+// githubTokenSecretName is the per-Job Secret that carries this
+// run's narrowed GitHub installation token (BOOP-564).
+//
+// Same lifecycle as the BYOK Secret: the name is derived from the
+// Job name, the Secret carries an ownerReference to the Job, and
+// the Job's TTLSecondsAfterFinished reaps it when the run's time is
+// up. The token itself is minted by the receiver right before the
+// Job is created — it is never stored anywhere else and never rides
+// the Job spec.
+func githubTokenSecretName(jobName string) string {
+	return jobName + "-github-token"
+}
 
 // tenantKeySecretName is the per-Job Secret that carries the
 // tenant's own BYOK OpenRouter key (BOOP-293).
@@ -1032,6 +1067,11 @@ func resolveJobDeadlineSecs(tenantDeadline, reviewNumber int64) int64 {
 // enforces keeps doing optional work until the pod is killed, so
 // the Job's activeDeadlineSeconds and the runner's budget signal
 // must be the same number.
+//
+// BOOP-564: whatever wins, the effective deadline is capped below
+// the installation token's one-hour TTL (installationDeadlineCapSecs
+// < installationTokenTTLSecs), tenant override and profile
+// deadline included — the rule is one sentence in docs/receiver.md.
 func effectiveJobDeadlineSecs(v templateVars) int64 {
 	reviewNumber, _ := strconv.ParseInt(v.ReviewNumber, 10, 64)
 	_, _, tenantDeadline := tenantRunnerResources(v.RunnerResources)
@@ -1040,6 +1080,9 @@ func effectiveJobDeadlineSecs(v templateVars) int64 {
 	// the review profile's own value today.
 	if v.Profile.JobDeadlineSeconds > 0 {
 		deadline = int64(v.Profile.JobDeadlineSeconds)
+	}
+	if deadline > installationDeadlineCapSecs {
+		deadline = installationDeadlineCapSecs
 	}
 	return deadline
 }
@@ -1183,24 +1226,16 @@ func reviewJobEnvVars(v templateVars, jobToken string) []corev1.EnvVar {
 		{Name: "PR_HEAD_SHA", Value: v.SHA},
 		{Name: "PR_BASE_REF", Value: v.BaseRef},
 		{Name: "PR_PREVIOUS_HEAD_SHA", Value: v.PreviousHeadSHA},
-		{
-			Name: "GITHUB_APP_ID",
-			ValueFrom: &corev1.EnvVarSource{
-				SecretKeyRef: &corev1.SecretKeySelector{
-					LocalObjectReference: corev1.LocalObjectReference{Name: boopSecretsName},
-					Key:                  "GITHUB_APP_ID",
-				},
-			},
-		},
-		{Name: "GITHUB_APP_INSTALLATION_ID", Value: v.InstallationID},
-		// GITHUB_APP_PRIVATE_KEY and OPENROUTER_API_KEY
-		// are NOT exposed as env. They are mounted as files
-		// (defaultMode 0400) and the runner reads them via
-		// fs.readFile. A prompt-injected LLM reaching them
-		// via /proc/self/environ would otherwise be a trivial
-		// secret exfil path. BOOP-293 brought the tenant's
-		// BYOK key onto the same footing: it mounts as a file
-		// too, so no API key of any kind rides this spec.
+		// BOOP-564 / BOOP-565: the runner's profile. It is the facet
+		// the run identity hashes and the name the fix stage gates
+		// on: only `review-autofix` may push.
+		{Name: "BOOP_PROFILE", Value: v.Profile.Name},
+		// PR_OWNER and friends above ride plain Values; the App
+		// identity does not. The runner holds no App credential: the
+		// receiver minted a narrowed installation token for this
+		// run and mounted it as a 0400 file at githubTokenMountPath;
+		// BOOP_GITHUB_TOKEN_PATH is a pointer to it, never a value.
+		// BOOP-293 brought the same posture to the OpenRouter key.
 		{Name: "BOOP_STATUS_COMMENT_ID", Value: v.StatusCommentID},
 		{Name: "BOOP_REACTION_COMMENT_ID", Value: v.ReactionCommentID},
 		{Name: "BOOP_REVIEW_NUMBER", Value: v.ReviewNumber},
@@ -1272,7 +1307,7 @@ func reviewJobEnvVars(v templateVars, jobToken string) []corev1.EnvVar {
 		// Tell the runner where on disk to find each mounted
 		// secret. The runner reads the file at process start
 		// and stops referencing the path.
-		{Name: "BOOP_GITHUB_APP_PRIVATE_KEY_PATH", Value: privateKeyMountPath},
+		{Name: "BOOP_GITHUB_TOKEN_PATH", Value: githubTokenMountPath},
 		{Name: "BOOP_OPENROUTER_API_KEY_PATH", Value: openrouterKeyPath},
 		// BOOP_CONFIG_SRC points the runner at the mounted
 		// runner-config ConfigMap. The runner has the same

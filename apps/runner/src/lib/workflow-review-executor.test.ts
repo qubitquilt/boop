@@ -239,7 +239,7 @@ test("local-mode handshake uses BOOP_LOCAL_INSTALLATION_TOKEN when set (review.t
     makeOctokit: () => octokit,
     runNarrator: async () => fakeReview(),
   };
-  const localCtx = { ...fakeCtx, githubAppId: "", githubAppInstallationId: "" };
+  const localCtx = { ...fakeCtx, localReview: true };
   const state = {};
   await runStages({ ...localCtx }, deps, overrides, state);
   assert.equal(passedToken, "ghp_localop", "cloneRepo must receive BOOP_LOCAL_INSTALLATION_TOKEN verbatim in local mode");
@@ -261,7 +261,7 @@ test("local-mode handshake defaults to 'local' when BOOP_LOCAL_INSTALLATION_TOKE
     makeOctokit: () => octokit,
     runNarrator: async () => fakeReview(),
   };
-  const localCtx = { ...fakeCtx, githubAppId: "", githubAppInstallationId: "" };
+  const localCtx = { ...fakeCtx, localReview: true };
   const state = {};
   await runStages({ ...localCtx }, deps, overrides, state);
   assert.equal(passedToken, "local", "default local-mode token must remain 'local' to preserve the no-op-clone contract");

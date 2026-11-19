@@ -15,6 +15,7 @@ import type { AdminRunsResponse, components } from "@boop/api-client/admin";
 import { adminRunsList, adminSystemHealth } from "@boop/api-client/admin";
 import { adminApi } from "../../lib/admin-api";
 import { BudgetBar } from "../../lib/charts";
+import { runStartTime } from "../../lib/run-time";
 import { FailureClassTable } from "./failure-class-table";
 
 // Static page title. The page renders as "System" via the root
@@ -169,7 +170,9 @@ function RecentFailuresTable({ runs }: { runs: AdminRunsResponse["runs"] }) {
       <TableBody>
         {runs.map((r) => (
           <TableRow key={r.id}>
-            <TableCell className="tabular-nums">{r.started_at.slice(0, 16).replace("T", " ")}</TableCell>
+            <TableCell className="tabular-nums">
+              {runStartTime(r)?.slice(0, 16).replace("T", " ") ?? "—"}
+            </TableCell>
             <TableCell>
               <Link href={`/runs/${encodeURIComponent(r.id)}`} className={LINK}>
                 {r.owner}/{r.repo}#{r.pr_number}

@@ -24,11 +24,11 @@ import { buildCheckpointMarker } from "./checkpoint.ts";
 import {
   cleanupPriorReview as defaultCleanupPriorReview,
   makeOctokit,
-  mintInstallationToken,
   postInlineComments,
   postReview,
   type ReviewArtifacts,
 } from "./github.ts";
+import { DEFAULT_GITHUB_TOKEN_PATH } from "./config.ts";
 import { readSecretFile, reviewRange } from "./security.ts";
 import {
   deriveReviewCoverage,
@@ -113,6 +113,14 @@ export async function cleanupGate(state: State, _ctx: Ctx, _deps: Deps): Promise
   return { ok: true };
 }
 
+// BOOP-565: the machine-readable refusal reason the fix stage lands
+// on the report (and, through the fix checklist row, on the
+// terminal status) when a run that is not `review-autofix` reaches
+// the fix stage with the auto_fix flag on. It is a stable token so
+// the dashboard and the operator can grep it; the `profile=` suffix
+// names what was held.
+export const AUTOFIX_REFUSED_PROFILE = "autofix_refused_profile";
+
 // --- fix macro-stage (BOOP-157/BOOP-160) -------------------------------------
 
 // "Skip" is a normal outcome for this stage, not a failure: flag off
@@ -123,6 +131,31 @@ export async function cleanupGate(state: State, _ctx: Ctx, _deps: Deps): Promise
 export async function fixStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
   if (!isEnabled(ctx.featureFlags ?? {}, FLAG_AUTO_FIX)) {
     deps.log("fix", "auto_fix flag off; stage skipped");
+    return;
+  }
+  // BOOP-565: the fix stage runs only under the review-autofix
+  // profile, whose token carries contents: write. A review run that
+  // reaches here with the flag on (a tenant enabled auto_fix, or the
+  // review was re-run under the wrong profile) refuses the stage —
+  // loudly and in the terminal status, never silently. The reason
+  // is a stable machine-readable token: autofix_refused_profile.
+  if (ctx.runnerProfile !== "review-autofix") {
+    const profile = ctx.runnerProfile || "review";
+    const skipReason = `${AUTOFIX_REFUSED_PROFILE}: profile=${profile}`;
+    deps.log("fix", "refusing the fix stage: the review-autofix profile is required to push", {
+      profile,
+    });
+    state.autofixReport = {
+      ran: false,
+      skipReason,
+      fixed: [],
+      skipped: [],
+      iterations: 0,
+      testFailed: false,
+      verified: false,
+      testCommand: null,
+      bounds: null,
+    };
     return;
   }
   deps.log("fix", "auto_fix enabled; running fix stage", {
@@ -138,32 +171,33 @@ export async function fixStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
 // --- macro-stage functions ----------------------------------------------
 
 export async function handshakeStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
-  // Local-review mode: skip the App credential mint entirely.
+  // Local-review mode: skip the GitHub credential read entirely.
   // The runner is invoked from `bun run review`, the caller's
   // makeOctokit override returns a recording fake Octokit, and
   // the OpenRouter key comes from a file just like production.
   // The handshake still loads the OpenRouter key (so the
   // walker / walkthrough / expert calls have a working key) but
-  // skips mintInstallationToken because there's no App.
-  const localMode = !ctx.githubAppId;
+  // skips the token read because there's no Job to mint for.
+  const localMode = ctx.localReview === true;
   let installationToken = "local";
   if (!localMode) {
-    const GITHUB_APP_PRIVATE_KEY = await readSecretFile(
-      "GITHUB_APP_PRIVATE_KEY",
-      ctx.privateKeyPath,
+    // BOOP-564: the receiver minted a narrowed installation token
+    // for this run (the profile's permission set; contents: read
+    // for review runs) and mounted it as a 0400 file. The runner
+    // reads it and holds nothing else — there is no App key in the
+    // pod to read. No refresh endpoint exists: the effective
+    // deadline (tenant override included) is capped below the
+    // token's one-hour TTL.
+    installationToken = await readSecretFile(
+      "GITHUB_TOKEN",
+      ctx.githubTokenPath || DEFAULT_GITHUB_TOKEN_PATH,
       deps.fs,
-    );
-    installationToken = await mintInstallationToken(
-      ctx.githubAppId,
-      GITHUB_APP_PRIVATE_KEY,
-      ctx.githubAppInstallationId,
-      deps,
     );
   } else {
     // review.ts --mode=runner-clone: the local-review path
     // normally writes installationToken = "local" because
-    // there's no App to mint a real token. cloneRepo would
-    // treat that string as the literal credential
+    // there's no GitHub credential to read. cloneRepo
+    // would treat that string as the literal credential
     // ("https://x-access-token:local@github.com") and git
     // would fail with "could not read Username" — the very
     // bug fix/runner-clone-credential-format prevents. When
@@ -171,7 +205,7 @@ export async function handshakeStage(ctx: Ctx, deps: Deps, overrides: Overrides,
     // the operator can drive a real cloneRepo() call from
     // `bun run review --mode=runner-clone` with their `gh
     // auth token`. Production never sets this var, so the
-    // App-mint path is untouched.
+    // token-file path above is untouched.
     const localToken = deps.env.BOOP_LOCAL_INSTALLATION_TOKEN;
     if (localToken) {
       installationToken = localToken;
@@ -672,7 +706,7 @@ function buildReviewArtifacts(ctx: Ctx, deps: Deps, state: State): { artifacts: 
   // footer hash. In K8s mode the bundle dir is pod-local and
   // stays null — the block then carries review id, lenses, and
   // the dashboard link only.
-  const localMode = !ctx.githubAppId;
+  const localMode = ctx.localReview === true;
   // The K8s-safety guarantee is a code guard, not an env
   // accident (2026-09-16 review, O2): gate both filesystem
   // fields on localMode. The env stays unset in production today,

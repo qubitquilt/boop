@@ -28,7 +28,14 @@ package store
 // The visible part is decoration. Uniqueness comes from d10, the
 // first ten hex characters of a digest over the whole coordinate:
 //
-//	d10 = hex10(sha256(tenant | facet | owner | repo | anchor | sha7 | attempt))
+//	d10 = hex10(sha256(tenant | facet | owner | repo | anchor* | sha7 | attempt))
+//
+// `anchor*` is the anchor's hash tokens. A PR anchor hashes the bare
+// reference — the encoding BOOP-522 used — so a redelivery after the
+// anchor model landed still resolves the run the old receiver named.
+// Every other anchor type hashes both the type and the reference;
+// those subjects did not exist before, so there is no identity to
+// preserve and the same SHA under two anchors is two runs.
 //
 // The digest carries the *full* owner and repo, so two repositories
 // whose names truncate to the same ten characters still get different
@@ -93,11 +100,14 @@ type JobIdentity struct {
 	// Owner and Repo are the repository's GitHub coordinates.
 	Owner string
 	Repo  string
-	// Anchor is the reference of the subject the run is about. For
-	// a review it is the pull request's number; the anchor model
-	// (BOOP-559) generalises it. The caller passes it, so the
+	// AnchorType and AnchorRef name the subject the run is about
+	// (BOOP-559). For a review the type is "pr" and the reference
+	// is the pull request's number; a planning run names a ticket
+	// instead. Both ride the digest, so the same SHA under two
+	// anchors produces two run ids. The caller passes them, so the
 	// identity does not have to know what a subject is.
-	Anchor string
+	AnchorType string
+	AnchorRef  string
 	// SHA is the head SHA the run reviews.
 	SHA string
 	// Attempt is the run's attempt number. The first run of a head
@@ -113,16 +123,28 @@ type JobIdentity struct {
 // would let two spellings of one repository produce two run ids and
 // therefore two Jobs for the same pull request.
 func (id JobIdentity) Digest() string {
-	sum := sha256.Sum256([]byte(strings.Join([]string{
+	fields := []string{
 		id.TenantID,
 		id.Facet,
 		strings.ToLower(id.Owner),
 		strings.ToLower(id.Repo),
-		id.Anchor,
-		ShortSHA(id.SHA),
-		strconv.Itoa(id.Attempt),
-	}, "|")))
+	}
+	fields = append(fields, id.anchorTokens()...)
+	fields = append(fields, ShortSHA(id.SHA), strconv.Itoa(id.Attempt))
+	sum := sha256.Sum256([]byte(strings.Join(fields, "|")))
 	return hex.EncodeToString(sum[:])[:10]
+}
+
+// anchorTokens returns the anchor's hash tokens. A PR anchor keeps the
+// BOOP-522 encoding (the bare reference): hashing a type token too
+// would rename every existing review and turn a redelivery into a
+// second run. Other anchor types hash both halves, so a ticket and a
+// PR on the same SHA are two runs.
+func (id JobIdentity) anchorTokens() []string {
+	if id.AnchorType == "" || id.AnchorType == string(AnchorTypePR) {
+		return []string{id.AnchorRef}
+	}
+	return []string{id.AnchorType, id.AnchorRef}
 }
 
 // BuildJobName constructs the Job name for an identity.
@@ -190,6 +212,26 @@ func (s *Store) CountRunsForCoordinate(ctx context.Context, tenantID, owner, rep
 		  AND pr_number = $4 AND facet = $5
 	`, tenantID, owner, repo, prNumber, facet).Scan(&count); err != nil {
 		return 0, fmt.Errorf("store: count runs for coordinate: %w", err)
+	}
+	return count, nil
+}
+
+// CountRunsForAnchor counts the runs of an anchor that has no pull
+// request. PR runs keep using CountRunsForCoordinate, which keys on
+// pr_number and therefore also sees rows written before the anchor
+// columns existed. A ticket, branch or repo run has a NULL pr_number,
+// so the PR count cannot see it: it would answer zero for every such
+// run and a re-run would reuse the original's attempt and id.
+func (s *Store) CountRunsForAnchor(ctx context.Context, tenantID, owner, repo, anchorType, anchorRef, facet string) (int, error) {
+	var count int
+	if err := s.db.QueryRowContext(ctx, `
+		SELECT count(*) FROM runs
+		WHERE COALESCE(tenant_id, '') = $1
+		  AND owner = $2 AND repo = $3
+		  AND anchor_type = $4 AND anchor_ref = $5
+		  AND facet = $6
+	`, tenantID, owner, repo, anchorType, anchorRef, facet).Scan(&count); err != nil {
+		return 0, fmt.Errorf("store: count runs for anchor: %w", err)
 	}
 	return count, nil
 }

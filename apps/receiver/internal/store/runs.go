@@ -6,21 +6,24 @@ import (
 	"errors"
 	"fmt"
 	"github.com/jackc/pgx/v5/pgconn"
+	"strconv"
 	"strings"
 	"time"
 )
 
-// RunStatus is the lifecycle state of a single review. The values
-// are the same as the K8s Job's humanStatus ("Running", "Complete",
-// "Failed") plus "pending" for the moment between webhook accept
-// and Job start, and "queued" for a re-delivery that was deduped
-// before the runner took over. The strings are stable: the
-// dashboard reads them directly.
+// RunStatus is the lifecycle state of a single review. The terminal
+// values mirror the K8s Job's humanStatus; "pending" is the moment
+// between webhook accept and Job start, "queued" waits for a free
+// slot, and "parked" waits for a Job, a human, or a child workflow.
+// Neither queued nor parked is running or terminal. The strings are
+// stable: the dashboards read them directly.
 type RunStatus string
 
 const (
 	StatusPending   RunStatus = "pending"
+	StatusQueued    RunStatus = "queued"
 	StatusRunning   RunStatus = "running"
+	StatusParked    RunStatus = "parked"
 	StatusSucceeded RunStatus = "succeeded"
 	StatusFailed    RunStatus = "failed"
 	// BOOP-143 (maintainer decision: new status, cap-exempt):
@@ -78,9 +81,13 @@ type Run struct {
 	// installation_id, because a tenant can own multiple
 	// installs (homelab + production under one slug)
 	// and the cap should be tenant-scoped.
-	TenantID        string     `json:"tenant_id,omitempty"`
-	Status          RunStatus  `json:"status"`
-	StartedAt       time.Time  `json:"started_at"`
+	TenantID  string    `json:"tenant_id,omitempty"`
+	Status    RunStatus `json:"status"`
+	StartedAt time.Time `json:"started_at"`
+	// BOOP-547: when the workflow was enqueued. Set once on insert and
+	// never overwritten, so a queued run has a feed position before its
+	// Job exists and before started_at is stamped.
+	EnqueuedAt      *time.Time `json:"enqueued_at,omitempty"`
 	EndedAt         *time.Time `json:"ended_at,omitempty"`
 	DurationMS      *int64     `json:"duration_ms,omitempty"`
 	Error           string     `json:"error,omitempty"`
@@ -122,6 +129,13 @@ type Run struct {
 	// a head SHA, and the next number for a re-run. It is what
 	// keeps two runs of the same head SHA apart.
 	Attempt int `json:"-"`
+
+	// BOOP-559: the anchor is the subject the run is about. The PR
+	// becomes one possible anchor rather than the only one. Both
+	// columns are API fields: the console needs to know what a run
+	// is about, and the identity hashes both of them.
+	AnchorType string `json:"anchor_type"`
+	AnchorRef  string `json:"anchor_ref"`
 }
 
 // FacetOrDefault returns a run's facet, defaulting to the review
@@ -137,6 +151,77 @@ func FacetOrDefault(facet string) string {
 	return facet
 }
 
+// AnchorType is the kind of subject a run is about (BOOP-559). The
+// list is closed: a value outside it is a bug in the caller, not a
+// subject the store should guess at.
+type AnchorType string
+
+const (
+	AnchorTypePR     AnchorType = "pr"
+	AnchorTypeTicket AnchorType = "ticket"
+	AnchorTypeBranch AnchorType = "branch"
+	AnchorTypeRepo   AnchorType = "repo"
+)
+
+// AnchorTypes is the closed list the store accepts. It is the same
+// order the migration's default and the API enum use.
+var AnchorTypes = []AnchorType{
+	AnchorTypePR,
+	AnchorTypeTicket,
+	AnchorTypeBranch,
+	AnchorTypeRepo,
+}
+
+// ValidAnchorType reports whether v is one of the closed list.
+func ValidAnchorType(v string) bool {
+	for _, t := range AnchorTypes {
+		if string(t) == v {
+			return true
+		}
+	}
+	return false
+}
+
+// AnchorTypeOrDefault returns v, or "pr" for an unset anchor — the
+// same default the migration stamps on every existing row.
+func AnchorTypeOrDefault(v string) string {
+	if v == "" {
+		return string(AnchorTypePR)
+	}
+	return v
+}
+
+// NormalizeAnchor applies the column defaults to an anchor: an unset
+// type is "pr", and an unset reference on a PR is its number. Both
+// the identity code and the store call this, so the hash input and
+// the persisted columns cannot drift when one path changes.
+func NormalizeAnchor(anchorType, anchorRef string, prNumber int) (string, string) {
+	anchorType = AnchorTypeOrDefault(anchorType)
+	if anchorRef == "" && prNumber > 0 {
+		anchorRef = strconv.Itoa(prNumber)
+	}
+	return anchorType, anchorRef
+}
+
+// normalizeAnchor applies the defaults and rejects values outside the
+// closed list. Every run write calls it before ensurePR, so the
+// rejection is the store's, never the caller's.
+func normalizeAnchor(r *Run) error {
+	r.AnchorType, r.AnchorRef = NormalizeAnchor(r.AnchorType, r.AnchorRef, r.PRNumber)
+	if !ValidAnchorType(r.AnchorType) {
+		return fmt.Errorf("store: invalid anchor_type %q (want pr, ticket, branch, repo)", r.AnchorType)
+	}
+	return nil
+}
+
+// Anchor returns the run's anchor, defaulting the PR shape for rows
+// written before BOOP-559. Every path that rebuilds a run's identity
+// uses this, so the anchor in the name and the anchor in the columns
+// are one value.
+func (r Run) Anchor() (string, string) {
+	return NormalizeAnchor(r.AnchorType, r.AnchorRef, r.PRNumber)
+}
+
 // UpsertRun inserts the run if it does not exist, or updates the
 // mutable fields if it does. The PRIMARY KEY is the Job name; a
 // re-delivery for the same head SHA hits the same row.
@@ -144,9 +229,15 @@ func FacetOrDefault(facet string) string {
 // Mutable fields (status, ended_at, duration_ms, error, updated_at)
 // are always overwritten. Immutable fields (owner, repo, pr_number,
 // commit_sha, base_ref, review_number, reason, installation_id,
-// started_at) are left alone on UPDATE — they were captured at
-// webhook time and should not drift if a re-delivery races the
-// runner's first status update.
+// enqueued_at) are left alone on UPDATE — they were captured when
+// the run was created and should not drift if a re-delivery races
+// the runner's first status update. started_at is immutable once
+// set, but a queued run has no start yet: the first upsert that
+// arrives with a start stamps it, and later ones leave it alone.
+//
+// Every row must have at least one feed timestamp. A caller that
+// supplies neither gets enqueued_at = created_at, so the SQL feed
+// key COALESCE(started_at, enqueued_at) and the cursor agree.
 //
 // BOOP-121: the write runs in one transaction with ensurePR, so
 // the run row and the prs row the runs_pr_fkey demands commit or
@@ -166,7 +257,14 @@ func (s *Store) UpsertRun(ctx context.Context, r Run) (Run, error) {
 	if r.CreatedAt.IsZero() {
 		r.CreatedAt = now
 	}
+	if r.StartedAt.IsZero() && r.EnqueuedAt == nil {
+		createdAt := r.CreatedAt
+		r.EnqueuedAt = &createdAt
+	}
 	r.UpdatedAt = now
+	if err := normalizeAnchor(&r); err != nil {
+		return Run{}, err
+	}
 
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -184,15 +282,17 @@ func (s *Store) UpsertRun(ctx context.Context, r Run) (Run, error) {
 		INSERT INTO runs (
 			id, owner, repo, pr_number, commit_sha, base_ref,
 			review_number, reason, installation_id, status,
-			started_at, ended_at, duration_ms, error,
+			started_at, enqueued_at, ended_at, duration_ms, error,
 			failure_class,
 			parent_run_id, superseded_by_id,
 			tenant_id,
 			workflow_id, facet, attempt,
+			anchor_type, anchor_ref,
 			created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26)
 		ON CONFLICT(id) DO UPDATE SET
 			status           = excluded.status,
+			started_at       = COALESCE(runs.started_at, excluded.started_at),
 			ended_at         = excluded.ended_at,
 			duration_ms      = excluded.duration_ms,
 			error            = excluded.error,
@@ -201,13 +301,14 @@ func (s *Store) UpsertRun(ctx context.Context, r Run) (Run, error) {
 			superseded_by_id = excluded.superseded_by_id,
 			updated_at       = excluded.updated_at
 	`,
-		r.ID, r.Owner, r.Repo, r.PRNumber, r.CommitSHA, r.BaseRef,
+		r.ID, r.Owner, r.Repo, nullInt64(int64(r.PRNumber)), r.CommitSHA, r.BaseRef,
 		r.ReviewNumber, nullString(r.Reason), nullInt64(r.InstallationID), string(r.Status),
-		r.StartedAt.UTC().Format(time.RFC3339Nano), nullTimePtr(r.EndedAt), nullInt64Ptr(r.DurationMS), nullString(r.Error),
+		nullTimeValue(r.StartedAt), nullTimePtr(r.EnqueuedAt), nullTimePtr(r.EndedAt), nullInt64Ptr(r.DurationMS), nullString(r.Error),
 		nullString(r.FailureClass),
 		nullString(r.ParentRunID), nullString(r.SupersededByID),
 		nullString(r.TenantID),
 		r.WorkflowID, FacetOrDefault(r.Facet), r.Attempt,
+		r.AnchorType, r.AnchorRef,
 		r.CreatedAt.UTC().Format(time.RFC3339Nano), r.UpdatedAt.UTC().Format(time.RFC3339Nano),
 	); err != nil {
 		return Run{}, fmt.Errorf("store: upsert run: %w", err)
@@ -242,14 +343,20 @@ func (s *Store) EnsurePR(ctx context.Context, tenantID, owner, repo string, prNu
 // UpsertPR owns the descriptive columns, and an ensure must
 // never touch last_seen_at or state). No-op when the tenant is
 // empty: a prs row cannot exist without its tenant, and a run
-// with no tenant is FK-exempt by MATCH SIMPLE.
+// with no tenant is FK-exempt by MATCH SIMPLE. A run with no
+// pull request skips the ensure entirely (BOOP-559): a NULL
+// pr_number stops the composite FK from checking, so there is
+// no prs row to create.
 //
 // q is the transaction the caller's run insert will use — the
 // pair commits or fails together, which is the whole point of
 // routing this through the caller's transaction rather than
 // the pool.
 func ensurePR(ctx context.Context, q execer, tenantID, owner, repo string, prNumber int) error {
-	if tenantID == "" || owner == "" || repo == "" || prNumber <= 0 {
+	if prNumber <= 0 {
+		return nil
+	}
+	if tenantID == "" || owner == "" || repo == "" {
 		return fmt.Errorf("store: ensurePR: empty key (tenant=%q owner=%q repo=%q pr=%d)", tenantID, owner, repo, prNumber)
 	}
 	if _, err := q.ExecContext(ctx, `
@@ -284,20 +391,29 @@ func ensurePR(ctx context.Context, q execer, tenantID, owner, repo string, prNum
 // shape.
 func (s *Store) UpdateRunStatus(ctx context.Context, id string, status RunStatus, endedAt *time.Time, durationMS *int64, errMsg string) (Run, error) {
 	now := time.Now().UTC()
+	// A queued row has no start. The runner's first "running"
+	// transition is when it starts, so stamp started_at then and
+	// leave an existing start untouched.
+	var startedAt any
+	if status == StatusRunning {
+		startedAt = now.UTC().Format(time.RFC3339Nano)
+	}
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE runs SET
 			status      = $1,
+			started_at  = COALESCE(started_at, $6),
 			ended_at    = COALESCE($2, ended_at),
 			duration_ms = COALESCE($3, duration_ms),
 			error       = COALESCE(NULLIF($4, ''), error),
 			updated_at  = $5
-		WHERE id = $6
+		WHERE id = $7
 	`,
 		string(status),
 		nullTimePtr(endedAt),
 		nullInt64Ptr(durationMS),
 		errMsg,
 		now.UTC().Format(time.RFC3339Nano),
+		startedAt,
 		id,
 	)
 	if err != nil {
@@ -444,7 +560,14 @@ func (s *Store) CreateRerun(ctx context.Context, next Run, priorID string) (Run,
 	if next.CreatedAt.IsZero() {
 		next.CreatedAt = now
 	}
+	if next.StartedAt.IsZero() && next.EnqueuedAt == nil {
+		createdAt := next.CreatedAt
+		next.EnqueuedAt = &createdAt
+	}
 	next.UpdatedAt = now
+	if err := normalizeAnchor(&next); err != nil {
+		return Run{}, err
+	}
 
 	// BOOP-121: the rerun and its PR row commit together, same
 	// as UpsertRun. Legacy runs with no tenant remain FK-exempt.
@@ -458,21 +581,23 @@ func (s *Store) CreateRerun(ctx context.Context, next Run, priorID string) (Run,
 		INSERT INTO runs (
 			id, owner, repo, pr_number, commit_sha, base_ref,
 			review_number, reason, installation_id, status,
-			started_at, ended_at, duration_ms, error,
+			started_at, enqueued_at, ended_at, duration_ms, error,
 			failure_class,
 			parent_run_id, superseded_by_id,
 			tenant_id,
 			workflow_id, facet, attempt,
+			anchor_type, anchor_ref,
 			created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26)
 	`,
-		next.ID, next.Owner, next.Repo, next.PRNumber, next.CommitSHA, next.BaseRef,
+		next.ID, next.Owner, next.Repo, nullInt64(int64(next.PRNumber)), next.CommitSHA, next.BaseRef,
 		next.ReviewNumber, nullString(next.Reason), nullInt64(next.InstallationID), string(next.Status),
-		next.StartedAt.UTC().Format(time.RFC3339Nano), nullTimePtr(next.EndedAt), nullInt64Ptr(next.DurationMS), nullString(next.Error),
+		nullTimeValue(next.StartedAt), nullTimePtr(next.EnqueuedAt), nullTimePtr(next.EndedAt), nullInt64Ptr(next.DurationMS), nullString(next.Error),
 		nullString(next.FailureClass),
 		nullString(next.ParentRunID), nullString(next.SupersededByID),
 		nullString(next.TenantID),
 		next.WorkflowID, FacetOrDefault(next.Facet), next.Attempt,
+		next.AnchorType, next.AnchorRef,
 		next.CreatedAt.UTC().Format(time.RFC3339Nano), next.UpdatedAt.UTC().Format(time.RFC3339Nano),
 	); err != nil {
 		if isUniqueConstraintError(err) {
@@ -552,7 +677,7 @@ func isUniqueConstraintError(err error) bool {
 // failure_class, etc. stay exactly as the runner left
 // them; only the new lineage pointer lands.
 //
-// Returns sql.ErrNoRows if the prior has been pruned —
+// Returns ErrUnknownRun if the prior has been pruned —
 // the re-run flow treats that as a non-fatal no-op so
 // the new run row still lands and the operator's
 // "show me the lineage" view is consistent (the prior
@@ -576,7 +701,7 @@ func (s *Store) SetSupersededBy(ctx context.Context, priorID, newID string) erro
 		return fmt.Errorf("store: set superseded by rows: %w", err)
 	}
 	if n == 0 {
-		return sql.ErrNoRows
+		return ErrUnknownRun
 	}
 	return nil
 }
@@ -756,9 +881,10 @@ func (s *Store) MarkCanceledRuns(ctx context.Context) (int64, error) {
 // update it.
 func (s *Store) GetRun(ctx context.Context, id string) (Run, error) {
 	row := s.db.QueryRowContext(ctx, `
-		SELECT id, owner, repo, pr_number, commit_sha, base_ref,
+		SELECT id, owner, repo, pr_number,
+			COALESCE(anchor_type, 'pr'), COALESCE(anchor_ref, ''), commit_sha, base_ref,
 			review_number, reason, installation_id, status,
-			started_at, ended_at, duration_ms, error,
+			started_at, enqueued_at, ended_at, duration_ms, error,
 			failure_class, last_heartbeat_at,
 			COALESCE(parent_run_id, ''), COALESCE(superseded_by_id, ''),
 			COALESCE(tenant_id, ''),
@@ -779,9 +905,13 @@ func (s *Store) GetRun(ctx context.Context, id string) (Run, error) {
 // cursor is the (started_at, id) of the last item in the previous
 // page, or empty for the first page. Limit is clamped to 1..200.
 type ListRunsFilter struct {
-	Owner          string
-	Repo           string
-	Status         RunStatus
+	Owner  string
+	Repo   string
+	Status RunStatus
+	// Statuses is an OR set used by the tenant's "Waiting" filter.
+	// It is applied before keyset pagination; Status remains the
+	// single-value filter every other caller uses.
+	Statuses       []RunStatus
 	FailureClass   string
 	From           time.Time
 	To             time.Time
@@ -813,6 +943,12 @@ type ListRunsFilter struct {
 	// Both zero values mean "no filter".
 	AuthorUserID      int64
 	TriggeredByUserID int64
+	// Facet narrows the page to one runner profile. The tenant runs
+	// list defaults it to "review" (BOOP-559), so a planning or
+	// coding run does not appear in a list about reviews. Empty
+	// means no constraint — the operator dashboards' behavior is
+	// unchanged.
+	Facet string
 }
 
 // ListRunsResult is the page returned by ListRuns.
@@ -961,12 +1097,14 @@ func scanTelemetryInto(t *Telemetry, r rowScanner) error {
 	return nil
 }
 
-// ListRuns returns runs ordered newest-first by (started_at, id).
-// Pagination is keyset-style on (started_at DESC, id DESC): the
-// cursor encodes the boundary, and the SQL adds a `started_at < ?`
-// (or `started_at = ? AND id < ?`) WHERE clause. Keyset is the
-// right choice here because the run table is append-mostly and the
-// "rows per page" shape matches the dashboard's infinite-scroll.
+// ListRuns returns runs ordered newest-first by the effective feed
+// time, COALESCE(started_at, enqueued_at), then by id. A queued run
+// has no started_at yet, so its enqueue time is what keeps it in
+// view. Pagination is keyset-style on that same pair: the cursor
+// encodes the boundary and the SQL adds the matching `<` (or `=`
+// and `id <`) WHERE clause before LIMIT. Keyset is the right choice
+// here because the run table is append-mostly and the "rows per
+// page" shape matches the dashboard's infinite-scroll.
 //
 // The dashboard never paginates more than 200 rows at a time;
 // arbitrary deep history is the stats endpoint's job.
@@ -992,6 +1130,15 @@ func (s *Store) ListRuns(ctx context.Context, f ListRunsFilter) (ListRunsResult,
 	if f.Status != "" {
 		cb.add("status = ?", string(f.Status))
 	}
+	// BOOP-539: the tenant's one "Waiting" option matches both live
+	// states before keyset pagination; an OR after LIMIT would skip
+	// rows. Operators keep the individual wire-state filters.
+	if len(f.Statuses) > 0 {
+		cb.addRaw("status IN (" + cb.placeholders(len(f.Statuses)) + ")")
+		for _, s := range f.Statuses {
+			cb.argOnly(string(s))
+		}
+	}
 	if f.FailureClass != "" {
 		cb.add("failure_class = ?", f.FailureClass)
 	}
@@ -1000,6 +1147,11 @@ func (s *Store) ListRuns(ctx context.Context, f ListRunsFilter) (ListRunsResult,
 	}
 	if f.TenantID != "" {
 		cb.add("tenant_id = ?", f.TenantID)
+	}
+	// BOOP-559: the facet filter is applied before keyset pagination,
+	// like every other filter here.
+	if f.Facet != "" {
+		cb.add("facet = ?", f.Facet)
 	}
 	// BOOP-122: the PR detail page's runs table rides the
 	// BOOP-121 idx_runs_pr index — per-PR, newest-first.
@@ -1054,7 +1206,7 @@ func (s *Store) ListRuns(ctx context.Context, f ListRunsFilter) (ListRunsResult,
 		// the rows were written with; otherwise the driver would
 		// pick its own default format and the comparison would
 		// miss every row.
-		cb.add("(started_at < ? OR (started_at = ? AND id < ?))", cs.UTC(), cs.UTC(), id)
+		cb.add("(COALESCE(started_at, enqueued_at) < ? OR (COALESCE(started_at, enqueued_at) = ? AND id < ?))", cs.UTC(), cs.UTC(), id)
 	}
 	limitPh := cb.arg(limit + 1)
 	args := cb.argsSnapshot()
@@ -1066,9 +1218,10 @@ func (s *Store) ListRuns(ctx context.Context, f ListRunsFilter) (ListRunsResult,
 	// limit+1 lets us tell whether another page exists without a
 	// second COUNT query.
 	q := fmt.Sprintf(`
-		SELECT id, owner, repo, pr_number, commit_sha, base_ref,
+		SELECT id, owner, repo, pr_number,
+			COALESCE(anchor_type, 'pr'), COALESCE(anchor_ref, ''), commit_sha, base_ref,
 			review_number, reason, installation_id, status,
-			started_at, ended_at, duration_ms, error,
+			started_at, enqueued_at, ended_at, duration_ms, error,
 			failure_class, last_heartbeat_at,
 			COALESCE(parent_run_id, ''), COALESCE(superseded_by_id, ''),
 			COALESCE(tenant_id, ''),
@@ -1076,7 +1229,7 @@ func (s *Store) ListRuns(ctx context.Context, f ListRunsFilter) (ListRunsResult,
 			created_at, updated_at
 		FROM runs
 		%s
-		ORDER BY started_at DESC, id DESC
+		ORDER BY COALESCE(started_at, enqueued_at) DESC, id DESC
 		LIMIT %s
 	`, where, limitPh)
 
@@ -1101,10 +1254,22 @@ func (s *Store) ListRuns(ctx context.Context, f ListRunsFilter) (ListRunsResult,
 	next := ""
 	if len(out) > limit {
 		last := out[limit-1]
-		next = encodeCursor(last.StartedAt, last.ID)
+		next = encodeCursor(feedTime(last), last.ID)
 		out = out[:limit]
 	}
 	return ListRunsResult{Runs: out, NextCursor: next}, nil
+}
+
+// feedTime is the sort key the feed and its cursor share. A queued
+// row has no started_at, so its enqueued_at supplies the position.
+func feedTime(r Run) time.Time {
+	if !r.StartedAt.IsZero() {
+		return r.StartedAt
+	}
+	if r.EnqueuedAt != nil {
+		return *r.EnqueuedAt
+	}
+	return r.CreatedAt
 }
 
 // encodeCursor / decodeCursor are the boundary format for keyset
@@ -1139,7 +1304,8 @@ func scanRun(r rowScanner) (Run, error) {
 	var (
 		rr           Run
 		status       string
-		startedStr   string
+		startedPtr   sql.NullString
+		enqueuedPtr  sql.NullString
 		endedPtr     sql.NullString
 		durPtr       sql.NullInt64
 		errPtr       sql.NullString
@@ -1151,13 +1317,14 @@ func scanRun(r rowScanner) (Run, error) {
 		parentID     string
 		supersededBy string
 		tenantID     string
+		prNumber     sql.NullInt64
 		createdStr   string
 		updatedStr   string
 	)
 	if err := r.Scan(
-		&rr.ID, &rr.Owner, &rr.Repo, &rr.PRNumber, &rr.CommitSHA, &baseRef,
+		&rr.ID, &rr.Owner, &rr.Repo, &prNumber, &rr.AnchorType, &rr.AnchorRef, &rr.CommitSHA, &baseRef,
 		&rr.ReviewNumber, &reason, &installID, &status,
-		&startedStr, &endedPtr, &durPtr, &errPtr,
+		&startedPtr, &enqueuedPtr, &endedPtr, &durPtr, &errPtr,
 		&failureClass, &heartbeatPtr,
 		&parentID, &supersededBy,
 		&tenantID,
@@ -1173,11 +1340,26 @@ func scanRun(r rowScanner) (Run, error) {
 	rr.ParentRunID = parentID
 	rr.SupersededByID = supersededBy
 	rr.TenantID = tenantID
+	if prNumber.Valid {
+		rr.PRNumber = int(prNumber.Int64)
+	}
+	// Migration 68 leaves anchor_ref = '' on rows written before the
+	// anchor columns existed. A PR row still has its number, so read
+	// it back as the PR anchor the row always was — otherwise the
+	// API serves an empty reference for every pre-upgrade review.
+	rr.AnchorType, rr.AnchorRef = NormalizeAnchor(rr.AnchorType, rr.AnchorRef, rr.PRNumber)
 	if installID.Valid {
 		rr.InstallationID = installID.Int64
 	}
-	if t, err := time.Parse(time.RFC3339Nano, startedStr); err == nil {
-		rr.StartedAt = t
+	if startedPtr.Valid {
+		if t, err := time.Parse(time.RFC3339Nano, startedPtr.String); err == nil {
+			rr.StartedAt = t
+		}
+	}
+	if enqueuedPtr.Valid {
+		if t, err := time.Parse(time.RFC3339Nano, enqueuedPtr.String); err == nil {
+			rr.EnqueuedAt = &t
+		}
 	}
 	if endedPtr.Valid {
 		if t, err := time.Parse(time.RFC3339Nano, endedPtr.String); err == nil {
@@ -1229,6 +1411,16 @@ func nullTimePtr(p *time.Time) any {
 		return nil
 	}
 	return p.UTC().Format(time.RFC3339Nano)
+}
+
+// nullTimeValue writes a zero time as NULL. A queued run has no
+// started_at until its Job exists; storing year 1 instead would put
+// it at the wrong end of the feed and defeat COALESCE.
+func nullTimeValue(t time.Time) any {
+	if t.IsZero() {
+		return nil
+	}
+	return t.UTC().Format(time.RFC3339Nano)
 }
 
 // nullBytes returns nil for an empty slice (which is what

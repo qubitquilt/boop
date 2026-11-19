@@ -7,8 +7,7 @@
 // factory, postReview, postInlineComments, cleanupPrior.
 // After the split, three focused modules own them:
 //
-//   - ./github/auth.ts        mintInstallationToken,
-//                               makeOctokit, graphql,
+//   - ./github/auth.ts        makeOctokit, graphql,
 //                               cleanupPriorReview +
 //                               helpers (auth/lifecycle)
 //   - ./github/comments.ts    postStatus, postReview,
@@ -35,7 +34,6 @@
 // directly.
 
 export {
-  mintInstallationToken,
   makeOctokit,
   cleanupPriorReview,
 } from "./github/auth.ts";

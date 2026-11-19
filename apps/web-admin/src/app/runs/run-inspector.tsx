@@ -5,6 +5,7 @@ import Link from "next/link";
 import { BoopMascot, RunStatusBadge, Surface } from "@boop/ui";
 import { fmtDuration } from "@boop/ui/lib/duration";
 import type { AdminRunsResponse } from "@boop/api-client/admin";
+import { runExecutionStart, runStartTime } from "../../lib/run-time";
 
 /**
  * The run inspector — the right-hand panel of the runs split view.
@@ -24,8 +25,9 @@ export type RunInspectorProps = {
 
 function runDurationMs(run: Run): number | null {
   if (typeof run.duration_ms === "number" && run.duration_ms > 0) return run.duration_ms;
-  if (!run.ended_at) return null;
-  const ms = new Date(run.ended_at).getTime() - new Date(run.started_at).getTime();
+  const start = runExecutionStart(run);
+  if (!run.ended_at || !start) return null;
+  const ms = new Date(run.ended_at).getTime() - new Date(start).getTime();
   return Number.isFinite(ms) && ms >= 0 ? ms : null;
 }
 
@@ -138,7 +140,9 @@ export function RunInspector({ run }: RunInspectorProps) {
           <Row label="Cost">
             {telemetry ? `$${telemetry.cost_usd.toFixed(4)}` : "—"}
           </Row>
-          <Row label="Started">{run.started_at.slice(0, 16).replace("T", " ")}</Row>
+          <Row label="Started / waited">
+            {runStartTime(run)?.slice(0, 16).replace("T", " ") ?? "—"}
+          </Row>
         </div>
       </div>
 

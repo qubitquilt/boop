@@ -96,8 +96,14 @@ export const colors = {
     "tier-info": "#2C6FB5",
     "tier-info-bg": "#EBF2FC",
     "tier-info-border": "#BFD5F2",
+    // BOOP-539: queued reuses the pending pair — two pre-start
+    // states a few seconds apart do not earn two hues. Parked is a
+    // slate, not the follow-up amber: that amber sits beside the
+    // acceptance strip on the same page and reads as one signal.
     "status-pending-fg": "#5E547A",
     "status-pending-bg": "#F1EDFA",
+    "status-parked-fg": "#3F6E8C",
+    "status-parked-bg": "#EAF2F8",
     "status-running-fg": "#2C6FB5",
     "status-running-bg": "#EBF2FC",
     "status-succeeded-fg": "#2E7D52",
@@ -165,6 +171,8 @@ export const colors = {
     "tier-info-border": "#23405F",
     "status-pending-fg": "#9CA3AF",
     "status-pending-bg": "#1E1933",
+    "status-parked-fg": "#7FB4D4",
+    "status-parked-bg": "#17293A",
     "status-running-fg": "#6C98E0",
     "status-running-bg": "#17243A",
     "status-succeeded-fg": "#5FBF87",

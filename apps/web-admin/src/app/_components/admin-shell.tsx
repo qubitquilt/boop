@@ -14,6 +14,7 @@ import type { MouseEvent, ReactNode } from "react";
 const PRIMARY = [
   { key: "tenants", label: "Tenants", href: "/tenants" },
   { key: "runs", label: "Runs", href: "/runs" },
+  { key: "queue", label: "Queue", href: "/queue" },
   { key: "system", label: "System", href: "/system" },
   { key: "metrics", label: "Metrics", href: "/metrics" },
   { key: "audit", label: "Audit", href: "/audit" },
@@ -41,6 +42,7 @@ function activeKeyFor(path: string): string {
   if (path === "/" || path === "") return "tenants";
   if (path.startsWith("/tenants")) return "tenants";
   if (path.startsWith("/runs")) return "runs";
+  if (path.startsWith("/queue")) return "queue";
   if (path.startsWith("/system")) return "system";
   if (path.startsWith("/metrics")) return "metrics";
   if (path.startsWith("/audit")) return "audit";
@@ -54,7 +56,7 @@ function activeKeyFor(path: string): string {
   return "tenants";
 }
 
-function NavIcon({ name }: { name: "tenants" | "runs" | "system" | "metrics" | "audit" | "billing" | "settings" | "feature-flags" | "secret-rotation" | "persona-preview" | "retrospectives" }): ReactNode {
+function NavIcon({ name }: { name: "tenants" | "runs" | "queue" | "system" | "metrics" | "audit" | "billing" | "settings" | "feature-flags" | "secret-rotation" | "persona-preview" | "retrospectives" }): ReactNode {
   switch (name) {
     case "tenants":
       return (
@@ -68,6 +70,14 @@ function NavIcon({ name }: { name: "tenants" | "runs" | "system" | "metrics" | "
       return (
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
           <path d="M4 6h16M4 12h10M4 18h16" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+        </svg>
+      );
+    case "queue":
+      // An hourglass: the queue is what waits, distinct from the
+      // runs feed's stack of rows.
+      return (
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
+          <path d="M6 3h12M6 21h12M7 3c0 4 5 5 5 9s-5 5-5 9M17 3c0 4-5 5-5 9s5 5 5 9" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       );
     case "system":
@@ -155,7 +165,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
     key: p.key,
     label: p.label,
     href: p.href,
-    icon: <NavIcon name={p.key as "tenants" | "runs" | "system" | "metrics" | "audit" | "billing"} />,
+    icon: <NavIcon name={p.key as "tenants" | "runs" | "queue" | "system" | "metrics" | "audit" | "billing"} />,
     onClick: navigate(p.href),
   }));
   const sections = SECTIONS.map((s) => ({

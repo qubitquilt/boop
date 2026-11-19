@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 65
+const currentSchemaVersion = 68
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -1321,6 +1321,34 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 65: %w", err)
 		}
 		v = 65
+	}
+	// BOOP-539 with BOOP-547: the queued run's feed position.
+	if v < 66 {
+		if err := applyBlock(ctx, db, 66, "migrateV66", migrateV66); err != nil {
+			return fmt.Errorf("migration 66: %w", err)
+		}
+		v = 66
+	}
+	// BOOP-564 / BOOP-565: the profiles carry narrowed installation
+	// token permissions, and the autofix profile exists. The review
+	// row is rewritten from the placeholder 'full' scope to the
+	// narrow set; an operator who already tuned the row is left
+	// alone. The review-autofix row is additive.
+	if v < 67 {
+		if err := applyBlock(ctx, db, 67, "migrateV67", migrateV67); err != nil {
+			return fmt.Errorf("migration 67: %w", err)
+		}
+		v = 67
+	}
+	// BOOP-559: the run names the subject it is about. The pull
+	// request becomes one possible anchor rather than the only one,
+	// so pr_number becomes nullable. Additive and defaulted: every
+	// existing row reads as a PR anchor.
+	if v < 68 {
+		if err := applyBlock(ctx, db, 68, "migrateV68", migrateV68); err != nil {
+			return fmt.Errorf("migration 68: %w", err)
+		}
+		v = 68
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -3933,6 +3961,72 @@ func migrateV65(ctx context.Context, tx *sql.Tx) error {
 	return m.migrationError()
 }
 
+// migrateV67 (BOOP-564, BOOP-565) narrows the runner profiles'
+// installation tokens and adds the review-autofix profile.
+//
+// v62 seeded the review profile with the placeholder scope
+// ('full' / 'full'): the receiver minted a full-scope installation
+// token for every Job and mounted the App private key into the
+// runner. This migration is the credential boundary:
+//
+//   - the review row's token_permissions become the narrowed set the
+//     review runner needs — contents: read (clone), issues: write
+//     (the status thread is an issue comment), pull_requests: write
+//     (post review comments, resolve threads, minimize outdated
+//     comments) and metadata: read (always granted). It cannot push.
+//     The repository scope becomes 'repo': the token acts on the one
+//     repository the run targets, never the whole installation.
+//   - a new review-autofix row (BOOP-565) carries the same set with
+//     contents: write — it reviews, comments, and pushes the fix
+//     commit to the branch the run is given, and to nothing else.
+//     The runner refuses a push anywhere else.
+//
+// The review profile's existing row is rewritten only while it still
+// holds the untouched 'full' scope — an operator who already narrowed
+// or widened the row is left alone, the same guard migrateV54 uses.
+// The INSERT is idempotent and the seed's JobDeadlineSeconds stays 0
+// (the receiver's own deadline applies).
+func migrateV67(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v67")
+	m.exec(`UPDATE profiles
+		SET token_permissions = '{"contents":"read","metadata":"read","issues":"write","pull_requests":"write"}'
+		WHERE name = 'review' AND token_permissions = 'full'`)
+	m.exec(`UPDATE profiles
+		SET repository_scope = 'repo'
+		WHERE name = 'review' AND repository_scope = 'full'`)
+	m.exec(`INSERT INTO profiles (
+			name, token_permissions, repository_scope, enabled_tools,
+			engine, job_deadline_seconds, resource_class
+		) VALUES (
+			'review-autofix',
+			'{"contents":"write","metadata":"read","issues":"write","pull_requests":"write"}',
+			'repo', '[]'::jsonb, 'opencode', 0, 'standard'
+		)
+		ON CONFLICT (name) DO NOTHING`)
+	return m.migrationError()
+}
+
+// migrateV66 (BOOP-539 with BOOP-547) gives a queued run a feed
+// position before its Job exists. enqueued_at is written once, when
+// the workflow is enqueued, and never updated: started_at stays the
+// immutable start time for every run that has one.
+//
+// started_at was NOT NULL because every run used to have a Job at
+// insertion time. A queued row does not, so the column becomes
+// nullable. Existing rows are untouched — no backfill, no rewrite of
+// a landed migration. The feed orders and paginates on
+// COALESCE(started_at, enqueued_at), and the matching expression
+// index serves that order without a sort.
+func migrateV66(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v66")
+	m.addColumn("runs", "enqueued_at", "TIMESTAMPTZ")
+	if _, err := tx.ExecContext(ctx, `ALTER TABLE runs ALTER COLUMN started_at DROP NOT NULL`); err != nil {
+		return fmt.Errorf("migration v66: make started_at nullable: %w", err)
+	}
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_runs_feed_order ON runs ((COALESCE(started_at, enqueued_at)) DESC, id DESC)`)
+	return m.migrationError()
+}
+
 // migrateV60 (#1007 review) adds the delete-retry columns to an
 // existing blob_retention table and rebuilds the due index around them.
 //
@@ -3951,5 +4045,30 @@ func migrateV60(ctx context.Context, tx *sql.Tx) error {
 		return fmt.Errorf("migration v60: drop due index: %w", err)
 	}
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_blob_retention_due ON blob_retention(last_attempt_at ASC NULLS FIRST, retain_until ASC) WHERE state = 'live'`)
+	return m.migrationError()
+}
+
+// migrateV68 (BOOP-559) gives a run an anchor: the subject it is about.
+//
+// A run used to require a pull request — pr_number was NOT NULL — so a
+// triage, planning or coding run, which has no PR yet, could not be
+// recorded. The PR becomes one possible anchor rather than the only
+// one: anchor_type says what kind of subject it is (the closed list is
+// owned by the store), and anchor_ref names it. A review keeps writing
+// both the anchor and pr_number, so every PR-scoped query is unchanged.
+//
+// Both columns are additive and defaulted, so every existing row reads
+// as a PR anchor with an empty reference and the migration never
+// rewrites a landed row. pr_number becomes nullable in this same block
+// (the runs-to-prs composite FK is MATCH SIMPLE, so a NULL simply stops
+// the constraint from checking — no constraint is dropped or
+// recreated, and a row with a PR is still checked).
+func migrateV68(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v68")
+	m.addColumn("runs", "anchor_type", "TEXT NOT NULL DEFAULT 'pr'")
+	m.addColumn("runs", "anchor_ref", "TEXT NOT NULL DEFAULT ''")
+	if _, err := tx.ExecContext(ctx, `ALTER TABLE runs ALTER COLUMN pr_number DROP NOT NULL`); err != nil {
+		return fmt.Errorf("migration v68: make pr_number nullable: %w", err)
+	}
 	return m.migrationError()
 }

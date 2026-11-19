@@ -18,17 +18,17 @@
 //   - It does not stub the LLM call. runNarrator runs for
 //     real; the narrator invokes the agent SDK with tools.
 //   - It does not stub the GitHub comment posts. The runner uses
-//     the App's installation token (minted from the PEM) to PATCH
-//     the status comment and POST the summary + inlines. Those
-//     side effects are real.
+//     a repo-scoped token (read from BOOP_GITHUB_TOKEN_PATH) to
+//     PATCH the status comment and POST the summary + inlines.
+//     Those side effects are real.
 //
 // Required env (set before running):
 //   OPENROUTER_API_KEY            — your OpenRouter key
-//   GITHUB_APP_ID                 — 4420607
-//   GITHUB_APP_INSTALLATION_ID    — 149974124
 //   BOOP_OPENROUTER_API_KEY_PATH  — /tmp/boop-secrets/openrouter-api-key
-//   BOOP_GITHUB_APP_PRIVATE_KEY_PATH
-//                                 — ~/Downloads/booppr.2026-07-28.private-key.pem
+//   BOOP_GITHUB_TOKEN_PATH        — ~/secrets/gh-token (a file holding a
+//                                   gh-issued token with repo scope; the
+//                                   runner reads it exactly the way it
+//                                   reads the per-Job token in a Job)
 //   BOOP_REPO_DIR                 — /tmp/boop-runner/repo (default)
 //   BOOP_CONFIG_SRC               — /tmp/boop-runner/skills (default)
 //
@@ -65,9 +65,7 @@ const skillSource = path.resolve(here, "../../k8s/base/runner-config/skills");
 // Required env check. Fail fast with a clear message rather than
 // letting the runner hit a "key not set" error deep in a stage.
 const required = [
-  "GITHUB_APP_ID",
-  "GITHUB_APP_INSTALLATION_ID",
-  "BOOP_GITHUB_APP_PRIVATE_KEY_PATH",
+  "BOOP_GITHUB_TOKEN_PATH",
 ];
 const missing = required.filter((k) => !env[k] || env[k] === "");
 if (missing.length > 0) {

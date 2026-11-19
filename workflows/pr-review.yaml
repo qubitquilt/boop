@@ -1,0 +1,405 @@
+# The PR Review definition (BOOP-533).
+#
+# The 32 sub-stages of the runner's review pipeline, in the order the
+# compiled REVIEW_SUB_STAGES list walks them. These bytes are the bundled
+# fallback a Job uses when it carries neither a definition nor a
+# BOOP_WORKFLOW_DIGEST; the generated parity_definition.gen.ts holds the
+# same bytes, and workflow_definition.test.ts keeps the two in step.
+#
+# The definition owns the order, the retry budgets, the rewind targets
+# and the outcome criteria. The compiled table in workflow.ts owns the
+# run bodies and the gates, which are unchanged. The test also pins the
+# stage ids here against REVIEW_SUB_STAGES.
+
+workflow: pr-review
+version: 1
+runner_profile: review
+entry: checkpoint
+deadline: 30m
+
+goal:
+  deliverable: review-posted
+  threshold: 0.8
+  criteria:
+    - dimension: ticket-completion
+      primitive: noul
+      question: Does the posted review deliver what the ticket asked for?
+
+checkpoints:
+  - frozen-inputs
+  - checkpoint
+  - scope
+  - walkthrough
+  - dispatch
+  - gather
+
+stages:
+  - id: checkpoint
+    mode: mechanical
+    deliverable: narrowing-decision
+    retry:
+      attempts: 1
+      backoff: none
+    rewind_to: frozen-inputs
+    outcome:
+      - dimension: context-readiness
+        primitive: noul
+        question: Did the checkpoint decide narrowing from sound evidence?
+
+  - id: scope
+    mode: mechanical
+    deliverable: review-scope
+    retry:
+      attempts: 1
+      backoff: none
+    rewind_to: checkpoint
+    outcome:
+      - dimension: context-readiness
+        primitive: noul
+        question: Did the scope stage resolve the diff range and changed files?
+
+  - id: select
+    mode: mechanical
+    deliverable: file-selection
+    retry:
+      attempts: 1
+      backoff: none
+    rewind_to: checkpoint
+    outcome:
+      - dimension: context-readiness
+        primitive: noul
+        question: Did the selection stage record a usable changed-file set?
+
+  - id: repo-context
+    mode: mechanical
+    deliverable: repo-context-block
+    retry:
+      attempts: 1
+      backoff: none
+    rewind_to: checkpoint
+    outcome:
+      - dimension: context-readiness
+        primitive: noul
+        question: Did the repository context stage render its untrusted data block?
+
+  - id: ci-artifact
+    mode: mechanical
+    deliverable: ci-artifact-block
+    retry:
+      attempts: 1
+      backoff: none
+    rewind_to: checkpoint
+    outcome:
+      - dimension: context-readiness
+        primitive: noul
+        question: Did the CI artifact stage render its untrusted data block?
+
+  - id: rules
+    mode: mechanical
+    deliverable: rule-catalog
+    retry:
+      attempts: 1
+      backoff: none
+    rewind_to: checkpoint
+    outcome:
+      - dimension: context-readiness
+        primitive: noul
+        question: Did the rules stage resolve the catalog for the selected files?
+
+  - id: pr-narrative
+    deliverable: pr-narrative
+    retry:
+      attempts: 3
+      backoff: exponential
+    rewind_to: scope
+    outcome:
+      - dimension: context-readiness
+        primitive: noul
+        question: Did the PR narrative stage leave a grounded analysis base?
+
+  - id: walkthrough
+    deliverable: walkthrough
+    retry:
+      attempts: 3
+      backoff: exponential
+    rewind_to: scope
+    outcome:
+      - dimension: context-readiness
+        primitive: noul
+        question: Did the walkthrough stage produce the shared change description?
+
+  - id: code-graph
+    mode: mechanical
+    deliverable: structural-context
+    retry:
+      attempts: 1
+      backoff: none
+    rewind_to: scope
+    outcome:
+      - dimension: context-readiness
+        primitive: noul
+        question: Did the structural context stage render its symbol briefing?
+
+  - id: learnings
+    mode: mechanical
+    deliverable: learnings-toc
+    retry:
+      attempts: 1
+      backoff: none
+    rewind_to: scope
+    outcome:
+      - dimension: context-readiness
+        primitive: noul
+        question: Did the learnings stage render the document table of contents?
+
+  - id: mined-rules
+    mode: mechanical
+    deliverable: mined-rules-block
+    retry:
+      attempts: 1
+      backoff: none
+    rewind_to: scope
+    outcome:
+      - dimension: context-readiness
+        primitive: noul
+        question: Did the mined-rules stage render the approved rules block?
+
+  - id: risk-areas
+    mode: mechanical
+    deliverable: risk-areas-block
+    retry:
+      attempts: 1
+      backoff: none
+    rewind_to: scope
+    outcome:
+      - dimension: context-readiness
+        primitive: noul
+        question: Did the risk-areas stage render the areas touching the change?
+
+  - id: classify
+    deliverable: classification
+    retry:
+      attempts: 3
+      backoff: exponential
+    rewind_to: walkthrough
+    outcome:
+      - dimension: change-clarity
+        primitive: noul
+        question: Did the classify stage identify the PR type?
+
+  - id: prior-adjudications
+    deliverable: prior-adjudications
+    retry:
+      attempts: 3
+      backoff: exponential
+    rewind_to: walkthrough
+    outcome:
+      - dimension: review-coverage
+        primitive: noul
+        question: Did the prior-adjudications stage classify the prior run's findings?
+
+  - id: dispatch
+    deliverable: expert-findings
+    retry:
+      attempts: 3
+      backoff: exponential
+    rewind_to: walkthrough
+    outcome:
+      - dimension: review-coverage
+        primitive: noul
+        question: Did the dispatch stage gather the expert findings?
+
+  - id: gather
+    deliverable: gathered-findings
+    retry:
+      attempts: 3
+      backoff: exponential
+    rewind_to: dispatch
+    outcome:
+      - dimension: review-coverage
+        primitive: noul
+        question: Did the gather stage flatten the expert findings?
+
+  - id: obligations
+    mode: mechanical
+    deliverable: obligation-findings
+    retry:
+      attempts: 1
+      backoff: none
+    rewind_to: gather
+    outcome:
+      - dimension: code-correctness
+        primitive: noul
+        question: Did the obligations stage check every cross-location reliance?
+
+  - id: static-analysis
+    mode: mechanical
+    deliverable: static-findings
+    retry:
+      attempts: 1
+      backoff: none
+    rewind_to: gather
+    outcome:
+      - dimension: code-correctness
+        primitive: noul
+        question: Did the static-analysis pass run the repo's own toolchain?
+
+  - id: kill-filter
+    mode: mechanical
+    deliverable: kept-findings
+    retry:
+      attempts: 3
+      backoff: exponential
+    rewind_to: gather
+    outcome:
+      - dimension: finding-severity
+        primitive: noul
+        question: Did the kill filter drop orphan and underweight findings?
+
+  - id: pre-existing-gate
+    mode: mechanical
+    deliverable: pre-existing-stamps
+    retry:
+      attempts: 1
+      backoff: none
+    rewind_to: gather
+    outcome:
+      - dimension: code-correctness
+        primitive: noul
+        question: Did the pre-existing gate compare flagged lines against the base?
+
+  - id: prior-findings
+    deliverable: addressed-signal
+    retry:
+      attempts: 3
+      backoff: exponential
+    rewind_to: gather
+    outcome:
+      - dimension: review-coverage
+        primitive: noul
+        question: Did the prior-findings stage apply the team's addressed signal?
+
+  - id: relevance-provenance
+    mode: mechanical
+    deliverable: provenance-map
+    retry:
+      attempts: 1
+      backoff: none
+    rewind_to: gather
+    outcome:
+      - dimension: review-coverage
+        primitive: noul
+        question: Did the relevance-provenance stage hand the validator its verdict map?
+
+  - id: meta-review
+    deliverable: re-passed-findings
+    retry:
+      attempts: 3
+      backoff: exponential
+    rewind_to: gather
+    outcome:
+      - dimension: review-coverage
+        primitive: noul
+        question: Did the meta-review pass challenge the findings that stuck out?
+
+  - id: adversary
+    deliverable: challenged-findings
+    retry:
+      attempts: 3
+      backoff: exponential
+    rewind_to: gather
+    outcome:
+      - dimension: review-coverage
+        primitive: noul
+        question: Did the adversary pass challenge every kept finding?
+
+  - id: adversary-traps
+    deliverable: trap-findings
+    retry:
+      attempts: 3
+      backoff: exponential
+    rewind_to: gather
+    outcome:
+      - dimension: review-coverage
+        primitive: noul
+        question: Did the adversary-traps pass look for a missed trap?
+
+  - id: narrate
+    deliverable: review-draft
+    retry:
+      attempts: 3
+      backoff: exponential
+    rewind_to: gather
+    outcome:
+      - dimension: change-clarity
+        primitive: noul
+        question: Did the narrate stage produce the summary and inline comments?
+
+  - id: ste-lint-mechanical
+    mode: mechanical
+    deliverable: drift-report
+    retry:
+      attempts: 3
+      backoff: exponential
+    rewind_to: gather
+    outcome:
+      - dimension: change-clarity
+        primitive: noul
+        question: Did the mechanical STE linter record a drift report?
+
+  - id: ste-lint-polisher
+    deliverable: polished-review
+    retry:
+      attempts: 3
+      backoff: exponential
+    rewind_to: gather
+    outcome:
+      - dimension: change-clarity
+        primitive: noul
+        question: Did the STE polisher converge or keep the best draft?
+
+  - id: reflection
+    deliverable: reflection-telemetry
+    retry:
+      attempts: 1
+      backoff: none
+    rewind_to: gather
+    outcome:
+      - dimension: review-coverage
+        primitive: noul
+        question: Did the reflection turn record its telemetry?
+
+  - id: mined-rules-miner
+    deliverable: mined-candidates
+    retry:
+      attempts: 3
+      backoff: exponential
+    rewind_to: gather
+    outcome:
+      - dimension: review-coverage
+        primitive: noul
+        question: Did the rule miner propose its candidates?
+
+  - id: record-provenance
+    mode: mechanical
+    deliverable: provenance-records
+    retry:
+      attempts: 3
+      backoff: exponential
+    rewind_to: gather
+    outcome:
+      - dimension: review-coverage
+        primitive: noul
+        question: Did the provenance recorder write the team's verdicts?
+
+  - id: record-risk-areas
+    mode: mechanical
+    deliverable: risk-area-records
+    retry:
+      attempts: 3
+      backoff: exponential
+    rewind_to: gather
+    outcome:
+      - dimension: review-coverage
+        primitive: noul
+        question: Did the risk-area recorder write the confirmed locations?

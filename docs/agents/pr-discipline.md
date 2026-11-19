@@ -25,7 +25,7 @@ diff carries two exit criteria, it is two PRs.
 The PR title is a Conventional Commit subject, because squash merges
 make it the merge commit's subject (the house norm — recent merges
 like `feat(receiver,web-admin): repo-scoped feature flags with admin
-CRUD (BOOP-354) (#510)`).
+CRUD (#505) (#510)`).
 
 - `type(scope): summary` — types from history: `feat`, `fix`,
   `refactor`, `ci`, `docs`, `chore`, `test`, `perf`.
@@ -34,33 +34,36 @@ CRUD (BOOP-354) (#510)`).
   One scope or none for repo-wide work: `docs:`, `chore(deps):`.
 - The summary states the outcome, not the chore.
 - Ticket id in parentheses at the end when the work belongs to one:
-  `(BOOP-354)`. Omit it for commit-sized work with no ticket —
+  `(#505)`. Omit it for commit-sized work with no ticket —
   history keeps both forms, e.g. `fix(runner,receiver): address PR
 #513 follow-ups (F1-F4, O3)`.
 - GitHub appends `(#PR)` on squash merge. Do not add it yourself.
 
 ## Ticket referencing — the join key
 
-The `BOOP-NNN` id is how a change is traced from board to merge.
+The issue number is how a change is traced from board to merge.
 Reference it consistently or the trace breaks at the weakest link:
 
-| Artifact       | Convention                                                                    | From history                                                                 |
-| -------------- | ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| PR title       | `(BOOP-NNN)` at the end                                                       | `… admin CRUD (BOOP-354)`                                                    |
-| PR body        | `Closes BOOP-NNN` / `Part of BOOP-NNN` / `None`                               | the template's Ticket section                                                |
-| Commit subject | `(BOOP-NNN)` at the end                                                       | `refactor(runner): split reconcileSummary's ledger and synthesis (BOOP-346)` |
-| Commit body    | Cite the ticket when the reasoning lives there                                | BOOP-354's migration-numbering note                                          |
-| Docs           | Bare `BOOP-NNN` in a sentence; full Kaneo URL when the reference is the point | `docs/deployment.md`, the plan files                                         |
-| Follow-ups     | The new ticket's Source cites the PR and finding id                           | `BOOP-438 review rounds 3 (F1) on qubitquilt/boop#480`                       |
+| Artifact       | Convention                                          | From history                                                             |
+| -------------- | --------------------------------------------------- | ------------------------------------------------------------------------ |
+| PR title       | `(#NNN)` at the end                                 | `… admin CRUD (#505)`                                                    |
+| PR body        | `Closes #NNN` / `Part of #NNN` / `None`             | the template's Ticket section                                            |
+| Commit subject | `(#NNN)` at the end                                 | `refactor(runner): split reconcileSummary's ledger and synthesis (#484)` |
+| Commit body    | Cite the ticket when the reasoning lives there      | #505's migration-numbering note                                          |
+| Docs           | Bare `#NNN` in a sentence, linked to the issue      | `docs/deployment.md`, the plan files                                     |
+| Follow-ups     | The new ticket's Source cites the PR and finding id | `review rounds 3 (F1) on qubitquilt/boop#480`                            |
 
-Every commit in a ticket's series carries the id — BOOP-346 landed
-as a dozen commits, each ending `(BOOP-346)`. A commit with no id
-either belongs to no ticket (fine, say what it belongs to — a PR
-number works) or lost its reference (a bug).
+Every commit in a ticket's series carries the id — the split landed
+as a dozen commits, each ending `(#484)`. A commit with no id either
+belongs to no ticket (fine, say what it belongs to — a PR number
+works) or lost its reference (a bug).
 
-The GitHub issue mirror means `Closes BOOP-NNN` in a PR body can
-close the mirrored issue; keep the Kaneo status column in sync
-manually — closing the mirror does not move the board.
+Tickets migrated from Kaneo keep their old `BOOP-NNN` id in the board
+field named **Kaneo**; [ticket-map.md](./ticket-map.md) maps every old
+id to its issue. Cite the issue number in new work, not the Kaneo id.
+
+`Closes #NNN` in a PR body closes the ticket when the PR merges, and
+closing the issue sets the board's Status to `Done` on its own.
 
 ## Commit body
 
@@ -139,5 +142,5 @@ The template sections mirror what every PR owes a reviewer:
 - [ ] Validation report written: what ran, what did not, why.
 - [ ] Changes under `apps/k8s/overlays/pugquilt/` know they route to
       `@qubit-quilt-agent` through CODEOWNERS.
-- [ ] The Kaneo ticket status reflects reality (`in-review` once
-      the PR is open).
+- [ ] The ticket's board Status reflects reality (`In Review` once the
+      PR is open).

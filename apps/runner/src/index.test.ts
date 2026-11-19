@@ -34,9 +34,7 @@ const env = {
   PR_NUMBER: "42",
   PR_HEAD_SHA: "0123456789abcdef0123456789abcdef01234567",
   PR_BASE_REF: "main",
-  GITHUB_APP_ID: "12345",
-  GITHUB_APP_INSTALLATION_ID: "67890",
-  BOOP_GITHUB_APP_PRIVATE_KEY_PATH: "/fake/private-key",
+  BOOP_GITHUB_TOKEN_PATH: "/fake/github-token",
   BOOP_OPENROUTER_API_KEY_PATH: "/fake/openrouter",
   BOOP_STATUS_COMMENT_ID: "111",
   BOOP_REVIEW_NUMBER: "1",
@@ -44,7 +42,7 @@ const env = {
 };
 
 const fakeSecrets = {
-  "/fake/private-key": "-----BEGIN PRIVATE KEY-----\nfake\n-----END PRIVATE KEY-----",
+  "/fake/github-token": "ghs_narrowed_job_token",
   "/fake/openrouter": "sk-fake-openrouter-key",
 };
 
@@ -725,46 +723,30 @@ test("run: a __proto__ tenant lens resumes from the production dispatch snapshot
 
 // --- init mode ----------------------------------------------------------
 
-test("run: init mode mints a token from the mounted App key when no override is set", async () => {
+test("run: init mode reads the mounted narrowed token when no override is set", async () => {
   const initEnv = {
     BOOP_INIT_MODE: "1",
     PR_OWNER: "qubitquilt",
     PR_REPO: "boop",
     PR_BASE_REF: "main",
-    GITHUB_APP_ID: "12345",
-    GITHUB_APP_INSTALLATION_ID: "67890",
-    BOOP_GITHUB_APP_PRIVATE_KEY_PATH: "/fake/private-key",
+    BOOP_GITHUB_TOKEN_PATH: "/fake/github-token",
     BOOP_TENANT_ID: "acme",
     BOOP_DASHBOARD_URL: "http://boop-receiver:8080",
     BOOP_DASHBOARD_TOKEN: "init-job-token",
     BOOP_JOB_NAME: "boop-init-acme-qubitquilt-boop",
   };
-  let mintCalls = 0;
-  let signCalls = 0;
   let initToken = "";
   await run(initEnv, {
     fs: fakeFs(),
-    jwt: {
-      sign: (payload, privateKey) => {
-        signCalls++;
-        assert.equal(payload.iss, "12345");
-        assert.equal(privateKey, fakeSecrets["/fake/private-key"]);
-        return "fake-jwt";
-      },
-    },
-    fetchImpl: async (url) => {
-      assert.match(String(url), /\/app\/installations\/67890\/access_tokens$/);
-      mintCalls++;
-      return { ok: true, json: async () => ({ token: "ghs_minted_init_token" }) };
+    fetchImpl: async () => {
+      throw new Error("init mode must read the mounted token, not mint one");
     },
     runInitMode: async (opts) => {
       initToken = opts.installationToken;
       assert.equal(opts.ctx.prBaseRef, "main");
     },
   });
-  assert.equal(signCalls, 1);
-  assert.equal(mintCalls, 1);
-  assert.equal(initToken, "ghs_minted_init_token");
+  assert.equal(initToken, "ghs_narrowed_job_token");
 });
 
 test("run: init mode keeps installation-token env overrides for local runs", async () => {
@@ -1064,8 +1046,6 @@ test("run: env-var seams on deps.env see every BOOP_* var the caller passed (rev
   });
   const localEnv = {
     ...env,
-    GITHUB_APP_ID: "",
-    GITHUB_APP_INSTALLATION_ID: "",
     BOOP_LOCAL_REVIEW: "1",
     BOOP_LOCAL_INSTALLATION_TOKEN: "ghp_runnerclone",
   };
@@ -1300,7 +1280,7 @@ test("run: uses installation token to build Octokit", async () => {
     },
   });
   await run(env, overrides);
-  assert.equal(tokenSeen, "ghs_install_token");
+  assert.equal(tokenSeen, "ghs_narrowed_job_token");
 });
 
 test("run: re-review labels the summary as re-review #N", async () => {
@@ -3618,4 +3598,77 @@ test("run: a linked attempt reads its source snapshot and records the comparison
   assert.equal(payload.report.source_provider, "openrouter");
   assert.equal(payload.report.counts.source, 1);
   assert.equal(payload.report.counts.removed, 1);
+});
+
+test("run: a pinned definition with no bytes halts before any stage", async () => {
+  const state = await run(
+    {
+      ...env,
+      BOOP_WORKFLOW_DIGEST: "0".repeat(64),
+      BOOP_WORKFLOW_DEFINITION_PATH: "/tmp/boop-1043-no-definition.yaml",
+    },
+    standardOverrides(),
+  );
+  assert.deepEqual(state.haltReason, {
+    code: "definition_input_incomplete",
+    missing: "bytes",
+  });
+  assert.equal(
+    state.failureReason,
+    "workflow_halt code=definition_input_incomplete missing=bytes",
+  );
+  // runStages never ran, so no stage started or passed.
+  assert.equal(state.stageTiming, undefined);
+  assert.deepEqual(state.passed, []);
+});
+
+test("run: an unmet workflow goal halts the production path", async () => {
+  let failedStatus: string | undefined;
+  const octokit = fakeOctokit({
+    updateComment: (args: { body: string }) => {
+      failedStatus = args.body;
+      return { data: { id: 1, body: args.body } };
+    },
+  });
+  // Every defined stage passes its criterion; only the workflow goal
+  // is unmet. The bundled parity definition is in play (no bytes, no
+  // digest), so all 32 stages still run before the goal is judged.
+  const decide = async (req: { state: unknown }) => {
+    const stage = (req.state as { stage?: string }).stage;
+    return {
+      answers: {
+        outcome_0: {
+          type: "noul",
+          noul: stage === "goal" ? 0.1 : 0.99,
+        },
+      },
+      usage: { input_tokens: 1, output_tokens: 1 },
+    };
+  };
+
+  const state = await run(
+    { ...env, BOOP_DECISION_WORKFLOW_OUTCOME: "1" },
+    standardOverrides({ makeOctokit: () => octokit, decide }),
+  );
+
+  assert.deepEqual(state.haltReason, {
+    code: "workflow_goal_unmet",
+    dimension: "ticket-completion",
+    met: 0,
+    total: 1,
+  });
+  assert.equal(
+    state.failureReason,
+    "workflow_halt code=workflow_goal_unmet dimension=ticket-completion met=0 total=1",
+  );
+  assert.equal(state.parseFailed, true);
+  assert.match(
+    failedStatus ?? "",
+    /workflow_halt code=workflow_goal_unmet dimension=ticket-completion met=0 total=1/,
+    "the failed status carries the machine-readable halt",
+  );
+  // The goal is judged only after all 32 defined sub-stages passed;
+  // a sub-stage count of one would still satisfy a timing-only check.
+  assert.equal(state.sub?.sniff?.length, 32);
+  assert.ok(state.stageTiming && state.stageTiming.length > 0);
 });

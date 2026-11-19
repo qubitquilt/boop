@@ -4,8 +4,12 @@
 > Type: cross-phase execution plan, following the 2026-11-04 backlog
 > execution precedent (no phase number)
 > Scope: BOOP-520 to BOOP-575, 54 tickets
-> Relationship to tickets: every ticket's exit criterion still gates its
-> merge. This plan orders the work, names the collisions, and records the
+> Relationship to tickets: a ticket's exit criterion gates its
+> completion, not necessarily its merge. A change may merge before its
+> exit criterion ran when the remaining criterion needs a change to a
+> live system that nobody has authorised; the ticket then stays open,
+> the board keeps it off `done`, and its tick here stays unticked. This
+> plan orders the work, names the collisions, and records the
 > dependency edges. When the board and this plan disagree, the board wins
 > and this plan takes a correction commit the same day.
 > Related: the three planning records in `docs/references/`, the ADRs in
@@ -115,8 +119,10 @@ today.
 - [x] BOOP-544 — the WCAG measurement gates run against the product,
       not against a fixture built to fail
 - [x] BOOP-545 — the retrospective rollup says "pattern", not "theme"
-- [x] BOOP-566 — the `gvisor` RuntimeClass and a node that accepts the
-      shim
+- [ ] BOOP-566 — the `gvisor` RuntimeClass and a node that accepts the
+      shim. The RuntimeClass, the node selection, the overhead ceiling
+      and the install path landed (#1259); the node itself did not, so
+      the ticket is open
 - [x] BOOP-532 — the frozen-input digests are indexed, so a run can be
       found by its inputs
 
@@ -134,13 +140,17 @@ product's own primitives in CI. The RuntimeClass exists and renders;
 the node that accepts the shim does not, and that install is a
 maintainer session (see [operations.md](../operations.md#gvisor-node-install-boop-566)).
 
-The board carries the same record: BOOP-521, BOOP-532, BOOP-538,
-BOOP-543, BOOP-544, BOOP-545, BOOP-566, BOOP-567 and BOOP-568 are
-`in-review`, each with a comment naming what landed and what ran. A
-ticket moves to `done` when its change is merged, so the nine wait
-there. The three gVisor tickets carry one more line in their comments:
-no node accepts the shim yet, so the install and the measurement it
-produces stay a maintainer session.
+The board carries the same record. BOOP-521, BOOP-532, BOOP-538,
+BOOP-543, BOOP-544 and BOOP-545 are `done`: their changes are merged
+(#1256, #1257, #1258, #1088, #1254, #1255) and each issue carries a
+comment naming the pull request and the validation that ran.
+
+The three gVisor tickets are `in-progress`, not `done`. Their code
+landed (#1259, #1260, #1261) and the manifests, the flag and the
+script are in the repository, but their exit criteria did not run: no
+node accepts the shim yet, so the install and the measurement it
+produces stay a maintainer session. A ticket is `done` when its exit
+criterion ran, not when its code merged.
 
 ### Wave 1 — the foundations
 
@@ -160,8 +170,13 @@ tickets wait on the node.
       bounds
 - [x] BOOP-553 — the theme model and its three states
 - [ ] BOOP-564 — the narrowed per-Job token (after BOOP-538)
-- [x] BOOP-567 — the gVisor runtime class flag (after BOOP-566)
-- [x] BOOP-568 — the gVisor compatibility script (after BOOP-566)
+- [ ] BOOP-567 — the gVisor runtime class flag (after BOOP-566). The
+      flag, the Job spec and the retirement criterion landed (#1260);
+      the credential-boundary criterion is BOOP-564's work and the
+      node-dependent run is BOOP-566's node
+- [ ] BOOP-568 — the gVisor compatibility script (after BOOP-566). The
+      script, the ceilings and the CI self-test landed (#1261); the
+      node-dependent run and its artifact did not
 
 **Gate.** The identity format is in, the profile schema is in, the
 definition schema is in and its contract test passes, and the
@@ -277,14 +292,14 @@ they change the same table. The console's vocabulary work lands here
 because it is independent of the engine and the console is what the
 tenant sees.
 
-- [ ] BOOP-539 — the run status grows `queued` and `parked`
+- [x] BOOP-539 — the run status grows `queued` and `parked`
 - [ ] BOOP-559 — the run anchors to a subject
-- [ ] BOOP-533 — the runner-side interpreter
+- [x] BOOP-533 — the runner-side interpreter
 - [ ] BOOP-537 — the `issues` trigger
 - [ ] BOOP-540 — the live timeline's three-valued contract
 - [ ] BOOP-541 — the operator queue
 - [ ] BOOP-546 — the run's own life as a strip
-- [ ] BOOP-547 — the runs feed keeps a queued run in view
+- [x] BOOP-547 — the runs feed keeps a queued run in view
 - [ ] BOOP-548 — the profile is a named thing on the run
 - [ ] BOOP-549 — the ticket ledger and the adoption flow
 - [ ] BOOP-555 — the knowledge entry and its provenance
@@ -404,11 +419,12 @@ the next free number and this ledger is corrected in the same commit.
 | 63     | BOOP-522               | `runs.workflow_id`, `runs.facet`, `runs.attempt`                         |
 | 64     | BOOP-536               | the event log table                                                      |
 | 65     | BOOP-553               | the themes table                                                         |
-| 66     | BOOP-559               | `runs.anchor_type`, `runs.anchor_ref`, `runs.pr_number` becomes nullable |
-| 67     | BOOP-539 with BOOP-547 | `runs.enqueued_at`, `runs.waiting_on`, the feed's ordering index         |
-| 68     | BOOP-560               | the tickets table                                                        |
-| 69     | BOOP-561               | the edges table                                                          |
-| 70     | BOOP-562               | the routing table                                                        |
+| 66     | BOOP-539 with BOOP-547 | `runs.enqueued_at`, the feed's ordering index                            |
+| 67     | BOOP-564, BOOP-565     | narrowed installation tokens and the autofix profile                     |
+| 68     | BOOP-559               | `runs.anchor_type`, `runs.anchor_ref`, `runs.pr_number` becomes nullable |
+| 69     | BOOP-560               | the tickets table                                                        |
+| 70     | BOOP-561               | the edges table                                                          |
+| 71     | BOOP-562               | the routing table                                                        |
 
 **The ledger was renumbered on 2026-11-16.** Two tickets landed
 before BOOP-522, so the numbers moved: BOOP-532 took 61 (it is wave 0) and BOOP-538 took 62, and every row below them moved down by
@@ -420,7 +436,9 @@ commit.
 "Queued" to the console, but the feed sorts on `started_at` and a
 queued run has none. Ship BOOP-539 without BOOP-547 and the word
 appears only on a run detail page you need the id for. They land in
-one PR, one migration.
+one PR, one migration (number 66, the next free). `waiting_on` is
+deferred: neither ticket defines a writer or tenant visibility for
+it, and the console's parked sub-line is status-based.
 
 **BOOP-559 after BOOP-522.** The anchor's reference feeds the
 identity's hash, so the anchor cannot be recorded before the
@@ -434,6 +452,11 @@ next free number and the table is corrected in the same commit.
 
 **And again the same day.** BOOP-553 landed in wave 1 with the themes
 table, so it took 65 and the rows below it moved down one more.
+
+**And once more on 2026-11-18.** BOOP-564 and BOOP-565 landed as one PR
+with the profile-token migration, so they took 67 and BOOP-559 — the
+next migration in sequence — takes 68. Every row below it moved down
+one more, by the ledger's own rule.
 
 ---
 

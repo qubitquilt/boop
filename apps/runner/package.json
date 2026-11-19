@@ -28,13 +28,11 @@
     "@octokit/rest": "22.0.1",
     "@opencode/plugin": "2.2.7",
     "@opencode/sdk": "2.2.7",
-    "gpt-tokenizer": "^4.1.0",
-    "jsonwebtoken": "9.0.3",
+    "gpt-tokenizer": "^4.1.2",
     "yaml": "2.9.1",
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@types/jsonwebtoken": "^9.0.10",
     "@types/node": "^26.6.6",
     "typescript": "^7.0.2"
   },

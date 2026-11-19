@@ -33,7 +33,7 @@
 //   - denylist rejects obvious exfil primitives: network clients
 //     (curl, wget, nc, ncat, telnet, ftp, ssh), env-dump commands
 //     (env, printenv), secret-mount references (/secrets,
-//     github-app-private-key, OPENROUTER_API_KEY), privilege
+//     github-token, github-app-private-key, OPENROUTER_API_KEY), privilege
 //     escalation (sudo, su), destructive system ops (mkfs, dd,
 //     chmod 777 /), and inline-script exec forms that bypass the
 //     denylist (python -c, node -e, ruby -e, perl -e).

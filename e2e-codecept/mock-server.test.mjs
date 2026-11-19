@@ -111,6 +111,18 @@ test("an unknown read is a 404 and an unknown write is a 501", async () => {
   );
 });
 
+test("the queue failure switch fails the named GET but never a write", async () => {
+  const headers = { cookie: "boop_mock_queue_fail=queued" };
+  const failed = await fetch(`${base}/api/admin/runs?status=queued`, { headers });
+  assert.equal(failed.status, 500);
+  // The read-path write refusal still owns POSTs, even with the switch on.
+  const written = await fetch(`${base}/api/admin/runs?status=queued`, {
+    method: "POST",
+    headers,
+  });
+  assert.equal(written.status, 501);
+});
+
 test("a config PATCH echoes the merged document", async () => {
   const res = await fetch(`${base}/api/tenants/acme/config/budget`, {
     method: "PATCH",

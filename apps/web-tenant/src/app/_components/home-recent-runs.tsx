@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { RunStatusBadge } from "@boop/ui";
 import type { TenantRunsResponse } from "@boop/api-client/tenant";
-import { fmtDuration, fmtUSD, runDurationMs } from "@/lib/client-api";
+import { fmtDuration, fmtUSD, runDurationMs, runStartTime } from "@/lib/client-api";
 import { LocalTime } from "@/app/_components/local-time";
 import { FeedList } from "@/app/_components/feed-list";
 
@@ -54,7 +54,7 @@ export function HomeRecentRuns({
         {
           key: "status",
           header: "Status",
-          render: (run) => <RunStatusBadge status={run.status} />,
+          render: (run) => <RunStatusBadge status={run.status} audience="tenant" />,
         },
         {
           key: "cost",
@@ -75,9 +75,16 @@ export function HomeRecentRuns({
         },
         {
           key: "started",
-          header: "Started",
+          header: "Started / waited",
           className: "whitespace-nowrap",
-          render: (run) => <LocalTime iso={run.started_at} />,
+          render: (run) => {
+            const start = runStartTime(run);
+            return start ? (
+              <LocalTime iso={start} />
+            ) : (
+              <span className="text-muted-foreground">—</span>
+            );
+          },
         },
       ]}
     />

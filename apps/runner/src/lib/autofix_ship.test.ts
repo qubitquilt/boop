@@ -22,6 +22,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   buildFixCommitMessage,
+  fixPushRefspec,
+  isSafeFixBranch,
   renderSkipReason,
   shipAutoFix,
 } from "./autofix_ship.ts";
@@ -30,7 +32,7 @@ import type { Ctx, Deps, OctokitLike, State } from "../types.ts";
 
 const execAsync = promisify(realExecFile);
 
-function fakeOctokit(args: { headRef?: string; pushFails?: never } = {}): {
+function fakeOctokit(args: { headRef?: string; headRepo?: string | null; omitRepo?: boolean; pushFails?: never } = {}): {
   octokit: OctokitLike;
   calls: { createComment: Array<{ body: string }>; pullsGet: number };
 } {
@@ -46,7 +48,15 @@ function fakeOctokit(args: { headRef?: string; pushFails?: never } = {}): {
       pulls: {
         get: async () => {
           calls.pullsGet++;
-          return { data: { head: { ref: args.headRef ?? "patch-1" } } };
+          // Three distinct wire shapes: a valid head repo, an
+          // explicit null (deleted source repo — GitHub's actual
+          // payload), and an absent property. The resolver must fail
+          // closed for both of the latter; only a named, same-repo
+          // head may ship.
+          const repoField = args.omitRepo
+            ? {}
+            : { repo: args.headRepo === null ? null : { full_name: args.headRepo ?? "o/r" } };
+          return { data: { head: { ref: args.headRef ?? "patch-1", ...repoField } } };
         },
       },
     },
@@ -113,9 +123,6 @@ function makeCtx(overrides: Partial<Ctx> = {}): Ctx {
     previousHeadSha: null,
     repoDir: "/work/repo",
     configSrc: "/cfg",
-    githubAppId: "1",
-    githubAppInstallationId: "1",
-    privateKeyPath: "/pk",
     openrouterKeyPath: "/ok",
     statusCommentId: null,
     reactionCommentId: null,
@@ -289,7 +296,7 @@ test("ship: local review mode ships nothing", async () => {
   const { octokit, calls } = fakeOctokit();
   const state: State = { octokit };
   const report = verifiedReport();
-  await shipAutoFix(makeCtx({ githubAppId: "" }), makeDeps(git.fn), state, report);
+  await shipAutoFix(makeCtx({ localReview: true }), makeDeps(git.fn), state, report);
   assert.equal(report.skip!.kind, "local");
   assert.equal(calls.createComment.length, 0);
   assert.equal(git.calls.length, 2); // reset + clean only
@@ -418,3 +425,109 @@ test("ship integration: a bare remote receives exactly one commit with the right
 async function realFsRead(p: string): Promise<string> {
   return readFile(p, "utf8");
 }
+// --- BOOP-565: the push target is the branch the run declares ----------
+
+test("fixPushRefspec builds HEAD:refs/heads/<branch> and nothing else", () => {
+  assert.equal(fixPushRefspec("patch-1"), "HEAD:refs/heads/patch-1");
+  assert.equal(fixPushRefspec("fix/agent-fix-1"), "HEAD:refs/heads/fix/agent-fix-1");
+  for (const bad of [
+    "",
+    " ",
+    "main --force",
+    "-x",
+    "--upload-pack=evil",
+    "../main",
+    "a..b",
+    "a//b",
+    "x.lock",
+    ".hidden",
+    "trailing.",
+    "with space",
+  ]) {
+    assert.throws(() => fixPushRefspec(bad), /refusing to push/);
+    assert.equal(isSafeFixBranch(bad), false, `${JSON.stringify(bad)} must not be a safe branch name`);
+  }
+  assert.equal(isSafeFixBranch("patch-1"), true);
+  assert.equal(isSafeFixBranch("fix/agent-fix-1"), true);
+});
+
+test("ship refuses to push when the declared branch is not a safe ref", async () => {
+  // The PR author names their own branch, so resolveHeadRef + the
+  // refspec guard are what stand between an arbitrary branch name
+  // and the push argv. An unsafe name resolves to null upstream,
+  // the ship path takes the unverified skip, and git is never
+  // invoked with a push.
+  for (const bad of ["a..b", "main --force", "refs/heads/main", "x.lock", "-d"]) {
+    const git = fakeGit({});
+    const { octokit, calls } = fakeOctokit({ headRef: bad });
+    const state = { findings: [], octokit };
+    await shipAutoFix(
+      makeCtx({}),
+      makeDeps(git.fn),
+      state as never,
+      verifiedReport(),
+    );
+    assert.equal(
+      git.calls.filter((c) => c.startsWith("push")).length,
+      0,
+      `no push argv for branch ${JSON.stringify(bad)}`,
+    );
+    assert.equal(calls.createComment.length, 0, "no skip comment for an unverifiable branch ref");
+    assert.equal((state as { autofixReport?: unknown }).autofixReport, undefined, "nothing shipped");
+  }
+});
+
+// BOOP-565: a fork PR's head branch lives in the fork, not the base
+// repository the Job cloned. The fix push must never land on the
+// base repository's same-named branch — and the per-Job token
+// cannot reach the fork anyway. Refuse before git runs.
+test("ship: a fork PR is refused; no push, no comment, fork_pr reason", async () => {
+  const git = fakeGit({});
+  const { octokit, calls } = fakeOctokit({ headRef: "patch-1", headRepo: "octocat/boop" });
+  const state = { findings: [], octokit };
+  const report = verifiedReport();
+  await shipAutoFix(
+    makeCtx({}),
+    makeDeps(git.fn),
+    state as never,
+    report,
+  );
+  assert.equal(
+    git.calls.filter((c) => c.startsWith("push")).length,
+    0,
+    "no push argv for a fork PR",
+  );
+  assert.equal(calls.createComment.length, 0, "forks are a normal outcome; no comment");
+  assert.match(report.skip?.reason ?? "", /^fork_pr:/);
+  assert.equal(report.pushed, undefined);
+});
+
+test("ship: an unresolvable head repository is refused; no push, no comment, unresolvable reason", async () => {
+  // GitHub returns head.repo: null when a PR's source repository is
+  // deleted. Both that exact payload and an absent repo property
+  // leave the push target unknown, so the ship step refuses rather
+  // than assuming the base repository.
+  for (const shape of [
+    { name: "explicit null (deleted source repo)", args: { headRef: "patch-1", headRepo: null } },
+    { name: "absent repo property", args: { headRef: "patch-1", omitRepo: true } },
+  ]) {
+    const git = fakeGit({});
+    const { octokit, calls } = fakeOctokit(shape.args);
+    const state = { findings: [], octokit };
+    const report = verifiedReport();
+    await shipAutoFix(
+      makeCtx({}),
+      makeDeps(git.fn),
+      state as never,
+      report,
+    );
+    assert.equal(
+      git.calls.filter((c) => c.startsWith("push")).length,
+      0,
+      `${shape.name}: no push argv when the head repository cannot be determined`,
+    );
+    assert.equal(calls.createComment.length, 0, `${shape.name}: no comment`);
+    assert.match(report.skip?.reason ?? "", /^head_repository_unresolvable:/, shape.name);
+    assert.equal(report.pushed, undefined);
+  }
+});

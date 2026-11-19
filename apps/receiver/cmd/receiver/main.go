@@ -1316,7 +1316,7 @@ func attachOrchestrator(ctx context.Context, h *webhook.Handler, logger *slog.Lo
 		os.Getenv(workflow.EnvSystemDatabaseURL),
 		os.Getenv(workflow.EnvApplicationName),
 		os.Getenv(workflow.EnvApplicationVersion),
-	), logger)
+	), logger, workflow.ReviewOptions(h, h.Store())...)
 	if err != nil {
 		return nil, fmt.Errorf("create the DBOS context: %w", err)
 	}

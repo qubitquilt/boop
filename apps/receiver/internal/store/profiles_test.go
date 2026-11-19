@@ -3,15 +3,14 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 )
 
-// BOOP-538: the profile schema and one profile.
-//
-// The credential questions are open, so the one profile reproduces
-// today's behaviour exactly. A test that asserts anything else would
-// be asserting a decision nobody has taken.
-func TestBOOP538_TheProfileSchemaCarriesOneProfile(t *testing.T) {
+// BOOP-538 + BOOP-564 + BOOP-565: the profile schema carries the
+// review profile and the review-autofix profile, and the permission
+// sets are data on the rows, not constants in the receiver.
+func TestBOOP538_TheProfileSchemaCarriesTheTokenBoundary(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 
@@ -19,17 +18,32 @@ func TestBOOP538_TheProfileSchemaCarriesOneProfile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list profiles: %v", err)
 	}
-	if len(profiles) != 1 {
-		t.Fatalf("profiles = %d, want exactly 1: %+v", len(profiles), profiles)
+	if len(profiles) != 2 {
+		t.Fatalf("profiles = %d, want exactly 2: %+v", len(profiles), profiles)
 	}
-	review := profiles[0]
-	if review.Name != ProfileReview {
-		t.Fatalf("the only profile is %q, want %q", review.Name, ProfileReview)
+
+	byName := map[string]Profile{}
+	for _, p := range profiles {
+		byName[p.Name] = p
 	}
-	// Today's behaviour: the full-scope installation token, the whole
-	// installation as the scope, and the standard deadline.
-	if review.TokenPermissions != "full" || review.RepositoryScope != "full" {
-		t.Fatalf("the review profile narrows the token: %+v", review)
+
+	review, ok := byName[ProfileReview]
+	if !ok {
+		t.Fatalf("no review profile: %+v", profiles)
+	}
+	// The review profile cannot push: contents: read. Assert the
+	// complete map so a dropped permission fails this test.
+	wantReview := map[string]string{
+		"contents":      "read",
+		"metadata":      "read",
+		"issues":        "write",
+		"pull_requests": "write",
+	}
+	if fmt.Sprint(review.TokenPermissions) != fmt.Sprint(wantReview) {
+		t.Fatalf("the review permission set = %v, want exactly %v", review.TokenPermissions, wantReview)
+	}
+	if got := review.RepositoryScope; got != "repo" {
+		t.Fatalf("the review profile repository scope = %q, want repo", got)
 	}
 	if review.Engine != EngineOpencode {
 		t.Fatalf("engine = %q, want %q", review.Engine, EngineOpencode)
@@ -41,12 +55,42 @@ func TestBOOP538_TheProfileSchemaCarriesOneProfile(t *testing.T) {
 		t.Fatalf("resource_class = %q, want %q", review.ResourceClass, ResourceClassStandard)
 	}
 
+	autofix, ok := byName[ProfileReviewAutofix]
+	if !ok {
+		t.Fatalf("no review-autofix profile: %+v", profiles)
+	}
+	// The autofix profile can push (to the branch the run is given,
+	// and to nothing else — that bound is the runner's), and carries
+	// exactly the review profile's remaining set: contents: write
+	// instead of contents: read, and nothing more. Assert the complete
+	// map so a dropped permission fails this test.
+	wantAutofix := map[string]string{
+		"contents":      "write",
+		"metadata":      "read",
+		"issues":        "write",
+		"pull_requests": "write",
+	}
+	if fmt.Sprint(autofix.TokenPermissions) != fmt.Sprint(wantAutofix) {
+		t.Fatalf("the review-autofix permission set = %v, want exactly %v", autofix.TokenPermissions, wantAutofix)
+	}
+	if autofix.RepositoryScope != "repo" {
+		t.Fatalf("the review-autofix profile repository scope = %q, want repo", autofix.RepositoryScope)
+	}
+
 	got, err := s.GetProfile(ctx, ProfileReview)
 	if err != nil {
 		t.Fatalf("get the review profile: %v", err)
 	}
 	if got.Name != ProfileReview || got.Engine != EngineOpencode {
 		t.Fatalf("profile = %+v", got)
+	}
+
+	got, err = s.GetProfile(ctx, ProfileReviewAutofix)
+	if err != nil {
+		t.Fatalf("get the review-autofix profile: %v", err)
+	}
+	if got.Name != ProfileReviewAutofix || got.TokenPermissions["contents"] != "write" {
+		t.Fatalf("review-autofix profile = %+v", got)
 	}
 
 	// An unknown profile is refused, not answered with the default.

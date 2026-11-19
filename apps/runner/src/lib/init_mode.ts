@@ -22,10 +22,10 @@
 //   - BOOP_TENANT_ID env var carries the tenant slug
 //   - PR_BASE_REF is the branch to clone, shared with
 //     the review Job's env contract
-//   - GITHUB_APP_INSTALLATION_ID identifies the tenant's
-//     installation; the orchestrator mints a token from
-//     the mounted App key unless a local token override
-//     is present
+//   - BOOP_GITHUB_TOKEN_PATH names the mounted narrowed token the
+//     orchestrator mints for this run (contents: read, the one
+//     repository); a local token override is present only when the
+//     operator supplies one
 //
 // The init mode shares the runner's existing git.ts
 // primitives: writeCredentialFile, writeGitconfig, the

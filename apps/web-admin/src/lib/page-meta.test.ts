@@ -40,6 +40,7 @@ const EXPECTED_TITLE: Record<string, string> = {
   "/metrics": "Metrics",
   "/metrics/errors": "Error overlay",
   "/metrics/series": "Series explorer",
+  "/queue": "Queue",
   "/retrospectives": "Retrospectives",
   "/runs": "Runs",
   "/runs/sample-id": "Run detail",

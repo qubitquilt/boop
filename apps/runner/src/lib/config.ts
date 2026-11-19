@@ -31,8 +31,15 @@ import { isReviewDepth } from "./review_depth.ts";
 // Default secret mount paths. Overridable via env for tests and for
 // future relocations; the receiver's Job template currently mounts at
 // these locations.
-export const DEFAULT_PRIVATE_KEY_PATH = "/secrets/github-app-private-key";
+export const DEFAULT_GITHUB_TOKEN_PATH = "/secrets/github-token";
 export const DEFAULT_OPENROUTER_KEY_PATH = "/secrets/openrouter-api-key";
+
+// BOOP-533: the definition delivery contract. The receiver passes the
+// digest as BOOP_WORKFLOW_DIGEST and mounts the bytes at a fixed,
+// read-only path. The path is overridable for local runs and tests,
+// the same way repoDir and configSrc are; production never sets it.
+export const DEFAULT_WORKFLOW_DEFINITION_PATH =
+  "/home/runner/.config/runner/workflow.yaml";
 
 // Hard ceiling on the OpenRouter SDK call. The Job has a 30-min
 // activeDeadlineSeconds; keep some headroom for the post-review work.
@@ -243,9 +250,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   prBody?: string;
   repoDir: string;
   configSrc: string;
-  githubAppId: string;
-  githubAppInstallationId: string;
-  privateKeyPath: string;
+  githubTokenPath: string;
+  /** The profile the run executes under (BOOP_PROFILE). Default `review`. */
+  runnerProfile: string;
   openrouterKeyPath: string;
   statusCommentId: number | null;
   reactionCommentId: number | null;
@@ -323,6 +330,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   // and the per-decision switches live in policy.ts, which reads
   // `Deps.env` at the gate rather than a field here.
   decisionModel: string | null;
+  // BOOP-533: the definition's content address and its mount path.
+  // Both reach the loader through the resolved config so a Job reads
+  // env once at boot. Null digest + no mounted bytes is the bundled
+  // parity definition; either one alone is a refusal.
+  workflowDigest: string | null;
+  workflowDefinitionPath: string;
   // BOOP-15: when the receiver has provisioned a tenant
   // PVC for this repo (BOOP-14), tenantRepo is the
   // "(tenant_id, owner, name)" triple and repoMountPath is
@@ -421,20 +434,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
       throw new Error(`missing required env var: ${name}`);
     }
   }
+  // The runner holds no App credential (BOOP-564): the Job mounts a
+  // per-Job narrowed installation token as a 0400 file and points
+  // BOOP_GITHUB_TOKEN_PATH at it. A local `bun run review` sets no
+  // pointer and gets the local (no-GitHub) run; production always
+  // carries the pointer and fails loud at handshake otherwise.
   const localMode =
-    env.BOOP_LOCAL_REVIEW === "1" ||
-    // Heuristic: when both App fields are empty, treat as local
-    // (avoids a misconfigured `bun run review` failing loud at
-    // config-load time). The handshake stage still errors if
-    // it tries to mint without a key.
-    (!env.GITHUB_APP_ID && !env.GITHUB_APP_INSTALLATION_ID);
-
-  if (!env.GITHUB_APP_ID && !localMode) {
-    throw new Error("missing required env var: GITHUB_APP_ID");
-  }
-  if (!env.GITHUB_APP_INSTALLATION_ID && !localMode) {
-    throw new Error("missing required env var: GITHUB_APP_INSTALLATION_ID");
-  }
+    env.BOOP_LOCAL_REVIEW === "1" || !env.BOOP_GITHUB_TOKEN_PATH;
 
   return {
     prOwner: env.PR_OWNER as string,
@@ -460,10 +466,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
     // overrides unseal them on macOS workstations.
     repoDir: env.BOOP_REPO_DIR || "/work/repo",
     configSrc: env.BOOP_CONFIG_SRC || "/home/runner/.config/runner",
-    githubAppId: env.GITHUB_APP_ID as string,
-    githubAppInstallationId: env.GITHUB_APP_INSTALLATION_ID as string,
-    privateKeyPath:
-      env.BOOP_GITHUB_APP_PRIVATE_KEY_PATH || DEFAULT_PRIVATE_KEY_PATH,
+    githubTokenPath:
+      env.BOOP_GITHUB_TOKEN_PATH || DEFAULT_GITHUB_TOKEN_PATH,
+    runnerProfile: env.BOOP_PROFILE || "review",
     openrouterKeyPath:
       env.BOOP_OPENROUTER_API_KEY_PATH || DEFAULT_OPENROUTER_KEY_PATH,
     statusCommentId: parsePositiveInt(env.BOOP_STATUS_COMMENT_ID),
@@ -614,6 +619,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
     // receiver's reviewJobEnvVars, so no receiver change is needed
     // for these either.
     decisionModel: env.BOOP_DECISION_MODEL || null,
+    workflowDigest: env.BOOP_WORKFLOW_DIGEST || null,
+    workflowDefinitionPath:
+      env.BOOP_WORKFLOW_DEFINITION_PATH || DEFAULT_WORKFLOW_DEFINITION_PATH,
     // Per-call timeouts. Defaults are generous (Q1 2026
     // "let it fly"); operators tighten via BOOP_*_TIMEOUT_MS.
     // The parsePositiveInt-with-default helper caps at 1

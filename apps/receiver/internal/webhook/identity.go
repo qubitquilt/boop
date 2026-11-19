@@ -27,6 +27,7 @@ package webhook
 // on what a run is called.
 
 import (
+	"context"
 	"strconv"
 
 	"github.com/michaelruelas/boop-receiver/internal/store"
@@ -37,10 +38,36 @@ import (
 //
 // The facet and the profile are one axis, not two: the facet values
 // are the profile names, so a Job's name and its run's profile agree
-// by construction. The review profile is the only profile that
-// exists today; the auto-fix profile (BOOP-565) gets its own
-// sibling of reviewIdentity when it lands.
+// by construction.
 const reviewFacet = store.ProfileReview
+
+// anchorIdentity builds the identity for an explicit anchor
+// (BOOP-559). Both halves of the anchor ride the digest, so the
+// same SHA under two anchors produces two run ids. The caller
+// owns what a subject is; the identity only hashes it.
+func anchorIdentity(tenantID, owner, repo, anchorType, anchorRef, sha string, attempt int, facet string) store.JobIdentity {
+	return store.JobIdentity{
+		TenantID:   tenantID,
+		Facet:      facet,
+		Owner:      owner,
+		Repo:       repo,
+		AnchorType: anchorType,
+		AnchorRef:  anchorRef,
+		SHA:        sha,
+		Attempt:    attempt,
+	}
+}
+
+// facetIdentity is reviewIdentity for an explicit facet (BOOP-522,
+// BOOP-565). The run's facet is the profile it runs under, so an
+// auto-fix run and a review of the same head SHA are two runs with
+// two ids. Its anchor is the pull request: the PR number is both
+// the anchor reference and the pr_number column (BOOP-559).
+func facetIdentity(tenantID, owner, repo string, number int, sha string, attempt int, facet string) store.JobIdentity {
+	return anchorIdentity(tenantID, owner, repo,
+		string(store.AnchorTypePR), strconv.Itoa(number),
+		sha, attempt, facet)
+}
 
 // reviewIdentity builds the run identity for a review Job.
 //
@@ -49,13 +76,17 @@ const reviewFacet = store.ProfileReview
 // already recorded for the tenant's, the repository's, the pull
 // request's and the facet's coordinate.
 func reviewIdentity(tenantID, owner, repo string, number int, sha string, attempt int) store.JobIdentity {
-	return store.JobIdentity{
-		TenantID: tenantID,
-		Facet:    reviewFacet,
-		Owner:    owner,
-		Repo:     repo,
-		Anchor:   strconv.Itoa(number),
-		SHA:      sha,
-		Attempt:  attempt,
+	return facetIdentity(tenantID, owner, repo, number, sha, attempt, reviewFacet)
+}
+
+// countRunsForAnchor returns the attempt count for a run's coordinate.
+// PR anchors keep the pr_number-keyed count, which also sees rows
+// written before the anchor columns existed. Other anchors count by
+// their stored type and reference: their pr_number is NULL, so the
+// PR count sees none of them and a re-run would reuse attempt 0.
+func (h *Handler) countRunsForAnchor(ctx context.Context, tenantID, owner, repo, anchorType, anchorRef string, prNumber int, facet string) (int, error) {
+	if anchorType == string(store.AnchorTypePR) {
+		return h.store.CountRunsForCoordinate(ctx, tenantID, owner, repo, prNumber, facet)
 	}
+	return h.store.CountRunsForAnchor(ctx, tenantID, owner, repo, anchorType, anchorRef, facet)
 }

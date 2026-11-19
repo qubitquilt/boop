@@ -429,7 +429,8 @@ export const NON_PROMPT_ENV: readonly NonPromptEnv[] = [
       "BOOP_CACHE_CAP_MB",
       "BOOP_CONFIG_DIR",
       "BOOP_CONFIG_SRC",
-      "BOOP_GITHUB_APP_PRIVATE_KEY_PATH",
+      "BOOP_GITHUB_TOKEN_PATH",
+      "BOOP_PROFILE",
       "BOOP_INIT_MODE",
       "BOOP_INSTALLATION_TOKEN",
       "BOOP_LOCAL_INSTALLATION_TOKEN",
@@ -443,9 +444,18 @@ export const NON_PROMPT_ENV: readonly NonPromptEnv[] = [
       "BOOP_TENANT_REPO",
       "BOOP_VERIFICATION_SCRATCH_DIR",
       "BOOP_WORKDIR",
+      // BOOP-533: the definition's content address and mount path are
+      // read at boot to select the stage list. Neither is a prompt
+      // input: the digest pins bytes, the path locates the mount.
+      "BOOP_WORKFLOW_DEFINITION_PATH",
+      "BOOP_WORKFLOW_DIGEST",
       "BOOP_BENCH_KEY_PATH",
+      // The retired App-identity names: nothing reads them for
+      // behaviour; the bench adapter scrubs them from the env it
+      // hands the child runner, so they must stay classified.
       "GITHUB_APP_ID",
       "GITHUB_APP_INSTALLATION_ID",
+      "BOOP_GITHUB_APP_PRIVATE_KEY_PATH",
       "OPENROUTER_API_KEY",
       "OPENROUTER_APP_CATEGORIES",
       "OPENROUTER_APP_TITLE",
