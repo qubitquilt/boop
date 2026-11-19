@@ -54,4 +54,5 @@ overhead:
   # estimate, not a measurement: the measured overhead is
   # BOOP-568's number, and the ceiling it must stay under is in
   # docs/infrastructure.md.
-  podFixed: 100m
+  podFixed:
+    cpu: "100m"
