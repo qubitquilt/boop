@@ -15,6 +15,35 @@ const RERUN_PATHS = new Set([
   "/api/admin/runs/run-legacy-1/rerun",
 ]);
 
+function cookieValue(req, name) {
+  for (const part of (req.headers.cookie ?? "").split(";")) {
+    const [key, ...value] = part.trim().split("=");
+    if (key === name) return value.join("=");
+  }
+  return "";
+}
+
+/**
+ * BOOP-541: a read-side failure switch for one queue section. The page
+ * forwards the whole incoming Cookie header on its server-side fetch,
+ * so a spec can fail exactly one status read without touching the other
+ * two. Cookie-triggered, like the tenant config switch: no sticky global
+ * flag to leak into the next scenario.
+ */
+export const adminReadHandlers = [
+  {
+    match: ({ pathname, req, searchParams }) =>
+      req.method === "GET" &&
+      pathname === "/api/admin/runs" &&
+      searchParams.get("status") === cookieValue(req, "boop_mock_queue_fail") &&
+      cookieValue(req, "boop_mock_queue_fail") !== "",
+    handle: ({ req, res }) => {
+      const status = cookieValue(req, "boop_mock_queue_fail");
+      sendJSON(res, 500, { error: `mock receiver: injected ${status} queue failure` });
+    },
+  },
+];
+
 export const adminWriteHandlers = [
   {
     // BOOP-142 / BOOP-143: the rerun mints a new run id. It validates
