@@ -705,6 +705,14 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 		// wrapper can distinguish 411 from 500).
 		return res, fmt.Errorf("%w: %v", errBuildJobSpec, err)
 	}
+	// BOOP-525: the workflow derives its receive timeout from the
+	// Job's own deadline. Read it from the built spec rather than
+	// recomputing it here, so the two never disagree. The duplicate
+	// path below still has it: the Job was built before the create
+	// hit AlreadyExists.
+	if job.Spec.ActiveDeadlineSeconds != nil {
+		res.ActiveDeadlineSeconds = *job.Spec.ActiveDeadlineSeconds
+	}
 
 	// QUB-110: parent-run id threaded into the Job. The runner
 	// reads BOOP_PARENT_RUN_ID when populating the prompt's

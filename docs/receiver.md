@@ -703,9 +703,29 @@ executor that owns it comes back, and the executor identity defaults
 to `local`. Run a single receiver replica until the phase revisits
 it (`ADR-WORKFLOW-B-02`).
 
-**What is not wired yet.** No queue and no workflow are registered:
-that is BOOP-525. Nothing enqueues, so the orchestrator's presence
-changes the receiver's boot and its health check and nothing else.
+**The review workflow.** The receiver registers one durable workflow
+(`review`) on the partitioned `review` queue (BOOP-525). It takes a
+`ReviewIntent` and owns a run in three steps:
+
+1. Submit through the shared submit service. The step is idempotent: a
+   step that re-runs after a crash finds the Job already there and the
+   submit service answers with a duplicate, which is success. The
+   submit service keeps its own ordering — the `runs` row, then the
+   Lease, then the Job — so the workflow never builds a Job itself.
+2. Receive the runner's terminal POST on a topic derived from the run
+   id. The wait is the Job's `activeDeadlineSeconds` (1800 for a first
+   review, 2700 for a re-review, tenant or profile overridable) plus
+   the runner's five-minute post-deadline grace. It is a derivation,
+   not a constant.
+3. Reconcile: verify the terminal status, record it, finish the review
+   attempt, and clear the coalesced pending review row for this run's
+   head. The workflow owns that clear; a failed submit never reaches
+   this step, so the pending row stays in place.
+
+The workflow is driven directly by its tests, with the submit edge and
+the store injected. No ingress enqueues it yet (that is BOOP-526), and
+the receiver's test suite gains no cluster dependency: the submit edge
+is faked or backed by the fake K8s client, never a live Job.
 
 ## Provider handoff
 
