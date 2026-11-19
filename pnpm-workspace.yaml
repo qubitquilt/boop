@@ -16,6 +16,20 @@ packageExtensions:
   codeceptjs:
     dependencies:
       js-yaml: 4.3.2
+# Security: force patched versions of dev-only transitive dependencies.
+# Every package below is pulled in by the codeceptjs/ESLint toolchain, so a
+# direct-dependency bump cannot fix them. Version-selector keys keep each
+# override scoped to the vulnerable range (e.g. minimatch@3 stays on v3).
+overrides:
+  "hono@<4.13.16": "4.13.16"
+  "@hono/node-server@<2.1.6": "2.1.6"
+  "minimatch@>=7.0.0 <11.0.1": "11.0.1"
+  "glob@>=9.0.0 <=14.0.1": "14.0.2"
+  "follow-redirects@>=1.16.0 <=1.16.1": "1.16.2"
+  "multer@>=2.0.0 <2.5.0": "2.5.0"
+  "fast-uri@<3.1.9": "3.1.9"
+  "body-parser@>=2.0.0 <2.4.0": "2.4.0"
+  "uuid@<11.1.1": "11.1.1"
 # Supply-chain cooldown: a version must be at least one day old (1440
 # minutes) before pnpm resolves it. The exact-version exclusions below
 # are the Next 16.4.2 pins that a fresh bump would otherwise block;

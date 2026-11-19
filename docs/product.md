@@ -156,7 +156,7 @@ When a changed file is skipped before the model runs, the summary carries a
 deterministic coverage footer naming it and why:
 
 ```markdown
----
+***
 
 > **Coverage:** 7 of 11 changed files reviewed before the model ran; 4 skipped by deterministic selection.
 >
