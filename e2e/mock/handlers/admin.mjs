@@ -33,6 +33,7 @@ function cookieValue(req, name) {
 export const adminReadHandlers = [
   {
     match: ({ pathname, req, searchParams }) =>
+      req.method === "GET" &&
       pathname === "/api/admin/runs" &&
       searchParams.get("status") === cookieValue(req, "boop_mock_queue_fail") &&
       cookieValue(req, "boop_mock_queue_fail") !== "",
