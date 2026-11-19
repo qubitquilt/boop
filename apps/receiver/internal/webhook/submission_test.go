@@ -152,6 +152,50 @@ func TestBOOP525_AResubmitAbsorbsTheDuplicate(t *testing.T) {
 	}
 }
 
+// TestBOOP525_ADuplicateUsesTheExistingJobsDeadline is PR #1295 F1: a
+// re-run after a crash rebuilds the Job spec from current config. If
+// the effective deadline changed in between, the rebuilt value is not
+// the running Job's, and a receive timeout derived from it can expire
+// before the real Job can post its terminal status.
+func TestBOOP525_ADuplicateUsesTheExistingJobsDeadline(t *testing.T) {
+	ctx := context.Background()
+	h, kube, _ := boop525Setup(t)
+	intent := boop525Intent()
+
+	first, err := h.SubmitIntent(ctx, intent)
+	if err != nil {
+		t.Fatalf("first SubmitIntent: %v", err)
+	}
+	if first.ActiveDeadlineSeconds != 1800 {
+		t.Fatalf("first deadline = %d, want 1800", first.ActiveDeadlineSeconds)
+	}
+
+	// The retry rebuilds a re-review spec (2700) for the same run id.
+	// The Job that already exists still carries the first review's 1800.
+	retry := intent
+	retry.ReviewNumber = 2
+	if retry.JobName() != intent.JobName() {
+		t.Fatal("the retry changed the run identity")
+	}
+	second, err := h.SubmitIntent(ctx, retry)
+	if err != nil {
+		t.Fatalf("retry SubmitIntent: %v", err)
+	}
+	if second.Outcome != "accepted" {
+		t.Errorf("retry outcome = %q, want accepted", second.Outcome)
+	}
+	if second.ActiveDeadlineSeconds != first.ActiveDeadlineSeconds {
+		t.Errorf("retry deadline = %d, want the existing Job's %d", second.ActiveDeadlineSeconds, first.ActiveDeadlineSeconds)
+	}
+	job, err := kube.BatchV1().Jobs("dev-tools").Get(ctx, intent.JobName(), metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("read the existing Job: %v", err)
+	}
+	if job.Spec.ActiveDeadlineSeconds == nil || *job.Spec.ActiveDeadlineSeconds != first.ActiveDeadlineSeconds {
+		t.Errorf("the existing Job carries %v, want %d", job.Spec.ActiveDeadlineSeconds, first.ActiveDeadlineSeconds)
+	}
+}
+
 // TestBOOP525_ARerReviewGetsTheLongerDeadline pins the other arm the
 // receive timeout derives from: a re-review's activeDeadlineSeconds is
 // 2700, not the first review's 1800.

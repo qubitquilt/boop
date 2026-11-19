@@ -725,7 +725,11 @@ it (`ADR-WORKFLOW-B-02`).
 The workflow is driven directly by its tests, with the submit edge and
 the store injected. No ingress enqueues it yet (that is BOOP-526), and
 the receiver's test suite gains no cluster dependency: the submit edge
-is faked or backed by the fake K8s client, never a live Job.
+is faked or backed by the fake K8s client, never a live Job. The runner's
+terminal POST does not wake the receive yet: that is the completion
+bridge (BOOP-527), and moving terminal ownership out of the HTTP path is
+BOOP-528. The workflow is not relied on for a live review until those
+land.
 
 ## Provider handoff
 

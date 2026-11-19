@@ -5,8 +5,10 @@ package webhook
 // submit.go owns the ordering (runs row, then Lease, then Job) and is the
 // only code that builds a review Job. This file exposes that service to
 // the durable workflow without widening it: the workflow hands over a
-// ReviewIntent and gets a small, serializable Submission back. It never
-// sees a Handler's configuration, a K8s client, or the Job spec.
+// ReviewIntent and gets a small, serializable Submission back. It does
+// not build a Job or choose the ordering. On a duplicate it reads the
+// existing Job's deadline directly, because that Job — not a rebuilt
+// spec — is the one the workflow waits for.
 //
 // The workflow checkpoints the Submission as its first step's output. A
 // re-run after a crash calls this edge again; an `AlreadyExists` from the
@@ -16,6 +18,8 @@ package webhook
 import (
 	"context"
 	"fmt"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 // Submission is the serializable result of submitting a review.
@@ -68,6 +72,24 @@ func (h *Handler) SubmitIntent(ctx context.Context, intent ReviewIntent) (Submis
 	case outcomeAccepted, outcomeDuplicate:
 		// The Job exists either way. For a step that re-runs after a
 		// crash, a duplicate is the success that proves idempotency.
+		//
+		// The submit service rebuilds the Job spec to discover the
+		// duplicate. That spec can carry a different effective deadline
+		// than the Job that is already running — a tenant override or
+		// profile can change between a crash and this retry. The
+		// workflow's receive timeout has to track the Job that exists,
+		// so read the deadline off that Job, never off the rebuilt
+		// spec (PR #1295 F1).
+		if res.Outcome == outcomeDuplicate {
+			existing, err := h.kube.BatchV1().Jobs(h.cfg.TargetNamespace).Get(ctx, res.JobName, metav1.GetOptions{})
+			if err != nil {
+				return Submission{}, fmt.Errorf("submit intent: read the existing job %s: %w", res.JobName, err)
+			}
+			if existing.Spec.ActiveDeadlineSeconds == nil {
+				return Submission{}, fmt.Errorf("submit intent: the existing job %s has no activeDeadlineSeconds", res.JobName)
+			}
+			sub.ActiveDeadlineSeconds = *existing.Spec.ActiveDeadlineSeconds
+		}
 		sub.Outcome = "accepted"
 		return sub, nil
 	case outcomeQueued:
