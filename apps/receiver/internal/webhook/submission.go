@@ -89,8 +89,10 @@ func (h *Handler) SubmitIntent(ctx context.Context, intent ReviewIntent) (Submis
 				return Submission{}, fmt.Errorf("submit intent: the existing job %s has no activeDeadlineSeconds", res.JobName)
 			}
 			sub.ActiveDeadlineSeconds = *existing.Spec.ActiveDeadlineSeconds
+			sub.Outcome = "duplicate"
+		} else {
+			sub.Outcome = "accepted"
 		}
-		sub.Outcome = "accepted"
 		return sub, nil
 	case outcomeQueued:
 		return Submission{}, fmt.Errorf("submit intent: the per-repo Lease is held; the review is parked, so there is no Job for the workflow to wait on")

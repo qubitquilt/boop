@@ -130,8 +130,11 @@ func (r *Runner) review(ctx dbos.Context, in webhook.ReviewIntent) (TerminalOutc
 	if err != nil {
 		return TerminalOutcome{}, fmt.Errorf("submit the review job: %w", err)
 	}
-	if sub.Outcome != "accepted" {
-		// A submit that did not produce a Job has nothing to wait on.
+	// A duplicate means the Job exists, which is exactly the success a
+	// re-run after a crash needs. Only a submit with no Job is a failure.
+	switch sub.Outcome {
+	case "accepted", "duplicate":
+	default:
 		// Failing here leaves the pending row for the queue drain.
 		return TerminalOutcome{}, fmt.Errorf("submit the review job: unexpected outcome %q", sub.Outcome)
 	}

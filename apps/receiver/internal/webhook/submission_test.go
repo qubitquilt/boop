@@ -137,11 +137,20 @@ func TestBOOP525_AResubmitAbsorbsTheDuplicate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second SubmitIntent (the re-run after a crash): %v", err)
 	}
-	if first.Outcome != "accepted" || second.Outcome != "accepted" {
-		t.Errorf("outcomes = %q/%q, want accepted/accepted", first.Outcome, second.Outcome)
+	if first.Outcome != "accepted" || second.Outcome != "duplicate" {
+		t.Errorf("outcomes = %q/%q, want accepted/duplicate", first.Outcome, second.Outcome)
 	}
 	if first.JobName != second.JobName {
 		t.Errorf("run ids = %q/%q, want the same identity", first.JobName, second.JobName)
+	}
+	// PR #1295 TRAP-1: the retry already held the Lease for this Job.
+	// The duplicate must not release it while the Job is still running.
+	lease, err := kube.CoordinationV1().Leases("dev-tools").Get(ctx, boop525Lease, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("read the Lease: %v", err)
+	}
+	if lease.Spec.HolderIdentity == nil || *lease.Spec.HolderIdentity != intent.JobName() {
+		t.Errorf("Lease holder after the retry = %v, want %q", lease.Spec.HolderIdentity, intent.JobName())
 	}
 	jobs, err := kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{})
 	if err != nil {
@@ -181,8 +190,8 @@ func TestBOOP525_ADuplicateUsesTheExistingJobsDeadline(t *testing.T) {
 	if err != nil {
 		t.Fatalf("retry SubmitIntent: %v", err)
 	}
-	if second.Outcome != "accepted" {
-		t.Errorf("retry outcome = %q, want accepted", second.Outcome)
+	if second.Outcome != "duplicate" {
+		t.Errorf("retry outcome = %q, want duplicate", second.Outcome)
 	}
 	if second.ActiveDeadlineSeconds != first.ActiveDeadlineSeconds {
 		t.Errorf("retry deadline = %d, want the existing Job's %d", second.ActiveDeadlineSeconds, first.ActiveDeadlineSeconds)

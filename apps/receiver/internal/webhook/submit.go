@@ -19,6 +19,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
@@ -863,7 +864,20 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 	// operator-initiated and may legitimately run while the
 	// review it re-runs is still going.
 	leaseAcquired := false
+	// A crash-retry of the durable workflow re-enters this step with
+	// the Lease already held by this Job. AcquireLease renews a Lease
+	// held by the same holder and reports success, so "acquired" alone
+	// cannot tell a fresh claim from a retry. Read it before acquiring:
+	// only a fresh claim may be released when the Job create turns out
+	// to be a duplicate. A retry's Job is still running and still owns
+	// the repository serialization until its terminal reconcile
+	// (PR #1295 TRAP-1).
+	leaseAlreadyOurs := false
 	if intent.LeaseName != "" {
+		if before, getErr := h.kube.CoordinationV1().Leases(h.cfg.TargetNamespace).Get(ctx, intent.LeaseName, metav1.GetOptions{}); getErr == nil &&
+			before.Spec.HolderIdentity != nil && *before.Spec.HolderIdentity == intent.JobName() {
+			leaseAlreadyOurs = true
+		}
 		held, err := AcquireLease(ctx, h.kube, h.cfg.TargetNamespace, intent.LeaseName, intent.JobName())
 		if err != nil {
 			if errors.Is(err, errLeaseNotProvisioned) {
@@ -978,8 +992,16 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 		if isAlreadyExists(err) {
 			// Lost a race with another delivery for the same
 			// head SHA (between claimJobSlot and createJob).
-			// The defer above releases the Lease so the
-			// other delivery's runner pod is not held up.
+			// A fresh claim is released so the other delivery's
+			// runner pod is not held up (the BOOP-395 B-1 fix).
+			// A durable-workflow retry, though, already held this
+			// Lease: the Job it names is still running, so keep the
+			// Lease held for its terminal reconcile. Releasing it
+			// would let a second review onto the same repository
+			// while the first is still in flight.
+			if leaseAlreadyOurs {
+				leaseAcquired = false
+			}
 			h.logger.Info("duplicate job race", "delivery", intent.DeliveryID, "job", intent.JobName(), "err", err)
 			res.Outcome = outcomeDuplicate
 			res.Detail = intent.JobName()
