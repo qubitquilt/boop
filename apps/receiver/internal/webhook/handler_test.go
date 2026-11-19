@@ -901,8 +901,11 @@ func TestBuildJob(t *testing.T) {
 	if !mounts["/tmp"] {
 		t.Errorf("/tmp must be mounted (emptyDir)")
 	}
-	if !mounts["/secrets/github-app-private-key"] {
-		t.Errorf("private-key mount missing")
+	if mounts["/secrets/github-app-private-key"] {
+		t.Errorf("the App private key must not be mounted (BOOP-564); the Job carries a per-Job installation token")
+	}
+	if !mounts["/secrets/github-token"] {
+		t.Errorf("github-token mount missing (BOOP-564)")
 	}
 	if !mounts["/secrets/openrouter-api-key"] {
 		t.Errorf("openrouter-key mount missing")
@@ -920,18 +923,22 @@ func TestBuildJob(t *testing.T) {
 		}
 	}
 
-	// BOOP_REVIEW_NUMBER, GITHUB_APP_INSTALLATION_ID,
+	// BOOP_REVIEW_NUMBER, BOOP_GITHUB_TOKEN_PATH,
 	// PR_PREVIOUS_HEAD_SHA, and BOOP_BOT_LOGIN must be wired into
 	// the container env. The first three label this run and diff
 	// only the delta; the last lets the runner identify its own
 	// prior comments on a re-review and resolve/minimize them.
-	var gotReview, gotInstall, gotPrev, gotLogin string
+	// The GitHub credential itself is a per-Job installation token
+	// in a mounted file; the env var is a pointer, never a value
+	// (BOOP-564). GITHUB_APP_ID / GITHUB_APP_INSTALLATION_ID are
+	// deliberately gone: the runner holds no App credential.
+	var gotReview, gotTokenPath, gotPrev, gotLogin string
 	for _, e := range cont.Env {
 		switch e.Name {
 		case "BOOP_REVIEW_NUMBER":
 			gotReview = e.Value
-		case "GITHUB_APP_INSTALLATION_ID":
-			gotInstall = e.Value
+		case "BOOP_GITHUB_TOKEN_PATH":
+			gotTokenPath = e.Value
 		case "PR_PREVIOUS_HEAD_SHA":
 			gotPrev = e.Value
 		case "BOOP_BOT_LOGIN":
@@ -941,8 +948,8 @@ func TestBuildJob(t *testing.T) {
 	if gotReview != "2" {
 		t.Errorf("BOOP_REVIEW_NUMBER = %q, want 2", gotReview)
 	}
-	if gotInstall != "987654" {
-		t.Errorf("GITHUB_APP_INSTALLATION_ID = %q, want 987654", gotInstall)
+	if gotTokenPath != "/secrets/github-token" {
+		t.Errorf("BOOP_GITHUB_TOKEN_PATH = %q, want /secrets/github-token", gotTokenPath)
 	}
 	if gotPrev != "20cd521abcdef0123456789abcdef0123456789" {
 		t.Errorf("PR_PREVIOUS_HEAD_SHA = %q, want prior SHA", gotPrev)
@@ -959,8 +966,10 @@ func TestBuildJob(t *testing.T) {
 
 func TestBuildJobDeadlineFollowsReviewKind(t *testing.T) {
 	// BOOP-455: a first review gets 30 min, a re-review 45 min
-	// (re-adjudicating prior findings stretches dispatch), and the
-	// tenant's runner_resources override wins over both. The same
+	// (re-adjudicating prior findings stretches dispatch), and an
+	// in-range tenant's runner_resources override wins over both —
+	// but the effective deadline never exceeds the installation-token
+	// cap (3300s, below the token's one-hour TTL, BOOP-564). The same
 	// value must reach the runner as BOOP_JOB_DEADLINE_SECS so it
 	// can budget its remaining wall time.
 	base := templateVars{
@@ -986,8 +995,9 @@ func TestBuildJobDeadlineFollowsReviewKind(t *testing.T) {
 		{"empty review number reads as first review", "", "", 1800, "1800"},
 		{"re-review", "2", "", 2700, "2700"},
 		{"re-review r5", "5", "", 2700, "2700"},
-		{"tenant override wins", "1", `{"active_deadline_seconds":3600}`, 3600, "3600"},
-		{"tenant override wins on re-review", "2", `{"active_deadline_seconds":3600}`, 3600, "3600"},
+		{"tenant override wins", "1", `{"active_deadline_seconds":3000}`, 3000, "3000"},
+		{"tenant override above the installation-token cap is capped", "1", `{"active_deadline_seconds":3600}`, 3300, "3300"},
+		{"tenant override wins on re-review", "2", `{"active_deadline_seconds":3300}`, 3300, "3300"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -1457,10 +1467,11 @@ func TestSubmitJob_FallsBackOnConfigMapReadFailure(t *testing.T) {
 			JobImage:        fallbackImage,
 			JobTokenSecret:  "test-job-token-secret",
 		},
-		kube:    client,
-		logger:  logger,
-		dedup:   newDeliveryDedup(4096),
-		limiter: nil, // not exercised in this test path
+		kube:           client,
+		logger:         logger,
+		dedup:          newDeliveryDedup(4096),
+		limiter:        nil, // not exercised in this test path
+		jobTokenMinter: stubJobInstallationToken,
 	}
 
 	// submitJob's signature is wide; most args are required for
@@ -1532,10 +1543,11 @@ func TestSubmitJob_UsesLiveConfigMapWhenAvailable(t *testing.T) {
 			JobImage:        staleImage,
 			JobTokenSecret:  "test-job-token-secret",
 		},
-		kube:    client,
-		logger:  slog.New(slog.NewJSONHandler(&bytes.Buffer{}, &slog.HandlerOptions{Level: slog.LevelInfo})),
-		dedup:   newDeliveryDedup(4096),
-		limiter: nil,
+		kube:           client,
+		logger:         slog.New(slog.NewJSONHandler(&bytes.Buffer{}, &slog.HandlerOptions{Level: slog.LevelInfo})),
+		dedup:          newDeliveryDedup(4096),
+		limiter:        nil,
+		jobTokenMinter: stubJobInstallationToken,
 	}
 	w := httptest.NewRecorder()
 	h.submitJob(context.Background(), w, submitJobArgs{
@@ -1959,10 +1971,11 @@ func TestSubmitJob_ReleasesLeaseOnCreateJobFailure(t *testing.T) {
 			JobImage:        "ghcr.io/example/boop-runner:dev",
 			JobTokenSecret:  "test-job-token-secret",
 		},
-		store:  st,
-		kube:   kube,
-		logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
-		dedup:  newDeliveryDedup(4096),
+		store:          st,
+		kube:           kube,
+		logger:         slog.New(slog.NewJSONHandler(io.Discard, nil)),
+		dedup:          newDeliveryDedup(4096),
+		jobTokenMinter: stubJobInstallationToken,
 	}
 
 	w := httptest.NewRecorder()
@@ -2056,10 +2069,11 @@ func TestSubmitJob_ReleasesLeaseOnCreateJobAlreadyExists(t *testing.T) {
 			JobImage:        "ghcr.io/example/boop-runner:dev",
 			JobTokenSecret:  "test-job-token-secret",
 		},
-		store:  st,
-		kube:   kube,
-		logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
-		dedup:  newDeliveryDedup(4096),
+		store:          st,
+		kube:           kube,
+		logger:         slog.New(slog.NewJSONHandler(io.Discard, nil)),
+		dedup:          newDeliveryDedup(4096),
+		jobTokenMinter: stubJobInstallationToken,
 	}
 
 	w := httptest.NewRecorder()
@@ -2141,10 +2155,11 @@ func TestSubmitJob_DoesNotReleaseLeaseOnSuccess(t *testing.T) {
 			JobImage:        "ghcr.io/example/boop-runner:dev",
 			JobTokenSecret:  "test-job-token-secret",
 		},
-		store:  st,
-		kube:   kube,
-		logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
-		dedup:  newDeliveryDedup(4096),
+		store:          st,
+		kube:           kube,
+		logger:         slog.New(slog.NewJSONHandler(io.Discard, nil)),
+		dedup:          newDeliveryDedup(4096),
+		jobTokenMinter: stubJobInstallationToken,
 	}
 
 	w := httptest.NewRecorder()

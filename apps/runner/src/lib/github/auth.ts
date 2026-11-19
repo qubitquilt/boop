@@ -9,9 +9,10 @@
 // graphql helper can paginate review threads without
 // the Octokit's per-request session overhead.
 //
-//   - mintInstallationToken exchanges the App JWT for a
-//     1h installation token.
-//   - makeOctokit wraps the Octokit SDK with the token.
+//   - makeOctokit wraps the GitHub installation token with the
+//     Octokit SDK. The token itself is minted by the receiver
+//     (BOOP-564) and arrives as a mounted file; there is nothing
+//     to exchange here.
 //   - graphql posts a query/mutation to the GraphQL API.
 //   - cleanupPriorReview resolves outdated review threads
 //     and minimizes prior bot issue comments on re-reviews.
@@ -27,48 +28,7 @@
 
 import { Octokit } from "@octokit/rest";
 import { bodyNamesReview } from "./markers.ts";
-import type { Ctx, Deps, FetchLike, JwtLike, OctokitCtorLike, OctokitLike } from "../../types.ts";
-
-export async function mintInstallationToken(
-  appId: string,
-  privateKey: string,
-  installationId: string,
-  deps: { jwt: JwtLike; fetch: FetchLike; fetchImpl?: FetchLike; log?: (stage: string, msg: string, extra?: Record<string, unknown>) => void },
-): Promise<string> {
-  const { jwt, fetch, fetchImpl = fetch, log } = deps;
-  const now = Math.floor(Date.now() / 1000);
-  const appJwt = jwt.sign(
-    { iat: now - 30, exp: now + 600, iss: String(appId) },
-    privateKey,
-    { algorithm: "RS256" },
-  );
-
-  const res = await fetchImpl(
-    `https://api.github.com/app/installations/${installationId}/access_tokens`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${appJwt}`,
-        Accept: "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28",
-        "User-Agent": "boop-runner",
-      },
-    },
-  );
-  if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`mint installation token: ${res.status} ${text}`);
-  }
-  const data = (await res.json()) as { token: string };
-  // boop-210-5 retro: this log line was redundant with the
-  // handshake stage's "minted installation token" log
-  // (workflow.ts:612). Two identical lines per run were
-  // confusing — drop the inner one and let the handshake
-  // stage be the single point of record. The HTTP status +
-  // throw path above is still logged by the caller's
-  // `try { mintInstallationToken(...) } catch` if needed.
-  return data.token;
-}
+import type { Ctx, Deps, FetchLike, OctokitCtorLike, OctokitLike } from "../../types.ts";
 
 export function makeOctokit(
   installationToken: string,

@@ -6,8 +6,9 @@ PR. Invoked as a Kubernetes Job by the boop-receiver when a
 
 ## What it does
 
-1. Mints a GitHub App installation token from the App credentials in
-   the environment.
+1. Reads the GitHub installation token the receiver minted for this
+   run — a narrowed, repository-scoped token mounted as a 0400 file
+   (`/secrets/github-token`). The runner holds no App credential.
 2. Clones the PR at `PR_HEAD_SHA` into `/work/repo`.
 3. Reads the boop skill (`SKILL.md` + the seven lens files + the
    persona resource) from the ConfigMap mount. Reads are plain `fs.readFile`.
@@ -128,9 +129,8 @@ pinned SHA-256 verifies the download.
 
 | Var | Source |
 |---|---|
-| `GITHUB_APP_ID` | `boop-secrets` |
-| `GITHUB_APP_INSTALLATION_ID` | Job template (`__INSTALLATION_ID__` from `X-GitHub-Installation-ID` header) |
-| `GITHUB_APP_PRIVATE_KEY` | `boop-secrets` |
+| `BOOP_GITHUB_TOKEN_PATH` | per-Job Secret (`<job-name>-github-token`); a narrowed installation token (`contents: read` for `review`, `contents: write` for `review-autofix`) mounted as a 0400 file |
+| `BOOP_PROFILE` | Job template; `review` or `review-autofix` (the facet the run identity hashes) |
 | `PR_OWNER`, `PR_REPO`, `PR_NUMBER` | Job template |
 | `PR_HEAD_SHA`, `PR_BASE_REF` | Job template |
 | `BOOP_LLM_PROVIDER` | Job template; `openrouter` (default) or `opencode` |

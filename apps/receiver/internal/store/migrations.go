@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 66
+const currentSchemaVersion = 67
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -1328,6 +1328,17 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 66: %w", err)
 		}
 		v = 66
+	}
+	// BOOP-564 / BOOP-565: the profiles carry narrowed installation
+	// token permissions, and the autofix profile exists. The review
+	// row is rewritten from the placeholder 'full' scope to the
+	// narrow set; an operator who already tuned the row is left
+	// alone. The review-autofix row is additive.
+	if v < 67 {
+		if err := applyBlock(ctx, db, 67, "migrateV67", migrateV67); err != nil {
+			return fmt.Errorf("migration 67: %w", err)
+		}
+		v = 67
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -3937,6 +3948,51 @@ func migrateV65(ctx context.Context, tx *sql.Tx) error {
 	// idx_theme_entries_theme feeds the theme's entry count, which
 	// the list reads for every theme it returns.
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_theme_entries_theme ON theme_entries(theme_id)`)
+	return m.migrationError()
+}
+
+// migrateV67 (BOOP-564, BOOP-565) narrows the runner profiles'
+// installation tokens and adds the review-autofix profile.
+//
+// v62 seeded the review profile with the placeholder scope
+// ('full' / 'full'): the receiver minted a full-scope installation
+// token for every Job and mounted the App private key into the
+// runner. This migration is the credential boundary:
+//
+//   - the review row's token_permissions become the narrowed set the
+//     review runner needs — contents: read (clone), issues: write
+//     (the status thread is an issue comment), pull_requests: write
+//     (post review comments, resolve threads, minimize outdated
+//     comments) and metadata: read (always granted). It cannot push.
+//     The repository scope becomes 'repo': the token acts on the one
+//     repository the run targets, never the whole installation.
+//   - a new review-autofix row (BOOP-565) carries the same set with
+//     contents: write — it reviews, comments, and pushes the fix
+//     commit to the branch the run is given, and to nothing else.
+//     The runner refuses a push anywhere else.
+//
+// The review profile's existing row is rewritten only while it still
+// holds the untouched 'full' scope — an operator who already narrowed
+// or widened the row is left alone, the same guard migrateV54 uses.
+// The INSERT is idempotent and the seed's JobDeadlineSeconds stays 0
+// (the receiver's own deadline applies).
+func migrateV67(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v67")
+	m.exec(`UPDATE profiles
+		SET token_permissions = '{"contents":"read","metadata":"read","issues":"write","pull_requests":"write"}'
+		WHERE name = 'review' AND token_permissions = 'full'`)
+	m.exec(`UPDATE profiles
+		SET repository_scope = 'repo'
+		WHERE name = 'review' AND repository_scope = 'full'`)
+	m.exec(`INSERT INTO profiles (
+			name, token_permissions, repository_scope, enabled_tools,
+			engine, job_deadline_seconds, resource_class
+		) VALUES (
+			'review-autofix',
+			'{"contents":"write","metadata":"read","issues":"write","pull_requests":"write"}',
+			'repo', '[]'::jsonb, 'opencode', 0, 'standard'
+		)
+		ON CONFLICT (name) DO NOTHING`)
 	return m.migrationError()
 }
 

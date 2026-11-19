@@ -1,9 +1,9 @@
 // Tokenade CLI transport: the one place the runner spawns the binary.
 //
 // Every call uses an explicit environment allowlist, never the runner's
-// process environment: the Job holds OPENROUTER_API_KEY, GITHUB_APP_*
-// and the dashboard token, and a third-party binary has no business
-// reading them.
+// process environment: the Job holds OPENROUTER_API_KEY, the GitHub
+// token mount and the dashboard token, and a third-party binary has no
+// business reading them.
 
 import type { ExecFileLike } from "../types.ts";
 

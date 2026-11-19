@@ -20,7 +20,7 @@ build:
 
 # local-run: the macOS dev loop. Stage the skill mount + repo per
 # apps/runner/.env.local.example, fill in OPENROUTER_API_KEY +
-# BOOP_GITHUB_APP_PRIVATE_KEY_PATH, then `make local-run`. The
+# BOOP_GITHUB_TOKEN_PATH, then `make local-run`. The
 # wrapper verifies the mount + repo head SHA before invoking the
 # runner so a missing piece aborts fast with a clear message
 # instead of dying in the sniff stage. bun runs the .ts source

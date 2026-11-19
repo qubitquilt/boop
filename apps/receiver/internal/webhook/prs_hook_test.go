@@ -368,6 +368,14 @@ func upsertSeedTenantForHooks(t *testing.T, st *store.Store, id string) {
 	}
 }
 
+// stubJobInstallationToken is the canned narrowed-token minter the
+// submit-path tests inject so no test needs a GitHub App round trip.
+// The recording transport in crash_safety_test.go covers the mint's
+// wire shape; this covers call sites that do not route through it.
+func stubJobInstallationToken(ctx context.Context, installationID int64, permissions map[string]string, repositories []string) (string, error) {
+	return "installation-token-test", nil
+}
+
 // newSubmitCoreTestHandler builds a Handler around the given
 // store + fake kube with the cfg fields submitJobCore needs to
 // reach createJob (image + job token secret; the ConfigMap read
@@ -379,9 +387,10 @@ func newSubmitCoreTestHandler(st *store.Store, kube *kubefake.Clientset) *Handle
 			JobImage:        "ghcr.io/example/boop-runner:dev",
 			JobTokenSecret:  "test-job-token-secret",
 		},
-		store:  st,
-		kube:   kube,
-		logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
+		store:          st,
+		kube:           kube,
+		logger:         slog.New(slog.NewJSONHandler(io.Discard, nil)),
+		jobTokenMinter: stubJobInstallationToken,
 	}
 }
 

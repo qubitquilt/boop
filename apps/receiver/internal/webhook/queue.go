@@ -126,6 +126,41 @@ func (h *Handler) closePendingRunIfPending(ctx context.Context, runID, reason st
 	return true
 }
 
+// closeRolledBackRun closes a run row that a rollback orphaned: the
+// Job was created, the row flipped to running, and then the Secret
+// write the Job needs failed — so the Job is deleted and nothing
+// will ever produce a terminal update for the row. The run is closed
+// as canceled with the reason, never clobbering a terminal row.
+//
+// A lineage rerun's row is not flipped to running (submitJobCore
+// skips the flip for reruns), so for reruns the pending branch of
+// closePendingRunIfPending would do; this helper handles both the
+// running rows regular submissions flip and the pending ones reruns
+// keep, and nothing else.
+func (h *Handler) closeRolledBackRun(ctx context.Context, runID, reason string) bool {
+	if h.store == nil {
+		return false
+	}
+	run, err := h.store.GetRun(ctx, runID)
+	if err != nil {
+		if !errors.Is(err, store.ErrUnknownRun) {
+			h.logger.Warn("rollback: read run to close", "run", runID, "err", err)
+		}
+		return false
+	}
+	if run.Status != store.StatusPending && run.Status != store.StatusRunning {
+		return false
+	}
+	now := time.Now().UTC()
+	if _, err := h.store.UpdateRunStatus(ctx, runID, store.StatusCanceled, &now, nil, reason); err != nil {
+		if !errors.Is(err, store.ErrUnknownRun) {
+			h.logger.Warn("rollback: close run", "run", runID, "err", err)
+		}
+		return false
+	}
+	return true
+}
+
 // closeSupersededParkedRun closes the run row of a parked
 // submission whose pull request moved to a new head before the
 // drain started it.

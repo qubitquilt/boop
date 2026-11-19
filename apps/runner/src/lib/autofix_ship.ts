@@ -40,6 +40,32 @@ const BOT_NAME = "BoopPr[bot]";
 const BOT_EMAIL = "BoopPr[bot]@users.noreply.github.com";
 const PUSH_TIMEOUT_MS = 120_000;
 
+// The one refspec the fix path may push (BOOP-565). The branch is
+// the branch the run declares: the PR's head branch, resolved once
+// per run from the PR API. A push to any other branch is refused —
+// the refspec is built here from a branch name validated against
+// exactly what git accepts, and shipPush re-validates the refspec it
+// is handed before invoking git. The PR author names their own
+// branch, so this validation is load-bearing, not ceremonial: a
+// ref that does not fit will never reach the pusher.
+export function fixPushRefspec(branch: string): string {
+  if (!isSafeFixBranch(branch)) {
+    throw new Error(`refusing to push: ${JSON.stringify(branch)} is not a safe branch name`);
+  }
+  return `HEAD:refs/heads/${branch}`;
+}
+
+export function isSafeFixBranch(branch: string): boolean {
+  if (!branch || branch.length > 255) return false;
+  if (branch.startsWith("-") || branch.startsWith("/") || branch.endsWith("/")) return false;
+  if (branch.startsWith(".") || branch.endsWith(".")) return false;
+  if (branch.endsWith(".lock")) return false;
+  if (branch.includes("..") || branch.includes("//") || branch.includes(" ")) return false;
+  return /^[A-Za-z0-9._\-/]+$/.test(branch);
+}
+
+const FIX_PUSH_REFSPEC = /^HEAD:refs\/heads\/[A-Za-z0-9._\-/]+$/;
+
 // The runner's own git writes (stage, commit, push, discard). These
 // are the runner's, never the agent's — BOOP-159 keeps the agent's
 // git surface read-only precisely so this file is the one place git
@@ -89,12 +115,22 @@ async function shipPush(
   deps: Deps,
   ctx: Ctx,
   repoDir: string,
-  headRef: string,
+  refspec: string,
 ): Promise<PushFailure | null> {
+  // Defense in depth: the caller built this refspec through
+  // fixPushRefspec; anything else — a branch that slipped a
+  // validation, or a refspec string from anywhere else — is
+  // refused before git is invoked.
+  if (!FIX_PUSH_REFSPEC.test(refspec)) {
+    return {
+      kind: "error",
+      detail: `refusing to push: ${JSON.stringify(refspec)} is not HEAD:refs/heads/<branch>`,
+    };
+  }
   try {
     await deps.execFile(
       "git",
-      ["push", "origin", `HEAD:refs/heads/${headRef}`],
+      ["push", "origin", refspec],
       { cwd: repoDir, timeout: PUSH_TIMEOUT_MS, env: shipEnv(ctx, deps), stdio: ["ignore", "pipe", "pipe"] },
     );
     return null;
@@ -136,20 +172,50 @@ async function discardWorkingTree(
 // resolveHeadRef: the clone may be a detached checkout at
 // PR_HEAD_SHA, so the push target is the PR's head branch, fetched
 // once via the octokit the runner already holds.
-async function resolveHeadRef(ctx: Ctx, octokit: OctokitLike | null | undefined): Promise<string | null> {
+//
+// The head branch of a fork PR lives in the fork, not the base
+// repository the Job cloned: a push to `refs/heads/<name>` from
+// `origin` would create or update a same-named branch in the BASE
+// repository instead of the PR's fork branch. The resolution also
+// reports the head repository; anything other than a verified
+// same-repository head PR is refused before any git write (BOOP-565):
+// a fork's head is out of the per-Job token's scope anyway, and an
+// absent or null head.repo (the source repository was deleted)
+// leaves the push target unknown — never assume it is the base
+// repository.
+type HeadResolution = { ref: string; repository: "same" | "fork" | "unknown"; headRepository: string | null };
+
+async function resolveHeadRef(
+  ctx: Ctx,
+  octokit: OctokitLike | null | undefined,
+): Promise<HeadResolution | null> {
   if (!octokit || typeof octokit.rest?.pulls?.get !== "function") return null;
+  let data: unknown;
   try {
-    const { data } = await octokit.rest.pulls.get({
+    const { data: payload } = await octokit.rest.pulls.get({
       owner: ctx.prOwner,
       repo: ctx.prRepo,
       pull_number: Number(ctx.prNumber),
     });
-    const ref = (data as { head?: { ref?: string } }).head?.ref;
-    if (typeof ref !== "string" || !/^[A-Za-z0-9._\-/]+$/.test(ref)) return null;
-    return ref;
+    data = payload;
   } catch {
     return null;
   }
+  const head = (data as { head?: { ref?: unknown; repo?: { full_name?: unknown } | null } }).head;
+  const ref = head?.ref;
+  if (typeof ref !== "string" || !isSafeFixBranch(ref)) return null;
+  // The PR's head repository is set by GitHub, not by the author —
+  // a fork's full_name never equals the base repository's. An absent
+  // or null head.repo (GitHub returns null when the source
+  // repository is deleted) leaves the push target unknown; a head
+  // repository that cannot be named is refused, never assumed to be
+  // the base repository.
+  const headRepo = head?.repo;
+  if (headRepo === null || headRepo === undefined || typeof headRepo.full_name !== "string") {
+    return { ref, repository: "unknown", headRepository: null };
+  }
+  const sameRepo = headRepo.full_name.toLowerCase() === `${ctx.prOwner}/${ctx.prRepo}`.toLowerCase();
+  return { ref, repository: sameRepo ? "same" : "fork", headRepository: headRepo.full_name };
 }
 
 export function buildFixCommitMessage(report: AutofixReport): string {
@@ -311,7 +377,7 @@ export async function shipAutoFix(
 
   // Local-review mode: the local CLI is the unmetered personal
   // reviewer; nothing it produces ships anywhere.
-  if (!ctx.githubAppId) {
+  if (ctx.localReview) {
     report.skip = { kind: "local", reason: "local review mode; nothing ships" };
     deps.log("autofix", report.skip.reason);
     await discardWorkingTree(deps, ctx, repoDir, false);
@@ -342,10 +408,50 @@ export async function shipAutoFix(
     return;
   }
 
-  const headRef = await resolveHeadRef(ctx, octokit);
-  if (headRef === null) {
+  const head = await resolveHeadRef(ctx, octokit);
+  if (head === null) {
     deps.errlog("autofix", "could not resolve the PR head branch; not shipping", {});
     report.skip = { kind: "unverified", reason: "head branch unresolved" };
+    await discardWorkingTree(deps, ctx, repoDir, false);
+    return;
+  }
+  if (head.repository !== "same") {
+    if (head.repository === "fork") {
+      // Fork PRs: the fix push would land on the base repository's
+      // same-named branch instead of the PR's fork branch, which is
+      // never what the run intended — and the repository-scoped token
+      // cannot push to the fork anyway. The terminal status fix row
+      // shows this reason; no comment is posted (forks are a normal
+      // outcome, not an error).
+      deps.log("autofix", "fork PR: the fix push targets the PR's head repository; not shipping", {
+        head_repository: head.headRepository,
+      });
+      report.skip = { kind: "unverified", reason: "fork_pr: the fix push targets the PR's head repository; not shipping" };
+      await discardWorkingTree(deps, ctx, repoDir, false);
+      return;
+    }
+    // Unresolvable head repository (e.g. the source repository was
+    // deleted — GitHub returns head.repo: null): the push target is
+    // unknown, so refuse to ship rather than assume the base
+    // repository. Fail closed, the same posture as an unverifiable
+    // tree.
+    deps.errlog("autofix", "could not determine the PR's head repository; not shipping", {
+      head_repository: head.headRepository,
+    });
+    report.skip = { kind: "unverified", reason: "head_repository_unresolvable: the PR's head repository could not be determined; not shipping" };
+    await discardWorkingTree(deps, ctx, repoDir, false);
+    return;
+  }
+  const headRef = head.ref;
+  let refspec: string;
+  try {
+    refspec = fixPushRefspec(headRef);
+  } catch (err) {
+    deps.errlog("autofix", "declared branch is not a safe branch name; not shipping", {
+      branch: headRef,
+      err: String(err instanceof Error ? err.message : err),
+    });
+    report.skip = { kind: "unverified", reason: "declared branch is not a safe branch name" };
     await discardWorkingTree(deps, ctx, repoDir, false);
     return;
   }
@@ -406,7 +512,7 @@ export async function shipAutoFix(
   }
   const sha = (await shipGit(deps, ctx, repoDir, ["rev-parse", "HEAD"]))?.trim() ?? "";
 
-  const pushFailure = await shipPush(deps, ctx, repoDir, headRef);
+  const pushFailure = await shipPush(deps, ctx, repoDir, refspec);
   if (pushFailure !== null) {
     if (pushFailure.kind === "race" || pushFailure.kind === "permission") {
       const reason = renderSkipReason(pushFailure.kind, "");

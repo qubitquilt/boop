@@ -55,9 +55,10 @@ func newTestHandlerWithStoreAndKube(t *testing.T) *Handler {
 			// artifact path; the assertion below pins it on the Job.
 			CIArtifactPath: ".boop/ci/build.log",
 		},
-		logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
-		store:  s,
-		kube:   client,
+		logger:         slog.New(slog.NewJSONHandler(io.Discard, nil)),
+		store:          s,
+		kube:           client,
+		jobTokenMinter: stubJobInstallationToken,
 	}
 }
 

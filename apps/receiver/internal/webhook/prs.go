@@ -361,11 +361,13 @@ func (h *Handler) TenantOnDemandReview(w http.ResponseWriter, r *http.Request) {
 	delivery := fmt.Sprintf("on-demand-%s-%s-%s-%d-%d", tenantID, owner, repo, number, userID)
 	// BOOP-522: the run identity. The tenant is part of it, so two
 	// tenants on one GitHub org asking for the same pull request
-	// are two runs.
-	// BOOP-522: the run identity. The tenant is part of it, so two
-	// tenants on one GitHub org asking for the same pull request
-	// are two runs.
-	canonicalName := store.BuildJobName(reviewIdentity(tenantID, owner, repo, number, headSHA, 0))
+	// are two runs. The facet is the profile the run will execute
+	// under — review, or review-autofix when the run's resolved
+	// flags carry auto_fix=true (BOOP-565; the one receiver routing
+	// the flag performs).
+	runFlags := h.resolveFeatureFlagSetForSubmit(r.Context(), tenantID, owner, repo, userID)
+	canonicalFacet := profileForFlags(runFlags)
+	canonicalName := store.BuildJobName(facetIdentity(tenantID, owner, repo, number, headSHA, 0, canonicalFacet))
 	priorRunID := ""
 	isRerun := false
 	// BOOP-524: the attempt the run id takes. Zero is the
@@ -383,7 +385,7 @@ func (h *Handler) TenantOnDemandReview(w http.ResponseWriter, r *http.Request) {
 		// BOOP-522: the re-run takes the next attempt for this
 		// coordinate, so its identity and its Job name differ from
 		// the canonical run's.
-		count, cerr := h.store.CountRunsForCoordinate(r.Context(), tenantID, owner, repo, number, reviewFacet)
+		count, cerr := h.store.CountRunsForCoordinate(r.Context(), tenantID, owner, repo, number, canonicalFacet)
 		if cerr != nil {
 			h.logger.Warn("on-demand rerun count", "tenant", tenantID, "pr", fmt.Sprintf("%s/%s#%d", owner, repo, number), "err", cerr)
 			http.Error(w, "store error", http.StatusInternalServerError)

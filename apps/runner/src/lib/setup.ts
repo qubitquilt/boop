@@ -710,7 +710,7 @@ async function computeCacheKey(
 ): Promise<string> {
   const createHash =
     deps.createHash ?? (await import("node:crypto")).createHash;
-  const h = createHash("sha256");
+  const h: HashLike = createHash("sha256");
   for (const rel of keyFiles) {
     const abs = path.join(repoDir, rel);
     try {

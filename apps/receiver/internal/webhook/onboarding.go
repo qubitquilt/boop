@@ -392,17 +392,13 @@ func buildInitJobForTenantRepo(
 								{Name: "PR_OWNER", Value: identity.Owner},
 								{Name: "PR_REPO", Value: identity.Name},
 								{Name: "PR_BASE_REF", Value: defaultBranch},
-								{
-									Name: "GITHUB_APP_ID",
-									ValueFrom: &corev1.EnvVarSource{
-										SecretKeyRef: &corev1.SecretKeySelector{
-											LocalObjectReference: corev1.LocalObjectReference{Name: boopSecretsName},
-											Key:                  "GITHUB_APP_ID",
-										},
-									},
-								},
-								{Name: "GITHUB_APP_INSTALLATION_ID", Value: installationID},
-								{Name: "BOOP_GITHUB_APP_PRIVATE_KEY_PATH", Value: privateKeyMountPath},
+								// BOOP-564: the init Job holds no App
+								// credential either. The receiver minted
+								// a narrowed installation token for this
+								// run (contents: read, the one repository)
+								// and mounted it as a 0400 file; the env
+								// var is a pointer, never a value.
+								{Name: "BOOP_GITHUB_TOKEN_PATH", Value: githubTokenMountPath},
 								{Name: "BOOP_TENANT_ID", Value: identity.TenantID},
 								// The init path needs to post back
 								// the "complete" notification; the
@@ -458,10 +454,10 @@ func buildInitJobForTenantRepo(
 									SubPath: tenantRepoSubPath(identity.TenantID, identity.Owner, identity.Name),
 								},
 								{
-									Name:      privateKeyVolume,
+									Name:      githubTokenVolume,
 									ReadOnly:  true,
-									SubPath:   "GITHUB_APP_PRIVATE_KEY",
-									MountPath: privateKeyMountPath,
+									SubPath:   githubTokenSecretKey,
+									MountPath: githubTokenMountPath,
 								},
 								{Name: tmpVolume, MountPath: tmpMountPath},
 							},
@@ -477,13 +473,19 @@ func buildInitJobForTenantRepo(
 							},
 						},
 						{
-							Name: privateKeyVolume,
+							Name: githubTokenVolume,
 							VolumeSource: corev1.VolumeSource{
 								Secret: &corev1.SecretVolumeSource{
-									SecretName:  boopSecretsName,
+									SecretName:  githubTokenSecretName(names.InitJob),
 									DefaultMode: ptrInt32(secretFileMode),
+									// Not optional, same contract as the
+									// review Job's token mount: an init
+									// Job without its repository
+									// credential cannot clone, and a
+									// silent unauthenticated clone is
+									// worse than a ContainerCreating pod.
 									Items: []corev1.KeyToPath{
-										{Key: "GITHUB_APP_PRIVATE_KEY", Path: "GITHUB_APP_PRIVATE_KEY"},
+										{Key: githubTokenSecretKey, Path: githubTokenSecretKey},
 									},
 								},
 							},
@@ -499,6 +501,19 @@ func buildInitJobForTenantRepo(
 			},
 		},
 	}, nil
+}
+
+// initTokenPermissions is the init run's permission set. The init
+// path has no runner profile of its own (profiles are facets of the
+// run identity, and the init Job is not a run), so the set is named
+// here once, at the mint that consumes it: contents: read is all a
+// clone + LFS pull needs, plus the metadata GitHub always grants.
+func initTokenPermissions() store.Profile {
+	return store.Profile{
+		Name:             "init",
+		TokenPermissions: map[string]string{"contents": "read", "metadata": "read"},
+		RepositoryScope:  "repo",
+	}
 }
 
 // createInitJobForTenantRepo submits the init Job to the
@@ -529,17 +544,27 @@ func createInitJobForTenantRepo(
 	dashboard initJobDashboard,
 	image string,
 	storageQuotaGB int,
+	// afterCreate writes the per-Job GitHub token Secret once the
+	// Job exists (the ownerReference needs the server-assigned UID).
+	// It is called only when this call created the Job; an
+	// already-running Job keeps the Secret it already has. A failure
+	// deletes the Job it was for and fails the submit, the same
+	// contract as every other per-Job Secret.
+	afterCreate func(ctx context.Context, job *batchv1.Job) error,
 ) error {
 	job, err := buildInitJobForTenantRepo(namespace, names, identity, defaultBranch, installationID, dashboard, image, storageQuotaGB)
 	if err != nil {
 		return err
 	}
-	_, err = kube.BatchV1().Jobs(namespace).Create(ctx, job, metav1.CreateOptions{})
-	if err == nil {
-		return nil
+	created, createErr := kube.BatchV1().Jobs(namespace).Create(ctx, job, metav1.CreateOptions{})
+	if createErr == nil {
+		// Secret templating race note inherited from the review
+		// path: the pod may start before the Secret lands; the
+		// kubelet retries the mount rather than failing the Job.
+		return afterCreate(ctx, created)
 	}
-	if !isAlreadyExists(err) {
-		return fmt.Errorf("create init job %s: %w", names.InitJob, err)
+	if !isAlreadyExists(createErr) {
+		return fmt.Errorf("create init job %s: %w", names.InitJob, createErr)
 	}
 
 	existing, getErr := kube.BatchV1().Jobs(namespace).Get(ctx, names.InitJob, metav1.GetOptions{})
@@ -549,10 +574,11 @@ func createInitJobForTenantRepo(
 			// Get. One retry is enough: the only way to hit
 			// AlreadyExists and then NotFound is that collection,
 			// which does not repeat.
-			if _, retryErr := kube.BatchV1().Jobs(namespace).Create(ctx, job, metav1.CreateOptions{}); retryErr != nil {
+			created, retryErr := kube.BatchV1().Jobs(namespace).Create(ctx, job, metav1.CreateOptions{})
+			if retryErr != nil {
 				return fmt.Errorf("create init job %s: %w", names.InitJob, retryErr)
 			}
-			return nil
+			return afterCreate(ctx, created)
 		}
 		return fmt.Errorf("inspect init job %s: %w", names.InitJob, getErr)
 	}
@@ -562,10 +588,11 @@ func createInitJobForTenantRepo(
 	if delErr := kube.BatchV1().Jobs(namespace).Delete(ctx, names.InitJob, metav1.DeleteOptions{}); delErr != nil && !isNotFound(delErr) {
 		return fmt.Errorf("replace finished init job %s: %w", names.InitJob, delErr)
 	}
-	if _, err := kube.BatchV1().Jobs(namespace).Create(ctx, job, metav1.CreateOptions{}); err != nil {
-		return fmt.Errorf("create init job %s: %w", names.InitJob, err)
+	created, recreateErr := kube.BatchV1().Jobs(namespace).Create(ctx, job, metav1.CreateOptions{})
+	if recreateErr != nil {
+		return fmt.Errorf("create init job %s: %w", names.InitJob, recreateErr)
 	}
-	return nil
+	return afterCreate(ctx, created)
 }
 
 // OnboardTenantRepo provisions the cluster-side
@@ -630,6 +657,18 @@ func (h *Handler) OnboardTenantRepo(ctx context.Context, tenantID, owner, name, 
 	if tenant.GitHubAppID == nil || *tenant.GitHubAppID <= 0 {
 		return store.TenantRepo{}, errors.New("onboarding: tenant has no GitHub installation")
 	}
+
+	// BOOP-564: the init run's narrowed installation token. Minted
+	// before any cluster side effect — a failed mint refuses the
+	// submit with nothing written: no PVC, no Lease, no Job, no row.
+	// contents: read is all a clone + LFS pull needs, scoped to the
+	// one repository. The Secret itself is written after the Job
+	// create (the ownerReference needs the UID).
+	initInstallationToken, initMintErr := h.mintJobInstallationToken(ctx, *tenant.GitHubAppID, initTokenPermissions(), name)
+	if initMintErr != nil {
+		return store.TenantRepo{}, fmt.Errorf("onboarding: mint installation token: %w", initMintErr)
+	}
+
 	names, err := newTenantRepoResourceNames(tenantID, owner, name)
 	if err != nil {
 		return store.TenantRepo{}, err
@@ -701,11 +740,13 @@ func (h *Handler) OnboardTenantRepo(ctx context.Context, tenantID, owner, name, 
 		return store.TenantRepo{}, fmt.Errorf("onboarding: upsert tenant_repo: %w", err)
 	}
 
-	// tenants.github_app_id becomes GITHUB_APP_INSTALLATION_ID on the init Job.
 	installationID := fmt.Sprintf("%d", *tenant.GitHubAppID)
 	if err := createInitJobForTenantRepo(
 		ctx, h.kube, h.cfg.TargetNamespace, names, identity, jobBranch, installationID, dashboard,
 		h.cfg.JobImage, tenant.StorageQuotaGB,
+		func(ctx context.Context, job *batchv1.Job) error {
+			return h.writeGitHubTokenSecretOrRollback(ctx, job, initInstallationToken)
+		},
 	); err != nil {
 		return store.TenantRepo{}, err
 	}

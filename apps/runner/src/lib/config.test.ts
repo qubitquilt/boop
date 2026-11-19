@@ -22,8 +22,7 @@ const validEnv = {
   PR_NUMBER: "42",
   PR_HEAD_SHA: "87bcc09abcdef0123456789abcdef0123456789",
   PR_BASE_REF: "main",
-  GITHUB_APP_ID: "12345",
-  GITHUB_APP_INSTALLATION_ID: "67890",
+  BOOP_GITHUB_TOKEN_PATH: "/fake/github-token",
 };
 
 test("loadConfig parses required vars", () => {
@@ -33,8 +32,8 @@ test("loadConfig parses required vars", () => {
   assert.equal(ctx.prNumber, "42");
   assert.equal(ctx.prHeadSha, "87bcc09abcdef0123456789abcdef0123456789");
   assert.equal(ctx.prBaseRef, "main");
-  assert.equal(ctx.githubAppId, "12345");
-  assert.equal(ctx.githubAppInstallationId, "67890");
+  assert.equal(ctx.githubTokenPath, "/fake/github-token");
+  assert.equal(ctx.runnerProfile, "review");
 });
 
 test("loadConfig parses optional vars", () => {
@@ -96,8 +95,8 @@ test("loadConfig parses BOOP_BENCH_EMISSION verbatim (BOOP-465)", () => {
 });
 
 test("loadConfig falls back to default secret paths", () => {
-  const ctx = loadConfig(validEnv);
-  assert.equal(ctx.privateKeyPath, "/secrets/github-app-private-key");
+  const ctx = loadConfig({ ...validEnv, BOOP_GITHUB_TOKEN_PATH: "" });
+  assert.equal(ctx.githubTokenPath, "/secrets/github-token");
   assert.equal(ctx.openrouterKeyPath, openrouterContract.platformPath);
 });
 
@@ -116,10 +115,10 @@ test("loadConfig reads shared OpenRouter paths with review and retro inputs", ()
 test("loadConfig honours explicit secret paths", () => {
   const ctx = loadConfig({
     ...validEnv,
-    BOOP_GITHUB_APP_PRIVATE_KEY_PATH: "/custom/key",
+    BOOP_GITHUB_TOKEN_PATH: "/custom/key",
     BOOP_OPENROUTER_API_KEY_PATH: "/custom/key2",
   });
-  assert.equal(ctx.privateKeyPath, "/custom/key");
+  assert.equal(ctx.githubTokenPath, "/custom/key");
   assert.equal(ctx.openrouterKeyPath, "/custom/key2");
 });
 
@@ -185,16 +184,17 @@ test("loadConfig rejects missing PR_BASE_REF", () => {
   assert.throws(() => loadConfig(env), /PR_BASE_REF/);
 });
 
-test("loadConfig rejects missing GITHUB_APP_ID", () => {
+test("loadConfig without BOOP_GITHUB_TOKEN_PATH is local mode, not a throw", () => {
+  // The token is the Job's credential; a `bun run review` on a
+  // workstation sets no pointer and gets the no-GitHub path.
   const env = { ...validEnv };
-  delete env.GITHUB_APP_ID;
-  assert.throws(() => loadConfig(env), /GITHUB_APP_ID/);
+  delete env.BOOP_GITHUB_TOKEN_PATH;
+  assert.equal(loadConfig(env).localReview, true);
 });
 
-test("loadConfig rejects missing GITHUB_APP_INSTALLATION_ID", () => {
-  const env = { ...validEnv };
-  delete env.GITHUB_APP_INSTALLATION_ID;
-  assert.throws(() => loadConfig(env), /GITHUB_APP_INSTALLATION_ID/);
+test("loadConfig reads BOOP_PROFILE and defaults to review", () => {
+  assert.equal(loadConfig({ ...validEnv, BOOP_PROFILE: "review-autofix" }).runnerProfile, "review-autofix");
+  assert.equal(loadConfig(validEnv).runnerProfile, "review");
 });
 
 test("loadConfig rejects non-positive integer for status comment", () => {
@@ -675,7 +675,7 @@ test("loadConfig marks BOOP_LOCAL_REVIEW runs as localReview", () => {
   );
   // The heuristic path: both App fields empty is treated as local.
   assert.equal(
-    loadConfig({ ...validEnv, GITHUB_APP_ID: "", GITHUB_APP_INSTALLATION_ID: "" }).localReview,
+    loadConfig({ ...validEnv, BOOP_GITHUB_TOKEN_PATH: "" }).localReview,
     true,
   );
 });

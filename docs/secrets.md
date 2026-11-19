@@ -7,10 +7,10 @@ Credentials Boop needs and where they live. See also
 
 | Secret               | Format                                                             | Where stored                                                                                           | Where consumed                                                                                                                                                                                                                                                                                                                                                                                 |
 | -------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `webhook-secret`     | opaque string                                                      | OpenBao `secret/dev-tools/boop`                                                                        | Receiver (legacy-path HMAC verify + migration-window fallback) + GitHub App config. Per-tenant Apps carry their own KMS-encrypted secret in the tenants row.                                                                                                                                                                                                                                   |
-| `app-id`             | integer                                                            | OpenBao `secret/dev-tools/boop`                                                                        | Receiver + runner (env `GITHUB_APP_ID`)                                                                                                                                                                                                                                                                                                                                                        |
-| `installation-id`    | integer                                                            | OpenBao `secret/dev-tools/boop`                                                                        | Nothing consumes it from the Secret today. The receiver no longer reads `GITHUB_APP_INSTALLATION_ID`; the review Job's value comes from the webhook delivery (`X-GitHub-Installation-ID`/body) via `jobbuilder.go`.                                                                                                                                                                            |
-| `private-key`        | PEM (PKCS#1 RSA)                                                   | OpenBao `secret/dev-tools/boop`                                                                        | Receiver (env `GITHUB_APP_PRIVATE_KEY`); review and init runner Jobs (read-only 0400 file mount via `BOOP_GITHUB_APP_PRIVATE_KEY_PATH`, never a key or installation-token value in the Job spec)                                                                                                                                                                                               |
+| `webhook-secret`     | opaque string                                                      | OpenBao `secret/dev-tools/boop`                                                                        | Receiver (legacy-path HMAC verify + migration-window fallback) + GitHub App config. There is one platform App; what is per-tenant is the installation id on the tenant row.                                                                                                                                                                                                                    |
+| `app-id`             | integer                                                            | OpenBao `secret/dev-tools/boop`                                                                        | Receiver (env `GITHUB_APP_ID`)                                                                                                                                                                                                                                                                                                                                                                 |
+| `installation-id`    | integer                                                            | OpenBao `secret/dev-tools/boop`                                                                        | Nothing consumes it from the Secret today. The review Job no longer receives `GITHUB_APP_INSTALLATION_ID` (BOOP-564); the receiver mints a narrowed installation token per Job from the tenant's installation id (from the webhook delivery / tenant row).                                                                                                                                     |
+| `private-key`        | PEM (PKCS#1 RSA)                                                   | OpenBao `secret/dev-tools/boop`                                                                        | Receiver only (env `GITHUB_APP_PRIVATE_KEY`). Never mounted into a runner Job (BOOP-564): the receiver mints a narrowed per-Job installation token instead, mounted as a 0400 file at `/secrets/github-token`.                                                                                                                                                                                 |
 | `openrouter-api-key` | opaque string                                                      | OpenBao `secret/dev-tools/boop`                                                                        | Runner (mounted 0400 file, env `BOOP_OPENROUTER_API_KEY_PATH`)                                                                                                                                                                                                                                                                                                                                 |
 | `opencode-api-key`   | opaque string                                                      | OpenBao `secret/dev-tools/boop` (optional)                                                             | Runner (env `OPENCODE_API_KEY`, `optional: true` on the Job) only when `BOOP_LLM_PROVIDER=opencode`. Adding it means the four-place ritual: Job env, ExternalSecret, OpenBao key, this table.                                                                                                                                                                                                  |
 | `runner-token`       | opaque string (32-byte hex recommended)                            | OpenBao `secret/dev-tools/boop`                                                                        | **REMOVED (BOOP-144): the receiver no longer reads `RUNNER_TOKEN`** — rerun moved behind the platform-admin session middlewares, the env read is gone, and this row survives as a deprecation note until the ExternalSecret side (homelab-infra) stops exporting the key. Anything still setting it is ignored. The old `BOOP_DASHBOARD_TOKEN` receiver alias went away with the Go dashboard. |
@@ -302,6 +302,37 @@ accessible by integration` from GitHub and the admin
 After installation, the App is ready to receive webhooks. Test by
 opening a PR in any `qubitquilt` repo.
 
+## The platform App's permission ceiling (BOOP-564)
+
+There is **one** platform GitHub App; what is per-tenant is the
+installation id on the tenant row. A narrowed installation token
+cannot exceed the permissions the App holds on the installation, so
+the App's own permission set is the ceiling for every tenant and
+every runner profile. Current ceiling (the set every installation
+accepts today):
+
+| Permission      | Access       | Who asks for it                                              |
+| --------------- | ------------ | ------------------------------------------------------------ |
+| `Pull requests` | read & write | review/inline comments, thread resolution, the fix push's PR |
+| `Issues`        | read & write | the status thread is an issue comment                        |
+| `Contents`      | read & write | clone, and the `review-autofix` profile's fix push           |
+| `Metadata`      | read         | always granted                                               |
+| `Members` (org) | read         | the BOOP-87 admin admission check                            |
+
+The two Job profiles narrow **below** this ceiling: `review` gets
+`contents: read` plus the read/write pair above; `review-autofix`
+gets the same with `contents: write`. Neither can exceed what the
+App holds.
+
+**Adding a permission to the App is a fleet-wide change.** There is
+no per-tenant App and no second App to widen for one tenant: any new
+permission (for example a coding profile's extra grants) means
+editing the one platform App, and every installation on the platform
+**re-accepts** the permission before the new tokens can use it. That
+re-acceptance is the cost model for every profile above `review-autofix`:
+budget for it explicitly, do not route around it by creating another
+App, and record the new ceiling in this section when it lands.
+
 ## Local dev: no OpenBao required
 
 When running the receiver locally (`make run` in `apps/receiver`), the
@@ -325,16 +356,23 @@ receiver and point the GitHub App's webhook at the smee URL.
 
 ## Token lifetimes
 
-| Token                          | TTL                                            | Where minted                                                                                      | Where used                                           |
-| ------------------------------ | ---------------------------------------------- | ------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
-| GitHub App JWT                 | 10 min                                         | Receiver (Go, `appJWT`), Runner (Node, `jwt.sign`)                                                | App API (mint installation token)                    |
-| GitHub installation token      | 1 h                                            | GitHub `/app/installations/{id}/access_tokens`                                                    | All Octokit calls in receiver + runner               |
-| Per-Job `BOOP_DASHBOARD_TOKEN` | `activeDeadlineSeconds` (30 min) + 5 min grace | Receiver (`mintJobToken`, HMAC over `jobName\|deadline`)                                          | Runner instrumentation POSTs, presign trio           |
-| Session JWT (`boop_session`)   | 24 h                                           | Receiver (`auth/session.go:54`), minted by the OAuth callback and the `installation created` flow | Web UI browser session; refresh-on-use <6h remaining |
+| Token                          | TTL                                            | Where minted                                                                                      | Where used                                                                                                       |
+| ------------------------------ | ---------------------------------------------- | ------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| GitHub App JWT                 | 10 min                                         | Receiver (Go, `appJWT`), Runner (Node, `jwt.sign`)                                                | App API (mint installation token)                                                                                |
+| GitHub installation token      | 1 h                                            | GitHub `/app/installations/{id}/access_tokens`                                                    | All Octokit calls in receiver (full scope) and runner (narrowed per-Job tokens minted by the receiver at submit) |
+| Per-Job `BOOP_DASHBOARD_TOKEN` | `activeDeadlineSeconds` (30 min) + 5 min grace | Receiver (`mintJobToken`, HMAC over `jobName\|deadline`)                                          | Runner instrumentation POSTs, presign trio                                                                       |
+| Session JWT (`boop_session`)   | 24 h                                           | Receiver (`auth/session.go:54`), minted by the OAuth callback and the `installation created` flow | Web UI browser session; refresh-on-use <6h remaining                                                             |
 
-The receiver caches the installation token in-memory until (expiry − 5
-min). The runner re-mints per pod (one token per Job). No cross-pod
-sharing; no persistent storage.
+The receiver caches its own installation token in-memory until (expiry −
+5 min). The runner does not mint: the receiver mints a narrowed per-Job
+token at submit time (the profile's `token_permissions` and
+`repository_scope`), writes it into a per-Job Secret
+`<job-name>-github-token` with an `ownerReference` (reaped with the Job
+by TTLSecondsAfterFinished), and mounts it as a 0400 file at
+`/secrets/github-token`. No token value rides the Job spec; the
+runner holds no App credential. The effective `activeDeadlineSeconds`
+— tenant override included — is capped at 3300s, below the one-hour
+TTL. No cross-pod sharing; no persistent storage.
 
 The OpenRouter API key is a long-lived secret in OpenBao; it is read by
 the runner from `boop-secrets` and passed straight through to the model

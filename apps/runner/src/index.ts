@@ -20,7 +20,6 @@
 
 import fs from "node:fs/promises";
 import { randomUUID } from "node:crypto";
-import jwt from "jsonwebtoken";
 import { spawn, execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
@@ -52,7 +51,7 @@ import {
 import { stePolisherAttemptMs } from "./lib/ste-lint-runner.ts";
 import { FLAG_AUTO_FIX, isEnabled } from "./lib/flags.ts";
 import { runInitMode } from "./lib/init_mode.ts";
-import { mintInstallationToken } from "./lib/github/auth.ts";
+
 import {
   postStatus,
   ensureStatusComment,
@@ -100,7 +99,7 @@ import type { Ctx, Deps, FetchLike, FsLike, OctokitLike, Overrides, State } from
 const execFileAsync = promisify(execFile);
 
 type RunOverrides = Overrides & Partial<Pick<Deps,
-  "fs" | "execFile" | "fetchImpl" | "jwt" | "spawnFn"
+  "fs" | "execFile" | "fetchImpl" | "spawnFn"
   | "sleep" | "stageMaxAttempts" | "cloneRepo" | "expertOverrides"
   // #1004: a recorded replay reaches callModel and the tool executors
   // through the shared deps bag. A caller supplies it only for a
@@ -183,7 +182,6 @@ function makeDeps(
     fs: fs as unknown as Deps["fs"],
     execFile: execFileAsync,
     spawnFn: spawn,
-    jwt: jwt as unknown as Deps["jwt"],
     fetchImpl: fetch as unknown as FetchLike,
     fetch: fetch as unknown as FetchLike,
     OctokitCtor: undefined,
@@ -238,22 +236,14 @@ async function runMode(env: NodeJS.ProcessEnv, overrides: RunOverrides): Promise
     const initFs = (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike);
     let installToken = env.BOOP_INSTALLATION_TOKEN || env.BOOP_LOCAL_INSTALLATION_TOKEN || "";
     if (!installToken) {
-      // Production init Jobs carry the App key as a mounted file, never a
-      // GitHub token in the Job spec. Local runs can still supply a token.
-      const privateKey = await readSecretFile(
-        "GITHUB_APP_PRIVATE_KEY",
-        initCtx.privateKeyPath,
+      // Production init Jobs carry the narrowed installation token as
+      // a mounted file (BOOP-564), never a GitHub token in the Job
+      // spec and never the App key. Local runs can still supply a
+      // token via the env vars above.
+      installToken = await readSecretFile(
+        "GITHUB_TOKEN",
+        initCtx.githubTokenPath,
         initFs,
-      );
-      const fetchImpl = (overrides.fetchImpl as FetchLike) ?? (fetch as unknown as FetchLike);
-      installToken = await mintInstallationToken(
-        initCtx.githubAppId,
-        privateKey,
-        initCtx.githubAppInstallationId,
-        {
-          jwt: overrides.jwt ?? (jwt as unknown as Deps["jwt"]),
-          fetch: fetchImpl,
-        },
       );
     }
     const credentialPaths = await createCredentialPaths(cleanup, env.BOOP_WORKDIR || "/work/repo");

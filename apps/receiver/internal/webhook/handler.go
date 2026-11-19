@@ -360,11 +360,27 @@ type SystemDatabaseProbe interface {
 	SystemDatabaseReachable(ctx context.Context) error
 }
 
+// jobInstallationTokenMinter narrows a per-Job GitHub installation
+// token for the profile the Job runs under. Production resolves it
+// through ghClient; tests inject a recording fake here so the submit
+// path never needs a GitHub App round trip.
+type jobInstallationTokenMinter func(ctx context.Context, installationID int64, permissions map[string]string, repositories []string) (string, error)
+
 type Handler struct {
 	cfg      Config
 	logger   *slog.Logger
 	kube     kubernetes.Interface
 	ghClient ghClientAPI
+	// jobTokenMinter, when non-nil, is the mint used for the Job's
+	// installation token. nil resolves through ghClient — and a nil
+	// ghClient with a nil mint is a submission failure, never a
+	// silently uncredentialed Job.
+	jobTokenMinter jobInstallationTokenMinter
+	// mintRetryPause is the wait between the two mint attempts. Zero
+	// (the production default) uses the package constant; a small
+	// positive value is a test seam that makes the timer/context race
+	// deterministic to exercise.
+	mintRetryPause time.Duration
 	// dyn is the dynamic client the BOOP-43 offboard
 	// endpoint uses for the IngressRoute delete. nil is
 	// legal (production builds it per call via
@@ -2374,18 +2390,20 @@ type templateVars struct {
 	NodeSelector map[string]string
 }
 
-// resolveFeatureFlagsForSubmit resolves the tenant's
+// resolveFeatureFlagSetForSubmit resolves the tenant's
 // feature_flags rows for one run (BOOP-44 D1; repo scope
 // BOOP-354). Fail-open and silent: a store error or an empty
-// resolution returns "" (no env var — the runner's accessor
+// resolution returns nil (no env var — the runner's accessor
 // defaults to no flags), the same contract the config inline
 // uses for a missing row. A repo override for owner/repo
-// replaces the tenant-wide decision for that repo. A flagged
-// run's spec carries BOOP_FEATURE_FLAGS_JSON; `kubectl
-// describe job` shows the resolved set.
-func (h *Handler) resolveFeatureFlagsForSubmit(ctx context.Context, tenantID, owner, repo string, userID int64) string {
+// replaces the tenant-wide decision for that repo.
+//
+// The raw map is what the submit path reads: the env stamp is
+// the JSON form of it, and the BOOP-565 auto_fix routing reads it
+// directly — one resolution, one answer for both consumers.
+func (h *Handler) resolveFeatureFlagSetForSubmit(ctx context.Context, tenantID, owner, repo string, userID int64) map[string]bool {
 	if h.store == nil || tenantID == "" {
-		return ""
+		return nil
 	}
 	bucket := int(userID % 100)
 	repoFullName := ""
@@ -2395,17 +2413,33 @@ func (h *Handler) resolveFeatureFlagsForSubmit(ctx context.Context, tenantID, ow
 	flags, err := h.store.ResolveFeatureFlags(ctx, tenantID, repoFullName, bucket)
 	if err != nil {
 		h.logger.Warn("resolve feature flags", "tenant", tenantID, "repo", repoFullName, "bucket", bucket, "err", err)
-		return ""
+		return nil
 	}
+	return flags
+}
+
+// marshalFeatureFlags renders the resolved flag set for the
+// Job's env stamp. An empty set renders as "" — no env var at
+// all, so the runner's accessor defaults to no flags.
+func marshalFeatureFlags(flags map[string]bool) string {
 	if len(flags) == 0 {
 		return ""
 	}
 	b, err := json.Marshal(flags)
 	if err != nil {
-		h.logger.Warn("marshal feature flags", "tenant", tenantID, "err", err)
+		// map[string]bool cannot fail to marshal; keep the guard
+		// so a future map type that can returns "no flags" rather
+		// than an invalid stamp.
 		return ""
 	}
 	return string(b)
+}
+
+// resolveFeatureFlagsForSubmit is the JSON stamp form of
+// resolveFeatureFlagSetForSubmit — kept as the named seam the
+// admin settings tests pin.
+func (h *Handler) resolveFeatureFlagsForSubmit(ctx context.Context, tenantID, owner, repo string, userID int64) string {
+	return marshalFeatureFlags(h.resolveFeatureFlagSetForSubmit(ctx, tenantID, owner, repo, userID))
 }
 
 type prMeta struct {

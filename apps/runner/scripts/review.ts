@@ -687,24 +687,19 @@ async function main() {
     BOOP_STREAMS_DIR: streamsDir,
   };
   // GITHUB_APP_ID and friends stay unset; the local-mode
-  // exemption in loadConfig relaxes the throws.
-  // GITHUB_APP_PRIVATE_KEY file is not staged — handshakeStage
-  // skips the readSecretFile call when localMode is set.
+  // branch fires without a token pointer — handshakeStage
+  // skips the readSecretFile call when ctx.localReview is set.
   //
   // boop-210-5 retro: bun auto-loads `apps/runner/.env.local`
-  // when running from inside this directory, which leaks
-  // GITHUB_APP_ID into process.env even though we want local
-  // mode. The handshake stage computes localMode from
-  // `!ctx.githubAppId` (workflow.ts:580) — different from
-  // config.ts's `BOOP_LOCAL_REVIEW === "1"` check — so leaving
-  // GITHUB_APP_ID set routes the runner through the real mint
-  // path, which then fails on the missing private key. Strip
-  // the App credentials from the env when BOOP_LOCAL_REVIEW=1
-  // so both definitions agree and the local-mode branch fires.
+  // when running from inside this directory, which leaks the
+  // token pointer into process.env even though we want local
+  // mode. Strip it (and the stale App names) when
+  // BOOP_LOCAL_REVIEW=1 so the local-mode branches fire.
   if (env.BOOP_LOCAL_REVIEW === "1") {
     delete env.GITHUB_APP_ID;
     delete env.GITHUB_APP_INSTALLATION_ID;
     delete env.BOOP_GITHUB_APP_PRIVATE_KEY_PATH;
+    delete env.BOOP_GITHUB_TOKEN_PATH;
   }
   // Default the model so the runner log line shows it.
   if (!env.OPENROUTER_MODEL) env.OPENROUTER_MODEL = "openrouter/auto";

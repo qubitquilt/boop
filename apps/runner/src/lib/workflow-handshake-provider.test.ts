@@ -14,7 +14,7 @@ import type { Ctx, Deps, State } from "../types.ts";
 
 // Local mode: no App mint, so the only secret the handshake may read is
 // the provider's own key.
-const localCtx = { ...fakeCtx, githubAppId: "" } as unknown as Ctx;
+const localCtx = { ...fakeCtx, localReview: true } as unknown as Ctx;
 
 function depsWith(env: Record<string, string>, reads: string[], fileBody = "or-file-key") {
   const base = recordingDeps();

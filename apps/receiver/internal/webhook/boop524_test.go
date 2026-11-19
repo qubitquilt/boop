@@ -474,7 +474,7 @@ func TestBOOP524_WithoutTheStoreTheReviewNumberComesFromTheComments(t *testing.T
 		ghClient: mgr,
 		logger:   slog.New(slog.NewJSONHandler(io.Discard, nil)),
 	}
-	number, err := h.resolveReviewNumber(ctx, h.issueClient(12345), "acme", "acme", "boop", 7)
+	number, err := h.resolveReviewNumber(ctx, h.issueClient(12345), "acme", "acme", "boop", 7, store.ProfileReview)
 	if err != nil {
 		t.Fatalf("resolve the review number: %v", err)
 	}

@@ -816,7 +816,8 @@ test("fix stage: flag on with a stubbed fixer calls the seam once", async () => 
   const state = { findings: [{ id: "O1" }] };
   await FIX_STAGE.run(
     { ...fakeCtx, featureFlags: { auto_fix: true }, autofixDeadlineMs: 1200000,
-      autofixMaxIterations: 4, autofixMaxFiles: 10, autofixMaxLines: 200 },
+      autofixMaxIterations: 4, autofixMaxFiles: 10, autofixMaxLines: 200,
+      runnerProfile: "review-autofix" },
     deps,
     { runAutoFix: async (_ctx, _d, st) => { seen.push({ state: st }); } },
     state,
@@ -825,6 +826,47 @@ test("fix stage: flag on with a stubbed fixer calls the seam once", async () => 
   assert.equal(seen[0]!.state, state);
   const fixLogs = deps.calls.log.filter((l: { stage: string }) => l.stage === "fix");
   assert.equal(fixLogs.some((l: { msg: string }) => /flag off/.test(l.msg)), false);
+});
+
+// BOOP-565: a review run that reaches the fix stage with the flag
+// on refuses it — visibly, on the report the terminal status shows —
+// and the fixer never runs. The review-autofix profile is the only
+// profile whose token can push.
+type RefusedReport = { autofixReport?: { ran: boolean; skipReason?: string } };
+
+test("fix stage: a review profile with the flag on refuses and says why", async () => {
+  const deps = recordingDeps();
+  const ran: string[] = [];
+  const state = { findings: [{ id: "O1", severity: "optional" }] };
+  await FIX_STAGE.run(
+    { ...fakeCtx, featureFlags: { auto_fix: true }, runnerProfile: "review",
+      autofixDeadlineMs: 1200000, autofixMaxIterations: 4, autofixMaxFiles: 10, autofixMaxLines: 200 },
+    deps,
+    { runAutoFix: async () => { ran.push("ran"); } },
+    state as never,
+  );
+  assert.deepEqual(ran, [], "a review profile must never reach the fixer");
+  const report = (state as RefusedReport).autofixReport;
+  assert.equal(report?.ran, false);
+  assert.match(report?.skipReason ?? "", /^autofix_refused_profile: profile=review$/);
+  const refusal = deps.calls.log.find((l: { stage: string }) => l.stage === "fix" && /refusing the fix stage/.test(l.msg));
+  assert.ok(refusal, "the refusal must be logged");
+});
+
+test("fix stage: a run with no profile stamped is refused, not waved through", async () => {
+  const deps = recordingDeps();
+  const ran: string[] = [];
+  const state = { findings: [{ id: "O1", severity: "optional" }] };
+  const { runnerProfile, ...rest } = fakeCtx as Record<string, unknown>;
+  void runnerProfile;
+  await FIX_STAGE.run(
+    { ...rest, featureFlags: { auto_fix: true } } as never,
+    deps,
+    { runAutoFix: async () => { ran.push("ran"); } },
+    state as never,
+  );
+  assert.deepEqual(ran, []);
+  assert.match((state as RefusedReport).autofixReport?.skipReason ?? "", /^autofix_refused_profile: profile=review$/);
 });
 
 test("fix stage: gate never fails the run (skip is a normal outcome)", async () => {

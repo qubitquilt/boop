@@ -44,9 +44,10 @@ func newOnboardingHandler(t *testing.T) (*Handler, *fake.Clientset) {
 			JobImage:        "ghcr.io/qubitquilt/boop-runner:dev",
 			JobTokenSecret:  "test-job-token-secret",
 		},
-		store:  s,
-		kube:   kube,
-		logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
+		store:          s,
+		kube:           kube,
+		jobTokenMinter: stubJobInstallationToken,
+		logger:         slog.New(slog.NewJSONHandler(io.Discard, nil)),
 	}, kube
 }
 
@@ -382,15 +383,14 @@ func TestOnboardTenantRepo_InitJobContract(t *testing.T) {
 		env[e.Name] = e
 	}
 	want := map[string]string{
-		"BOOP_INIT_MODE":                   "1",
-		"PR_OWNER":                         "alpha",
-		"PR_REPO":                          "boop",
-		"PR_BASE_REF":                      row.DefaultBranch,
-		"GITHUB_APP_INSTALLATION_ID":       "67890",
-		"BOOP_GITHUB_APP_PRIVATE_KEY_PATH": privateKeyMountPath,
-		"BOOP_TENANT_ID":                   "acme",
-		"BOOP_DASHBOARD_URL":               "http://boop-receiver.dev-tools.svc.cluster.local:8080",
-		"BOOP_JOB_NAME":                    "boop-init-acme-alpha-boop",
+		"BOOP_INIT_MODE":         "1",
+		"PR_OWNER":               "alpha",
+		"PR_REPO":                "boop",
+		"PR_BASE_REF":            row.DefaultBranch,
+		"BOOP_GITHUB_TOKEN_PATH": githubTokenMountPath,
+		"BOOP_TENANT_ID":         "acme",
+		"BOOP_DASHBOARD_URL":     "http://boop-receiver.dev-tools.svc.cluster.local:8080",
+		"BOOP_JOB_NAME":          "boop-init-acme-alpha-boop",
 	}
 	for name, value := range want {
 		e, ok := env[name]
@@ -402,7 +402,7 @@ func TestOnboardTenantRepo_InitJobContract(t *testing.T) {
 			t.Errorf("env %s = %q, want %q", name, e.Value, value)
 		}
 	}
-	for _, name := range []string{"PR_DEFAULT_BRANCH", "PR_NUMBER", "PR_HEAD_SHA", "BOOP_INSTALLATION_TOKEN", "BOOP_LOCAL_INSTALLATION_TOKEN", "GITHUB_APP_PRIVATE_KEY"} {
+	for _, name := range []string{"PR_DEFAULT_BRANCH", "PR_NUMBER", "PR_HEAD_SHA", "BOOP_INSTALLATION_TOKEN", "BOOP_LOCAL_INSTALLATION_TOKEN", "GITHUB_APP_PRIVATE_KEY", "GITHUB_APP_ID", "GITHUB_APP_INSTALLATION_ID", "BOOP_GITHUB_APP_PRIVATE_KEY_PATH"} {
 		if _, ok := env[name]; ok {
 			t.Errorf("unexpected init Job env var %s", name)
 		}
@@ -414,45 +414,53 @@ func TestOnboardTenantRepo_InitJobContract(t *testing.T) {
 		t.Error("BOOP_DASHBOARD_TOKEN is missing or empty")
 	}
 
-	appID, ok := env["GITHUB_APP_ID"]
-	if !ok || appID.ValueFrom == nil || appID.ValueFrom.SecretKeyRef == nil {
-		t.Fatal("GITHUB_APP_ID is not a SecretKeyRef")
-	}
-	appIDRef := appID.ValueFrom.SecretKeyRef
-	if appIDRef.Name != boopSecretsName || appIDRef.Key != "GITHUB_APP_ID" {
-		t.Errorf("GITHUB_APP_ID ref = %s/%s, want %s/GITHUB_APP_ID", appIDRef.Name, appIDRef.Key, boopSecretsName)
-	}
-
-	var keyMount *corev1.VolumeMount
+	// The App private key is no longer mounted anywhere (BOOP-564):
+	// the init Job carries the narrowed installation token as a
+	// 0400 file at githubTokenMountPath, sourced from the per-Job
+	// Secret this submit writes with an ownerReference to the Job.
+	var tokenMount *corev1.VolumeMount
 	for i := range container.VolumeMounts {
-		if container.VolumeMounts[i].Name == privateKeyVolume {
-			keyMount = &container.VolumeMounts[i]
+		if container.VolumeMounts[i].Name == githubTokenVolume {
+			tokenMount = &container.VolumeMounts[i]
 			break
 		}
 	}
-	if keyMount == nil {
-		t.Fatal("init Job has no GitHub App private-key mount")
+	if tokenMount == nil {
+		t.Fatal("init Job has no GitHub token mount")
 	}
-	if keyMount.MountPath != privateKeyMountPath || keyMount.SubPath != "GITHUB_APP_PRIVATE_KEY" || !keyMount.ReadOnly {
-		t.Errorf("private-key mount = %+v, want read-only 0400 SubPath mount at %s", *keyMount, privateKeyMountPath)
+	if tokenMount.MountPath != githubTokenMountPath || tokenMount.SubPath != githubTokenSecretKey || !tokenMount.ReadOnly {
+		t.Errorf("token mount = %+v, want read-only 0400 SubPath mount at %s", *tokenMount, githubTokenMountPath)
+	}
+	for i := range container.VolumeMounts {
+		if container.VolumeMounts[i].Name == "github-app-private-key" {
+			t.Errorf("init Job still mounts the App private key (mount %+v)", container.VolumeMounts[i])
+		}
 	}
 
-	var keyVolume *corev1.Volume
+	var tokenVolume *corev1.Volume
 	for i := range job.Spec.Template.Spec.Volumes {
-		if job.Spec.Template.Spec.Volumes[i].Name == privateKeyVolume {
-			keyVolume = &job.Spec.Template.Spec.Volumes[i]
+		if job.Spec.Template.Spec.Volumes[i].Name == githubTokenVolume {
+			tokenVolume = &job.Spec.Template.Spec.Volumes[i]
 			break
 		}
 	}
-	if keyVolume == nil || keyVolume.Secret == nil {
-		t.Fatal("init Job has no GitHub App private-key Secret volume")
+	if tokenVolume == nil || tokenVolume.Secret == nil {
+		t.Fatal("init Job has no GitHub token Secret volume")
 	}
-	secret := keyVolume.Secret
-	if secret.SecretName != boopSecretsName || secret.DefaultMode == nil || *secret.DefaultMode != secretFileMode {
-		t.Errorf("private-key Secret volume = %+v, want %s with mode 0400", secret, boopSecretsName)
+	secret := tokenVolume.Secret
+	if want := githubTokenSecretName("boop-init-acme-alpha-boop"); secret.SecretName != want {
+		t.Errorf("token Secret volume = %q, want %q", secret.SecretName, want)
 	}
-	if len(secret.Items) != 1 || secret.Items[0].Key != "GITHUB_APP_PRIVATE_KEY" || secret.Items[0].Path != "GITHUB_APP_PRIVATE_KEY" {
-		t.Errorf("private-key Secret items = %+v, want only GITHUB_APP_PRIVATE_KEY", secret.Items)
+	if secret.DefaultMode == nil || *secret.DefaultMode != secretFileMode {
+		t.Errorf("token Secret volume mode = %v, want 0400", secret.DefaultMode)
+	}
+	if len(secret.Items) != 1 || secret.Items[0].Key != githubTokenSecretKey || secret.Items[0].Path != githubTokenSecretKey {
+		t.Errorf("token Secret items = %+v, want only the GITHUB_TOKEN key", secret.Items)
+	}
+	for i := range job.Spec.Template.Spec.Volumes {
+		if job.Spec.Template.Spec.Volumes[i].Name == "github-app-private-key" {
+			t.Errorf("init Job still declares the App private key Secret volume")
+		}
 	}
 }
 
@@ -1093,9 +1101,10 @@ func newCapturingOnboardingHandler(t *testing.T) (*Handler, *fake.Clientset, *by
 			JobImage:        "ghcr.io/qubitquilt/boop-runner:dev",
 			JobTokenSecret:  "test-job-token-secret",
 		},
-		store:  s,
-		kube:   kube,
-		logger: slog.New(slog.NewJSONHandler(buf, nil)),
+		store:          s,
+		kube:           kube,
+		jobTokenMinter: stubJobInstallationToken,
+		logger:         slog.New(slog.NewJSONHandler(buf, nil)),
 	}, kube, buf
 }
 
