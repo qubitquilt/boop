@@ -2,13 +2,8 @@
 
 import { EmptyState, Surface, SurfaceHeaderTitle } from "@boop/ui";
 
-import {
-  LONG_WAIT_MS,
-  QUEUE_ROW_LIMIT,
-  queueEmptyCopy,
-  type QueueRun,
-  type QueueSection,
-} from "../../lib/queue-wait";
+import type { QueueSectionData } from "../../lib/queue-feed";
+import { LONG_WAIT_MS, QUEUE_ROW_LIMIT, queueEmptyCopy, type QueueSection } from "../../lib/queue-wait";
 import { useNow } from "../../lib/use-now";
 import { QueueTable } from "./queue-table";
 
@@ -17,11 +12,6 @@ import { QueueTable } from "./queue-table";
 // waiting" is the question; parked is separate so its reason is never
 // confused with a free-slot wait; running sits last as the contrast
 // that makes the Waited column mean something.
-
-export type QueueSectionData = {
-  runs: QueueRun[];
-  error: string | null;
-};
 
 export type QueueViewProps = {
   queued: QueueSectionData;

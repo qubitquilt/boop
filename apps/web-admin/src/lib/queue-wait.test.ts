@@ -10,8 +10,10 @@ import {
   isLongWait,
   parkReason,
   queueEmptyCopy,
+  queueFeedQuery,
   queueSortKey,
   queueStateLabel,
+  selectQueueRows,
   runningForCell,
   runningForMs,
   waitBehind,
@@ -134,9 +136,37 @@ describe("queue copy", () => {
   });
 });
 
-describe("queue bounds", () => {
-  test("the view is bounded: a bounded feed and a smaller display cap", () => {
-    expect(QUEUE_FEED_LIMIT <= 200).toBe(true);
-    expect(QUEUE_ROW_LIMIT < QUEUE_FEED_LIMIT).toBe(true);
+describe("queue bounds are applied, not just declared", () => {
+  test("the feed request carries the status and the receiver's page limit", () => {
+    const query = queueFeedQuery("queued");
+    expect(query.includes(`status=queued`)).toBe(true);
+    expect(query.includes(`limit=${QUEUE_FEED_LIMIT}`)).toBe(true);
+    expect(query.includes("cursor")).toBe(false);
+    expect(queueFeedQuery("queued", "next-page").includes("cursor=next-page")).toBe(true);
+  });
+
+  test("more rows than the cap still show only the longest waits", () => {
+    // 30 queued runs, one per minute of age. The cap is 25, so the five
+    // newest waits must be dropped and the oldest must survive.
+    const rows = Array.from({ length: 30 }, (_, i) => {
+      const minutes = 60 - i;
+      const stamp = new Date(NOW - minutes * 60_000).toISOString();
+      return run({ id: `run-${i}`, enqueued_at: stamp, status: "queued" });
+    });
+    const selected = selectQueueRows(rows.reverse(), "queued", NOW);
+    expect(selected.length).toBe(QUEUE_ROW_LIMIT);
+    expect(selected[0]?.id).toBe("run-0");
+    expect(selected.some((r) => r.id === "run-24")).toBe(true);
+    expect(selected.some((r) => r.id === "run-25")).toBe(false);
+  });
+
+  test("a section never leaks rows from another status", () => {
+    const rows = [
+      run({ id: "queued-1", status: "queued", enqueued_at: "2026-11-18T11:00:00Z" }),
+      run({ id: "parked-1", status: "parked", enqueued_at: "2026-11-18T10:00:00Z" }),
+    ];
+    expect(JSON.stringify(selectQueueRows(rows, "queued", NOW).map((r) => r.id))).toBe(
+      JSON.stringify(["queued-1"]),
+    );
   });
 });

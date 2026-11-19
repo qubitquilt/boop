@@ -143,10 +143,11 @@ what is stuck, while the runs feed asks what happened.
 
 The page makes three bounded reads of the receiver's cross-tenant runs
 feed (`GET /api/admin/runs`, one per live status) and never queries the
-orchestrator's system tables. Each read takes up to 200 rows, sorts
-them by wait descending, and shows at most 25. The oldest wait leads.
-A failed section says so beside the sections that loaded; it never
-erases them.
+orchestrator's system tables. The feed is newest-first, so each read
+walks up to four 200-row pages to reach older rows before sorting them
+by wait descending and showing at most 25. The oldest wait leads; a
+single page would have cut it off before the sort. A failed section
+says so beside the sections that loaded; it never erases them.
 
 | Section | What it answers                                | Last column  |
 | ------- | ---------------------------------------------- | ------------ |
@@ -169,8 +170,9 @@ the runs list:
 A wait past a display cap paints `tier-followup` amber. It never paints
 red: a queue wait is a ceiling, not a failure, and the cap is a
 presentation threshold in this page, not a platform setting. The cap
-and the row bound are named constants beside the wait helpers, and a
-unit test pins them.
+and the row bound are named constants beside the wait helpers; unit
+tests exercise the row cap with more rows than it allows and the feed
+request with its page limit, rather than only comparing the constants.
 
 On every width the queue is a table, not a card list. Fixed percentage
 tracks and wrapping cells keep it inside its card with no horizontal

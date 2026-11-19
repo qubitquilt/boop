@@ -27,12 +27,41 @@ export type QueueSection = "queued" | "parked" | "running";
 export const LONG_WAIT_MS = 30 * 60 * 1000;
 
 /**
- * Each section is bounded. The receiver feed is capped at 200 rows per
- * status; the queue shows the longest waits from that bounded read
- * rather than every queued run on the platform.
+ * Each section is bounded. The receiver feed is newest-first and caps a
+ * page at 200 rows, so the queue walks up to QUEUE_FEED_PAGES pages to
+ * reach older waits before it sorts, then shows at most QUEUE_ROW_LIMIT
+ * rows. The walk is bounded so a deep queue cannot stall the page; the
+ * bound applies to reads, while the view itself never lists every
+ * queued run on the platform.
  */
 export const QUEUE_FEED_LIMIT = 200;
+export const QUEUE_FEED_PAGES = 4;
 export const QUEUE_ROW_LIMIT = 25;
+
+/** The feed page request for one section. Kept pure so the limit is testable. */
+export function queueFeedQuery(section: QueueSection, cursor?: string | null): string {
+  const qs = new URLSearchParams();
+  qs.set("status", section);
+  qs.set("limit", String(QUEUE_FEED_LIMIT));
+  if (cursor) qs.set("cursor", cursor);
+  return qs.toString();
+}
+
+/**
+ * Sort a section's collected rows by wait descending and apply the
+ * display cap. This is the same path the page uses, so a test with more
+ * rows than the cap proves the cap is applied, not just declared.
+ */
+export function selectQueueRows(
+  runs: readonly QueueRun[],
+  section: QueueSection,
+  now: number,
+): QueueRun[] {
+  return runs
+    .filter((run) => run.status === section)
+    .sort((a, b) => queueSortKey(section, b, now) - queueSortKey(section, a, now))
+    .slice(0, QUEUE_ROW_LIMIT);
+}
 
 /** The operator word for a run with no runner. Never "Unroutable". */
 export const NO_RUNNER_LABEL = "No runner";

@@ -509,6 +509,14 @@ Scenario("the queue shows waiting and running work in separate bounded sections"
     if (!cls.includes("text-tier-followup")) {
       throw new Error(`a long wait is not follow-up amber: ${cls}`);
     }
+    // The assertion claims *only* the long wait is amber, so prove the
+    // short wait next to it is not: a blanket amber rule passes the
+    // positive check alone.
+    const shortWait = page.locator('[data-testid="queue-wait-run-queue-new"] span').first();
+    const shortCls = (await shortWait.getAttribute("class")) ?? "";
+    if (shortCls.includes("text-tier-followup")) {
+      throw new Error(`a short wait is wrongly amber: ${shortCls}`);
+    }
     const runningFor = page.locator('[data-testid="queue-running-for-run-running-1"]');
     const runningCls = (await runningFor.getAttribute("class")) ?? "";
     if (runningCls.includes("text-tier-followup")) {
@@ -543,4 +551,25 @@ Scenario("the queue is a table with no horizontal scroll on a phone", async ({ I
     }
   });
   I.seeNoConsoleErrors();
+});
+
+Scenario("one failed queue section stays visible beside the sections that loaded", async ({ I }) => {
+  await I.setCookie({
+    name: "boop_mock_queue_fail",
+    value: "queued",
+    domain: "localhost",
+    path: "/",
+  });
+  try {
+    await openAdmin(I, "/queue");
+    // The failure is named in its own section, not turned into an empty
+    // queue or a page-wide error.
+    await seeTextLoose(I, "The queued feed could not be read");
+    I.dontSee("No queued runs");
+    I.seeElement('[data-testid="queue-row-run-parked-1"]');
+    I.seeElement('[data-testid="queue-row-run-running-1"]');
+    I.seeNoConsoleErrors();
+  } finally {
+    await I.clearCookie();
+  }
 });
