@@ -377,6 +377,8 @@ func TestBOOP524_TheWireShapeIsPinned(t *testing.T) {
 		Owner:             "acme",
 		Repo:              "boop",
 		PRNumber:          7,
+		AnchorType:        string(store.AnchorTypePR),
+		AnchorRef:         "7",
 		HeadSHA:           "aaaaaaa",
 		PreviousHeadSHA:   "bbbbbbb",
 		BaseRef:           "main",
@@ -418,6 +420,8 @@ func TestBOOP524_TheWireShapeIsPinned(t *testing.T) {
 	}
 	sort.Strings(got)
 	want := []string{
+		"anchor_ref",
+		"anchor_type",
 		"attempt",
 		"base_ref",
 		"cohort_user_id",

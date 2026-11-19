@@ -823,12 +823,16 @@ boop-{facet}-{owner[:10]}-{repo[:10]}-{d10}
 - **The owner and the repo** are truncated to ten characters each.
   The truncation is decoration; uniqueness does not depend on it.
 - **`d10`** is the first ten hex characters of
-  `sha256(tenant | facet | owner | repo | anchor | sha7 | attempt)`,
-  where `anchor` is the pull request the run is about. The digest
-  carries the full values, so two repositories whose names truncate
-  to the same ten characters still get different ids, and two tenants
-  on one GitHub org reviewing the same pull request get different
-  ids.
+  `sha256(tenant | facet | owner | repo | anchor* | sha7 | attempt)`,
+  where `anchor*` is the anchor's hash tokens (BOOP-559). A PR anchor
+  hashes the bare pull request number, exactly as BOOP-522 did, so a
+  redelivery after the anchor model landed still resolves the run the
+  old receiver named. Every other anchor type hashes both `anchor_type`
+  and `anchor_ref`, so a review of a SHA on a pull request and a
+  planning run of the same SHA on a ticket are two runs. The digest
+  carries the full values, so two repositories whose names truncate to
+  the same ten characters still get different ids, and two tenants on
+  one GitHub org reviewing the same pull request get different ids.
 - **The attempt** is 0 for the first run of a head SHA and the next
   number for a re-run. It is the `runs.attempt` column, and it
   replaced the `-r{N}` suffix the old format put in the name.
@@ -842,12 +846,23 @@ repo already produced a review that never ran.
 **Nothing parses a run id.** The coordinates live in columns and in
 the Job's own metadata:
 
-| Where              | What it carries                                                                   |
-| ------------------ | --------------------------------------------------------------------------------- |
-| `runs`             | `owner`, `repo`, `pr_number`, `commit_sha`, `facet`, `attempt`, `tenant_id`       |
-| `runs.workflow_id` | the orchestrator's workflow that owns the run (BOOP-523)                          |
-| Job labels         | `app`, `pr-number`, `sha`, `boop/facet`, `boop/tenant`                            |
-| Job annotations    | `boop/owner`, `boop/repo`, `boop/number`, `boop/sha`, `boop/facet`, `boop/tenant` |
+| Where              | What it carries                                                                                          |
+| ------------------ | -------------------------------------------------------------------------------------------------------- |
+| `runs`             | `owner`, `repo`, `pr_number`, `anchor_type`, `anchor_ref`, `commit_sha`, `facet`, `attempt`, `tenant_id` |
+| `runs.workflow_id` | the orchestrator's workflow that owns the run (BOOP-523)                                                 |
+| Job labels         | `app`, `pr-number`, `sha`, `boop/facet`, `boop/tenant`                                                   |
+| Job annotations    | `boop/owner`, `boop/repo`, `boop/number`, `boop/sha`, `boop/facet`, `boop/tenant`                        |
+
+**The anchor (BOOP-559).** A run names the subject it is about.
+`anchor_type` is a closed list owned by the store — `pr`, `ticket`,
+`branch`, `repo` — and `anchor_ref` names that subject. A review writes
+`pr` and the pull request number, and keeps the number in `pr_number`,
+so every PR-scoped query is unchanged. `pr_number` is nullable: a
+triage, planning or coding run has no pull request yet and skips
+`ensurePR`. The runs-to-prs composite FK stays NOT VALID and MATCH
+SIMPLE, so a NULL number does not make it check and a row with a PR is
+still checked. `GET /api/tenants/{id}/runs` filters to the `review`
+facet by default; `?facet=` is the one override.
 
 The reconciler and the coalescing path read the annotations and the
 label rather than a name prefix, and the active-review check filters

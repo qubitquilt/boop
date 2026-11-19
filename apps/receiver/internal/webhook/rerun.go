@@ -34,7 +34,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -154,21 +153,24 @@ func (h *Handler) rerunPreview(w http.ResponseWriter, r *http.Request, legacyCon
 		preview.Prior.Model = telem.Model
 	}
 	// BOOP-522: the proposed name is the identity the re-run would
-	// take: the same run, with the next attempt for its coordinate.
-	count, err := h.store.CountRunsForCoordinate(r.Context(), prior.TenantID, prior.Owner, prior.Repo, prior.PRNumber, store.FacetOrDefault(prior.Facet))
+	// take: the same run and anchor, with the next attempt for its
+	// coordinate.
+	anchorType, anchorRef := prior.Anchor()
+	count, err := h.countRunsForAnchor(r.Context(), prior.TenantID, prior.Owner, prior.Repo, anchorType, anchorRef, prior.PRNumber, store.FacetOrDefault(prior.Facet))
 	if err != nil {
 		h.logger.Warn("rerun preview count", "run", id, "err", err)
 		http.Error(w, "store error", http.StatusInternalServerError)
 		return
 	}
 	newName := store.BuildJobName(store.JobIdentity{
-		TenantID: prior.TenantID,
-		Facet:    store.FacetOrDefault(prior.Facet),
-		Owner:    prior.Owner,
-		Repo:     prior.Repo,
-		Anchor:   strconv.Itoa(prior.PRNumber),
-		SHA:      prior.CommitSHA,
-		Attempt:  count,
+		TenantID:   prior.TenantID,
+		Facet:      store.FacetOrDefault(prior.Facet),
+		Owner:      prior.Owner,
+		Repo:       prior.Repo,
+		AnchorType: anchorType,
+		AnchorRef:  anchorRef,
+		SHA:        prior.CommitSHA,
+		Attempt:    count,
 	})
 	preview.New = rerunPreviewRun{
 		RunID:   newName,

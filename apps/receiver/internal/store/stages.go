@@ -234,7 +234,8 @@ func (s *Store) ListStuckRuns(ctx context.Context, olderThan time.Duration, limi
 	}
 	cutoff := time.Now().UTC().Add(-olderThan).Format(time.RFC3339Nano)
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, owner, repo, pr_number, commit_sha, base_ref,
+		SELECT id, owner, repo, pr_number,
+			COALESCE(anchor_type, 'pr'), COALESCE(anchor_ref, ''), commit_sha, base_ref,
 			review_number, reason, installation_id, status,
 			started_at, enqueued_at, ended_at, duration_ms, error,
 			failure_class, last_heartbeat_at,

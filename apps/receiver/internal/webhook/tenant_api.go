@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	openapi "github.com/michaelruelas/boop-receiver/internal/api"
@@ -154,6 +155,26 @@ func (h *Handler) TenantRuns(w http.ResponseWriter, r *http.Request) {
 		Owner:    q.Get("owner"),
 		Repo:     q.Get("repo"),
 		Cursor:   q.Get("cursor"),
+		// BOOP-559: this list is about reviews. A planning or
+		// coding run is a different facet and stays out unless
+		// the caller names it explicitly. The default is one
+		// value; ?facet= is the one query parameter that
+		// overrides it.
+		Facet: store.ProfileReview,
+	}
+	if facet := q.Get("facet"); facet != "" {
+		known := false
+		for _, candidate := range store.Facets {
+			if facet == candidate {
+				known = true
+				break
+			}
+		}
+		if !known {
+			writeListParamError(w, "facet", "must be one of: "+strings.Join(store.Facets, ", "))
+			return
+		}
+		f.Facet = facet
 	}
 	if s := q.Get("status"); s != "" {
 		// BOOP-76: validate ?status against the values the
@@ -307,6 +328,8 @@ type TenantRunResponse struct {
 	Owner        string          `json:"owner"`
 	Repo         string          `json:"repo"`
 	PRNumber     int             `json:"pr_number"`
+	AnchorType   string          `json:"anchor_type"`
+	AnchorRef    string          `json:"anchor_ref"`
 	CommitSHA    string          `json:"commit_sha"`
 	ReviewNumber int             `json:"review_number"`
 	Reason       string          `json:"reason,omitempty"`
@@ -339,11 +362,14 @@ type TenantRunResponse struct {
 // member-facing DTO. The telemetry fields zero when the run
 // has no telemetry row yet (a queued/running review).
 func newTenantRunResponse(rt store.RunWithTelemetry) TenantRunResponse {
+	anchorType, anchorRef := rt.Run.Anchor()
 	return TenantRunResponse{
 		ID:           rt.Run.ID,
 		Owner:        rt.Run.Owner,
 		Repo:         rt.Run.Repo,
 		PRNumber:     rt.Run.PRNumber,
+		AnchorType:   anchorType,
+		AnchorRef:    anchorRef,
 		CommitSHA:    rt.Run.CommitSHA,
 		ReviewNumber: rt.Run.ReviewNumber,
 		Reason:       rt.Run.Reason,

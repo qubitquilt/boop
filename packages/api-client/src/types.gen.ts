@@ -2256,6 +2256,17 @@ export interface components {
             /** @description Required; audited. */
             override_reason: string;
         };
+        /**
+         * @description The kind of subject a run is about (BOOP-559). The store owns this closed list.
+         * @enum {string}
+         */
+        AnchorType: "pr" | "ticket" | "branch" | "repo";
+        /**
+         * @description The runner profile whose runs the tenant list shows. Defaults to review (BOOP-559).
+         * @default review
+         * @enum {string}
+         */
+        TenantRunFacetFilter: "review" | "review-autofix" | "triage" | "planning" | "coding" | "coding-foreman" | "learning";
         /** @enum {string} */
         RunStatus: "pending" | "queued" | "running" | "parked" | "succeeded" | "failed" | "canceled";
         /**
@@ -2267,7 +2278,11 @@ export interface components {
             id: string;
             owner: string;
             repo: string;
+            /** @description Absent (0 on the wire) when the run has no pull request. */
             pr_number: number;
+            anchor_type: components["schemas"]["AnchorType"];
+            /** @description The subject's reference: the PR number for a pr anchor. */
+            anchor_ref: string;
             commit_sha: string;
             review_number: number;
             reason?: string;
@@ -3201,7 +3216,11 @@ export interface components {
             id: string;
             owner: string;
             repo: string;
+            /** @description Absent (0 on the wire) when the run has no pull request. */
             pr_number: number;
+            anchor_type: components["schemas"]["AnchorType"];
+            /** @description The subject's reference: the PR number for a pr anchor. */
+            anchor_ref: string;
             commit_sha: string;
             base_ref?: string;
             review_number: number;
@@ -3280,7 +3299,11 @@ export interface components {
             id: string;
             owner: string;
             repo: string;
+            /** @description Absent (0 on the wire) when the run has no pull request. */
             pr_number: number;
+            anchor_type: components["schemas"]["AnchorType"];
+            /** @description The subject's reference: the PR number for a pr anchor. */
+            anchor_ref: string;
             commit_sha: string;
             base_ref?: string;
             review_number: number;
@@ -3330,7 +3353,11 @@ export interface components {
             id: string;
             owner: string;
             repo: string;
+            /** @description Absent (0 on the wire) when the run has no pull request. */
             pr_number: number;
+            anchor_type: components["schemas"]["AnchorType"];
+            /** @description The subject's reference: the PR number for a pr anchor. */
+            anchor_ref: string;
             commit_sha: string;
             base_ref?: string;
             review_number: number;
@@ -4899,6 +4926,8 @@ export interface operations {
             query?: {
                 owner?: string;
                 repo?: string;
+                /** @description The runner profile's runs to list. Defaults to review (BOOP-559); an unknown value is a 400. */
+                facet?: components["schemas"]["TenantRunFacetFilter"];
                 /** @description Tenant words. `waiting` matches queued and parked; wire values stay available for deep links. */
                 status?: components["schemas"]["TenantRunStatusFilter"];
                 /** @description Unparseable or <=0 is a 400 with the field named (BOOP-76). */

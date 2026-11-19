@@ -323,12 +323,13 @@ func buildJob(v templateVars, namespace string) (*batchv1.Job, error) {
 	facet := store.FacetOrDefault(v.Facet)
 	if jobName == "" {
 		jobName = store.BuildJobName(store.JobIdentity{
-			TenantID: v.TenantID,
-			Facet:    facet,
-			Owner:    v.Owner,
-			Repo:     v.Repo,
-			Anchor:   strconv.Itoa(number),
-			SHA:      v.SHA,
+			TenantID:   v.TenantID,
+			Facet:      facet,
+			Owner:      v.Owner,
+			Repo:       v.Repo,
+			AnchorType: string(store.AnchorTypePR),
+			AnchorRef:  strconv.Itoa(number),
+			SHA:        v.SHA,
 		})
 	}
 
