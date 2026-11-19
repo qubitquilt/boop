@@ -106,7 +106,6 @@ export type ProbeMeasurement = {
 
 const RUNTIME_CLASS = "gvisor";
 const NODE_LABEL = "boop.qubitquilt.dev/gvisor=true";
-const PROBE_IMAGE = "ghcr.io/qubitquilt/boop-runner:latest";
 const NAMESPACE = "dev-tools";
 
 /**
@@ -319,6 +318,7 @@ export function nestedContainerVerdict(output: string): CheckVerdict {
 async function runProbe(
   node: string,
   runtimeClass: string | undefined,
+  image: string,
   command: string,
   timeoutSeconds: number,
 ): Promise<ProbeMeasurement> {
@@ -327,18 +327,20 @@ async function runProbe(
     spec: {
       nodeName: node,
       ...(runtimeClass ? { runtimeClassName: runtimeClass } : {}),
-      containers: [{ name: "probe", image: PROBE_IMAGE, command: ["/bin/sh", "-c", command] }],
+      imagePullSecrets: [{ name: "ghcr-pull" }],
+      containers: [{ name: "probe", image, command: ["/bin/sh", "-c", command] }],
       restartPolicy: "Never",
     },
   });
   const created = await kubectlAllowFail([
     "run",
     name,
-    `--image=${PROBE_IMAGE}`,
+    `--image=${image}`,
     `--restart=Never`,
     `--overrides=${overrides}`,
     `--namespace=${NAMESPACE}`,
     "--command",
+    "--",
     "/bin/sh",
     "-c",
     "sleep 3600",
@@ -482,6 +484,12 @@ async function selfTest(repoRoot: string): Promise<number> {
 /** The cluster run. Every check is measured; none of them is assumed. */
 async function runAgainstNode(node: string, outPath: string): Promise<number> {
   const results: CheckResult[] = [];
+  const probeImage = await kubectl([
+    "get", "configmap", "boop-config", "--namespace", NAMESPACE, "-o", "jsonpath={.data.JOB_IMAGE}",
+  ]);
+  if (!probeImage) {
+    throw new Error("boop-config has no JOB_IMAGE for the compatibility probe");
+  }
   const record = (id: number, status: CheckStatus, observed: string, detail?: string) => {
     const check = CHECKS.find((c) => c.id === id);
     results.push({ id, name: check?.name ?? `check ${id}`, status, observed, detail });
@@ -497,7 +505,7 @@ async function runAgainstNode(node: string, outPath: string): Promise<number> {
   } else if (!nodeInfo.output.includes(NODE_LABEL.split("=")[0] ?? "")) {
     record(1, "FAIL", `the node does not carry ${NODE_LABEL}`, nodeInfo.output);
   } else {
-    const probe = await runProbe(node, RUNTIME_CLASS, "true", 60);
+    const probe = await runProbe(node, RUNTIME_CLASS, probeImage, "true", 60);
     if (probe.ok) {
       record(1, "PASS", `a probe pod ran under the ${RUNTIME_CLASS} RuntimeClass on ${node}`);
     } else {
@@ -509,6 +517,7 @@ async function runAgainstNode(node: string, outPath: string): Promise<number> {
   const versions = await runProbe(
     node,
     RUNTIME_CLASS,
+    probeImage,
     "for t in node git python3 go java rustc; do printf '%s ' $t; command -v $t >/dev/null && $t --version 2>&1 | head -1 || echo MISSING; done",
     120,
   );
@@ -520,7 +529,7 @@ async function runAgainstNode(node: string, outPath: string): Promise<number> {
   );
 
   // Check 3: real work.
-  const work = await runProbe(node, RUNTIME_CLASS, WORKLOAD, 300);
+  const work = await runProbe(node, RUNTIME_CLASS, probeImage, WORKLOAD, 300);
   record(3, work.ok ? "PASS" : "FAIL", work.ok ? "a clone, a write and a commit succeeded" : "the workload failed", work.output);
 
   // Check 4: the network. Each service has to answer, and the
@@ -529,6 +538,7 @@ async function runAgainstNode(node: string, outPath: string): Promise<number> {
   const network = await runProbe(
     node,
     RUNTIME_CLASS,
+    probeImage,
     "for h in https://api.github.com https://openrouter.ai; do printf '%s ' \"$h\"; if code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 \"$h\"); then echo \"$code\"; else echo BLOCKED; fi; done; printf 'imds '; if code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://169.254.169.254/latest/meta-data/); then echo \"$code\"; else echo BLOCKED; fi",
     120,
   );
@@ -536,8 +546,8 @@ async function runAgainstNode(node: string, outPath: string): Promise<number> {
   record(4, networkResult.status, networkResult.observed, network.output);
 
   // Check 5: the overhead. The same workload on both runtimes.
-  const underGvisor = await runProbe(node, RUNTIME_CLASS, WORKLOAD, 600);
-  const underRunc = await runProbe(node, undefined, WORKLOAD, 600);
+  const underGvisor = await runProbe(node, RUNTIME_CLASS, probeImage, WORKLOAD, 600);
+  const underRunc = await runProbe(node, undefined, probeImage, WORKLOAD, 600);
   let ratio = 0;
   if (underGvisor.ok && underRunc.ok && underRunc.elapsedMs > 0) {
     ratio = underGvisor.elapsedMs / underRunc.elapsedMs;
@@ -554,6 +564,7 @@ async function runAgainstNode(node: string, outPath: string): Promise<number> {
   const secrets = await runProbe(
     node,
     RUNTIME_CLASS,
+    probeImage,
     "printf 'token-file '; test -r /secrets/tenant-openrouter-api-key && echo READABLE || echo NOT-READABLE; printf 'shell-uid '; id -u",
     120,
   );
@@ -570,8 +581,8 @@ async function runAgainstNode(node: string, outPath: string): Promise<number> {
   // Check 7: the start latency. The ceiling applies to a
   // measurement: a probe that never started measures nothing, and a
   // zero or negative delta is not a measurement that passed.
-  const gvisorStart = await runProbe(node, RUNTIME_CLASS, "true", 120);
-  const runcStart = await runProbe(node, undefined, "true", 120);
+  const gvisorStart = await runProbe(node, RUNTIME_CLASS, probeImage, "true", 120);
+  const runcStart = await runProbe(node, undefined, probeImage, "true", 120);
   const startup = startupVerdict(gvisorStart, runcStart);
   record(
     7,
@@ -587,6 +598,7 @@ async function runAgainstNode(node: string, outPath: string): Promise<number> {
   const setup = await runProbe(
     node,
     RUNTIME_CLASS,
+    probeImage,
     "printf 'kernel '; cat /proc/version 2>/dev/null || echo NONE; printf 'container-runtime '; command -v docker >/dev/null && echo PRESENT || echo ABSENT; printf 'nested '; docker info >/dev/null 2>&1 && echo WORKS || echo FAILS",
     180,
   );
