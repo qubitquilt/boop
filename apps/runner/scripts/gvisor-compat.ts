@@ -143,7 +143,24 @@ const WORKLOAD = [
  * verdict, so a reader never has to infer one from a log.
  */
 export function renderArtifact(results: CheckResult[], meta: { date: string; node: string; runtime: string }): string {
-  const rows = results.map((r) => `| ${r.id} | ${r.name} | ${r.status} | ${r.observed} | ${r.detail ?? ""} |`);
+  // A table cell cannot contain a raw newline. Keep the probe's full
+  // output, but render its line breaks as HTML so Prettier and Markdown
+  // readers see one table row per check.
+  const cell = (value: string) => value
+    .replace(/\|/g, "\\|")
+    .split(/\r?\n/)
+    .map((line) => line.trim().replace(/\s+/g, " "))
+    .join("<br>");
+  const header = ["#", "Check", "Result", "Observed", "Detail"];
+  const tableRows = [
+    header,
+    ...results.map((r) => [String(r.id), cell(r.name), r.status, cell(r.observed), cell(r.detail ?? "")]),
+  ];
+  const widths = header.map((_, column) => Math.max(
+    3,
+    ...tableRows.map((row) => (row[column] ?? "").length),
+  ));
+  const renderRow = (row: string[]) => `| ${row.map((value, column) => value.padEnd(widths[column] ?? 0)).join(" | ")} |`;
   const failures = results.filter((r) => r.status === "FAIL");
   const unverified = results.filter((r) => r.status === "UNVERIFIED");
   return [
@@ -157,9 +174,9 @@ export function renderArtifact(results: CheckResult[], meta: { date: string; nod
     `- **Date:** ${meta.date}`,
     `- **Verdict:** ${failures.length === 0 && unverified.length === 0 ? "PASS" : failures.length > 0 ? "FAIL" : "UNVERIFIED"}`,
     "",
-    "| # | Check | Result | Observed | Detail |",
-    "| --- | --- | --- | --- | --- |",
-    ...rows,
+    renderRow(header),
+    `| ${widths.map((width) => "-".repeat(width)).join(" | ")} |`,
+    ...tableRows.slice(1).map(renderRow),
     "",
     "## The ceilings",
     "",
@@ -429,12 +446,19 @@ async function selfTest(repoRoot: string): Promise<number> {
     runtime: RUNTIME_CLASS,
   });
   for (const check of CHECKS) {
-    if (!artifact.includes(`| ${check.id} | ${check.name} |`)) {
+    const row = new RegExp(`\\| ${check.id}\\s+\\| ${check.name}\\s+\\|`);
+    if (!row.test(artifact)) {
       failures.push(`the artifact has no row for check ${check.id}`);
     }
   }
-  if (!artifact.includes("| # | Check | Result | Observed | Detail |")) {
+  if (!/\| #\s+\| Check\s+\| Result\s+\| Observed\s+\| Detail\s+\|/.test(artifact)) {
     failures.push("the artifact lost its header row");
+  }
+  const multiline = renderArtifact([
+    { id: 1, name: "multiline", status: "FAIL", observed: "measured", detail: "first line\nsecond line" },
+  ], { date: "1970-01-01", node: "self-test", runtime: RUNTIME_CLASS });
+  if (!multiline.includes("first line<br>second line") || multiline.includes("first line\nsecond line")) {
+    failures.push("a multiline detail breaks the artifact's table row");
   }
 
   // The verdicts the checks rest on. A verdict that passes without
