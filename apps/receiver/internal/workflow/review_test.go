@@ -39,9 +39,9 @@ func reviewIntentForTest() webhook.ReviewIntent {
 }
 
 // fakeSubmitEdge models the shared submit service's contract: the first
-// call creates the Job, and a re-run after a crash finds it already
-// there and reports the same accepted outcome. It records the order of
-// the steps the real service owns so the test can assert that step 1
+// call creates the Job and reports "accepted"; a re-run after a crash
+// finds it already there and reports "duplicate". It records the order
+// of the steps the real service owns so the test can assert that step 1
 // delegated rather than rebuilt them.
 type fakeSubmitEdge struct {
 	mu       sync.Mutex
@@ -69,14 +69,17 @@ func (f *fakeSubmitEdge) SubmitIntent(_ context.Context, intent webhook.ReviewIn
 	// step 1 went through the submit edge.
 	f.order = append(f.order, "runs", "lease")
 	name := intent.JobName()
-	if !f.jobs[name] {
+	outcome := "accepted"
+	if f.jobs[name] {
+		outcome = "duplicate"
+	} else {
 		f.jobs[name] = true
 		f.creates++
 		f.order = append(f.order, "job")
 	}
 	return webhook.Submission{
 		JobName:               name,
-		Outcome:               "accepted",
+		Outcome:               outcome,
 		ActiveDeadlineSeconds: f.deadline,
 	}, nil
 }
@@ -287,8 +290,12 @@ func TestBOOP525_AResubmittedStepSeesOneJob(t *testing.T) {
 		if err != nil {
 			t.Fatalf("submit attempt %d: %v", i+1, err)
 		}
-		if sub.Outcome != "accepted" || sub.JobName != intent.JobName() {
-			t.Errorf("submit attempt %d = %+v, want accepted/%s", i+1, sub, intent.JobName())
+		want := "accepted"
+		if i == 1 {
+			want = "duplicate"
+		}
+		if sub.Outcome != want || sub.JobName != intent.JobName() {
+			t.Errorf("submit attempt %d = %+v, want %s/%s", i+1, sub, want, intent.JobName())
 		}
 	}
 	if submit.calls != 2 || submit.creates != 1 {
@@ -382,6 +389,74 @@ func TestBOOP525_TheParkedWorkflowResumesAfterARestart(t *testing.T) {
 	defer secondReconcile.mu.Unlock()
 	if secondReconcile.status != store.StatusFailed || secondReconcile.attempt != store.RunAttemptFailed {
 		t.Errorf("recorded = %q/%q, want failed/failed", secondReconcile.status, secondReconcile.attempt)
+	}
+}
+
+// duplicateSubmitEdge always returns the outcome a crash retry sees:
+// the Job already exists. It isolates the workflow's "duplicate" arm so
+// dropping that arm cannot pass every other workflow test again.
+type duplicateSubmitEdge struct {
+	mu    sync.Mutex
+	calls int
+}
+
+func (d *duplicateSubmitEdge) SubmitIntent(_ context.Context, intent webhook.ReviewIntent) (webhook.Submission, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.calls++
+	return webhook.Submission{
+		JobName:               intent.JobName(),
+		Outcome:               "duplicate",
+		ActiveDeadlineSeconds: 1800,
+	}, nil
+}
+
+// TestBOOP525_ADuplicateOutcomeStillParksAndReconciles drives the whole
+// workflow with a submit edge that reports "duplicate" and asserts the
+// composed path still reaches the receive and the reconcile step.
+func TestBOOP525_ADuplicateOutcomeStillParksAndReconciles(t *testing.T) {
+	ctx := context.Background()
+	dsn, _ := receiverDatabase(t)
+	submit := &duplicateSubmitEdge{}
+	reconcile := newRecordingStore()
+	orchestrator := startReviewOrchestrator(t, dsn, submit, reconcile)
+	defer func() { _ = orchestrator.Shutdown(ctx, 10*time.Second) }()
+
+	intent := reviewIntentForTest()
+	const workflowID = "review-boop525-duplicate-outcome"
+	handle := enqueueReview(t, orchestrator, workflowID, intent)
+
+	deadline := time.Now().Add(20 * time.Second)
+	for time.Now().Before(deadline) {
+		submit.mu.Lock()
+		called := submit.calls
+		submit.mu.Unlock()
+		if called >= 1 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	submit.mu.Lock()
+	if submit.calls != 1 {
+		submit.mu.Unlock()
+		t.Fatalf("the duplicate submit edge was called %d times, want 1", submit.calls)
+	}
+	submit.mu.Unlock()
+
+	if err := dbos.Send(orchestrator.DBOS(), workflowID, "succeeded", TerminalTopic(intent.JobName())); err != nil {
+		t.Fatalf("send the terminal status: %v", err)
+	}
+	outcome, err := handle.GetResult(dbos.WithHandleTimeout(30 * time.Second))
+	if err != nil {
+		t.Fatalf("the workflow did not finish after a duplicate submit: %v", err)
+	}
+	if outcome.RunID != intent.JobName() || outcome.Status != string(store.StatusSucceeded) {
+		t.Errorf("outcome = %+v, want %s/succeeded", outcome, intent.JobName())
+	}
+	reconcile.mu.Lock()
+	defer reconcile.mu.Unlock()
+	if want := []string{"status", "attempt", "clear"}; !equalStrings(reconcile.order, want) {
+		t.Errorf("reconcile order = %v, want %v", reconcile.order, want)
 	}
 }
 

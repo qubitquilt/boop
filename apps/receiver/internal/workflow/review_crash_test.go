@@ -53,7 +53,10 @@ func (c *crashSubmitEdge) SubmitIntent(ctx context.Context, intent webhook.Revie
 		`SELECT EXISTS (SELECT 1 FROM crash_jobs WHERE job_name = $1)`, name).Scan(&exists); err != nil {
 		return webhook.Submission{}, fmt.Errorf("look the job up: %w", err)
 	}
-	if !exists {
+	outcome := "accepted"
+	if exists {
+		outcome = "duplicate"
+	} else {
 		if _, err := c.db.ExecContext(ctx,
 			`INSERT INTO crash_jobs (job_name) VALUES ($1)`, name); err != nil {
 			// A concurrent attempt may win the unique index; that is
@@ -61,12 +64,13 @@ func (c *crashSubmitEdge) SubmitIntent(ctx context.Context, intent webhook.Revie
 			if !strings.Contains(err.Error(), "duplicate key") {
 				return webhook.Submission{}, fmt.Errorf("create the job: %w", err)
 			}
+			outcome = "duplicate"
 		}
 	}
 	if c.crash {
 		os.Exit(boop525CrashExitCode)
 	}
-	return webhook.Submission{JobName: name, Outcome: "accepted", ActiveDeadlineSeconds: 1800}, nil
+	return webhook.Submission{JobName: name, Outcome: outcome, ActiveDeadlineSeconds: 1800}, nil
 }
 
 // noopReviewStore is enough for the child: it dies in step 1 and never
