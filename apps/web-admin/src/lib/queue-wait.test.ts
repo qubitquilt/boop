@@ -30,6 +30,8 @@ function run(patch: Partial<QueueRun> = {}): QueueRun {
     owner: "acme",
     repo: "repo",
     pr_number: 12,
+    anchor_type: "pr",
+    anchor_ref: "12",
     commit_sha: "abc1234",
     review_number: 1,
     installation_id: 1,
