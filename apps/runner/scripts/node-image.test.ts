@@ -8,6 +8,7 @@ import { execFileSync } from "node:child_process";
 import {
   extractChecksumVerification,
   extractDownloads,
+  extractVerifiedFile,
   parseStage,
   readRunnerDockerfile,
 } from "./dockerfile-stage.ts";
@@ -78,10 +79,8 @@ test("the Node stage verifies the file it downloaded", () => {
   assert.ok(archive?.target, "the archive download must write to a file");
   const verification = extractChecksumVerification(stageWithoutCase);
   assert.ok(verification, "the Node stage must verify the archive checksum");
-  assert.ok(
-    verification.includes(archive.target),
-    `the checksum is checked against ${verification}, not against ${archive.target}`,
-  );
+  const verified = extractVerifiedFile(stageWithoutCase);
+  assert.equal(verified, archive.target);
 });
 
 test("the Node stage verifies the checksum the architecture case picked", () => {

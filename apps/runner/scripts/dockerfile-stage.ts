@@ -94,16 +94,16 @@ export function parseStage(dockerfile: string, stageName: string): ParsedStage {
 }
 
 /**
- * Every download the stage makes: for each `curl` command, the URL
- * it fetches and the file it writes to. The URL is the command's
- * first bare argument, or the value of `--url`, so a quoted output
- * target is not mistaken for it; the target is the output option's
- * value, whether it is written as `-o PATH` or attached to a
- * short-option group.
+ * Every download the stage makes whose URL the command names: for
+ * each `curl` command, the URL it fetches and the file it writes
+ * to. The URL is the command's first bare argument, or the value of
+ * `--url`, so a quoted output target is not mistaken for it; the
+ * target is the output option's value, whether it is written as
+ * `-o PATH` or attached to a short-option group.
  *
- * A command whose URL is neither (it names one in a shell variable
- * the stage sets elsewhere) is reported with the URL it carries, so
- * the caller can see that it was not resolved.
+ * A command whose URL comes from a config file (`-K`) names no URL
+ * in the command itself, so it is not reported: there is nothing to
+ * report about where it fetches from.
  */
 export function extractDownloads(stageBody: string): Download[] {
   const downloads: Download[] = [];
@@ -128,6 +128,46 @@ export function extractDownloads(stageBody: string): Download[] {
     if (url !== undefined) downloads.push({ url, target });
   }
   return downloads;
+}
+
+/**
+ * The file a checksum verification checks: the path in the line the
+ * checksum is compared against. The path is a field of that line,
+ * not a substring of it, so a stage that verified `archive.zip.sig`
+ * does not read as verifying `archive.zip`.
+ */
+export function extractVerifiedFile(stageBody: string): string | undefined {
+  const verification = extractChecksumVerification(stageBody);
+  const line = verification?.match(/"([^"]*)"/)?.[1];
+  if (!line) return undefined;
+  const fields = line.trim().split(/\s+/);
+  return fields[fields.length - 1];
+}
+
+/**
+ * The file a grep reads: the path argument of the grep command in a
+ * statement. The pattern comes before it, so the path is the second
+ * bare argument, and the command stops at the pipe that follows it.
+ */
+export function extractGrepFile(statement: string): string | undefined {
+  // The command substitution holds the command; the assignment
+  // around it is not part of it.
+  const command = statement.match(/\$\(([^)]*)\)/)?.[1] ?? statement;
+  const tokens = tokenize(command);
+  const start = tokens.indexOf("grep");
+  if (start < 0) return undefined;
+  const bare: string[] = [];
+  for (let index = start + 1; index < tokens.length; index++) {
+    const token = tokens[index]!;
+    if (token === "\\") continue;
+    if (token === "|" || token === ";" || token === "&&") break;
+    if (token.startsWith("-") && token.length > 1) {
+      if (takesValue(token)) index++;
+      continue;
+    }
+    bare.push(unquote(token));
+  }
+  return bare[1];
 }
 
 /**

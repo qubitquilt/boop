@@ -7,6 +7,8 @@ import { execFileSync } from "node:child_process";
 
 import {
   extractAssignment,
+  extractGrepFile,
+  extractVerifiedFile,
   extractChecksumVerification,
   extractDownloads,
   parseStage,
@@ -79,10 +81,8 @@ test("the bun stage verifies the file it downloaded", () => {
   assert.ok(archive?.target, "the archive download must write to a file");
   const verification = extractChecksumVerification(stageWithoutCase);
   assert.ok(verification, "the bun stage must verify the archive checksum");
-  assert.ok(
-    verification.includes(archive.target),
-    `the checksum is checked against ${verification}, not against ${archive.target}`,
-  );
+  const verified = extractVerifiedFile(stageWithoutCase);
+  assert.equal(verified, archive.target);
 });
 
 test("the bun stage reads the sums file it downloaded", () => {
@@ -92,10 +92,7 @@ test("the bun stage reads the sums file it downloaded", () => {
   assert.ok(sums?.target, "the sums download must write to a file");
   const expected = extractAssignment(stageWithoutCase, "BUN_SHA");
   assert.ok(expected, "the bun stage must derive the expected checksum");
-  assert.ok(
-    expected.includes(sums.target),
-    `the checksum lookup reads ${expected}, not ${sums.target}`,
-  );
+  assert.equal(extractGrepFile(expected), sums.target);
 });
 
 test("the bun stage looks up the checksum of the asset the case picked", () => {
