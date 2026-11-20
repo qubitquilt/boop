@@ -64,3 +64,40 @@ export function extractArchitectureCase(stageBody: string): string {
 export function withoutArchitectureCase(stageBody: string, architectureCase: string): string {
   return stageBody.replace(architectureCase, "");
 }
+
+/**
+ * The URL a stage's download command fetches: the first quoted
+ * string in the statement that runs `curl`. Pinning the URL rather
+ * than the line keeps the check honest when the URL is hard-coded
+ * and the variable only appears somewhere else in the command, and
+ * it survives a wrapped command.
+ */
+export function downloadUrl(stageBody: string): string | undefined {
+  // `curl` as a command: at the start of a line, after a `;`, or
+  // right after `RUN`. Not the word inside another command's
+  // arguments.
+  const match = stageBody.match(/(?:^|[;]\s*|\bRUN\s+)[ \t]*curl\b/m);
+  if (!match || match.index === undefined) return undefined;
+  const rest = stageBody.slice(match.index + match[0].length - "curl".length);
+  const end = rest.indexOf(";");
+  const command = end < 0 ? rest : rest.slice(0, end);
+  return command.match(/"([^"]+)"/)?.[1];
+}
+
+/**
+ * The statement that verifies a downloaded archive's checksum: the
+ * text up to `sha256sum -c -`. Matching the statement rather than
+ * the line keeps the check honest when the command is wrapped.
+ */
+export function checksumVerification(stageBody: string): string | undefined {
+  return stageBody.match(/[^;]*sha256sum -c -/)?.[0].trim();
+}
+
+/**
+ * The statement that assigns a variable: the text up to the next
+ * `;`. A check on the assignment does not depend on how the command
+ * is wrapped.
+ */
+export function assignment(stageBody: string, variable: string): string | undefined {
+  return stageBody.match(new RegExp(`[^;]*\\b${variable}=[^;]*`))?.[0].trim();
+}

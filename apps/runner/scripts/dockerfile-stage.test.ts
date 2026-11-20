@@ -9,6 +9,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  assignment,
+  checksumVerification,
+  downloadUrl,
   extractArchitectureCase,
   extractStageBody,
   readRunnerDockerfile,
@@ -27,6 +30,15 @@ RUN set -eux; \\
     curl -fsSL "https://example.invalid/\${ASSET}.zip" -o /tmp/a.zip
 FROM scratch AS second
 RUN echo second
+`;
+
+// A stage that downloads, verifies and unpacks the way the bun and
+// node stages do, with the checksum derived from the asset.
+const VERIFYING = `RUN set -eux; \\
+    curl -fsSL "https://example.invalid/\${ASSET}.zip" -o /tmp/a.zip; \\
+    SHA="\$(grep -m1 " \${ASSET}\\.zip\$" /tmp/SHASUMS256.txt | cut -d" " -f1)"; \\
+    echo "\${SHA}  /tmp/a.zip" | sha256sum -c -; \\
+    mkdir -p /out
 `;
 
 test("a stage body stops at the next FROM", () => {
@@ -73,4 +85,44 @@ test("the runner Dockerfile parses", () => {
   const dockerfile = readRunnerDockerfile();
   assert.match(dockerfile, /^FROM .+ AS bun$/m);
   assert.match(dockerfile, /^FROM .+ AS node$/m);
+});
+
+test("the download URL is the quoted URL of the curl command", () => {
+  const body = extractStageBody(DOCKERFILE, "first");
+  assert.equal(downloadUrl(body), "https://example.invalid/${ASSET}.zip");
+});
+
+test("the download URL is found when the command is wrapped", () => {
+  const wrapped = 'RUN curl -fsSL \\\n    "https://example.invalid/${ASSET}.zip" \\\n    -o /tmp/a.zip; \\\n    echo done\n';
+  assert.equal(downloadUrl(wrapped), "https://example.invalid/${ASSET}.zip");
+});
+
+test("a hard-coded URL with the variable elsewhere is not the asset URL", () => {
+  const hardCoded = 'RUN curl -fsSL "https://example.invalid/fixed.zip" -o "/tmp/${ASSET}.zip"; \\\n    echo done\n';
+  assert.equal(downloadUrl(hardCoded), "https://example.invalid/fixed.zip");
+});
+
+test("the checksum verification is the statement that runs sha256sum", () => {
+  const verification = checksumVerification(VERIFYING);
+  assert.ok(verification);
+  assert.match(verification, /sha256sum -c -/);
+  assert.match(verification, /\$\{SHA\}/);
+});
+
+test("the checksum verification is found when the command is wrapped", () => {
+  const wrapped = 'RUN echo "${SHA}  /tmp/a.zip" \\\n    | sha256sum -c -; \\\n    echo done\n';
+  const verification = checksumVerification(wrapped);
+  assert.ok(verification);
+  assert.match(verification, /\$\{SHA\}/);
+});
+
+test("an assignment is the statement that sets the variable", () => {
+  const value = assignment(VERIFYING, "SHA");
+  assert.ok(value);
+  assert.match(value, /\$\{ASSET\}/);
+  assert.doesNotMatch(value, /sha256sum/);
+});
+
+test("a missing assignment is undefined", () => {
+  assert.equal(assignment(VERIFYING, "NOPE"), undefined);
 });

@@ -6,6 +6,9 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 
 import {
+  assignment,
+  checksumVerification,
+  downloadUrl,
   extractArchitectureCase,
   extractStageBody,
   readRunnerDockerfile,
@@ -53,9 +56,23 @@ test("the bun stage assigns the asset only inside the architecture case", () => 
 });
 
 test("the bun stage downloads the asset the architecture case picked", () => {
-  // The other half of the same gap: the download must consume
-  // ${BUN_ASSET}. A stage that kept the variable out of the curl
-  // URL, or stopped downloading it, would fetch the wrong archive
-  // while the mapping assertions above still passed.
-  assert.match(consumer, /curl [^\n]*\$\{BUN_ASSET\}/);
+  // The download URL must name the variable, not merely share a
+  // line with it: a hard-coded URL with the variable somewhere else
+  // in the command would fetch the wrong archive while every
+  // mapping assertion above still passed.
+  const url = downloadUrl(consumer);
+  assert.ok(url, "the bun stage must download a quoted URL");
+  assert.match(url, /\$\{BUN_ASSET\}/);
+});
+
+test("the bun stage verifies the checksum of the asset the architecture case picked", () => {
+  // The expected checksum comes out of the release's own checksum
+  // file, selected by the asset the case block picked, and the
+  // download is verified against it.
+  const expected = assignment(consumer, "BUN_SHA");
+  assert.ok(expected, "the bun stage must derive the expected checksum");
+  assert.match(expected, /\$\{BUN_ASSET\}/);
+  const verification = checksumVerification(consumer);
+  assert.ok(verification, "the bun stage must verify the archive checksum");
+  assert.match(verification, /\$\{BUN_SHA\}/);
 });

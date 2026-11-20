@@ -5,7 +5,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 
-import { extractArchitectureCase, extractStageBody, readRunnerDockerfile, withoutArchitectureCase } from "./dockerfile-stage.ts";
+import {
+  checksumVerification,
+  downloadUrl,
+  extractArchitectureCase,
+  extractStageBody,
+  readRunnerDockerfile,
+  withoutArchitectureCase,
+} from "./dockerfile-stage.ts";
 
 const dockerfile = readRunnerDockerfile();
 const nodeStage = extractStageBody(dockerfile, "node");
@@ -61,14 +68,20 @@ test("the Node stage assigns the architecture only inside the architecture case"
 });
 
 test("the Node stage downloads the archive the architecture case picked", () => {
-  // The download must consume ${NODE_ARCH}: a stage that kept the
-  // variable out of the URL would fetch the wrong archive while the
-  // mapping assertions above still passed.
-  assert.match(consumer, /curl [^\n]*\$\{NODE_ARCH\}/);
+  // The download URL must name the variable, not merely share a
+  // line with it: a hard-coded URL with the variable somewhere else
+  // in the command would fetch the wrong archive while every
+  // mapping assertion above still passed.
+  const url = downloadUrl(consumer);
+  assert.ok(url, "the Node stage must download a quoted URL");
+  assert.match(url, /\$\{NODE_ARCH\}/);
 });
 
 test("the Node stage verifies the checksum the architecture case picked", () => {
-  // And the checksum line must consume ${NODE_SHA}: a stage that
-  // verified a hard-coded checksum would accept the wrong archive.
-  assert.match(consumer, /\$\{NODE_SHA\}[^\n]*sha256sum -c/);
+  // And the checksum that gets verified must be the one the case
+  // block picked: a stage that verified a hard-coded checksum would
+  // accept the wrong archive.
+  const verification = checksumVerification(consumer);
+  assert.ok(verification, "the Node stage must verify the archive checksum");
+  assert.match(verification, /\$\{NODE_SHA\}/);
 });
