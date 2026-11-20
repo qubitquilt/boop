@@ -39,6 +39,12 @@ test("a missing stage fails loudly", () => {
   assert.throws(() => extractStageBody(DOCKERFILE, "nope"), /the nope image stage must exist/);
 });
 
+test("a stage name is matched literally, not as a regex", () => {
+  // `fir.t` is a valid regex that matches "first"; escaped, it must
+  // not select a stage nobody asked for.
+  assert.throws(() => extractStageBody(DOCKERFILE, "fir.t"), /the fir\.t image stage must exist/);
+});
+
 test("continuations are unfolded, CRLF included", () => {
   assert.equal(unfoldContinuations("RUN a; \\\n    b"), "RUN a; \n    b");
   assert.equal(unfoldContinuations("RUN a; \\\r\n    b"), "RUN a; \n    b");

@@ -23,12 +23,24 @@ export function unfoldContinuations(source: string): string {
 }
 
 /**
+ * Escapes the regex metacharacters in a stage name, so the name is
+ * matched literally: a stage called `bun.base` must not match
+ * `bunXbase`, and a name that is a valid regex must not select a
+ * stage nobody asked for.
+ */
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
  * The body of a named build stage, with continuations unfolded.
  * Fails loudly when the stage is gone: a renamed stage must not
  * degrade into a test that quietly asserts on an empty match.
  */
 export function extractStageBody(dockerfile: string, stageName: string): string {
-  const stage = dockerfile.match(new RegExp(`^FROM .+ AS ${stageName}\n([\\s\\S]*?)(?=^FROM )`, "m"))?.[1];
+  const stage = dockerfile.match(
+    new RegExp(`^FROM .+ AS ${escapeRegExp(stageName)}\n([\\s\\S]*?)(?=^FROM )`, "m"),
+  )?.[1];
   assert.ok(stage, `the ${stageName} image stage must exist`);
   return unfoldContinuations(stage);
 }

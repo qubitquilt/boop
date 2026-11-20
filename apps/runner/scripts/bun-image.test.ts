@@ -53,8 +53,9 @@ test("the bun stage assigns the asset only inside the architecture case", () => 
 });
 
 test("the bun stage downloads the asset the architecture case picked", () => {
-  // The other half of the same gap: a stage that stopped consuming
-  // ${BUN_ASSET} would download a hard-coded asset while the
-  // mapping assertions above still passed.
-  assert.match(consumer, /\$\{BUN_ASSET\}/);
+  // The other half of the same gap: the download must consume
+  // ${BUN_ASSET}. A stage that kept the variable out of the curl
+  // URL, or stopped downloading it, would fetch the wrong archive
+  // while the mapping assertions above still passed.
+  assert.match(consumer, /curl [^\n]*\$\{BUN_ASSET\}/);
 });
