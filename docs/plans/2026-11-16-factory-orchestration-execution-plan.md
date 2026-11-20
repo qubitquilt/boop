@@ -156,10 +156,11 @@ criterion ran, not when its code merged.
 BOOP-568 is `done`, and its dated artifact is
 `docs/references/2026-11-19-gvisor-compat-results.md`. The measured
 verdict is **FAIL**, which is a valid script output, not a tooling
-failure: every probe pod stayed in `ContainerCreating` because
-`gvisor_sentry` aborts with `unsupported host page size`. The cluster's
-arm64 nodes run a 16K-page kernel; gVisor's arm64 build supports 4K and
-64K. The install was rolled back, the node label removed, and
+failure: every probe pod stayed in `ContainerCreating`, because no node
+accepts the shim. The cluster's arm64 nodes run a 16K-page kernel
+(`getconf PAGE_SIZE` reports 16384 there, 4096 on the x86-64 node);
+gVisor's arm64 build supports 4K and 64K granules, so the shim aborts at
+startup. The install was rolled back, the node label removed, and
 `BOOP_RUNNER_ISOLATION` stays `0`.
 
 BOOP-566 and BOOP-567 therefore stay `in-progress`. BOOP-567's code
