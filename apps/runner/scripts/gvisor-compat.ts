@@ -358,11 +358,22 @@ export function preambleFailures(subject: string, text: string): string[] {
  * boundary not holding under gVisor is a failure, not a gap.
  */
 export function secretsVerdict(probeOk: boolean, output: string): CheckVerdict {
-  const readable = /token-file\s*READABLE/i.test(output);
   if (!probeOk) {
-    return { status: "UNVERIFIED", observed: "the pod's shell could not read the per-Job token file" };
+    return {
+      status: "UNVERIFIED",
+      observed: "the probe did not run: the token file was never read",
+    };
   }
-  if (readable) {
+  const marker = output.match(/token-file\s+(READABLE|NOT-READABLE)/i)?.[1]?.toUpperCase();
+  if (!marker) {
+    // The probe ran and said nothing about the token file. A PASS
+    // here would be one nobody earned.
+    return {
+      status: "UNVERIFIED",
+      observed: "the probe did not report whether the token file was readable",
+    };
+  }
+  if (marker === "READABLE") {
     return {
       status: "FAIL",
       observed: "the pod's shell CAN read the per-Job token file: the credential boundary does not hold under gVisor",

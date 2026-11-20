@@ -175,6 +175,7 @@ describe("secretsVerdict", () => {
   it("cannot measure when the probe did not run", () => {
     const verdict = secretsVerdict(false, "");
     assert.equal(verdict.status, "UNVERIFIED");
+    assert.match(verdict.observed, /did not run/);
   });
 
   it("cannot measure when the probe did not run, even if it reported a readable token", () => {
@@ -182,6 +183,21 @@ describe("secretsVerdict", () => {
     // never record a FAIL, whatever its output says.
     const verdict = secretsVerdict(false, "token-file READABLE");
     assert.equal(verdict.status, "UNVERIFIED");
+  });
+
+  it("cannot measure when the probe reported nothing about the token file", () => {
+    // The probe ran and said nothing useful. A PASS here would be
+    // one nobody earned.
+    const verdict = secretsVerdict(true, "shell-uid 0");
+    assert.equal(verdict.status, "UNVERIFIED");
+    assert.match(verdict.observed, /did not report/);
+  });
+
+  it("does not claim a reading it never took", () => {
+    // The probe that did not run never read the token file, so the
+    // verdict must not say the shell could not read it.
+    const verdict = secretsVerdict(false, "");
+    assert.doesNotMatch(verdict.observed, /could not read/);
   });
 });
 

@@ -236,10 +236,10 @@ removed. The flag ships off.
 
 The ceiling above is stated, not met: the overhead and the start
 latency were never measured, because no pod ran under the sandbox.
-The record marks those rows FAIL, because a check that produced no
-measurement did not pass, and their detail says the comparison was
-never taken. The two numbers stay open until a node with 4K pages
-runs the compatibility script.
+The record marks the overhead row FAIL, because a check that produced
+no measurement did not pass, and the start-latency row UNVERIFIED;
+both details say the comparison was never taken. The two numbers
+stay open until a node with 4K pages runs the compatibility script.
 
 ## Cluster surfaces
 
