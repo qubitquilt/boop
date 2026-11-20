@@ -82,12 +82,12 @@ test("removing the case block leaves the consumer", () => {
   assert.doesNotMatch(consumer, /ASSET="asset-amd64"/);
 });
 
-test("a parsed stage carries the body, the case and the consumer", () => {
+test("a parsed stage carries the body, the case and the rest of the stage", () => {
   const parsed = parseStage(DOCKERFILE, "first");
   assert.match(parsed.body, /ASSET="asset-amd64"/);
   assert.match(parsed.architectureCase, /^case /);
-  assert.match(parsed.consumer, /\$\{ASSET\}/);
-  assert.doesNotMatch(parsed.consumer, /ASSET="asset-amd64"/);
+  assert.match(parsed.stageWithoutCase, /\$\{ASSET\}/);
+  assert.doesNotMatch(parsed.stageWithoutCase, /ASSET="asset-amd64"/);
 });
 
 test("the runner Dockerfile parses", () => {

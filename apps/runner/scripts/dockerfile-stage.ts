@@ -15,8 +15,8 @@ export interface ParsedStage {
   body: string;
   /** The architecture `case` block inside the body. */
   architectureCase: string;
-  /** The stage without the case block: what the build does with the asset. */
-  consumer: string;
+  /** The stage body with the case block removed: what uses the asset. */
+  stageWithoutCase: string;
 }
 
 /** One `curl` command: what it fetches, and where it puts it. */
@@ -90,7 +90,7 @@ export function withoutArchitectureCase(stageBody: string, architectureCase: str
 export function parseStage(dockerfile: string, stageName: string): ParsedStage {
   const body = extractStageBody(dockerfile, stageName);
   const architectureCase = extractArchitectureCase(body);
-  return { body, architectureCase, consumer: withoutArchitectureCase(body, architectureCase) };
+  return { body, architectureCase, stageWithoutCase: withoutArchitectureCase(body, architectureCase) };
 }
 
 /**

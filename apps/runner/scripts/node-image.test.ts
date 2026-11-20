@@ -12,7 +12,7 @@ import {
   readRunnerDockerfile,
 } from "./dockerfile-stage.ts";
 
-const { body: nodeStage, architectureCase, consumer } = parseStage(readRunnerDockerfile(), "node");
+const { body: nodeStage, architectureCase, stageWithoutCase } = parseStage(readRunnerDockerfile(), "node");
 
 function argument(name: string): string {
   const value = nodeStage.match(new RegExp(`^ARG ${name}=(.+)$`, "m"))?.[1];
@@ -56,8 +56,8 @@ test("the Node stage assigns the architecture only inside the architecture case"
   // that reassigned them afterwards would download the wrong archive
   // while every mapping assertion above still passed, so nothing
   // outside the case block may assign them.
-  assert.doesNotMatch(consumer, /\bNODE_ARCH\s*=/);
-  assert.doesNotMatch(consumer, /\bNODE_SHA\s*=/);
+  assert.doesNotMatch(stageWithoutCase, /\bNODE_ARCH\s*=/);
+  assert.doesNotMatch(stageWithoutCase, /\bNODE_SHA\s*=/);
 });
 
 test("the Node stage downloads the archive the architecture case picked", () => {
@@ -65,7 +65,7 @@ test("the Node stage downloads the archive the architecture case picked", () => 
   // line with it: a hard-coded URL with the variable somewhere else
   // in the command would fetch the wrong archive while every
   // mapping assertion above still passed.
-  const archive = extractDownloads(consumer).find((d) => d.url.includes("${NODE_ARCH}"));
+  const archive = extractDownloads(stageWithoutCase).find((d) => d.url.includes("${NODE_ARCH}"));
   assert.ok(archive, "the Node stage must download the archive the case picked");
   assert.match(archive.url, /\$\{NODE_ARCH\}/);
 });
@@ -74,9 +74,9 @@ test("the Node stage verifies the file it downloaded", () => {
   // The file the checksum is checked against has to be the file the
   // archive was written to. A stage that verified some other file
   // would report OK for an archive nobody checked.
-  const archive = extractDownloads(consumer).find((d) => d.url.includes("${NODE_ARCH}"));
+  const archive = extractDownloads(stageWithoutCase).find((d) => d.url.includes("${NODE_ARCH}"));
   assert.ok(archive?.target, "the archive download must write to a file");
-  const verification = extractChecksumVerification(consumer);
+  const verification = extractChecksumVerification(stageWithoutCase);
   assert.ok(verification, "the Node stage must verify the archive checksum");
   assert.ok(
     verification.includes(archive.target),
@@ -88,7 +88,7 @@ test("the Node stage verifies the checksum the architecture case picked", () => 
   // And the checksum that gets verified must be the one the case
   // block picked: a stage that verified a hard-coded checksum would
   // accept the wrong archive.
-  const verification = extractChecksumVerification(consumer);
+  const verification = extractChecksumVerification(stageWithoutCase);
   assert.ok(verification, "the Node stage must verify the archive checksum");
   assert.match(verification, /\$\{NODE_SHA\}/);
 });
