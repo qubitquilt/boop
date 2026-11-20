@@ -7,7 +7,7 @@ import { execFileSync } from "node:child_process";
 
 import {
   extractChecksumVerification,
-  extractDownloadUrls,
+  extractDownloads,
   parseStage,
   readRunnerDockerfile,
 } from "./dockerfile-stage.ts";
@@ -65,9 +65,23 @@ test("the Node stage downloads the archive the architecture case picked", () => 
   // line with it: a hard-coded URL with the variable somewhere else
   // in the command would fetch the wrong archive while every
   // mapping assertion above still passed.
-  const archives = extractDownloadUrls(consumer).filter((url) => url.includes(".tar."));
-  assert.equal(archives.length, 1, "the Node stage must download exactly one archive");
-  assert.match(archives[0]!, /\$\{NODE_ARCH\}/);
+  const archive = extractDownloads(consumer).find((d) => d.url.includes("${NODE_ARCH}"));
+  assert.ok(archive, "the Node stage must download the archive the case picked");
+  assert.match(archive.url, /\$\{NODE_ARCH\}/);
+});
+
+test("the Node stage verifies the file it downloaded", () => {
+  // The file the checksum is checked against has to be the file the
+  // archive was written to. A stage that verified some other file
+  // would report OK for an archive nobody checked.
+  const archive = extractDownloads(consumer).find((d) => d.url.includes("${NODE_ARCH}"));
+  assert.ok(archive?.target, "the archive download must write to a file");
+  const verification = extractChecksumVerification(consumer);
+  assert.ok(verification, "the Node stage must verify the archive checksum");
+  assert.ok(
+    verification.includes(archive.target),
+    `the checksum is checked against ${verification}, not against ${archive.target}`,
+  );
 });
 
 test("the Node stage verifies the checksum the architecture case picked", () => {

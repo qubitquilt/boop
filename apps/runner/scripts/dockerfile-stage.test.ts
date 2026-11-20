@@ -12,7 +12,7 @@ import {
   extractArchitectureCase,
   extractAssignment,
   extractChecksumVerification,
-  extractDownloadUrls,
+  extractDownloads,
   extractStageBody,
   parseStage,
   readRunnerDockerfile,
@@ -98,32 +98,68 @@ test("the runner Dockerfile parses", () => {
 
 test("the download URL is the quoted URL of the curl command", () => {
   const body = extractStageBody(DOCKERFILE, "first");
-  assert.deepEqual(extractDownloadUrls(body), ["https://example.invalid/${ASSET}.zip"]);
+  assert.deepEqual(extractDownloads(body), [
+    { url: "https://example.invalid/${ASSET}.zip", target: "/tmp/a.zip" },
+  ]);
 });
 
 test("the download URL is found when the command is wrapped", () => {
   const wrapped = 'RUN curl -fsSL \\\n    "https://example.invalid/${ASSET}.zip" \\\n    -o /tmp/a.zip; \\\n    echo done\n';
-  assert.deepEqual(extractDownloadUrls(wrapped), ["https://example.invalid/${ASSET}.zip"]);
+  assert.deepEqual(extractDownloads(wrapped), [
+    { url: "https://example.invalid/${ASSET}.zip", target: "/tmp/a.zip" },
+  ]);
 });
 
 test("a hard-coded URL with the variable elsewhere is not the asset URL", () => {
   const hardCoded = 'RUN curl -fsSL "https://example.invalid/fixed.zip" -o "/tmp/${ASSET}.zip"; \\\n    echo done\n';
-  assert.deepEqual(extractDownloadUrls(hardCoded), ["https://example.invalid/fixed.zip"]);
+  assert.deepEqual(extractDownloads(hardCoded), [
+    { url: "https://example.invalid/fixed.zip", target: "/tmp/${ASSET}.zip" },
+  ]);
 });
 
-test("every download URL is listed, in any order", () => {
+test("a quoted download target is not reported as the URL", () => {
+  const quoted = 'RUN curl -fsSL -o "/tmp/${ASSET}.zip" "https://example.invalid/${ASSET}.zip"\n';
+  assert.deepEqual(extractDownloads(quoted), [
+    { url: "https://example.invalid/${ASSET}.zip", target: "/tmp/${ASSET}.zip" },
+  ]);
+});
+
+test("a quoted header is not reported as the URL", () => {
+  const headed = 'RUN curl -fsSL -H "Authorization: token" "https://example.invalid/a.zip"\n';
+  assert.deepEqual(extractDownloads(headed), [
+    { url: "https://example.invalid/a.zip", target: undefined },
+  ]);
+});
+
+test("a short-option group that writes the file is read as the target", () => {
+  const combined = 'RUN curl -fsSLo /tmp/node.tar.xz "https://example.invalid/node.tar.xz"\n';
+  assert.deepEqual(extractDownloads(combined), [
+    { url: "https://example.invalid/node.tar.xz", target: "/tmp/node.tar.xz" },
+  ]);
+});
+
+test("every download is listed, in any order", () => {
   // A stage that downloads an archive and a checksum file has two
-  // URLs, and which one comes first is not a property worth
+  // downloads, and which one comes first is not a property worth
   // pinning.
   const two = 'RUN curl -fsSL "https://example.invalid/${ASSET}.zip" -o /tmp/a.zip; \\\n    curl -fsSL "https://example.invalid/SHASUMS256.txt" -o /tmp/sums.txt; \\\n    echo done\n';
-  assert.deepEqual(extractDownloadUrls(two), [
-    "https://example.invalid/${ASSET}.zip",
-    "https://example.invalid/SHASUMS256.txt",
+  assert.deepEqual(extractDownloads(two), [
+    { url: "https://example.invalid/${ASSET}.zip", target: "/tmp/a.zip" },
+    { url: "https://example.invalid/SHASUMS256.txt", target: "/tmp/sums.txt" },
   ]);
   const reversed = 'RUN curl -fsSL "https://example.invalid/SHASUMS256.txt" -o /tmp/sums.txt; \\\n    curl -fsSL "https://example.invalid/${ASSET}.zip" -o /tmp/a.zip; \\\n    echo done\n';
-  assert.deepEqual(extractDownloadUrls(reversed), [
-    "https://example.invalid/SHASUMS256.txt",
-    "https://example.invalid/${ASSET}.zip",
+  assert.deepEqual(extractDownloads(reversed), [
+    { url: "https://example.invalid/SHASUMS256.txt", target: "/tmp/sums.txt" },
+    { url: "https://example.invalid/${ASSET}.zip", target: "/tmp/a.zip" },
+  ]);
+});
+
+test("a download does not take a URL from a later statement", () => {
+  // The statement is bounded at its `;`: a command without a URL of
+  // its own must not borrow the next command's.
+  const text = 'RUN curl -o /tmp/a.zip; \\\n    curl -fsSL "https://example.invalid/b.zip" -o /tmp/b.zip\n';
+  assert.deepEqual(extractDownloads(text), [
+    { url: "https://example.invalid/b.zip", target: "/tmp/b.zip" },
   ]);
 });
 

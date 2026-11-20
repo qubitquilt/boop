@@ -19,6 +19,14 @@ export interface ParsedStage {
   consumer: string;
 }
 
+/** One `curl` command: what it fetches, and where it puts it. */
+export interface Download {
+  /** The URL the command fetches. */
+  url: string;
+  /** The file the command writes to, when it has an output target. */
+  target?: string;
+}
+
 /** The runner Dockerfile that ships beside this script. */
 export function readRunnerDockerfile(): string {
   return readFileSync(new URL("../Dockerfile", import.meta.url), "utf8");
@@ -86,26 +94,33 @@ export function parseStage(dockerfile: string, stageName: string): ParsedStage {
 }
 
 /**
- * Every URL the stage's `curl` commands fetch: the quoted string
- * of each command that runs curl. The list, not the first entry:
- * a stage that downloads an archive and a checksum file has two,
- * and which one comes first is not a property worth pinning.
+ * Every download the stage makes: for each `curl` command, the URL
+ * it fetches and the file it writes to. The URL is the command's
+ * first bare argument, so a quoted output target is not mistaken
+ * for it; the target is the output option's value, whether it is
+ * written as `-o PATH` or attached to a short-option group.
  */
-export function extractDownloadUrls(stageBody: string): string[] {
-  const urls: string[] = [];
-  // `curl` as a command: at the start of a line, after a `;`, or
-  // right after `RUN`. Not the word inside another command's
-  // arguments.
-  const command = /(^|[;]\s*|\bRUN\s+)[ \t]*curl\b/gm;
-  for (const match of stageBody.matchAll(command)) {
-    const start = (match.index ?? 0) + match[0].length - "curl".length;
-    const rest = stageBody.slice(start);
-    const end = rest.indexOf(";");
-    const statement = end < 0 ? rest : rest.slice(0, end);
-    const url = statement.match(/"([^"]+)"/)?.[1];
-    if (url) urls.push(url);
+export function extractDownloads(stageBody: string): Download[] {
+  const downloads: Download[] = [];
+  for (const statement of curlStatements(stageBody)) {
+    const tokens = tokenize(statement);
+    let url: string | undefined;
+    let target: string | undefined;
+    for (let index = 1; index < tokens.length; index++) {
+      const token = tokens[index]!;
+      if (token === "\\") continue; // a continuation marker, not an argument
+      if (token.startsWith("-") && token.length > 1) {
+        if (takesValue(token)) {
+          const value = tokens[++index];
+          if (value !== undefined && isOutputOption(token)) target = unquote(value);
+        }
+        continue;
+      }
+      if (url === undefined) url = unquote(token);
+    }
+    if (url !== undefined) downloads.push({ url, target });
   }
-  return urls;
+  return downloads;
 }
 
 /**
@@ -126,4 +141,74 @@ export function extractChecksumVerification(stageBody: string): string | undefin
  */
 export function extractAssignment(stageBody: string, variable: string): string | undefined {
   return stageBody.match(new RegExp(`[^;]*\\b${escapeRegExp(variable)}=[^;]*`))?.[0].trim();
+}
+
+/** The `curl` statements of a stage, each bounded by its `;`. */
+function curlStatements(stageBody: string): string[] {
+  const statements: string[] = [];
+  // `curl` as a command: at the start of a line, after a `;`, or
+  // right after `RUN`. Not the word inside another command's
+  // arguments.
+  const command = /(^|[;]\s*|\bRUN\s+)[ \t]*curl\b/gm;
+  for (const match of stageBody.matchAll(command)) {
+    const start = (match.index ?? 0) + match[0].length - "curl".length;
+    const rest = stageBody.slice(start);
+    const end = rest.indexOf(";");
+    statements.push(end < 0 ? rest : rest.slice(0, end));
+  }
+  return statements;
+}
+
+/** Splits a command into tokens, keeping the quotes a token carried. */
+function tokenize(statement: string): string[] {
+  const tokens: string[] = [];
+  let current = "";
+  let quoted = false;
+  for (const char of statement) {
+    if (char === '"') {
+      quoted = !quoted;
+      current += char;
+      continue;
+    }
+    if (!quoted && /\s/.test(char)) {
+      if (current) {
+        tokens.push(current);
+        current = "";
+      }
+      continue;
+    }
+    current += char;
+  }
+  if (current) tokens.push(current);
+  return tokens;
+}
+
+/** Strips the quotes a token carried. */
+function unquote(token: string): string {
+  return token.startsWith('"') && token.endsWith('"') ? token.slice(1, -1) : token;
+}
+
+/** The options whose value is the next argument. */
+const VALUE_OPTIONS = new Set([
+  "-o", "--output", "--output-document", "--url",
+  "-H", "--header", "-d", "--data", "--data-raw", "--data-binary", "--data-urlencode",
+  "-X", "--request", "-A", "--user-agent", "-e", "--referer", "-T", "--upload-file",
+  "-w", "--write-out", "-c", "--cookie-jar", "-b", "--cookie", "--cert", "--key",
+  "-x", "--proxy", "--connect-timeout", "--max-time", "--retry", "--resolve",
+  "--cacert", "--capath", "-E", "-K", "--limit-rate", "--interface", "--config",
+  "-F", "--form",
+]);
+
+/** Whether the option's value is the file the download is written to. */
+function isOutputOption(option: string): boolean {
+  if (option === "-o" || option === "--output" || option === "--output-document") return true;
+  // A short-option group whose last letter is the output option, as
+  // in `-fsSLo PATH`.
+  return /^-[A-Za-z]+$/.test(option) && option.endsWith("o");
+}
+
+/** Whether the option takes the next argument as its value. */
+function takesValue(option: string): boolean {
+  if (VALUE_OPTIONS.has(option)) return true;
+  return /^-[A-Za-z]+$/.test(option) && option.endsWith("o");
 }
