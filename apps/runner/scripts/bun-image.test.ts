@@ -6,21 +6,14 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 
 import {
-  assignment,
-  checksumVerification,
-  downloadUrl,
-  extractArchitectureCase,
-  extractStageBody,
+  extractAssignment,
+  extractChecksumVerification,
+  extractDownloadUrls,
+  parseStage,
   readRunnerDockerfile,
-  withoutArchitectureCase,
 } from "./dockerfile-stage.ts";
 
-const dockerfile = readRunnerDockerfile();
-const bunStage = extractStageBody(dockerfile, "bun");
-const architectureCase = extractArchitectureCase(bunStage);
-// The stage without the case block: what the build does with the
-// asset the block picked.
-const consumer = withoutArchitectureCase(bunStage, architectureCase);
+const { architectureCase, consumer } = parseStage(readRunnerDockerfile(), "bun");
 
 function resolveAsset(arch: string): string {
   const output = execFileSync("sh", ["-c", `${architectureCase}\nprintf '%s\\n' "$BUN_ASSET"`], {
@@ -60,19 +53,32 @@ test("the bun stage downloads the asset the architecture case picked", () => {
   // line with it: a hard-coded URL with the variable somewhere else
   // in the command would fetch the wrong archive while every
   // mapping assertion above still passed.
-  const url = downloadUrl(consumer);
-  assert.ok(url, "the bun stage must download a quoted URL");
-  assert.match(url, /\$\{BUN_ASSET\}/);
+  const archives = extractDownloadUrls(consumer).filter((url) => url.includes(".zip"));
+  assert.equal(archives.length, 1, "the bun stage must download exactly one archive");
+  assert.match(archives[0]!, /\$\{BUN_ASSET\}/);
+});
+
+test("the bun stage downloads the release sums for the same release", () => {
+  // The checksum has to come from the release the archive came from.
+  // A sums file from another release would verify the archive
+  // against a checksum that does not belong to it.
+  const urls = extractDownloadUrls(consumer);
+  const archive = urls.find((url) => url.includes(".zip"));
+  const sums = urls.find((url) => url.includes("SHASUMS256"));
+  assert.ok(archive, "the bun stage must download the archive");
+  assert.ok(sums, "the bun stage must download the release sums");
+  const release = archive.slice(0, archive.lastIndexOf("/") + 1);
+  assert.ok(sums.startsWith(release), `the sums come from ${sums}, not from ${release}`);
 });
 
 test("the bun stage verifies the checksum of the asset the architecture case picked", () => {
   // The expected checksum comes out of the release's own checksum
   // file, selected by the asset the case block picked, and the
   // download is verified against it.
-  const expected = assignment(consumer, "BUN_SHA");
+  const expected = extractAssignment(consumer, "BUN_SHA");
   assert.ok(expected, "the bun stage must derive the expected checksum");
   assert.match(expected, /\$\{BUN_ASSET\}/);
-  const verification = checksumVerification(consumer);
+  const verification = extractChecksumVerification(consumer);
   assert.ok(verification, "the bun stage must verify the archive checksum");
   assert.match(verification, /\$\{BUN_SHA\}/);
 });

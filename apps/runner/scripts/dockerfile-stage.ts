@@ -9,6 +9,16 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
+/** A stage, parsed into the three parts the asset tests pin. */
+export interface ParsedStage {
+  /** The stage body, with continuations unfolded. */
+  body: string;
+  /** The architecture `case` block inside the body. */
+  architectureCase: string;
+  /** The stage without the case block: what the build does with the asset. */
+  consumer: string;
+}
+
 /** The runner Dockerfile that ships beside this script. */
 export function readRunnerDockerfile(): string {
   return readFileSync(new URL("../Dockerfile", import.meta.url), "utf8");
@@ -23,7 +33,7 @@ export function unfoldContinuations(source: string): string {
 }
 
 /**
- * Escapes the regex metacharacters in a stage name, so the name is
+ * Escapes the regex metacharacters in a name, so the name is
  * matched literally: a stage called `bun.base` must not match
  * `bunXbase`, and a name that is a valid regex must not select a
  * stage nobody asked for.
@@ -66,38 +76,54 @@ export function withoutArchitectureCase(stageBody: string, architectureCase: str
 }
 
 /**
- * The URL a stage's download command fetches: the first quoted
- * string in the statement that runs `curl`. Pinning the URL rather
- * than the line keeps the check honest when the URL is hard-coded
- * and the variable only appears somewhere else in the command, and
- * it survives a wrapped command.
+ * A stage, parsed into the three parts the asset tests pin. The
+ * shape every pin suite needs, so no suite rebuilds it by hand.
  */
-export function downloadUrl(stageBody: string): string | undefined {
-  // `curl` as a command: at the start of a line, after a `;`, or
-  // right after `RUN`. Not the word inside another command's
-  // arguments.
-  const match = stageBody.match(/(?:^|[;]\s*|\bRUN\s+)[ \t]*curl\b/m);
-  if (!match || match.index === undefined) return undefined;
-  const rest = stageBody.slice(match.index + match[0].length - "curl".length);
-  const end = rest.indexOf(";");
-  const command = end < 0 ? rest : rest.slice(0, end);
-  return command.match(/"([^"]+)"/)?.[1];
+export function parseStage(dockerfile: string, stageName: string): ParsedStage {
+  const body = extractStageBody(dockerfile, stageName);
+  const architectureCase = extractArchitectureCase(body);
+  return { body, architectureCase, consumer: withoutArchitectureCase(body, architectureCase) };
 }
 
 /**
- * The statement that verifies a downloaded archive's checksum: the
- * text up to `sha256sum -c -`. Matching the statement rather than
- * the line keeps the check honest when the command is wrapped.
+ * Every URL the stage's `curl` commands fetch: the quoted string
+ * of each command that runs curl. The list, not the first entry:
+ * a stage that downloads an archive and a checksum file has two,
+ * and which one comes first is not a property worth pinning.
  */
-export function checksumVerification(stageBody: string): string | undefined {
+export function extractDownloadUrls(stageBody: string): string[] {
+  const urls: string[] = [];
+  // `curl` as a command: at the start of a line, after a `;`, or
+  // right after `RUN`. Not the word inside another command's
+  // arguments.
+  const command = /(^|[;]\s*|\bRUN\s+)[ \t]*curl\b/gm;
+  for (const match of stageBody.matchAll(command)) {
+    const start = (match.index ?? 0) + match[0].length - "curl".length;
+    const rest = stageBody.slice(start);
+    const end = rest.indexOf(";");
+    const statement = end < 0 ? rest : rest.slice(0, end);
+    const url = statement.match(/"([^"]+)"/)?.[1];
+    if (url) urls.push(url);
+  }
+  return urls;
+}
+
+/**
+ * The command that verifies a downloaded archive's checksum: the
+ * text up to `sha256sum -c -`. The text is bounded by the
+ * statement's `;`, so the result is the command and not the run of
+ * commands before it. These RUN bodies chain their commands with
+ * `;`, which is where the boundary is.
+ */
+export function extractChecksumVerification(stageBody: string): string | undefined {
   return stageBody.match(/[^;]*sha256sum -c -/)?.[0].trim();
 }
 
 /**
- * The statement that assigns a variable: the text up to the next
- * `;`. A check on the assignment does not depend on how the command
- * is wrapped.
+ * The command that assigns a variable: the text up to the next
+ * `;`. The name is matched literally, so a variable name that
+ * happens to be a regex selects nothing.
  */
-export function assignment(stageBody: string, variable: string): string | undefined {
-  return stageBody.match(new RegExp(`[^;]*\\b${variable}=[^;]*`))?.[0].trim();
+export function extractAssignment(stageBody: string, variable: string): string | undefined {
+  return stageBody.match(new RegExp(`[^;]*\\b${escapeRegExp(variable)}=[^;]*`))?.[0].trim();
 }

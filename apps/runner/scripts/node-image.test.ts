@@ -6,20 +6,13 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 
 import {
-  checksumVerification,
-  downloadUrl,
-  extractArchitectureCase,
-  extractStageBody,
+  extractChecksumVerification,
+  extractDownloadUrls,
+  parseStage,
   readRunnerDockerfile,
-  withoutArchitectureCase,
 } from "./dockerfile-stage.ts";
 
-const dockerfile = readRunnerDockerfile();
-const nodeStage = extractStageBody(dockerfile, "node");
-const architectureCase = extractArchitectureCase(nodeStage);
-// The stage without the case block: what the build does with the
-// architecture and checksum the block picked.
-const consumer = withoutArchitectureCase(nodeStage, architectureCase);
+const { body: nodeStage, architectureCase, consumer } = parseStage(readRunnerDockerfile(), "node");
 
 function argument(name: string): string {
   const value = nodeStage.match(new RegExp(`^ARG ${name}=(.+)$`, "m"))?.[1];
@@ -72,16 +65,16 @@ test("the Node stage downloads the archive the architecture case picked", () => 
   // line with it: a hard-coded URL with the variable somewhere else
   // in the command would fetch the wrong archive while every
   // mapping assertion above still passed.
-  const url = downloadUrl(consumer);
-  assert.ok(url, "the Node stage must download a quoted URL");
-  assert.match(url, /\$\{NODE_ARCH\}/);
+  const archives = extractDownloadUrls(consumer).filter((url) => url.includes(".tar."));
+  assert.equal(archives.length, 1, "the Node stage must download exactly one archive");
+  assert.match(archives[0]!, /\$\{NODE_ARCH\}/);
 });
 
 test("the Node stage verifies the checksum the architecture case picked", () => {
   // And the checksum that gets verified must be the one the case
   // block picked: a stage that verified a hard-coded checksum would
   // accept the wrong archive.
-  const verification = checksumVerification(consumer);
+  const verification = extractChecksumVerification(consumer);
   assert.ok(verification, "the Node stage must verify the archive checksum");
   assert.match(verification, /\$\{NODE_SHA\}/);
 });
