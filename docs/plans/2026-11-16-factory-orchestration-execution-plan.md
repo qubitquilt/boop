@@ -195,7 +195,8 @@ tickets wait on the node.
       node-dependent run is BOOP-566's node
 - [x] BOOP-568 — the gVisor compatibility script (after BOOP-566). The
       script, the ceilings and the CI self-test landed (#1261); the
-      node-dependent run and its artifact did not
+      node-dependent run happened on 2026-11-19 and its dated artifact
+      landed with a measured FAIL
 
 **Gate.** The identity format is in, the profile schema is in, the
 definition schema is in and its contract test passes, and the
