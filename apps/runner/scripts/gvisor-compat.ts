@@ -356,8 +356,8 @@ export function preambleFailures(subject: string, text: string): string[] {
  * A probe that did not run leaves no comparison to make: its timing
  * is not a measurement, and a ratio built from one would be a PASS
  * nobody earned. A comparison that was never taken is UNVERIFIED,
- * like every other check that could not be measured: FAIL means the
- * expectation did not hold, and the overhead was never measured.
+ * like every other check that could not be measured. FAIL means the
+ * overhead was measured, and it was over the ceiling.
  */
 export function overheadVerdict(gvisor: ProbeMeasurement, runc: ProbeMeasurement): CheckVerdict {
   if (!gvisor.ok || !runc.ok || gvisor.elapsedMs <= 0 || runc.elapsedMs <= 0) {

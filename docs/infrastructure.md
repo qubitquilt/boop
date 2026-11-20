@@ -227,12 +227,13 @@ never taken.
 
 Two cells of that record predate the current verdicts. Row 5's status
 is FAIL, where a comparison that was never taken is UNVERIFIED today;
-its own Detail cell says the comparison could not be measured. Row 6's
+its Observed cell says the comparison could not be measured, and its
+Detail cell shows the 0ms that no measurement produced. Row 6's
 Observed cell says the shell could not read the per-Job token file,
-where the row's own Detail cell shows the probe pod never started: the
-Detail cell is the record of what happened, and the Observed cell is
-the conclusion the older wording drew from it. The verdicts now say
-"the comparison could not be measured" and "the probe did not run" for
+where its Detail cell shows the probe pod never started: the Detail
+cell is the record of what happened, and the Observed cell is the
+conclusion the older wording drew from it. The verdicts now say "the
+comparison could not be measured" and "the probe did not run" for
 those cases, and the record is left as the run wrote it.
 
 **State on 2026-11-20.** The `gvisor` RuntimeClass exists, in the
@@ -246,9 +247,9 @@ removed. The flag ships off.
 
 The ceiling above is stated, not met: the overhead and the start
 latency were never measured, because no pod ran under the sandbox.
-The record marks the overhead row FAIL, because a check that produced
-no measurement did not pass, and the start-latency row UNVERIFIED;
-both details say the comparison was never taken. The two numbers
+The record marks the overhead row FAIL and the start-latency row
+UNVERIFIED, each with an Observed cell that says the comparison was
+never taken; today's verdicts mark both UNVERIFIED. The two numbers
 stay open until a node with 4K pages runs the compatibility script.
 
 ## Cluster surfaces
