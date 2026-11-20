@@ -225,6 +225,13 @@ because the probe pod never left `ContainerCreating` on the node that
 carried the shim, so the two numbers that decide the rollout were
 never taken.
 
+One cell of that record predates the current wording of the verdicts:
+row 6's summary says the shell could not read the per-Job token file,
+where the row's own detail shows the probe pod never started. The
+detail is the record of what happened; the summary is the conclusion
+the older wording drew from it. The verdicts now say "the probe did
+not run" for that case, and the record is left as the run wrote it.
+
 **State on 2026-11-20.** The `gvisor` RuntimeClass exists, in the
 manifests and in the cluster (`kubectl get runtimeclass gvisor` lists
 it, handler `runsc`). No node accepts the shim: the arm64 build of
