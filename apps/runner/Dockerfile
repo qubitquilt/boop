@@ -211,6 +211,11 @@ RUN set -eux; \
 # up immediately as a 404. BUN_VERSION is bumped in lockstep
 # with the version the local dev loop + CI run on.
 #
+# The archive is verified against the release's own SHASUMS256.txt,
+# the way the node stage verifies its archive: the checksum line is
+# selected by the same asset name the case block picked, so the
+# download and the checksum can never be about different assets.
+#
 # BOOP-460: the amd64 asset is the `baseline` build. The default
 # x64 binary is compiled for Haswell and needs AVX2, so it dies
 # with "Illegal instruction" on the older native x86-64 builder
@@ -233,6 +238,11 @@ RUN set -eux; \
     esac; \
     curl -fsSL "https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/${BUN_ASSET}.zip" \
          -o /tmp/bun.zip; \
+    curl -fsSL "https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/SHASUMS256.txt" \
+         -o /tmp/SHASUMS256.txt; \
+    BUN_SHA="$(grep -m1 " ${BUN_ASSET}\.zip\$" /tmp/SHASUMS256.txt | cut -d" " -f1)"; \
+    test -n "${BUN_SHA}" || (echo "no checksum for ${BUN_ASSET} in the release sums" && exit 1); \
+    echo "${BUN_SHA}  /tmp/bun.zip" | sha256sum -c -; \
     mkdir -p /out; \
     unzip -q /tmp/bun.zip -d /out; \
     BUN_BIN="$(find /out -name bun -type f | head -1)"; \
@@ -240,7 +250,7 @@ RUN set -eux; \
     mv "${BUN_BIN}" /out/bun; \
     chmod 0755 /out/bun; \
     /out/bun --version; \
-    rm -f /tmp/bun.zip
+    rm -f /tmp/bun.zip /tmp/SHASUMS256.txt
 
 # Stage 2c: toolchains. BOOP-9. The reviewer tool surface exposes
 # `run_command`, which the LLM uses to run the PR's test suite.
