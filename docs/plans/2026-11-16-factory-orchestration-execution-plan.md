@@ -152,6 +152,25 @@ node accepts the shim yet, so the install and the measurement it
 produces stay a maintainer session. A ticket is `done` when its exit
 criterion ran, not when its code merged.
 
+**Updated 2026-11-20.** The measurement apparatus is now delivered:
+BOOP-568 is `done`, and its dated artifact is
+`docs/references/2026-11-19-gvisor-compat-results.md`. The measured
+verdict is **FAIL**, which is a valid script output, not a tooling
+failure: every probe pod stayed in `ContainerCreating` because
+`gvisor_sentry` aborts with `unsupported host page size`. The cluster's
+arm64 nodes run a 16K-page kernel; gVisor's arm64 build supports 4K and
+64K. The install was rolled back, the node label removed, and
+`BOOP_RUNNER_ISOLATION` stays `0`.
+
+BOOP-566 and BOOP-567 therefore stay `in-progress`. BOOP-567's code
+side is complete and CI-verified — the flag is boot-read, defaults off,
+stamps `runtimeClassName` only when on, and has a written retirement
+criterion — but the setup-manifest and credential-boundary checks need
+a running sandbox and were UNVERIFIED in the 2026-11-19 run. Unblocking
+the node needs a 4K-page node image or a dedicated sandbox pool; the
+install path now says to check the host page size first. Closing the
+measurement ticket does not mean gVisor is enabled or safe to roll out.
+
 ### Wave 1 — the foundations
 
 Nine tickets that may run in parallel, because they touch different
@@ -169,12 +188,12 @@ tickets wait on the node.
 - [x] BOOP-552 — the criterion vocabulary and the tenant's threshold
       bounds
 - [x] BOOP-553 — the theme model and its three states
-- [ ] BOOP-564 — the narrowed per-Job token (after BOOP-538)
+- [x] BOOP-564 — the narrowed per-Job token (after BOOP-538)
 - [ ] BOOP-567 — the gVisor runtime class flag (after BOOP-566). The
       flag, the Job spec and the retirement criterion landed (#1260);
       the credential-boundary criterion is BOOP-564's work and the
       node-dependent run is BOOP-566's node
-- [ ] BOOP-568 — the gVisor compatibility script (after BOOP-566). The
+- [x] BOOP-568 — the gVisor compatibility script (after BOOP-566). The
       script, the ceilings and the CI self-test landed (#1261); the
       node-dependent run and its artifact did not
 
@@ -293,18 +312,18 @@ because it is independent of the engine and the console is what the
 tenant sees.
 
 - [x] BOOP-539 — the run status grows `queued` and `parked`
-- [ ] BOOP-559 — the run anchors to a subject
+- [x] BOOP-559 — the run anchors to a subject
 - [x] BOOP-533 — the runner-side interpreter
 - [ ] BOOP-537 — the `issues` trigger
 - [ ] BOOP-540 — the live timeline's three-valued contract
-- [ ] BOOP-541 — the operator queue
+- [x] BOOP-541 — the operator queue
 - [ ] BOOP-546 — the run's own life as a strip
 - [x] BOOP-547 — the runs feed keeps a queued run in view
 - [ ] BOOP-548 — the profile is a named thing on the run
 - [ ] BOOP-549 — the ticket ledger and the adoption flow
 - [ ] BOOP-555 — the knowledge entry and its provenance
 - [ ] BOOP-562 — the routing table
-- [ ] BOOP-565 — autofix as its own profile
+- [x] BOOP-565 — autofix as its own profile
 
 **Gate.** The console can say "Waiting" for a queued run and a parked
 one, and the operator can see what is queued and how long it has
@@ -313,7 +332,7 @@ map, so the two words for one state are gone.
 
 ### Wave 3 — the engine turns on
 
-- [ ] BOOP-525 — the review workflow submits the Job, waits and
+- [x] BOOP-525 — the review workflow submits the Job, waits and
       reconciles
 - [ ] BOOP-526 — the six ingress paths enqueue
 - [ ] BOOP-534 — the PR Review definition, judged on ticket completion
