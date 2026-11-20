@@ -145,14 +145,18 @@ const ARTIFACT_DIR = path.join("docs", "references");
 /** The name every dated artifact ends with. */
 const ARTIFACT_SUFFIX = "-gvisor-compat-results.md";
 
+/** The document that states the ceilings, relative to the repository root. */
+const CEILINGS_DOC = path.join("docs", "infrastructure.md");
+
 /**
  * renderArtifact writes the results as the dated markdown file the
  * plan asks for. Every row carries the observed value and the
  * verdict, so a reader never has to infer one from a log.
  *
- * `outPath` is where the artifact is written: the link to the
+ * `meta.outPath` is where the artifact is written: the link to the
  * ceilings document is relative to that directory, so the link
- * resolves wherever the artifact lands.
+ * resolves wherever the artifact lands. `meta.repoRoot` is the
+ * repository the ceilings document lives in.
  */
 export function renderArtifact(
   results: CheckResult[],
@@ -179,7 +183,7 @@ export function renderArtifact(
   const failures = results.filter((r) => r.status === "FAIL");
   const unverified = results.filter((r) => r.status === "UNVERIFIED");
   const ceilingsHref = path
-    .relative(path.dirname(meta.outPath), path.join(meta.repoRoot, "docs/infrastructure.md"))
+    .relative(path.dirname(meta.outPath), path.join(meta.repoRoot, CEILINGS_DOC))
     .split(path.sep)
     .join("/");
   return [
@@ -310,6 +314,60 @@ export function startupVerdict(gvisor: ProbeMeasurement, runc: ProbeMeasurement)
     status: added <= CEILINGS.startLatencySeconds ? "PASS" : "FAIL",
     observed: `${added >= 0 ? "+" : ""}${added.toFixed(1)}s against runc (ceiling ${CEILINGS.startLatencySeconds}s)`,
   };
+}
+
+/**
+ * The failures an artifact's preamble carries, if any. The preamble
+ * has to say what the statuses mean and what a row that was never
+ * measured looks like: a preamble that claims every number was
+ * measured makes a UNVERIFIED row and a 0ms placeholder read as
+ * measurements, and one that narrows UNVERIFIED to a probe that
+ * never started is wrong, because a probe that ran and reported
+ * nothing is UNVERIFIED too.
+ *
+ * `subject` names what is being checked, so the failure says which
+ * artifact it is about.
+ */
+export function preambleFailures(subject: string, text: string): string[] {
+  const failures: string[] = [];
+  // The preamble is wrapped across lines, so the words a claim is
+  // made of can straddle a break.
+  const prose = text
+    .split("\n")
+    .filter((line) => line.startsWith("> "))
+    .map((line) => line.slice(2))
+    .join(" ")
+    .replace(/\s+/g, " ");
+  if (!prose.includes("UNVERIFIED") || !prose.includes("0ms")) {
+    failures.push(`${subject}'s preamble does not say what a row that produced no result means`);
+  }
+  if (!prose.includes("the detail")) {
+    failures.push(`${subject}'s preamble does not say that the detail says whether a row was measured`);
+  }
+  if (prose.includes("never started")) {
+    failures.push(`${subject}'s preamble narrows UNVERIFIED to a probe that never started: a probe that ran and reported nothing is UNVERIFIED too`);
+  }
+  return failures;
+}
+
+/**
+ * secretsVerdict decides check 6 from the probe's output.
+ *
+ * A probe that never ran has no verdict to give. A probe that ran
+ * and found the per-Job token readable has one, and the credential
+ * boundary not holding under gVisor is a failure, not a gap.
+ */
+export function secretsVerdict(probeOk: boolean, readable: boolean): CheckVerdict {
+  if (!probeOk) {
+    return { status: "UNVERIFIED", observed: "the pod's shell could not read the per-Job token file" };
+  }
+  if (readable) {
+    return {
+      status: "FAIL",
+      observed: "the pod's shell CAN read the per-Job token file: the credential boundary does not hold under gVisor",
+    };
+  }
+  return { status: "PASS", observed: "the per-Job token file was not readable by the shell" };
 }
 
 /**
@@ -456,7 +514,7 @@ async function selfTest(repoRoot: string): Promise<number> {
 
   // The ceilings and the documentation have to agree. A ceiling that
   // lives in only one of the two places is a ceiling nobody reads.
-  const infra = await fs.readFile(path.join(repoRoot, "docs/infrastructure.md"), "utf8");
+  const infra = await fs.readFile(path.join(repoRoot, CEILINGS_DOC), "utf8");
   if (!infra.includes(`**${CEILINGS.wallClockRatio}x**`)) {
     failures.push(`docs/infrastructure.md does not state the ${CEILINGS.wallClockRatio}x wall-clock ceiling`);
   }
@@ -488,23 +546,7 @@ async function selfTest(repoRoot: string): Promise<number> {
   // placeholder read as measurements, and one that narrows
   // UNVERIFIED to a probe that never started is wrong: a probe that
   // ran and reported nothing is UNVERIFIED too.
-  const preamble = artifact
-    .split("\n")
-    .filter((line) => line.startsWith("> "))
-    .map((line) => line.slice(2))
-    .join(" ");
-  // The preamble is wrapped across lines, so the words a claim is
-  // made of can straddle a break.
-  const words = preamble.replace(/\s+/g, " ");
-  if (!words.includes("UNVERIFIED") || !words.includes("0ms")) {
-    failures.push("the artifact's preamble does not say what a row that produced no result means");
-  }
-  if (!words.includes("the detail")) {
-    failures.push("the artifact's preamble does not say that the detail says whether a row was measured");
-  }
-  if (words.includes("never started")) {
-    failures.push("the artifact's preamble narrows UNVERIFIED to a probe that never started: a probe that ran and reported nothing is UNVERIFIED too");
-  }
+  failures.push(...preambleFailures("the artifact", artifact));
 
   // The artifact links the ceilings document, and the link has to
   // resolve from the artifact's own directory: a link that points
@@ -524,23 +566,23 @@ async function selfTest(repoRoot: string): Promise<number> {
   // The link is relative to the directory the artifact is written
   // to, not to the one it usually lands in: `--out` writes it
   // anywhere, and a baked path would be a dead link everywhere else.
-  const elsewhere = path.join(os.tmpdir(), "gvisor-compat-self-test", "artifact.md");
+  const elsewherePath = path.join(os.tmpdir(), "gvisor-compat-self-test", "artifact.md");
   const elsewhereArtifact = renderArtifact(SELF_TEST_RESULTS, {
     date: "1970-01-01",
     node: "self-test",
     runtime: RUNTIME_CLASS,
-    outPath: elsewhere,
+    outPath: elsewherePath,
     repoRoot,
   });
   const elsewhereLink = elsewhereArtifact.match(/\]\(([^)]+)\)/)?.[1];
   if (!elsewhereLink) {
     failures.push("the artifact does not link the ceilings document");
   } else {
-    const target = path.resolve(path.dirname(elsewhere), elsewhereLink.split("#")[0] ?? "");
+    const target = path.resolve(path.dirname(elsewherePath), elsewhereLink.split("#")[0] ?? "");
     try {
       await fs.access(target);
     } catch {
-      failures.push(`the artifact's link does not resolve from the directory it is written to: ${elsewhereLink}`);
+      failures.push(`the artifact written to ${elsewherePath} has a link that does not resolve from its own directory: ${elsewhereLink}`);
     }
   }
 
@@ -548,29 +590,21 @@ async function selfTest(repoRoot: string): Promise<number> {
   // carry the same preamble and the same link as a fresh one, so a
   // record that was hand-edited into a wrong state is caught here
   // rather than by whoever reads it next.
-  for (const record of await fs.readdir(artifactDir).catch(() => [] as string[])) {
-    if (!record.endsWith(ARTIFACT_SUFFIX)) continue;
-    const recordPath = path.join(artifactDir, record);
+  for (const file of await fs.readdir(artifactDir).catch(() => [] as string[])) {
+    if (!file.endsWith(ARTIFACT_SUFFIX)) continue;
+    const recordPath = path.join(artifactDir, file);
     const text = await fs.readFile(recordPath, "utf8");
-    const recordPreamble = text
-      .split("\n")
-      .filter((line) => line.startsWith("> "))
-      .map((line) => line.slice(2))
-      .join(" ");
-    const recordWords = recordPreamble.replace(/\s+/g, " ");
-    if (!recordWords.includes("UNVERIFIED") || !recordWords.includes("0ms")) {
-      failures.push(`${record} does not say what a row that produced no result means`);
-    }
+    failures.push(...preambleFailures(file, text));
     const recordLink = text.match(/\]\(([^)]+)\)/)?.[1];
     if (!recordLink) {
-      failures.push(`${record} does not link the ceilings document`);
+      failures.push(`${file} does not link the ceilings document`);
       continue;
     }
     const target = path.resolve(artifactDir, recordLink.split("#")[0] ?? "");
     try {
       await fs.access(target);
     } catch {
-      failures.push(`${record}'s link to the ceilings document does not resolve: ${recordLink}`);
+      failures.push(`${file}'s link to the ceilings document does not resolve: ${recordLink}`);
     }
   }
   const multiline = renderArtifact([
@@ -631,7 +665,7 @@ async function selfTest(repoRoot: string): Promise<number> {
 }
 
 /** The cluster run. Every check is measured; none of them is assumed. */
-async function runAgainstNode(node: string, outPath: string): Promise<number> {
+async function runAgainstNode(node: string, outPath: string, repoRoot: string): Promise<number> {
   const results: CheckResult[] = [];
   const probeImage = await kubectl([
     "get", "configmap", "boop-config", "--namespace", NAMESPACE, "-o", "jsonpath={.data.JOB_IMAGE}",
@@ -718,17 +752,8 @@ async function runAgainstNode(node: string, outPath: string): Promise<number> {
     120,
   );
   const readable = /token-file\s*READABLE/i.test(secrets.output);
-  record(
-    6,
-    // A probe that never ran has no verdict to give. A probe that
-    // ran and found the token readable has one: the credential
-    // boundary does not hold, which is a failure, not a gap.
-    !secrets.ok ? "UNVERIFIED" : readable ? "FAIL" : "PASS",
-    readable
-      ? "the pod's shell CAN read the per-Job token file: the credential boundary does not hold under gVisor"
-      : "the pod's shell could not read the per-Job token file",
-    secrets.output,
-  );
+  const secretVerdict = secretsVerdict(secrets.ok, readable);
+  record(6, secretVerdict.status, secretVerdict.observed, secrets.output);
 
   // Check 7: the start latency. The ceiling applies to a
   // measurement: a probe that never started measures nothing, and a
@@ -797,7 +822,7 @@ async function main(): Promise<void> {
   const out = outIndex >= 0
     ? path.resolve(args[outIndex + 1] ?? "")
     : path.join(repoRoot, ARTIFACT_DIR, `${new Date().toISOString().slice(0, 10)}${ARTIFACT_SUFFIX}`);
-  process.exit(await runAgainstNode(node, out));
+  process.exit(await runAgainstNode(node, out, repoRoot));
 }
 
 if (import.meta.main) {
