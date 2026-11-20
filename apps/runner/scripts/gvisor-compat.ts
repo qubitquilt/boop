@@ -351,20 +351,20 @@ export function preambleFailures(subject: string, text: string): string[] {
 }
 
 /**
- * secretsVerdict decides check 6 from the probe's output.
+ * secretsVerdict decides check 6 from the probe's measurement.
  *
  * A probe that never ran has no verdict to give. A probe that ran
  * and found the per-Job token readable has one, and the credential
  * boundary not holding under gVisor is a failure, not a gap.
  */
-export function secretsVerdict(probeOk: boolean, output: string): CheckVerdict {
-  if (!probeOk) {
+export function secretsVerdict(probe: ProbeMeasurement): CheckVerdict {
+  if (!probe.ok) {
     return {
       status: "UNVERIFIED",
       observed: "the probe did not run: the token file was never read",
     };
   }
-  const marker = output.match(/token-file\s+(READABLE|NOT-READABLE)/i)?.[1]?.toUpperCase();
+  const marker = probe.output.match(/token-file\s+(READABLE|NOT-READABLE)/i)?.[1]?.toUpperCase();
   if (!marker) {
     // The probe ran and said nothing about the token file. A PASS
     // here would be one nobody earned.
@@ -763,7 +763,7 @@ async function runAgainstNode(node: string, outPath: string, repoRoot: string): 
     "printf 'token-file '; test -r /secrets/tenant-openrouter-api-key && echo READABLE || echo NOT-READABLE; printf 'shell-uid '; id -u",
     120,
   );
-  const secretResult = secretsVerdict(secrets.ok, secrets.output);
+  const secretResult = secretsVerdict(secrets);
   record(6, secretResult.status, secretResult.observed, secrets.output);
 
   // Check 7: the start latency. The ceiling applies to a

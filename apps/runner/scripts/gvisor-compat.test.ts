@@ -157,8 +157,12 @@ describe("nestedContainerVerdict", () => {
 });
 
 describe("secretsVerdict", () => {
+  // The verdict takes the module's measurement shape, like the
+  // verdicts beside it.
+  const probe = (output: string, ok = true) => ({ ok, output, startedMs: 0, elapsedMs: 0 });
+
   it("passes when the pod's shell cannot read the token file", () => {
-    const verdict = secretsVerdict(true, "token-file NOT-READABLE");
+    const verdict = secretsVerdict(probe("token-file NOT-READABLE"));
     assert.equal(verdict.status, "PASS");
     assert.match(verdict.observed, /was not readable/);
   });
@@ -167,13 +171,13 @@ describe("secretsVerdict", () => {
     // The credential boundary either holds or it does not. A probe
     // that found the token readable has a verdict, and the verdict
     // is a failure, not a gap.
-    const verdict = secretsVerdict(true, "token-file READABLE");
+    const verdict = secretsVerdict(probe("token-file READABLE"));
     assert.equal(verdict.status, "FAIL");
     assert.match(verdict.observed, /CAN read/);
   });
 
   it("cannot measure when the probe did not run", () => {
-    const verdict = secretsVerdict(false, "");
+    const verdict = secretsVerdict(probe("", false));
     assert.equal(verdict.status, "UNVERIFIED");
     assert.match(verdict.observed, /did not run/);
   });
@@ -181,14 +185,14 @@ describe("secretsVerdict", () => {
   it("cannot measure when the probe did not run, even if it reported a readable token", () => {
     // The probe that did not run comes first: a failed probe must
     // never record a FAIL, whatever its output says.
-    const verdict = secretsVerdict(false, "token-file READABLE");
+    const verdict = secretsVerdict(probe("token-file READABLE", false));
     assert.equal(verdict.status, "UNVERIFIED");
   });
 
   it("cannot measure when the probe reported nothing about the token file", () => {
     // The probe ran and said nothing useful. A PASS here would be
     // one nobody earned.
-    const verdict = secretsVerdict(true, "shell-uid 0");
+    const verdict = secretsVerdict(probe("shell-uid 0"));
     assert.equal(verdict.status, "UNVERIFIED");
     assert.match(verdict.observed, /did not report/);
   });
@@ -196,7 +200,7 @@ describe("secretsVerdict", () => {
   it("does not claim a reading it never took", () => {
     // The probe that did not run never read the token file, so the
     // verdict must not say the shell could not read it.
-    const verdict = secretsVerdict(false, "");
+    const verdict = secretsVerdict(probe("", false));
     assert.doesNotMatch(verdict.observed, /could not read/);
   });
 });

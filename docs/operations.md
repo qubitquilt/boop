@@ -59,10 +59,10 @@ says the runtime is unknown.
 
 **The page size decides whether the shim works at all.** On arm64,
 gVisor supports 4K and 64K page granules. A node whose kernel uses
-16K pages makes `gvisor_sentry` abort at startup with "unsupported
-host page size", and the pod stays `Pending` with the sandbox gone.
-The shim, the label and the RuntimeClass can all be correct and the
-pod still fails, so check the page size before installing:
+16K pages makes the shim abort at startup, and the pod stays
+`Pending` with the sandbox gone. The shim, the label and the
+RuntimeClass can all be correct and the pod still fails, so check the
+page size before installing:
 
 ```sh
 # the kernel's page size, on the node
