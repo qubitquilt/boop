@@ -136,9 +136,8 @@ export function extractDownloads(stageBody: string): Download[] {
  * not a substring of it, so a stage that verified `archive.zip.sig`
  * does not read as verifying `archive.zip`.
  */
-export function extractVerifiedFile(stageBody: string): string | undefined {
-  const verification = extractChecksumVerification(stageBody);
-  const line = verification?.match(/"([^"]*)"/)?.[1];
+export function extractVerifiedFile(verification: string): string | undefined {
+  const line = verification.match(/"([^"]*)"/)?.[1];
   if (!line) return undefined;
   const fields = line.trim().split(/\s+/);
   return fields[fields.length - 1];

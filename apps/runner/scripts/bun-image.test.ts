@@ -81,7 +81,7 @@ test("the bun stage verifies the file it downloaded", () => {
   assert.ok(archive?.target, "the archive download must write to a file");
   const verification = extractChecksumVerification(stageWithoutCase);
   assert.ok(verification, "the bun stage must verify the archive checksum");
-  const verified = extractVerifiedFile(stageWithoutCase);
+  const verified = extractVerifiedFile(verification);
   assert.equal(verified, archive.target);
 });
 
@@ -116,6 +116,9 @@ test("the bun stage looks up the checksum of the asset the case picked", () => {
 test("the bun stage fails loudly when the release has no checksum for the asset", () => {
   // The lookup can come up empty: an asset the release does not list
   // has no checksum, and the build has to stop rather than verify
-  // nothing.
+  // nothing. The guard has to exit, not just test: a stage that
+  // tested the checksum and carried on would verify nothing and say
+  // so.
   assert.match(stageWithoutCase, /test -n "\$\{BUN_SHA\}"/);
+  assert.match(stageWithoutCase, /test -n "\$\{BUN_SHA\}"[^\n]*\|\|[^\n]*exit 1/);
 });

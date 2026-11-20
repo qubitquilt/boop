@@ -79,7 +79,7 @@ test("the Node stage verifies the file it downloaded", () => {
   assert.ok(archive?.target, "the archive download must write to a file");
   const verification = extractChecksumVerification(stageWithoutCase);
   assert.ok(verification, "the Node stage must verify the archive checksum");
-  const verified = extractVerifiedFile(stageWithoutCase);
+  const verified = extractVerifiedFile(verification);
   assert.equal(verified, archive.target);
 });
 
