@@ -248,8 +248,8 @@ removed. The flag ships off.
 The ceiling above is stated, not met: the overhead and the start
 latency were never measured, because no pod ran under the sandbox.
 The record marks the overhead row FAIL and the start-latency row
-UNVERIFIED, each with an Observed cell that says the comparison was
-never taken; today's verdicts mark both UNVERIFIED. The two numbers
+UNVERIFIED, each with an Observed cell reporting that nothing could
+be measured; today's verdicts mark both UNVERIFIED. The two numbers
 stay open until a node with 4K pages runs the compatibility script.
 
 ## Cluster surfaces
