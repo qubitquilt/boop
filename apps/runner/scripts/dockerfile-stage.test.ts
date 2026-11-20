@@ -14,6 +14,7 @@ import {
   extractChecksumVerification,
   extractDownloads,
   extractStageBody,
+  extractVerifiedFile,
   parseStage,
   readRunnerDockerfile,
   unfoldContinuations,
@@ -175,6 +176,23 @@ test("the checksum verification is the statement that runs sha256sum", () => {
   assert.ok(verification);
   assert.match(verification, /sha256sum -c -/);
   assert.match(verification, /\$\{SHA\}/);
+});
+
+test("the verified file is the same from the statement or from the stage", () => {
+  // The helper takes the text the verification is in, and answers the
+  // same either way: fed the statement it reads the statement, fed
+  // the stage it finds the verification in it. Both are pinned here,
+  // because this contract has already regressed once with every
+  // check green.
+  const verification = extractChecksumVerification(VERIFYING);
+  assert.ok(verification);
+  assert.equal(extractVerifiedFile(verification), "/tmp/a.zip");
+  assert.equal(extractVerifiedFile(VERIFYING), "/tmp/a.zip");
+});
+
+test("the verified file is not a substring of the line it comes from", () => {
+  const other = 'RUN echo "${SHA}  /tmp/a.zip.sig" | sha256sum -c -; \\\n    echo done\n';
+  assert.equal(extractVerifiedFile(other), "/tmp/a.zip.sig");
 });
 
 test("the checksum verification is found when the command is wrapped", () => {
