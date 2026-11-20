@@ -217,10 +217,13 @@ The install path is an operator step:
 
 **The results artifact.** The compatibility run writes
 `docs/references/<date>-gvisor-compat-results.md`, one row per check
-with the measured value and a PASS or FAIL. The first run is
+with the measured value and a PASS, FAIL or UNVERIFIED. The first run
+is
 [2026-11-19-gvisor-compat-results.md](./references/2026-11-19-gvisor-compat-results.md):
-every row is measured and the verdict is FAIL, because the probe pod
-never left `ContainerCreating` on the node that carried the shim.
+the verdict is FAIL. Four checks failed and four are unverified,
+because the probe pod never left `ContainerCreating` on the node that
+carried the shim, so the two numbers that decide the rollout were
+never taken.
 
 **State on 2026-11-20.** The `gvisor` RuntimeClass exists, in the
 manifests and in the cluster (`kubectl get runtimeclass gvisor` lists
