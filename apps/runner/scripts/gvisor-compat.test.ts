@@ -16,7 +16,10 @@ import {
   isReachable,
   networkVerdict,
   nestedContainerVerdict,
+  overheadVerdict,
+  preambleFailures,
   probeField,
+  secretsVerdict,
   startupVerdict,
 } from "./gvisor-compat.ts";
 
@@ -151,6 +154,161 @@ describe("nestedContainerVerdict", () => {
   it("cannot measure when the probe did not report its kernel", () => {
     const verdict = nestedContainerVerdict("nested FAILS");
     assert.equal(verdict.status, "UNVERIFIED");
+  });
+});
+
+describe("overheadVerdict", () => {
+  // A probe that never started carries no timing; a probe whose exec
+  // failed carries the timing it took. These are the two shapes
+  // runProbe emits for a probe that did not produce a result.
+  const neverStarted = () => ({ ok: false, output: "", startedMs: 0, elapsedMs: 0 });
+  const execFailed = (elapsedMs: number) => ({ ok: false, output: "", startedMs: 0, elapsedMs });
+  const ran = (elapsedMs: number) => ({ ok: true, output: "", startedMs: 0, elapsedMs });
+
+  it("passes when the ratio is under the ceiling", () => {
+    const verdict = overheadVerdict(ran(1040), ran(1000));
+    assert.equal(verdict.status, "PASS");
+    assert.match(verdict.observed, /1\.04x runc/);
+  });
+
+  it("passes exactly at the ceiling", () => {
+    // The ceiling is a number the comparison may sit on, not one it
+    // has to stay under.
+    const verdict = overheadVerdict(ran(1100), ran(1000));
+    assert.equal(verdict.status, "PASS");
+    assert.match(verdict.observed, /1\.10x runc/);
+  });
+
+  it("fails just over the ceiling", () => {
+    const verdict = overheadVerdict(ran(1101), ran(1000));
+    assert.equal(verdict.status, "FAIL");
+    assert.match(verdict.observed, /1\.10x runc/);
+  });
+
+  it("cannot measure when the gvisor probe never started", () => {
+    const verdict = overheadVerdict(neverStarted(), ran(1000));
+    assert.equal(verdict.status, "UNVERIFIED");
+    assert.match(verdict.observed, /could not be measured/);
+  });
+
+  it("cannot measure when the runc probe never started", () => {
+    const verdict = overheadVerdict(ran(1000), neverStarted());
+    assert.equal(verdict.status, "UNVERIFIED");
+    assert.match(verdict.observed, /could not be measured/);
+  });
+
+  it("cannot measure when the gvisor exec failed", () => {
+    // The probe ran and failed, so it carries a timing, and that
+    // timing is not a measurement of the workload.
+    const verdict = overheadVerdict(execFailed(1000), ran(1000));
+    assert.equal(verdict.status, "UNVERIFIED");
+    assert.match(verdict.observed, /could not be measured/);
+  });
+
+  it("cannot measure when the runc exec failed", () => {
+    const verdict = overheadVerdict(ran(1000), execFailed(1000));
+    assert.equal(verdict.status, "UNVERIFIED");
+    assert.match(verdict.observed, /could not be measured/);
+  });
+
+  it("cannot measure when the runc timing is zero", () => {
+    const verdict = overheadVerdict(ran(1000), ran(0));
+    assert.equal(verdict.status, "UNVERIFIED");
+    assert.match(verdict.observed, /could not be measured/);
+  });
+
+  it("cannot measure when the gvisor timing is zero", () => {
+    const verdict = overheadVerdict(ran(0), ran(1000));
+    assert.equal(verdict.status, "UNVERIFIED");
+    assert.match(verdict.observed, /could not be measured/);
+  });
+
+  it("divides the timings when both probes ran", () => {
+    const verdict = overheadVerdict(ran(2000), ran(1000));
+    assert.equal(verdict.status, "FAIL");
+    assert.match(verdict.observed, /2\.00x runc/);
+  });
+});
+
+describe("secretsVerdict", () => {
+  // The verdict takes the module's measurement shape, like the
+  // verdicts beside it.
+  const probe = (output: string, ok = true) => ({ ok, output, startedMs: 0, elapsedMs: 0 });
+
+  it("passes when the pod's shell cannot read the token file", () => {
+    const verdict = secretsVerdict(probe("token-file NOT-READABLE"));
+    assert.equal(verdict.status, "PASS");
+    assert.match(verdict.observed, /was not readable/);
+  });
+
+  it("fails when the pod's shell can read the token file", () => {
+    // The credential boundary either holds or it does not. A probe
+    // that found the token readable has a verdict, and the verdict
+    // is a failure, not a gap.
+    const verdict = secretsVerdict(probe("token-file READABLE"));
+    assert.equal(verdict.status, "FAIL");
+    assert.match(verdict.observed, /CAN read/);
+  });
+
+  it("cannot measure when the probe did not run", () => {
+    const verdict = secretsVerdict(probe("", false));
+    assert.equal(verdict.status, "UNVERIFIED");
+    assert.match(verdict.observed, /did not run/);
+  });
+
+  it("cannot measure when the probe did not run, even if it reported a readable token", () => {
+    // The probe that did not run comes first: a failed probe must
+    // never record a FAIL, whatever its output says.
+    const verdict = secretsVerdict(probe("token-file READABLE", false));
+    assert.equal(verdict.status, "UNVERIFIED");
+  });
+
+  it("cannot measure when the probe reported nothing about the token file", () => {
+    // The probe ran and said nothing useful. A PASS here would be
+    // one nobody earned.
+    const verdict = secretsVerdict(probe("shell-uid 0"));
+    assert.equal(verdict.status, "UNVERIFIED");
+    assert.match(verdict.observed, /did not report/);
+  });
+
+  it("does not claim a reading it never took", () => {
+    // The probe that did not run never read the token file, so the
+    // verdict must not say the shell could not read it.
+    const verdict = secretsVerdict(probe("", false));
+    assert.doesNotMatch(verdict.observed, /could not read/);
+  });
+});
+
+describe("preambleFailures", () => {
+  const good = [
+    "> Generated by the script.",
+    "> A row's status is the check's verdict: PASS when it met its",
+    "> expectation, FAIL when it did not, UNVERIFIED when the probe gave no",
+    "> answer to judge. The status alone does not say whether a row was",
+    "> measured: the detail does, and a 0ms detail is a comparison that was",
+    "> never taken.",
+  ].join("\n");
+
+  it("accepts a preamble that says what the statuses mean", () => {
+    assert.deepEqual(preambleFailures("the artifact", good), []);
+  });
+
+  it("rejects a preamble that narrows UNVERIFIED to a probe that never started", () => {
+    const narrow = good.replace(
+      "UNVERIFIED when the probe gave no\n> answer to judge.",
+      "UNVERIFIED when the probe never\n> started.",
+    );
+    assert.match(preambleFailures("the artifact", narrow)[0] ?? "", /narrows UNVERIFIED/);
+  });
+
+  it("rejects a preamble that does not say the detail decides", () => {
+    const vague = good.replace("measured: the detail does, and", "measured, and");
+    assert.match(preambleFailures("the artifact", vague)[0] ?? "", /the detail/);
+  });
+
+  it("names what it checked", () => {
+    const failures = preambleFailures("2026-11-19-gvisor-compat-results.md", "");
+    assert.match(failures[0] ?? "", /2026-11-19-gvisor-compat-results\.md/);
   });
 });
 

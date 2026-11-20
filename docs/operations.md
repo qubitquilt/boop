@@ -57,6 +57,25 @@ both be present while the node has no shim, and the pod then stays
 `Pending` with `ContainerCreating` and a `FailedCreate` event that
 says the runtime is unknown.
 
+**The page size decides whether the shim works at all.** On arm64,
+gVisor supports 4K and 64K page granules. A node whose kernel uses
+16K pages makes the shim abort at startup, and the pod stays
+`Pending` with the sandbox gone. The shim, the label and the
+RuntimeClass can all be correct and the pod still fails, so check the
+page size before installing:
+
+```sh
+# the kernel's page size, on the node
+getconf PAGE_SIZE
+```
+
+`4096` or `65536` is a candidate. `16384` is not: this cluster's
+arm64 nodes run the Asahi `+16k` kernel, and gVisor's arm64 build
+cannot run on it. The 2026-11-19 install on `qubit-quilt-node-4`
+proved it the hard way and was rolled back. A node that reports
+`16384` needs a different kernel image with 4K pages, or the sandbox
+has to move to its own node pool. The x86-64 nodes report `4096`.
+
 **What happens when a node is replaced.** The label and the shim are
 per-node, and neither comes from the repository. A new node has to
 get both, or the scheduler will not offer it to a runner pod. Until

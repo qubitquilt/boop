@@ -217,16 +217,40 @@ The install path is an operator step:
 
 **The results artifact.** The compatibility run writes
 `docs/references/<date>-gvisor-compat-results.md`, one row per check
-with the measured value and a PASS or FAIL. No artifact exists yet:
-the node-dependent run is a maintainer session, and the cluster has
-no node that accepts the shim.
+with the measured value and a PASS, FAIL or UNVERIFIED. The first run
+is
+[2026-11-19-gvisor-compat-results.md](./references/2026-11-19-gvisor-compat-results.md):
+the verdict is FAIL. Four checks failed and four are unverified,
+because the probe pod never left `ContainerCreating` on the node that
+carried the shim, so the two numbers that decide the rollout were
+never taken.
 
-**State on 2026-11-16.** No node in the cluster accepts the shim, and
-the cluster has no `gvisor` RuntimeClass of its own (k3s registers
-that class only when it finds `runsc` on a node). Verified read-only:
-`kubectl get runtimeclasses` lists `crun`, `lunatic`, `nvidia`,
-`spin`, `wasmedge` and `wasmtime`, and no node carries the label. The
-flag therefore ships off.
+Two cells of that record predate the current verdicts. Row 5's status
+is FAIL, where a comparison that was never taken is UNVERIFIED today;
+its Observed cell says the comparison could not be measured, and its
+Detail cell shows the 0ms that no measurement produced. Row 6's
+Observed cell says the shell could not read the per-Job token file,
+where its Detail cell shows the probe pod never started: the Detail
+cell is the record of what happened, and the Observed cell is the
+conclusion the older wording drew from it. The verdicts now say "the
+comparison could not be measured" and "the probe did not run" for
+those cases, and the record is left as the run wrote it.
+
+**State on 2026-11-20.** The `gvisor` RuntimeClass exists, in the
+manifests and in the cluster (`kubectl get runtimeclass gvisor` lists
+it, handler `runsc`). No node accepts the shim: the arm64 build of
+gVisor supports 4K and 64K page granules, and this cluster's arm64
+nodes run a 16K-page kernel (`getconf PAGE_SIZE` reports 16384
+there, 4096 on the x86-64 node), so the shim aborts at startup. The
+install on `qubit-quilt-node-4` was rolled back and the node label
+removed. The flag ships off.
+
+The ceiling above is stated, not met: the overhead and the start
+latency were never measured, because no pod ran under the sandbox.
+The record marks the overhead row FAIL and the start-latency row
+UNVERIFIED, each with an Observed cell reporting that nothing could
+be measured; today's verdicts mark both UNVERIFIED. The two numbers
+stay open until a node with 4K pages runs the compatibility script.
 
 ## Cluster surfaces
 
