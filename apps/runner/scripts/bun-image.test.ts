@@ -1,13 +1,23 @@
+// Tests for the bun stage's architecture-to-asset mapping
+// (apps/runner/Dockerfile).
+
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
 
-const dockerfile = readFileSync(new URL("../Dockerfile", import.meta.url), "utf8");
-const bunStage = dockerfile.match(/^FROM .+ AS bun\n([\s\S]*?)(?=^FROM )/m)?.[1];
-assert.ok(bunStage, "the bun image stage must exist");
-const architectureCase = bunStage.replace(/\\\r?\n/g, "\n").match(/case [\s\S]*?esac;/)?.[0];
-assert.ok(architectureCase, "the bun stage must map Docker architectures to bun assets");
+import {
+  extractArchitectureCase,
+  extractStageBody,
+  readRunnerDockerfile,
+  withoutArchitectureCase,
+} from "./dockerfile-stage.ts";
+
+const dockerfile = readRunnerDockerfile();
+const bunStage = extractStageBody(dockerfile, "bun");
+const architectureCase = extractArchitectureCase(bunStage);
+// The stage without the case block: what the build does with the
+// asset the block picked.
+const consumer = withoutArchitectureCase(bunStage, architectureCase);
 
 function resolveAsset(arch: string): string {
   const output = execFileSync("sh", ["-c", `${architectureCase}\nprintf '%s\\n' "$BUN_ASSET"`], {
@@ -32,4 +42,19 @@ test("the bun image keeps the arm64 asset", () => {
 
 test("the bun image rejects unsupported architectures", () => {
   assert.throws(() => resolveAsset("riscv64"), { status: 1 });
+});
+
+test("the bun stage assigns the asset only inside the architecture case", () => {
+  // The case block picks the asset. A stage that reassigned it
+  // afterwards would download the default AVX2 build again on the
+  // native x86-64 builder while every mapping assertion above still
+  // passed, so nothing outside the case block may assign it.
+  assert.doesNotMatch(consumer, /\bBUN_ASSET\s*=/);
+});
+
+test("the bun stage downloads the asset the architecture case picked", () => {
+  // The other half of the same gap: a stage that stopped consuming
+  // ${BUN_ASSET} would download a hard-coded asset while the
+  // mapping assertions above still passed.
+  assert.match(consumer, /\$\{BUN_ASSET\}/);
 });
