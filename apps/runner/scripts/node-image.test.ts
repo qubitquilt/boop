@@ -1,16 +1,18 @@
+// Tests for the Node stage's architecture-to-asset mapping
+// (apps/runner/Dockerfile).
+
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
 
-const dockerfile = readFileSync(new URL("../Dockerfile", import.meta.url), "utf8");
-const nodeStage = dockerfile.match(/^FROM .+ AS node\n([\s\S]*?)(?=^FROM )/m)?.[1];
-assert.ok(nodeStage, "the Node image stage must exist");
-const architectureCase = nodeStage.replace(/\\\r?\n/g, "\n").match(/case [\s\S]*?esac;/)?.[0];
-assert.ok(architectureCase, "the Node stage must map Docker architectures to Node assets");
+import { extractArchitectureCase, extractStageBody, readRunnerDockerfile } from "./dockerfile-stage.ts";
+
+const dockerfile = readRunnerDockerfile();
+const nodeStage = extractStageBody(dockerfile, "node");
+const architectureCase = extractArchitectureCase(nodeStage);
 
 function argument(name: string): string {
-  const value = nodeStage!.match(new RegExp(`^ARG ${name}=(.+)$`, "m"))?.[1];
+  const value = nodeStage.match(new RegExp(`^ARG ${name}=(.+)$`, "m"))?.[1];
   assert.ok(value, `the Node stage must pin ${name}`);
   return value;
 }
