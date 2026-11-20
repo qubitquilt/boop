@@ -158,7 +158,7 @@ describe("nestedContainerVerdict", () => {
 
 describe("secretsVerdict", () => {
   it("passes when the pod's shell cannot read the token file", () => {
-    const verdict = secretsVerdict(true, false);
+    const verdict = secretsVerdict(true, "token-file NOT-READABLE");
     assert.equal(verdict.status, "PASS");
     assert.match(verdict.observed, /was not readable/);
   });
@@ -167,13 +167,20 @@ describe("secretsVerdict", () => {
     // The credential boundary either holds or it does not. A probe
     // that found the token readable has a verdict, and the verdict
     // is a failure, not a gap.
-    const verdict = secretsVerdict(true, true);
+    const verdict = secretsVerdict(true, "token-file READABLE");
     assert.equal(verdict.status, "FAIL");
     assert.match(verdict.observed, /CAN read/);
   });
 
   it("cannot measure when the probe did not run", () => {
-    const verdict = secretsVerdict(false, false);
+    const verdict = secretsVerdict(false, "");
+    assert.equal(verdict.status, "UNVERIFIED");
+  });
+
+  it("cannot measure when the probe did not run, even if it reported a readable token", () => {
+    // The probe that did not run comes first: a failed probe must
+    // never record a FAIL, whatever its output says.
+    const verdict = secretsVerdict(false, "token-file READABLE");
     assert.equal(verdict.status, "UNVERIFIED");
   });
 });

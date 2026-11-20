@@ -153,14 +153,14 @@ const CEILINGS_DOC = path.join("docs", "infrastructure.md");
  * plan asks for. Every row carries the observed value and the
  * verdict, so a reader never has to infer one from a log.
  *
- * `meta.outPath` is where the artifact is written: the link to the
- * ceilings document is relative to that directory, so the link
+ * `meta.outDir` is the directory the artifact is written to: the
+ * link to the ceilings document is relative to it, so the link
  * resolves wherever the artifact lands. `meta.repoRoot` is the
  * repository the ceilings document lives in.
  */
 export function renderArtifact(
   results: CheckResult[],
-  meta: { date: string; node: string; runtime: string; outPath: string; repoRoot: string },
+  meta: { date: string; node: string; runtime: string; outDir: string; repoRoot: string },
 ): string {
   // A table cell cannot contain a raw newline. Keep the probe's full
   // output, but render its line breaks as HTML so Prettier and Markdown
@@ -183,7 +183,7 @@ export function renderArtifact(
   const failures = results.filter((r) => r.status === "FAIL");
   const unverified = results.filter((r) => r.status === "UNVERIFIED");
   const ceilingsHref = path
-    .relative(path.dirname(meta.outPath), path.join(meta.repoRoot, CEILINGS_DOC))
+    .relative(meta.outDir, path.join(meta.repoRoot, CEILINGS_DOC))
     .split(path.sep)
     .join("/");
   return [
@@ -357,7 +357,8 @@ export function preambleFailures(subject: string, text: string): string[] {
  * and found the per-Job token readable has one, and the credential
  * boundary not holding under gVisor is a failure, not a gap.
  */
-export function secretsVerdict(probeOk: boolean, readable: boolean): CheckVerdict {
+export function secretsVerdict(probeOk: boolean, output: string): CheckVerdict {
+  const readable = /token-file\s*READABLE/i.test(output);
   if (!probeOk) {
     return { status: "UNVERIFIED", observed: "the pod's shell could not read the per-Job token file" };
   }
@@ -527,7 +528,7 @@ async function selfTest(repoRoot: string): Promise<number> {
     date: "1970-01-01",
     node: "self-test",
     runtime: RUNTIME_CLASS,
-    outPath: path.join(artifactDir, `1970-01-01${ARTIFACT_SUFFIX}`),
+    outDir: artifactDir,
     repoRoot,
   });
   for (const check of CHECKS) {
@@ -571,7 +572,7 @@ async function selfTest(repoRoot: string): Promise<number> {
     date: "1970-01-01",
     node: "self-test",
     runtime: RUNTIME_CLASS,
-    outPath: elsewherePath,
+    outDir: path.dirname(elsewherePath),
     repoRoot,
   });
   const elsewhereLink = elsewhereArtifact.match(/\]\(([^)]+)\)/)?.[1];
@@ -613,7 +614,7 @@ async function selfTest(repoRoot: string): Promise<number> {
     date: "1970-01-01",
     node: "self-test",
     runtime: RUNTIME_CLASS,
-    outPath: path.join(artifactDir, `1970-01-01${ARTIFACT_SUFFIX}`),
+    outDir: artifactDir,
     repoRoot,
   });
   if (!multiline.includes("first line<br>second line") || multiline.includes("first line\nsecond line")) {
@@ -751,9 +752,8 @@ async function runAgainstNode(node: string, outPath: string, repoRoot: string): 
     "printf 'token-file '; test -r /secrets/tenant-openrouter-api-key && echo READABLE || echo NOT-READABLE; printf 'shell-uid '; id -u",
     120,
   );
-  const readable = /token-file\s*READABLE/i.test(secrets.output);
-  const secretVerdict = secretsVerdict(secrets.ok, readable);
-  record(6, secretVerdict.status, secretVerdict.observed, secrets.output);
+  const secretResult = secretsVerdict(secrets.ok, secrets.output);
+  record(6, secretResult.status, secretResult.observed, secrets.output);
 
   // Check 7: the start latency. The ceiling applies to a
   // measurement: a probe that never started measures nothing, and a
@@ -786,7 +786,7 @@ async function runAgainstNode(node: string, outPath: string, repoRoot: string): 
   record(8, nested.status, nested.observed, setup.output);
 
   const date = new Date().toISOString().slice(0, 10);
-  const artifact = renderArtifact(results, { date, node, runtime: RUNTIME_CLASS, outPath, repoRoot });
+  const artifact = renderArtifact(results, { date, node, runtime: RUNTIME_CLASS, outDir: path.dirname(outPath), repoRoot });
   await fs.mkdir(path.dirname(outPath), { recursive: true });
   await fs.writeFile(outPath, artifact, "utf8");
   console.log(artifact);

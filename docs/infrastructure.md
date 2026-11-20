@@ -229,14 +229,17 @@ never taken.
 manifests and in the cluster (`kubectl get runtimeclass gvisor` lists
 it, handler `runsc`). No node accepts the shim: the arm64 build of
 gVisor supports 4K and 64K page granules, and this cluster's arm64
-nodes run a 16K-page kernel, so `gvisor_sentry` aborts with
-"unsupported host page size". The install on `qubit-quilt-node-4`
-was rolled back and the node label removed. The flag ships off.
+nodes run a 16K-page kernel (`getconf PAGE_SIZE` reports 16384
+there, 4096 on the x86-64 node), so the shim aborts at startup. The
+install on `qubit-quilt-node-4` was rolled back and the node label
+removed. The flag ships off.
 
 The ceiling above is stated, not met: the overhead and the start
 latency were never measured, because no pod ran under the sandbox.
-The two numbers stay open until a node with 4K pages runs the
-compatibility script.
+The record marks those rows FAIL, because a check that produced no
+measurement did not pass, and their detail says the comparison was
+never taken. The two numbers stay open until a node with 4K pages
+runs the compatibility script.
 
 ## Cluster surfaces
 
