@@ -217,16 +217,23 @@ The install path is an operator step:
 
 **The results artifact.** The compatibility run writes
 `docs/references/<date>-gvisor-compat-results.md`, one row per check
-with the measured value and a PASS or FAIL. No artifact exists yet:
-the node-dependent run is a maintainer session, and the cluster has
-no node that accepts the shim.
+with the measured value and a PASS or FAIL. The first run is
+[2026-11-19-gvisor-compat-results.md](./references/2026-11-19-gvisor-compat-results.md):
+every row is measured and the verdict is FAIL, because the probe pod
+never left `ContainerCreating` on the node that carried the shim.
 
-**State on 2026-11-16.** No node in the cluster accepts the shim, and
-the cluster has no `gvisor` RuntimeClass of its own (k3s registers
-that class only when it finds `runsc` on a node). Verified read-only:
-`kubectl get runtimeclasses` lists `crun`, `lunatic`, `nvidia`,
-`spin`, `wasmedge` and `wasmtime`, and no node carries the label. The
-flag therefore ships off.
+**State on 2026-11-20.** The `gvisor` RuntimeClass exists, in the
+manifests and in the cluster (`kubectl get runtimeclass gvisor` lists
+it, handler `runsc`). No node accepts the shim: the arm64 build of
+gVisor supports 4K and 64K page granules, and this cluster's arm64
+nodes run a 16K-page kernel, so `gvisor_sentry` aborts with
+"unsupported host page size". The install on `qubit-quilt-node-4`
+was rolled back and the node label removed. The flag ships off.
+
+The ceiling above is stated, not met: the overhead and the start
+latency were never measured, because no pod ran under the sandbox.
+The two numbers stay open until a node with 4K pages runs the
+compatibility script.
 
 ## Cluster surfaces
 

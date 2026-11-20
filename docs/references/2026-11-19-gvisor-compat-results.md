@@ -24,5 +24,5 @@
 - **Wall clock:** gVisor over runc, same workload, same node, at most **1.1x**.
 - **Start latency:** at most **5s** more than runc, at p99.
 
-The ceilings live in [docs/infrastructure.md](../../../docs/infrastructure.md#runner-isolation-gvisor).
+The ceilings live in [docs/infrastructure.md](../../docs/infrastructure.md#runner-isolation-gvisor).
 A run that breaches either ceiling does not ship: the isolation flag stays off.
