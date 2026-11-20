@@ -158,10 +158,15 @@ describe("nestedContainerVerdict", () => {
 });
 
 describe("overheadVerdict", () => {
-  const probe = (elapsedMs: number, ok = true) => ({ ok, output: "", startedMs: 0, elapsedMs });
+  // A probe that never started carries no timing; a probe whose exec
+  // failed carries the timing it took. These are the two shapes
+  // runProbe emits for a probe that did not produce a result.
+  const neverStarted = () => ({ ok: false, output: "", startedMs: 0, elapsedMs: 0 });
+  const execFailed = (elapsedMs: number) => ({ ok: false, output: "", startedMs: 0, elapsedMs });
+  const ran = (elapsedMs: number) => ({ ok: true, output: "", startedMs: 0, elapsedMs });
 
   it("passes when the ratio is under the ceiling", () => {
-    const verdict = overheadVerdict(probe(1040), probe(1000));
+    const verdict = overheadVerdict(ran(1040), ran(1000));
     assert.equal(verdict.status, "PASS");
     assert.match(verdict.observed, /1\.04x runc/);
   });
@@ -169,46 +174,57 @@ describe("overheadVerdict", () => {
   it("passes exactly at the ceiling", () => {
     // The ceiling is a number the comparison may sit on, not one it
     // has to stay under.
-    const verdict = overheadVerdict(probe(1100), probe(1000));
+    const verdict = overheadVerdict(ran(1100), ran(1000));
     assert.equal(verdict.status, "PASS");
     assert.match(verdict.observed, /1\.10x runc/);
   });
 
   it("fails just over the ceiling", () => {
-    const verdict = overheadVerdict(probe(1101), probe(1000));
+    const verdict = overheadVerdict(ran(1101), ran(1000));
     assert.equal(verdict.status, "FAIL");
     assert.match(verdict.observed, /1\.10x runc/);
   });
 
-  it("fails when the gvisor probe did not run", () => {
-    // A probe that did not run leaves no measurement: a ratio built
-    // from its timing would be a PASS nobody earned.
-    const verdict = overheadVerdict(probe(1000, false), probe(1000));
-    assert.equal(verdict.status, "FAIL");
+  it("cannot measure when the gvisor probe never started", () => {
+    const verdict = overheadVerdict(neverStarted(), ran(1000));
+    assert.equal(verdict.status, "UNVERIFIED");
     assert.match(verdict.observed, /could not be measured/);
   });
 
-  it("fails when the runc probe did not run", () => {
-    const verdict = overheadVerdict(probe(1000), probe(1000, false));
-    assert.equal(verdict.status, "FAIL");
+  it("cannot measure when the runc probe never started", () => {
+    const verdict = overheadVerdict(ran(1000), neverStarted());
+    assert.equal(verdict.status, "UNVERIFIED");
     assert.match(verdict.observed, /could not be measured/);
   });
 
-  it("fails when the runc timing is zero", () => {
-    const verdict = overheadVerdict(probe(1000), probe(0));
-    assert.equal(verdict.status, "FAIL");
+  it("cannot measure when the gvisor exec failed", () => {
+    // The probe ran and failed, so it carries a timing, and that
+    // timing is not a measurement of the workload.
+    const verdict = overheadVerdict(execFailed(1000), ran(1000));
+    assert.equal(verdict.status, "UNVERIFIED");
     assert.match(verdict.observed, /could not be measured/);
   });
 
-  it("fails when the gvisor timing is zero", () => {
-    const verdict = overheadVerdict(probe(0), probe(1000));
-    assert.equal(verdict.status, "FAIL");
+  it("cannot measure when the runc exec failed", () => {
+    const verdict = overheadVerdict(ran(1000), execFailed(1000));
+    assert.equal(verdict.status, "UNVERIFIED");
+    assert.match(verdict.observed, /could not be measured/);
+  });
+
+  it("cannot measure when the runc timing is zero", () => {
+    const verdict = overheadVerdict(ran(1000), ran(0));
+    assert.equal(verdict.status, "UNVERIFIED");
+    assert.match(verdict.observed, /could not be measured/);
+  });
+
+  it("cannot measure when the gvisor timing is zero", () => {
+    const verdict = overheadVerdict(ran(0), ran(1000));
+    assert.equal(verdict.status, "UNVERIFIED");
     assert.match(verdict.observed, /could not be measured/);
   });
 
   it("divides the timings when both probes ran", () => {
-    // The one shape where the ratio is actually computed.
-    const verdict = overheadVerdict(probe(2000), probe(1000));
+    const verdict = overheadVerdict(ran(2000), ran(1000));
     assert.equal(verdict.status, "FAIL");
     assert.match(verdict.observed, /2\.00x runc/);
   });

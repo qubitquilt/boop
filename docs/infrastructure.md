@@ -225,13 +225,15 @@ because the probe pod never left `ContainerCreating` on the node that
 carried the shim, so the two numbers that decide the rollout were
 never taken.
 
-One cell of that record predates the current wording of the verdicts:
-row 6's Observed cell says the shell could not read the per-Job token
-file, where the row's own Detail cell shows the probe pod never
-started. The Detail cell is the record of what happened; the Observed
-cell is the conclusion the older wording drew from it. The verdicts
-now say "the probe did not run" for that case, and the record is left
-as the run wrote it.
+Two cells of that record predate the current verdicts. Row 5's status
+is FAIL, where a comparison that was never taken is UNVERIFIED today;
+its own Detail cell says the comparison could not be measured. Row 6's
+Observed cell says the shell could not read the per-Job token file,
+where the row's own Detail cell shows the probe pod never started: the
+Detail cell is the record of what happened, and the Observed cell is
+the conclusion the older wording drew from it. The verdicts now say
+"the comparison could not be measured" and "the probe did not run" for
+those cases, and the record is left as the run wrote it.
 
 **State on 2026-11-20.** The `gvisor` RuntimeClass exists, in the
 manifests and in the cluster (`kubectl get runtimeclass gvisor` lists
