@@ -351,17 +351,20 @@ export function preambleFailures(subject: string, text: string): string[] {
 }
 
 /**
- * overheadVerdict decides check 5 from the two workload timings.
+ * overheadVerdict decides check 5 from the two workload probes.
  *
- * A comparison that was never taken is a check that did not pass:
- * the row says so in its detail, and the artifact's preamble says
- * that the status alone does not say whether a row was measured.
+ * A probe that did not run leaves no comparison to make: its timing
+ * is not a measurement, and a ratio built from one would be a PASS
+ * nobody earned. A comparison that was never taken is a check that
+ * did not pass: the row says so in its detail, and the artifact's
+ * preamble says that the status alone does not say whether a row was
+ * measured.
  */
-export function overheadVerdict(gvisorMs: number, runcMs: number): CheckVerdict {
-  const ratio = runcMs > 0 ? gvisorMs / runcMs : 0;
-  if (ratio <= 0) {
+export function overheadVerdict(gvisor: ProbeMeasurement, runc: ProbeMeasurement): CheckVerdict {
+  if (!gvisor.ok || !runc.ok || gvisor.elapsedMs <= 0 || runc.elapsedMs <= 0) {
     return { status: "FAIL", observed: "the comparison could not be measured" };
   }
+  const ratio = gvisor.elapsedMs / runc.elapsedMs;
   const withinCeiling = ratio <= CEILINGS.wallClockRatio;
   return {
     status: withinCeiling ? "PASS" : "FAIL",
@@ -762,7 +765,7 @@ async function runAgainstNode(node: string, outPath: string, repoRoot: string): 
   // Check 5: the overhead. The same workload on both runtimes.
   const underGvisor = await runProbe(node, RUNTIME_CLASS, probeImage, WORKLOAD, 600);
   const underRunc = await runProbe(node, undefined, probeImage, WORKLOAD, 600);
-  const overhead = overheadVerdict(underGvisor.elapsedMs, underRunc.elapsedMs);
+  const overhead = overheadVerdict(underGvisor, underRunc);
   record(
     5,
     overhead.status,
