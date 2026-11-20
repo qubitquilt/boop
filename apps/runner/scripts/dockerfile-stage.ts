@@ -135,9 +135,13 @@ export function extractDownloads(stageBody: string): Download[] {
  * checksum is compared against. The path is a field of that line,
  * not a substring of it, so a stage that verified `archive.zip.sig`
  * does not read as verifying `archive.zip`.
+ *
+ * The text may be the verification itself or the stage around it:
+ * the verification is found in it either way, so the helper cannot
+ * be fed a stage and answer about the wrong line.
  */
-export function extractVerifiedFile(verification: string): string | undefined {
-  const line = verification.match(/"([^"]*)"/)?.[1];
+export function extractVerifiedFile(text: string): string | undefined {
+  const line = extractChecksumVerification(text)?.match(/"([^"]*)"/)?.[1];
   if (!line) return undefined;
   const fields = line.trim().split(/\s+/);
   return fields[fields.length - 1];

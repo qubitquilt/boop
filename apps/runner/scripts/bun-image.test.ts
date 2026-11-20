@@ -120,5 +120,9 @@ test("the bun stage fails loudly when the release has no checksum for the asset"
   // tested the checksum and carried on would verify nothing and say
   // so.
   assert.match(stageWithoutCase, /test -n "\$\{BUN_SHA\}"/);
-  assert.match(stageWithoutCase, /test -n "\$\{BUN_SHA\}"[^\n]*\|\|[^\n]*exit 1/);
+  // The exit has to hang off the failed test: `test ... || echo ... &&
+  // exit 1` reads as `(test || echo) && exit 1`, which exits whether
+  // the test passed or failed. Only a group after `||`, or a direct
+  // exit, exits when the test fails.
+  assert.match(stageWithoutCase, /test -n "\$\{BUN_SHA\}"[ \t]*\|\|[ \t]*(\(|exit[ \t]+1)/);
 });
