@@ -168,7 +168,8 @@ stamps `runtimeClassName` only when on, and has a written retirement
 criterion — but the setup-manifest and credential-boundary checks need
 a running sandbox and were UNVERIFIED in the 2026-11-19 run. Unblocking
 the node needs a 4K-page node image or a dedicated sandbox pool; the
-install path now says to check the host page size first. Closing the
+install path now says to check the host page size first
+([operations.md](../operations.md#gvisor-node-install-boop-566)). Closing the
 measurement ticket does not mean gVisor is enabled or safe to roll out.
 
 ### Wave 1 — the foundations
