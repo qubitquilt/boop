@@ -16,6 +16,7 @@ import {
   isReachable,
   networkVerdict,
   nestedContainerVerdict,
+  overheadVerdict,
   preambleFailures,
   probeField,
   secretsVerdict,
@@ -153,6 +154,36 @@ describe("nestedContainerVerdict", () => {
   it("cannot measure when the probe did not report its kernel", () => {
     const verdict = nestedContainerVerdict("nested FAILS");
     assert.equal(verdict.status, "UNVERIFIED");
+  });
+});
+
+describe("overheadVerdict", () => {
+  it("passes when the ratio is under the ceiling", () => {
+    const verdict = overheadVerdict(1040, 1000);
+    assert.equal(verdict.status, "PASS");
+    assert.match(verdict.observed, /1\.04x runc/);
+  });
+
+  it("fails when the ratio is over the ceiling", () => {
+    const verdict = overheadVerdict(1200, 1000);
+    assert.equal(verdict.status, "FAIL");
+    assert.match(verdict.observed, /1\.20x runc/);
+  });
+
+  it("fails when the comparison was never taken", () => {
+    // A comparison that was never taken is a check that did not
+    // pass. The row's detail says the comparison was never taken,
+    // and the artifact's preamble says the status alone does not say
+    // whether a row was measured.
+    const verdict = overheadVerdict(0, 0);
+    assert.equal(verdict.status, "FAIL");
+    assert.match(verdict.observed, /could not be measured/);
+  });
+
+  it("fails when the runc timing is zero", () => {
+    const verdict = overheadVerdict(1000, 0);
+    assert.equal(verdict.status, "FAIL");
+    assert.match(verdict.observed, /could not be measured/);
   });
 });
 
