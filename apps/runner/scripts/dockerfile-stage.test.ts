@@ -124,6 +124,13 @@ test("a quoted download target is not reported as the URL", () => {
   ]);
 });
 
+test("a URL that arrives through --url is still the URL", () => {
+  const viaOption = 'RUN curl -fsSL --url "https://example.invalid/${ASSET}.zip" -o /tmp/a.zip\n';
+  assert.deepEqual(extractDownloads(viaOption), [
+    { url: "https://example.invalid/${ASSET}.zip", target: "/tmp/a.zip" },
+  ]);
+});
+
 test("a quoted header is not reported as the URL", () => {
   const headed = 'RUN curl -fsSL -H "Authorization: token" "https://example.invalid/a.zip"\n';
   assert.deepEqual(extractDownloads(headed), [

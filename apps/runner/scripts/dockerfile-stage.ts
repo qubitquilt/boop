@@ -96,9 +96,14 @@ export function parseStage(dockerfile: string, stageName: string): ParsedStage {
 /**
  * Every download the stage makes: for each `curl` command, the URL
  * it fetches and the file it writes to. The URL is the command's
- * first bare argument, so a quoted output target is not mistaken
- * for it; the target is the output option's value, whether it is
- * written as `-o PATH` or attached to a short-option group.
+ * first bare argument, or the value of `--url`, so a quoted output
+ * target is not mistaken for it; the target is the output option's
+ * value, whether it is written as `-o PATH` or attached to a
+ * short-option group.
+ *
+ * A command whose URL is neither (it names one in a shell variable
+ * the stage sets elsewhere) is reported with the URL it carries, so
+ * the caller can see that it was not resolved.
  */
 export function extractDownloads(stageBody: string): Download[] {
   const downloads: Download[] = [];
@@ -112,7 +117,9 @@ export function extractDownloads(stageBody: string): Download[] {
       if (token.startsWith("-") && token.length > 1) {
         if (takesValue(token)) {
           const value = tokens[++index];
-          if (value !== undefined && isOutputOption(token)) target = unquote(value);
+          if (value === undefined) continue;
+          if (isOutputOption(token)) target = unquote(value);
+          else if (token === "--url" && url === undefined) url = unquote(value);
         }
         continue;
       }

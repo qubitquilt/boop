@@ -99,17 +99,25 @@ test("the bun stage reads the sums file it downloaded", () => {
 });
 
 test("the bun stage looks up the checksum of the asset the case picked", () => {
-  // The lookup has to select the asset's own line: a pattern that
-  // also matched a longer asset name, such as the `-profile` build,
-  // would verify the archive against another asset's checksum.
+  // The lookup has to select the asset's own line and nothing else:
+  // a pattern that also matched a longer asset name, such as the
+  // `-profile` build, would verify the archive against another
+  // asset's checksum.
   const expected = extractAssignment(consumer, "BUN_SHA");
   assert.ok(expected, "the bun stage must derive the expected checksum");
   const pattern = expected.match(/grep[^\n]*?"([^"]+)"/)?.[1];
   assert.ok(pattern, "the checksum lookup must grep a quoted pattern");
   assert.match(pattern, /\$\{BUN_ASSET\}/);
+  // Unescaped, the pattern has to be the asset's file name and the
+  // end-of-line anchor, with nothing else around it: a name of
+  // another asset would slip in behind the variable.
   const plain = pattern.replace(/\\(.)/g, "$1");
-  assert.ok(
-    plain.endsWith(".zip$"),
-    `the checksum pattern ends with ${plain}, not with the asset's own file name`,
-  );
+  assert.match(plain, /^[\^]?\s*\$\{BUN_ASSET\}\.zip\$/);
+});
+
+test("the bun stage fails loudly when the release has no checksum for the asset", () => {
+  // The lookup can come up empty: an asset the release does not list
+  // has no checksum, and the build has to stop rather than verify
+  // nothing.
+  assert.match(consumer, /test -n "\$\{BUN_SHA\}"/);
 });
