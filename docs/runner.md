@@ -3568,8 +3568,8 @@ terminal mode needs a TTY and no `CI` in the environment, `--no-tui`
 selects plain output in a terminal, and `--verbose` also keeps the raw
 runner JSON logs. The artifact's `run.jsonl` carries the runner's
 structured log regardless of terminal mode, capped at 10 MiB
-(`RUN_LOG_MAX_BYTES`): a longer run keeps the tail and records the cap
-in the envelope.
+(`RUN_LOG_MAX_BYTES`): a longer run keeps the tail and prepends one
+marker line that counts the dropped lines.
 
 Ctrl+K opens the local command palette; a macOS terminal that delivers
 the meta modifier also accepts Cmd+K. It can set

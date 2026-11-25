@@ -105,8 +105,10 @@ import { resolveDiffScope } from "../src/lib/diff_scope.ts";
 import { readPrFileListViaGh } from "./pr_files.ts";
 import { resolveSkillSource, skillSourceCandidates } from "../src/local-cli/assets.ts";
 import {
+  applyOverrides,
   rerunOverrides,
   type RerunRequest,
+  type RerunOverrides,
 } from "../src/local-cli/commands.ts";
 import { runDoctor } from "../src/local-cli/doctor.ts";
 import { stageSkillCatalog } from "../src/local-cli/skill-assets.ts";
@@ -204,25 +206,45 @@ type ReviewMode = "local" | "runner-clone";
 export function commandLineArgs(argv: string[] = process.argv): string[] {
   const first = argv[1];
   if (!first) return [];
+  let scriptPath: string | null = null;
   try {
-    const scriptPath = fileURLToPath(import.meta.url);
-    // Bun's compiled executable has shipped more than one argv shape:
-    // the first user argument at argv[1], and the embedded entry path
-    // ("compiled://root/<name>" or "/$bunfs/root/<name>") at argv[1].
-    // Both the script path and the embedded entry path are dropped, so
-    // the entry never lands in the PR argument.
-    const isEntryPath =
-      path.resolve(first) === path.resolve(scriptPath) ||
-      /\.tsx?$/.test(first) ||
-      first.startsWith("compiled://") ||
-      first.includes("/$bunfs/");
-    if (isEntryPath) {
-      return argv.slice(2);
-    }
+    scriptPath = fileURLToPath(import.meta.url);
   } catch {
-    // Fall through to the compiled-binary shape.
+    // The entry path could not be resolved. The compiled shapes below
+    // are recognised without it, so the entry still never lands in
+    // the PR argument.
+  }
+  if (isEntryPathArg(first, scriptPath)) {
+    return argv.slice(2);
   }
   return argv.slice(1);
+}
+
+/**
+ * Does this argv entry carry the command's own path rather than a
+ * user argument?
+ *
+ * Bun's compiled executable has shipped more than one argv shape:
+ * the first user argument at argv[1], and the embedded entry path
+ * ("compiled://root/<name>" or "/$bunfs/root/<name>") at argv[1].
+ * Both the script path and the embedded entry path are dropped, so
+ * the entry never lands in the PR argument.
+ *
+ * `scriptPath` is null when the entry path could not be resolved;
+ * the compiled shapes are still recognised in that case.
+ */
+export function isEntryPathArg(
+  first: string,
+  scriptPath: string | null,
+): boolean {
+  if (scriptPath && path.resolve(first) === path.resolve(scriptPath)) {
+    return true;
+  }
+  return (
+    /\.tsx?$/.test(first) ||
+    first.startsWith("compiled://") ||
+    first.includes("/$bunfs/")
+  );
 }
 
 // parseArgs does a tiny positional + flag parse. We keep it
@@ -354,17 +376,12 @@ Examples:
 // A queued rerun re-enters main() with the settings the palette
 // chose. They travel as arguments because main() re-parses argv on
 // every entry — mutating the parsed args alone would be discarded.
-type LocalRunOverrides = {
-  model?: string;
-  mode?: ReviewMode;
-  rerun?: RerunMode | null;
-};
+// The shape is the palette's own override shape, so a new setting
+// cannot silently no-op here.
+type LocalRunOverrides = Partial<RerunOverrides>;
 
 async function main(overrides: LocalRunOverrides = {}) {
-  const args = parseArgs(commandLineArgs());
-  if (overrides.model) args.model = overrides.model;
-  if (overrides.mode) args.mode = overrides.mode;
-  if (overrides.rerun !== undefined) args.rerun = overrides.rerun;
+  const args = applyOverrides(parseArgs(commandLineArgs()), overrides);
   if (args.help) {
     process.stdout.write(HELP);
     return;

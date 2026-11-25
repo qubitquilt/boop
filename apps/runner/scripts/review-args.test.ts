@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { commandLineArgs, parseArgs } from "./review.ts";
+import { commandLineArgs, isEntryPathArg, parseArgs } from "./review.ts";
 
 test("commandLineArgs keeps source script arguments and compiled arguments", () => {
   assert.deepEqual(
@@ -37,6 +37,26 @@ test("commandLineArgs drops the compiled entry path Bun puts in argv", () => {
     commandLineArgs(["/usr/local/bin/boop-review", "compiled://root/boop-review"]),
     [],
   );
+});
+
+test("the compiled entry path is recognised without a resolved script path", () => {
+  // A compiled binary cannot always resolve its own entry path. The
+  // compiled shapes are recognised anyway, so the entry never lands
+  // in the PR argument.
+  assert.equal(isEntryPathArg("compiled://root/boop-review", null), true);
+  assert.equal(isEntryPathArg("/$bunfs/root/boop-review", null), true);
+  assert.equal(isEntryPathArg("owner/repo#1", null), false);
+});
+
+test("the script path is recognised as the entry when it resolves", () => {
+  assert.equal(
+    isEntryPathArg(
+      "/repo/apps/runner/scripts/review",
+      "/repo/apps/runner/scripts/review",
+    ),
+    true,
+  );
+  assert.equal(isEntryPathArg("/repo/apps/runner/scripts/review", null), false);
 });
 
 test("parseArgs understands local review flags and commands", () => {

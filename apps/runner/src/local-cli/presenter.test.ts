@@ -61,11 +61,47 @@ test("a TUI-mode error is replayed on stderr when the screen closes", async () =
     stderr: io.stderr,
   });
 
-  presenter.warn("the staged range covers 40 files but the PR changes 4");
+  presenter.error("the staged range covers 40 files but the PR changes 4");
   assert.equal(io.errorText(), "");
 
   await presenter.closeTui();
   assert.match(io.errorText(), /the staged range covers 40 files/);
+});
+
+test("a TUI-mode warning is replayed on stderr when the screen closes", async () => {
+  const io = capture();
+  const presenter = new LocalReviewPresenter({
+    mode: "tui",
+    meta,
+    stdout: io.stdout,
+    stderr: io.stderr,
+  });
+
+  presenter.warn("the run log hit its cap");
+  assert.equal(io.errorText(), "");
+
+  await presenter.closeTui();
+  assert.match(io.errorText(), /the run log hit its cap/);
+});
+
+test("a closed stderr cannot make the teardown fail", async () => {
+  const io = capture();
+  const closedStderr = {
+    write() {
+      throw new Error("EPIPE");
+    },
+  } as unknown as NodeJS.WriteStream;
+  const presenter = new LocalReviewPresenter({
+    mode: "tui",
+    meta,
+    stdout: io.stdout,
+    stderr: closedStderr,
+  });
+
+  presenter.warn("the run log hit its cap");
+  // The replay runs inside the teardown: a throwing write must not
+  // replace the failure that put the run there.
+  await presenter.closeTui();
 });
 
 test("plain mode writes compact progress and no terminal control bytes", () => {

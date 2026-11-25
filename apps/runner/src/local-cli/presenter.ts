@@ -152,6 +152,21 @@ export class LocalReviewPresenter {
     }
   }
 
+  /**
+   * A closed stderr cannot make the review fail either.
+   *
+   * The replay paths run inside the teardown, where a throwing write
+   * would replace the failure that put the run there and would drop
+   * the messages that follow it.
+   */
+  private writeStderr(line: string): void {
+    try {
+      this.stderr.write(line);
+    } catch {
+      // The terminal is gone; there is nowhere left to report.
+    }
+  }
+
   logWriter(): (line: string) => boolean {
     return (line: string) => {
       this.raw(line);
@@ -271,7 +286,7 @@ export class LocalReviewPresenter {
       this.stdout.write(`${line}\n`);
     }
     for (const warning of summary.warnings) {
-      this.stderr.write(`[review] warning: ${warning}\n`);
+      this.writeStderr(`[review] warning: ${warning}\n`);
     }
   }
 
@@ -282,7 +297,7 @@ export class LocalReviewPresenter {
     this.tui = null;
     if (tui) await tui.close();
     for (const message of this.deferred) {
-      this.stderr.write(`[review] ${message}\n`);
+      this.writeStderr(`[review] ${message}\n`);
     }
     this.deferred = [];
   }
