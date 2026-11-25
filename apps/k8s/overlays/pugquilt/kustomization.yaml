@@ -21,7 +21,7 @@ resources:
 # change problem does not apply to it; it stays pinned to :stable.
 images:
   - name: ghcr.io/qubitquilt/boop-receiver
-    digest: sha256:294ece3cbc5849aaecc82cb754e82afff653c502a2b50b9aea25a513a9e25dcd
+    digest: sha256:2d1697d1a2521f29ecf3aa61f36d775083b803e1518c775e7ff4a69e32f38b55
   # boop-web-site rides the same digest-pin lifecycle as the
   # receiver: sync-image-digests rewrites this entry to a digest
   # (dropping newTag) on every build. Until the first build
@@ -34,7 +34,7 @@ images:
   - name: ghcr.io/qubitquilt/boop-web-tenant
     digest: sha256:afc456c1f7550827a6f8ef42a39cc8dadaf7f29b75318bf5bfe45a19e7d1ca6d
   - name: ghcr.io/qubitquilt/boop-web-admin
-    digest: sha256:5f38960d4868a20aa4050bb7337166945adfc5cfbc883dd4cb354a7329da9435
+    digest: sha256:263271833d8c33b28f391be49cfc51d94396265158f1e95cac57ef1cab677082
 labels:
   - includeSelectors: false
     pairs:
