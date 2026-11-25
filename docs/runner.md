@@ -3590,13 +3590,20 @@ key.
 
 ```
 cd apps/runner
-make typecheck                         # tsc --noEmit
+make typecheck                         # tsc --noEmit + the local-CLI script gate
 make build                             # tsc (writes dist/index.js)
 make test                              # node --test --experimental-strip-types (all tests)
 ```
 
+`make typecheck` runs two gates. The first is `tsc --noEmit` over
+`tsconfig.json`, which covers `src/`. The second,
+`bun scripts/typecheck-local-cli.ts`, type-checks `scripts/review.ts`
+and `src/local-cli/` against `tsconfig.local-cli.json`, because the
+main project excludes `scripts/`.
+
 `package.json`'s `test` script runs the whole suite:
-`src/*.test.ts`, `src/lib/*.test.ts`, `src/lib/**/*.test.ts`, and
+`src/*.test.ts`, `src/lib/*.test.ts`, `src/lib/**/*.test.ts`,
+`src/local-cli/*.test.ts`, and
 `scripts/*.test.ts`. Every test uses `node:test`; `make test` runs
 under Node 26, the production runtime. Bun remains the
 install/typecheck/build tool.

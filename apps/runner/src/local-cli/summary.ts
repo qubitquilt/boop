@@ -33,16 +33,23 @@ export type FinalSummaryInput = {
  * The local coverage status.
  *
  * The run's own coverage claim is the baseline, but the local evidence
- * wins: a gap, a failed expert, or an unanchored finding means the
- * review covered less than "complete" whatever the summary reported.
+ * wins: a gap, a failed expert, an unanchored finding, or a degraded
+ * classifier means the review covered less than "complete" whatever the
+ * summary reported.
  */
 export function resolveCoverage(input: {
   gaps: number;
   failedExperts: number;
   unanchored: number;
+  classifierDegraded: boolean;
   runCoverage: string | null;
 }): string {
-  if (input.gaps > 0 || input.failedExperts > 0 || input.unanchored > 0) {
+  if (
+    input.gaps > 0 ||
+    input.failedExperts > 0 ||
+    input.unanchored > 0 ||
+    input.classifierDegraded
+  ) {
     return "degraded";
   }
   return input.runCoverage || "complete";

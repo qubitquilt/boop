@@ -30,6 +30,7 @@ test("local evidence wins over the run's own coverage claim", () => {
       gaps: 0,
       failedExperts: 0,
       unanchored: 0,
+      classifierDegraded: false,
       runCoverage: "complete",
     }),
     "complete",
@@ -39,6 +40,7 @@ test("local evidence wins over the run's own coverage claim", () => {
       gaps: 1,
       failedExperts: 0,
       unanchored: 0,
+      classifierDegraded: false,
       runCoverage: "complete",
     }),
     "degraded",
@@ -48,6 +50,17 @@ test("local evidence wins over the run's own coverage claim", () => {
       gaps: 0,
       failedExperts: 0,
       unanchored: 0,
+      classifierDegraded: true,
+      runCoverage: "complete",
+    }),
+    "degraded",
+  );
+  assert.equal(
+    resolveCoverage({
+      gaps: 0,
+      failedExperts: 0,
+      unanchored: 0,
+      classifierDegraded: false,
       runCoverage: "partial",
     }),
     "partial",

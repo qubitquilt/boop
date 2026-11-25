@@ -379,17 +379,35 @@ async function main(overrides: LocalRunOverrides = {}) {
     scriptDir,
     "../../k8s/base/runner-config/skills",
   );
-  const skillSource = await resolveSkillSource([
-    sourceSkillPath,
-    ...skillSourceCandidates(scriptDir),
-  ]);
+  // The skill catalog is what doctor and self-check diagnose, so a
+  // missing catalog must be reported as a failed check rather than
+  // aborting the command before it runs.
+  let skillSource: string | null = null;
+  let skillSourceError: string | null = null;
+  try {
+    skillSource = await resolveSkillSource([
+      sourceSkillPath,
+      ...skillSourceCandidates(scriptDir),
+    ]);
+  } catch (err) {
+    skillSourceError = err instanceof Error ? err.message : String(err);
+  }
 
   if (args.command) {
-    const checks = await runDoctor({
-      skillSource,
-      env: process.env,
-      includeExternal: args.command === "doctor",
-    });
+    const checks = skillSource
+      ? await runDoctor({
+          skillSource,
+          env: process.env,
+          includeExternal: args.command === "doctor",
+        })
+      : [
+          {
+            name: "skill catalog",
+            ok: false,
+            detail: skillSourceError || "not found",
+            required: true,
+          },
+        ];
     process.stdout.write(
       args.command === "doctor" ? "[review] doctor\n" : "[review] self-check\n",
     );
@@ -401,6 +419,12 @@ async function main(overrides: LocalRunOverrides = {}) {
       );
     }
     if (failed) process.exitCode = 1;
+    return;
+  }
+
+  if (!skillSource) {
+    console.error(`[review] ${skillSourceError || "skill catalog not found"}`);
+    process.exitCode = 2;
     return;
   }
 
@@ -1357,6 +1381,7 @@ async function main(overrides: LocalRunOverrides = {}) {
       gaps: gaps.length,
       failedExperts: expertFailures.length,
       unanchored,
+      classifierDegraded: degradedClassification,
       runCoverage: out.state.coverage,
     }),
     openBlocking: out.state.openBlocking,

@@ -346,6 +346,7 @@ export async function createTuiController(
 
     let closed = false;
     let finalMode = false;
+    let finalLines: string[] = [];
     let exitRequested = false;
     let selectedStageIndex = 2;
     let expandedStageId: string | null = null;
@@ -677,14 +678,31 @@ export async function createTuiController(
     };
     renderer.keyInput.on("keypress", keyHandler);
 
+    const renderFinal = (): void => {
+      finalText.content = `${finalLines.join("\n")}\n\nEnter exit · Ctrl+K configure or rerun · Ctrl+C cancel`;
+    };
+
     const showFinal = (lines: string[]): void => {
       finalMode = true;
       // The completed result replaces the live view. Keeping the old
       // stage tree visible around an overlay made the final screen
       // look like two terminals at once.
       root.visible = false;
-      finalText.content = `${lines.join("\n")}\n\nEnter exit · Ctrl+K configure or rerun · Ctrl+C cancel`;
+      finalLines = [...lines];
+      renderFinal();
       finalPanel.visible = true;
+    };
+
+    // A message the operator asked for has to reach a visible
+    // surface. After the review finishes the live view is hidden, so
+    // the final panel carries it.
+    const notify = (message: string): void => {
+      if (finalMode) {
+        finalLines.push(message);
+        renderFinal();
+        return;
+      }
+      event.content = `Latest  ${message}`;
     };
 
     const waitForExit = async (): Promise<void> => {
@@ -716,7 +734,7 @@ export async function createTuiController(
     };
     process.on("SIGINT", cancelHandler);
 
-    return { update, showFinal, waitForExit, close };
+    return { update, notify, showFinal, waitForExit, close };
   } catch (err) {
     try {
       renderer.destroy();

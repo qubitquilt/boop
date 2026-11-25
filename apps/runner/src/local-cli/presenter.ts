@@ -29,6 +29,10 @@ export type PresenterMode = "plain" | "verbose" | "tui";
 
 export type TuiPort = {
   update: (state: ProgressState, now?: number) => void;
+  // A message the operator asked for (the palette's configuration
+  // view). It has to land on a visible surface: the final panel is
+  // up after a review finishes, and the live view is hidden.
+  notify: (message: string) => void;
   showFinal: (lines: string[]) => void;
   waitForExit: () => Promise<void>;
   close: () => Promise<void>;
@@ -231,10 +235,13 @@ export class LocalReviewPresenter {
         this.state.latestEvent = `rerun queued (${command.mode})`;
         this.tui?.update(this.state, this.now());
         return true;
-      case "show-config":
-        this.state.latestEvent = `model ${this.state.meta.model} · mode ${this.reviewMode} · verbose ${this.verbose ? "on" : "off"}`;
+      case "show-config": {
+        const message = `model ${this.state.meta.model} · mode ${this.reviewMode} · verbose ${this.verbose ? "on" : "off"}`;
+        this.state.latestEvent = message;
         this.tui?.update(this.state, this.now());
+        this.tui?.notify(message);
         return false;
+      }
       case "exit":
         return true;
     }

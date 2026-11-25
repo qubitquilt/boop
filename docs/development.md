@@ -406,7 +406,7 @@ make docker-push
 ```
 cd apps/runner
 make install        # bun install
-make typecheck      # bun x tsc --noEmit
+make typecheck      # bun x tsc --noEmit + the local-CLI script gate
 make build          # bun x tsc (compiles to dist/index.js)
 make test           # node --test --experimental-strip-types --no-warnings (all tests)
 ```

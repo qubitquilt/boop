@@ -88,6 +88,10 @@ const finalFrame = setup.captureCharFrame();
 assert.match(finalFrame, /approved · high confidence/);
 assert.match(finalFrame, /Enter exit/);
 assert.doesNotMatch(finalFrame, /BOOP REVIEW/);
+
+controller.notify("model openrouter/auto · mode local");
+await setup.renderOnce();
+assert.match(setup.captureCharFrame(), /model openrouter\/auto · mode local/);
 const exited = controller.waitForExit();
 setup.mockInput.pressEnter();
 await exited;
