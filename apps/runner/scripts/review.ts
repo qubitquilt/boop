@@ -65,7 +65,7 @@ import { promisify } from "node:util";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
-import { run } from "../src/index.ts";
+import { buildOrchestratorLensRow, run } from "../src/index.ts";
 import { stripTrailingChars } from "../src/lib/strings.ts";
 import { loadConfig } from "../src/lib/config.ts";
 import { REVIEW_CLONE_DEPTH } from "../src/lib/git.ts";
@@ -75,13 +75,18 @@ import {
   pickPreviousHeadSha,
   type RunIndexRow,
 } from "../src/lib/prior_findings.ts";
-import type { Ctx, Deps, Finding } from "../src/types.ts";
+import type { Ctx, Deps, Finding, LensTelemetry } from "../src/types.ts";
 import {
   makeArtifactRecorder,
   type ArtifactRecorder,
 } from "./artifact-octokit.ts";
 import { verifyArtifact, writeArtifact } from "./artifact-writer.ts";
-import { reviewRunDirs, ensureReviewDirs, repoCachePath, expandTilde } from "./paths.ts";
+import {
+  reviewRunDirs,
+  ensureReviewDirs,
+  repoCachePath,
+  expandTilde,
+} from "./paths.ts";
 import {
   ensureSharedRepo,
   fetchSha,
@@ -98,6 +103,14 @@ import { previewExitCode, renderPreviewTable } from "../src/lib/selection.ts";
 import { runSelection } from "../src/lib/selection_collect.ts";
 import { resolveDiffScope } from "../src/lib/diff_scope.ts";
 import { readPrFileListViaGh } from "./pr_files.ts";
+import { resolveSkillSource, skillSourceCandidates } from "../src/local-cli/assets.ts";
+import { runDoctor } from "../src/local-cli/doctor.ts";
+import { stageSkillCatalog } from "../src/local-cli/skill-assets.ts";
+import { summarizeUsage } from "../src/local-cli/usage.ts";
+import {
+  LocalReviewPresenter,
+  type PresenterMode,
+} from "../src/local-cli/presenter.ts";
 import {
   inspectPreviousRun,
   applyResume,
@@ -108,6 +121,7 @@ import {
 } from "./resume.ts";
 
 const execFile = promisify(execFileCb);
+const CLI_VERSION = "0.1.0";
 
 // PR identifier parsing. Two forms accepted:
 //   https://github.com/<owner>/<repo>/pull/<number>[/...]
@@ -126,21 +140,25 @@ function parsePR(input: string): PRRef | null {
     /^https?:\/\/github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)(?:\/.*)?$/i,
   );
   if (urlMatch) {
+    const [, owner, repo, number] = urlMatch;
+    if (!owner || !repo || !number) return null;
     return {
-      owner: urlMatch[1],
-      repo: urlMatch[2],
-      number: Number(urlMatch[3]),
+      owner,
+      repo,
+      number: Number(number),
       url: stripTrailingChars(input, "/"),
     };
   }
   // owner/repo#number form
   const shortMatch = input.match(/^([^/\s]+)\/([^/\s#]+)#(\d+)$/);
   if (shortMatch) {
+    const [, owner, repo, number] = shortMatch;
+    if (!owner || !repo || !number) return null;
     return {
-      owner: shortMatch[1],
-      repo: shortMatch[2],
-      number: Number(shortMatch[3]),
-      url: `https://github.com/${shortMatch[1]}/${shortMatch[2]}/pull/${shortMatch[3]}`,
+      owner,
+      repo,
+      number: Number(number),
+      url: `https://github.com/${owner}/${repo}/pull/${number}`,
     };
   }
   return null;
@@ -173,10 +191,32 @@ function parsePR(input: string): PRRef | null {
 //                  trivially satisfied.
 type ReviewMode = "local" | "runner-clone";
 
+// commandLineArgs normalizes the two argv shapes the local reviewer
+// has: `bun scripts/review.ts <args>` and the compiled `boop-review
+// <args>`. The source form carries the script path at argv[1]; the
+// compiled form carries the first user argument there.
+export function commandLineArgs(argv: string[] = process.argv): string[] {
+  const first = argv[1];
+  if (!first) return [];
+  try {
+    const scriptPath = fileURLToPath(import.meta.url);
+    if (
+      path.resolve(first) === path.resolve(scriptPath) ||
+      /\.tsx?$/.test(first)
+    ) {
+      return argv.slice(2);
+    }
+  } catch {
+    // Fall through to the compiled-binary shape.
+  }
+  return argv.slice(1);
+}
+
 // parseArgs does a tiny positional + flag parse. We keep it
 // dependency-free; the operator ergonomics matter more than a
 // full arg-parser library.
-function parseArgs(argv: string[]): {
+export function parseArgs(argv: string[]): {
+  command: "doctor" | "self-check" | null;
   prArg: string | null;
   outDir: string | null;
   model: string | null;
@@ -184,9 +224,13 @@ function parseArgs(argv: string[]): {
   mode: ReviewMode;
   rerun: RerunMode | null;
   preview: boolean;
+  noTui: boolean;
+  verbose: boolean;
+  version: boolean;
   help: boolean;
 } {
   const out: ReturnType<typeof parseArgs> = {
+    command: null,
     prArg: null,
     outDir: null,
     model: null,
@@ -194,14 +238,23 @@ function parseArgs(argv: string[]): {
     mode: "local",
     rerun: null,
     preview: false,
+    noTui: false,
+    verbose: false,
+    version: false,
     help: false,
   };
-  for (let i = 2; i < argv.length; i++) {
+  for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--help" || a === "-h") {
       out.help = true;
+    } else if (a === "--version") {
+      out.version = true;
     } else if (a === "--preview") {
       out.preview = true;
+    } else if (a === "--no-tui") {
+      out.noTui = true;
+    } else if (a === "--verbose") {
+      out.verbose = true;
     } else if (a === "--out") {
       out.outDir = argv[++i] || null;
     } else if (a === "--model") {
@@ -222,6 +275,8 @@ function parseArgs(argv: string[]): {
         process.exit(2);
       }
       out.rerun = v;
+    } else if (a === "doctor" || a === "self-check") {
+      out.command = a;
     } else if (a && !a.startsWith("-")) {
       out.prArg = a;
     }
@@ -229,7 +284,9 @@ function parseArgs(argv: string[]): {
   return out;
 }
 
-const HELP = `Usage: bun run review <PR_URL_or_owner/repo#N> [options]
+const HELP = `Usage: boop-review <PR_URL_or_owner/repo#N> [options]
+       boop-review doctor
+       boop-review self-check
 
 Options:
   --model <id>     override the OpenRouter model (default: OPENROUTER_MODEL env or openrouter/auto)
@@ -246,7 +303,14 @@ Options:
                    selector, print one line per changed file with its
                    will-review decision and reason, then exit. No LLM
                    call, no artifact, nothing posted.
+  --no-tui         use plain stage output even in a terminal
+  --verbose        keep the runner's raw JSON logs
+  --version        print the local CLI version
   --help, -h       show this help
+
+Interactive keys:
+Ctrl/Cmd+K       open commands (model, mode, rerun)
+Up/Down + Enter  select and expand stage details
 
 Paths:
   Runs follow the BOOP_HOME convention (see scripts/paths.ts):
@@ -266,30 +330,72 @@ Environment:
   gh                    must be authed (gh auth status)
 
 Examples:
-  bun run review https://github.com/qubitquilt/boop/pull/191
-  bun run review qubitquilt/boop#191
-  bun run review qubitquilt/boop#191 --mode runner-clone
-  bun run review qubitquilt/boop#191 --rerun-partial   # triage LLM picks what to redo
-  bun run review qubitquilt/boop#191 --rerun-full      # from-scratch
-  BOOP_HOME=~/scratch/.boop bun run review qubitquilt/boop#191
+  boop-review https://github.com/qubitquilt/boop/pull/191
+  boop-review qubitquilt/boop#191
+  boop-review qubitquilt/boop#191 --mode runner-clone
+  boop-review qubitquilt/boop#191 --rerun-partial   # triage LLM picks what to redo
+  boop-review qubitquilt/boop#191 --rerun-full      # from-scratch
+  BOOP_HOME=~/scratch/.boop boop-review qubitquilt/boop#191
 `;
 
 async function main() {
-  const args = parseArgs(process.argv);
-  if (args.help || !args.prArg) {
+  const args = parseArgs(commandLineArgs());
+  if (args.help) {
     process.stdout.write(HELP);
-    process.exit(args.help ? 0 : 2);
+    return;
+  }
+  if (args.version) {
+    process.stdout.write(`boop-review ${CLI_VERSION}\n`);
+    return;
+  }
+
+  const scriptDir = path.dirname(fileURLToPath(import.meta.url));
+  const sourceSkillPath = path.resolve(
+    scriptDir,
+    "../../k8s/base/runner-config/skills",
+  );
+  const skillSource = await resolveSkillSource([
+    sourceSkillPath,
+    ...skillSourceCandidates(scriptDir),
+  ]);
+
+  if (args.command) {
+    const checks = await runDoctor({
+      skillSource,
+      env: process.env,
+      includeExternal: args.command === "doctor",
+    });
+    process.stdout.write(
+      args.command === "doctor" ? "[review] doctor\n" : "[review] self-check\n",
+    );
+    let failed = false;
+    for (const check of checks) {
+      if (!check.ok && check.required) failed = true;
+      process.stdout.write(
+        `[review]   ${check.ok ? "ok" : "FAIL"} ${check.name}: ${check.detail}\n`,
+      );
+    }
+    if (failed) process.exitCode = 1;
+    return;
+  }
+
+  if (!args.prArg) {
+    process.stdout.write(HELP);
+    process.exitCode = 2;
+    return;
   }
   const pr = parsePR(args.prArg);
   if (!pr) {
     console.error(`[review] unrecognized PR reference: ${args.prArg}`);
     console.error("[review] expected a github.com PR URL or owner/repo#number");
-    process.exit(2);
+    process.exitCode = 2;
+    return;
   }
 
   if (!process.env.OPENROUTER_API_KEY) {
     console.error("[review] OPENROUTER_API_KEY is not set.");
-    process.exit(2);
+    process.exitCode = 2;
+    return;
   }
 
   // A quoted `~` never reaches the shell's tilde expansion, so
@@ -330,7 +436,8 @@ async function main() {
   } catch (err) {
     console.error("[review] gh pr view failed:", String(err));
     console.error("[review] is `gh auth status` succeeding? Does the PR exist?");
-    process.exit(2);
+    process.exitCode = 2;
+    return;
   }
   const headSha = ghJson.headRefOid;
   const baseRef = ghJson.baseRefName || "main";
@@ -338,11 +445,56 @@ async function main() {
   const state = ghJson.state;
   if (!headSha) {
     console.error("[review] gh returned no headRefOid — JSON:", JSON.stringify(ghJson));
-    process.exit(2);
+    process.exitCode = 2;
+    return;
   }
   if (state && state !== "OPEN") {
     console.warn(`[review] PR is ${state}; running anyway because that's what was asked.`);
   }
+
+  const presenterMode: PresenterMode = args.verbose
+    ? "verbose"
+    : !args.noTui && !args.preview && process.stdout.isTTY
+      ? "tui"
+      : "plain";
+  const presenter = new LocalReviewPresenter({
+    mode: presenterMode,
+    meta: {
+      pr: `${pr.owner}/${pr.repo}#${pr.number}`,
+      head: headSha.slice(0, 12),
+      base: baseRef,
+      model: args.model || process.env.OPENROUTER_MODEL || "openrouter/auto",
+      files: typeof ghJson.changedFiles === "number" ? ghJson.changedFiles : null,
+    },
+    reviewMode: args.mode,
+    verbose: args.verbose,
+  });
+  if (presenterMode === "tui") {
+    try {
+      const { createTuiController } = await import("../src/local-cli/tui.ts");
+      presenter.attachTui(
+        await createTuiController(
+          presenter.state.meta,
+          undefined,
+          (command) => presenter.handleCommand(command),
+        ),
+      );
+    } catch (err) {
+      presenter.fallbackToPlain(
+        err instanceof Error ? err.message : String(err),
+      );
+    }
+  }
+  const out = presenter;
+  const applyQueuedRerun = (): boolean => {
+    const request = presenter.takeRerunRequest();
+    if (!request) return false;
+    if (request.model) args.model = request.model;
+    if (request.mode) args.mode = request.mode;
+    args.rerun = request.rerunMode === "resume" ? null : request.rerunMode;
+    process.exitCode = 0;
+    return true;
+  };
 
   // Resolve the run dirs from the BOOP_HOME convention (paths.ts).
   // The convention keys on the head SHA, so a re-run of the same
@@ -354,10 +506,7 @@ async function main() {
   );
   const workdir = args.workdir || dirs.workdir;
   const repoDir = path.join(workdir, "repo");
-  const skillSrc = path.resolve(
-    path.dirname(fileURLToPath(import.meta.url)),
-    "../../k8s/base/runner-config/skills",
-  );
+  const skillSrc = skillSource;
   // Mirror local-run.ts / .env.local.example: the runner
   // reads ${BOOP_CONFIG_SRC}/skills/boop/SKILL.md, so we copy
   // the skill source (".../skills/") into a destination that
@@ -369,6 +518,7 @@ async function main() {
   const skillMountRoot = path.join(workdir, "skill-mnt");
   const skillDst = path.join(skillMountRoot, "skills");
 
+  try {
   await ensureReviewDirs({
     home: dirs.home,
     runDir: path.dirname(workdir),
@@ -379,8 +529,8 @@ async function main() {
     // degrades to pre-narrative behavior).
     metaDir: args.workdir || args.outDir ? undefined : dirs.metaDir,
   });
-  console.log(`[review] home:       ${dirs.home}`);
-  console.log(`[review] staging in ${workdir}`);
+  out.info(`home: ${dirs.home}`);
+  out.info(`staging in ${workdir}`);
 
   // Crash recovery (resume.ts). A re-run of the same PR + SHA
   // lands in the same dirs, so the previous attempt's evidence
@@ -391,42 +541,40 @@ async function main() {
   const outputDir = args.outDir || dirs.output;
   const rerunMode: RerunMode = args.rerun ?? "resume";
   if (rerunMode === "full") {
-    console.log("[review] --rerun-full: wiping workdir + output (clone, skill mount, snapshot, artifact)");
+    out.info("--rerun-full: wiping workdir + output (clone, skill mount, snapshot, artifact)");
     await applyFullWipe({ workdir, output: outputDir });
     await fs.mkdir(workdir, { recursive: true });
     await fs.mkdir(outputDir, { recursive: true });
   } else {
     const prev = await inspectPreviousRun({ workdir, output: outputDir });
     if (prev.hasPreviousRun) {
-      console.log("[review] previous run found:");
       const completedNames = prev.snapshot?.completed ?? [];
-      console.log(
-        `  experts completed: ${completedNames.length}${completedNames.length ? ` (${completedNames.join(", ")})` : ""}`,
-      );
-      console.log(
-        `  experts failed:    ${prev.failedExperts.length}${prev.failedExperts.length ? ` (${prev.failedExperts.map((f) => `${f.name}: ${f.err.slice(0, 80)}`).join("; ")})` : ""}`,
+      out.info(
+        `previous run found · ${completedNames.length} experts completed · ${prev.failedExperts.length} failed`,
       );
       if (prev.emptyResultExperts.length > 0) {
-        console.log(`  empty results:     ${prev.emptyResultExperts.join(", ")}`);
+        out.info(`empty results: ${prev.emptyResultExperts.join(", ")}`);
       }
       if (prev.parseFailed) {
-        console.log(`  narrate parse:     FAILED${prev.failureReason ? ` (${prev.failureReason})` : ""}`);
+        out.warn(
+          `previous narrate parse failed${prev.failureReason ? `: ${prev.failureReason}` : ""}`,
+        );
       }
       const plan =
         rerunMode === "partial"
           ? await applyPartialResume({ workdir, output: outputDir }, prev, {
-              model: process.env.OPENROUTER_MODEL || "openrouter/auto",
+              model: args.model || process.env.OPENROUTER_MODEL || "openrouter/auto",
               env: process.env,
             })
           : await applyResume({ workdir, output: outputDir }, prev);
-      console.log(
-        `[review] ${plan.mode} plan: re-run ${plan.rerun.length ? plan.rerun.join(", ") : "none"}; keep ${plan.kept.length} completed`,
+      out.info(
+        `${plan.mode} plan · re-run ${plan.rerun.length ? plan.rerun.join(", ") : "none"} · keep ${plan.kept.length} completed`,
       );
       if (plan.notes) {
-        console.log(`[review] triage: ${plan.notes}`);
+        out.info(`triage: ${plan.notes}`);
       }
     } else if (rerunMode !== "resume") {
-      console.log(`[review] no previous run in ${workdir}; rerun flags are a no-op`);
+      out.info(`no previous run in ${workdir}; rerun flags are a no-op`);
     }
   }
   // The artifact must reflect only the run that produced it:
@@ -448,7 +596,7 @@ async function main() {
   let localInstallationToken: string | null = null;
   let staged: StagedRepo | null = null;
   if (args.mode === "local") {
-    staged = await cloneOrFetch(pr, headSha, baseRef, baseSha, repoDir);
+    staged = await cloneOrFetch(pr, headSha, baseRef, baseSha, repoDir, out);
     // The pre-spend gate. GitHub's file count is the ground truth
     // for the PR's scope; the staged range's count is what the
     // review will actually walk. A range that reaches far past
@@ -465,23 +613,24 @@ async function main() {
       // two counts both called `changedFiles` type-checked.
       const localFiles = staged.changedFiles;
       const widened = scopeMismatch(localFiles, githubFiles);
-      console.log(
-        `[review] scope: ${localFiles} files in range, ${githubFiles} on GitHub${widened ? " — MISMATCH" : " — ok"}`,
+      out.info(
+        `scope: ${localFiles} files in range, ${githubFiles} on GitHub${widened ? " — MISMATCH" : " — ok"}`,
       );
       if (widened) {
-        console.error(
-          `[review] ABORT: the staged range ${staged.range} covers ${localFiles} files but the PR changes ${githubFiles}.`,
+        out.error(
+          `ABORT: the staged range ${staged.range} covers ${localFiles} files but the PR changes ${githubFiles}.`,
         );
-        console.error(
-          "[review] the range is wider than the PR — a review here would grade the wrong scope. Re-run with --rerun-full to restage the clone.",
+        out.error(
+          "the range is wider than the PR — a review here would grade the wrong scope. Re-run with --rerun-full to restage the clone.",
         );
-        process.exit(2);
+        process.exitCode = 2;
+        return;
       }
     } else {
       // A skipped gate must not read like a passing one: name the
       // skip and its reason.
-      console.log(
-        "[review] scope: GitHub returned no file count; the scope gate is skipped for this run",
+      out.info(
+        "scope: GitHub returned no file count; the scope gate is skipped for this run",
       );
     }
   } else {
@@ -497,18 +646,20 @@ async function main() {
         });
         localInstallationToken = stdout.trim();
       } catch (err) {
-        console.error(
-          `[review] --mode=runner-clone requires \`gh auth token\` to succeed (got: ${String(err)})`,
+        out.error(
+          `--mode=runner-clone requires \`gh auth token\` to succeed (got: ${String(err)})`,
         );
-        console.error(
-          "[review] run `gh auth status` first or pass a token via BOOP_LOCAL_INSTALLATION_TOKEN.",
+        out.error(
+          "run `gh auth status` first or pass a token via BOOP_LOCAL_INSTALLATION_TOKEN.",
         );
-        process.exit(2);
+        process.exitCode = 2;
+        return;
       }
     }
     if (!localInstallationToken) {
-      console.error("[review] no installation token available; aborting.");
-      process.exit(2);
+      out.error("no installation token available; aborting.");
+      process.exitCode = 2;
+      return;
     }
   }
 
@@ -553,20 +704,19 @@ async function main() {
         // refusal cannot drift.
         listPrFiles: (ctx) => readPrFileListViaGh(ctx, execFile),
         errlog: (stage, msg, extra) =>
-          console.error(`[review:${stage}] ${msg}${extra ? ` ${JSON.stringify(extra)}` : ""}`),
+          out.error(`${stage}: ${msg}${extra ? ` ${JSON.stringify(extra)}` : ""}`),
       });
     } catch (err) {
-      console.error(
-        `[review] ${String(err instanceof Error ? err.message : err)}`,
-      );
-      process.exit(previewExitCode(false));
+      out.error(String(err instanceof Error ? err.message : err));
+      process.exitCode = previewExitCode(false);
+      return;
     }
     // The scope line says whether the cross-check ran. A `gh` that is
     // missing, unauthenticated, or slow skips it, and a skipped check
     // is not a passed one: without this line the preview reads exactly
     // like the pre-BOOP-358 one.
-    console.log(
-      `[review] scope: ${scope.changedFiles.length} changed file(s) over ${scope.range}` +
+    out.info(
+      `scope: ${scope.changedFiles.length} changed file(s) over ${scope.range}` +
         (scope.crossChecked
           ? " — cross-checked against the PR's file list"
           : " — the cross-check was SKIPPED (no file list to check against)"),
@@ -578,15 +728,16 @@ async function main() {
       scope,
       env: process.env,
       errlog: (stage, msg, extra) =>
-        console.error(`[review:${stage}] ${msg}${extra ? ` ${JSON.stringify(extra)}` : ""}`),
+        out.error(`${stage}: ${msg}${extra ? ` ${JSON.stringify(extra)}` : ""}`),
     });
-    console.log(renderPreviewTable(result));
-    process.exit(previewExitCode(true));
+    out.info(renderPreviewTable(result));
+    process.exitCode = previewExitCode(true);
+    return;
   }
 
-  // Copy the skill mount into place.
-  await fs.mkdir(skillDst, { recursive: true });
-  await fs.cp(skillSrc, skillDst, { recursive: true });
+  // Copy the skill mount into place. The standalone binary reads Bun's
+  // embedded assets directly; a source run copies the catalog from disk.
+  await stageSkillCatalog(skillSrc, skillDst);
   const configSrc = skillMountRoot;
 
   // Lay out the env the runner reads. We suppress every
@@ -601,6 +752,7 @@ async function main() {
   // streams dir all reference the same id.
   const reviewId = randomUUID();
   const streamsDir = path.join(outDir, "streams", reviewId);
+  presenter.state.meta.streamsDir = streamsDir;
   // The per-PR meta dir is only on the convention path (explicit
   // --workdir/--out overrides opt out). Two consumers:
   //   - the runs.jsonl index (started row below + final row in
@@ -622,7 +774,7 @@ async function main() {
     prMetaDirForRun ? path.dirname(prMetaDirForRun) : null,
     reviewId,
     headSha,
-    fs,
+    fs as unknown as import("../src/types.ts").FsLike,
   );
 
   // Stage the OpenRouter key into the runner's secret path
@@ -729,11 +881,21 @@ async function main() {
     env,
     globalModel: env.OPENROUTER_MODEL || "openrouter/auto",
   });
-  console.log("[review] preflight:");
-  for (const line of formatPreflight(preflight)) {
-    console.log(`  ${line}`);
+  const failedPreflightKeys = preflight.keys.filter((key) => !key.ok);
+  if (failedPreflightKeys.length > 0) {
+    for (const key of failedPreflightKeys) {
+      out.error(`preflight ${key.name}: ${key.detail}`);
+    }
+  } else {
+    out.info(
+      `preflight ok · ${preflight.modelRows.length} model call sites resolved · ${preflight.agentsFile.present ? "agents.yaml loaded" : "agents.yaml absent"}`,
+    );
   }
-  console.log("");
+  if (args.verbose) {
+    for (const line of formatPreflight(preflight)) {
+      out.info(line);
+    }
+  }
 
   // runner-clone mode: hand the `gh auth` token to the runner
   // so its real cloneRepo() writes the credential file with a
@@ -751,15 +913,9 @@ async function main() {
   // short-circuit and hand back our recorder.
   const recorder = makeArtifactRecorder();
 
-  console.log("[review] starting runner");
-  console.log(`  PR:           ${pr.owner}/${pr.repo}#${pr.number}`);
-  console.log(`  Head:         ${headSha.slice(0, 12)}  Base: ${baseRef}`);
-  console.log(`  Model:        ${env.OPENROUTER_MODEL}`);
-  console.log(`  Mode:         ${args.mode}${args.mode === "runner-clone" ? " (runner cloneRepo runs end-to-end)" : " (script pre-cloned; cloneRepo stubbed)"}`);
-  console.log(`  Repo dir:     ${repoDir}`);
-  console.log(`  Skill mount:  ${configSrc}/skills/boop/SKILL.md`);
-  console.log(`  Output:       ${outDir}`);
-  console.log("");
+  out.info(
+    `starting runner · ${args.mode} mode · model ${env.OPENROUTER_MODEL}`,
+  );
 
   const startedAt = new Date().toISOString();
   let finalState: Awaited<ReturnType<typeof run>> | null = null;
@@ -781,9 +937,10 @@ async function main() {
       expertsCompleted: 0,
       expertsFailed: 0,
       status: "started",
-    });
+    }, out);
   }
 
+  const decisionTelemetry: LensTelemetry[] = [];
   try {
     // loadConfig here is a pre-flight (surface config errors before
     // the run starts). The runner mints/adopts its own ctx.reviewId
@@ -800,6 +957,23 @@ async function main() {
       // fake satisfies OctokitLike so the runner uses it for
       // every subsequent API call.
       makeOctokit: (_token: string) => recorder.octokit,
+      // The local terminal owns stdout. The runner's structured
+      // log lines still accumulate in run.jsonl; this writer feeds
+      // the progress model and only echoes them in verbose mode.
+      logWriter: out.logWriter(),
+      // Keep decision-call telemetry so the final local usage total
+      // matches what the run actually spent.
+      decideLensTelemetry: decisionTelemetry,
+      // Stage transitions use the same hook as the admin waterfall.
+      postStage: (stageName, _ctx, _deps, opts) => {
+        out.stage({
+          id: stageName,
+          scope: opts?.scope || "",
+          status: opts?.status || "unknown",
+          ended: !!opts?.ended,
+          attempts: opts?.attempts || 0,
+        });
+      },
       // No retries / pauses in tests — speed up the local
       // loop.
       stageMaxAttempts: 1,
@@ -813,7 +987,7 @@ async function main() {
     finalState = await run(env, runOverrides);
   } catch (err) {
     runError = err;
-    console.error(`[review] runner failed: ${String(err instanceof Error ? err.message : err)}`);
+    out.error(`runner failed: ${String(err instanceof Error ? err.message : err)}`);
   }
   const finishedAt = new Date().toISOString();
   // A thrown run leaves finalState null (the loadConfig pre-flight
@@ -852,21 +1026,9 @@ async function main() {
   // writer derives the finding totals from these arrays and routes the
   // non-issues into their own findings.json array (PR #729 F7).
   const lensTelemetry = finalState?.lensTelemetry ?? [];
-  const orchestratorTelemetry =
-    finalState?.review?.telemetry
-      ? {
-          lens: "orchestrator",
-          model: finalState.review.telemetry.model || "",
-          provider: finalState.review.telemetry.provider || "",
-          inputTokens: finalState.review.telemetry.inputTokens || 0,
-          outputTokens: finalState.review.telemetry.outputTokens || 0,
-          reasoningTokens: finalState.review.telemetry.reasoningTokens || 0,
-          cacheReadTokens: finalState.review.telemetry.cacheReadTokens || 0,
-          cacheWriteTokens: finalState.review.telemetry.cacheWriteTokens || 0,
-          costUsd: finalState.review.telemetry.costUsd || 0,
-          stepCount: finalState.review.telemetry.stepCount || 0,
-        }
-      : null;
+  const orchestratorTelemetry = finalState
+    ? buildOrchestratorLensRow(finalState)
+    : null;
   const walkthrough = finalState?.walkthrough || "";
   const priorSummary = finalState?.priorFindingsSummary
     ? {
@@ -1012,8 +1174,8 @@ async function main() {
     );
     changedPaths = namesOut.split("\n").map((s) => s.trim()).filter(Boolean);
   } catch (err) {
-    console.warn(
-      `[review] git diff ${diffRange} failed (${(err as Error).message?.split("\n")[0] ?? ""}); trying fetch-and-merge-base.`,
+    out.warn(
+      `git diff ${diffRange} failed (${(err as Error).message?.split("\n")[0] ?? ""}); trying fetch-and-merge-base.`,
     );
     // Last-resort: unshallow the clone (fetch deeper history
     // up to 50 commits) so git can locate a merge base. Costs
@@ -1029,7 +1191,7 @@ async function main() {
         ["merge-base", baseSha || baseRef, headSha],
         { cwd: repoDir },
       );
-      const mb = mergeBase.stdout.trim();
+      const mb = mergeBase.trim();
       diffRange = `${mb}..${headSha}`;
       const { stdout: namesOut2 } = await execFile(
         "git",
@@ -1038,9 +1200,7 @@ async function main() {
       );
       changedPaths = namesOut2.split("\n").map((s) => s.trim()).filter(Boolean);
     } catch (_err2) {
-      console.warn(
-        `[review] could not compute changedPaths; artifact will record this gap.`,
-      );
+      out.warn("could not compute changedPaths; artifact will record this gap.");
     }
   }
 
@@ -1122,40 +1282,29 @@ async function main() {
   // the operator (and the review-all summary) sees it.
   const verification = await verifyArtifact(outDir);
   if (verification.missing.length > 0 || verification.empty.length > 0) {
-    console.error(
-      `[review] ARTIFACT INCOMPLETE in ${outDir}: missing [${verification.missing.join(", ")}], empty [${verification.empty.join(", ")}]`,
+    out.error(
+      `ARTIFACT INCOMPLETE in ${outDir}: missing [${verification.missing.join(", ")}], empty [${verification.empty.join(", ")}]`,
     );
   }
 
-  console.log("");
-  console.log(`[review] artifact written to ${outDir}`);
-  // Degradation banner. A run can finish, write a complete
-  // artifact, and still have graded far less than it looks like
-  // it graded — the classifier fell back to the light panel, the
-  // narrative had no diff context, most selected files were never
-  // read, or the findings could not be anchored to a line. The
-  // artifact records all of it (coverage.json), but the console
-  // used to end on "summary: 1, inlines: 0", which reads like a
-  // clean pass. The operator sees the gap where it happens.
+  out.info(`artifact written to ${outDir}`);
+  // Degradation is part of the result, not a footnote. Keep every
+  // gap visible in the final status and warning count.
   const degradedClassification = finalState?.classification?.degraded === true;
   const gaps = finalState?.coverageGaps ?? [];
   const unanchored = finalState?.unanchoredInlineCount ?? 0;
-  if (degradedClassification || gaps.length > 0 || unanchored > 0) {
-    console.log("");
-    console.log("[review] DEGRADED — this review covered less than it appears to:");
-    if (degradedClassification) {
-      console.log(
-        `  classifier degraded (type: ${finalState?.classification?.type ?? "unknown"}, confidence: ${finalState?.classification?.confidence ?? "low"}) — the fallback expert panel ran instead of a targeted one`,
-      );
-    }
-    for (const gap of gaps) {
-      console.log(`  ${gap}`);
-    }
-    if (unanchored > 0) {
-      console.log(
-        `  ${unanchored} finding(s) could not be anchored to a line in the diff and were folded into the summary`,
-      );
-    }
+  if (degradedClassification) {
+    out.warn(
+      `classifier degraded (type: ${finalState?.classification?.type ?? "unknown"}, confidence: ${finalState?.classification?.confidence ?? "low"}) — the fallback expert panel ran instead of a targeted one`,
+    );
+  }
+  for (const gap of gaps) {
+    out.warn(gap);
+  }
+  if (unanchored > 0) {
+    out.warn(
+      `${unanchored} finding(s) could not be anchored to a line in the diff and were folded into the summary`,
+    );
   }
   // Expert counters for the index row (2026-09-16 retro, action
   // item 3): derived from the dispatch snapshot while the workdir
@@ -1164,11 +1313,42 @@ async function main() {
     env.BOOP_DISPATCH_SNAPSHOT_PATH || null,
     finalState,
   );
+  const usage = summarizeUsage({
+    lens: lensTelemetry,
+    decisions: decisionTelemetry,
+    orchestrator: orchestratorTelemetry,
+  });
+  const finalSummaryInput = {
+    ok: !parseFailed && !runThrew,
+    confidence: review?.confidence || null,
+    verdict:
+      out.state.verdict || (parseFailed || runThrew ? "failed" : "complete"),
+    coverage:
+      out.state.coverage ||
+      (gaps.length > 0 || expertFailures.length > 0 || unanchored > 0
+        ? "degraded"
+        : "complete"),
+    openBlocking: out.state.openBlocking,
+    findingsKept: findingsPosted.length,
+    findingsRejected: rejectedFindings.length,
+    inlineCount: recorder.inlines.length,
+    failedExperts: expertFailures.length,
+    coverageGaps: gaps.length,
+    unanchoredFindings: unanchored,
+    warningCount: out.state.warnings.length,
+    warningMessages: out.state.warnings.map(
+      (warning) =>
+        `${warning.stage}: ${warning.message}${warning.detail ? ` — ${warning.detail}` : ""}`,
+    ),
+    durationMs:
+      new Date(finishedAt).getTime() - new Date(startedAt).getTime(),
+    costUsd: usage.costUsd,
+    inputTokens: usage.inputTokens,
+    outputTokens: usage.outputTokens,
+    artifactDir: outDir,
+    model: env.OPENROUTER_MODEL || "openrouter/auto",
+  };
   if (parseFailed || runThrew) {
-    if (failureReason) {
-      console.log(`[review] runner FAILED: ${failureReason}`);
-    }
-    console.log(`[review] see ${outDir}/summary.md for the failure reason`);
     // Record the failed row BEFORE exiting. Pre-fix, the exit
     // fired before postRunBookkeeping, so a parse-failed run
     // left only the "started" row in the index (or nothing, for
@@ -1186,16 +1366,25 @@ async function main() {
         expertsCompleted: expertCounts.expertsCompleted,
         expertsFailed: expertCounts.expertsFailed,
         status: "failed",
-      });
+      }, out);
     }
+    await out.finish(finalSummaryInput, [
+      ...(failureReason
+        ? [`[review] runner FAILED: ${failureReason}`]
+        : []),
+      `[review] see ${outDir}/summary.md for the failure reason`,
+      `[review] artifact written to ${outDir}`,
+    ]);
     // A failed run keeps its workdir: the expert-progress
     // snapshot inside it is the resume evidence for the retry.
-    process.exit(1);
+    if (applyQueuedRerun()) return main();
+    process.exitCode = 1;
+    return;
   }
   await postRunBookkeeping({
     succeeded: true,
     runSucceeded: true,
-    prMetaDir: prMetaDirForRun,
+    prMetaDir: prMetaDirForRun ?? null,
     runIndexRow: {
       reviewId,
       headSha,
@@ -1209,14 +1398,21 @@ async function main() {
     },
     workdir: args.workdir ? null : workdir,
     repoCachePath: repoCachePath(pr, process.env),
+    presenter: out,
   });
-  console.log(
+  const finalLines = [
+    `[review] artifact written to ${outDir}`,
     `[review] summary: 1, inlines: ${recorder.inlines.length}, status PATCHes: ${recorder.calls.updateComment}`,
-  );
+  ];
   if (recorder.summary) {
-    console.log(
+    finalLines.push(
       `[review] summary + inlines were recorded to the artifact, NOT posted to GitHub (local-review mode).`,
     );
+  }
+  await out.finish(finalSummaryInput, finalLines);
+  if (applyQueuedRerun()) return main();
+  } finally {
+    await presenter.closeTui();
   }
 }
 
@@ -1233,6 +1429,7 @@ export type { RunIndexRow };
 export async function appendRunIndex(
   prMetaDir: string,
   row: RunIndexRow,
+  presenter?: LocalReviewPresenter,
 ): Promise<void> {
   try {
     await fs.mkdir(prMetaDir, { recursive: true });
@@ -1241,9 +1438,9 @@ export async function appendRunIndex(
       `${JSON.stringify(row)}\n`,
     );
   } catch (err) {
-    console.warn(
-      `[review] runs.jsonl append failed (non-fatal): ${String(err instanceof Error ? err.message : err)}`,
-    );
+    const message = `runs.jsonl append failed (non-fatal): ${String(err instanceof Error ? err.message : err)}`;
+    if (presenter) presenter.warn(message);
+    else console.warn(`[review] ${message}`);
   }
 }
 
@@ -1366,21 +1563,23 @@ async function postRunBookkeeping(opts: {
   runIndexRow: RunIndexRow;
   workdir: string | null;
   repoCachePath: string | null;
+  presenter?: LocalReviewPresenter;
 }): Promise<void> {
   if (opts.prMetaDir) {
-    await appendRunIndex(opts.prMetaDir, opts.runIndexRow);
+    await appendRunIndex(opts.prMetaDir, opts.runIndexRow, opts.presenter);
   }
   if (!opts.workdir) return;
   try {
     await fs.rm(opts.workdir, { recursive: true, force: true });
-    console.log(`[review] workdir cleaned: ${opts.workdir}`);
+    if (opts.presenter) opts.presenter.info(`workdir cleaned: ${opts.workdir}`);
+    else console.log(`[review] workdir cleaned: ${opts.workdir}`);
     if (opts.repoCachePath) {
       await pruneWorktree(opts.repoCachePath);
     }
   } catch (err) {
-    console.warn(
-      `[review] workdir cleanup failed (non-fatal, ${opts.workdir}): ${String(err instanceof Error ? err.message : err)}`,
-    );
+    const message = `workdir cleanup failed (non-fatal, ${opts.workdir}): ${String(err instanceof Error ? err.message : err)}`;
+    if (opts.presenter) opts.presenter.warn(message);
+    else console.warn(`[review] ${message}`);
   }
 }
 
@@ -1467,6 +1666,7 @@ export async function establishDiffBase(opts: {
   headSha: string;
   /** Fetch into the shared store instead of the per-PR clone. */
   storePath?: string;
+  presenter?: LocalReviewPresenter;
 }): Promise<RangeMeasurement | null> {
   const { cwd, remote, baseRef, baseSha, headSha, storePath } = opts;
   // The shared store when it backs this review, the clone itself
@@ -1483,9 +1683,9 @@ export async function establishDiffBase(opts: {
     await fetchRef(gitDir, remote, baseRef);
   } catch (err) {
     baseRefFetched = false;
-    console.warn(
-      `[review] could not fetch the base branch '${baseRef}' (${err instanceof Error ? err.message.split("\n")[0] : err}); falling back to the PR's base commit`,
-    );
+    const message = `could not fetch the base branch '${baseRef}' (${err instanceof Error ? err.message.split("\n")[0] : err}); falling back to the PR's base commit`;
+    if (opts.presenter) opts.presenter.warn(message);
+    else console.warn(`[review] ${message}`);
   }
 
   // 2: the head, with a real depth so its chain reaches the base.
@@ -1544,15 +1744,22 @@ export async function establishDiffBase(opts: {
     await fetchRef(gitDir, remote, baseRef, STAGE_DEPTH * 5);
     if (baseSha) await bindRef(gitDir, baseRef, baseSha);
   } catch (err) {
-    console.warn(
-      `[review] could not deepen the base ref '${baseRef}' (${err instanceof Error ? err.message.split("\n")[0] : err}); the range stays unresolved`,
-    );
+    const message = `could not deepen the base ref '${baseRef}' (${err instanceof Error ? err.message.split("\n")[0] : err}); the range stays unresolved`;
+    if (opts.presenter) opts.presenter.warn(message);
+    else console.warn(`[review] ${message}`);
   }
   measured = await readRange(execFile, cwd, baseRef, headSha);
   return measured.mergeBase && measured.changedFiles > 0 ? measured : null;
 }
 
-async function cloneOrFetch(pr: PRRef, headSha: string, baseRef: string, baseSha: string | undefined, repoDir: string): Promise<StagedRepo> {
+async function cloneOrFetch(
+  pr: PRRef,
+  headSha: string,
+  baseRef: string,
+  baseSha: string | undefined,
+  repoDir: string,
+  presenter: LocalReviewPresenter,
+): Promise<StagedRepo> {
   // Use the operator's `gh auth` token for the remote. The
   // runner doesn't need App credentials in local mode (the
   // makeOctokit override returns the fake Octokit directly).
@@ -1580,7 +1787,7 @@ async function cloneOrFetch(pr: PRRef, headSha: string, baseRef: string, baseSha
   // between the two tips.
   let measured: RangeMeasurement | null = null;
   if (!exists) {
-    console.log(`[review] cloning ${pr.owner}/${pr.repo} into ${repoDir}`);
+    presenter.info(`cloning ${pr.owner}/${pr.repo} into ${repoDir}`);
 
     // Shared-repo cache (repo-cache.ts): the object store lives
     // once per repo at $BOOP_HOME/repos/<org>-<repo> and this
@@ -1593,7 +1800,7 @@ async function cloneOrFetch(pr: PRRef, headSha: string, baseRef: string, baseSha
         storePath = repoCachePath(pr, process.env);
         await ensureSharedRepo(remote, storePath);
         const wt = await stageSharedWorktree({ storePath, remote, baseSha, headSha, repoDir });
-        console.log(`[review] worktree ${wt} from shared store ${storePath}`);
+        presenter.info(`worktree ${wt} from shared store ${storePath}`);
         measured = await establishDiffBase({
           cwd: repoDir,
           remote,
@@ -1601,12 +1808,13 @@ async function cloneOrFetch(pr: PRRef, headSha: string, baseRef: string, baseSha
           baseSha,
           headSha,
           storePath,
+          presenter,
         });
       } catch (err) {
         storePath = undefined;
         measured = null;
-        console.warn(
-          `[review] shared repo cache unavailable (${err instanceof Error ? err.message : err}); falling back to a per-PR clone`,
+        presenter.warn(
+          `shared repo cache unavailable (${err instanceof Error ? err.message : err}); falling back to a per-PR clone`,
         );
       }
     }
@@ -1628,6 +1836,7 @@ async function cloneOrFetch(pr: PRRef, headSha: string, baseRef: string, baseSha
         baseRef,
         baseSha,
         headSha,
+        presenter,
       });
     }
   } else {
@@ -1639,6 +1848,7 @@ async function cloneOrFetch(pr: PRRef, headSha: string, baseRef: string, baseSha
       baseRef,
       baseSha,
       headSha,
+      presenter,
     });
   }
 
@@ -1647,8 +1857,8 @@ async function cloneOrFetch(pr: PRRef, headSha: string, baseRef: string, baseSha
       `could not establish a merge base between '${baseRef}' and ${headSha.slice(0, 12)}; the diff range would silently widen to the whole divergence between them`,
     );
   }
-  console.log(
-    `[review] diff range ${baseRef}...${headSha.slice(0, 12)} → merge base ${measured.mergeBase.slice(0, 12)}, ${measured.changedFiles} files`,
+  presenter.info(
+    `diff range ${baseRef}...${headSha.slice(0, 12)} → merge base ${measured.mergeBase.slice(0, 12)}, ${measured.changedFiles} files`,
   );
 
   // Hard-checkout the head SHA so the runner sees the post-diff

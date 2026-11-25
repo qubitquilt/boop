@@ -656,7 +656,16 @@ Offline personal-review tooling in `apps/runner/scripts/` (no K8s;
 runs a review from your workstation against `$BOOP_HOME`, default
 `~/.boop`):
 
-- `bun run review <owner/repo#N>` — single PR review
+- `boop-review <owner/repo#N>` — the installable local review command.
+  Build it with `make -C apps/runner build-local-cli`; install it with
+  `make -C apps/runner install-local-cli` (default
+  `~/.local/bin/boop-review`). The binary bundles Bun, OpenTUI, and the
+  skill catalog, so it runs outside this checkout. Building it requires
+  Bun 1.4 or newer. `boop-review doctor`
+  checks the runtime prerequisites. Ctrl/Cmd+K opens the terminal's
+  command palette for model, clone-mode, and rerun commands;
+  arrow keys and Enter expand the live stage tree.
+- `bun run review <owner/repo#N>` — the source-mode single PR review
   (`scripts/review.ts`); re-running the same PR resolves the same
   dirs, so runs are resumable.
 - `bun run review-all` — reviews every open PR that requested your

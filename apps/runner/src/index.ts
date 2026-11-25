@@ -19,6 +19,7 @@
 // real `git`.
 
 import fs from "node:fs/promises";
+import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { spawn, execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -1142,7 +1143,16 @@ export function buildOrchestratorLensRow(state: State): import("./types.ts").Len
   };
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+// The basename guard matters for the standalone local CLI: Bun's
+// compiler collapses every bundled module's import.meta.url to the
+// executable path, so the old argv equality check would make this
+// module start a second runner inside `boop-review`. Production still
+// enters through dist/index.js and development through src/index.ts.
+const runnerModuleUrl = fileURLToPath(import.meta.url);
+if (
+  process.argv[1] === runnerModuleUrl &&
+  /^index\.(?:js|ts)$/.test(path.basename(runnerModuleUrl))
+) {
   run().catch(async (err) => {
     const ctx = (() => {
       try { return loadConfig(process.env); } catch { return {} as Partial<Ctx>; }

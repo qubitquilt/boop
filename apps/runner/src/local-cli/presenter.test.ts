@@ -1,0 +1,110 @@
+import assert from "node:assert/strict";
+import { PassThrough } from "node:stream";
+import test from "node:test";
+
+import { LocalReviewPresenter } from "./presenter.ts";
+
+const meta = {
+  pr: "owner/repo#42",
+  head: "abc123456789",
+  base: "main",
+  model: "openrouter/auto",
+  files: 4,
+};
+
+function capture(): { stdout: PassThrough; stderr: PassThrough; text: () => string } {
+  const stdout = new PassThrough();
+  const stderr = new PassThrough();
+  let output = "";
+  stdout.on("data", (chunk) => {
+    output += chunk.toString();
+  });
+  return {
+    stdout: stdout as unknown as NodeJS.WriteStream,
+    stderr: stderr as unknown as NodeJS.WriteStream,
+    text: () => output,
+  };
+}
+
+test("plain mode writes compact progress and no terminal control bytes", () => {
+  const io = capture();
+  const presenter = new LocalReviewPresenter({
+    mode: "plain",
+    meta,
+    stdout: io.stdout,
+    stderr: io.stderr,
+    now: () => 1_000,
+  });
+
+  presenter.info("starting");
+  presenter.stage({
+    id: "sniff",
+    scope: "",
+    status: "running",
+    ended: false,
+    attempts: 0,
+  });
+  presenter.stage({
+    id: "sniff",
+    scope: "",
+    status: "passed",
+    ended: true,
+    attempts: 0,
+  });
+
+  const output = io.text();
+  assert.match(output, /\[review\] starting/);
+  assert.match(output, /\[review\] ✓ Review/);
+  assert.doesNotMatch(output, /\x1b\[/);
+});
+
+test("commands configure the next run and queue a rerun", () => {
+  const presenter = new LocalReviewPresenter({ mode: "tui", meta });
+
+  assert.equal(
+    presenter.handleCommand({ type: "set-model", value: "openrouter/test" }),
+    true,
+  );
+  assert.equal(presenter.state.meta.model, "openrouter/test");
+  assert.equal(
+    presenter.handleCommand({ type: "rerun", mode: "partial" }),
+    true,
+  );
+
+  assert.deepEqual(presenter.takeRerunRequest(), {
+    model: "openrouter/test",
+    rerunMode: "full",
+  });
+  assert.equal(presenter.takeRerunRequest(), null);
+});
+
+test("a queued full rerun is not downgraded by later configuration", () => {
+  const presenter = new LocalReviewPresenter({ mode: "tui", meta });
+  presenter.handleCommand({ type: "rerun", mode: "full" });
+  presenter.handleCommand({ type: "set-mode", value: "runner-clone" });
+  assert.deepEqual(presenter.takeRerunRequest(), {
+    mode: "runner-clone",
+    rerunMode: "full",
+  });
+});
+
+test("verbose mode keeps raw runner JSON while plain mode suppresses it", () => {
+  const plain = capture();
+  new LocalReviewPresenter({
+    mode: "plain",
+    meta,
+    stdout: plain.stdout,
+    stderr: plain.stderr,
+  }).logWriter()('{"level":"INFO","stage":"start","msg":"boop runner starting"}\n');
+
+  const verbose = capture();
+  new LocalReviewPresenter({
+    mode: "verbose",
+    meta,
+    stdout: verbose.stdout,
+    stderr: verbose.stderr,
+  }).logWriter()('{"level":"INFO","stage":"start","msg":"boop runner starting"}\n');
+
+  assert.doesNotMatch(plain.text(), /boop runner starting/);
+  assert.match(verbose.text(), /boop runner starting/);
+});

@@ -3550,6 +3550,38 @@ reviewHeader(10)  === "## Boop re-review #10"
 `n <= 1` and falsy inputs collapse to the first-review header. Tests on
 both sides pin this.
 
+## Local review command
+
+`boop-review` is the installable local form of `bun run review`. The
+Bun build bundles the runner, OpenTUI, and the skill catalog; the
+command therefore runs outside the repository without contacting the
+receiver or creating tenant history. The source-mode command remains
+`bun run review`.
+
+The terminal view consumes the same `postStage` transitions that feed
+the admin stage waterfall. It shows the seven macro phases and expands
+the active sub-stage under Review. Up/Down selects a phase and Enter
+expands its sub-stage tree. The Activity panel reads the live stage
+JSONL files and shows model reasoning, tool calls, and messages. A pipe
+or CI receives one concise line per completed macro phase; `--no-tui`
+selects that mode in a terminal, and `--verbose` also keeps the raw
+runner JSON logs. The artifact's `run.jsonl` always contains the
+complete log regardless of terminal mode.
+
+Ctrl+K (Cmd+K on macOS) opens the local command palette. It can set
+the model or clone mode, show the resolved configuration, or queue a
+resume, partial, or full rerun. A
+configuration change applies to the queued rerun; changing the model
+forces a full rerun so findings from the old model cannot be mixed into
+the new review. The completed review remains on screen until the
+operator presses Enter or Q.
+
+The local command still requires `gh`, `git`, and `OPENROUTER_API_KEY`.
+`boop-review doctor` checks those prerequisites plus the embedded skill
+catalog and OpenTUI's native renderer. `boop-review self-check` is the
+build/CI subset and needs neither GitHub authentication nor a model
+key.
+
 ## Tests
 
 ```

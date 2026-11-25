@@ -19,10 +19,11 @@ session lands in `~/.config/boop/session.json`, mode `0600`).
 
 `boop prs review` is the production review path: it always
 goes through the receiver and counts against the tenant's
-daily cap. The legacy `bun run review` developer tool (in
-`apps/runner/scripts/`) is the operator's local reviewer —
-their own tokens, no receiver, no tenant history, unmetered.
-The two share the runner pipeline but nothing else; see
+daily cap. The standalone `boop-review` command (built from
+`apps/runner/`) is the operator's local reviewer — their own
+tokens, no receiver, no tenant history, unmetered. The
+source-mode equivalent is `bun run review`. The two share the
+runner pipeline but nothing else; see
 [`docs/operations.md`](../../docs/operations.md#offline-vs-online-reviews).
 
 ## Install

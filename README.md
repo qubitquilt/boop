@@ -69,7 +69,7 @@ Full documentation lives in [`docs/`](./docs/README.md):
 - [docs/operations.md](./docs/operations.md) — Lease runbook, retention/backup, operator procedures.
 - [docs/secrets.md](./docs/secrets.md) — GitHub App + OpenBao wiring.
 - [docs/development.md](./docs/development.md) — local dev, build, test, debug.
-- [docs/cli.md](./docs/cli.md) — `boop` CLI reference (receiver API client).
+- [docs/cli.md](./docs/cli.md) — `boop` receiver CLI and `boop-review` local reviewer.
 - [docs/design/](./docs/design/README.md) — web design: styleguide, landing, signup, tenant + admin UX. Dark + lavender across all three surfaces; tokens in `packages/ui/src/tokens.css`.
 
 ## How it works
@@ -144,6 +144,8 @@ cd apps/runner
 make install # bun install
 make build   # bun x tsc -> dist/index.js
 make test    # node --test (all tests)
+make build-local-cli   # standalone OpenTUI reviewer -> bin/boop-review
+make install-local-cli # -> ~/.local/bin/boop-review
 ```
 
 CLI:
