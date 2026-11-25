@@ -93,10 +93,12 @@ jobs:
         run: bunx bun@1.4.2 scripts/build-local-cli.ts
       - name: Smoke local review CLI
         working-directory: apps/runner
+        # The runner image ships no make, so the smoke runs through the
+        # package script the Makefile target calls too.
         run: |
           ./bin/boop-review --version
           ./bin/boop-review self-check
-          make tui-smoke
+          bun run smoke:tui
       - name: Test (node --test --experimental-strip-types)
         working-directory: apps/runner
         # The suite uses node:test and runs on node 26, the

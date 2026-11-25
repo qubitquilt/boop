@@ -36,7 +36,7 @@ install-local-cli: build-local-cli
 	@echo "installed $(BINDIR)/boop-review"
 
 tui-smoke:
-	bun scripts/tui-smoke.ts
+	bun run smoke:tui
 
 # local-run: the macOS dev loop. Stage the skill mount + repo per
 # apps/runner/.env.local.example, fill in OPENROUTER_API_KEY +

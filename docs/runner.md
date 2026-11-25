@@ -3584,7 +3584,9 @@ The local command still requires `gh`, `git`, and `OPENROUTER_API_KEY`.
 `boop-review doctor` checks those prerequisites plus the embedded skill
 catalog and OpenTUI's native renderer. `boop-review self-check` is the
 build/CI subset and needs neither GitHub authentication nor a model
-key.
+key. The full-screen view has its own smoke test (`make tui-smoke`, or
+`bun run smoke:tui`): the Node suite cannot load OpenTUI's native
+renderer, so CI runs the smoke to prove the view still composes.
 
 ## Tests
 
@@ -3593,6 +3595,7 @@ cd apps/runner
 make typecheck                         # tsc --noEmit + the local-CLI script gate
 make build                             # tsc (writes dist/index.js)
 make test                              # node --test --experimental-strip-types (all tests)
+make tui-smoke                         # OpenTUI view smoke (Bun only)
 ```
 
 `make typecheck` runs two gates. The first is `tsc --noEmit` over
