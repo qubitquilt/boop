@@ -84,6 +84,10 @@ export class LocalReviewPresenter {
   private readonly now: () => number;
   private tui: TuiPort | null = null;
   private closed = false;
+  // Messages the full-screen view showed only on its own canvas. The
+  // alternate screen takes the terminal with it, so they are replayed
+  // on stderr once the terminal is back.
+  private deferred: string[] = [];
   private reviewMode: LocalReviewMode;
   private verbose: boolean;
   private pendingRerun: RerunRequest | null = null;
@@ -126,6 +130,8 @@ export class LocalReviewPresenter {
     this.tui?.update(this.state, this.now());
     if (this.mode !== "tui") {
       this.stderr.write(`[review] ${shown}\n`);
+    } else {
+      this.deferred.push(shown);
     }
   }
 
@@ -268,6 +274,10 @@ export class LocalReviewPresenter {
     const tui = this.tui;
     this.tui = null;
     if (tui) await tui.close();
+    for (const message of this.deferred) {
+      this.stderr.write(`[review] ${message}\n`);
+    }
+    this.deferred = [];
   }
 }
 

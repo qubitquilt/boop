@@ -134,8 +134,9 @@ the source-mode developer command.
 
 In the terminal, Up/Down selects a phase and Enter expands its
 sub-stage tree. The Activity panel tails the model's reasoning, tool
-calls, and messages from the live stream files. Ctrl+K (Cmd+K on macOS)
-opens the command palette: set the model or clone mode, show the resolved
+calls, and messages from the live stream files. Ctrl+K (Cmd+K where the
+terminal delivers the meta modifier) opens the command palette: set the
+model or clone mode, show the resolved
 configuration, or queue a resume, partial, or full rerun. Configuration
 changes apply to the queued rerun; changing the model forces a full
 rerun so findings from the old model cannot be mixed into the new

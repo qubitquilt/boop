@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { buildFinalSummary } from "./summary.ts";
+import { buildFinalSummary, resolveCoverage } from "./summary.ts";
 
 const base = {
   ok: true,
@@ -23,6 +23,36 @@ const base = {
   artifactDir: "/tmp/output",
   model: "openrouter/auto",
 };
+
+test("local evidence wins over the run's own coverage claim", () => {
+  assert.equal(
+    resolveCoverage({
+      gaps: 0,
+      failedExperts: 0,
+      unanchored: 0,
+      runCoverage: "complete",
+    }),
+    "complete",
+  );
+  assert.equal(
+    resolveCoverage({
+      gaps: 1,
+      failedExperts: 0,
+      unanchored: 0,
+      runCoverage: "complete",
+    }),
+    "degraded",
+  );
+  assert.equal(
+    resolveCoverage({
+      gaps: 0,
+      failedExperts: 0,
+      unanchored: 0,
+      runCoverage: "partial",
+    }),
+    "partial",
+  );
+});
 
 test("a complete review reports its counts and artifact", () => {
   const summary = buildFinalSummary(base);

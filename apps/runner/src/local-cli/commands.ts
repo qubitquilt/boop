@@ -15,3 +15,31 @@ export type RerunRequest = {
   mode?: LocalReviewMode;
   rerunMode: LocalRerunMode;
 };
+
+export type RerunOverrides = {
+  model?: string;
+  mode?: LocalReviewMode;
+  rerun: LocalRerunMode | null;
+};
+
+/**
+ * Turn a queued palette request into the settings the next run uses.
+ *
+ * The values travel as overrides because the next run re-parses argv:
+ * mutating the parsed arguments of the finished run would be
+ * discarded on the way back in.
+ */
+export function rerunOverrides(
+  request: RerunRequest,
+  current: { model?: string | null; mode?: LocalReviewMode },
+): RerunOverrides {
+  return {
+    ...(request.model || current.model
+      ? { model: request.model || (current.model ?? undefined) }
+      : {}),
+    ...(request.mode || current.mode
+      ? { mode: request.mode || current.mode }
+      : {}),
+    rerun: request.rerunMode === "resume" ? null : request.rerunMode,
+  };
+}

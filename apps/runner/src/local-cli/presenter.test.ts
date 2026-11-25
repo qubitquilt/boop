@@ -12,17 +12,27 @@ const meta = {
   files: 4,
 };
 
-function capture(): { stdout: PassThrough; stderr: PassThrough; text: () => string } {
+function capture(): {
+  stdout: PassThrough;
+  stderr: PassThrough;
+  text: () => string;
+  errorText: () => string;
+} {
   const stdout = new PassThrough();
   const stderr = new PassThrough();
   let output = "";
+  let errorOutput = "";
   stdout.on("data", (chunk) => {
     output += chunk.toString();
+  });
+  stderr.on("data", (chunk) => {
+    errorOutput += chunk.toString();
   });
   return {
     stdout: stdout as unknown as NodeJS.WriteStream,
     stderr: stderr as unknown as NodeJS.WriteStream,
     text: () => output,
+    errorText: () => errorOutput,
   };
 }
 
@@ -40,6 +50,22 @@ test("the mode picker needs a TTY and refuses a CI job", () => {
   assert.equal(selectPresenterMode({ ...base, noTui: true }), "plain");
   assert.equal(selectPresenterMode({ ...base, preview: true }), "plain");
   assert.equal(selectPresenterMode({ ...base, verbose: true }), "verbose");
+});
+
+test("a TUI-mode error is replayed on stderr when the screen closes", async () => {
+  const io = capture();
+  const presenter = new LocalReviewPresenter({
+    mode: "tui",
+    meta,
+    stdout: io.stdout,
+    stderr: io.stderr,
+  });
+
+  presenter.warn("the staged range covers 40 files but the PR changes 4");
+  assert.equal(io.errorText(), "");
+
+  await presenter.closeTui();
+  assert.match(io.errorText(), /the staged range covers 40 files/);
 });
 
 test("plain mode writes compact progress and no terminal control bytes", () => {

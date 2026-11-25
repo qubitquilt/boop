@@ -3571,7 +3571,8 @@ structured log regardless of terminal mode, capped at 10 MiB
 (`RUN_LOG_MAX_BYTES`): a longer run keeps the tail and records the cap
 in the envelope.
 
-Ctrl+K (Cmd+K on macOS) opens the local command palette. It can set
+Ctrl+K opens the local command palette; a macOS terminal that delivers
+the meta modifier also accepts Cmd+K. It can set
 the model or clone mode, show the resolved configuration, or queue a
 resume, partial, or full rerun. A
 configuration change applies to the queued rerun; changing the model

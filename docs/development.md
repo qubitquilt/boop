@@ -662,7 +662,8 @@ runs a review from your workstation against `$BOOP_HOME`, default
   `~/.local/bin/boop-review`). The binary bundles Bun, OpenTUI, and the
   skill catalog, so it runs outside this checkout. Building it requires
   Bun 1.4 or newer. `boop-review doctor`
-  checks the runtime prerequisites. Ctrl/Cmd+K opens the terminal's
+  checks the runtime prerequisites. Ctrl+K (Cmd+K where the terminal
+  delivers the meta modifier) opens the terminal's
   command palette for model, clone-mode, and rerun commands;
   arrow keys and Enter expand the live stage tree.
 - `bun run review <owner/repo#N>` — the source-mode single PR review

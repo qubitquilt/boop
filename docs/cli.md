@@ -80,7 +80,8 @@ boop-review owner/repo#123
 The command uses the operator's GitHub and OpenRouter credentials and
 never contacts the receiver. Its OpenTUI view shows the same stage
 transitions as the admin waterfall, tails live model reasoning and tool
-activity, and opens a command palette on Ctrl/Cmd+K for model, clone
+activity, and opens a command palette on Ctrl+K (Cmd+K where the terminal
+delivers the meta modifier) for model, clone
 mode, and rerun commands. `boop-review --help` lists the non-interactive
 flags; `--no-tui` selects plain progress output.
 

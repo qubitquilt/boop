@@ -104,9 +104,14 @@ import { runSelection } from "../src/lib/selection_collect.ts";
 import { resolveDiffScope } from "../src/lib/diff_scope.ts";
 import { readPrFileListViaGh } from "./pr_files.ts";
 import { resolveSkillSource, skillSourceCandidates } from "../src/local-cli/assets.ts";
+import {
+  rerunOverrides,
+  type RerunRequest,
+} from "../src/local-cli/commands.ts";
 import { runDoctor } from "../src/local-cli/doctor.ts";
 import { stageSkillCatalog } from "../src/local-cli/skill-assets.ts";
 import { summarizeUsage } from "../src/local-cli/usage.ts";
+import { resolveCoverage } from "../src/local-cli/summary.ts";
 import {
   LocalReviewPresenter,
   selectPresenterMode,
@@ -346,8 +351,20 @@ Examples:
   BOOP_HOME=~/scratch/.boop boop-review qubitquilt/boop#191
 `;
 
-async function main() {
+// A queued rerun re-enters main() with the settings the palette
+// chose. They travel as arguments because main() re-parses argv on
+// every entry — mutating the parsed args alone would be discarded.
+type LocalRunOverrides = {
+  model?: string;
+  mode?: ReviewMode;
+  rerun?: RerunMode | null;
+};
+
+async function main(overrides: LocalRunOverrides = {}) {
   const args = parseArgs(commandLineArgs());
+  if (overrides.model) args.model = overrides.model;
+  if (overrides.mode) args.mode = overrides.mode;
+  if (overrides.rerun !== undefined) args.rerun = overrides.rerun;
   if (args.help) {
     process.stdout.write(HELP);
     return;
@@ -498,14 +515,11 @@ async function main() {
     }
   }
   const out = presenter;
-  const applyQueuedRerun = (): boolean => {
+  const queuedRerun = (): RerunRequest | null => {
     const request = presenter.takeRerunRequest();
-    if (!request) return false;
-    if (request.model) args.model = request.model;
-    if (request.mode) args.mode = request.mode;
-    args.rerun = request.rerunMode === "resume" ? null : request.rerunMode;
+    if (!request) return null;
     process.exitCode = 0;
-    return true;
+    return request;
   };
 
   // Resolve the run dirs from the BOOP_HOME convention (paths.ts).
@@ -1335,11 +1349,16 @@ async function main() {
     confidence: review?.confidence || null,
     verdict:
       out.state.verdict || (parseFailed || runThrew ? "failed" : "complete"),
-    coverage:
-      out.state.coverage ||
-      (gaps.length > 0 || expertFailures.length > 0 || unanchored > 0
-        ? "degraded"
-        : "complete"),
+    // The local evidence wins over the run's own coverage claim: a
+    // gap, a failed expert, or an unanchored finding means the
+    // review covered less than "complete", whatever the summary
+    // stage reported.
+    coverage: resolveCoverage({
+      gaps: gaps.length,
+      failedExperts: expertFailures.length,
+      unanchored,
+      runCoverage: out.state.coverage,
+    }),
     openBlocking: out.state.openBlocking,
     findingsKept: findingsPosted.length,
     findingsRejected: rejectedFindings.length,
@@ -1389,7 +1408,15 @@ async function main() {
     ]);
     // A failed run keeps its workdir: the expert-progress
     // snapshot inside it is the resume evidence for the retry.
-    if (applyQueuedRerun()) return await main();
+    const rerunRequest = queuedRerun();
+    if (rerunRequest) {
+      return await main(
+        rerunOverrides(rerunRequest, {
+          model: args.model,
+          mode: args.mode,
+        }),
+      );
+    }
     process.exitCode = 1;
     return;
   }
@@ -1422,7 +1449,15 @@ async function main() {
     );
   }
   await out.finish(finalSummaryInput, finalLines);
-  if (applyQueuedRerun()) return await main();
+  const rerunRequest = queuedRerun();
+  if (rerunRequest) {
+    return await main(
+      rerunOverrides(rerunRequest, {
+        model: args.model,
+        mode: args.mode,
+      }),
+    );
+  }
   } finally {
     await presenter.closeTui();
   }
