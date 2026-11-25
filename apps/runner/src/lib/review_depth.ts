@@ -24,9 +24,9 @@ export const REVIEW_DEPTHS: readonly ReviewDepth[] = ["base", "plus", "apex"];
  * on top: the effective panel is the smaller of the two.
  */
 export const DEPTH_EXPERT_BUDGET: Record<ReviewDepth, number> = {
-  base: 2,
-  plus: 4,
-  apex: 6,
+  base: 3,
+  plus: 6,
+  apex: 10,
 };
 
 /**

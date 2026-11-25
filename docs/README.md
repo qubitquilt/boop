@@ -20,7 +20,7 @@ GitHub App "BoopPr" (one per tenant)
 │  - slug-first HMAC │                │  - clone (tenant PVC / scratch)  │
 │  - dedupe: SHA +   │                │  - walkthrough (1 LLM)           │
 │    delivery ring   │                │  - classify (1 LLM)              │
-│  - status + 👀     │                │  - top-3 experts (sequential)    │
+│  - status + 👀     │                │  - top-N experts (bounded pool)  │
 │  - session + RBAC  │ ◀─ telemetry ──│  - kill-filter + prior-findings  │
 │  - pricing tier:   │   + status +   │  - validator loop (≤2 passes)    │
 │    cap + Priority- │   artifacts    │  - narrate (1 LLM)               │
@@ -98,8 +98,9 @@ separate evidence bundles: each lives in `bench-eval-<run-stamp>/` beside
   runner's instrumentation POSTs.
 - **Multi-expert review.** One walkthrough call generates a
   human-readable PR summary; a classifier tags the PR type and
-  picks the day's top-3 experts from the 30-skill catalog
-  (sequential calls, partial-failure tolerant). A mechanical
+  picks the day's top experts from the 30-skill catalog — up to 10,
+  run through a bounded pool of 3 at a time
+  (`BOOP_EXPERT_CONCURRENCY`), partial-failure tolerant. A mechanical
   kill-filter drops rule-violating findings; the prior-findings
   stage seeds the ledger's earlier adjudications. A validator
   loop challenges findings (challenge → refine, bounded by

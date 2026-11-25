@@ -315,6 +315,36 @@ test("loadConfig honours BOOP_EXPERT_TIMEOUT_MS override", () => {
   assert.equal(ctx.expertTimeoutMs, 1_800_000);
 });
 
+test("loadConfig defaults expertConcurrency to 3 and honours the override", () => {
+  // The bound that makes the parallel dispatch survivable: the
+  // account's in-flight budget, not the model, is what the
+  // 2026-08-29 boop-214 incident exhausted. 1 is the old
+  // sequential run.
+  assert.equal(loadConfig(validEnv).expertConcurrency, 3);
+  assert.equal(
+    loadConfig({ ...validEnv, BOOP_EXPERT_CONCURRENCY: "1" }).expertConcurrency,
+    1,
+    "1 must stay reachable — it is the escape hatch",
+  );
+  assert.equal(
+    loadConfig({ ...validEnv, BOOP_EXPERT_CONCURRENCY: "5" }).expertConcurrency,
+    5,
+  );
+});
+
+test("loadConfig falls back to the default when BOOP_EXPERT_CONCURRENCY is unusable", () => {
+  // A value below 1 would disable the dispatch entirely, and a
+  // non-number would silently mean "no bound" — both fall back
+  // to the default instead.
+  for (const raw of ["", "0", "-2", "many", "3.5"]) {
+    assert.equal(
+      loadConfig({ ...validEnv, BOOP_EXPERT_CONCURRENCY: raw }).expertConcurrency,
+      3,
+      `BOOP_EXPERT_CONCURRENCY=${JSON.stringify(raw)} must fall back to 3`,
+    );
+  }
+});
+
 test("loadConfig defaults walkthroughTimeoutMs to 10 min (Q1 2026)", () => {
   // The default was 3 min (with tools) pre-Q1-2026; bumped
   // to 10 min so a tool-using walkthrough (read several files
@@ -605,6 +635,9 @@ test("stePolisherWorstCaseMs = the attempts times the per-attempt cost", () => {
   // budget to every attempt, so the same five attempts cost more.
   assert.equal(stePolisherWorstCaseMs(5, STE_POLISHER_TIMEOUT_MS), 300_000);
   assert.equal(stePolisherWorstCaseMs(5, 80_000), 400_000);
+  // The final whole-draft gate is not an attempt: it runs once, after
+  // the loop, so it is added to the product rather than multiplied.
+  assert.equal(stePolisherWorstCaseMs(5, STE_POLISHER_TIMEOUT_MS, 20_000), 320_000);
 });
 
 // --- BOOP-455: the Job deadline the receiver forwards ----------------------

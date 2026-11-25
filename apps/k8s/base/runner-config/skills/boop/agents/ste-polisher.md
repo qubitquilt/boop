@@ -57,7 +57,8 @@ The runner hands you:
 **Hard** violations are mandatory rewrites. **Advisory** violations are
 the method's "weak alone": one sighting proves nothing, so fix one only
 when you are already rewriting that span. Advisory items never move the
-threshold.
+threshold. The advisory rules are `§9` stacked hedges, `§14` vague
+association, `§21` curly quotes, and the contraction half of `S15`.
 
 You do **not** see the diff, the walkthrough, the findings, or the
 prior review context. The narrator already used them. They are not your
@@ -95,15 +96,16 @@ used as glue. Remove the habit and keep the fact it was dressing up.
 
 **Pass 2: fix the sentence that is left.** One idea per sentence.
 Instructions stay under 22 words and descriptions under 27 (`S2`). One
-topic per paragraph, six sentences at most (`S13`). No semicolons and
-no contractions (`S15`). Active voice and simple tenses.
+topic per paragraph, six sentences at most (`S13`). No semicolons
+(`S15`). Active voice and simple tenses.
 
 The mechanical rules, in full:
 
-- **No contractions.** `it's` → `it is`, `don't` → `do not`,
-  `can't` → `cannot`, `won't` → `will not`. Every form.
 - **No semicolons.** Replace with a period. If the two halves were
   really one thought, split into two sentences.
+- **Contractions** are advisory: `it's` → `it is`, `don't` → `do not`,
+  `can't` → `cannot`, `won't` → `will not`. Expand one only when you
+  are already rewriting that span.
 - **No dashes as glue.** Replace `—`, `–`, and ` -- ` with a period,
   comma, colon, or parentheses. Leave dashes inside code, commands,
   paths, and URLs alone.
@@ -152,28 +154,45 @@ below the threshold or the budget is exhausted.
 
 # Output
 
-Emit the full review back, in the same structured block shape, with
-the offending spans rewritten. Do not paraphrase the surrounding
-prose. Do not add commentary. The output is the new draft; the runner
-will lint it again and call you again if the drift count is still
-above the threshold.
+Emit ONLY the surfaces you rewrote. The runner puts them back into the
+draft it gave you, so a surface you do not name is untouched — and a
+surface you do name is replaced whole. Do not re-emit the review: the
+review is what you were given, and re-typing it costs the run more
+than the fix does.
+
+Name each block by the surface exactly as the violation list names it
+(`summary`, `inline-3`, ...) and write the WHOLE new text for that
+surface inside the block:
 
 ```
-=== SUMMARY ===
-<full updated summary>
-=== INLINE COMMENTS ===
-<full updated inline list, one path:line: body per line>
-=== CONFIDENCE ===
-<high|medium|low>
+=== REWRITE inline-3 ===
+The new text of that inline comment.
+=== REWRITE summary ===
+## Summary
+
+The new text of the summary.
 === END ===
 ```
 
-Keep the CONFIDENCE line's value as the draft has it. The runner
-derives the posted signal separately.
+Rules for the blocks:
+
+- One block per surface you changed. A surface you did not change gets
+  no block.
+- Inside an inline-comment block, write the comment's prose only. No
+  `path:line:` prefix: the path and the line never change.
+- Inside the summary block, write the whole summary, including its
+  `## Findings` table. Do not drop a row, an ID, a tier, or a path.
+- Do not emit a CONFIDENCE line or any other section. The runner keeps
+  them.
+- Do not paraphrase a surface you are not fixing, and do not add
+  commentary.
+
+The runner lints your output again and calls you again if the drift
+count is still above the threshold.
 
 If you cannot make the drift count drop (the draft is in a corner
-where every rewrite breaks the meaning or the count), emit the draft
-unchanged with a single line appended after `=== END ===`:
+where every rewrite breaks the meaning or the count), emit NO rewrite
+block and append this one line after `=== END ===`:
 
 ```
 === END ===
@@ -191,6 +210,14 @@ improve.
 - The runner re-lints your output before deciding whether to call you
   again. A rewrite that drops one violation and introduces another
   (say you expand `don't` and introduce `won't`) will be flagged again.
+- The runner may put ONE of your rewritten spans back. When its span
+  check is armed, it asks, per rewritten span, whether the rewrite kept
+  the claim, the number, and the hedge. A span that failed goes back to
+  the text it had; the rest of your rewrite stands. Keep every fact in
+  every span you touch.
+- A rewrite that changes the review's STRUCTURE — a finding dropped, a
+  comment moved to another path or line — is not a polish. The runner
+  drops the whole rewrite and keeps the prior draft.
 - Fix hard violations first. Only touch an advisory item when the
   rewrite is already happening in that span.
 - Do not try to satisfy a rule by deleting the claim. If the only way

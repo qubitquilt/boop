@@ -156,7 +156,7 @@ posts the result. Each tenant onboards its own GitHub App.
   per (tenant, repo), with a per-tenant PriorityClass, a 1-hour TTL,
   and per-language toolchain caches.
 - **Review**: one walkthrough call → a classifier that ranks a 30-skill
-  catalog → the top 3 skills run sequentially → a mechanical
+  catalog → the panel runs in a bounded pool → a mechanical
   kill-filter → a prior-findings triage → a bounded challenge/refine
   meta-review → a narrator → a mechanical STE lint → an LLM STE
   polisher.
@@ -204,7 +204,7 @@ pages and are marked where a claim is unverified.
 | Isolation             | User namespaces, GHA runner        | Local process               | Host process                  | Docker container                                   | Pod, non-root, read-only rootfs, NetworkPolicy                        |
 | Multi-tenancy         | Single account/org                 | Single user                 | Single installation           | Single deployment                                  | Per-tenant GitHub App + RBAC + billing                                |
 | Triggers              | Events + mention                   | Diffs / scan / CI           | Comment / Action / webhook    | Label / mention / API                              | PR opened + `@BoopPr review` (+ auto-fix trailer)                     |
-| Review shape          | Single agent per event             | Multi-round + plan          | Chunked + self-reflection     | 3 lens agents → N reviewers → verifier → adversary | Walkthrough → classify → 3 skills → filter → validate → narrate → STE |
+| Review shape          | Single agent per event             | Multi-round + plan          | Chunked + self-reflection     | 3 lens agents → N reviewers → verifier → adversary | Walkthrough → classify → N skills → filter → validate → narrate → STE |
 | Skill / rule system   | Repo `AGENTS.md` + skills + MCP    | 54 per-language rule docs   | Conditional prompt sections   | Runtime-authored dimensions                        | 30-skill catalog + shared contract                                    |
 | Cross-PR memory       | Repo + cross-repo learnings (text) | Roadmap H1 2027             | None (OSS)                    | None                                               | CodeGraph + ledger + summaries                                        |
 | Finding identity      | Thread nodes                       | `path\|category\|snippet`   | `path\|normalized-body` hash  | title string                                       | Fingerprints in `pr_findings`                                         |

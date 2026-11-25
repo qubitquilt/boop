@@ -20,7 +20,7 @@ End-to-end view of how a webhook becomes a PR review.
 │   in-cluster)    │ ◀── telemetry  │  - clone PR         [fetch]          │
 │                  │    status      │  - walkthrough      [1 SDK call]     │
 │  - slug-first    │    artifacts   │  - classify         [1 SDK call]     │
-│    HMAC verify   │                │  - top-3 experts    [sequential]     │
+│    HMAC verify   │                │  - experts         [bounded pool]    │
 │  - filter events │                │  - gather           [in-process]     │
 │  - dedupe: SHA + │                │  - kill-filter      [mechanical]     │
 │    delivery ring │                │  - prior-findings   [ledger seed]    │
@@ -42,8 +42,8 @@ End-to-end view of how a webhook becomes a PR review.
 
 Two services, one pipeline. The receiver is a long-lived HTTP server.
 The runner is a one-shot Kubernetes Job per PR. The runner's multi-expert
-pipeline (one walkthrough + one classify + the top-3 sequential experts +
-kill-filter + prior-findings + validator loop + narrate) spans the LLM
+pipeline (one walkthrough + one classify + a bounded pool of parallel
+experts + kill-filter + prior-findings + validator loop + narrate) spans the LLM
 box; the receiver and the K8s API sit between GitHub and the runner.
 
 ## Components
@@ -124,12 +124,13 @@ The runner's `lib/workflow.ts` walks six macro stages:
    to reading the diff directly.)
 3. **classify** — one LLM call tags the PR type
    (`bug fix | feature | refactor | docs | test-only | infra`) and
-   picks the day's experts from the 30-skill catalog (default
-   top-3, sequential).
-4. **dispatch** — the picked experts run **sequentially** (one
-   agent call each, partial-failure tolerant, in-flight snapshot
-   to `expert-progress.json`). Each expert returns
-   `{ findings: Finding[] }`.
+   picks the day's experts from the 30-skill catalog (up to 10,
+   dispatched through a bounded pool).
+4. **dispatch** — the picked experts run **in a bounded pool**
+   (one agent call each, at most `BOOP_EXPERT_CONCURRENCY` in
+   flight — default 3, 1 is the sequential run), partial-failure
+   tolerant, in-flight snapshot to `expert-progress.json`. Each
+   expert returns `{ findings: Finding[] }`.
 5. **gather** — de-duplicates and flattens the expert findings.
 6. **kill-filter** — mechanical gate: drops findings that violate
    the skill's rules, reconciles duplicates and canonical folds.
@@ -157,19 +158,22 @@ one light pug flourish per review, in the TL;DR opener or the
 After parse, the review sub-workflow's two STE stages take over:
 
 1. **`ste-lint-mechanical`** runs `lib/ste-lint.ts` (the same
-   STE-flavored checks the skill mandates — no contractions, no
-   marketing adjectives, ≤20-word sentences, no semicolons) and
+   STE-flavored checks the skill mandates — no marketing adjectives,
+   ≤22/27-word sentences, no semicolons, contractions advisory) and
    records the drift count on state. Deterministic, no LLM call.
 2. **`ste-lint-polisher`** drives a dedicated STE polisher agent
    (`apps/k8s/base/runner-config/skills/boop/agents/ste-polisher.md`)
    in an adaptive loop until the drift count drops to or below
    `BOOP_STE_MAX_DRIFT` (default 0), the loop plateaus (two
    consecutive iterations without improvement), or the iteration
-   budget (`BOOP_STE_MAX_ITERATIONS`, default 5) is exhausted.
-   BOOP-66 adds a small-drift budget: ≤2 drift items get at most
-   2 iterations. The polisher's prompt is narrow — the draft + a
+   budget (`BOOP_STE_MAX_ITERATIONS`, default 3) is exhausted.
+   BOOP-66 adds a small-drift budget: ≤2 drift items get one
+   iteration. The polisher's prompt is narrow — the draft + a
    surface-scoped violation list. It does not see the walkthrough,
-   findings, or lens context; that's the narrator's job.
+   findings, or lens context; that's the narrator's job. Two
+   default-off decisions guard the rewrite: a per-iteration span
+   check (`BOOP_DECISION_STE_POLISH_ACCEPT`) and a final
+   whole-draft gate (`BOOP_DECISION_STE_MEANING`).
 
 See [runner.md](./runner.md).
 
@@ -248,7 +252,7 @@ T+5s   review sub-workflow starts (the checklist rows advance as
        stages start and pass; no per-stage status lines)
 T+5s     walkthrough LLM call (1 SDK call)
 T+5s     classify LLM call (1 SDK call)
-T+5s     top-3 expert LLM calls, sequential
+T+5s     expert LLM calls, bounded pool (3 in flight by default)
 T+5s     kill-filter (mechanical) + prior-findings (ledger seed)
 T+?s       validator loop: challenge → refine (≤ BOOP_META_REVIEW_PASSES)
 T+?s     narrate LLM call (1 SDK call) → structured block
@@ -290,11 +294,20 @@ The trigger comment never gains a terminal reaction.
 
 1-3 minutes for a typical PR. Dominated by the LLM calls.
 
-- One walkthrough + one classify + the top-3 expert calls
-  (sequential, so their times add) + one narrate is the core LLM
-  budget per review. The validator loop adds at most
+- One walkthrough + one classify + the expert calls + one narrate is
+  the core LLM budget per review. The expert calls run in a bounded
+  pool: each WAVE costs the slowest expert in it, not the sum of the
+  wave. A panel of 3 at the default concurrency of 3 is one wave; a
+  panel of 10 is four. The validator loop adds at most
   `BOOP_META_REVIEW_PASSES` (default 2) refine passes; the polisher
   adds 0..N calls until the drift threshold.
+- A large panel needs a deadline that fits it. The Job's deadline is
+  30 min for a first review and 45 min for a re-review; a 10-expert
+  panel at 3 in flight is four waves of a 15-min per-expert call
+  ceiling, so a tenant that earns that panel wants
+  `runner_resources.active_deadline_seconds` raised. The dispatch
+  stage has no budget gate — the panel is what the depth tier and
+  the tenant's quota earned.
 - The SDK call has a 25-min hard ceiling; the Job's
   `activeDeadlineSeconds` is 30 min, leaving 5 min of headroom for
   post-review work.

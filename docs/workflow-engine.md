@@ -19,7 +19,7 @@ The runner today is one process. It runs six macro stages in order
 
 Step 3 ("run the review") is itself a multi-agent workflow. The
 LLM classifies the PR, dispatches one or more tool-using experts
-sequentially (each with bash, file-read, and test-runner access scoped to
+through a bounded pool (each with bash, file-read, and test-runner access scoped to
 the PR), collects the findings, runs the validator challenge →
 refine loop to catch things that "stick out as potentially wrong",
 and finally produces a single cohesive narrative. The macro stage 3 is
@@ -62,7 +62,7 @@ the same; see QUB-93).
 | `pr-narrative`        | BOOP-PR-META: load or author the PR grounding narrative (local mode only; production has no `BOOP_PR_META_DIR`, so the stage no-ops). Reused verbatim when the head SHA is unchanged, amended when the head moved. Failure is non-fatal.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `walkthrough`         | Generate a human-readable 10–20 sentence PR summary. Every expert consumes it as shared context. Tool-enabled when `BOOP_TOOLS_ENABLED≠0` (10-min timeout; 60s no-tools single-shot otherwise). Failure is non-fatal.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `classify`            | Identify the type of PR (bug fix, feature, refactor, docs, test-only, infra, etc.). The classification drives the expert selection in the next sub-stage. Fail-forward: a degraded classification dispatches the fallback panel and the narrator caps review confidence at `medium`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| `dispatch`            | Pick the experts (1..N) and run them **sequentially** (Q3 2026 dispatch shape — not parallel). Each expert is an independent model call with the lens file as system prompt and the walkthrough + diff as user message, tool surface scoped to the PR. Partial-failure tolerant: a single expert failure lands in `state.failedExperts` and the run continues with the surviving findings. Each completed expert is snapshotted to `expert-progress.json` (see below).                                                                                                                                                                                                                                                                                                                                                          |
+| `dispatch`            | Pick the experts (1..N) and run them through a **bounded pool** (`BOOP_EXPERT_CONCURRENCY`, default 3 in flight; 1 is the old sequential run). Each expert is an independent model call with the lens file as system prompt and the walkthrough + diff as user message, tool surface scoped to the PR. Partial-failure tolerant: a single expert failure lands in `state.failedExperts` and the run continues with the surviving findings. The panel's order is the panel's order whatever finishes first, so the review reads the same every run. Each completed expert is snapshotted to `expert-progress.json` (see below).                                                                                                                                                                                                  |
 | `gather`              | Collect the findings from every expert into a single `state.findings` array (de-dup by finding id).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `kill-filter`         | Mechanical pre-narrate gate. Drops orphan findings (no path:line), underweight bodies, and duplicate (path,line,lens) candidates; survivors carry `posted=true`, rejections move to `state.rejectedFindings`. Both groups POST to the receiver for the kill-filter ratio panel. Exception (BOOP-360): a finding stamped `kind: "non-issue"` survives the no-anchor rule — it renders in the summary's Non-Issues section and is counted as `non_issues`, apart from `kept`, in the artifact.                                                                                                                                                                                                                                                                                                                                    |
 | `prior-findings`      | On a re-review, fetch the prior run's findings and classify each as fixed / still-open / not-verifiable against the new HEAD; the narrator opens with the triage. Local runs seed from the per-PR run index.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
@@ -73,21 +73,28 @@ the same; see QUB-93).
 
 The bounded challenge/refine loop is the cost-control knob.
 Worst-case expert cost is `2 * (initial + refine re-pass for some
-subset)` per iteration of the loop. Because experts run
-sequentially, wall time is the **sum** of expert times (was: the
-max, back when dispatch was parallel) — the 15-min per-expert
-timeout and the 30-min `activeDeadlineSeconds` are what keep that
-inside budget.
+subset)` per iteration of the loop. The experts run in a bounded
+pool, so the wall time is the **slowest expert in each wave**, not
+the sum of the wave; the 15-min per-expert timeout and the 30-min
+`activeDeadlineSeconds` are what keep a wave inside budget. A panel
+of 10 at 3 in flight is four waves, which the default deadline does
+not fit — a tenant that earns that panel needs
+`runner_resources.active_deadline_seconds` raised.
 
 Three engine-level notes the stage table doesn't carry:
 
 - **Dispatch snapshot is the real resume for the expensive stage.**
-  `runExperts` reads `expert-progress.json` (`BOOP_DISPATCH_SNAPSHOT_PATH`
-  in production, `<workdir>/expert-progress.json` for local runs)
+  `runExperts` reads `expert-progress.json`
+  (`BOOP_DISPATCH_SNAPSHOT_PATH`; the local CLI points it at
+  `<workdir>/expert-progress.json`, and the receiver does not set it
+  today, so a production retry starts the panel over)
   on entry and rewrites it after every expert finishes — completed
   experts, their findings, telemetry, and failures. A 402-cascade
   retry picks up where the previous attempt died instead of paying
-  for every expert again.
+  for every expert again. An expert that FAILED stays out of the
+  completed list, so the next attempt runs it again — the panel is
+  re-earned, not skipped — and the failed list carries the names a
+  prior attempt lost.
 - **BOOP-65 stream sinks.** Every SDK-carrying sub-stage streams
   its raw events to `<streamsDir>/<runId>/<stage>/<stage>.jsonl`
   (+ `.summary.md` + `meta.json`). A throw mid-call leaves the
@@ -100,12 +107,12 @@ Three engine-level notes the stage table doesn't carry:
 
 ## Candidates
 
-| Engine                | Guarantees                                        | Cost                        | New infra                        | Misfit                                                                                                                                                                                                                                                                                      |
-| --------------------- | ------------------------------------------------- | --------------------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Temporal              | Strong (durable timers, signals, child workflows) | New control plane + workers | Temporal cluster + DB            | Too much; the macro workflow has 6 stages + a sub-workflow with 12 sub-stages. Temporal pays off when the workflow is long-lived or the team needs queryable state.                                                                                                                         |
-| Custom K8s controller | Full control                                      | New controller + CRDs       | Controller Deployment + RBAC     | More Go code than the runner itself; we would be re-implementing a workflow engine for one workflow.                                                                                                                                                                                        |
-| Argo Workflows        | Already in cluster (or trivially added)           | Moderate                    | Argo Workflows CRDs + controller | Limited retry policy per step; resume semantics are WorkflowTemplate-version-sensitive. A WorkflowTemplate change while a run is in flight can orphan the run. The DAG / fan-out it provides is appealing, but the dispatch is sequential and we'd still be wiring state into a side store. |
-| Stateful Job chain    | K8s-native                                        | Minimal                     | None                             | The orchestrator lives in the runner pod; state is persisted outside the pod. Resume depends on whatever external store we pick.                                                                                                                                                            |
+| Engine                | Guarantees                                        | Cost                        | New infra                        | Misfit                                                                                                                                                                                                                                                                                                         |
+| --------------------- | ------------------------------------------------- | --------------------------- | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Temporal              | Strong (durable timers, signals, child workflows) | New control plane + workers | Temporal cluster + DB            | Too much; the macro workflow has 6 stages + a sub-workflow with 12 sub-stages. Temporal pays off when the workflow is long-lived or the team needs queryable state.                                                                                                                                            |
+| Custom K8s controller | Full control                                      | New controller + CRDs       | Controller Deployment + RBAC     | More Go code than the runner itself; we would be re-implementing a workflow engine for one workflow.                                                                                                                                                                                                           |
+| Argo Workflows        | Already in cluster (or trivially added)           | Moderate                    | Argo Workflows CRDs + controller | Limited retry policy per step; resume semantics are WorkflowTemplate-version-sensitive. A WorkflowTemplate change while a run is in flight can orphan the run. The DAG / fan-out it provides is appealing, but the dispatch is a bounded pool inside one Job and we'd still be wiring state into a side store. |
+| Stateful Job chain    | K8s-native                                        | Minimal                     | None                             | The orchestrator lives in the runner pod; state is persisted outside the pod. Resume depends on whatever external store we pick.                                                                                                                                                                               |
 
 ## Choice
 
@@ -163,12 +170,14 @@ dispatch snapshot, not the state marker — see
   receiver image is unchanged; the ConfigMap is unchanged.
 - **Sequential experts are native.** Each expert is a separate
   model call within the same runner pod, run one at a
-  time (`for-await` in `runExperts`) — the 2026-08-29 boop-214
-  incident had OpenRouter rejecting parallel dispatches with 402
-  in_flight_budget_exhausted, so sequential halves the in-flight
-  budget pressure and lets the per-expert snapshot record progress
-  as each call returns. The 30-min `activeDeadlineSeconds` is the
-  wall-clock ceiling.
+  time — the 2026-08-29 boop-214 incident had OpenRouter rejecting
+  parallel dispatches with 402 in_flight_budget_exhausted, so the
+  dispatch ran one expert at a time, and the per-expert snapshot
+  recorded progress as each call returned. It runs through a bounded
+  pool again (`BOOP_EXPERT_CONCURRENCY`, default 3): the in-flight
+  budget is the account's, so the bound stays and the wall time goes
+  back to "the slowest expert in a wave". The 30-min
+  `activeDeadlineSeconds` is the wall-clock ceiling.
 
 ## Tradeoffs
 
@@ -233,9 +242,9 @@ dispatch snapshot, not the state marker — see
   runs it for other workflows and is comfortable with its retry and
   resume semantics. Today we do not depend on Argo for anything else;
   adding it for one workflow is a net increase in moving parts. The
-  DAG / fan-out it provides is appealing, but the dispatch is
-  sequential by design (in-flight budget pressure), so the fan-out
-  would go unused anyway.
+  DAG / fan-out it provides is appealing, but the dispatch is a
+  bounded pool by design (the account's in-flight budget is the
+  bound, not a fan-out), so the fan-out would go unused anyway.
 
 ## Migration shape
 
@@ -284,8 +293,9 @@ and the existing test suite passes end-to-end at every step.
 8. **QUB-95 — dispatch + parallel experts.** Add the `dispatch`,
    `gather`, and `narrate` sub-stages. The orchestrator picks
    experts; the runner runs them as model calls
-   completions (parallel originally, sequential since the Q3 2026
-   in-flight-budget fix); `gather` collects the findings; `narrate`
+   completions (parallel originally, sequential after the Q3 2026
+   in-flight-budget fix, a bounded pool again since 2026-11);
+   `gather` collects the findings; `narrate`
    produces the summary + inlines. This is the most expensive PR
    (token cost and wall time both grow).
 9. **QUB-96 — meta-review with bounded re-pass.** Add the

@@ -43,8 +43,9 @@ walk the catalog.
   (orientation) and the gathered findings (source material) below.
 - Applies a catalog of ~30 narrow review skills to the diff. Each
   skill is a reference document in `review/`; the classifier picks
-  up to 3 per review and the dispatched skills apply them. The
-  narrator does not re-walk them.
+  up to 10 per review (or the tenant's tier quota, whichever is
+  lower) and the dispatched skills apply them. The narrator does not
+  re-walk them.
 - Synthesizes findings with stable IDs (`B1`, `F1`, `O1`, …) numbered
   globally across the whole audit. The author can write `fix B1` in a
   commit message and trace it back.
@@ -317,7 +318,7 @@ The number is the rule the runner's linter and polisher use.
   double hyphens. Use a period, comma, colon, or parentheses. Leave
   dashes inside code, paths, and URLs alone.
 - **§9 No stacked hedges.** "could potentially" and "might arguably"
-  keep one hedge.
+  keep one hedge. Advisory: one sighting never holds the draft back.
 - **§12 No AI words.** Seamless, robust, powerful, leverage,
   cutting-edge, effortless, world-class, next-generation, pivotal,
   groundbreaking, serves as, boasts — cut the word or name the fact.
@@ -327,7 +328,8 @@ The number is the rule the runner's linter and polisher use.
   usually a clause that wants to be a sentence or nothing.
 - **§17 No borrowed authority.** Do not write "experts agree". Name the
   source or drop the claim.
-- **§21 Straight quotes.** No curly quotes in prose.
+- **§21 Straight quotes.** No curly quotes in prose. Advisory: one
+  sighting never holds the draft back.
 - **§22 No chatbot residue.** No "Great question", "I hope this helps",
   "Let me know if".
 - **§23 No knowledge-limit hedges.** No "based on available
@@ -342,7 +344,8 @@ The number is the rule the runner's linter and polisher use.
 - **S13 One topic per paragraph.** Six sentences at most.
 - **S15 No semicolons, no contractions.** Two sentences instead of a
   semicolon. "Do not", "is not", "it is" — not "don't", "isn't",
-  "it's".
+  "it's". The semicolon is hard; the contraction is advisory, so one
+  sighting never holds the draft back.
 - **Active voice.** "The parser reads the file", not "the file is read
   by the parser."
 - **Simple tenses.** Prefer "the runner retries" over "the runner has
@@ -365,8 +368,9 @@ rewrite a sentence that is already clear.
 The runner lints these rules and hands any drift to the dedicated STE
 polisher agent (see `agents/ste-polisher.md`). Rules a careful writer
 rarely breaks on purpose are hard and count toward the polish
-threshold. The "weak alone" rules (for example `§14` vague association)
-are advisory and never hold the draft back. The narrator writes good
+threshold. The "weak alone" rules are advisory and never hold the
+draft back: `§9` stacked hedges, `§14` vague association, `§21` curly
+quotes, and the contraction half of `S15`. The narrator writes good
 prose; the polisher perfects it. Do not run a self-lint pass before
 emitting — the runner's polisher loop is the surface that drives drift
 to zero.
@@ -727,7 +731,7 @@ serve different audiences.
 | `resources/output-format.md` | The LLM (and maintainers) | The structured block the runner parses. The LLM sees this content via the lens instruction; the file is the canonical reference. |
 | `resources/persona.md` | The LLM (and maintainers) | The curated pool of persona flourishes the narrator samples from. The LLM sees this content as the "Boop's bark" section. Curate by editing the file; do not put the persona phrases in `SKILL.md`. |
 
-The dispatched skills' files (up to 3 per review) are inlined
+The dispatched skills' files (up to 10 per review) are inlined
 into the narrate prompt alongside their findings; the
 single-LLM fallback inlines the whole catalog. The resource
 files are not inlined. They are the contract the maintainers

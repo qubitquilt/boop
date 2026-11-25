@@ -49,7 +49,7 @@ import {
   autoFixWorstCaseMs,
   stePolisherWorstCaseMs,
 } from "./lib/config.ts";
-import { stePolisherAttemptMs } from "./lib/ste-lint-runner.ts";
+import { stePolisherAttemptMs, stePolisherFinalGateMs } from "./lib/ste-lint-runner.ts";
 import { FLAG_AUTO_FIX, isEnabled } from "./lib/flags.ts";
 import { runInitMode } from "./lib/init_mode.ts";
 
@@ -439,12 +439,13 @@ async function runReview(
     // points at a file path, runExperts reads it on entry
     // (skipping experts already completed by a prior attempt)
     // and writes it back after each expert finishes. The
-    // review.ts CLI defaults this to <workdir>/expert-progress.json;
-    // production K8s sets BOOP_DISPATCH_SNAPSHOT_PATH to a
-    // Job-local path so a retried run picks up where the
-    // previous attempt crashed. Empty string disables the
-    // feature (runExperts becomes the pre-Q3 behaviour with
-    // no disk side effect).
+    // review.ts CLI defaults this to <workdir>/expert-progress.json.
+    // The receiver does NOT set it today, so in production the
+    // snapshot is disabled and a retried run starts the panel
+    // over; set BOOP_DISPATCH_SNAPSHOT_PATH to a Job-local path to
+    // have a retried run pick up where the previous attempt
+    // crashed. Empty string disables the feature (runExperts
+    // becomes the pre-Q3 behaviour with no disk side effect).
     ...(env.BOOP_DISPATCH_SNAPSHOT_PATH
       ? { dispatchSnapshotPath: env.BOOP_DISPATCH_SNAPSHOT_PATH }
       : {}),
@@ -580,15 +581,18 @@ async function runReview(
   // dashboard query. This is the ceiling over ANY draft — a
   // near-clean draft's loop is bounded lower (BOOP-66's small-drift
   // cap), and the budget gate uses that lower bound. The attempt
-  // cost includes the meaning check's decision call when that check
-  // is armed (BOOP-455).
+  // cost includes the span check's decision call when that check
+  // is armed (BOOP-455), and the ceiling adds the final whole-draft
+  // gate's one call when the meaning check is armed.
   if (ctx.steLintEnabled) {
     const attemptMs = stePolisherAttemptMs(deps.env);
-    const worstCaseMs = stePolisherWorstCaseMs(ctx.steMaxIterations, attemptMs);
+    const finalGateMs = stePolisherFinalGateMs(deps.env);
+    const worstCaseMs = stePolisherWorstCaseMs(ctx.steMaxIterations, attemptMs, finalGateMs);
     log.log("runner-budget", "ste polisher loop ceiling", {
       steMaxIterations: ctx.steMaxIterations,
       perIterationTimeoutMs: STE_POLISHER_TIMEOUT_MS,
       perAttemptMs: attemptMs,
+      finalGateMs,
       worstCaseLoopMs: worstCaseMs,
       worstCaseLoopMin: Math.ceil(worstCaseMs / 60000),
     });

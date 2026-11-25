@@ -163,6 +163,13 @@ export type Ctx = {
   // zero-timeout kills.
   runnerCallTimeoutMs: number;
   expertTimeoutMs: number;
+  // How many experts the dispatch runs at the same time.
+  // BOOP_EXPERT_CONCURRENCY; 1 is the sequential run, the
+  // default of 3 is the bound the 2026-08-29 boop-214
+  // incident (OpenRouter 402 in_flight_budget_exhausted)
+  // required. A zero or negative value falls back to the
+  // default.
+  expertConcurrency: number;
   walkthroughTimeoutMs: number;
   // BOOP-327: the PR's changed files, set by the walkthrough
   // sub-stage so the reference checker can tell an abbreviated
@@ -1577,14 +1584,13 @@ export type UnanchoredInline = {
 
 // Classification carries the PR type plus the ranked expert
 // list the classifier proposes (most important first). The
-// dispatcher packs experts from this list against a 5-point
-// effort budget (registry effort costs: deep=4 … simple=1)
-// with a hard cap of 3 experts — the budget, not the cap, is
-// often the binding limit (deep 4 + simple 1 = a 2-expert
-// panel). Ranked order feeds per-expert prompt emphasis
-// ("you are priority #N"); it is never a token or wall-clock
-// cap. Absent on legacy runs — every consumer must treat a
-// missing ranked list as "use the PR-type default pool".
+// dispatcher takes the top of this list up to the dispatch
+// ceiling (the tenant's tier quota when bound, else the
+// static ceiling). Ranked order feeds per-expert prompt
+// emphasis ("you are priority #N"); it is never a token or
+// wall-clock cap. Absent on legacy runs — every consumer must
+// treat a missing ranked list as "use the PR-type default
+// pool".
 export type Classification = {
   type: string;
   confidence: string;

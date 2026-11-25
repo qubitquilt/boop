@@ -109,22 +109,21 @@ test("SKILLS is null-prototype so inherited names are not catalog entries", () =
 
 // --- runExperts --------------------------------------------------------
 
-test("runExperts runs the named experts sequentially (Q3 2026 in-flight-budget fix)", async () => {
+test("runExperts runs the named experts concurrently (bounded dispatch pool)", async () => {
   // The 2026-08-29 boop-214 incident cascade had OpenRouter
   // rejecting parallel expert dispatches with 402
   // in_flight_budget_exhausted (2 experts × 65k max_tokens
-  // request against a 31k budget). Q3 2026: sequential
-  // dispatch — one call at a time. The test records start
-  // times; the second expert must NOT start before the
-  // first completes.
-  let firstStarted = 0;
+  // request against a 31k budget), and the dispatch went
+  // sequential to survive it. The pool keeps the bound that made
+  // the incident survivable and gives the wall time back: the
+  // second expert starts before the first finishes, so the run
+  // costs the slowest expert instead of the sum.
   let firstFinished = 0;
   let secondStarted = 0;
   const deps = {};
   const overrides = {
     pool: {
       "slow-1": async () => {
-        firstStarted = Date.now();
         await new Promise((r) => setTimeout(r, 50));
         firstFinished = Date.now();
         return { findings: [{ id: "a", expert: "slow-1", severity: "info", title: "A", body: "a" }] };
@@ -147,16 +146,78 @@ test("runExperts runs the named experts sequentially (Q3 2026 in-flight-budget f
     const { findings } = await runExperts(["slow-1", "slow-2"], {}, deps, {});
     const elapsed = Date.now() - t0;
     assert.equal(findings.length, 2);
-    // Sequential: second must start AFTER first finished.
+    // Concurrent: the second starts BEFORE the first finishes.
     assert.ok(
-      secondStarted >= firstFinished,
-      `slow-2 started at ${secondStarted}, slow-1 finished at ${firstFinished} — parallel leak`,
+      secondStarted < firstFinished,
+      `slow-2 started at ${secondStarted}, slow-1 finished at ${firstFinished} — the experts did not overlap`,
     );
-    // Wall time should be ~100ms (two 50ms experts back-to-back),
-    // not ~50ms (parallel).
-    assert.ok(elapsed >= 90, `runExperts did not wait for both experts (elapsed=${elapsed}ms)`);
+    // Wall time should be ~50ms (two 50ms experts side by side),
+    // not ~100ms (sequential).
+    assert.ok(elapsed < 90, `runExperts did not overlap the experts (elapsed=${elapsed}ms)`);
   } finally {
     for (const k of Object.keys(overrides.pool)) delete EXPERT_POOL[k];
+    Object.assign(EXPERT_POOL, original);
+  }
+});
+
+test("runExperts keeps at most ctx.expertConcurrency experts in flight", async () => {
+  // The bound is what makes the parallel dispatch survivable:
+  // the account's in-flight budget, not the model, is what the
+  // boop-214 incident exhausted. The pool never exceeds it, and
+  // the work still completes.
+  const original = { ...EXPERT_POOL };
+  let inFlight = 0;
+  let peak = 0;
+  const names = ["pool-1", "pool-2", "pool-3", "pool-4", "pool-5"];
+  for (const name of names) {
+    Object.assign(EXPERT_POOL, {
+      [name]: async () => {
+        inFlight += 1;
+        peak = Math.max(peak, inFlight);
+        await new Promise((r) => setTimeout(r, 20));
+        inFlight -= 1;
+        return { findings: [{ id: `${name}-1`, expert: name, severity: "info", title: name, body: name }] };
+      },
+    });
+  }
+  try {
+    const { findings } = await runExperts(names, { expertConcurrency: 2 }, {}, {});
+    assert.equal(findings.length, names.length);
+    assert.equal(peak, 2, `the pool ran ${peak} experts at once — the bound was 2`);
+  } finally {
+    for (const k of Object.keys(EXPERT_POOL)) delete EXPERT_POOL[k];
+    Object.assign(EXPERT_POOL, original);
+  }
+});
+
+test("runExperts with expertConcurrency 1 is the sequential run", async () => {
+  // The knob has to reach the old shape: one expert at a time,
+  // the second starting only after the first completes. This is
+  // the escape hatch for an account whose in-flight budget
+  // cannot carry the default of 3.
+  let firstFinished = 0;
+  let secondStarted = 0;
+  const original = { ...EXPERT_POOL };
+  Object.assign(EXPERT_POOL, {
+    "seq-1": async () => {
+      await new Promise((r) => setTimeout(r, 30));
+      firstFinished = Date.now();
+      return { findings: [{ id: "s1", expert: "seq-1", severity: "info", title: "S1", body: "s1" }] };
+    },
+    "seq-2": async () => {
+      secondStarted = Date.now();
+      return { findings: [{ id: "s2", expert: "seq-2", severity: "info", title: "S2", body: "s2" }] };
+    },
+  });
+  try {
+    const { findings } = await runExperts(["seq-1", "seq-2"], { expertConcurrency: 1 }, {}, {});
+    assert.equal(findings.length, 2);
+    assert.ok(
+      secondStarted >= firstFinished,
+      `seq-2 started at ${secondStarted}, seq-1 finished at ${firstFinished} — parallel leak`,
+    );
+  } finally {
+    for (const k of Object.keys(EXPERT_POOL)) delete EXPERT_POOL[k];
     Object.assign(EXPERT_POOL, original);
   }
 });
@@ -419,12 +480,20 @@ test("pickExperts resolves every default-pool name to a registry skill", async (
   // skill, and the registry guard makes ghost entries fail CI.
   for (const t of ["feature", "bug-fix", "refactor", "docs", "test-only", "infra", "unknown"]) {
     const picked = pickExperts({ type: t });
-    assert.ok(picked.length > 0 && picked.length <= 3, `pickExperts(${t}) → ${picked.length}`);
+    assert.ok(
+      picked.length > 0 && picked.length <= MAX_DISPATCH_SKILLS,
+      `pickExperts(${t}) → ${picked.length}`,
+    );
   }
-  assert.deepEqual(
-    pickExperts({ type: "feature" }),
-    ["api-surface", "unhandled-failures", "performance-lens"],
-  );
+  // The fallback panel is the per-type pool first, then the rest of
+  // the menu, up to the ceiling.
+  const feature = pickExperts({ type: "feature" });
+  assert.deepEqual(feature.slice(0, 3), [
+    "api-surface",
+    "unhandled-failures",
+    "performance-lens",
+  ]);
+  assert.equal(feature.length, MAX_DISPATCH_SKILLS);
 });
 
 // --- gather ------------------------------------------------------------
@@ -1816,16 +1885,29 @@ test("buildExpertBrief omits an excerpt with no token boundary", () => {
   assert.match(brief, /no token boundary within the first 1,200 characters/);
 });
 
-// --- selectSkills (top-3 from the ranked skill list) -----------------------
+// --- selectSkills (top-N from the ranked skill list) -----------------------
 
-test("selectSkills caps the panel at three skills", () => {
+test("selectSkills caps the panel at the dispatch ceiling", () => {
   const selected = selectSkills([
     "naming-clarity",
     "silent-fallbacks",
     "regex-literals",
     "api-surface",
   ]);
-  assert.deepEqual(selected, ["naming-clarity", "silent-fallbacks", "regex-literals"]);
+  // The ceiling is 10 and the catalog is wider than that, so a
+  // short ranked list passes through whole.
+  assert.deepEqual(selected, [
+    "naming-clarity",
+    "silent-fallbacks",
+    "regex-literals",
+    "api-surface",
+  ]);
+  const tooMany = selectSkills([
+    ...SKILL_NAMES,
+    ...SKILL_NAMES,
+    ...SKILL_NAMES,
+  ]);
+  assert.equal(tooMany.length, MAX_DISPATCH_SKILLS);
 });
 
 test("selectSkills dedupes and preserves priority order", () => {
@@ -1837,7 +1919,7 @@ test("selectSkills dedupes and preserves priority order", () => {
   assert.deepEqual(selected, ["silent-fallbacks", "regex-literals"]);
 });
 
-test("selectSkills takes fewer than three when the ranked list is short", () => {
+test("selectSkills takes fewer than the ceiling when the ranked list is short", () => {
   assert.deepEqual(selectSkills(["api-surface"]), ["api-surface"]);
   assert.deepEqual(selectSkills([]), []);
 });

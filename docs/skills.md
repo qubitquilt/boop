@@ -44,8 +44,9 @@ prompt.
 The orchestrator drives the multi-skill pipeline
 ([runner.md](./runner.md#prompt-construction-buildboopprompt)):
 one walkthrough call, then the classifier ranks the catalog (one
-line per skill), the dispatcher runs the top 3 sequentially (each
-with its skill file as system prompt), then gather / kill-filter
+line per skill), the dispatcher runs the top `dispatchCeiling()` (up
+to 10) through a bounded pool (each with its skill file as system
+prompt), then gather / kill-filter
 / prior-findings / meta-review / narrate / ste-lint-mechanical /
 ste-lint-polisher (plus a local-only pr-narrative stage that
 authors the per-PR grounding narrative). The meta-review stage is
@@ -80,8 +81,9 @@ Highlights:
 
 In the multi-skill pipeline the orchestrator runs as the
 **narrator** at the end (the SKILL.md you see is post-QUB-95).
-The skill passes happen as sequential LLM calls earlier in the
-pipeline (up to 3 dispatched skills), then the narrator reads the
+The skill passes happen as parallel LLM calls earlier in the
+pipeline (up to 10 dispatched skills, a bounded number in flight),
+then the narrator reads the
 gathered findings and synthesizes. The shape of the output the
 narrator emits is unchanged from the single-call path so the
 runner's parser does not care how the LLM calls were arranged.
@@ -114,8 +116,8 @@ human-in-the-loop edit. The voice contract enforces:
     hyphens as glue; code, paths, and URLs are exempt.
   - **Pass 2, structure:** one idea per sentence, ≤22 words for
     instructions / ≤27 for descriptions; six sentences per paragraph;
-    no semicolons; no contractions in posted comments; active voice
-    and simple tenses.
+    no semicolons; active voice and simple tenses. Contractions are
+    advisory: expand one when you are already rewriting that span.
   - Plain verbs: "start" (not "begin"), "use" (not "utilize"),
     "before" (not "prior to").
   - No AI words: seamless, robust, powerful, leverage, cutting-edge,
@@ -143,11 +145,28 @@ paragraph structure) are enforced by the runner's dedicated STE
 polisher agent
 (`apps/k8s/base/runner-config/skills/boop/agents/ste-polisher.md`).
 Hard rules count toward the threshold; advisory "weak alone" rules
-do not. The narrator focuses on the analytic voice; the polisher
-drives the prose to clean in an adaptive loop. The narrator does not
-run a self-lint pass before emitting — the runner's polisher loop is
-the surface that drives drift to zero (default threshold;
-configurable via `BOOP_STE_MAX_DRIFT`).
+do not. The advisory set follows the upstream STE80 table's own 80%
+column, which is the column this repo writes at: contractions (`S15`),
+curly quotes (`§21`) and stacked hedges (`§9`) are weak alone there,
+so they are weak alone here, and the semicolon half of `S15` stays
+hard because upstream bans semicolons at both columns. Nothing was
+hardened.
+
+The narrator focuses on the analytic voice; the polisher drives the
+prose to clean in an adaptive loop. The narrator does not run a
+self-lint pass before emitting — the runner's polisher loop is the
+surface that drives drift to zero (default threshold; configurable via
+`BOOP_STE_MAX_DRIFT`). Two default-off decisions guard the rewrite: a
+per-iteration span check (`BOOP_DECISION_STE_POLISH_ACCEPT`) that
+puts a rewritten span back when it lost the claim, the number, or the
+hedge, and a final whole-draft gate (`BOOP_DECISION_STE_MEANING`) on
+the draft the runner ships.
+
+The polisher returns only the surfaces it rewrote, not the whole
+review. The runner puts them back into the draft it handed over, so
+a surface the polisher did not name is untouched — and the cost of a
+polish scales with the size of the fix rather than with the size of
+the review.
 
 ### Tier definitions
 
@@ -254,8 +273,9 @@ is the machine-readable list (name, description, effort, bucket).
 
 **Selection.** The classifier sees the full menu (one line per
 skill: name, effort, description) and ranks the skills this PR
-cannot be reviewed without; the dispatcher runs the top 3. Effort
-is prompt emphasis ("spend proportional depth"), not a hard cap.
+cannot be reviewed without; the dispatcher runs the top
+`dispatchCeiling()` (up to 10). Effort is prompt emphasis ("spend
+proportional depth"), not a hard cap.
 
 Two tenant overrides reshape the panel: `BOOP_DEFAULT_SKILL_SET_JSON`
 replaces the classifier's pick wholesale (unknown names are dropped

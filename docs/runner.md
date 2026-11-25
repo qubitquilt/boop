@@ -122,8 +122,11 @@ Three pieces shape the multi-expert dispatch:
   (`BOOP_SKILLS_JSON`), else the full catalog of ~30 narrow skills
   (one markdown file each under `skills/boop/review/`, frontmatter
   metadata: name, description, effort, bucket). The dispatcher runs
-  the top `dispatchCeiling()` skills sequentially (the tier quota
-  when bound, else 3). Effort (1–3) is prompt emphasis in the
+  the top `dispatchCeiling()` skills (the tier quota when bound,
+  else 10) through a bounded pool of `BOOP_EXPERT_CONCURRENCY`
+  experts at a time (default 3). Each WAVE costs the slowest expert
+  in it, not the sum of the wave: a panel of 3 is one wave, a panel
+  of 10 is four. Effort (1–3) is prompt emphasis in the
   per-skill brief, never a token or wall-clock cap. On any
   classifier failure the run falls back to the resolved menu
   itself — the per-type pool (`pr_type_experts`) orders it first
@@ -1148,8 +1151,8 @@ apps/runner/
 │       │   ├── client.ts           #   callDecisions: fetch + retry + circuit breaker + lens row
 │       │   ├── policy.ts           #   per-decision switches and thresholds (the tunable table)
 │       │   ├── backstops.ts        # BOOP-93 decisions behind prose stages
-│       │   └── new.ts              # New decisions, all default-off (BOOP-94; BOOP-484 adds entries 8 and 9)
-│       ├── experts.ts              # expert dispatch (sequential, partial-failure tolerant) + dispatch snapshot
+│       │   └── new.ts              # New decisions, all default-off (BOOP-94; BOOP-484 adds entries 9 and 10)
+│       ├── experts.ts              # expert dispatch (bounded pool, partial-failure tolerant) + dispatch snapshot
 │       ├── experts/
 │       │   ├── registry.ts         # SKILLS catalog registry
 │       │   └── skill_index.gen.ts  # generated index (name, description, effort, bucket)
@@ -1316,6 +1319,7 @@ Required env vars (provided by the Job template, see [receiver.md](./receiver.md
 | `BOOP_AUTOFIX_MAX_LINES`                                                                                                                  | Job template                                     | BOOP-158: max changed lines the fix diff may contain (default `200`). Over bounds → skip comment, no commit.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `BOOP_RUNNER_CALL_TIMEOUT_MS`                                                                                                             | Job template                                     | Per-call SDK wall-clock ceiling (default `1500000` = 25 min; `RUNNER_CALL_TIMEOUT_MS`).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `BOOP_EXPERT_TIMEOUT_MS`                                                                                                                  | Job template                                     | Per-expert call timeout (default 15 min).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `BOOP_EXPERT_CONCURRENCY`                                                                                                                 | Job template                                     | How many experts the dispatch runs at the same time (default `3`; `1` is the sequential run). The bound is what makes the parallel dispatch survivable — the account's in-flight budget, not the model, is what the 2026-08-29 boop-214 incident exhausted.                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `BOOP_WALKTHROUGH_TIMEOUT_MS`                                                                                                             | Job template                                     | Walkthrough timeout when tools are enabled (default 10 min; the no-tools single-shot stays 60s).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `BOOP_STEP_CAP`                                                                                                                           | Job template                                     | Agent-loop step cap (default 25, `DEFAULT_STEP_CAP`).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `BOOP_MAX_OUTPUT_TOKENS`                                                                                                                  | Job template                                     | Per-call output-token cap (default 100k).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
@@ -1329,7 +1333,7 @@ Required env vars (provided by the Job template, see [receiver.md](./receiver.md
 | `BOOP_AGENT_*_MODEL` / `BOOP_AGENT_*_TEMPERATURE`                                                                                         | Job template                                     | Per-stage overrides (`WALKTHROUGH`, `NARRATOR`, `STE_POLISHER`, `EXPERT_<NAME>`), merged over agents.yaml per (stage, field).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `BOOP_SENDER_LOGIN`                                                                                                                       | Job template                                     | GitHub login of the issue_comment triggerer; rendered as "Triggered by @user".                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `BOOP_PARENT_RUN_ID`                                                                                                                      | Job template                                     | Set on re-runs; feeds the prompt's PRIOR_RUN_CONTEXT block.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `BOOP_DISPATCH_SNAPSHOT_PATH`                                                                                                             | Job template                                     | Q3 2026 in-flight dispatch snapshot (`expert-progress.json`); production points it at a Job-local path.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `BOOP_DISPATCH_SNAPSHOT_PATH`                                                                                                             | Job template                                     | Q3 2026 in-flight dispatch snapshot (`expert-progress.json`). The local CLI points it at a workdir path; the receiver does not set it today, so a production retry starts the panel over.                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `BOOP_REVIEW_INCLUDE` / `BOOP_REVIEW_EXCLUDE`                                                                                             | Job template (BOOP-297)                          | Comma- or newline-separated globs that override the repo's `.boop/review.yaml` include/exclude lists for this run. The include is a bypass (it re-admits a default-excluded or unsupported-extension file) but never re-admits a secret path. Set either to the empty string to clear the repo's list.                                                                                                                                                                                                                                                                                                                                                                  |
 | `BOOP_SELECT_MAX_LINES`                                                                                                                   | Job template (BOOP-297)                          | Per-file diff line-count ceiling for the `too_large` selection gate (default `1500`). A file whose added+deleted lines exceed it is skipped.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `BOOP_CHUNK_TIME_BUDGET_MS`                                                                                                               | Job template (BOOP-300)                          | Wall-clock budget for one chunked dispatch (default `1200000` = 20 min). The chunks run in series and each runs the whole panel; a chunk that does not fit in what is left of the budget is not started, and its files are reported as unreached in the summary's chunk-coverage block.                                                                                                                                                                                                                                                                                                                                                                                 |
@@ -1752,14 +1756,16 @@ Three behaviors hang off it:
    cost of one attempt — and not only against the spent reserve, so
    a stage that starts with, say, 45 s left does not burn the
    reserve narrate + the summary POST need. One polisher attempt
-   costs the 60 s polisher call plus, when the meaning check is
-   armed (`BOOP_DECISION_STE_MEANING=1`), the 20 s decision budget
+   costs the 60 s polisher call plus, when the span check is armed
+   (`BOOP_DECISION_STE_POLISH_ACCEPT=1`), the 20 s decision budget
    the check spends after every successful rewrite — 80 s per attempt
-   instead of 60 s. The attempts are the loop's own budget: two for a
+   instead of 60 s. The attempts are the loop's own budget: one for a
    near-clean draft (≤ 2 violations, BOOP-66), the operator's
-   `BOOP_STE_MAX_ITERATIONS` otherwise. So the bound is 300 s at the
-   default five iterations with the check off, 400 s with it armed,
-   and 160 s for a near-clean draft with it armed. The adversary-traps
+   `BOOP_STE_MAX_ITERATIONS` otherwise. The final whole-draft gate
+   (`BOOP_DECISION_STE_MEANING=1`) adds one more 20 s call, once,
+   after the loop. So the bound is 180 s at the default three
+   iterations with the checks off, 260 s with both armed, and 100 s
+   for a near-clean draft with both armed. The adversary-traps
    pass (`adversary-traps` sub-stage) and the STE polisher loop
    (`ste-lint-polisher` sub-stage) skip deliberately — logged with
    `msg: "skipped: review time budget low"`, and the trap summary
@@ -2133,13 +2139,14 @@ demotion that gets overridden is logged.
 `runNarrator`, not in `parseReviewOutput`, so the BOOP-72 polisher
 (which re-parses its own draft) is untouched.
 
-**New decisions (BOOP-94).** Six behaviours that did not exist,
+**New decisions (BOOP-94).** Seven behaviours that did not exist,
 each behind its own `BOOP_DECISION_<NAME>` switch, all **default
 off**: complexity → dispatch tier, a mechanical-change
 walkthrough-only gate, a credential-redaction guardrail on finding
-bodies, STE meaning-drift detection, prior-findings credit for the
-`not-verifiable` bucket, and summary attribution. With a switch off,
-no request is issued and the stage behaves exactly as it did.
+bodies, STE meaning-drift detection, the STE polisher's per-span
+acceptance check, prior-findings credit for the `not-verifiable`
+bucket, and summary attribution. With a switch off, no request is
+issued and the stage behaves exactly as it did.
 
 **New decisions (BOOP-484).** Two more joined the list, same
 posture — each behind its own `BOOP_DECISION_<NAME>` switch,
@@ -2431,7 +2438,12 @@ only when `BOOP_VALIDATE_ENABLED=0`):
    it in the experts' stream digests).
 5. **STE polisher** — `lib/ste-lint-agent.ts:buildPolisherPrompt`.
    Narrow rewrite prompt: the draft + a surface-scoped violation
-   list + the threshold.
+   list + the threshold. The method itself (the role, the two passes,
+   the fidelity contract, the output contract) lives in the agent
+   file `skills/boop/agents/ste-polisher.md`, which the runner loads
+   as the system prompt — so the prompt carries only what the runner
+   alone knows, and the instructions are not paid for twice on every
+   iteration.
 6. **PR narrative** — `lib/pr_narrative.ts:generateNarrative`.
    Local mode only; authors/amends the per-PR grounding narrative.
 7. **Narrator** — `lib/openrouter/prompt.ts:buildBoopPrompt`. The
@@ -2877,18 +2889,31 @@ after Karpathy's "80% of the way to ASD-STE100"):
   (`§23`).
 - **Pass 2, STE80 structure (`Sn`).** One idea per sentence and the
   22 / 27 word caps (`S2`), six sentences per paragraph (`S13`), no
-  semicolons and no contractions (`S15`), active voice and simple
-  tenses.
+  semicolons (`S15`), active voice and simple tenses.
 
 **Hard versus advisory.** A hard rule is one a careful writer rarely
 breaks on purpose; one sighting counts toward the budget. An advisory
-rule is the method's "weak alone": `§14` vague association and `§18`
-"avoiding is/has" (`serves as`, `stands as`, `boasts`) are advisory,
-because a technical sentence can use them accurately. Advisory
-violations are listed for the polisher but never count toward the
-threshold, so a style opinion cannot spend an iteration or trip the
-small-drift band. `countDrift` is the single owner of the number;
-`countAdvisory` reports the rest.
+rule is the method's "weak alone": one sighting proves nothing, so it
+never moves the drift count. Advisory violations are listed for the
+polisher but never count toward the threshold, so a style opinion
+cannot spend an iteration or trip the small-drift band. `countDrift` is
+the single owner of the number; `countAdvisory` reports the rest.
+
+The advisory set follows upstream's own 80% column, which is the
+column this repo writes at. Three rules moved on that reading, and
+nothing was hardened:
+
+- `S15` contractions. Upstream's 80% column allows contractions
+  ("Yes, in casual text"); only strict mode bans them. The semicolon
+  half of `S15` stays hard — upstream bans semicolons at both columns.
+- `§21` curly quotes. Upstream marks them "weak alone".
+- `§9` stacked hedges. Upstream marks them "weak alone".
+
+`§14` vague association and `§18` "avoiding is/has" (`serves as`,
+`stands as`, `boasts`) were already advisory: a technical sentence can
+use them accurately. Upstream's `§7`, `§10` and `§11` are not
+implemented here and were not added — they would add drift and work
+without making the polish better.
 
 **Markdown is protected.** `proseLines` masks fenced blocks, inline
 code, link targets, and URLs before any rule runs, so a contraction
@@ -2898,8 +2923,9 @@ a cell's length is a layout fact.
 
 The 80% calibration is deliberate. ASD-STE100 says 20 / 25 words and
 bans contractions in strict mode. This repo allows a two-word overrun
-(22 / 27) and keeps the contraction ban, because posted review prose
-is formal technical English. "May" and "should" stay: they carry real
+(22 / 27) — upstream's own 80% column says "a few words over is
+fine" — and treats contractions as advisory, because upstream's 80%
+column allows them. "May" and "should" stay: they carry real
 uncertainty. The vocabulary is not restricted to the STE dictionary.
 
 **`ste-lint-mechanical`** is deterministic — runs
@@ -2915,9 +2941,63 @@ silently no-ops when the drift is already at or below the threshold
 in an adaptive loop. The polisher's prompt is narrow by design:
 the draft + a surface-scoped violation list + the threshold. It
 does not see the walkthrough, findings, or skill context — those
-are the narrator's job. The polisher rewrites only the offending
-spans and emits the full review back in the same structured
-block shape.
+are the narrator's job.
+
+**The polisher returns the surfaces it rewrote, not the review.** It
+used to re-emit the whole review on every iteration, even when one
+sentence needed fixing: the review was most of what the model wrote,
+so most of the output was text nobody asked it to change, and the
+cost of a polish scaled with the size of the review instead of with
+the size of the fix. The contract now names the surfaces it rewrote
+and carries only those:
+
+```
+=== REWRITE inline-3 ===
+The new text of that inline comment.
+=== REWRITE summary ===
+## Summary
+
+The new text of the summary.
+=== END ===
+```
+
+The runner puts them back into the draft it handed over, so a surface
+the polisher did not name is untouched by construction: an inline
+comment it never saw again cannot be dropped, renumbered, or moved.
+
+**The review's shape is checked mechanically, on every rewrite.** A
+polish keeps the review's shape: the same findings (the same IDs in
+the summary's table), the same sections, and the same inline comments
+on the same paths and lines. A rewrite that changes any of them is a
+different review, not a cleaner one, and nothing downstream would
+notice — the reconciler that repairs a mismatched findings table runs
+in the narrate stage, before the polisher, and the post path has no
+table check of its own. So a rewrite that dropped a finding row,
+invented an ID, dropped a section, dropped a comment, or moved one is
+dropped whole and the prior draft stands.
+
+On the rewrite-block path the same rules guard the surfaces
+individually: a block that names a surface the runner does not know,
+an empty block, a block whose comment text reads like a summary (a
+misnamed rewrite — a wrong comment in a posted review is worse than an
+unfixed violation), and a summary block that did not keep the
+structure are all refused, and every refusal is logged.
+
+The older full-review shape still parses. A reply with no rewrite
+block is read as a review, so a runner that ships before the agent
+file does keeps polishing, at the old cost, until the ConfigMap
+catches up. The contract lives in two places and they must agree: the
+agent file states it to the model and `lib/ste-lint-agent.ts` reads
+it.
+
+**The deploy order matters, in one direction.** The new runner reads
+both shapes, so it is safe to land before the new agent file. The
+reverse is not: an old runner cannot read rewrite blocks, so it reads
+every reply as a parse failure, the polish loop stops after two
+failed iterations, and the review ships unpolished with two wasted
+polisher calls. The ConfigMap syncs with the commit that changes it
+and the runner image lands with the digest sync that follows, so the
+safe order is image first, agent file second.
 
 The loop's stop conditions:
 
@@ -2943,15 +3023,54 @@ The loop's stop conditions:
   rule shortens the loop when the iteration at depth 1 returns a
   real draft — one no-improvement iteration there ends it.
 - Two consecutive iterations fail (SDK abort, timeout, parse
-  error — the consecutive-failure stop). One failure still
-  retries, so a single transient OpenRouter blip never shortens
-  the loop; two in a row means the model is not producing usable
-  output for this run.
+  error, a rewrite that changed the review's structure — the
+  consecutive-failure stop). One failure still retries, so a single
+  transient OpenRouter blip never shortens the loop; two in a row
+  means the model is not producing usable output for this run.
 - The polisher emits a `# ste-polisher: no improvement available`
   marker (a no-improvement signal the runner detects in the
   response tail).
-- The iteration budget (`BOOP_STE_MAX_ITERATIONS`, default 5) is
-  exhausted. The runner keeps the best version seen, not the last.
+- The iteration budget is exhausted. The runner keeps the best
+  version seen, not the last.
+
+**The budget.** `BOOP_STE_MAX_ITERATIONS` (default 3) is the ceiling
+for a draft outside the small-drift band. A draft inside the band
+(≤ 2 hard violations) gets ONE attempt, whatever the operator's
+budget says: the polisher sees the whole violation list at once and
+rewrites every offending span in one pass, so a near-clean draft does
+not need a second round. The 2026-09-09 higharc/canon#1 run spent four
+polisher calls (one a full 60 s timeout) to end at the drift it
+started with. Nothing got more expensive in the trim: a band draft
+went from two attempts to one, and a draft above the band from five
+to three. The weak-alone family becoming advisory moved most drafts
+INTO the band, because the violations that used to push them out of
+it no longer count.
+
+**Two decisions guard the rewrite.** Both ship dark, like every
+decision in the runner.
+
+- `BOOP_DECISION_STE_POLISH_ACCEPT` — the span check. It runs on
+  every iteration and asks one narrow question per rewritten span:
+  _does the rewrite keep the claim, the number, the hedge?_ All the
+  questions go in ONE request, because the decisions API evaluates
+  every question in a request against the same state — one round trip
+  and one price for the whole iteration, not one per span. A rejected
+  span goes back to the text it had and the rest of the rewrite
+  stands, so a rewrite that mangles one inline comment does not cost
+  the whole iteration's work. The runner diffs the two drafts itself;
+  it does not ask the polisher what it rewrote.
+- `BOOP_DECISION_STE_MEANING` — the final whole-draft gate. It runs
+  ONCE, after the loop, on the draft the runner is about to ship, and
+  asks whether that draft still says what the narrator's draft said.
+  That is the accumulated result of every rewrite, which no per-span
+  question can see. A drifted answer means the input review ships,
+  with its drift reported honestly.
+
+With both switches off the loop makes no decision request at all,
+which is how it ran before either existed. The per-attempt cost the
+budget gate reserves (`stePolisherAttemptMs`) counts the span check
+when it is armed; the final gate's one call is added on top
+(`stePolisherFinalGateMs`).
 
 Every stop path returns the best version seen — the input draft
 when nothing improved — so a partially polished review ships
@@ -3653,8 +3772,8 @@ notable ones:
   - pre-narrate stages.
 - `setup.test.ts`, `agents_config.test.ts`, `validate.test.ts`,
   `experts.test.ts`, `lfs.test.ts`, `tools.test.ts` — setup
-  manifests, per-stage models, validator verdicts, sequential
-  dispatch + snapshots, LFS path scoping, tool guards.
+  manifests, per-stage models, validator verdicts, the bounded
+  dispatch pool + snapshots, LFS path scoping, tool guards.
 - `scripts/*.test.ts` — artifact writer, resume, gc, paths,
   review-all/status helpers.
 
