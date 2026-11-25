@@ -42,12 +42,14 @@ coverage/
 apps/runner/.npm/
 apps/runner/.nyc_output/
 apps/runner/dist/
+apps/runner/bin/
 apps/runner/*.tsbuildinfo
 # boop review harness staging area. The runner writes a snapshot
 # tree here on every `bun run review` and bun:test auto-discovers
 # any *.test.ts files inside it, which fails on broken relative
 # imports. Ignore + let package.json's test glob exclude it.
 apps/runner/diff/
+*.bun-build
 
 .turbo/cache/
 

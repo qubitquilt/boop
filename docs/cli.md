@@ -55,13 +55,35 @@ always goes through the receiver, always counts against the
 active tenant's daily cap, and always uses the tenant's runner
 image, budget, and persona.
 
-`bun run review` (in `apps/runner/scripts/`) is a different
+`boop-review` (the standalone local command built from
+`apps/runner/`) is a different
 tool: the operator's local reviewer. It uses the operator's
 `gh auth` token and their own OpenRouter key, never touches the
 receiver, and never lands in any tenant's run history. It is
-unmetered because no tenant is involved. See
+unmetered because no tenant is involved. The source-mode equivalent
+is `bun run review`. See
 [operations.md](./operations.md#offline-vs-online-reviews) for
 the operator-facing summary.
+
+### Local reviewer command
+
+`boop-review` is the standalone local reviewer. Build and install it
+from `apps/runner`:
+
+```sh
+make -C apps/runner build-local-cli
+make -C apps/runner install-local-cli
+boop-review doctor
+boop-review owner/repo#123
+```
+
+The command uses the operator's GitHub and OpenRouter credentials and
+never contacts the receiver. Its OpenTUI view shows the same stage
+transitions as the admin waterfall, tails live model reasoning and tool
+activity, and opens a command palette on Ctrl+K (Cmd+K where the terminal
+delivers the meta modifier) for model, clone
+mode, and rerun commands. `boop-review --help` lists the non-interactive
+flags; `--no-tui` selects plain progress output.
 
 ## Connecting to a receiver
 

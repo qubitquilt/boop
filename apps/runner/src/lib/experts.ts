@@ -1112,9 +1112,15 @@ export async function runExperts(
   // an operator tailing the run sees the slow expert.
   for (const name of names) {
     if (completedSet.has(name)) {
+      const resumedFindingCount = (findingsByExpert[name] || []).length;
+      const recovered =
+        resumedFindingCount > 0 ||
+        lensTelemetry.some((t) => t.lens === name);
       deps.log?.("expert", `${name} resumed from snapshot`, {
         expert: name,
         snapshotCompleted: snapshot.completed.length,
+        recovered,
+        findingCount: resumedFindingCount,
       });
       // The snapshot's failed list is append-only across
       // attempts, so a name can sit in both `completed` and
@@ -1126,9 +1132,6 @@ export async function runExperts(
       // recovery; drop the stale entry so the run index and the
       // reliability panel don't count a recovered expert as
       // failed.
-      const recovered =
-        (findingsByExpert[name] || []).length > 0 ||
-        lensTelemetry.some((t) => t.lens === name);
       if (recovered) {
         const stale = failed.findIndex((f) => f.name === name);
         if (stale >= 0) failed.splice(stale, 1);

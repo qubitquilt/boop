@@ -108,6 +108,41 @@ for byte. The sample, its evidence, and the recording shape are in
 is a benchmark/dev surface only: no Job mode, runner env flag, or
 product default was added.
 
+## Local review CLI
+
+`boop-review` is the standalone, unmetered local reviewer. It runs the
+same review pipeline as `bun run review`, writes artifacts under
+`$BOOP_HOME` (default `~/.boop`), and never posts to GitHub.
+
+```sh
+make build-local-cli       # -> bin/boop-review
+make install-local-cli     # -> ~/.local/bin/boop-review
+boop-review doctor        # check gh auth, git, key, skill, and OpenTUI
+boop-review higharc/product#28565
+```
+
+The compiled command bundles Bun, OpenTUI's native renderer, and the
+skill catalog, so it runs outside this checkout. Building it requires
+Bun 1.4 or newer. Runtime prerequisites are `gh`, `git`, and
+`OPENROUTER_API_KEY`.
+
+A terminal gets the full-screen OpenTUI stage view. A pipe or a CI job
+gets concise plain-text stage transitions; the terminal mode needs a
+TTY and no `CI` in the environment. `--no-tui` forces plain output and
+`--verbose` keeps the runner's raw JSON logs. `bun run review` remains
+the source-mode developer command.
+
+In the terminal, Up/Down selects a phase and Enter expands its
+sub-stage tree. The Activity panel tails the model's reasoning, tool
+calls, and messages from the live stream files. Ctrl+K (Cmd+K where the
+terminal delivers the meta modifier) opens the command palette: set the
+model or clone mode, show the resolved
+configuration, or queue a resume, partial, or full rerun. Configuration
+changes apply to the queued rerun; changing the model forces a full
+rerun so findings from the old model cannot be mixed into the new
+review. The completed review stays on screen until
+Enter or Q exits.
+
 ## Build
 
 ```

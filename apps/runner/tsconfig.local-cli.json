@@ -1,0 +1,16 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "noEmit": true
+  },
+  "include": [
+    "scripts/review.ts",
+    "src/local-cli/**/*.ts"
+  ],
+  "exclude": [
+    "node_modules",
+    "dist",
+    "src/local-cli/**/*.test.ts"
+  ]
+}

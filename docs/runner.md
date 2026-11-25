@@ -3550,17 +3550,63 @@ reviewHeader(10)  === "## Boop re-review #10"
 `n <= 1` and falsy inputs collapse to the first-review header. Tests on
 both sides pin this.
 
+## Local review command
+
+`boop-review` is the installable local form of `bun run review`. The
+Bun build bundles the runner, OpenTUI, and the skill catalog; the
+command therefore runs outside the repository without contacting the
+receiver or creating tenant history. The source-mode command remains
+`bun run review`.
+
+The terminal view consumes the same `postStage` transitions that feed
+the admin stage waterfall. It shows the seven macro phases and expands
+the active sub-stage under Review. Up/Down selects a phase and Enter
+expands its sub-stage tree. The Activity panel reads the live stage
+JSONL files and shows model reasoning, tool calls, and messages. A pipe
+or a CI job receives one concise line per completed macro phase; the
+terminal mode needs a TTY and no `CI` in the environment, `--no-tui`
+selects plain output in a terminal, and `--verbose` also keeps the raw
+runner JSON logs. The artifact's `run.jsonl` carries the runner's
+structured log regardless of terminal mode, capped at 10 MiB
+(`RUN_LOG_MAX_BYTES`): a longer run keeps the tail and prepends one
+marker line that counts the dropped lines.
+
+Ctrl+K opens the local command palette; a macOS terminal that delivers
+the meta modifier also accepts Cmd+K. It can set
+the model or clone mode, show the resolved configuration, or queue a
+resume, partial, or full rerun. A
+configuration change applies to the queued rerun; changing the model
+forces a full rerun so findings from the old model cannot be mixed into
+the new review. The completed review remains on screen until the
+operator presses Enter or Q.
+
+The local command still requires `gh`, `git`, and `OPENROUTER_API_KEY`.
+`boop-review doctor` checks those prerequisites plus the embedded skill
+catalog and OpenTUI's native renderer. `boop-review self-check` is the
+build/CI subset and needs neither GitHub authentication nor a model
+key. The full-screen view has its own smoke test (`make tui-smoke`, or
+`bun run smoke:tui`): the Node suite cannot load OpenTUI's native
+renderer, so CI runs the smoke to prove the view still composes.
+
 ## Tests
 
 ```
 cd apps/runner
-make typecheck                         # tsc --noEmit
+make typecheck                         # tsc --noEmit + the local-CLI script gate
 make build                             # tsc (writes dist/index.js)
 make test                              # node --test --experimental-strip-types (all tests)
+make tui-smoke                         # OpenTUI view smoke (Bun only)
 ```
 
+`make typecheck` runs two gates. The first is `tsc --noEmit` over
+`tsconfig.json`, which covers `src/`. The second,
+`bun scripts/typecheck-local-cli.ts`, type-checks `scripts/review.ts`
+and `src/local-cli/` against `tsconfig.local-cli.json`, because the
+main project excludes `scripts/`.
+
 `package.json`'s `test` script runs the whole suite:
-`src/*.test.ts`, `src/lib/*.test.ts`, `src/lib/**/*.test.ts`, and
+`src/*.test.ts`, `src/lib/*.test.ts`, `src/lib/**/*.test.ts`,
+`src/local-cli/*.test.ts`, and
 `scripts/*.test.ts`. Every test uses `node:test`; `make test` runs
 under Node 26, the production runtime. Bun remains the
 install/typecheck/build tool.

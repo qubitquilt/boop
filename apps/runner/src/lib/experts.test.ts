@@ -1406,12 +1406,19 @@ test("runExperts prunes a stale failed entry when the snapshot proves the recove
     ],
   };
   const fsData: Record<string, string> = { [snapshotPath]: JSON.stringify(existing) };
+  const logs: Array<{
+    stage: string;
+    msg: string;
+    extra?: Record<string, unknown>;
+  }> = [];
   const deps = {
     fs: {
       readFile: async (p: string) => fsData[p] || "",
       writeFile: async (p: string, body: string) => { fsData[p] = typeof body === "string" ? body : body.toString("utf8"); },
     },
-    log: () => {},
+    log: (stage: string, msg: string, extra?: Record<string, unknown>) => {
+      logs.push({ stage, msg, extra });
+    },
     dispatchSnapshotPath: snapshotPath,
   };
   try {
@@ -1421,6 +1428,20 @@ test("runExperts prunes a stale failed entry when the snapshot proves the recove
       ["skipped-b"],
       "the recovered expert's stale failed entry is pruned; the genuinely-failed one survives",
     );
+    const recoveredLog = logs.find(
+      (entry) =>
+        entry.stage === "expert" &&
+        entry.msg === "recovered-a resumed from snapshot",
+    );
+    assert.equal(recoveredLog?.extra?.recovered, true);
+    assert.equal(recoveredLog?.extra?.findingCount, 2);
+    const failedLog = logs.find(
+      (entry) =>
+        entry.stage === "expert" &&
+        entry.msg === "skipped-b resumed from snapshot",
+    );
+    assert.equal(failedLog?.extra?.recovered, false);
+    assert.equal(failedLog?.extra?.findingCount, 0);
     // And the persisted snapshot carries the pruned list.
     const parsed = JSON.parse(fsData[snapshotPath]);
     assert.deepEqual(

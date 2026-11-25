@@ -7,16 +7,36 @@ IMAGE ?= ghcr.io/michaelruelas/boop-runner:latest
 # runs under Node. CI runs the same command. Production goes through
 # `tsc → dist/index.js`; the local loop bypasses the build for
 # iteration speed.
-.PHONY: install typecheck build local-run docker-build docker-push clean test test-node
+.PHONY: install typecheck build build-local-cli install-local-cli tui-smoke local-run docker-build docker-push clean test test-node
+
+# The local review CLI is a separate, unmetered command. It bundles the
+# runner and the skill catalog so `boop-review` can run outside this
+# checkout without Bun or the repository being present.
+PREFIX ?= $(HOME)/.local
+BINDIR ?= $(PREFIX)/bin
+LOCAL_CLI_BIN := bin/boop-review
 
 install:
 	bun install
 
 typecheck:
 	bun x tsc --noEmit
+	bun scripts/typecheck-local-cli.ts
 
 build:
 	bun x tsc
+
+build-local-cli:
+	@mkdir -p $(dir $(LOCAL_CLI_BIN))
+	bun scripts/build-local-cli.ts
+
+install-local-cli: build-local-cli
+	@mkdir -p $(BINDIR)
+	install -m 0755 $(LOCAL_CLI_BIN) $(BINDIR)/boop-review
+	@echo "installed $(BINDIR)/boop-review"
+
+tui-smoke:
+	bun run smoke:tui
 
 # local-run: the macOS dev loop. Stage the skill mount + repo per
 # apps/runner/.env.local.example, fill in OPENROUTER_API_KEY +
@@ -29,7 +49,7 @@ local-run:
 	bun run local-run
 
 test:
-	node --test --experimental-strip-types --no-warnings src/*.test.ts src/lib/*.test.ts src/lib/**/*.test.ts scripts/*.test.ts
+	node --test --experimental-strip-types --no-warnings src/*.test.ts src/lib/*.test.ts src/lib/**/*.test.ts src/local-cli/*.test.ts scripts/*.test.ts
 
 test-node:
 	npm test
@@ -41,4 +61,4 @@ docker-push: docker-build
 	docker push $(IMAGE)
 
 clean:
-	rm -rf node_modules dist
+	rm -rf node_modules dist bin

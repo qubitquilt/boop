@@ -15,11 +15,12 @@
     "bench": "bun scripts/bench-local.ts",
     "replay": "bun src/replay-adapter.ts",
     "replay:verify": "bun scripts/replay-verify.ts",
-    "typecheck": "bun x tsc --noEmit",
+    "typecheck": "bun x tsc --noEmit && bun scripts/typecheck-local-cli.ts",
     "build": "bun x tsc",
-    "test": "node --test --experimental-strip-types --no-warnings src/*.test.ts src/lib/*.test.ts src/lib/**/*.test.ts scripts/*.test.ts",
-    "test:coverage": "node --test --experimental-strip-types --no-warnings --experimental-test-coverage --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info src/*.test.ts src/lib/*.test.ts src/lib/**/*.test.ts scripts/*.test.ts",
-    "test:node": "npm test"
+    "test": "node --test --experimental-strip-types --no-warnings src/*.test.ts src/lib/*.test.ts src/lib/**/*.test.ts src/local-cli/*.test.ts scripts/*.test.ts",
+    "test:coverage": "node --test --experimental-strip-types --no-warnings --experimental-test-coverage --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info src/*.test.ts src/lib/*.test.ts src/lib/**/*.test.ts src/local-cli/*.test.ts scripts/*.test.ts",
+    "test:node": "npm test",
+    "smoke:tui": "bun scripts/tui-smoke.ts"
   },
   "engines": {
     "node": ">=26"
@@ -28,6 +29,7 @@
     "@octokit/rest": "22.0.1",
     "@opencode/plugin": "2.2.7",
     "@opencode/sdk": "2.2.7",
+    "@opentui/core": "0.8.1",
     "gpt-tokenizer": "^4.1.2",
     "yaml": "2.9.1",
     "zod": "4.6.7"
