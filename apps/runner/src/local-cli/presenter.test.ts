@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { PassThrough } from "node:stream";
 import test from "node:test";
 
-import { LocalReviewPresenter } from "./presenter.ts";
+import { LocalReviewPresenter, selectPresenterMode } from "./presenter.ts";
 
 const meta = {
   pr: "owner/repo#42",
@@ -25,6 +25,22 @@ function capture(): { stdout: PassThrough; stderr: PassThrough; text: () => stri
     text: () => output,
   };
 }
+
+test("the mode picker needs a TTY and refuses a CI job", () => {
+  const base = {
+    verbose: false,
+    noTui: false,
+    preview: false,
+    isTTY: true,
+    ci: false,
+  };
+  assert.equal(selectPresenterMode(base), "tui");
+  assert.equal(selectPresenterMode({ ...base, ci: true }), "plain");
+  assert.equal(selectPresenterMode({ ...base, isTTY: false }), "plain");
+  assert.equal(selectPresenterMode({ ...base, noTui: true }), "plain");
+  assert.equal(selectPresenterMode({ ...base, preview: true }), "plain");
+  assert.equal(selectPresenterMode({ ...base, verbose: true }), "verbose");
+});
 
 test("plain mode writes compact progress and no terminal control bytes", () => {
   const io = capture();

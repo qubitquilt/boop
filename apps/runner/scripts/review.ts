@@ -109,6 +109,7 @@ import { stageSkillCatalog } from "../src/local-cli/skill-assets.ts";
 import { summarizeUsage } from "../src/local-cli/usage.ts";
 import {
   LocalReviewPresenter,
+  selectPresenterMode,
   type PresenterMode,
 } from "../src/local-cli/presenter.ts";
 import {
@@ -200,10 +201,17 @@ export function commandLineArgs(argv: string[] = process.argv): string[] {
   if (!first) return [];
   try {
     const scriptPath = fileURLToPath(import.meta.url);
-    if (
+    // Bun's compiled executable has shipped more than one argv shape:
+    // the first user argument at argv[1], and the embedded entry path
+    // ("compiled://root/<name>" or "/$bunfs/root/<name>") at argv[1].
+    // Both the script path and the embedded entry path are dropped, so
+    // the entry never lands in the PR argument.
+    const isEntryPath =
       path.resolve(first) === path.resolve(scriptPath) ||
-      /\.tsx?$/.test(first)
-    ) {
+      /\.tsx?$/.test(first) ||
+      first.startsWith("compiled://") ||
+      first.includes("/$bunfs/");
+    if (isEntryPath) {
       return argv.slice(2);
     }
   } catch {
@@ -452,11 +460,15 @@ async function main() {
     console.warn(`[review] PR is ${state}; running anyway because that's what was asked.`);
   }
 
-  const presenterMode: PresenterMode = args.verbose
-    ? "verbose"
-    : !args.noTui && !args.preview && process.stdout.isTTY
-      ? "tui"
-      : "plain";
+  // A CI job never gets the full-screen view, even when its runner
+  // hands it a TTY: the log has to stay readable.
+  const presenterMode: PresenterMode = selectPresenterMode({
+    verbose: args.verbose,
+    noTui: args.noTui,
+    preview: args.preview,
+    isTTY: !!process.stdout.isTTY,
+    ci: !!process.env.CI,
+  });
   const presenter = new LocalReviewPresenter({
     mode: presenterMode,
     meta: {
@@ -1377,7 +1389,7 @@ async function main() {
     ]);
     // A failed run keeps its workdir: the expert-progress
     // snapshot inside it is the resume evidence for the retry.
-    if (applyQueuedRerun()) return main();
+    if (applyQueuedRerun()) return await main();
     process.exitCode = 1;
     return;
   }
@@ -1410,7 +1422,7 @@ async function main() {
     );
   }
   await out.finish(finalSummaryInput, finalLines);
-  if (applyQueuedRerun()) return main();
+  if (applyQueuedRerun()) return await main();
   } finally {
     await presenter.closeTui();
   }

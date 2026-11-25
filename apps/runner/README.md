@@ -126,8 +126,9 @@ skill catalog, so it runs outside this checkout. Building it requires
 Bun 1.4 or newer. Runtime prerequisites are `gh`, `git`, and
 `OPENROUTER_API_KEY`.
 
-A terminal gets the full-screen OpenTUI stage view. A pipe or CI gets
-concise plain-text stage transitions. `--no-tui` forces plain output and
+A terminal gets the full-screen OpenTUI stage view. A pipe or a CI job
+gets concise plain-text stage transitions; the terminal mode needs a
+TTY and no `CI` in the environment. `--no-tui` forces plain output and
 `--verbose` keeps the runner's raw JSON logs. `bun run review` remains
 the source-mode developer command.
 

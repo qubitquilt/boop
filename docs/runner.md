@@ -3563,10 +3563,13 @@ the admin stage waterfall. It shows the seven macro phases and expands
 the active sub-stage under Review. Up/Down selects a phase and Enter
 expands its sub-stage tree. The Activity panel reads the live stage
 JSONL files and shows model reasoning, tool calls, and messages. A pipe
-or CI receives one concise line per completed macro phase; `--no-tui`
-selects that mode in a terminal, and `--verbose` also keeps the raw
-runner JSON logs. The artifact's `run.jsonl` always contains the
-complete log regardless of terminal mode.
+or a CI job receives one concise line per completed macro phase; the
+terminal mode needs a TTY and no `CI` in the environment, `--no-tui`
+selects plain output in a terminal, and `--verbose` also keeps the raw
+runner JSON logs. The artifact's `run.jsonl` carries the runner's
+structured log regardless of terminal mode, capped at 10 MiB
+(`RUN_LOG_MAX_BYTES`): a longer run keeps the tail and records the cap
+in the envelope.
 
 Ctrl+K (Cmd+K on macOS) opens the local command palette. It can set
 the model or clone mode, show the resolved configuration, or queue a

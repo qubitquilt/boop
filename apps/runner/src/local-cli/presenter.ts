@@ -44,6 +44,28 @@ export type PresenterOptions = {
   verbose?: boolean;
 };
 
+export type PresenterModeInput = {
+  verbose: boolean;
+  noTui: boolean;
+  preview: boolean;
+  isTTY: boolean;
+  ci: boolean;
+};
+
+/**
+ * Pick the output mode.
+ *
+ * The full-screen view needs a real terminal and must never take over a
+ * CI job's log, even when the runner hands that job a TTY.
+ */
+export function selectPresenterMode(input: PresenterModeInput): PresenterMode {
+  if (input.verbose) return "verbose";
+  if (input.noTui || input.preview || !input.isTTY || input.ci) {
+    return "plain";
+  }
+  return "tui";
+}
+
 function mergeRerunMode(
   current: RerunRequest["rerunMode"] | undefined,
   requested: RerunRequest["rerunMode"],

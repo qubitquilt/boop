@@ -14,6 +14,31 @@ test("commandLineArgs keeps source script arguments and compiled arguments", () 
   );
 });
 
+test("commandLineArgs drops the compiled entry path Bun puts in argv", () => {
+  // Bun's compiled executable has shipped both shapes: the first user
+  // argument at argv[1], and the embedded entry path at argv[1].
+  assert.deepEqual(
+    commandLineArgs([
+      "/usr/local/bin/boop-review",
+      "compiled://root/boop-review",
+      "owner/repo#1",
+    ]),
+    ["owner/repo#1"],
+  );
+  assert.deepEqual(
+    commandLineArgs([
+      "/usr/local/bin/boop-review",
+      "/$bunfs/root/boop-review",
+      "owner/repo#1",
+    ]),
+    ["owner/repo#1"],
+  );
+  assert.deepEqual(
+    commandLineArgs(["/usr/local/bin/boop-review", "compiled://root/boop-review"]),
+    [],
+  );
+});
+
 test("parseArgs understands local review flags and commands", () => {
   const args = parseArgs([
     "owner/repo#42",
