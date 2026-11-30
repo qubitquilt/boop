@@ -29,7 +29,7 @@
     "@octokit/rest": "22.0.1",
     "@opencode/plugin": "2.2.7",
     "@opencode/sdk": "2.2.7",
-    "@opentui/core": "0.8.1",
+    "@opentui/core": "0.9.9",
     "gpt-tokenizer": "^4.1.2",
     "yaml": "2.9.1",
     "zod": "4.6.7"
