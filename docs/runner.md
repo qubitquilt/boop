@@ -795,6 +795,34 @@ coverage. It never blocks a post, and it cannot fire twice in a run.
 `lib/reading_coverage.ts` holds the pure tracker and renderer; the
 tool instrumentation lives in `lib/tools.ts`.
 
+### Tool output limits
+
+Three tools hand the model less than it asked for. Each limit says
+what was cut and what to do next, because a silent cut costs more
+than a smaller answer: the model retries the same way, or falls back
+to a shell command, and the step budget goes with it.
+
+- **`read_file`** caps at 20,000 characters. A larger file is read in
+  pages: the first call returns the first page with `nextOffset`, and
+  the model calls again with that offset. `limit` asks for a smaller
+  page. Before the paging, a file over the cap was readable up to its
+  first page and no further, so the model grepped for what it needed
+  instead of reading it.
+- **`git_diff`** caps at 50,000 bytes. A diff over the cap returns the
+  changed-file list (`git diff --stat`), `truncated: true` and
+  `errorName: "diff_too_large"`, and the model asks again with a
+  path. An empty diff reads as "this range has no changes", and a
+  model that believes it diffs the files one at a time — fifteen
+  extra calls on one 35-file PR.
+- **`run_command`** caps stdout and stderr at 20,000 bytes each. A
+  failing command that wrote nothing reports "command exited with
+  code N and wrote no output to stdout or stderr" instead of the
+  runtime's generic "Command failed: <cmd>", which says nothing
+  about whether the toolchain is missing or the test failed. The
+  tool's description names the runner's own working directory rather
+  than a hardcoded `/work/repo`, so a local review does not spend a
+  turn on a directory that does not exist.
+
 ### Repository context (BOOP-306)
 
 The `repo-context` sub-stage reads the repository's `AGENTS.md`

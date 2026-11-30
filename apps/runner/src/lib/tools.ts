@@ -464,7 +464,20 @@ async function runCommand(
   } catch (err) {
     const e = err as { code?: string | number; name?: string; killed?: boolean; signal?: string; stderr?: unknown; message?: unknown };
     errorName = String(e?.code || e?.name || "error");
-    stderr = String(e?.stderr || stderr || e?.message || err).slice(0, maxBuffer);
+    // The child's own stderr is the only thing that says WHY the
+    // command failed. When the child wrote nothing, Node's message
+    // ("Command failed: <cmd>") is what used to reach the model,
+    // and it says nothing: a model that cannot tell "the toolchain
+    // is missing here" from "the test failed" has no next move and
+    // stops. Say what actually happened.
+    const childStderr = String(e?.stderr || "");
+    if (childStderr.trim()) {
+      stderr = childStderr.slice(0, maxBuffer);
+    } else if (typeof e?.code === "number") {
+      stderr = `command exited with code ${e.code} and wrote no output to stdout or stderr`;
+    } else {
+      stderr = String(stderr || e?.message || err).slice(0, maxBuffer);
+    }
     if (e?.code === "ENOENT") {
       errorName = "command_not_found";
     } else if (e?.killed && e?.signal) {
@@ -499,7 +512,16 @@ async function readRepoFile(
   repoDir: string,
   p: string,
   capBytes: number,
-): Promise<{ path: string; content: string; truncated: boolean; totalBytes: number }> {
+  offset?: number,
+  limit?: number,
+): Promise<{
+  path: string;
+  content: string;
+  offset: number;
+  nextOffset: number | null;
+  truncated: boolean;
+  totalBytes: number;
+}> {
   const resolved = resolveInsideRepo(repoDir, p);
   // BOOP-8: the setup manifest lives at `.boop/setup.yaml` and
   // is the runner's per-Job contract for setup steps + tests. A
@@ -515,18 +537,24 @@ async function readRepoFile(
   }
   const data = await fs.readFile(resolved, "utf8");
   const text = String(data || "");
-  if (text.length > capBytes) {
-    return {
-      path: resolved,
-      content: text.slice(0, capBytes),
-      truncated: true,
-      totalBytes: text.length,
-    };
-  }
+  // The cap was a wall: a file larger than it was readable only up
+  // to its first page, and the model had no way to ask for the rest
+  // — so it grepped for what it needed instead of reading it (and
+  // those grep calls cost the step budget). offset/limit turn the
+  // cap into a page size: the first call is unchanged, and a second
+  // call with `nextOffset` continues where the first stopped.
+  const start = Math.max(0, Math.min(Math.floor(offset ?? 0), text.length));
+  const window = Math.max(1, Math.min(Math.floor(limit ?? capBytes), capBytes));
+  const slice = text.slice(start, start + window);
+  const end = start + slice.length;
   return {
     path: resolved,
-    content: text,
-    truncated: false,
+    content: slice,
+    offset: start,
+    // The offset the next call should use, or null at the end of
+    // the file.
+    nextOffset: end < text.length ? end : null,
+    truncated: end < text.length,
     totalBytes: text.length,
   };
 }
@@ -587,6 +615,25 @@ async function runGitDiff(
     };
   } catch (err) {
     const e = err as { code?: string; name?: string; message?: unknown };
+    if (e?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") {
+      // The diff does not fit the cap. An empty diff with
+      // truncated:false reads as "this range has no changes", and a
+      // model that believes it goes and diffs the files one by one
+      // — fifteen extra calls on one 35-file PR, and the step
+      // budget goes with them. Return the file index instead: one
+      // call tells the model which files changed, and it can ask
+      // for the paths it cares about.
+      const stat = await runGitDiffStat(execFile, repoDir, range, scope);
+      return {
+        diff: stat,
+        truncated: true,
+        totalBytes: 0,
+        error:
+          `the diff for this range is larger than the ${caps.outputCapBytes} byte cap; ` +
+          "the changed-file list is below, ask again with a path",
+        errorName: "diff_too_large",
+      };
+    }
     return {
       diff: "",
       truncated: false,
@@ -594,6 +641,37 @@ async function runGitDiff(
       error: String(e?.message || err),
       errorName: e?.code || e?.name || "error",
     };
+  }
+}
+
+// runGitDiffStat returns the file-level index of a diff:
+// `git diff --stat` lists every changed file with its line counts.
+// It is the cheap map of a change set — a few KB for a 35-file
+// diff — and it is what the model needs when the full diff does
+// not fit the cap.
+async function runGitDiffStat(
+  execFile: ExecFileLike,
+  repoDir: string,
+  range: string,
+  scope: readonly string[] | null | undefined,
+): Promise<string> {
+  const args: string[] = ["diff", "--stat", range];
+  const paths = scopePaths(scope, null);
+  if (paths && paths.length > 0) {
+    for (const path of paths) resolveInsideRepo(repoDir, path);
+    args.push("--", ...paths);
+  }
+  try {
+    const out = await execFile("git", args, {
+      cwd: repoDir,
+      timeout: GIT_DIFF_TIMEOUT_MS,
+      maxBuffer: GIT_DIFF_OUTPUT_CAP_BYTES,
+    });
+    return String(out?.stdout || "");
+  } catch {
+    // The index is a convenience. If it fails, the overflow error
+    // still says what to do.
+    return "";
   }
 }
 
@@ -896,7 +974,13 @@ export function buildAgentTools(
     tool({
       name: "run_command",
       description:
-        "Run a shell command in the PR's working directory. Use this to execute the PR's test suite (e.g. `npm test`, `bun test`, `node --test`, `pytest`), build the project, or run any read-only verification. The working directory is locked to /work/repo; the command runs with a timeout and an output cap. Network commands (curl, wget, nc, ssh, ...) and references to the runner's secret mounts (/secrets, OPENROUTER_API_KEY, ...) are rejected by the tool guard." +
+        "Run a shell command in the PR's working directory. Use this to execute the PR's test suite (e.g. `npm test`, `bun test`, `node --test`, `pytest`), build the project, or run any read-only verification. " +
+      // The working directory is the runner's, and it is not always
+      // /work/repo: a local review clones into its own workdir. A
+      // hardcoded path in this sentence made the model `cd` into a
+      // directory that does not exist and burn a turn on the error.
+      `The working directory is locked to ${repoDir}; the command runs with a timeout and an output cap. ` +
+      "Network commands (curl, wget, nc, ssh, ...) and references to the runner's secret mounts (/secrets, OPENROUTER_API_KEY, ...) are rejected by the tool guard." +
         (surface === "fixer"
           ? " In the fixer stage git is READ-ONLY (status, diff, log, show, rev-parse, ls-files, blame, grep); every mutating git subcommand is refused, and the runner itself performs the commit and push."
           : ""),
@@ -956,12 +1040,28 @@ export function buildAgentTools(
     tool({
       name: "read_file",
       description:
-        "Read a file inside the PR's working directory. The path must resolve inside the repo (no `..` escape). Output is capped. Use this to inspect the post-diff state of a file the model needs to ground a finding in.",
+        "Read a file inside the PR's working directory. The path must resolve inside the repo (no `..` escape). Output is capped; a file larger than the cap is read in pages — call again with the `nextOffset` the last call returned. Use this to inspect the post-diff state of a file the model needs to ground a finding in.",
       inputSchema: z.object({
         path: z
           .string()
           .describe(
             "Path to a file inside the PR's working directory, relative to the repo root.",
+          ),
+        offset: z
+          .number()
+          .int()
+          .min(0)
+          .optional()
+          .describe(
+            "Character offset to start reading from. Use the `nextOffset` a previous call returned to continue past the cap.",
+          ),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .optional()
+          .describe(
+            "Maximum characters to return. Defaults to the tool's cap; a smaller value reads less per call.",
           ),
       }),
       // BOOP-61: fs.readFile is fast but unbounded parallel
@@ -971,11 +1071,19 @@ export function buildAgentTools(
       // tests + its caller) without stacking.
       timeoutMs: 10_000,
       maxConcurrency: 4,
-      execute: async ({ path: p }: { path: string }) => {
+      execute: async ({
+        path: p,
+        offset,
+        limit,
+      }: {
+        path: string;
+        offset?: number;
+        limit?: number;
+      }) => {
         if (deps.replay) {
           const out = await deps.replay.tool<Awaited<ReturnType<typeof readRepoFile>>>(
             "read_file",
-            { path: p },
+            { path: p, offset, limit },
           );
           if (deps.readCoverage) {
             markPathOpened(deps.readCoverage, p, repoDir);
@@ -986,7 +1094,14 @@ export function buildAgentTools(
         // BOOP-308: a read_file call is the clearest coverage signal
         // the runner has. Record the path before returning; the
         // narrate stage reads the gaps once.
-        const out = await readRepoFile(fs, repoDir, p, caps.readFile.capBytes);
+        const out = await readRepoFile(
+          fs,
+          repoDir,
+          p,
+          caps.readFile.capBytes,
+          offset,
+          limit,
+        );
         if (deps.readCoverage) {
           // The file was OPENED, clipped or not: the model saw its
           // beginning and worked from that. The trust rule asks that

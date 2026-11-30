@@ -469,6 +469,51 @@ test("run_command surfaces non-zero exit as a structured tool result", async () 
   // continues so the model can reason about the failure.
 });
 
+test("run_command says so when the failing command wrote no output", async () => {
+  // A child that fails silently used to reach the model as Node's
+  // generic "Command failed: <cmd>", which says nothing about why.
+  // A model that cannot tell a missing toolchain from a failing
+  // test has no next move, so it stops.
+  const execFile = makeExecFileFake({
+    error: Object.assign(new Error("Command failed: /bin/sh -lc yarn test"), {
+      code: 1,
+      stderr: "",
+    }),
+  }).fn;
+  const tools = buildTools({ execFile });
+  const out = await findTool(tools, "run_command").execute({
+    command: "yarn test",
+  });
+  assert.equal(out.exitCode, 1);
+  assert.match(out.stderr, /exited with code 1/);
+  assert.match(out.stderr, /wrote no output/);
+  assert.doesNotMatch(out.stderr, /Command failed/);
+});
+
+test("run_command keeps the child's stderr when it wrote some", async () => {
+  const execFile = makeExecFileFake({
+    error: Object.assign(new Error("Command failed: /bin/sh -lc yarn test"), {
+      code: 1,
+      stderr: "error TS2304: Cannot find name 'foo'",
+    }),
+  }).fn;
+  const tools = buildTools({ execFile });
+  const out = await findTool(tools, "run_command").execute({
+    command: "yarn test",
+  });
+  assert.equal(out.stderr, "error TS2304: Cannot find name 'foo'");
+});
+
+test("run_command names the runner's own working directory", async () => {
+  // The description used to hardcode /work/repo. A local review
+  // clones elsewhere, so the model cd'd into a directory that did
+  // not exist and spent a turn on the error.
+  const tools = buildTools({ repoDir: "/home/me/.boop/reviews/acme/1/workdir/repo" });
+  const description = findTool(tools, "run_command").description;
+  assert.match(description, /\/home\/me\/\.boop\/reviews\/acme\/1\/workdir\/repo/);
+  assert.doesNotMatch(description, /locked to \/work\/repo/);
+});
+
 test("run_command translates ENOENT to errorName: command_not_found", async () => {
   const execFile = makeExecFileFake({
     error: Object.assign(new Error("spawn /bin/sh ENOENT"), {
@@ -565,6 +610,71 @@ test("read_file truncates and flags truncation at the cap", async () => {
   assert.equal(out.truncated, true);
   assert.equal(out.content.length, READ_FILE_CAP_BYTES);
   assert.equal(out.totalBytes, big.length);
+});
+
+test("read_file pages past the cap with nextOffset", async () => {
+  // The cap used to be a wall: a big file was readable up to its
+  // first page and nothing more, so the model grepped instead of
+  // reading. A second call with nextOffset continues where the
+  // first stopped, and the whole file is reachable.
+  const big = "b".repeat(READ_FILE_CAP_BYTES + 25);
+  const fs = makeFsFake({ "/work/repo/src/big.ts": big });
+  const tools = buildTools({ fs });
+  const first = await findTool(tools, "read_file").execute({
+    path: "src/big.ts",
+  });
+  assert.equal(first.truncated, true);
+  assert.equal(first.offset, 0);
+  assert.equal(first.nextOffset, READ_FILE_CAP_BYTES);
+  const second = await findTool(tools, "read_file").execute({
+    path: "src/big.ts",
+    offset: first.nextOffset,
+  });
+  assert.equal(second.offset, READ_FILE_CAP_BYTES);
+  assert.equal(second.content.length, 25);
+  assert.equal(second.truncated, false, "the last page is not truncated");
+  assert.equal(second.nextOffset, null);
+  // The two pages together are the whole file.
+  assert.equal(first.content.length + second.content.length, big.length);
+});
+
+test("read_file honours an explicit limit", async () => {
+  const fs = makeFsFake({ "/work/repo/src/foo.ts": "x".repeat(500) });
+  const tools = buildTools({ fs });
+  const out = await findTool(tools, "read_file").execute({
+    path: "src/foo.ts",
+    limit: 100,
+  });
+  assert.equal(out.content.length, 100);
+  assert.equal(out.truncated, true);
+  assert.equal(out.nextOffset, 100);
+});
+
+test("read_file clamps a limit above the cap", async () => {
+  // The cap bounds the context one call can consume. A model that
+  // asks for more gets the cap, not its request.
+  const fs = makeFsFake({
+    "/work/repo/src/big.ts": "x".repeat(READ_FILE_CAP_BYTES + 500),
+  });
+  const tools = buildTools({ fs });
+  const out = await findTool(tools, "read_file").execute({
+    path: "src/big.ts",
+    limit: READ_FILE_CAP_BYTES * 10,
+  });
+  assert.equal(out.content.length, READ_FILE_CAP_BYTES);
+  assert.equal(out.truncated, true);
+});
+
+test("read_file at an offset past the end returns nothing", async () => {
+  const fs = makeFsFake({ "/work/repo/src/foo.ts": "short" });
+  const tools = buildTools({ fs });
+  const out = await findTool(tools, "read_file").execute({
+    path: "src/foo.ts",
+    offset: 9999,
+  });
+  assert.equal(out.content, "");
+  assert.equal(out.truncated, false);
+  assert.equal(out.nextOffset, null);
 });
 
 test("read_file rejects path-traversal escapes", async () => {
@@ -725,6 +835,49 @@ test("git_diff reports git-level errors", async () => {
   assert.equal(out.totalBytes, 0);
   assert.match(out.error, /bad revision/);
   assert.equal(out.errorName, 128);
+});
+
+test("git_diff returns the changed-file list when the diff overflows the cap", async () => {
+  // An empty diff with truncated:false reads as "this range has no
+  // changes", and the model then diffs the files one by one — 15
+  // extra calls on one 35-file PR. The file index is what it needs
+  // to pick the paths worth asking for.
+  const { fn: execFile, calls } = makeExecFileFake((bin, args) => {
+    if (args.includes("--stat")) {
+      return {
+        stdout: " src/a.ts | 12 ++++\n src/b.ts |  3 +++\n",
+        stderr: "",
+        exitCode: 0,
+      };
+    }
+    throw Object.assign(new Error("stdout maxBuffer length exceeded"), {
+      code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER",
+    });
+  });
+  const tools = buildTools({ execFile });
+  const out = await findTool(tools, "git_diff").execute({});
+  assert.equal(out.truncated, true, "the diff was cut — the model must know");
+  assert.equal(out.errorName, "diff_too_large");
+  assert.match(out.error, /larger than/);
+  assert.match(out.diff, /src\/a\.ts/);
+  assert.deepEqual(calls[0].args, ["diff", "main...abc"]);
+  assert.deepEqual(calls[1].args, ["diff", "--stat", "main...abc"]);
+  assert.equal(calls[1].opts.cwd, "/work/repo");
+});
+
+test("git_diff scopes the file index to the chunk", async () => {
+  const { fn: execFile, calls } = makeExecFileFake((bin, args) => {
+    if (args.includes("--stat")) {
+      return { stdout: " src/a.ts | 12 ++++\n", stderr: "", exitCode: 0 };
+    }
+    throw Object.assign(new Error("stdout maxBuffer length exceeded"), {
+      code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER",
+    });
+  });
+  const tools = buildTools({ execFile, pathScope: ["src/a.ts"] });
+  const out = await findTool(tools, "git_diff").execute({});
+  assert.equal(out.errorName, "diff_too_large");
+  assert.deepEqual(calls[1].args, ["diff", "--stat", "main...abc", "--", "src/a.ts"]);
 });
 
 test("git_diff truncates output at the configured cap", async () => {
