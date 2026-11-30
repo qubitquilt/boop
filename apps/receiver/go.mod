@@ -3,7 +3,7 @@ module github.com/michaelruelas/boop-receiver
 go 1.26.0
 
 require (
-	github.com/dbos-inc/dbos-transact-golang v1.9.0
+	github.com/dbos-inc/dbos-transact-golang v1.10.0
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	github.com/google/go-github/v68 v68.0.0
 	github.com/google/uuid v1.6.0
