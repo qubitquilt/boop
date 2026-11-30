@@ -770,7 +770,7 @@ and the paths it touches, not the PR type — and it is reported with
 the run's stats (`review_depth`), so the tier is a fact about the
 run rather than a value that vanished with the process.
 
-The tier's expert budget is 2 lenses for `base`, 4 for `plus` and 6
+The tier's expert budget is 3 lenses for `base`, 6 for `plus` and 10
 for `apex`.
 
 ### Reading coverage (BOOP-308)

@@ -90,9 +90,9 @@ The narrator sees the last step. The full pipeline:
 2. **Pick skills.** The classifier reads the full skill menu
    (name, effort, description — one line each) and ranks the
    skills this PR cannot be reviewed without.
-3. **Dispatch.** The top 3 ranked skills run sequentially as
-   independent LLM calls. Each one applies its checklist
-   to the change + the walkthrough and returns findings.
+3. **Dispatch.** The top ranked skills (up to 10) run through a
+   bounded pool as independent LLM calls. Each one applies its
+   checklist to the change + the walkthrough and returns findings.
 4. **Gather.** Findings are de-duplicated by id.
 5. **Meta-review.** A bounded re-pass: if any expert's findings
    "stick out" (false positives, contradictions, missing

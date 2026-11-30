@@ -217,7 +217,7 @@ dispatch snapshot, not the state marker — see
   after the cap, the run posts whatever survived. A one-shot
   meta-review (single re-pass, no validator) remains only when
   `BOOP_VALIDATE_ENABLED=0`.
-- **Expert cost is variable.** The panel is 1..N experts (top 3
+- **Expert cost is variable.** The panel is 1..N experts (up to 10
   from the classifier, or the tenant's configured default set).
   The cost model per run: walkthrough + classifier (+ pr-narrative
   in local mode) + N experts + validator + narrator + 0..N
