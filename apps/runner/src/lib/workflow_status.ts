@@ -231,8 +231,13 @@ function classifyChecklistUpdate(state: State): ChecklistUpdates {
 }
 
 function dispatchChecklistUpdate(state: State): ChecklistUpdates {
-  const ran = (state.lensTelemetry || []).map((l) => l.lens).filter(Boolean);
   const failed = (state.failedExperts || []).map((f) => f?.name).filter(Boolean);
+  const ran = (state.lensTelemetry || [])
+    .map((l) => l.lens)
+    .filter(Boolean)
+    // A failed attempt's spend row is on this list too; the lens
+    // did not run, and the failed count below says so.
+    .filter((l) => !failed.includes(l));
   if (ran.length === 0) {
     return {
       lenses: {
@@ -241,8 +246,18 @@ function dispatchChecklistUpdate(state: State): ChecklistUpdates {
       },
     };
   }
+  // A lens that completed and returned no findings reads the same
+  // as one that contributed — silence. Name the silent ones so the
+  // author can tell "ran, found nothing" from "never contributed"
+  // (the 2026-11-30 retro: an expert spent 102s, returned
+  // {"findings":[]}, and no surface said so).
+  const withFindings = new Set(
+    (state.findings || []).map((f) => f?.expert).filter(Boolean),
+  );
+  const silent = ran.filter((l) => !withFindings.has(l));
   const parts = [ran.join(", ")];
   if (failed.length > 0) parts.push(`${failed.length} failed`);
+  if (silent.length > 0) parts.push(`${silent.join(", ")} returned no findings`);
   return { lenses: { state: "done", detail: parts.join(" · ") } };
 }
 

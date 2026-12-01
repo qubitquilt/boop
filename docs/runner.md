@@ -3522,7 +3522,13 @@ real stage: a stage that did not run renders as
 `~~row~~ — skipped (reason)` rather than pretending a check happened.
 The "Post inline findings" row renders from what actually landed
 (`postInlineComments`'s posted/skipped/attempted counts), not the
-attempted count.
+attempted count. The "Run review lenses" row names the lenses that
+ran, and appends what did not contribute: `1 failed` for the
+experts in `state.failedExperts` (their spend still lands in the
+cost tables as a failed lens row), and `<names> returned no findings`
+for a lens that completed empty — silence would otherwise read the
+same as a contribution, and there is no other surface that says a
+lens finished and reported nothing.
 
 When the run fails, `postStatus("failed")` sweeps the checklist:
 rows still pending or in progress move to

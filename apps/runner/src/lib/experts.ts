@@ -1509,6 +1509,14 @@ export async function runExperts(
           : Array.isArray((res as ExpertResult).findings)
           ? (res as ExpertResult).findings
           : [];
+        // Overrides and third-party fns may return findings without
+        // attribution. The expert that produced them is `name` —
+        // the same stamp defaultExpert applies to its parsed
+        // findings — and the silent-lens signal in the status
+        // checklist reads it.
+        for (const f of expertFindings) {
+          if (f && !f.expert) f.expert = name;
+        }
         let telemetry: LensTelemetry | undefined;
         if (!Array.isArray(res) && (res as ExpertResult).telemetry) {
           const t = (res as ExpertResult).telemetry as
