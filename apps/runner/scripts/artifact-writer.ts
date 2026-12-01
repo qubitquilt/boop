@@ -334,6 +334,8 @@ export async function writeArtifact(
     cacheWriteTokens: number;
     costUsd: number;
     stepCount: number;
+    /** True when the row records a failed attempt's spend. */
+    failed?: boolean;
   }>,
   repoDir: string,
   prHeadSha: string,
@@ -1124,6 +1126,8 @@ export function renderPrometheusSnapshot(
     cacheWriteTokens: number;
     costUsd: number;
     stepCount: number;
+    /** True when the row records a failed attempt's spend. */
+    failed?: boolean;
   }>,
   // PR #729 F7 / F10: the finding ledger totals are REQUIRED and
   // arrive derived from the arrays writeArtifact writes, never from

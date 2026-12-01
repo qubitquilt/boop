@@ -71,6 +71,9 @@ export async function buildSummaryArtifact(
     // `decisions:<name>` rows ride the same telemetry endpoint
     // (BOOP-90) but are not lenses.
     if (row.lens.startsWith("decisions:")) continue;
+    // A failed attempt's spend row is not a lens that ran; the
+    // failed list carries it.
+    if (row.failed === true) continue;
     if (!run.includes(row.lens)) run.push(row.lens);
   }
   const failed = (state.failedExperts || []).map((f) => f.name);

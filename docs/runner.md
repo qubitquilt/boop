@@ -528,8 +528,8 @@ Each chunk's expert pass gets:
   completed" and skip the review, so the snapshot path is per chunk.
 
 The chunks' lens telemetry is summed per lens before it is posted.
-The receiver's `lens_telemetry` table is `UNIQUE(run_id, lens)`: two
-rows for one lens would break the POST.
+The receiver's `lens_telemetry` table is `UNIQUE(run_id, lens,
+stage)`: two rows for one lens at one stage would break the POST.
 
 The merge owns the id namespace. The expert parser mints a synthetic
 id per response (`<expert>-<index>`), so two chunks produce the same
@@ -4176,7 +4176,17 @@ exceeded X-min timeout")`, Job exits 1 (when the timeout hits a
   `state.failedExperts`, successful findings continue, and the
   narrator renders the gaps as coverage caveats (QUB-1 confidence
   contract). A reviewer-level 413 cascade is also survivable via
-  the dispatch snapshot (`expert-progress.json`).
+  the dispatch snapshot (`expert-progress.json`). The failed
+  attempt's spend is not lost either: `callAgent` stamps what the
+  session spent on the error it throws, and the dispatch records a
+  lens telemetry row marked `failed` from it, so the per-lens cost
+  tables include an expert that died mid-reconnaissance. The fold
+  keeps one row per lens (a retried expert's failed and successful
+  rows sum), which is what the receiver's
+  `UNIQUE(run_id, lens, stage)` constraint requires; consumers that
+  mean "this lens contributed" (the summary artifact's `run` list,
+  the checklist's lens list, the degraded-classifier panel) exclude
+  failed rows.
 - **The run's wall-clock budget runs out mid-dispatch.** The pool
   caps every expert call at the time the Job has left, and an
   expert that cannot be started inside the budget is recorded as

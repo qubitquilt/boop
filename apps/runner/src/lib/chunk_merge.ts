@@ -210,6 +210,9 @@ export function mergeChunkOutcomes(outcomes: readonly ChunkOutcome[]): MergedChu
       existing.cacheWriteTokens += row.cacheWriteTokens || 0;
       existing.costUsd += row.costUsd || 0;
       existing.stepCount += row.stepCount || 0;
+      // A lens that failed in one chunk and ran in another
+      // contributed; only a lens every attempt failed stays marked.
+      existing.failed = existing.failed === true && row.failed === true;
     }
     for (const name of outcome.failedExperts || []) {
       if (!failedExperts.some((f) => f.name === name)) {

@@ -247,7 +247,13 @@ async function prepareNarrateReview(
   // run: classify aborted, the panel collapsed, and the
   // summary still posted confidence "high").
   if (state.classifierDegraded) {
-    const panel = (state.lensTelemetry || []).map((l) => l.lens).filter(Boolean).join(", ");
+    const panel = (state.lensTelemetry || [])
+      // A failed attempt's spend row is not a lens that ran; its
+      // name reaches the TL;DR through the failed-expert gaps.
+      .filter((l) => l.failed !== true)
+      .map((l) => l.lens)
+      .filter(Boolean)
+      .join(", ");
     coverageGaps.push(
       `classifier failed; the review ran the fallback expert panel` +
         ` (${panel || "none dispatched"}) — deeper lenses did not run`,

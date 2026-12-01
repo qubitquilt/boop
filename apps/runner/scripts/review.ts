@@ -1610,11 +1610,14 @@ async function countExpertsForIndex(
     const recovered = (name: string): boolean => {
       const bucket = findingsByExpert[name];
       if (Array.isArray(bucket) && bucket.length > 0) return true;
+      // A row marked failed records a failed attempt's spend, not a
+      // recovery — it must not clear the failure it belongs to.
       return lensTelemetry.some(
         (t) =>
           t &&
           typeof t === "object" &&
-          (t as { lens?: unknown }).lens === name,
+          (t as { lens?: unknown }).lens === name &&
+          (t as { failed?: unknown }).failed !== true,
       );
     };
     const failedNames = new Set(

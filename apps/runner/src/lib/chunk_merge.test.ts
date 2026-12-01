@@ -187,6 +187,26 @@ test("the lens telemetry of one lens is summed into one row", () => {
   assert.equal(merged.telemetry[0]!.stepCount, 2);
 });
 
+test("a failed chunk's spend row unmarks itself when another chunk ran the lens", () => {
+  // A lens that failed in one chunk and ran in another contributed
+  // to the review: the merged row must not stay marked failed, or
+  // the summary's "lenses that ran" list would drop it.
+  const failedRow = { ...telemetry("correctness", 0.1, 20), failed: true };
+  const merged = mergeChunkOutcomes([
+    ok({ telemetry: [failedRow] }),
+    ok({ chunk: chunk(1, "b.ts"), telemetry: [telemetry("correctness", 0.25, 50)] }),
+  ]);
+  assert.equal(merged.telemetry.length, 1);
+  assert.notEqual(merged.telemetry[0]!.failed, true);
+  assert.equal(merged.telemetry[0]!.costUsd, 0.35);
+  // Both chunks failing keeps the mark: nothing ran.
+  const bothFailed = mergeChunkOutcomes([
+    ok({ telemetry: [{ ...telemetry("correctness", 0.1, 20), failed: true }] }),
+    ok({ chunk: chunk(1, "b.ts"), telemetry: [{ ...telemetry("correctness", 0.2, 30), failed: true }] }),
+  ]);
+  assert.equal(bothFailed.telemetry[0]!.failed, true);
+});
+
 test("a failed chunk is reported, never dropped", () => {
   const merged = mergeChunkOutcomes([
     ok({ chunk: chunk(0, "a.ts"), findings: [finding("f1")] }),

@@ -81,6 +81,7 @@ import type {
   MetaReviewFn,
   LensTelemetry,
   Review,
+  UsageLike,
   Verification,
 } from "../types.ts";
 
@@ -1035,6 +1036,66 @@ export type RunExpertsResult = {
   freshTelemetry: LensTelemetry[];
 };
 
+// callAgent stamps what a doomed session already spent on the error
+// it throws (usage summed from the assistant messages on file, plus
+// step count and model id). That spend is real: without this row a
+// panel that died mid-reconnaissance reports only the survivors'
+// cost — the 2026-11-30 run's three dead experts (124 tool calls,
+// ~38k reasoning tokens) vanished from every cost table while the
+// run read as $0.06. The row is marked failed so consumers that
+// mean "this lens contributed to the review" can exclude it while
+// the cost tables include it.
+function failedLensTelemetry(err: unknown, name: string): LensTelemetry | null {
+  if (!err || typeof err !== "object") return null;
+  const e = err as { usage?: UsageLike; stepCount?: number; model?: string };
+  if (!e.usage) return null;
+  const u = e.usage;
+  return {
+    lens: name,
+    stage: "dispatch",
+    model: e.model || "",
+    provider: "openrouter",
+    inputTokens: u.prompt_tokens ?? 0,
+    outputTokens: u.completion_tokens ?? 0,
+    reasoningTokens: u.reasoning_tokens ?? 0,
+    cacheReadTokens: u.cached_tokens ?? 0,
+    cacheWriteTokens: u.cache_write_tokens ?? 0,
+    costUsd: u.cost ?? 0,
+    stepCount:
+      typeof e.stepCount === "number" && e.stepCount > 0 ? e.stepCount : 1,
+    failed: true,
+  };
+}
+
+// The receiver's lens_telemetry table is UNIQUE(run_id, lens,
+// stage), and a retried expert can leave two rows for one lens —
+// the failed attempt's and the successful one. Their usage is
+// summed into one row, the same fold mergeChunkOutcomes applies to
+// chunk rows. The key is the lens alone: every row in a dispatch
+// snapshot belongs to the dispatch stage, and pre-BOOP-372 rows on
+// file carry no stage at all — keying by lens+stage would let the
+// two spellings of one lens past the fold and break the POST.
+function foldLensRows(rows: readonly LensTelemetry[]): LensTelemetry[] {
+  const byLens = new Map<string, LensTelemetry>();
+  for (const row of rows) {
+    if (!row || !row.lens) continue;
+    const existing = byLens.get(row.lens);
+    if (!existing) {
+      byLens.set(row.lens, { ...row });
+      continue;
+    }
+    existing.inputTokens += row.inputTokens || 0;
+    existing.outputTokens += row.outputTokens || 0;
+    existing.reasoningTokens += row.reasoningTokens || 0;
+    existing.cacheReadTokens += row.cacheReadTokens || 0;
+    existing.cacheWriteTokens += row.cacheWriteTokens || 0;
+    existing.costUsd += row.costUsd || 0;
+    existing.stepCount += row.stepCount || 0;
+    existing.failed = existing.failed === true && row.failed === true;
+  }
+  return [...byLens.values()];
+}
+
 /**
  * seedFindingsByExpert rebuilds the per-expert buckets from a
  * snapshot: the stored buckets plus the flat legacy list, so a
@@ -1306,13 +1367,15 @@ export async function runExperts(
         // and was skipped (no findings, keep the entry: it is
         // the evidence the contribution is missing), or a later
         // attempt recovered it and the entry went stale
-        // (2026-09-16 review, O1). Findings or telemetry on
-        // file prove the recovery; drop the stale entry so the
-        // run index and the reliability panel don't count a
-        // recovered expert as failed.
+        // (2026-09-16 review, O1). Findings or telemetry from a
+        // successful attempt on file prove the recovery; drop the
+        // stale entry so the run index and the reliability panel
+        // don't count a recovered expert as failed. A row marked
+        // failed records a failed attempt's spend, not a
+        // recovery — it must not clear the entry it belongs to.
         const recovered =
           (snapByExpert[name] || []).length > 0 ||
-          snapTelemetry.some((t) => t.lens === name);
+          snapTelemetry.some((t) => t.lens === name && t.failed !== true);
         if (recovered) {
           const stale = snapFailed.findIndex((f) => f.name === name);
           if (stale >= 0) snapFailed.splice(stale, 1);
@@ -1333,7 +1396,10 @@ export async function runExperts(
       ],
       findings: snapFindings,
       findingsByExpert: snapByExpert,
-      lensTelemetry: snapTelemetry,
+      // The fold keeps one row per lens: a retried expert leaves
+      // the failed attempt's row and the successful one, and the
+      // receiver's UNIQUE(run_id, lens, stage) rejects the pair.
+      lensTelemetry: foldLensRows(snapTelemetry),
       failed: snapFailed,
     };
   };
@@ -1359,7 +1425,7 @@ export async function runExperts(
         const resumedFindingCount = (findingsByExpert[name] || []).length;
         const recovered =
           resumedFindingCount > 0 ||
-          lensTelemetry.some((t) => t.lens === name);
+          lensTelemetry.some((t) => t.lens === name && t.failed !== true);
         deps.log?.("expert", `${name} resumed from snapshot`, {
           expert: name,
           snapshotCompleted: snapshot.completed.length,
@@ -1490,7 +1556,18 @@ export async function runExperts(
         // telemetry from the assembled review while the snapshot
         // still says it completed.
         if (outcomes.get(name)?.status !== "ok") {
-          outcomes.set(name, { name, status: "failed", err, findings: [] });
+          // A failed attempt's spend rides the error callAgent
+          // stamped; the row lands in the snapshot's telemetry below
+          // so the cost tables see it even when the expert never
+          // answered.
+          const failedTelemetry = failedLensTelemetry(err, name);
+          outcomes.set(name, {
+            name,
+            status: "failed",
+            err,
+            findings: [],
+            ...(failedTelemetry ? { telemetry: failedTelemetry } : {}),
+          });
         }
         // Snapshot the failure too. The name stays out of
         // `completed`, so the dispatch stage's retry re-runs

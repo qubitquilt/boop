@@ -52,6 +52,13 @@ export type AgentError = Error & {
   errorBody?: string;
   body?: string;
   nonRetryable?: boolean;
+  // What the session spent before the throw, summed from the
+  // assistant messages on file, plus the step count and the model
+  // id. A session that died mid-run still spent its tokens; the
+  // expert dispatch records a failed lens's cost row from these.
+  usage?: UsageLike;
+  stepCount?: number;
+  model?: string;
 };
 
 type AssistantMessage = {
@@ -147,6 +154,22 @@ export function usageFromMessages(messages: readonly AssistantMessage[]): UsageL
   return usage;
 }
 
+// Stamps what the session already spent onto the error about to
+// throw. Both throw sites below sit after `assistants` is read, so
+// the spend is exact: a session that ran out of steps or died on a
+// provider error burned real tokens the caller can still account
+// for, even though no answer came back.
+function spentBeforeThrow(
+  err: AgentError,
+  assistants: AssistantMessage[],
+  modelId: string,
+): AgentError {
+  err.usage = usageFromMessages(assistants);
+  err.stepCount = assistants.length;
+  err.model = modelId;
+  return err;
+}
+
 // Runs the call once. Throws on a provider error, a timeout, or an
 // empty final answer. Returns the raw pieces; callAgent shapes them.
 async function attempt(prompt: string, deps: AgentCallDeps, model: { providerID: string; id: string }) {
@@ -195,7 +218,9 @@ async function attempt(prompt: string, deps: AgentCallDeps, model: { providerID:
     const assistants = messages.filter((m): m is AssistantMessage & { type: string } => m.type === "assistant") as AssistantMessage[];
 
     const failed = [...assistants].reverse().find((m) => m.finish === "error" && m.error);
-    if (failed?.error) throw providerError(failed.error);
+    if (failed?.error) {
+      throw spentBeforeThrow(providerError(failed.error), assistants, model.id);
+    }
 
     const last = assistants.at(-1);
     const text = (last?.content ?? [])
@@ -227,10 +252,14 @@ async function attempt(prompt: string, deps: AgentCallDeps, model: { providerID:
         : ranOutOfSteps
           ? `the model ran out of steps (cap ${deps.stepCap})`
           : null;
-      throw new Error(
-        cause
-          ? `OpenRouter completion failed: ${cause} and returned no assistant text`
-          : `OpenRouter completion failed: model returned no assistant text after ${spec.modelCalls} steps`,
+      throw spentBeforeThrow(
+        new Error(
+          cause
+            ? `OpenRouter completion failed: ${cause} and returned no assistant text`
+            : `OpenRouter completion failed: model returned no assistant text after ${spec.modelCalls} steps`,
+        ),
+        assistants,
+        model.id,
       );
     }
     const reasoning = assistants
