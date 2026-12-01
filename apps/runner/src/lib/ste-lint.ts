@@ -581,13 +581,31 @@ export function lint(text: string | null | undefined, surface: string = "text"):
     });
   }
 
-  const semicolons = joined.match(SEMICOLONS) || [];
-  if (semicolons.length > 0) {
+  // The semicolon rule names the line it is in, and it does not
+  // count a heading. Every other rule carries the offending text,
+  // and the semicolon was the only one that did not: the polisher
+  // was told "1 occurrence(s)" and had to guess where. A heading is
+  // a label rather than a sentence — the same rule the dash check
+  // already follows — and "## TL;DR" carries the semicolon of the
+  // abbreviation it is ("too long; didn't read"). Counting it put
+  // every review at one drift the loop could never clear: the
+  // heading has to survive the rewrite, so the number never came
+  // down and the loop plateaued with the draft unpolished.
+  const semicolonLines = prose.filter((line) => {
+    if (/^#{1,6}\s/.test(line.trim())) return false;
+    return line.includes(";");
+  });
+  if (semicolonLines.length > 0) {
+    const semicolonCount = semicolonLines.reduce(
+      (n, line) => n + (line.match(SEMICOLONS) || []).length,
+      0,
+    );
     violations.push({
       kind: "semicolon",
       rule: "S15",
       weight: "hard",
-      count: semicolons.length,
+      count: semicolonCount,
+      preview: semicolonLines[0]!.trim().slice(0, 80),
       hint: "write two sentences or a list",
     });
   }

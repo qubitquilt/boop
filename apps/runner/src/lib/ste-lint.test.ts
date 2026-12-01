@@ -40,6 +40,31 @@ test("lint flags semicolons", () => {
   assert.ok(kinds.includes("semicolon"));
 });
 
+test("the semicolon violation names the line it is in", () => {
+  // Every other rule carries the offending text. The semicolon was
+  // the only one that did not, and the polisher had to guess where
+  // it was, so it could not fix one.
+  const r = lint("The first clause; the second clause.");
+  const semicolon = r.violations.find((v) => v.kind === "semicolon");
+  assert.ok(semicolon, "the semicolon must be flagged");
+  assert.equal(semicolon?.preview, "The first clause; the second clause.");
+  assert.equal(semicolon?.count, 1);
+});
+
+test("a heading is a label, not a sentence", () => {
+  // "## TL;DR" carries the semicolon of the abbreviation it is
+  // ("too long; didn't read"). Counting it put every review at one
+  // drift the loop could never clear: a heading has to survive the
+  // rewrite, so the count never came down and the loop plateaued
+  // with the draft unpolished.
+  const r = lint("## TL;DR\n\nThe audit found two follow-ups.");
+  assert.equal(
+    r.violations.filter((v) => v.kind === "semicolon").length,
+    0,
+    "the heading's semicolon is the abbreviation, not prose",
+  );
+});
+
 test("lint flags marketing adjectives", () => {
   const r = lint("This is a seamless and robust implementation.");
   const words = r.violations

@@ -19,6 +19,7 @@ import {
   _PLACEHOLDER_NARRATE_SUMMARY,
 } from "./experts.ts";
 import { parseReviewOutput } from "./openrouter.ts";
+import { countDrift, lint } from "./ste-lint.ts";
 import {
   buildPriorAdjudications,
   renderPriorAdjudicationsBlock,
@@ -1149,6 +1150,29 @@ test("placeholderNarrate: partial-failure summary explicitly says 'not an approv
     },
   );
   assert.match(placeholder.summary, /not an approval/i);
+});
+
+test("placeholderNarrate: the partial-failure summary is lint-clean", () => {
+  // The runner lints its own drafts, and the polisher cannot fix a
+  // table cell. A semicolon in the TL;DR and em dashes in the table
+  // row put every partial-failure review at two drift it could never
+  // clear, and the loop spent a polisher call proving it.
+  const placeholder = placeholderNarrate(
+    [],
+    "",
+    true,
+    {},
+    {
+      log: () => {},
+      failedExperts: [{ name: "scenario-walk", err: new Error("boom") }],
+    },
+  );
+  const report = lint(placeholder.summary, "narrate.summary");
+  assert.equal(
+    countDrift([report]),
+    0,
+    `the placeholder must ship lint-clean: ${JSON.stringify(report.violations)}`,
+  );
 });
 
 test("placeholderNarrate: empty failedExperts yields the clean approval path", () => {

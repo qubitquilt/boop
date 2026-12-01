@@ -63,7 +63,13 @@ export function formatViolations(report: LintReport[]): string {
           lines.push(`- [${where}] ${id}contraction: "${v.match}"`);
           break;
         case "semicolon":
-          lines.push(`- [${where}] ${id}semicolon: ${v.count} occurrence(s)`);
+          // The preview is the line the semicolon is in. Without it
+          // the polisher is told how many there are and nothing
+          // about where, and a semicolon in a heading is not
+          // something it can find by reading the prose.
+          lines.push(
+            `- [${where}] ${id}semicolon: ${v.count} occurrence(s)${v.preview ? `: "${v.preview}"` : ""}`,
+          );
           break;
         case "marketing-adjective":
           lines.push(`- [${where}] ${id}ai-word: "${v.match}"`);

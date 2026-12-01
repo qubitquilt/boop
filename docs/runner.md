@@ -2981,6 +2981,18 @@ inside a code span or a dash inside a URL is never drift. Table rows
 are prose and are linted; the sentence-length rule skips them because
 a cell's length is a layout fact.
 
+**A heading is a label, not a sentence.** The dash rule and the
+semicolon rule both skip heading lines. `## TL;DR` carries the
+semicolon of the abbreviation it is ("too long; didn't read"), and
+counting it put every review at one drift the loop could never clear:
+a heading has to survive the rewrite, so the count never came down
+and the loop plateaued with the draft unpolished.
+
+**Every violation names its line.** The polisher's list is the only
+place it learns what to fix, so a rule that reports a count and
+nothing else leaves it guessing. The semicolon rule now carries the
+line it is in, like the dash rule and the contraction rule do.
+
 The 80% calibration is deliberate. ASD-STE100 says 20 / 25 words and
 bans contractions in strict mode. This repo allows a two-word overrun
 (22 / 27) — upstream's own 80% column says "a few words over is

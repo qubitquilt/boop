@@ -1802,7 +1802,12 @@ const PARTIAL_FAILURE_NARRATE_SUMMARY = (
   return [
     "## TL;DR",
     "",
-    "The multi-expert review could not run to completion. The dispatched experts failed before producing findings; this is not an approval.",
+    // The runner lints its own drafts, and the polisher cannot fix
+    // a table cell — so the placeholder ships lint-clean. A
+    // semicolon here or an em dash in the table row put every
+    // partial-failure review at two drift it could never clear, and
+    // the loop spent a polisher call proving it.
+    "The multi-expert review could not run to completion. The dispatched experts failed before producing findings. This is not an approval.",
     "",
     "## Audit status",
     "",
@@ -1812,7 +1817,7 @@ const PARTIAL_FAILURE_NARRATE_SUMMARY = (
     "",
     "| Severity | Location | Issue |",
     "|----------|----------|-------|",
-    "| — | — | None — expert dispatch failed before any review. |",
+    "| n/a | n/a | None. Expert dispatch failed before any review. |",
     "",
     "## Recommended next step",
     "",
