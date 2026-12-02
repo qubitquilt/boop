@@ -222,6 +222,113 @@ test("runExperts with expertConcurrency 1 is the sequential run", async () => {
   }
 });
 
+test("runExperts dispatches a duplicate name once", async () => {
+  // The sequential dispatch skipped a name it had already
+  // completed. The pool has no such guard: a duplicate name runs
+  // the lens twice, the outcome map is keyed by name so the
+  // second run's findings are lost, and the snapshot's flat lists
+  // would carry both runs' rows.
+  const original = { ...EXPERT_POOL };
+  let calls = 0;
+  Object.assign(EXPERT_POOL, {
+    "dup-1": async () => {
+      calls += 1;
+      return {
+        findings: [
+          { id: "d1", expert: "dup-1", severity: "info", title: "D", body: "d" },
+        ],
+      };
+    },
+  });
+  try {
+    const { findings, freshRuns } = await runExperts(["dup-1", "dup-1"], {}, {}, {});
+    assert.equal(calls, 1, "the duplicate name ran the lens twice");
+    assert.equal(findings.length, 1, "the duplicate name double-counted the findings");
+    assert.deepEqual(freshRuns, ["dup-1"]);
+  } finally {
+    for (const k of Object.keys(EXPERT_POOL)) delete EXPERT_POOL[k];
+    Object.assign(EXPERT_POOL, original);
+  }
+});
+
+test("runExperts caps the expert call at the run's remaining budget", async () => {
+  // The expert calls set their own per-call timeout, so they never
+  // inherit the budget-tightened `deps.timeoutMs` the other stages
+  // read. Without a budget-aware ceiling the pool could start a
+  // 15-min call with three minutes left and be killed by the
+  // kubelet with nothing posted.
+  const calls: Array<{ opts?: Record<string, unknown> }> = [];
+  const deps = {
+    callOpenRouter: async (_prompt: string, opts: Record<string, unknown>) => {
+      calls.push({ opts });
+      return {
+        text: '{"findings": []}',
+        model: "test-model",
+        usage: { prompt_tokens: 0, completion_tokens: 0, cost: 0 },
+      };
+    },
+    fs: {
+      readFile: async () =>
+        "# test lens\nYou are a test expert. Return JSON {findings:[]}.",
+    },
+    postStatus: async () => {},
+    env: {},
+    log: () => {},
+    errlog: () => {},
+    // BOOP-455: 30 s of budget left. The expert's own ceiling is
+    // the 15-min default, so the budget is the tighter of the two.
+    runBudget: { startedAt: Date.now(), budgetMs: 30_000 },
+  };
+  const ctx = {
+    paths: { configSrc: "/tmp" },
+    openrouterModel: "test-model",
+  };
+  await runExperts(["silent-fallbacks"], ctx, deps, {});
+  assert.ok(calls.length > 0);
+  for (const call of calls) {
+    const timeout = call.opts?.timeoutMs as number;
+    assert.ok(timeout > 0, "the call lost its timeout");
+    assert.ok(
+      timeout <= 30_000,
+      `the call's timeout (${timeout}) was not bounded by the remaining budget`,
+    );
+  }
+});
+
+test("runExperts records an expert as not dispatched when the budget is spent", async () => {
+  // The budget is the run's wall clock. An expert that cannot be
+  // started inside it is recorded as not dispatched — the coverage
+  // gap names it, and the resume tooling can re-run it — rather
+  // than started and killed by the kubelet with nothing posted.
+  const original = { ...EXPERT_POOL };
+  let calls = 0;
+  Object.assign(EXPERT_POOL, {
+    "budget-1": async () => {
+      calls += 1;
+      return { findings: [] };
+    },
+  });
+  try {
+    const deps = {
+      log: () => {},
+      errlog: () => {},
+      // The budget is spent: it started a minute ago and had 30 s.
+      runBudget: { startedAt: Date.now() - 60_000, budgetMs: 30_000 },
+    };
+    const { findings, failed } = await runExperts(["budget-1"], {}, deps, {});
+    assert.equal(calls, 0, "the expert ran with no budget left");
+    assert.equal(findings.length, 0);
+    assert.equal(failed.length, 1);
+    assert.equal(failed[0]?.name, "budget-1");
+    const err = failed[0]?.err;
+    const message = err instanceof Error ? err.message : String(err);
+    assert.match(message, /budget was spent/);
+  } finally {
+    for (const k of Object.keys(EXPERT_POOL)) delete EXPERT_POOL[k];
+    Object.assign(EXPERT_POOL, original);
+  }
+});
+
 test("runExperts throws on an unknown expert name (registry guard)", async () => {
   // An unknown expert name is a programmer / config error
   // (the registry, the meta-reviewer's reDispatch list, or

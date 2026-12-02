@@ -126,8 +126,12 @@ Three pieces shape the multi-expert dispatch:
   else 10) through a bounded pool of `BOOP_EXPERT_CONCURRENCY`
   experts at a time (default 3). Each WAVE costs the slowest expert
   in it, not the sum of the wave: a panel of 3 is one wave, a panel
-  of 10 is four. Effort (1–3) is prompt emphasis in the
-  per-skill brief, never a token or wall-clock cap. On any
+  of 10 is four. The pool is budget-aware: every call is capped at
+  the run's remaining wall-clock budget (BOOP-455), and an expert
+  that cannot be started inside that budget is recorded as not
+  dispatched — the coverage gap names it. Effort (1–3) is prompt
+  emphasis in the per-skill brief, never a token or wall-clock cap.
+  On any
   classifier failure the run falls back to the resolved menu
   itself — the per-type pool (`pr_type_experts`) orders it first
   when the type is known, then the rest follow in catalog order —
@@ -1747,7 +1751,7 @@ receiver's `resolveJobDeadlineSecs` is the one deadline decision, so
 a 45-min re-review or a tenant override budgets the time the
 receiver actually granted.
 
-Three behaviors hang off it:
+Four behaviors hang off it:
 
 1. **Optional polish stages skip when the remaining budget is under
    their own worst case.** `remainingBudgetMs(state.runBudget)` is
@@ -1792,6 +1796,18 @@ Three behaviors hang off it:
    same resolver feeds the per-Job token's expiry and the admin
    run-log stream's fallback cap, so all three agree on the Job's
    wall clock.
+4. **The dispatch pool bounds its own calls.** The expert calls
+   set their own per-call timeout (the 15-min expert ceiling), so
+   they never inherit the tightened `deps.timeoutMs` — the pool
+   had no deadline signal at all, and a panel that outlived the
+   Job's deadline was killed by the kubelet with nothing posted.
+   The pool now caps every call at the time the run has left
+   (recomputed per call, so a wave that starts early still has the
+   budget ahead of it), and an expert that cannot be started
+   inside the budget is recorded as not dispatched rather than
+   started and killed. The coverage gap names it, so the author
+   sees which lens was skipped, and the resume tooling can re-run
+   it in a later attempt.
 
 No budget signal (the env var unset — local runs, an older receiver)
 means every stage runs and the ceiling stays at the default: the
@@ -4101,6 +4117,12 @@ exceeded X-min timeout")`, Job exits 1 (when the timeout hits a
   narrator renders the gaps as coverage caveats (QUB-1 confidence
   contract). A reviewer-level 413 cascade is also survivable via
   the dispatch snapshot (`expert-progress.json`).
+- **The run's wall-clock budget runs out mid-dispatch.** The pool
+  caps every expert call at the time the Job has left, and an
+  expert that cannot be started inside the budget is recorded as
+  not dispatched — the coverage gap names it, and the resume
+  tooling can re-run it. The review still posts: the reserve
+  covers narrate and the summary POST.
 - **Validator fails.** Fail-forward: every finding is confirmed
   with reason "validator unavailable"; the review still posts.
 - **Polisher repeatedly fails.** Two consecutive failed

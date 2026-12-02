@@ -65,6 +65,7 @@ import {
 import { defaultRankedForType } from "./classify.ts";
 import { renderChunkScope } from "./chunking.ts";
 import { DEFAULT_EXPERT_CONCURRENCY, DEFAULT_EXPERT_TIMEOUT_MS } from "./config.ts";
+import { MIN_CALL_CEILING_MS, remainingBudgetMs } from "./budget.ts";
 import { decideSeverities, screenUnparsedFindings } from "./decisions/backstops.ts";
 import type {
   Ctx,
@@ -208,7 +209,13 @@ export function makeCustomExpert(lens: CustomLens): ExpertFn {
     const walkthrough = shared.walkthrough || ctx.walkthrough || "";
     const brief = buildExpertBrief(name, walkthrough, shared.ranked);
     const userPrompt = buildExpertPrompt(name, ctx, deps, brief);
-    const EXPERT_TIMEOUT_MS = ctx.expertTimeoutMs || DEFAULT_EXPERT_TIMEOUT_MS;
+    const EXPERT_TIMEOUT_MS = Math.min(
+      ctx.expertTimeoutMs || DEFAULT_EXPERT_TIMEOUT_MS,
+      // BOOP-455: the run's remaining wall-clock budget bounds
+      // the call too — the pool sets `shared.callCeilingMs` to
+      // what the budget covers, and the tighter of the two wins.
+      shared.callCeilingMs ?? Number.POSITIVE_INFINITY,
+    );
     const callModelFn = deps.callOpenRouter || callModel;
     const expertTools = buildAgentTools(ctx, deps);
     const settings = ctx.agentSettings;
@@ -725,10 +732,18 @@ async function defaultExpert(
   // file reads + git diffs) doesn't hit the timeout. The env
   // override (BOOP_EXPERT_TIMEOUT_MS) wins when present;
   // loadConfig floors it at 1_000 ms so a fat-fingered value
-  // can't silently kill the run. The skill pool runs
-  // sequentially (for-await in runExperts), so wall time is
-  // bounded by the sum of all skill times.
-  const EXPERT_TIMEOUT_MS = ctx.expertTimeoutMs || DEFAULT_EXPERT_TIMEOUT_MS;
+  // can't silently kill the run.
+  //
+  // BOOP-455: the run's remaining wall-clock budget bounds the
+  // call too. The pool sets `shared.callCeilingMs` to what the
+  // budget covers; the tighter of the two wins, so a call can
+  // never outlive the Job's deadline and be killed by the kubelet
+  // with nothing posted. The pool runs the experts concurrently,
+  // so a wave costs the slowest expert in it, not the sum.
+  const EXPERT_TIMEOUT_MS = Math.min(
+    ctx.expertTimeoutMs || DEFAULT_EXPERT_TIMEOUT_MS,
+    shared.callCeilingMs ?? Number.POSITIVE_INFINITY,
+  );
   const callModelFn = deps.callOpenRouter || callModel;
   // BOOP-300: in a chunked review the diff tool is scoped to the
   // chunk's files, so the expert reads the chunk and not the whole
@@ -1103,6 +1118,16 @@ export async function runExperts(
   if (!Array.isArray(names) || names.length === 0) {
     return { findings: [], lensTelemetry: [], failed: [], freshRuns: [], freshFindings: [], freshTelemetry: [] };
   }
+  // A duplicate name would run the same lens twice and count its
+  // findings twice: the outcome map is keyed by name, so the
+  // second run overwrites the first (that run's findings are
+  // lost), and the snapshot's flat lists would carry both runs'
+  // rows. The sequential dispatch skipped a name it had already
+  // completed; the pool has no such guard, so the panel is
+  // deduped once, here, before anything else reads it. First
+  // occurrence wins, so the panel order stays the order the
+  // caller asked for.
+  const panel = [...new Set(names)];
   // Validate every name up-front. An unknown expert name is a
   // programmer / config error (the registry, the
   // meta-reviewer's reDispatch list, or the CLI got the
@@ -1119,7 +1144,7 @@ export async function runExperts(
   // to keep two maps in sync. Tenant custom skills (BOOP-30)
   // resolve through deps.expertOverrides instead of the pool,
   // so the seam counts as a valid name too.
-  for (const name of names) {
+  for (const name of panel) {
     if (
       !Object.prototype.hasOwnProperty.call(EXPERT_POOL, name) &&
       !Object.prototype.hasOwnProperty.call(deps.expertOverrides || {}, name)
@@ -1187,6 +1212,24 @@ export async function runExperts(
     ctx.expertConcurrency || DEFAULT_EXPERT_CONCURRENCY,
   );
 
+  // BOOP-455: the run's remaining wall-clock budget, when the
+  // receiver forwarded the Job's deadline. The expert calls set
+  // their own per-call timeout (the 15-min expert ceiling), so
+  // they never inherit the budget-tightened `deps.timeoutMs` the
+  // other stages read: the pool had no deadline signal at all,
+  // and a panel that outlived the Job's deadline was killed by
+  // the kubelet with nothing posted.
+  //
+  // Two things hang off it. Every call is capped at the time the
+  // run has left, so no call outlives the budget; and an expert
+  // that cannot be started inside the budget is recorded as not
+  // dispatched rather than started and killed. A run with no
+  // deadline signal (local runs, an older receiver) is unbounded,
+  // exactly as it was.
+  const runBudget = deps.runBudget;
+  const budgetRemainingMs = (): number =>
+    runBudget ? remainingBudgetMs(runBudget) : Number.POSITIVE_INFINITY;
+
   // Per-expert outcome, keyed by name. The panel order is the
   // assembly order; the completion order is only the order the
   // work happened to finish in.
@@ -1222,7 +1265,7 @@ export async function runExperts(
     const snapFailed: Array<{ name: string; err: unknown }> = [
       ...snapshot.failed,
     ];
-    for (const name of names) {
+    for (const name of panel) {
       const outcome = outcomes.get(name);
       if (!outcome) continue;
       if (outcome.findings.length > 0) {
@@ -1286,7 +1329,7 @@ export async function runExperts(
     return {
       completed: [
         ...snapshot.completed,
-        ...names.filter((n) => freshCompleted.has(n)),
+        ...panel.filter((n) => freshCompleted.has(n)),
       ],
       findings: snapFindings,
       findingsByExpert: snapByExpert,
@@ -1351,6 +1394,33 @@ export async function runExperts(
       );
       let expertFinished = false;
       try {
+        // BOOP-455: the ceiling for this call — what the run's
+        // remaining budget covers. Recomputed per call, not per
+        // panel: a wave that starts early still has the whole
+        // budget ahead of it, and a wave that starts late is
+        // bounded by what is left.
+        const remaining = budgetRemainingMs();
+        if (remaining < MIN_CALL_CEILING_MS) {
+          // Not dispatched: the budget is spent. The name is
+          // recorded as failed so the coverage gap names it (the
+          // narrator's TL;DR says which lens was skipped) and the
+          // resume tooling re-runs it in a later attempt. It is
+          // not a failure of the lens: nothing was asked of it.
+          const err = new Error(
+            "the run's wall-clock budget was spent before this expert started",
+          );
+          deps.log?.("expert", "not dispatched: the run budget is spent", {
+            expert: name,
+            remainingMs: Math.max(0, Math.round(remaining)),
+          });
+          outcomes.set(name, { name, status: "failed", err, findings: [] });
+          await queueSnapshot();
+          return;
+        }
+        const callShared: ExpertShared = {
+          ...shared,
+          callCeilingMs: Math.floor(remaining),
+        };
         // BOOP-65: each expert streams to its own
         // streams/<runId>/<expert-name>/ dir. Appended across
         // workflow retries and meta-review refine re-passes so
@@ -1358,7 +1428,7 @@ export async function runExperts(
         const result = await fn(
           ctx,
           withEventContext(withStreamSink(deps, name), expertSpan?.context),
-          shared,
+          callShared,
         );
         expertFinished = true;
         expertSpan?.transition("passed");
@@ -1409,7 +1479,7 @@ export async function runExperts(
         deps.log?.("expert", "completed", {
           expert: name,
           findings: expertFindings.length,
-          remaining: names.length - freshCompleted.size,
+          remaining: panel.length - freshCompleted.size,
         });
       } catch (err) {
         if (!expertFinished) expertSpan?.transition("failed");
@@ -1430,7 +1500,7 @@ export async function runExperts(
         deps.log?.("expert", "failed", {
           expert: name,
           err: String(err instanceof Error ? err.message : err),
-          remaining: names.length - freshCompleted.size,
+          remaining: panel.length - freshCompleted.size,
         });
       }
     } catch (err) {
@@ -1449,7 +1519,7 @@ export async function runExperts(
 
   // The pool: at most `concurrency` experts are in flight, and
   // the panel order is the order they start in.
-  await runPool(names, concurrency, runExpert);
+  await runPool(panel, concurrency, runExpert);
 
   // Assemble in panel order, not completion order, so the review
   // reads the same whichever expert finished first.
@@ -1462,7 +1532,7 @@ export async function runExperts(
   const freshRuns: string[] = [];
   const freshFindings: Finding[] = [];
   const freshTelemetry: LensTelemetry[] = [];
-  for (const name of names) {
+  for (const name of panel) {
     const outcome = outcomes.get(name);
     if (!outcome || outcome.status !== "ok") continue;
     freshRuns.push(name);
@@ -1484,11 +1554,11 @@ export async function runExperts(
     // The counts are the panel's, not the snapshot's: the failed
     // list carries the names a PRIOR attempt failed, and those may
     // not be in this panel at all.
-    const panelFailed = names.filter((n) =>
+    const panelFailed = panel.filter((n) =>
       failed.some((f) => f.name === n),
     ).length;
     deps.log?.("expert", "partial dispatch", {
-      succeeded: names.length - panelFailed,
+      succeeded: panel.length - panelFailed,
       failed: panelFailed,
       samples: failedSamples,
     });

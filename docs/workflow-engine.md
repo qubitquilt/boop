@@ -217,16 +217,18 @@ dispatch snapshot, not the state marker — see
   after the cap, the run posts whatever survived. A one-shot
   meta-review (single re-pass, no validator) remains only when
   `BOOP_VALIDATE_ENABLED=0`.
-- **Expert cost is variable.** The panel is 1..N experts (up to 10
-  from the classifier, or the tenant's configured default set).
-  The cost model per run: walkthrough + classifier (+ pr-narrative
-  in local mode) + N experts + validator + narrator + 0..N
-  polisher calls (+ any refine re-passes), every call bounded by
-  the layered stop conditions (`maxCost(0.5)`, `maxTokensUsed`
-  400k, step cap) and the per-call timeouts. The Dashboard data
-  layer will show the actual
-  cost per run; if it balloons, the operator can constrain the
-  orchestrator (cap N, or constrain the expert pool).
+- **Expert cost is variable.** The panel is 1..N experts: the
+  review-depth budget holds it at 10 and the tenant's tier quota
+  caps it further. The depth budget does not apply on the
+  soft-fail path, and there the tier quota alone caps the panel,
+  so the panel can run past 10. The cost model per run is
+  walkthrough + classifier (+ pr-narrative in local mode) + N
+  experts + validator + narrator + 0..N polisher calls (+ any
+  refine re-passes), every call bounded by the layered stop
+  conditions (`maxCost(0.5)`, `maxTokensUsed` 400k, step cap) and
+  the per-call timeouts. The Dashboard data layer will show the
+  actual cost per run; if it balloons, the operator can constrain
+  the orchestrator (cap N, or constrain the expert pool).
 
 ## What we are not picking, and why
 

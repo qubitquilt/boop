@@ -43,9 +43,9 @@ walk the catalog.
   (orientation) and the gathered findings (source material) below.
 - Applies a catalog of ~30 narrow review skills to the diff. Each
   skill is a reference document in `review/`; the classifier picks
-  up to 10 per review (or the tenant's tier quota, whichever is
-  lower) and the dispatched skills apply them. The narrator does not
-  re-walk them.
+  up to 10 per review under the review-depth budget, and the
+  tenant's tier quota caps the panel further. The dispatched skills
+  apply them. The narrator does not re-walk them.
 - Synthesizes findings with stable IDs (`B1`, `F1`, `O1`, …) numbered
   globally across the whole audit. The author can write `fix B1` in a
   commit message and trace it back.
@@ -90,9 +90,12 @@ The narrator sees the last step. The full pipeline:
 2. **Pick skills.** The classifier reads the full skill menu
    (name, effort, description — one line each) and ranks the
    skills this PR cannot be reviewed without.
-3. **Dispatch.** The top ranked skills (up to 10) run through a
-   bounded pool as independent LLM calls. Each one applies its
-   checklist to the change + the walkthrough and returns findings.
+3. **Dispatch.** The top ranked skills run through a bounded pool
+   as independent LLM calls. Each one applies its checklist to the
+   change + the walkthrough and returns findings. The review-depth
+   budget holds the panel at up to 10 lenses and the tenant's tier
+   quota caps it further; when the depth budget does not apply,
+   the tier quota alone caps the panel.
 4. **Gather.** Findings are de-duplicated by id.
 5. **Meta-review.** A bounded re-pass: if any expert's findings
    "stick out" (false positives, contradictions, missing
@@ -112,8 +115,8 @@ findings (source material). You do not re-walk the skill
 files; the dispatched skills applied them. The catalog is
 in `review/` — one markdown file per skill, frontmatter
 metadata (description, effort, bucket) at the top. The
-classifier picked the 3 most relevant skills for this PR;
-findings below came only from those.
+classifier picked the skills this PR cannot be reviewed
+without; findings below came only from those.
 
 Your synthesis rules:
 
@@ -731,8 +734,8 @@ serve different audiences.
 | `resources/output-format.md` | The LLM (and maintainers) | The structured block the runner parses. The LLM sees this content via the lens instruction; the file is the canonical reference. |
 | `resources/persona.md` | The LLM (and maintainers) | The curated pool of persona flourishes the narrator samples from. The LLM sees this content as the "Boop's bark" section. Curate by editing the file; do not put the persona phrases in `SKILL.md`. |
 
-The dispatched skills' files (up to 10 per review) are inlined
-into the narrate prompt alongside their findings; the
+The dispatched skills' files (the panel this run picked) are
+inlined into the narrate prompt alongside their findings; the
 single-LLM fallback inlines the whole catalog. The resource
 files are not inlined. They are the contract the maintainers
 hold against the skill authors and the prompt authors.

@@ -659,6 +659,77 @@ test("tightenCallCeiling leaves deps alone when there is no budget signal", () =
   assert.equal(deps.timeoutMs, undefined, "no budget signal → no tightening");
 });
 
+test("runStages stamps the budget on deps so the dispatch pool can bound its calls", async () => {
+  // The expert calls set their own per-call timeout (the 15-min
+  // expert ceiling), so they never inherit the budget-tightened
+  // `deps.timeoutMs` this file pins above. The dispatch pool needs
+  // the budget itself, and `deps` is how every stage reads the
+  // run's context.
+  const calls = { createComment: [] as unknown[], createReviewComment: [] as unknown[] };
+  const octokit = {
+    calls,
+    rest: {
+      issues: {
+        createComment: async (args: { body: string }) => {
+          calls.createComment.push(args);
+          return { data: { id: 1, body: args.body } };
+        },
+      },
+      pulls: {
+        createReviewComment: async (args: unknown) => {
+          calls.createReviewComment.push(args);
+          return { data: { id: 1 } };
+        },
+      },
+    },
+  };
+  const deps = recordingDeps({
+    postStatus: async () => {},
+    setOctokit: () => {},
+    cloneRepo: async () => {},
+  }) as Deps;
+  const ctx = { ...fakeCtx, jobDeadlineSecs: 1800 };
+  const state: Record<string, unknown> = {};
+  await runStages(
+    ctx,
+    deps,
+    {
+      makeOctokit: () => octokit,
+      classify: async () => ({ type: "feature", confidence: "high" }),
+      pickExperts: () => ["stub-expert"],
+      runExperts: async () => [
+        {
+          id: "f1",
+          expert: "stub-expert",
+          severity: "follow-up",
+          title: "A finding",
+          body: "This body carries more than five words.",
+          path: "src/a.ts",
+          line: 1,
+        },
+      ],
+      gather: (f) => f,
+      metaReview: async () => ({ reDispatch: [] }),
+      adversaryPass: async (findings) => ({
+        verdicts: findings.map((f) => ({ findingId: f.id, verdict: "confirmed" })),
+        aiGenerated: false,
+        dropThreshold: 0.4,
+        ran: true,
+      }),
+      adversaryTrapPass: async () => ({ traps: [], suppressed: 0, ran: true }),
+      runSteLint: async (review) => ({ review, iterations: 0, finalDrift: 0, telemetry: [] }),
+      runNarrator: async () => fakeReview(),
+    },
+    state,
+  );
+  assert.ok(deps.runBudget, "the budget must reach the dispatch through deps");
+  assert.equal(
+    deps.runBudget.budgetMs,
+    1800 * 1000 - REVIEW_BUDGET_RESERVE_MS,
+    "the stamped budget is the deadline minus the reserve",
+  );
+});
+
 // --- the exit-criterion harness ---------------------------------------------
 
 test("a budget-pressured run skips polish and still posts the summary (BOOP-455)", async () => {

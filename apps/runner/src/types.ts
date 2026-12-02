@@ -590,6 +590,16 @@ export type Deps = {
   // ctx.runnerCallTimeoutMs in index.ts.
   stepCap?: number;
   timeoutMs?: number;
+  // BOOP-455: the run's wall-clock budget — the same value
+  // `state.runBudget` carries. `runStages` stamps it here so the
+  // dispatch pool can bound its own calls by the time the Job has
+  // left: the expert calls set their own per-call timeout (the
+  // 15-min expert ceiling) and so never inherit the
+  // budget-tightened `deps.timeoutMs` the other stages read.
+  // Unset when the receiver forwarded no deadline (local runs, an
+  // older receiver): the dispatch then runs unbounded, as it
+  // always did.
+  runBudget?: RunBudget;
   // Walkthrough model override. Production uses ctx.openrouterModel;
   // an operator can force a specific model for the walkthrough via
   // this dep.
@@ -1712,6 +1722,12 @@ export type ExpertShared = {
   // the prompt can say which chunk this is.
   chunkIndex?: number;
   chunkCount?: number;
+  // BOOP-455: the ceiling for THIS expert's SDK call, in ms. The
+  // dispatch pool sets it to what the run's remaining wall-clock
+  // budget covers, and the expert takes the smaller of it and its
+  // own timeout. Unset means no budget bound (a run with no
+  // deadline signal).
+  callCeilingMs?: number;
 };
 
 // Validator verdict per finding. Produced by the meta-review
