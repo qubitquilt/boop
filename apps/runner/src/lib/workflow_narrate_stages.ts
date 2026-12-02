@@ -32,6 +32,7 @@ import {
   unreadReviewedPaths,
 } from "./reading_coverage.ts";
 import { withStreamSink } from "./streams.ts";
+import { lensContributed } from "./lens_telemetry.ts";
 import { affectedTestsMessage, availableTestsMessage } from "./setup.ts";
 import { applyIgnoredSignal } from "./prior_findings.ts";
 import { checkAttribution } from "./decisions/new.ts";
@@ -52,13 +53,16 @@ function applyDegradedReviewPresentation(state: State, ctx: Ctx): void {
   if (!state.classifierDegraded || !state.review) return;
   if (state.review.summary) {
     const panel = (state.lensTelemetry || [])
+      // A failed attempt's spend row is not a lens that ran; its
+      // name reaches the TL;DR through the failed-expert gaps.
+      .filter(lensContributed)
       .map((l) => l.lens)
       .filter(Boolean);
     const tier = ctx.skillsTier ? ` (${ctx.skillsTier})` : "";
     const note =
       `\n\n---\n\n> Classification was unavailable for this run.` +
       ` The review used the tier default skill set${tier}` +
-      ` (${panel.join(", ") || "none dispatched"}) instead of a PR-type tailored panel.`;
+      ` (${panel.join(", ") || "none contributed"}) instead of a PR-type tailored panel.`;
     state.review = {
       ...state.review,
       summary: `${state.review.summary}${note}`,
@@ -247,10 +251,16 @@ async function prepareNarrateReview(
   // run: classify aborted, the panel collapsed, and the
   // summary still posted confidence "high").
   if (state.classifierDegraded) {
-    const panel = (state.lensTelemetry || []).map((l) => l.lens).filter(Boolean).join(", ");
+    const panel = (state.lensTelemetry || [])
+      // A failed attempt's spend row is not a lens that ran; its
+      // name reaches the TL;DR through the failed-expert gaps.
+      .filter(lensContributed)
+      .map((l) => l.lens)
+      .filter(Boolean)
+      .join(", ");
     coverageGaps.push(
       `classifier failed; the review ran the fallback expert panel` +
-        ` (${panel || "none dispatched"}) — deeper lenses did not run`,
+        ` (${panel || "none contributed"}) — deeper lenses did not run`,
     );
   }
   // Mirror the computed gaps on state so the artifact writer

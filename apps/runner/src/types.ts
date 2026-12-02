@@ -1657,6 +1657,15 @@ export type LensTelemetry = {
   cacheWriteTokens: number;
   costUsd: number;
   stepCount: number;
+  /**
+   * True when the row records a failed attempt's spend: the session
+   * ran, spent, and threw before it returned an answer (callAgent
+   * stamps what the session spent on the error it throws — a
+   * provider error, or a run that ended without an answer). The cost
+   * is real, so the cost tables include the row; a consumer that
+   * means "this lens contributed to the review" must exclude it.
+   */
+  failed?: boolean;
 };
 
 // Prior-finding status vocabulary. The runner's

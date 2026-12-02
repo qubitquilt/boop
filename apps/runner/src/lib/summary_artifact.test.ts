@@ -89,6 +89,26 @@ test("buildSummaryArtifact assembles the run's computed facts", async () => {
   assert.deepEqual(su.failed_experts, [{ name: "security", err: "5xx" }]);
 });
 
+test("a failed attempt's spend row does not count as a lens that ran", async () => {
+  // The failed expert's cost lands in lensTelemetry marked failed.
+  // The run list means "contributed to the review" — the failed
+  // list carries the expert that did not.
+  const state = {
+    lensTelemetry: [
+      { lens: "economy" },
+      { lens: "scenario-walk", failed: true },
+    ],
+    dispatchedExperts: ["economy", "scenario-walk"],
+    failedExperts: [{ name: "scenario-walk", err: new Error("no assistant text") }],
+  };
+  const su = await buildSummaryArtifact(state as never, makeCtx(), makeDeps());
+  assert.deepEqual(su.lenses, {
+    run: ["economy"],
+    failed: ["scenario-walk"],
+    skipped: [],
+  });
+});
+
 test("buildSummaryArtifact populates files_touched with a production-shaped config (BOOP-396)", async () => {
   const calls: string[][] = [];
   const deps = makeDeps({

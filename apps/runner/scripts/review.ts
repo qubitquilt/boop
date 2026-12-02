@@ -69,6 +69,7 @@ import { buildOrchestratorLensRow, run } from "../src/index.ts";
 import { stripTrailingChars } from "../src/lib/strings.ts";
 import { loadConfig } from "../src/lib/config.ts";
 import { REVIEW_CLONE_DEPTH } from "../src/lib/git.ts";
+import { lensContributed } from "../src/lib/lens_telemetry.ts";
 import {
   findingsLedgerPath,
   parseRunIndexRows,
@@ -1610,11 +1611,14 @@ async function countExpertsForIndex(
     const recovered = (name: string): boolean => {
       const bucket = findingsByExpert[name];
       if (Array.isArray(bucket) && bucket.length > 0) return true;
+      // A row marked failed records a failed attempt's spend, not a
+      // recovery — it must not clear the failure it belongs to.
       return lensTelemetry.some(
         (t) =>
           t &&
           typeof t === "object" &&
-          (t as { lens?: unknown }).lens === name,
+          (t as { lens?: unknown }).lens === name &&
+          lensContributed(t as { failed?: unknown }),
       );
     };
     const failedNames = new Set(

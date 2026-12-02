@@ -274,11 +274,32 @@ test("checklistUpdatesForStage: dispatch names the lenses that ran", () => {
       { lens: "naming-clarity" },
       { lens: "assertion-intent" },
     ],
+    findings: [
+      { expert: "cross-module-coupling" },
+      { expert: "naming-clarity" },
+      { expert: "assertion-intent" },
+    ],
     failedExperts: [],
   }, "dispatch");
   assert.deepEqual(bothRan.lenses, {
     state: "done",
     detail: "cross-module-coupling, naming-clarity, assertion-intent",
+  });
+
+  // A lens that completed and returned nothing is named, not
+  // silently folded into the panel list: silence would read the
+  // same as a contribution.
+  const silent = checklistUpdatesForStage(fakeCtx, {
+    lensTelemetry: [
+      { lens: "cross-module-coupling" },
+      { lens: "naming-clarity" },
+    ],
+    findings: [{ expert: "cross-module-coupling" }],
+    failedExperts: [],
+  }, "dispatch");
+  assert.deepEqual(silent.lenses, {
+    state: "done",
+    detail: "cross-module-coupling, naming-clarity · naming-clarity returned no findings",
   });
 
   // No skill dispatched at all → a stated skip.
@@ -298,9 +319,46 @@ test("checklistUpdatesForStage: dispatch names the lenses that ran", () => {
   // A failed expert alongside successes names both facts.
   const partial = checklistUpdatesForStage(fakeCtx, {
     lensTelemetry: [{ lens: "cross-module-coupling" }, { lens: "assertion-intent" }],
+    findings: [
+      { expert: "cross-module-coupling" },
+      { expert: "assertion-intent" },
+    ],
     failedExperts: [{ name: "silent-fallbacks", err: new Error("boom") }],
   }, "dispatch");
   assert.deepEqual(partial.lenses, {
+    state: "done",
+    detail: "cross-module-coupling, assertion-intent · 1 failed",
+  });
+
+  // A failed expert's spend row (marked failed) is not a lens that
+  // ran: it stays out of the names and rides the failed count.
+  const failedRow = checklistUpdatesForStage(fakeCtx, {
+    lensTelemetry: [
+      { lens: "cross-module-coupling", failed: true },
+      { lens: "assertion-intent" },
+    ],
+    findings: [{ expert: "assertion-intent" }],
+    failedExperts: [{ name: "cross-module-coupling", err: new Error("boom") }],
+  }, "dispatch");
+  assert.deepEqual(failedRow.lenses, {
+    state: "done",
+    detail: "assertion-intent · 1 failed",
+  });
+
+  // A lens that failed one attempt and ran another contributed: the
+  // merged row is not marked failed, so the lens stays on the list
+  // even though the failed count still names the failed attempt.
+  // The rule is the row's mark, the same one the summary artifact's
+  // run list uses.
+  const recovered = checklistUpdatesForStage(fakeCtx, {
+    lensTelemetry: [
+      { lens: "cross-module-coupling" },
+      { lens: "assertion-intent" },
+    ],
+    findings: [{ expert: "cross-module-coupling" }, { expert: "assertion-intent" }],
+    failedExperts: [{ name: "cross-module-coupling", err: new Error("boom") }],
+  }, "dispatch");
+  assert.deepEqual(recovered.lenses, {
     state: "done",
     detail: "cross-module-coupling, assertion-intent · 1 failed",
   });

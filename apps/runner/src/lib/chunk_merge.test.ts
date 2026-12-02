@@ -174,9 +174,9 @@ test("the effort is the largest any chunk estimated and the time is the sum", ()
 });
 
 test("the lens telemetry of one lens is summed into one row", () => {
-  // The receiver's lens_telemetry table is UNIQUE(run_id, lens):
-  // two rows for the same lens break the POST, so the chunks'
-  // usage has to arrive as one row.
+  // The receiver's lens_telemetry table is UNIQUE(run_id, lens,
+  // stage): two rows for the same lens at the same stage break the
+  // POST, so the chunks' usage has to arrive as one row.
   const merged = mergeChunkOutcomes([
     ok({ telemetry: [telemetry("correctness", 0.5, 100)] }),
     ok({ chunk: chunk(1, "b.ts"), telemetry: [telemetry("correctness", 0.25, 50)] }),
@@ -185,6 +185,26 @@ test("the lens telemetry of one lens is summed into one row", () => {
   assert.equal(merged.telemetry[0]!.inputTokens, 150);
   assert.equal(merged.telemetry[0]!.costUsd, 0.75);
   assert.equal(merged.telemetry[0]!.stepCount, 2);
+});
+
+test("a failed chunk's spend row unmarks itself when another chunk ran the lens", () => {
+  // A lens that failed in one chunk and ran in another contributed
+  // to the review: the merged row must not stay marked failed, or
+  // the summary's "lenses that ran" list would drop it.
+  const failedRow = { ...telemetry("correctness", 0.1, 20), failed: true };
+  const merged = mergeChunkOutcomes([
+    ok({ telemetry: [failedRow] }),
+    ok({ chunk: chunk(1, "b.ts"), telemetry: [telemetry("correctness", 0.25, 50)] }),
+  ]);
+  assert.equal(merged.telemetry.length, 1);
+  assert.notEqual(merged.telemetry[0]!.failed, true);
+  assert.equal(merged.telemetry[0]!.costUsd, 0.35);
+  // Both chunks failing keeps the mark: nothing ran.
+  const bothFailed = mergeChunkOutcomes([
+    ok({ telemetry: [{ ...telemetry("correctness", 0.1, 20), failed: true }] }),
+    ok({ chunk: chunk(1, "b.ts"), telemetry: [{ ...telemetry("correctness", 0.2, 30), failed: true }] }),
+  ]);
+  assert.equal(bothFailed.telemetry[0]!.failed, true);
 });
 
 test("a failed chunk is reported, never dropped", () => {
