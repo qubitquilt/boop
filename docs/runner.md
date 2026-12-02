@@ -4196,7 +4196,10 @@ exceeded X-min timeout")`, Job exits 1 (when the timeout hits a
   which is what the receiver's `UNIQUE(run_id, lens, stage)`
   constraint requires; consumers that mean "this lens contributed"
   (the summary artifact's `run` list, the checklist's lens list, the
-  degraded-classifier panel) exclude failed rows.
+  degraded coverage gap and the summary's tier-default footer)
+  exclude failed rows. The rule has one name — `lensContributed` in
+  `apps/runner/src/lib/lens_telemetry.ts` — and every such site
+  reads it, so a new site cannot forget it.
 - **The run's wall-clock budget runs out mid-dispatch.** The pool
   caps every expert call at the time the Job has left, and an
   expert that cannot be started inside the budget is recorded as

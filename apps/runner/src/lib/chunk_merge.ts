@@ -18,6 +18,7 @@
 
 import { SEVERITY_ORDER, type Finding, type LensTelemetry } from "../types.ts";
 import type { ReviewChunk } from "./chunking.ts";
+import { sumTelemetryInto } from "./lens_telemetry.ts";
 
 /** The confidence vocabulary a review carries. */
 export type ReviewConfidence = "high" | "medium" | "low";
@@ -200,20 +201,9 @@ export function mergeChunkOutcomes(outcomes: readonly ChunkOutcome[]): MergedChu
         telemetry.set(row.lens, { ...row });
         continue;
       }
-      // The receiver's lens_telemetry table is UNIQUE(run_id,
-      // lens, stage): two rows for one lens at one stage break
-      // the POST. The chunks ran the same lens at the same stage,
-      // so their usage is summed into one row.
-      existing.inputTokens += row.inputTokens || 0;
-      existing.outputTokens += row.outputTokens || 0;
-      existing.reasoningTokens += row.reasoningTokens || 0;
-      existing.cacheReadTokens += row.cacheReadTokens || 0;
-      existing.cacheWriteTokens += row.cacheWriteTokens || 0;
-      existing.costUsd += row.costUsd || 0;
-      existing.stepCount += row.stepCount || 0;
-      // A lens that failed in one chunk and ran in another
-      // contributed; only a lens every attempt failed stays marked.
-      existing.failed = existing.failed === true && row.failed === true;
+      // The chunks ran the same lens at the same stage, so their
+      // usage is summed into one row.
+      sumTelemetryInto(existing, row);
     }
     for (const name of outcome.failedExperts || []) {
       if (!failedExperts.some((f) => f.name === name)) {

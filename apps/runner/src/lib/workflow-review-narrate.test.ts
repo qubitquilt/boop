@@ -174,6 +174,50 @@ test("BOOP-342: a degraded classification adds a visible footer to the summary",
   assert.equal(state.review.confidence, "medium");
 });
 
+test("BOOP-342: the degraded note names the lenses that contributed, not the ones that failed", async () => {
+  // The degraded note lists the panel that ran. A failed attempt's
+  // spend row is not a lens that ran: the session died before it
+  // answered, and the failed lens is named through the failed-expert
+  // gap instead. The note and its sibling coverage gap must agree.
+  const deps = recordingDeps();
+  const state = {
+    passed: [],
+    sub: {},
+    _subWorkflowOf: "sniff",
+    providerApiKey: "fake",
+    walkthrough: "(walkthrough unavailable — experts are reading the diff directly)",
+    findings: [],
+  };
+  const telemetry = canon5Telemetry();
+  await runSubWorkflow(
+    REVIEW_SUB_STAGES,
+    { ...fakeCtx },
+    deps,
+    {
+      classify: async () => ({ type: "unknown", confidence: "low", degraded: true }),
+      runExperts: async () => ({
+        findings: [],
+        lensTelemetry: [
+          { ...telemetry[0]!, failed: true },
+          telemetry[1]!,
+          telemetry[2]!,
+        ],
+        failed: [{ name: telemetry[0]!.lens, err: new Error("boom") }],
+      }),
+    },
+    state,
+  );
+  const summary = String(state.review.summary);
+  const note = summary.slice(summary.indexOf("The review used the tier default skill set"));
+  assert.ok(note, "the degraded note must be on the summary");
+  assert.match(note, /cross-module-coupling/);
+  assert.doesNotMatch(
+    note,
+    new RegExp(telemetry[0]!.lens),
+    "a failed attempt's spend row is not a lens that ran",
+  );
+});
+
 test("BOOP-342: an empty dispatch posts the partial-failure narrative, not a clean pass", async () => {
   const deps = recordingDeps();
   const state = {

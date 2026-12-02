@@ -3,6 +3,7 @@ import { verdictKey } from "./workflow_state.ts";
 import { updateStatusChecklist } from "./github.ts";
 import { shortSha } from "./security.ts";
 import type { ChecklistUpdates } from "./checklist.ts";
+import { lensContributed } from "./lens_telemetry.ts";
 import type { Ctx, Deps, Stage, State } from "../types.ts";
 
 export async function recordStageVerdict(
@@ -234,12 +235,8 @@ function dispatchChecklistUpdate(state: State): ChecklistUpdates {
   const failedCount = (state.failedExperts || []).length;
   const ran = (state.lensTelemetry || [])
     // A failed attempt's spend row is on this list too; the lens
-    // did not run, and the failed count below says so. The mark on
-    // the row is the rule, the same one the summary artifact's run
-    // list and the degraded-classifier panel use: a lens that
-    // failed one attempt and ran another contributed, so it stays on
-    // the list.
-    .filter((l) => l.failed !== true)
+    // did not run, and the failed count below says so.
+    .filter(lensContributed)
     .map((l) => l.lens)
     .filter(Boolean);
   if (ran.length === 0) {

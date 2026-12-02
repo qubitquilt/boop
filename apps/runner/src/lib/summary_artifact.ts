@@ -15,6 +15,7 @@
 
 import type { Ctx, Deps, State } from "../types.ts";
 import { scopeDepsFrom, scopeForRun } from "./diff_scope.ts";
+import { lensContributed } from "./lens_telemetry.ts";
 import type { SummaryLintReport } from "./summary_lint.ts";
 
 export type SummaryArtifact = {
@@ -73,7 +74,7 @@ export async function buildSummaryArtifact(
     if (row.lens.startsWith("decisions:")) continue;
     // A failed attempt's spend row is not a lens that ran; the
     // failed list carries it.
-    if (row.failed === true) continue;
+    if (!lensContributed(row)) continue;
     if (!run.includes(row.lens)) run.push(row.lens);
   }
   const failed = (state.failedExperts || []).map((f) => f.name);

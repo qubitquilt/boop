@@ -69,6 +69,7 @@ import { buildOrchestratorLensRow, run } from "../src/index.ts";
 import { stripTrailingChars } from "../src/lib/strings.ts";
 import { loadConfig } from "../src/lib/config.ts";
 import { REVIEW_CLONE_DEPTH } from "../src/lib/git.ts";
+import { lensContributed } from "../src/lib/lens_telemetry.ts";
 import {
   findingsLedgerPath,
   parseRunIndexRows,
@@ -1617,7 +1618,7 @@ async function countExpertsForIndex(
           t &&
           typeof t === "object" &&
           (t as { lens?: unknown }).lens === name &&
-          (t as { failed?: unknown }).failed !== true,
+          lensContributed(t as { failed?: unknown }),
       );
     };
     const failedNames = new Set(

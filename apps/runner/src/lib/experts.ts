@@ -66,6 +66,7 @@ import { defaultRankedForType } from "./classify.ts";
 import { renderChunkScope } from "./chunking.ts";
 import { DEFAULT_EXPERT_CONCURRENCY, DEFAULT_EXPERT_TIMEOUT_MS } from "./config.ts";
 import { MIN_CALL_CEILING_MS, remainingBudgetMs } from "./budget.ts";
+import { lensContributed, sumTelemetryInto } from "./lens_telemetry.ts";
 import { decideSeverities, screenUnparsedFindings } from "./decisions/backstops.ts";
 import type {
   Ctx,
@@ -1084,14 +1085,7 @@ function foldLensRows(rows: readonly LensTelemetry[]): LensTelemetry[] {
       byLens.set(row.lens, { ...row });
       continue;
     }
-    existing.inputTokens += row.inputTokens || 0;
-    existing.outputTokens += row.outputTokens || 0;
-    existing.reasoningTokens += row.reasoningTokens || 0;
-    existing.cacheReadTokens += row.cacheReadTokens || 0;
-    existing.cacheWriteTokens += row.cacheWriteTokens || 0;
-    existing.costUsd += row.costUsd || 0;
-    existing.stepCount += row.stepCount || 0;
-    existing.failed = existing.failed === true && row.failed === true;
+    sumTelemetryInto(existing, row);
   }
   return [...byLens.values()];
 }
@@ -1375,7 +1369,7 @@ export async function runExperts(
         // recovery — it must not clear the entry it belongs to.
         const recovered =
           (snapByExpert[name] || []).length > 0 ||
-          snapTelemetry.some((t) => t.lens === name && t.failed !== true);
+          snapTelemetry.some((t) => t.lens === name && lensContributed(t));
         if (recovered) {
           const stale = snapFailed.findIndex((f) => f.name === name);
           if (stale >= 0) snapFailed.splice(stale, 1);
@@ -1425,7 +1419,7 @@ export async function runExperts(
         const resumedFindingCount = (findingsByExpert[name] || []).length;
         const recovered =
           resumedFindingCount > 0 ||
-          lensTelemetry.some((t) => t.lens === name && t.failed !== true);
+          lensTelemetry.some((t) => t.lens === name && lensContributed(t));
         deps.log?.("expert", `${name} resumed from snapshot`, {
           expert: name,
           snapshotCompleted: snapshot.completed.length,
