@@ -57,7 +57,7 @@ import { callerView, type CallersStatus } from "./tokenade_callers.ts";
 import { FLAG_CODE_HISTORY, isEnabled } from "./flags.ts";
 import { stripLeadingChars, stripTrailingChars } from "./strings.ts";
 import { buildReadLearningsTool } from "./learnings_tools.ts";
-import { markAllRead, markPathOpened, markPathRead } from "./reading_coverage.ts";
+import { markAllRead, markPathOpened, markPathRead, markPathReadRange } from "./reading_coverage.ts";
 import { deniedFixPathReason } from "./autofix_select.ts";
 import { isWrappedToolExecution } from "./tool_capture_context.ts";
 import type { ArtifactsRuntime } from "./artifacts.ts";
@@ -462,21 +462,42 @@ async function runCommand(
     stderr = String(out?.stderr || "").slice(0, maxBuffer);
     exitCode = typeof out?.exitCode === "number" ? out.exitCode : 0;
   } catch (err) {
-    const e = err as { code?: string | number; name?: string; killed?: boolean; signal?: string; stderr?: unknown; message?: unknown };
+    const e = err as {
+      code?: string | number;
+      name?: string;
+      killed?: boolean;
+      signal?: string;
+      stdout?: unknown;
+      stderr?: unknown;
+      message?: unknown;
+    };
     errorName = String(e?.code || e?.name || "error");
-    // The child's own stderr is the only thing that says WHY the
+    // The child's own output is the only thing that says WHY the
     // command failed. When the child wrote nothing, Node's message
     // ("Command failed: <cmd>") is what used to reach the model,
     // and it says nothing: a model that cannot tell "the toolchain
     // is missing here" from "the test failed" has no next move and
     // stops. Say what actually happened.
+    //
+    // Both streams come back on the rejection, and both used to be
+    // dropped except stderr. A failing test suite writes its
+    // failure to STDOUT (vitest, pytest, tsc all do), so reading
+    // only stderr threw away the diagnostics that were right there
+    // — and the message then claimed the command wrote no output
+    // at all. The message is worded from what both streams held.
+    const childStdout = String(e?.stdout || "");
     const childStderr = String(e?.stderr || "");
+    if (childStdout.trim()) {
+      stdout = childStdout.slice(0, maxBuffer);
+    }
     if (childStderr.trim()) {
       stderr = childStderr.slice(0, maxBuffer);
     } else if (typeof e?.code === "number") {
-      stderr = `command exited with code ${e.code} and wrote no output to stdout or stderr`;
+      stderr = childStdout.trim()
+        ? `command exited with code ${e.code} and wrote its output to stdout`
+        : `command exited with code ${e.code} and wrote no output to stdout or stderr`;
     } else {
-      stderr = String(stderr || e?.message || err).slice(0, maxBuffer);
+      stderr = String(e?.message || err).slice(0, maxBuffer);
     }
     if (e?.code === "ENOENT") {
       errorName = "command_not_found";
@@ -505,6 +526,16 @@ async function runCommand(
     stdoutBytes: stdout.length,
     stderrBytes: stderr.length,
   };
+}
+
+/**
+ * The character offset a read started at.
+ *
+ * A recording made before the paging change carries no offset: it
+ * was a whole-file read, and it starts at the first byte.
+ */
+function readOffsetOf(out: { offset?: number }): number {
+  return typeof out.offset === "number" ? out.offset : 0;
 }
 
 async function readRepoFile(
@@ -623,14 +654,20 @@ async function runGitDiff(
       // budget goes with them. Return the file index instead: one
       // call tells the model which files changed, and it can ask
       // for the paths it cares about.
-      const stat = await runGitDiffStat(execFile, repoDir, range, scope);
+      const stat = await runGitDiffStat(execFile, repoDir, range, scope, p);
       return {
         diff: stat,
         truncated: true,
         totalBytes: 0,
         error:
           `the diff for this range is larger than the ${caps.outputCapBytes} byte cap; ` +
-          "the changed-file list is below, ask again with a path",
+          // The index is a courtesy, and it can fail on its own (a
+          // git error, or an index that overflows its own cap). An
+          // error that promises a list that is not there sends the
+          // model looking for one.
+          (stat.trim().length > 0
+            ? "the changed-file list is below, ask again with a path"
+            : "the changed-file list could not be produced, ask again with a path"),
         errorName: "diff_too_large",
       };
     }
@@ -649,14 +686,24 @@ async function runGitDiff(
 // It is the cheap map of a change set — a few KB for a 35-file
 // diff — and it is what the model needs when the full diff does
 // not fit the cap.
+//
+// The index answers the question the model asked. A path-scoped
+// diff overflows because that one path is huge, and the index for
+// the whole chunk would be a circular answer to "show me this
+// path" — so the requested path scopes the index too.
 async function runGitDiffStat(
   execFile: ExecFileLike,
   repoDir: string,
   range: string,
   scope: readonly string[] | null | undefined,
+  requested: string | null | undefined,
 ): Promise<string> {
   const args: string[] = ["diff", "--stat", range];
-  const paths = scopePaths(scope, null);
+  // The chunk scope narrows to the requested path when the model
+  // named one; without a scope the requested path is the whole
+  // narrowing.
+  const scoped = scopePaths(scope, requested);
+  const paths = scoped === null ? (requested ? [requested] : null) : scoped;
   if (paths && paths.length > 0) {
     for (const path of paths) resolveInsideRepo(repoDir, path);
     args.push("--", ...paths);
@@ -1087,7 +1134,15 @@ export function buildAgentTools(
           );
           if (deps.readCoverage) {
             markPathOpened(deps.readCoverage, p, repoDir);
-            if (!out.truncated) markPathRead(deps.readCoverage, p, repoDir);
+            const start = readOffsetOf(out);
+            markPathReadRange(
+              deps.readCoverage,
+              p,
+              repoDir,
+              start,
+              start + out.content.length,
+              out.totalBytes,
+            );
           }
           return out;
         }
@@ -1107,11 +1162,18 @@ export function buildAgentTools(
           // beginning and worked from that. The trust rule asks that
           // question, and a clipped read answers it.
           markPathOpened(deps.readCoverage, p, repoDir);
-          // A clipped read did not show the model the whole file; do
-          // not grant coverage for bytes it never saw.
-          if (!out.truncated) {
-            markPathRead(deps.readCoverage, p, repoDir);
-          }
+          // A clipped read did not show the model the whole file, and
+          // neither did a read that started past its first byte. The
+          // grant follows the pages the model actually saw: coverage
+          // when they cover the file end to end, an open otherwise.
+          markPathReadRange(
+            deps.readCoverage,
+            p,
+            repoDir,
+            out.offset,
+            out.offset + out.content.length,
+            out.totalBytes,
+          );
         }
         return out;
       },

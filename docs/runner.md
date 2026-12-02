@@ -780,11 +780,13 @@ for `apex`.
 ### Reading coverage (BOOP-308)
 
 The select stage creates a per-run read tracker. The agent tools mark
-it as they read: `read_file` covers one path, `git_diff` with a path
-covers that path, and a whole-range `git_diff` covers every selected
-file. `run_command` can read files too, but its file access is not
-observable without a syscall trace, so coverage is best-effort and the
-nudge says so.
+it as they read: `read_file` covers one path once the pages it
+returned cover that path end to end — a read that started past the
+file's first byte opened the file, it did not read it — `git_diff`
+with a path covers that path, and a whole-range `git_diff` covers
+every selected file. `run_command` can read files too, but its file
+access is not observable without a syscall trace, so coverage is
+best-effort and the nudge says so.
 
 At narrate — the run's one post — the runner computes the selected
 paths no read tool touched. Generated files are exempt, so a repo that
@@ -805,23 +807,29 @@ to a shell command, and the step budget goes with it.
 - **`read_file`** caps at 20,000 characters. A larger file is read in
   pages: the first call returns the first page with `nextOffset`, and
   the model calls again with that offset. `limit` asks for a smaller
-  page. Before the paging, a file over the cap was readable up to its
-  first page and no further, so the model grepped for what it needed
-  instead of reading it.
+  page, and `offset` and `limit` can be combined. Before the paging, a
+  file over the cap was readable up to its first page and no further,
+  so the model grepped for what it needed instead of reading it.
 - **`git_diff`** caps at 50,000 bytes. A diff over the cap returns the
-  changed-file list (`git diff --stat`), `truncated: true` and
-  `errorName: "diff_too_large"`, and the model asks again with a
-  path. An empty diff reads as "this range has no changes", and a
-  model that believes it diffs the files one at a time — fifteen
-  extra calls on one 35-file PR.
+  changed-file list (`git diff --stat`) for the path the model asked
+  for, or for the whole chunk when it asked for the range, plus
+  `truncated: true` and `errorName: "diff_too_large"`, and the model
+  asks again with a path. An empty diff reads as "this range has no
+  changes", and a model that believes it diffs the files one at a
+  time — fifteen extra calls on one 35-file PR. The list is a
+  courtesy: when it fails on its own the tool says it could not be
+  produced instead of promising one that is not there.
 - **`run_command`** caps stdout and stderr at 20,000 bytes each. A
   failing command that wrote nothing reports "command exited with
   code N and wrote no output to stdout or stderr" instead of the
   runtime's generic "Command failed: <cmd>", which says nothing
-  about whether the toolchain is missing or the test failed. The
-  tool's description names the runner's own working directory rather
-  than a hardcoded `/work/repo`, so a local review does not spend a
-  turn on a directory that does not exist.
+  about whether the toolchain is missing or the test failed. A
+  failing test suite writes its report to stdout, so the captured
+  stdout comes back with the failure and reaches the model; the
+  message then says the command wrote its output to stdout rather
+  than denying it. The tool's description names the runner's own
+  working directory rather than a hardcoded `/work/repo`, so a local
+  review does not spend a turn on a directory that does not exist.
 
 ### Repository context (BOOP-306)
 

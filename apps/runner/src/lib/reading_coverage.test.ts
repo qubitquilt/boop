@@ -15,6 +15,7 @@ import {
   isGeneratedPath,
   markAllRead,
   markPathRead,
+  markPathReadRange,
   renderReadingCoverageNudge,
   unreadReviewedPaths,
 } from "./reading_coverage.ts";
@@ -82,4 +83,41 @@ test("an absolute path returned by read_file still matches selection", () => {
   markPathRead(coverage, "./src/b.ts", "/work/repo");
   markPathRead(coverage, "../secrets/key.ts", "/work/repo");
   assert.deepEqual([...coverage.readFiles].sort(), ["src/a.ts", "src/b.ts"]);
+});
+
+// --- the paged read: coverage follows the pages, not the flag ----------
+
+test("the pages that cover a file grant coverage for it", () => {
+  const coverage = createReadCoverage();
+  markPathReadRange(coverage, "src/a.ts", "/work/repo", 0, 100, 250);
+  assert.deepEqual([...coverage.readFiles], []);
+  markPathReadRange(coverage, "src/a.ts", "/work/repo", 100, 250, 250);
+  assert.deepEqual([...coverage.readFiles], ["src/a.ts"]);
+});
+
+test("the pages of a file grant coverage in any order", () => {
+  const coverage = createReadCoverage();
+  markPathReadRange(coverage, "src/a.ts", "/work/repo", 200, 250, 250);
+  markPathReadRange(coverage, "src/a.ts", "/work/repo", 0, 200, 250);
+  assert.deepEqual([...coverage.readFiles], ["src/a.ts"]);
+});
+
+test("a page that starts past the first byte grants no coverage", () => {
+  const coverage = createReadCoverage();
+  markPathReadRange(coverage, "src/a.ts", "/work/repo", 150, 250, 250);
+  assert.deepEqual([...coverage.readFiles], []);
+  assert.deepEqual(unreadReviewedPaths(coverage, ["src/a.ts"]), ["src/a.ts"]);
+});
+
+test("a page that stops short of the end grants no coverage", () => {
+  const coverage = createReadCoverage();
+  markPathReadRange(coverage, "src/a.ts", "/work/repo", 0, 100, 250);
+  assert.deepEqual([...coverage.readFiles], []);
+});
+
+test("an empty page grants no coverage", () => {
+  // A read past the end of the file saw nothing at all.
+  const coverage = createReadCoverage();
+  markPathReadRange(coverage, "src/a.ts", "/work/repo", 250, 250, 250);
+  assert.deepEqual([...coverage.readFiles], []);
 });

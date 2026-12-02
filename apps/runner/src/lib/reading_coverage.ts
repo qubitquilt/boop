@@ -76,6 +76,15 @@ export type ReadCoverage = {
   openedFiles: Set<string>;
   /** True when a whole-diff read happened (`git_diff` with no path). */
   readAll: boolean;
+  /**
+   * The character ranges of each path the model actually saw.
+   *
+   * A paged read is coverage only when the pages together cover the
+   * file. A read that started past the first byte showed the model
+   * the tail, not the file, and `truncated: false` says nothing
+   * about that — so the ranges are what the grant checks.
+   */
+  readRanges?: Map<string, Array<[number, number]>>;
 };
 
 export function createReadCoverage(): ReadCoverage {
@@ -83,6 +92,7 @@ export function createReadCoverage(): ReadCoverage {
     readFiles: new Set<string>(),
     openedFiles: new Set<string>(),
     readAll: false,
+    readRanges: new Map<string, Array<[number, number]>>(),
   };
 }
 
@@ -123,6 +133,70 @@ export function markPathRead(
 
 export function markAllRead(coverage: ReadCoverage): void {
   coverage.readAll = true;
+}
+
+/**
+ * markPathReadRange records the characters a read tool showed the
+ * model and grants read coverage only when those characters cover
+ * the file end to end.
+ *
+ * `start` and `end` are the character offsets of the returned page
+ * and `totalBytes` is the file's length. A page that starts past
+ * the first byte left the beginning unseen, and a page that stopped
+ * short of the end left the rest unseen: neither is coverage, only
+ * an open. The pages of one file accumulate, so a model that reads
+ * a file end to end in pages gets the coverage it earned.
+ */
+export function markPathReadRange(
+  coverage: ReadCoverage,
+  p: string,
+  repoDir: string,
+  start: number,
+  end: number,
+  totalBytes: number,
+): void {
+  if (typeof p !== "string") return;
+  const clean = normalizePath(p, repoDir);
+  if (clean.length === 0) return;
+  const ranges = (coverage.readRanges ??= new Map()).get(clean) ?? [];
+  const from = Number.isFinite(start) ? Math.max(0, Math.floor(start)) : 0;
+  const to = Number.isFinite(end) ? Math.max(from, Math.floor(end)) : from;
+  ranges.push([from, to]);
+  coverage.readRanges.set(clean, ranges);
+  if (coversWholeFile(ranges, totalBytes)) {
+    coverage.readFiles.add(clean);
+  }
+}
+
+/**
+ * coversWholeFile reports whether the ranges seen so far cover a
+ * file of `totalBytes` characters from the first byte to the last.
+ */
+function coversWholeFile(ranges: Array<[number, number]>, totalBytes: number): boolean {
+  const total = Number.isFinite(totalBytes) ? Math.max(0, Math.floor(totalBytes)) : 0;
+  const merged = mergeRanges(ranges);
+  if (merged.length === 0) return total === 0;
+  const first = merged[0]!;
+  const last = merged[merged.length - 1]!;
+  return first[0] === 0 && last[1] >= total;
+}
+
+/** Merge overlapping and adjacent ranges into the spans they cover. */
+function mergeRanges(ranges: Array<[number, number]>): Array<[number, number]> {
+  const sorted = ranges
+    .filter(([s, e]) => e > s)
+    .slice()
+    .sort((a, b) => a[0] - b[0]);
+  const merged: Array<[number, number]> = [];
+  for (const [s, e] of sorted) {
+    const last = merged[merged.length - 1];
+    if (last && s <= last[1]) {
+      if (e > last[1]) last[1] = e;
+    } else {
+      merged.push([s, e]);
+    }
+  }
+  return merged;
 }
 
 /**
