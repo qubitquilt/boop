@@ -15,6 +15,7 @@ import {
   isGeneratedPath,
   markAllRead,
   markPathRead,
+  markPathReadRange,
   renderReadingCoverageNudge,
   unreadReviewedPaths,
 } from "./reading_coverage.ts";
@@ -82,4 +83,62 @@ test("an absolute path returned by read_file still matches selection", () => {
   markPathRead(coverage, "./src/b.ts", "/work/repo");
   markPathRead(coverage, "../secrets/key.ts", "/work/repo");
   assert.deepEqual([...coverage.readFiles].sort(), ["src/a.ts", "src/b.ts"]);
+});
+
+// --- the paged read: coverage follows the pages, not the flag ----------
+
+test("the pages that cover a file grant coverage for it", () => {
+  const coverage = createReadCoverage();
+  markPathReadRange(coverage, "src/a.ts", "/work/repo", { from: 0, to: 100, totalChars: 250 });
+  assert.deepEqual([...coverage.readFiles], []);
+  markPathReadRange(coverage, "src/a.ts", "/work/repo", { from: 100, to: 250, totalChars: 250 });
+  assert.deepEqual([...coverage.readFiles], ["src/a.ts"]);
+});
+
+test("the pages of a file grant coverage in any order", () => {
+  const coverage = createReadCoverage();
+  markPathReadRange(coverage, "src/a.ts", "/work/repo", { from: 200, to: 250, totalChars: 250 });
+  markPathReadRange(coverage, "src/a.ts", "/work/repo", { from: 0, to: 200, totalChars: 250 });
+  assert.deepEqual([...coverage.readFiles], ["src/a.ts"]);
+});
+
+test("a page that starts past the first byte grants no coverage", () => {
+  const coverage = createReadCoverage();
+  markPathReadRange(coverage, "src/a.ts", "/work/repo", { from: 150, to: 250, totalChars: 250 });
+  assert.deepEqual([...coverage.readFiles], []);
+  assert.deepEqual(unreadReviewedPaths(coverage, ["src/a.ts"]), ["src/a.ts"]);
+});
+
+test("a page that stops short of the end grants no coverage", () => {
+  const coverage = createReadCoverage();
+  markPathReadRange(coverage, "src/a.ts", "/work/repo", { from: 0, to: 100, totalChars: 250 });
+  assert.deepEqual([...coverage.readFiles], []);
+});
+
+test("a gapped read grants no coverage", () => {
+  // The model saw the first page and the last character, and
+  // nothing between them. The endpoints are covered, so a check on
+  // the endpoints alone would call this a read — and the narrator's
+  // nudge would stop naming a file the model saw 41% of.
+  const coverage = createReadCoverage();
+  markPathReadRange(coverage, "src/a.ts", "/work/repo", { from: 0, to: 40, totalChars: 100 });
+  markPathReadRange(coverage, "src/a.ts", "/work/repo", { from: 99, to: 100, totalChars: 100 });
+  assert.deepEqual([...coverage.readFiles], []);
+  assert.deepEqual(unreadReviewedPaths(coverage, ["src/a.ts"]), ["src/a.ts"]);
+});
+
+test("the page that closes a gapped read grants coverage", () => {
+  const coverage = createReadCoverage();
+  markPathReadRange(coverage, "src/a.ts", "/work/repo", { from: 0, to: 40, totalChars: 100 });
+  markPathReadRange(coverage, "src/a.ts", "/work/repo", { from: 99, to: 100, totalChars: 100 });
+  // The middle page closes the hole, and the file is covered.
+  markPathReadRange(coverage, "src/a.ts", "/work/repo", { from: 40, to: 99, totalChars: 100 });
+  assert.deepEqual([...coverage.readFiles], ["src/a.ts"]);
+});
+
+test("an empty page grants no coverage", () => {
+  // A read past the end of the file saw nothing at all.
+  const coverage = createReadCoverage();
+  markPathReadRange(coverage, "src/a.ts", "/work/repo", { from: 250, to: 250, totalChars: 250 });
+  assert.deepEqual([...coverage.readFiles], []);
 });

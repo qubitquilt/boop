@@ -57,7 +57,7 @@ import { callerView, type CallersStatus } from "./tokenade_callers.ts";
 import { FLAG_CODE_HISTORY, isEnabled } from "./flags.ts";
 import { stripLeadingChars, stripTrailingChars } from "./strings.ts";
 import { buildReadLearningsTool } from "./learnings_tools.ts";
-import { markAllRead, markPathOpened, markPathRead } from "./reading_coverage.ts";
+import { markAllRead, markPathOpened, markPathRead, markPathReadRange } from "./reading_coverage.ts";
 import { deniedFixPathReason } from "./autofix_select.ts";
 import { isWrappedToolExecution } from "./tool_capture_context.ts";
 import type { ArtifactsRuntime } from "./artifacts.ts";
@@ -79,6 +79,12 @@ export const RUN_COMMAND_OUTPUT_CAP_BYTES = 20_000;
 export const READ_FILE_CAP_BYTES = 20_000;
 export const GIT_DIFF_TIMEOUT_MS = 30_000;
 export const GIT_DIFF_OUTPUT_CAP_BYTES = 50_000;
+// The slack the fallback file index leaves the tool's own bound.
+// The index is a second git invocation inside a tool whose declared
+// timeout covers both calls, and the child needs a moment to die
+// and be reaped: a call that lands exactly on the deadline loses
+// the index to the timer that fires first.
+const GIT_DIFF_STAT_SLACK_MS = 500;
 // code_search budget (BOOP-109, now Tokenade). A warmed `query`
 // is well under a second, so the timeout is a ceiling against a
 // hung binary rather than a performance target. The output cap is
@@ -462,9 +468,43 @@ async function runCommand(
     stderr = String(out?.stderr || "").slice(0, maxBuffer);
     exitCode = typeof out?.exitCode === "number" ? out.exitCode : 0;
   } catch (err) {
-    const e = err as { code?: string | number; name?: string; killed?: boolean; signal?: string; stderr?: unknown; message?: unknown };
+    const e = err as {
+      code?: string | number;
+      name?: string;
+      killed?: boolean;
+      signal?: string;
+      stdout?: unknown;
+      stderr?: unknown;
+      message?: unknown;
+    };
     errorName = String(e?.code || e?.name || "error");
-    stderr = String(e?.stderr || stderr || e?.message || err).slice(0, maxBuffer);
+    // The child's own output is the only thing that says WHY the
+    // command failed. When the child wrote nothing, Node's message
+    // ("Command failed: <cmd>") is what used to reach the model,
+    // and it says nothing: a model that cannot tell "the toolchain
+    // is missing here" from "the test failed" has no next move and
+    // stops. Say what actually happened.
+    //
+    // Both streams come back on the rejection, and both used to be
+    // dropped except stderr. A failing test suite writes its
+    // failure to STDOUT (vitest, pytest, tsc all do), so reading
+    // only stderr threw away the diagnostics that were right there
+    // — and the message then claimed the command wrote no output
+    // at all. The message is worded from what both streams held.
+    const childStdout = String(e?.stdout || "");
+    const childStderr = String(e?.stderr || "");
+    if (childStdout.trim()) {
+      stdout = childStdout.slice(0, maxBuffer);
+    }
+    if (childStderr.trim()) {
+      stderr = childStderr.slice(0, maxBuffer);
+    } else if (typeof e?.code === "number") {
+      stderr = childStdout.trim()
+        ? `command exited with code ${e.code} and wrote its output to stdout`
+        : `command exited with code ${e.code} and wrote no output to stdout or stderr`;
+    } else {
+      stderr = String(e?.message || err).slice(0, maxBuffer);
+    }
     if (e?.code === "ENOENT") {
       errorName = "command_not_found";
     } else if (e?.killed && e?.signal) {
@@ -494,12 +534,31 @@ async function runCommand(
   };
 }
 
+/**
+ * The character offset a read started at.
+ *
+ * A recording made before the paging change carries no offset: it
+ * was a whole-file read, and it starts at the first byte.
+ */
+function readOffsetOf(out: { offset?: number }): number {
+  return typeof out.offset === "number" ? out.offset : 0;
+}
+
 async function readRepoFile(
   fs: FsLike,
   repoDir: string,
   p: string,
   capBytes: number,
-): Promise<{ path: string; content: string; truncated: boolean; totalBytes: number }> {
+  offset?: number,
+  limit?: number,
+): Promise<{
+  path: string;
+  content: string;
+  offset: number;
+  nextOffset: number | null;
+  truncated: boolean;
+  totalBytes: number;
+}> {
   const resolved = resolveInsideRepo(repoDir, p);
   // BOOP-8: the setup manifest lives at `.boop/setup.yaml` and
   // is the runner's per-Job contract for setup steps + tests. A
@@ -515,18 +574,24 @@ async function readRepoFile(
   }
   const data = await fs.readFile(resolved, "utf8");
   const text = String(data || "");
-  if (text.length > capBytes) {
-    return {
-      path: resolved,
-      content: text.slice(0, capBytes),
-      truncated: true,
-      totalBytes: text.length,
-    };
-  }
+  // The cap was a wall: a file larger than it was readable only up
+  // to its first page, and the model had no way to ask for the rest
+  // — so it grepped for what it needed instead of reading it (and
+  // those grep calls cost the step budget). offset/limit turn the
+  // cap into a page size: the first call is unchanged, and a second
+  // call with `nextOffset` continues where the first stopped.
+  const start = Math.max(0, Math.min(Math.floor(offset ?? 0), text.length));
+  const window = Math.max(1, Math.min(Math.floor(limit ?? capBytes), capBytes));
+  const slice = text.slice(start, start + window);
+  const end = start + slice.length;
   return {
     path: resolved,
-    content: text,
-    truncated: false,
+    content: slice,
+    offset: start,
+    // The offset the next call should use, or null at the end of
+    // the file.
+    nextOffset: end < text.length ? end : null,
+    truncated: end < text.length,
     totalBytes: text.length,
   };
 }
@@ -571,6 +636,10 @@ async function runGitDiff(
     resolveInsideRepo(repoDir, p);
     args.push("--", p);
   }
+  // The clock the fallback index shares its budget with: the diff
+  // that came first and the index that follows have to fit inside
+  // the tool's declared bound together.
+  const startedAt = Date.now();
   try {
     const out = await execFile("git", args, {
       cwd: repoDir,
@@ -587,6 +656,47 @@ async function runGitDiff(
     };
   } catch (err) {
     const e = err as { code?: string; name?: string; message?: unknown };
+    if (e?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") {
+      // The diff does not fit the cap. An empty diff with
+      // truncated:false reads as "this range has no changes", and a
+      // model that believes it goes and diffs the files one by one
+      // — fifteen extra calls on one 35-file PR, and the step
+      // budget goes with them. Return the file index instead: one
+      // call tells the model which files changed, and it can ask
+      // for the paths it cares about.
+      //
+      // The index is a SECOND git invocation, and the tool's
+      // declared bound covers both of them. The bridge enforces
+      // that bound as a timer, so an index call that runs past it
+      // costs the model the index this branch exists to give it:
+      // the call gets what is left of the bound, and nothing when
+      // the diff already spent it.
+      const budgetMs = GIT_DIFF_TIMEOUT_MS - (Date.now() - startedAt) - GIT_DIFF_STAT_SLACK_MS;
+      const stat =
+        budgetMs > 0
+          ? await runGitDiffStat(execFile, repoDir, {
+              range,
+              scope,
+              requested: p,
+              timeoutMs: budgetMs,
+            })
+          : "";
+      return {
+        diff: stat,
+        truncated: true,
+        totalBytes: 0,
+        error:
+          `the diff for this range is larger than the ${caps.outputCapBytes} byte cap; ` +
+          // The index is a courtesy, and it can fail on its own (a
+          // git error, or an index that overflows its own cap). An
+          // error that promises a list that is not there sends the
+          // model looking for one.
+          (stat.trim().length > 0
+            ? "the changed-file list is below, ask again with a path"
+            : "the changed-file list could not be produced, ask again with a path"),
+        errorName: "diff_too_large",
+      };
+    }
     return {
       diff: "",
       truncated: false,
@@ -595,6 +705,71 @@ async function runGitDiff(
       errorName: e?.code || e?.name || "error",
     };
   }
+}
+
+// runGitDiffStat returns the file-level index of a diff:
+// `git diff --stat` lists every changed file with its line counts.
+// It is the cheap map of a change set — a few KB for a 35-file
+// diff — and it is what the model needs when the full diff does
+// not fit the cap.
+//
+// The index answers the question the model asked. A path-scoped
+// diff overflows because that one path is huge, and the index for
+// the whole chunk would be a circular answer to "show me this
+// path" — so the requested path scopes the index too.
+async function runGitDiffStat(
+  execFile: ExecFileLike,
+  repoDir: string,
+  args: {
+    /** The diff range the model asked about. */
+    range: string;
+    /** The chunk's pathspec list, when the run is chunked. */
+    scope: readonly string[] | null | undefined;
+    /** The single path the model asked for, when it asked for one. */
+    requested: string | null | undefined;
+    /** The slice of the tool's budget this call may use. */
+    timeoutMs: number;
+  },
+): Promise<string> {
+  const gitArgs: string[] = ["diff", "--stat", args.range];
+  const paths = statPaths(args.scope, args.requested);
+  if (paths && paths.length > 0) {
+    for (const path of paths) resolveInsideRepo(repoDir, path);
+    gitArgs.push("--", ...paths);
+  }
+  try {
+    const out = await execFile("git", gitArgs, {
+      cwd: repoDir,
+      timeout: args.timeoutMs,
+      maxBuffer: GIT_DIFF_OUTPUT_CAP_BYTES,
+    });
+    return String(out?.stdout || "");
+  } catch {
+    // The index is a convenience. If it fails, the overflow error
+    // still says what to do.
+    return "";
+  }
+}
+
+/**
+ * statPaths resolves the pathspecs the file index is scoped to.
+ *
+ * `scopePaths` answers null for "no chunk scope configured" and an
+ * empty list for "the request overlaps nothing in the scope". The
+ * first case falls back to the model's own path; the second cannot
+ * reach here — runGitDiff refuses an out-of-scope path before it
+ * spawns git — and leaves the index unscoped.
+ */
+function statPaths(
+  scope: readonly string[] | null | undefined,
+  requested: string | null | undefined,
+): string[] | null {
+  const scoped = scopePaths(scope, requested);
+  if (scoped === null) {
+    // No chunk scope: the model's path is the whole narrowing.
+    return requested ? [requested] : null;
+  }
+  return scoped;
 }
 
 /**
@@ -896,7 +1071,13 @@ export function buildAgentTools(
     tool({
       name: "run_command",
       description:
-        "Run a shell command in the PR's working directory. Use this to execute the PR's test suite (e.g. `npm test`, `bun test`, `node --test`, `pytest`), build the project, or run any read-only verification. The working directory is locked to /work/repo; the command runs with a timeout and an output cap. Network commands (curl, wget, nc, ssh, ...) and references to the runner's secret mounts (/secrets, OPENROUTER_API_KEY, ...) are rejected by the tool guard." +
+        "Run a shell command in the PR's working directory. Use this to execute the PR's test suite (e.g. `npm test`, `bun test`, `node --test`, `pytest`), build the project, or run any read-only verification. " +
+      // The working directory is the runner's, and it is not always
+      // /work/repo: a local review clones into its own workdir. A
+      // hardcoded path in this sentence made the model `cd` into a
+      // directory that does not exist and burn a turn on the error.
+      `The working directory is locked to ${repoDir}; the command runs with a timeout and an output cap. ` +
+      "Network commands (curl, wget, nc, ssh, ...) and references to the runner's secret mounts (/secrets, OPENROUTER_API_KEY, ...) are rejected by the tool guard." +
         (surface === "fixer"
           ? " In the fixer stage git is READ-ONLY (status, diff, log, show, rev-parse, ls-files, blame, grep); every mutating git subcommand is refused, and the runner itself performs the commit and push."
           : ""),
@@ -956,12 +1137,28 @@ export function buildAgentTools(
     tool({
       name: "read_file",
       description:
-        "Read a file inside the PR's working directory. The path must resolve inside the repo (no `..` escape). Output is capped. Use this to inspect the post-diff state of a file the model needs to ground a finding in.",
+        "Read a file inside the PR's working directory. The path must resolve inside the repo (no `..` escape). Output is capped; a file larger than the cap is read in pages — call again with the `nextOffset` the last call returned. Use this to inspect the post-diff state of a file the model needs to ground a finding in.",
       inputSchema: z.object({
         path: z
           .string()
           .describe(
             "Path to a file inside the PR's working directory, relative to the repo root.",
+          ),
+        offset: z
+          .number()
+          .int()
+          .min(0)
+          .optional()
+          .describe(
+            "Character offset to start reading from. Use the `nextOffset` a previous call returned to continue past the cap.",
+          ),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .optional()
+          .describe(
+            "Maximum characters to return. Defaults to the tool's cap; a smaller value reads less per call.",
           ),
       }),
       // BOOP-61: fs.readFile is fast but unbounded parallel
@@ -971,32 +1168,58 @@ export function buildAgentTools(
       // tests + its caller) without stacking.
       timeoutMs: 10_000,
       maxConcurrency: 4,
-      execute: async ({ path: p }: { path: string }) => {
+      execute: async ({
+        path: p,
+        offset,
+        limit,
+      }: {
+        path: string;
+        offset?: number;
+        limit?: number;
+      }) => {
         if (deps.replay) {
           const out = await deps.replay.tool<Awaited<ReturnType<typeof readRepoFile>>>(
             "read_file",
-            { path: p },
+            { path: p, offset, limit },
           );
           if (deps.readCoverage) {
             markPathOpened(deps.readCoverage, p, repoDir);
-            if (!out.truncated) markPathRead(deps.readCoverage, p, repoDir);
+            const start = readOffsetOf(out);
+            markPathReadRange(deps.readCoverage, p, repoDir, {
+              from: start,
+              to: start + out.content.length,
+              // The recorded result counts characters, not bytes.
+              totalChars: out.totalBytes,
+            });
           }
           return out;
         }
         // BOOP-308: a read_file call is the clearest coverage signal
         // the runner has. Record the path before returning; the
         // narrate stage reads the gaps once.
-        const out = await readRepoFile(fs, repoDir, p, caps.readFile.capBytes);
+        const out = await readRepoFile(
+          fs,
+          repoDir,
+          p,
+          caps.readFile.capBytes,
+          offset,
+          limit,
+        );
         if (deps.readCoverage) {
           // The file was OPENED, clipped or not: the model saw its
           // beginning and worked from that. The trust rule asks that
           // question, and a clipped read answers it.
           markPathOpened(deps.readCoverage, p, repoDir);
-          // A clipped read did not show the model the whole file; do
-          // not grant coverage for bytes it never saw.
-          if (!out.truncated) {
-            markPathRead(deps.readCoverage, p, repoDir);
-          }
+          // A clipped read did not show the model the whole file, and
+          // neither did a read that started past its first byte. The
+          // grant follows the pages the model actually saw: coverage
+          // when they cover the file end to end, an open otherwise.
+          markPathReadRange(deps.readCoverage, p, repoDir, {
+            from: out.offset,
+            to: out.offset + out.content.length,
+            // The read counts characters, not bytes.
+            totalChars: out.totalBytes,
+          });
         }
         return out;
       },
