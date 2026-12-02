@@ -6,6 +6,7 @@ import {
   applySessionSpec,
   assertRegistered,
   dispatchToolCall,
+  FINAL_TURN_NOTICE,
   makeSessionSpec,
   refreshBudget,
   type ContextEvent,
@@ -76,6 +77,34 @@ test("past the step cap, or once forced final, no tools are offered", () => {
   const ev = ctxEvent([]);
   applySessionSpec(ev, forced);
   assert.deepEqual(Object.keys(ev.tools), []);
+});
+
+test("the final turn says the answer is due", () => {
+  // The tools are removed at the cap to force the final answer, and
+  // the model has to know that: a reasoning model that spends the
+  // last turn thinking ends the session with no text at all, and the
+  // run reports an empty answer instead of a review.
+  const spec = makeSessionSpec([echo()], { stepCap: 1, system: "CALLER" });
+  const first = ctxEvent([]);
+  applySessionSpec(first, spec);
+  assert.deepEqual(
+    first.system,
+    [{ type: "text", text: "CALLER" }],
+    "no notice while the tools are still there",
+  );
+
+  const last = ctxEvent([]);
+  applySessionSpec(last, spec);
+  assert.equal(last.system.length, 2);
+  assert.equal(last.system[1]?.text, FINAL_TURN_NOTICE);
+  assert.match(String(last.system[1]?.text), /final turn/);
+
+  // A budget stop reaches the same turn: the answer is due there too.
+  const forced = makeSessionSpec([echo()], { stepCap: 9, system: "CALLER" });
+  forced.forceFinal = true;
+  const ev = ctxEvent([]);
+  applySessionSpec(ev, forced);
+  assert.equal(ev.system.at(-1)?.text, FINAL_TURN_NOTICE);
 });
 
 test("refreshBudget trips only past a cap and only with a reader", async () => {

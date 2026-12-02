@@ -203,7 +203,35 @@ async function attempt(prompt: string, deps: AgentCallDeps, model: { providerID:
       .map((p) => p.text as string)
       .join("");
     if (text.trim() === "") {
-      throw new Error("OpenRouter completion failed: model returned no assistant text");
+      // The session ended with no text. Two things can do that: the
+      // provider returned nothing, or the model spent its last
+      // (tool-less) turn thinking. The error says which, because
+      // "the model returned no assistant text" reads like a
+      // provider fault and sends the reader looking in the wrong
+      // place.
+      //
+      // The tool-less turn comes from one of two stops, and each has
+      // to be named. The step cap is one; the budget watchdog is the
+      // other, and it stops the session far below the cap, so the
+      // step count alone says nothing about what ended the turn.
+      //
+      // The earlier text of the session is NOT used as a fallback:
+      // in the runs that hit this, the earlier text was a preamble
+      // ("now let me check the test file"), and substituting it
+      // would replace an accurate error with a parse failure
+      // further downstream.
+      const forcedByBudget = spec.forceFinal === true;
+      const ranOutOfSteps = spec.modelCalls > deps.stepCap;
+      const cause = forcedByBudget
+        ? "the session hit its budget cap"
+        : ranOutOfSteps
+          ? `the model ran out of steps (cap ${deps.stepCap})`
+          : null;
+      throw new Error(
+        cause
+          ? `OpenRouter completion failed: ${cause} and returned no assistant text`
+          : `OpenRouter completion failed: model returned no assistant text after ${spec.modelCalls} steps`,
+      );
     }
     const reasoning = assistants
       .flatMap((m) => m.content)
