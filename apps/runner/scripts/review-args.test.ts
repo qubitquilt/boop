@@ -75,6 +75,14 @@ test("parseArgs understands local review flags and commands", () => {
   assert.equal(args.preview, true);
   assert.equal(args.command, null);
 
+  const explicitReview = parseArgs(["review", "owner/repo#42", "--model", "openrouter/test"]);
+  assert.equal(explicitReview.prArg, "owner/repo#42");
+  assert.equal(explicitReview.model, "openrouter/test");
+  assert.equal(parseArgs(["review"]).prArg, null);
   assert.equal(parseArgs(["doctor"]).command, "doctor");
   assert.equal(parseArgs(["self-check"]).command, "self-check");
+  const prompt = parseArgs(["prompt", "owner/repo#42", "--include", "all"]);
+  assert.equal(prompt.command, "prompt");
+  assert.equal(prompt.prArg, "owner/repo#42");
+  assert.equal(prompt.include, "all");
 });

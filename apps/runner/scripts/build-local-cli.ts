@@ -14,11 +14,11 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const [bunMajor = 0, bunMinor = 0] = Bun.version.split(".").map((part) => Number.parseInt(part, 10));
 if (bunMajor < 1 || (bunMajor === 1 && bunMinor < 4)) {
   throw new Error(
-    `building boop-review requires Bun 1.4 or newer; found ${Bun.version}`,
+    `building boop-local requires Bun 1.4 or newer; found ${Bun.version}`,
   );
 }
 const root = path.resolve(here, "..");
-const outfile = path.join(root, "bin", "boop-review");
+const outfile = path.join(root, "bin", "boop-local");
 const skills = path.resolve(root, "../k8s/base/runner-config/skills");
 const claudeStub = path.join(here, "claude-agent-sdk-local-stub.ts");
 const effectWsStub = path.join(here, "effect-node-ws-local-stub.ts");

@@ -96,8 +96,8 @@ jobs:
         # The runner image ships no make, so the smoke runs through the
         # package script the Makefile target calls too.
         run: |
-          ./bin/boop-review --version
-          ./bin/boop-review self-check
+          ./bin/boop-local --version
+          ./bin/boop-local self-check
           bun run smoke:tui
       - name: Test (node --test --experimental-strip-types)
         working-directory: apps/runner

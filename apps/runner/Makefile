@@ -10,11 +10,11 @@ IMAGE ?= ghcr.io/michaelruelas/boop-runner:latest
 .PHONY: install typecheck build build-local-cli install-local-cli tui-smoke local-run docker-build docker-push clean test test-node
 
 # The local review CLI is a separate, unmetered command. It bundles the
-# runner and the skill catalog so `boop-review` can run outside this
+# runner and the skill catalog so `boop-local` can run outside this
 # checkout without Bun or the repository being present.
 PREFIX ?= $(HOME)/.local
 BINDIR ?= $(PREFIX)/bin
-LOCAL_CLI_BIN := bin/boop-review
+LOCAL_CLI_BIN := bin/boop-local
 
 install:
 	bun install
@@ -32,8 +32,9 @@ build-local-cli:
 
 install-local-cli: build-local-cli
 	@mkdir -p $(BINDIR)
-	install -m 0755 $(LOCAL_CLI_BIN) $(BINDIR)/boop-review
-	@echo "installed $(BINDIR)/boop-review"
+	install -m 0755 $(LOCAL_CLI_BIN) $(BINDIR)/boop-local
+	ln -sf boop-local $(BINDIR)/boop-review
+	@echo "installed $(BINDIR)/boop-local (boop-review alias)"
 
 tui-smoke:
 	bun run smoke:tui

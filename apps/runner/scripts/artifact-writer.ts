@@ -25,6 +25,9 @@
 //                                   path-in-diff marker)
 //   kill-filter.json              — emitted vs kept per tier, with
 //                                   non_issues counted apart (BOOP-360)
+//   fix-prompt.md                 — the agent fix prompt (local mode
+//                                   only; scripts/fix-prompt.ts renders
+//                                   it from the findings ledger)
 //   prior-findings.json           — only on re-review
 //   coverage.json                 — coverage gaps + walkthrough
 //                                   sha256 + 400-char excerpt
@@ -67,6 +70,13 @@ import type {
   ArtifactSummary,
   ArtifactInline,
 } from "./artifact-octokit.ts";
+import {
+  FIX_PROMPT_FILENAME,
+  asFindings,
+  renderLocalFixPrompt,
+  tldrFromSummary,
+  verdictFromRunLog,
+} from "./fix-prompt.ts";
 
 /**
  * The finding ledger's totals, derived inside writeArtifact from the
@@ -366,12 +376,10 @@ export async function writeArtifact(
   const rawLlmOutput = parseContext.rawLlmOutput;
   const parseError = parseContext.parseError;
 
+  let summaryMarkdown: string;
   if (recorder.summary) {
     await writeText(path.join(outDir, "summary.body.html"), recorder.summary.body);
-    await writeText(
-      path.join(outDir, "summary.md"),
-      stripMarkdownForMd(recorder.summary.body),
-    );
+    summaryMarkdown = stripMarkdownForMd(recorder.summary.body);
   } else if (parseError) {
     // The recorder didn't catch a summary (because the runner
     // short-circuited before the post). Write a failure context
@@ -384,13 +392,11 @@ export async function writeArtifact(
       `is preserved verbatim in \`raw-llm-output.txt\` so you can see\n` +
       `exactly what the model emitted. Re-run with\n` +
       `\`--model <different-id>\` if this looks like a model output bug.\n`;
-    await writeText(path.join(outDir, "summary.md"), header);
+    summaryMarkdown = header;
   } else {
-    await writeText(
-      path.join(outDir, "summary.md"),
-      "_no summary was produced — runner exited before posting_\n",
-    );
+    summaryMarkdown = "_no summary was produced — runner exited before posting_\n";
   }
+  await writeText(path.join(outDir, "summary.md"), summaryMarkdown);
 
   if (parseError && rawLlmOutput != null) {
     await writeText(
@@ -493,6 +499,34 @@ export async function writeArtifact(
     byKeptSeverity: countBy(findingsPosted.filter((f) => f.kind !== "non-issue"), (f) => f.severity),
     byRejectedSeverity: countBy(findingsRejected, (f) => f.severity),
   });
+
+  // The local agent fix prompt (`boop-local prompt`). Rendered from
+  // the same rows findings.json carries, so the prompt and the ledger
+  // cannot disagree, and written before the manifest so the file index
+  // lists it. Local mode only: the production artifact's prompt is the
+  // receiver's BOOP-481 endpoint, which owns the posted/store state
+  // this artifact does not have.
+  if (meta.localMode) {
+    const { prompt } = renderLocalFixPrompt({
+      owner: meta.prOwner,
+      repo: meta.prRepo,
+      prNumber: meta.prNumber,
+      headSha: meta.prHeadSha,
+      runId: meta.reviewId ?? "",
+      include: "actionable",
+      verdict: verdictFromRunLog(meta.runLog ?? []),
+      narrative: tldrFromSummary(summaryMarkdown),
+      incomplete: meta.parseFailed || !recorder.summary,
+      findings: [
+        ...asFindings(
+          findingsPosted.filter((f) => f.kind !== "non-issue"),
+          false,
+        ),
+        ...asFindings(findingsRejected, true),
+      ],
+    });
+    await writeText(path.join(outDir, FIX_PROMPT_FILENAME), prompt);
+  }
 
   // Prior findings (re-review only)
   if (priorFindingsSummary) {

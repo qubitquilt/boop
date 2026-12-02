@@ -18,6 +18,7 @@ import {
 } from "./artifact-writer.ts";
 import { createHash } from "node:crypto";
 import { makeArtifactRecorder } from "./artifact-octokit.ts";
+import { loadLocalFixPrompt } from "./fix-prompt.ts";
 
 const fixtureMeta = (
   outDir: string,
@@ -882,6 +883,10 @@ test("writeArtifact: local-mode manifest records mode + deliveredToGithub=false"
     assert.equal(manifest.run.mode, "local-recorder");
     assert.equal(manifest.totals.deliveredToGithub, false);
     assert.equal(manifest.totals.findingFolded, 0);
+    const prompt = await fs.readFile(path.join(outDir, "fix-prompt.md"), "utf8");
+    assert.match(prompt, /Review status: incomplete/);
+    assert.equal(prompt, (await loadLocalFixPrompt(outDir)).prompt);
+    assert.ok(manifest.files.includes("fix-prompt.md"));
     // manifest.json is the one-release pointer (BOOP-74).
     const pointer = JSON.parse(
       await fs.readFile(path.join(outDir, "manifest.json"), "utf8"),

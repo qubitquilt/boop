@@ -3687,7 +3687,7 @@ both sides pin this.
 
 ## Local review command
 
-`boop-review` is the installable local form of `bun run review`. The
+`boop-local review` is the installable local form of `bun run review`. The
 Bun build bundles the runner, OpenTUI, and the skill catalog; the
 command therefore runs outside the repository without contacting the
 receiver or creating tenant history. The source-mode command remains
@@ -3715,9 +3715,16 @@ forces a full rerun so findings from the old model cannot be mixed into
 the new review. The completed review remains on screen until the
 operator presses Enter or Q.
 
-The local command still requires `gh`, `git`, and `OPENROUTER_API_KEY`.
-`boop-review doctor` checks those prerequisites plus the embedded skill
-catalog and OpenTUI's native renderer. `boop-review self-check` is the
+Local artifacts include `fix-prompt.md`, rendered from the findings ledger.
+`boop-local prompt 'owner/repo#N'` renders the latest local artifact
+again without contacting GitHub or a model. It includes the reviewed head
+SHA, which may no longer be the PR head. `--out <dir>` selects an artifact
+directly; `--include all` includes rejected candidates as context only.
+Non-issues are excluded. Existing artifacts can also be used.
+
+Running a review still requires `gh`, `git`, and `OPENROUTER_API_KEY`.
+`boop-local doctor` checks those prerequisites plus the embedded skill
+catalog and OpenTUI's native renderer. `boop-local self-check` is the
 build/CI subset and needs neither GitHub authentication nor a model
 key. The full-screen view has its own smoke test (`make tui-smoke`, or
 `bun run smoke:tui`): the Node suite cannot load OpenTUI's native

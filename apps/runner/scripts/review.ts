@@ -82,6 +82,12 @@ import {
 } from "./artifact-octokit.ts";
 import { verifyArtifact, writeArtifact } from "./artifact-writer.ts";
 import {
+  FIX_PROMPT_FILENAME,
+  loadLocalFixPrompt,
+  resolveLatestArtifactDir,
+  type FixPromptInclude,
+} from "./fix-prompt.ts";
+import {
   reviewRunDirs,
   ensureReviewDirs,
   repoCachePath,
@@ -251,9 +257,10 @@ export function isEntryPathArg(
 // dependency-free; the operator ergonomics matter more than a
 // full arg-parser library.
 export function parseArgs(argv: string[]): {
-  command: "doctor" | "self-check" | null;
+  command: "doctor" | "self-check" | "prompt" | null;
   prArg: string | null;
   outDir: string | null;
+  include: FixPromptInclude;
   model: string | null;
   workdir: string | null;
   mode: ReviewMode;
@@ -268,6 +275,7 @@ export function parseArgs(argv: string[]): {
     command: null,
     prArg: null,
     outDir: null,
+    include: "actionable",
     model: null,
     workdir: null,
     mode: "local",
@@ -292,6 +300,15 @@ export function parseArgs(argv: string[]): {
       out.verbose = true;
     } else if (a === "--out") {
       out.outDir = argv[++i] || null;
+    } else if (a === "--include") {
+      const v = argv[++i];
+      if (v !== "actionable" && v !== "all") {
+        console.error(
+          `[review] unknown --include '${v}'; local artifacts support 'actionable' or 'all' (nothing is posted to GitHub, so there is no 'posted' filter)`,
+        );
+        process.exit(2);
+      }
+      out.include = v;
     } else if (a === "--model") {
       out.model = argv[++i] || null;
     } else if (a === "--workdir") {
@@ -310,7 +327,9 @@ export function parseArgs(argv: string[]): {
         process.exit(2);
       }
       out.rerun = v;
-    } else if (a === "doctor" || a === "self-check") {
+    } else if (a === "review" && i === 0) {
+      // The original boop-review syntax without a subcommand still works.
+    } else if (a === "doctor" || a === "self-check" || a === "prompt") {
       out.command = a;
     } else if (a && !a.startsWith("-")) {
       out.prArg = a;
@@ -319,9 +338,23 @@ export function parseArgs(argv: string[]): {
   return out;
 }
 
-const HELP = `Usage: boop-review <PR_URL_or_owner/repo#N> [options]
-       boop-review doctor
-       boop-review self-check
+const HELP = `Usage: boop-local review <PR_URL_or_owner/repo#N> [options]
+       boop-local doctor
+       boop-local self-check
+       boop-local prompt <PR_URL_or_owner/repo#N> [--include actionable|all] [--out <dir>]
+
+The legacy boop-review command and positional review syntax remain supported.
+
+Prompt:
+  prompt           print the agent fix prompt for the newest local review of
+                   the PR (the artifact's fix-prompt.md), ready to paste to a
+                   coding agent or pipe to a file. No gh call or OpenRouter
+                   key needed.
+  --include <set>  actionable (default): findings that survived the kill
+                   filter and the validator. all: also the rejected rows,
+                   labeled with their drop reason, in a context-only section.
+  --out <dir>      read this artifact directory instead of resolving the PR's
+                   newest one under $BOOP_HOME
 
 Options:
   --model <id>     override the OpenRouter model (default: OPENROUTER_MODEL env or openrouter/auto)
@@ -365,12 +398,13 @@ Environment:
   gh                    must be authed (gh auth status)
 
 Examples:
-  boop-review https://github.com/qubitquilt/boop/pull/191
-  boop-review qubitquilt/boop#191
-  boop-review qubitquilt/boop#191 --mode runner-clone
-  boop-review qubitquilt/boop#191 --rerun-partial   # triage LLM picks what to redo
-  boop-review qubitquilt/boop#191 --rerun-full      # from-scratch
-  BOOP_HOME=~/scratch/.boop boop-review qubitquilt/boop#191
+  boop-local review https://github.com/qubitquilt/boop/pull/191
+  boop-local review 'qubitquilt/boop#191'
+  boop-local review 'qubitquilt/boop#191' --mode runner-clone
+  boop-local review 'qubitquilt/boop#191' --rerun-partial
+  boop-local review 'qubitquilt/boop#191' --rerun-full
+  BOOP_HOME=~/scratch/.boop boop-local review 'qubitquilt/boop#191'
+  boop-local prompt 'qubitquilt/boop#191' > fix-prompt.md
 `;
 
 // A queued rerun re-enters main() with the settings the palette
@@ -387,7 +421,46 @@ async function main(overrides: LocalRunOverrides = {}) {
     return;
   }
   if (args.version) {
-    process.stdout.write(`boop-review ${CLI_VERSION}\n`);
+    process.stdout.write(`boop-local ${CLI_VERSION}\n`);
+    return;
+  }
+
+  // `boop-local prompt` reads an artifact that already exists: no gh
+  // call, no OpenRouter key, no skill catalog. It runs before every
+  // preflight the review path needs.
+  if (args.command === "prompt") {
+    if (!args.prArg && !args.outDir) {
+      console.error("[review] usage: boop-local prompt <PR_URL_or_owner/repo#N> [--include actionable|all] [--out <dir>]");
+      process.exitCode = 2;
+      return;
+    }
+    let outDir = args.outDir ? expandTilde(args.outDir) : null;
+    if (!outDir) {
+      const pr = parsePR(args.prArg || "");
+      if (!pr) {
+        console.error(`[review] unrecognized PR reference: ${args.prArg}`);
+        console.error("[review] expected a github.com PR URL or owner/repo#number");
+        process.exitCode = 2;
+        return;
+      }
+      try {
+        outDir = await resolveLatestArtifactDir(pr);
+      } catch (err) {
+        console.error(`[review] ${err instanceof Error ? err.message : String(err)}`);
+        console.error(`[review] run 'boop-local review ${args.prArg}' first, or pass --out <artifact dir>`);
+        process.exitCode = 1;
+        return;
+      }
+    }
+    try {
+      const { prompt } = await loadLocalFixPrompt(outDir, args.include);
+      process.stdout.write(prompt);
+    } catch (err) {
+      console.error(
+        `[review] could not render a fix prompt from ${outDir}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      process.exitCode = 1;
+    }
     return;
   }
 
@@ -1490,6 +1563,10 @@ async function main(overrides: LocalRunOverrides = {}) {
       `[review] summary + inlines were recorded to the artifact, NOT posted to GitHub (local-review mode).`,
     );
   }
+  finalLines.push(
+    `[review] agent fix prompt: ${path.join(outDir, FIX_PROMPT_FILENAME)}`,
+    `[review] re-print: boop-local prompt --out '${outDir.replaceAll("'", "'\\''")}'`,
+  );
   await out.finish(finalSummaryInput, finalLines);
   const rerunRequest = queuedRerun();
   if (rerunRequest) {
