@@ -2988,10 +2988,13 @@ counting it put every review at one drift the loop could never clear:
 a heading has to survive the rewrite, so the count never came down
 and the loop plateaued with the draft unpolished.
 
-**Every violation names its line.** The polisher's list is the only
-place it learns what to fix, so a rule that reports a count and
-nothing else leaves it guessing. The semicolon rule now carries the
-line it is in, like the dash rule and the contraction rule do.
+**The polisher's list is the only place it learns what to fix.** A rule
+that reports a count and nothing else leaves it guessing, so the
+semicolon rule now carries the line it is in, like the dash rule does.
+The contraction and marketing-adjective rules carry the token they
+matched rather than the line it is in. The semicolon rule reports one
+violation for the whole draft: the count covers every line, and the
+line it names is the first one.
 
 The 80% calibration is deliberate. ASD-STE100 says 20 / 25 words and
 bans contractions in strict mode. This repo allows a two-word overrun

@@ -1157,6 +1157,12 @@ test("placeholderNarrate: the partial-failure summary is lint-clean", () => {
   // table cell. A semicolon in the TL;DR and em dashes in the table
   // row put every partial-failure review at two drift it could never
   // clear, and the loop spent a polisher call proving it.
+  //
+  // The fixture carries a real dispatch failure, not a synthetic
+  // one: the reason is upstream text, and an error message with a
+  // semicolon and an em dash in it put the body back at drift the
+  // polisher cannot clear. The reason ships as a code span, so the
+  // linter skips it and the author still reads the message.
   const placeholder = placeholderNarrate(
     [],
     "",
@@ -1164,9 +1170,34 @@ test("placeholderNarrate: the partial-failure summary is lint-clean", () => {
     {},
     {
       log: () => {},
-      failedExperts: [{ name: "scenario-walk", err: new Error("boom") }],
+      failedExperts: [
+        {
+          name: "scenario-walk",
+          err: new Error("Model refused; quota exhausted — retry later."),
+        },
+      ],
     },
   );
+  const report = lint(placeholder.summary, "narrate.summary");
+  assert.equal(
+    countDrift([report]),
+    0,
+    `the placeholder must ship lint-clean: ${JSON.stringify(report.violations)}`,
+  );
+  // The message itself survives verbatim: the author reads the
+  // failure, the linter does not grade it.
+  assert.match(
+    placeholder.summary,
+    /Model refused; quota exhausted — retry later\./,
+  );
+});
+
+test("placeholderNarrate: the clean-approval summary is lint-clean", () => {
+  // The same rule as the partial-failure variant. The clean
+  // placeholder carried a semicolon in its TL;DR and em dashes in
+  // its table row, so every "no findings" review paid a polisher
+  // call the loop could never clear.
+  const placeholder = placeholderNarrate([], "", true, {}, { log: () => {} });
   const report = lint(placeholder.summary, "narrate.summary");
   assert.equal(
     countDrift([report]),

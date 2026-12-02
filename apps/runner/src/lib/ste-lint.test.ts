@@ -51,6 +51,17 @@ test("the semicolon violation names the line it is in", () => {
   assert.equal(semicolon?.count, 1);
 });
 
+test("the semicolon count spans every line, and the preview names the first", () => {
+  // The count is the number of semicolons in the prose, not the
+  // number of lines that carry one. The preview names the first
+  // line, so the polisher gets one location for a count of two.
+  const r = lint("First line; second thought.\n\nAnother line; more drift here.");
+  const semicolon = r.violations.find((v) => v.kind === "semicolon");
+  assert.ok(semicolon, "both semicolons must be flagged");
+  assert.equal(semicolon?.count, 2);
+  assert.equal(semicolon?.preview, "First line; second thought.");
+});
+
 test("a heading is a label, not a sentence", () => {
   // "## TL;DR" carries the semicolon of the abbreviation it is
   // ("too long; didn't read"). Counting it put every review at one
@@ -62,6 +73,27 @@ test("a heading is a label, not a sentence", () => {
     r.violations.filter((v) => v.kind === "semicolon").length,
     0,
     "the heading's semicolon is the abbreviation, not prose",
+  );
+});
+
+test("the dash rule skips a heading too", () => {
+  // The dash rule skips headings for the same reason the semicolon
+  // rule does: a heading is a label rather than a sentence. Without
+  // the skip, "## TL;DR — notes" put a review at one drift the
+  // polisher could not clear.
+  const r = lint("## TL;DR — notes");
+  assert.equal(
+    r.violations.filter((v) => v.kind === "dash").length,
+    0,
+    "the heading's dash is a label, not prose",
+  );
+  // The same dash in prose is still drift, so the skip is not the
+  // rule getting weaker.
+  assert.ok(
+    lint("The migration — which took six weeks — is done.").violations.some(
+      (v) => v.kind === "dash",
+    ),
+    "a dash in a sentence is still drift",
   );
 });
 
