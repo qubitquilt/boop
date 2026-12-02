@@ -151,7 +151,7 @@ test("formatViolations renders every kind with the right shape", () => {
       surface: "summary",
       violations: [
         { kind: "contraction", match: "It's" } as never,
-        { kind: "semicolon", count: 2 } as never,
+        { kind: "semicolon", count: 2, preview: "The first clause; the second" } as never,
         { kind: "marketing-adjective", match: "seamless" } as never,
         {
           kind: "long-sentence",
@@ -170,6 +170,15 @@ test("formatViolations renders every kind with the right shape", () => {
   ]);
   assert.match(out, /\[summary\] contraction: "It's"/);
   assert.match(out, /\[summary\] semicolon: 2 occurrence/);
+  // The semicolon carries the line it is in, so the polisher can
+  // find it. A count alone left it guessing. The "…" marks the
+  // quote as the start of the line rather than the whole of it: the
+  // preview is cut at 80 characters, like every other preview in
+  // this list.
+  assert.match(
+    out,
+    /\[summary\] semicolon: 2 occurrence\(s\): "The first clause; the second…"/,
+  );
   assert.match(out, /\[summary\] ai-word: "seamless"/);
   assert.match(out, /\[summary\] long-sentence: 27 words \(limit 22\)/);
   assert.match(out, /\[inline-1\] contraction: "don't"/);

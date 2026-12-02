@@ -1768,22 +1768,49 @@ export async function defaultNarrate(
 // the failure case surfaces. The orchestrator passes
 // `state.failedExperts` through deps before the narrate
 // sub-stage fires (workflow.ts:934).
+//
+// The clean-approval body ships lint-clean for the same reason the
+// partial-failure body does: the runner lints its own drafts, and
+// the polisher cannot fix a table cell. A semicolon in the TL;DR or
+// an em dash in the table row put every "no findings" review at
+// drift the loop could never clear, and the loop spent a polisher
+// call proving it.
 const PLACEHOLDER_NARRATE_SUMMARY = [
   "## TL;DR",
   "",
-  "No blocking issues found. The diff is small and well-scoped; the multi-expert review did not flag anything actionable.",
+  "No blocking issues found. The diff is small and well-scoped. The multi-expert review did not flag anything actionable.",
   "",
   "## Findings",
   "",
   "| Severity | Location | Issue |",
   "|----------|----------|-------|",
-  "| — | — | No issues flagged. |",
+  "| n/a | n/a | No issues flagged. |",
   "",
   "## What this PR does well",
   "",
   "- The change is focused and minimal.",
   "- The code follows the existing project conventions.",
 ].join("\n");
+
+// A failure reason is upstream text, not prose the runner wrote.
+// Rendered as plain text it carried the hard rules with it: a
+// semicolon or an em dash inside an error message put every
+// partial-failure review back at drift the polisher could not
+// clear, which is the same plateau the placeholder itself was fixed
+// for. A code span is how the linter marks text that is not prose
+// (`proseLines` masks it), so the exact message survives and the
+// rules skip it. Backticks are stripped and the whitespace is
+// collapsed so the span cannot be broken from the inside.
+//
+// A missing reason renders as `(unknown)`, so the caller does not
+// have to know the fallback.
+const failureReason = (reason: string | undefined): string => {
+  const literal = (reason ?? "")
+    .replace(/`/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return literal ? `\`${literal}\`` : "`(unknown)`";
+};
 
 // PARTIAL_FAILURE_NARRATE_SUMMARY is the variant used when
 // `state.failedExperts` is non-empty. The body explicitly
@@ -1797,12 +1824,19 @@ const PARTIAL_FAILURE_NARRATE_SUMMARY = (
   failedReasons: string[],
 ): string => {
   const expertList = failedExpertNames
-    .map((n, i) => `- \`${n}\`: ${failedReasons[i] ?? "(unknown)"}`)
+    .map((n, i) => `- \`${n}\`: ${failureReason(failedReasons[i])}`)
     .join("\n");
   return [
     "## TL;DR",
     "",
-    "The multi-expert review could not run to completion. The dispatched experts failed before producing findings; this is not an approval.",
+    // The runner lints its own drafts, and the polisher cannot fix
+    // a table cell — so the placeholder ships lint-clean. A
+    // semicolon here or an em dash in the table row put every
+    // partial-failure review at two drift it could never clear, and
+    // the loop spent a polisher call proving it. The failure reason
+    // is data, not prose, so it is rendered as a code span: the
+    // linter skips it and the author still reads the message.
+    "The multi-expert review could not run to completion. The dispatched experts failed before producing findings. This is not an approval.",
     "",
     "## Audit status",
     "",
@@ -1812,7 +1846,7 @@ const PARTIAL_FAILURE_NARRATE_SUMMARY = (
     "",
     "| Severity | Location | Issue |",
     "|----------|----------|-------|",
-    "| — | — | None — expert dispatch failed before any review. |",
+    "| n/a | n/a | None. Expert dispatch failed before any review. |",
     "",
     "## Recommended next step",
     "",
@@ -1929,7 +1963,10 @@ export function buildNarratorFailureReview(
     "",
     "The narrator LLM call failed after the experts produced findings. The findings below are valid; the summary prose could not be generated. This is not an approval — re-trigger once the upstream model is healthy, or pin a different narrator via `BOOP_AGENT_NARRATOR_MODEL`.",
     "",
-    `**Narrator error**: \`${errorName}\` — ${errorMessage}`,
+    // The narrator's error is upstream text, the same shape as the
+    // failed experts' reasons below: it ships as a code span, so
+    // the linter grades the runner's prose and not the message.
+    `**Narrator error** (\`${errorName}\`): ${failureReason(errorMessage)}`,
     "",
   ];
   if (failedExperts.length > 0) {
@@ -1940,7 +1977,7 @@ export function buildNarratorFailureReview(
         const reason = String(
           f.err instanceof Error ? f.err.message : f.err ?? "(unknown)",
         ).slice(0, 200);
-        return `- \`${f.name || "(unnamed)"}\`: ${reason}`;
+        return `- \`${f.name || "(unnamed)"}\`: ${failureReason(reason)}`;
       }),
       "",
     );
