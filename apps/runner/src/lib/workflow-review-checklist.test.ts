@@ -344,6 +344,24 @@ test("checklistUpdatesForStage: dispatch names the lenses that ran", () => {
     state: "done",
     detail: "assertion-intent · 1 failed",
   });
+
+  // A lens that failed one attempt and ran another contributed: the
+  // merged row is not marked failed, so the lens stays on the list
+  // even though the failed count still names the failed attempt.
+  // The rule is the row's mark, the same one the summary artifact's
+  // run list uses.
+  const recovered = checklistUpdatesForStage(fakeCtx, {
+    lensTelemetry: [
+      { lens: "cross-module-coupling" },
+      { lens: "assertion-intent" },
+    ],
+    findings: [{ expert: "cross-module-coupling" }, { expert: "assertion-intent" }],
+    failedExperts: [{ name: "cross-module-coupling", err: new Error("boom") }],
+  }, "dispatch");
+  assert.deepEqual(recovered.lenses, {
+    state: "done",
+    detail: "cross-module-coupling, assertion-intent · 1 failed",
+  });
 });
 
 test("checklistUpdatesForStage: inlines row renders landed counts, not attempted", () => {

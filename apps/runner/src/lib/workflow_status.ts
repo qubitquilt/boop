@@ -231,18 +231,22 @@ function classifyChecklistUpdate(state: State): ChecklistUpdates {
 }
 
 function dispatchChecklistUpdate(state: State): ChecklistUpdates {
-  const failed = (state.failedExperts || []).map((f) => f?.name).filter(Boolean);
+  const failedCount = (state.failedExperts || []).length;
   const ran = (state.lensTelemetry || [])
-    .map((l) => l.lens)
-    .filter(Boolean)
     // A failed attempt's spend row is on this list too; the lens
-    // did not run, and the failed count below says so.
-    .filter((l) => !failed.includes(l));
+    // did not run, and the failed count below says so. The mark on
+    // the row is the rule, the same one the summary artifact's run
+    // list and the degraded-classifier panel use: a lens that
+    // failed one attempt and ran another contributed, so it stays on
+    // the list.
+    .filter((l) => l.failed !== true)
+    .map((l) => l.lens)
+    .filter(Boolean);
   if (ran.length === 0) {
     return {
       lenses: {
         state: "skipped",
-        detail: failed.length > 0 ? "every expert failed" : "no expert dispatched",
+        detail: failedCount > 0 ? "every expert failed" : "no expert dispatched",
       },
     };
   }
@@ -256,7 +260,7 @@ function dispatchChecklistUpdate(state: State): ChecklistUpdates {
   );
   const silent = ran.filter((l) => !withFindings.has(l));
   const parts = [ran.join(", ")];
-  if (failed.length > 0) parts.push(`${failed.length} failed`);
+  if (failedCount > 0) parts.push(`${failedCount} failed`);
   if (silent.length > 0) parts.push(`${silent.join(", ")} returned no findings`);
   return { lenses: { state: "done", detail: parts.join(" · ") } };
 }

@@ -3524,11 +3524,11 @@ The "Post inline findings" row renders from what actually landed
 (`postInlineComments`'s posted/skipped/attempted counts), not the
 attempted count. The "Run review lenses" row names the lenses that
 ran, and appends what did not contribute: `1 failed` for the
-experts in `state.failedExperts` (their spend still lands in the
-cost tables as a failed lens row), and `<names> returned no findings`
-for a lens that completed empty — silence would otherwise read the
-same as a contribution, and there is no other surface that says a
-lens finished and reported nothing.
+experts in `state.failedExperts` (a session that spent before it
+failed lands that spend in the cost tables as a failed lens row), and
+`<names> returned no findings` for a lens that completed empty —
+silence would otherwise read the same as a contribution, and there
+is no other surface that says a lens finished and reported nothing.
 
 When the run fails, `postStatus("failed")` sweeps the checklist:
 rows still pending or in progress move to
@@ -4183,16 +4183,20 @@ exceeded X-min timeout")`, Job exits 1 (when the timeout hits a
   narrator renders the gaps as coverage caveats (QUB-1 confidence
   contract). A reviewer-level 413 cascade is also survivable via
   the dispatch snapshot (`expert-progress.json`). The failed
-  attempt's spend is not lost either: `callAgent` stamps what the
-  session spent on the error it throws, and the dispatch records a
-  lens telemetry row marked `failed` from it, so the per-lens cost
-  tables include an expert that died mid-reconnaissance. The fold
-  keeps one row per lens (a retried expert's failed and successful
-  rows sum), which is what the receiver's
-  `UNIQUE(run_id, lens, stage)` constraint requires; consumers that
-  mean "this lens contributed" (the summary artifact's `run` list,
-  the checklist's lens list, the degraded-classifier panel) exclude
-  failed rows.
+  attempt's spend is not lost either: when `callAgent` throws after
+  the session's messages are read — a provider error, or a run that
+  ended without an answer — it stamps what the session spent on the
+  error, and the dispatch records a lens telemetry row marked
+  `failed` from it, so the per-lens cost tables include an expert
+  that died mid-reconnaissance. A timeout fires before those
+  messages are read, so a timed-out expert carries no stamp and no
+  cost row: reading the messages after the interrupt would add a
+  second timeout window to every timeout. The fold keeps one
+  row per lens (a retried expert's failed and successful rows sum),
+  which is what the receiver's `UNIQUE(run_id, lens, stage)`
+  constraint requires; consumers that mean "this lens contributed"
+  (the summary artifact's `run` list, the checklist's lens list, the
+  degraded-classifier panel) exclude failed rows.
 - **The run's wall-clock budget runs out mid-dispatch.** The pool
   caps every expert call at the time the Job has left, and an
   expert that cannot be started inside the budget is recorded as

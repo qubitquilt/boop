@@ -174,9 +174,9 @@ test("the effort is the largest any chunk estimated and the time is the sum", ()
 });
 
 test("the lens telemetry of one lens is summed into one row", () => {
-  // The receiver's lens_telemetry table is UNIQUE(run_id, lens):
-  // two rows for the same lens break the POST, so the chunks'
-  // usage has to arrive as one row.
+  // The receiver's lens_telemetry table is UNIQUE(run_id, lens,
+  // stage): two rows for the same lens at the same stage break the
+  // POST, so the chunks' usage has to arrive as one row.
   const merged = mergeChunkOutcomes([
     ok({ telemetry: [telemetry("correctness", 0.5, 100)] }),
     ok({ chunk: chunk(1, "b.ts"), telemetry: [telemetry("correctness", 0.25, 50)] }),

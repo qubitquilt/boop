@@ -201,8 +201,9 @@ export function mergeChunkOutcomes(outcomes: readonly ChunkOutcome[]): MergedChu
         continue;
       }
       // The receiver's lens_telemetry table is UNIQUE(run_id,
-      // lens): two rows for one lens break the POST. The chunks
-      // ran the same lens, so their usage is summed into one row.
+      // lens, stage): two rows for one lens at one stage break
+      // the POST. The chunks ran the same lens at the same stage,
+      // so their usage is summed into one row.
       existing.inputTokens += row.inputTokens || 0;
       existing.outputTokens += row.outputTokens || 0;
       existing.reasoningTokens += row.reasoningTokens || 0;
