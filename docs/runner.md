@@ -782,7 +782,8 @@ for `apex`.
 The select stage creates a per-run read tracker. The agent tools mark
 it as they read: `read_file` covers one path once the pages it
 returned cover that path end to end — a read that started past the
-file's first byte opened the file, it did not read it — `git_diff`
+file's first byte opened the file, it did not read it, and a read
+that skipped the middle left a hole in what the model saw — `git_diff`
 with a path covers that path, and a whole-range `git_diff` covers
 every selected file. `run_command` can read files too, but its file
 access is not observable without a syscall trace, so coverage is
@@ -818,7 +819,10 @@ to a shell command, and the step budget goes with it.
   changes", and a model that believes it diffs the files one at a
   time — fifteen extra calls on one 35-file PR. The list is a
   courtesy: when it fails on its own the tool says it could not be
-  produced instead of promising one that is not there.
+  produced instead of promising one that is not there. The list is a
+  second git command, and it shares the tool's 30-second budget with
+  the diff that came before it, so a slow repository can spend that
+  budget before the list runs.
 - **`run_command`** caps stdout and stderr at 20,000 bytes each. A
   failing command that wrote nothing reports "command exited with
   code N and wrote no output to stdout or stderr" instead of the

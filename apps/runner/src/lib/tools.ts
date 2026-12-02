@@ -79,6 +79,12 @@ export const RUN_COMMAND_OUTPUT_CAP_BYTES = 20_000;
 export const READ_FILE_CAP_BYTES = 20_000;
 export const GIT_DIFF_TIMEOUT_MS = 30_000;
 export const GIT_DIFF_OUTPUT_CAP_BYTES = 50_000;
+// The slack the fallback file index leaves the tool's own bound.
+// The index is a second git invocation inside a tool whose declared
+// timeout covers both calls, and the child needs a moment to die
+// and be reaped: a call that lands exactly on the deadline loses
+// the index to the timer that fires first.
+const GIT_DIFF_STAT_SLACK_MS = 500;
 // code_search budget (BOOP-109, now Tokenade). A warmed `query`
 // is well under a second, so the timeout is a ceiling against a
 // hung binary rather than a performance target. The output cap is
@@ -630,6 +636,10 @@ async function runGitDiff(
     resolveInsideRepo(repoDir, p);
     args.push("--", p);
   }
+  // The clock the fallback index shares its budget with: the diff
+  // that came first and the index that follows have to fit inside
+  // the tool's declared bound together.
+  const startedAt = Date.now();
   try {
     const out = await execFile("git", args, {
       cwd: repoDir,
@@ -654,7 +664,23 @@ async function runGitDiff(
       // budget goes with them. Return the file index instead: one
       // call tells the model which files changed, and it can ask
       // for the paths it cares about.
-      const stat = await runGitDiffStat(execFile, repoDir, range, scope, p);
+      //
+      // The index is a SECOND git invocation, and the tool's
+      // declared bound covers both of them. The bridge enforces
+      // that bound as a timer, so an index call that runs past it
+      // costs the model the index this branch exists to give it:
+      // the call gets what is left of the bound, and nothing when
+      // the diff already spent it.
+      const budgetMs = GIT_DIFF_TIMEOUT_MS - (Date.now() - startedAt) - GIT_DIFF_STAT_SLACK_MS;
+      const stat =
+        budgetMs > 0
+          ? await runGitDiffStat(execFile, repoDir, {
+              range,
+              scope,
+              requested: p,
+              timeoutMs: budgetMs,
+            })
+          : "";
       return {
         diff: stat,
         truncated: true,
@@ -694,24 +720,27 @@ async function runGitDiff(
 async function runGitDiffStat(
   execFile: ExecFileLike,
   repoDir: string,
-  range: string,
-  scope: readonly string[] | null | undefined,
-  requested: string | null | undefined,
+  args: {
+    /** The diff range the model asked about. */
+    range: string;
+    /** The chunk's pathspec list, when the run is chunked. */
+    scope: readonly string[] | null | undefined;
+    /** The single path the model asked for, when it asked for one. */
+    requested: string | null | undefined;
+    /** The slice of the tool's budget this call may use. */
+    timeoutMs: number;
+  },
 ): Promise<string> {
-  const args: string[] = ["diff", "--stat", range];
-  // The chunk scope narrows to the requested path when the model
-  // named one; without a scope the requested path is the whole
-  // narrowing.
-  const scoped = scopePaths(scope, requested);
-  const paths = scoped === null ? (requested ? [requested] : null) : scoped;
+  const gitArgs: string[] = ["diff", "--stat", args.range];
+  const paths = statPaths(args.scope, args.requested);
   if (paths && paths.length > 0) {
     for (const path of paths) resolveInsideRepo(repoDir, path);
-    args.push("--", ...paths);
+    gitArgs.push("--", ...paths);
   }
   try {
-    const out = await execFile("git", args, {
+    const out = await execFile("git", gitArgs, {
       cwd: repoDir,
-      timeout: GIT_DIFF_TIMEOUT_MS,
+      timeout: args.timeoutMs,
       maxBuffer: GIT_DIFF_OUTPUT_CAP_BYTES,
     });
     return String(out?.stdout || "");
@@ -720,6 +749,27 @@ async function runGitDiffStat(
     // still says what to do.
     return "";
   }
+}
+
+/**
+ * statPaths resolves the pathspecs the file index is scoped to.
+ *
+ * `scopePaths` answers null for "no chunk scope configured" and an
+ * empty list for "the request overlaps nothing in the scope". The
+ * first case falls back to the model's own path; the second cannot
+ * reach here — runGitDiff refuses an out-of-scope path before it
+ * spawns git — and leaves the index unscoped.
+ */
+function statPaths(
+  scope: readonly string[] | null | undefined,
+  requested: string | null | undefined,
+): string[] | null {
+  const scoped = scopePaths(scope, requested);
+  if (scoped === null) {
+    // No chunk scope: the model's path is the whole narrowing.
+    return requested ? [requested] : null;
+  }
+  return scoped;
 }
 
 /**
@@ -1135,14 +1185,12 @@ export function buildAgentTools(
           if (deps.readCoverage) {
             markPathOpened(deps.readCoverage, p, repoDir);
             const start = readOffsetOf(out);
-            markPathReadRange(
-              deps.readCoverage,
-              p,
-              repoDir,
-              start,
-              start + out.content.length,
-              out.totalBytes,
-            );
+            markPathReadRange(deps.readCoverage, p, repoDir, {
+              from: start,
+              to: start + out.content.length,
+              // The recorded result counts characters, not bytes.
+              totalChars: out.totalBytes,
+            });
           }
           return out;
         }
@@ -1166,14 +1214,12 @@ export function buildAgentTools(
           // neither did a read that started past its first byte. The
           // grant follows the pages the model actually saw: coverage
           // when they cover the file end to end, an open otherwise.
-          markPathReadRange(
-            deps.readCoverage,
-            p,
-            repoDir,
-            out.offset,
-            out.offset + out.content.length,
-            out.totalBytes,
-          );
+          markPathReadRange(deps.readCoverage, p, repoDir, {
+            from: out.offset,
+            to: out.offset + out.content.length,
+            // The read counts characters, not bytes.
+            totalChars: out.totalBytes,
+          });
         }
         return out;
       },

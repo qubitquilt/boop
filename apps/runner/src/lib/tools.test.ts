@@ -717,6 +717,9 @@ test("read_file clamps a limit above the cap", async () => {
   });
   assert.equal(out.content.length, READ_FILE_CAP_BYTES);
   assert.equal(out.truncated, true);
+  // The clamped page ends where the cap ends, and the next page
+  // starts there: the request was clamped, not the file cut.
+  assert.equal(out.nextOffset, READ_FILE_CAP_BYTES);
 });
 
 test("read_file at an offset past the end returns nothing", async () => {
@@ -932,6 +935,31 @@ test("git_diff scopes the file index to the chunk", async () => {
   const out = await findTool(tools, "git_diff").execute({});
   assert.equal(out.errorName, "diff_too_large");
   assert.deepEqual(calls[1].args, ["diff", "--stat", "main...abc", "--", "src/a.ts"]);
+});
+
+test("the file index shares the tool's timeout with the diff it follows", async () => {
+  // The index is a second git invocation, and the tool's declared
+  // bound covers both. The bridge enforces that bound as a timer,
+  // so an index call that runs past it costs the model the index
+  // this branch exists to give it.
+  const { fn: execFile, calls } = makeExecFileFake((bin, args) => {
+    if (args.includes("--stat")) {
+      return { stdout: " src/a.ts | 12 ++++\n", stderr: "", exitCode: 0 };
+    }
+    throw Object.assign(new Error("stdout maxBuffer length exceeded"), {
+      code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER",
+    });
+  });
+  const tools = buildTools({ execFile });
+  const out = await findTool(tools, "git_diff").execute({});
+  assert.equal(out.errorName, "diff_too_large");
+  assert.equal(calls.length, 2);
+  // The index gets what is left of the bound, not the whole bound.
+  assert.ok(
+    calls[1].opts.timeout < GIT_DIFF_TIMEOUT_MS,
+    `the index call must not carry the whole bound: ${calls[1].opts.timeout}`,
+  );
+  assert.ok(calls[1].opts.timeout > 0, "the index call needs a budget");
 });
 
 test("git_diff scopes the file index to the path the model asked for", async () => {
@@ -1918,6 +1946,35 @@ test("a read that starts past the first byte does not grant coverage (BOOP-308)"
   assert.deepEqual([...coverage.readFiles], []);
 });
 
+test("a gapped read does not grant coverage (BOOP-308)", async () => {
+  // The model read the first page and the last character, and
+  // nothing between them. Both ends are covered, so a grant that
+  // looked at the ends alone would call this a read of the whole
+  // file — and the nudge would stop naming a file the model saw
+  // 41% of.
+  const coverage = { readFiles: new Set(), openedFiles: new Set(), readAll: false };
+  const tools = buildAgentTools(
+    { diffRange: "main...abc" },
+    {
+      paths: { repoDir: "/work/repo" },
+      execFile: makeExecFileFake().fn,
+      fs: makeFsFake({ "/work/repo/src/a.ts": "x".repeat(100) }),
+      readCoverage: coverage,
+      caps: { readFile: { capBytes: 40 } },
+    },
+  );
+  const read = findTool(tools, "read_file");
+  await read.execute({ path: "src/a.ts" });
+  const last = await read.execute({ path: "src/a.ts", offset: 99 });
+  assert.equal(last.truncated, false, "the last character reached the end");
+  assert.deepEqual([...coverage.readFiles], [], "the middle was never seen");
+  // The pages that close the hole earn the coverage.
+  await read.execute({ path: "src/a.ts", offset: 40 });
+  assert.deepEqual([...coverage.readFiles], [], "the gap is still open");
+  await read.execute({ path: "src/a.ts", offset: 80 });
+  assert.deepEqual([...coverage.readFiles], ["src/a.ts"]);
+});
+
 test("an overflowed git_diff grants no coverage (BOOP-308)", async () => {
   // The diff_too_large sibling of the paging gap: the index is not
   // the diff, so an overflowed diff covers nothing.
@@ -1943,6 +2000,64 @@ test("an overflowed git_diff grants no coverage (BOOP-308)", async () => {
   assert.equal(out.errorName, "diff_too_large");
   assert.equal(coverage.readAll, false);
   assert.equal(coverage.readFiles.size, 0);
+});
+
+test("the replay branch records the page ranges the live branch does (BOOP-308)", async () => {
+  // A recorded read carries the page it served. The replay branch
+  // grants coverage from the same pages the live branch does, so a
+  // recorded run grants exactly what the live run granted.
+  const coverage = { readFiles: new Set(), openedFiles: new Set(), readAll: false };
+  const pages = [
+    { path: "/work/repo/src/a.ts", content: "x".repeat(40), offset: 0, nextOffset: 40, truncated: true, totalBytes: 100 },
+    { path: "/work/repo/src/a.ts", content: "x".repeat(60), offset: 40, nextOffset: null, truncated: false, totalBytes: 100 },
+  ];
+  const replay = {
+    tool: async (_name, args) => {
+      const offset = args?.offset ?? 0;
+      return pages.find((p) => p.offset === offset) ?? pages[0];
+    },
+  };
+  const tools = buildAgentTools(
+    { diffRange: "main...abc" },
+    {
+      paths: { repoDir: "/work/repo" },
+      execFile: makeExecFileFake().fn,
+      fs: makeFsFake({}),
+      readCoverage: coverage,
+      replay,
+    },
+  );
+  const read = findTool(tools, "read_file");
+  await read.execute({ path: "src/a.ts" });
+  assert.deepEqual([...coverage.readFiles], [], "the first page is not the file");
+  await read.execute({ path: "src/a.ts", offset: 40 });
+  assert.deepEqual([...coverage.readFiles], ["src/a.ts"]);
+});
+
+test("a recording made before the paging counts as a whole-file read (BOOP-308)", async () => {
+  // A pre-paging recording carries no offset: it was a whole-file
+  // read, and it starts at the first character.
+  const coverage = { readFiles: new Set(), openedFiles: new Set(), readAll: false };
+  const replay = {
+    tool: async () => ({
+      path: "/work/repo/src/a.ts",
+      content: "x".repeat(100),
+      truncated: false,
+      totalBytes: 100,
+    }),
+  };
+  const tools = buildAgentTools(
+    { diffRange: "main...abc" },
+    {
+      paths: { repoDir: "/work/repo" },
+      execFile: makeExecFileFake().fn,
+      fs: makeFsFake({}),
+      readCoverage: coverage,
+      replay,
+    },
+  );
+  await findTool(tools, "read_file").execute({ path: "src/a.ts" });
+  assert.deepEqual([...coverage.readFiles], ["src/a.ts"]);
 });
 
 // --- BOOP-300: the chunk-scoped diff ---------------------------------

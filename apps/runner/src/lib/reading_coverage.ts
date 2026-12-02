@@ -77,14 +77,16 @@ export type ReadCoverage = {
   /** True when a whole-diff read happened (`git_diff` with no path). */
   readAll: boolean;
   /**
-   * The character ranges of each path the model actually saw.
+   * The character spans of each path the model saw, merged.
    *
-   * A paged read is coverage only when the pages together cover the
-   * file. A read that started past the first byte showed the model
-   * the tail, not the file, and `truncated: false` says nothing
-   * about that — so the ranges are what the grant checks.
+   * A paged read is coverage only when the spans cover the file
+   * without a gap: a read that started past the first byte showed
+   * the model the tail, not the file, and a read that skipped the
+   * middle left a hole in what it saw. The merged spans are what the
+   * grant checks, and they are the only per-path state the tracker
+   * keeps.
    */
-  readRanges?: Map<string, Array<[number, number]>>;
+  readSpans?: Map<string, Array<[number, number]>>;
 };
 
 export function createReadCoverage(): ReadCoverage {
@@ -92,7 +94,7 @@ export function createReadCoverage(): ReadCoverage {
     readFiles: new Set<string>(),
     openedFiles: new Set<string>(),
     readAll: false,
-    readRanges: new Map<string, Array<[number, number]>>(),
+    readSpans: new Map<string, Array<[number, number]>>(),
   };
 }
 
@@ -136,67 +138,104 @@ export function markAllRead(coverage: ReadCoverage): void {
 }
 
 /**
+ * ReadRange is the page a read tool returned: the characters it
+ * showed the model, and the file's length.
+ *
+ * The offsets are CHARACTER offsets, not byte offsets — the tool
+ * reads the file as text and the model asks for characters. The
+ * length is in characters too, so a caller holding a byte size must
+ * not pass it here.
+ */
+export type ReadRange = {
+  /** The first character of the page the model saw. */
+  from: number;
+  /** The character after the last one the model saw (exclusive). */
+  to: number;
+  /** The file's length in characters. */
+  totalChars: number;
+};
+
+/**
  * markPathReadRange records the characters a read tool showed the
  * model and grants read coverage only when those characters cover
  * the file end to end.
  *
- * `start` and `end` are the character offsets of the returned page
- * and `totalBytes` is the file's length. A page that starts past
- * the first byte left the beginning unseen, and a page that stopped
- * short of the end left the rest unseen: neither is coverage, only
- * an open. The pages of one file accumulate, so a model that reads
- * a file end to end in pages gets the coverage it earned.
+ * A page that starts past the first byte left the beginning unseen,
+ * and a page that stopped short of the end left the rest unseen:
+ * neither is coverage, only an open. The pages of one file
+ * accumulate, so a model that reads a file end to end in pages gets
+ * the coverage it earned — and a model that skips the middle of a
+ * file gets none, because the model saw a hole in it.
  */
 export function markPathReadRange(
   coverage: ReadCoverage,
   p: string,
   repoDir: string,
-  start: number,
-  end: number,
-  totalBytes: number,
+  range: ReadRange,
 ): void {
   if (typeof p !== "string") return;
   const clean = normalizePath(p, repoDir);
   if (clean.length === 0) return;
-  const ranges = (coverage.readRanges ??= new Map()).get(clean) ?? [];
-  const from = Number.isFinite(start) ? Math.max(0, Math.floor(start)) : 0;
-  const to = Number.isFinite(end) ? Math.max(from, Math.floor(end)) : from;
-  ranges.push([from, to]);
-  coverage.readRanges.set(clean, ranges);
-  if (coversWholeFile(ranges, totalBytes)) {
+  // The grant is already made. More pages of a covered file cannot
+  // change it, so they cost nothing.
+  if (coverage.readFiles.has(clean)) return;
+  const spans = (coverage.readSpans ??= new Map()).get(clean) ?? [];
+  const from = Number.isFinite(range.from) ? Math.max(0, Math.floor(range.from)) : 0;
+  const to = Number.isFinite(range.to) ? Math.max(from, Math.floor(range.to)) : from;
+  insertSpan(spans, from, to);
+  coverage.readSpans.set(clean, spans);
+  if (coversWholeFile(spans, range.totalChars)) {
     coverage.readFiles.add(clean);
   }
 }
 
 /**
- * coversWholeFile reports whether the ranges seen so far cover a
- * file of `totalBytes` characters from the first byte to the last.
+ * coversWholeFile reports whether the spans the model saw cover a
+ * file of `totalChars` characters from the first character to the
+ * last.
+ *
+ * The spans are merged, and merging never joins two spans that do
+ * not touch: a gap in what the model saw stays a gap, and a file
+ * with a gap in it is not covered.
  */
-function coversWholeFile(ranges: Array<[number, number]>, totalBytes: number): boolean {
-  const total = Number.isFinite(totalBytes) ? Math.max(0, Math.floor(totalBytes)) : 0;
-  const merged = mergeRanges(ranges);
-  if (merged.length === 0) return total === 0;
-  const first = merged[0]!;
-  const last = merged[merged.length - 1]!;
-  return first[0] === 0 && last[1] >= total;
+function coversWholeFile(spans: Array<[number, number]>, totalChars: number): boolean {
+  if (!Number.isFinite(totalChars)) return false;
+  const total = Math.max(0, Math.floor(totalChars));
+  // An empty file: there is nothing left to see.
+  if (total === 0) return true;
+  // One span that starts at the first character and reaches the last
+  // one. Two spans mean the model saw a hole in the file.
+  if (spans.length !== 1) return false;
+  const span = spans[0]!;
+  return span[0] === 0 && span[1] >= total;
 }
 
-/** Merge overlapping and adjacent ranges into the spans they cover. */
-function mergeRanges(ranges: Array<[number, number]>): Array<[number, number]> {
-  const sorted = ranges
-    .filter(([s, e]) => e > s)
-    .slice()
-    .sort((a, b) => a[0] - b[0]);
-  const merged: Array<[number, number]> = [];
-  for (const [s, e] of sorted) {
-    const last = merged[merged.length - 1];
-    if (last && s <= last[1]) {
-      if (e > last[1]) last[1] = e;
-    } else {
-      merged.push([s, e]);
-    }
+/**
+ * insertSpan adds one span to a sorted list of spans and merges it
+ * with the spans it touches.
+ *
+ * The list stays sorted, and no two of its spans touch: a gap in
+ * what the model saw stays visible as two spans, which is what the
+ * grant checks.
+ */
+function insertSpan(spans: Array<[number, number]>, from: number, to: number): void {
+  // An empty page covers nothing.
+  if (to <= from) return;
+  let start = from;
+  let end = to;
+  // The first span that ends at or after this one starts.
+  let first = 0;
+  while (first < spans.length && spans[first]![1] < start) first++;
+  // The spans this one touches, and the ones it reaches by merging
+  // with them.
+  let last = first;
+  while (last < spans.length && spans[last]![0] <= end) {
+    start = Math.min(start, spans[last]![0]);
+    end = Math.max(end, spans[last]![1]);
+    last++;
   }
-  return merged;
+  // The merged run becomes one span.
+  spans.splice(first, last - first, [start, end]);
 }
 
 /**
