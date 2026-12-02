@@ -2061,10 +2061,14 @@ Each call keeps the envelope the stages were built around:
    because V2 ignores an agent's `request` block.
 4. **Bounded loop.** `steps` (from `stepCap`, default 25 via
    `BOOP_STEP_CAP`) caps the tool turns; a request past the cap goes
-   out with no tools and the model writes its answer. The adapter's
-   budget watchdog reads the session's spend before each request and
-   forces the same final no-tools turn once cost or tokens cross the
-   cap.
+   out with no tools and the model writes its answer. That final turn
+   carries a notice ("this is the final turn: no tools are available
+   and none will be"), because removing the tools is not enough on
+   its own: a reasoning model that spends the last turn thinking ends
+   the session with no text at all, and the run then reports an empty
+   answer instead of a review. The adapter's budget watchdog reads the
+   session's spend before each request and forces the same final
+   no-tools turn once cost or tokens cross the cap.
 5. **Timeout.** `AbortSignal.timeout(timeoutMs)` bounds
    `session.wait`; on timeout the adapter calls `session.interrupt`,
    and the error keeps the `TimeoutError` name so the orchestrator's
