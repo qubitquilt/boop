@@ -116,9 +116,9 @@ export type ContextEvent = {
 // three experts, 124 tool calls and 38k reasoning tokens, all of it
 // reconnaissance the session never got to spend on an answer.
 //
-// The notice names the format because the callers differ: the
-// expert wants JSON findings, the narrator a review block, the
-// polisher rewrite blocks.
+// The notice defers to the caller's requested format because the
+// callers differ: the expert wants JSON findings, the narrator a
+// review block, the polisher rewrite blocks.
 export const FINAL_TURN_NOTICE =
   "This is the final turn: no tools are available and none will be. " +
   "Write your complete answer now, in the requested format, with no further tool calls.";

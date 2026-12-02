@@ -262,3 +262,22 @@ test("the token budget grants the final no-tools turn", async () => {
     await h.close();
   }
 });
+
+test("a budget-forced final turn that ends empty names the budget, not the provider", async () => {
+  // The budget watchdog forces the same tool-less final turn the step
+  // cap does, but far below the cap. When the model spends that turn
+  // thinking, the empty answer is the budget's doing, so the error
+  // has to say so: the generic wording reads like a provider fault
+  // and sends the reader looking in the wrong place.
+  const h = await harness((_b, i) =>
+    i === 0 ? { kind: "tool", name: "run_command", args: { command: "one" } } : { kind: "empty" },
+  );
+  try {
+    await assert.rejects(
+      () => callAgent("review", h.deps({ tools: [runCommand([])], stepCap: 10, maxTokensUsed: 5 })),
+      /budget cap and returned no assistant text/,
+    );
+  } finally {
+    await h.close();
+  }
+});
