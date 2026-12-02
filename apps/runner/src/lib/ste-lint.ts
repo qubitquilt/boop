@@ -330,11 +330,20 @@ export function proseLines(text: string): string[] {
   return out;
 }
 
+// isHeadingLine reports whether a line is an ATX heading. A heading
+// is a label, not a sentence: the dash rule and the semicolon rule
+// skip it, and the structural rules treat it as a block. One
+// definition, so a change to what counts as a heading lands in one
+// place instead of a copy per rule.
+export function isHeadingLine(line: string): boolean {
+  return /^#{1,6}\s/.test(line.trim());
+}
+
 function isStructuralLine(line: string): boolean {
   const t = line.trim();
   return (
     t === "" ||
-    /^#{1,6}\s/.test(t) ||
+    isHeadingLine(t) ||
     /^\|/.test(t) ||
     /^[-*+]\s/.test(t) ||
     /^\d+[.)]\s/.test(t) ||
@@ -479,7 +488,7 @@ function lintDashes(lines: string[]): Violation[] {
   for (const line of lines) {
     // A dash in a table cell or a bullet is prose and counts. Only a
     // heading is a label rather than a sentence.
-    if (/^#{1,6}\s/.test(line.trim())) continue;
+    if (isHeadingLine(line)) continue;
     if (/[—–]|\s--\s/.test(line)) {
       out.push({
         kind: "dash",
@@ -592,7 +601,7 @@ export function lint(text: string | null | undefined, surface: string = "text"):
   // heading has to survive the rewrite, so the number never came
   // down and the loop plateaued with the draft unpolished.
   const semicolonLines = prose.filter((line) => {
-    if (/^#{1,6}\s/.test(line.trim())) return false;
+    if (isHeadingLine(line)) return false;
     return line.includes(";");
   });
   if (semicolonLines.length > 0) {

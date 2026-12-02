@@ -20,7 +20,7 @@
 // review — see `parsePolisherRewrites` below. The agent file states
 // that shape to the model; this file reads it.
 
-import type { LintReport } from "./ste-lint.ts";
+import { isHeadingLine, type LintReport } from "./ste-lint.ts";
 import { parseFindingsRow } from "./table_row.ts";
 
 export type PolisherInput = {
@@ -66,9 +66,12 @@ export function formatViolations(report: LintReport[]): string {
           // The preview is the line the semicolon is in. Without it
           // the polisher is told how many there are and nothing
           // about where, and a semicolon in a heading is not
-          // something it can find by reading the prose.
+          // something it can find by reading the prose. The "…"
+          // marks the quote as the start of the line rather than the
+          // whole of it: the preview is cut at 80 characters, like
+          // every other preview this function renders.
           lines.push(
-            `- [${where}] ${id}semicolon: ${v.count} occurrence(s)${v.preview ? `: "${v.preview}"` : ""}`,
+            `- [${where}] ${id}semicolon: ${v.count} occurrence(s)${v.preview ? `: "${v.preview}…"` : ""}`,
           );
           break;
         case "marketing-adjective":
@@ -243,7 +246,7 @@ export function summaryStructure(text: string): SummaryStructure {
   const findingIds: string[] = [];
   for (const line of (text || "").split("\n")) {
     const trimmed = line.trim();
-    if (/^#{1,6}\s/.test(trimmed)) headings.push(trimmed);
+    if (isHeadingLine(trimmed)) headings.push(trimmed);
     const row = parseFindingsRow(trimmed);
     if (row) findingIds.push(row.id);
   }

@@ -171,10 +171,13 @@ test("formatViolations renders every kind with the right shape", () => {
   assert.match(out, /\[summary\] contraction: "It's"/);
   assert.match(out, /\[summary\] semicolon: 2 occurrence/);
   // The semicolon carries the line it is in, so the polisher can
-  // find it. A count alone left it guessing.
+  // find it. A count alone left it guessing. The "…" marks the
+  // quote as the start of the line rather than the whole of it: the
+  // preview is cut at 80 characters, like every other preview in
+  // this list.
   assert.match(
     out,
-    /\[summary\] semicolon: 2 occurrence\(s\): "The first clause; the second"/,
+    /\[summary\] semicolon: 2 occurrence\(s\): "The first clause; the second…"/,
   );
   assert.match(out, /\[summary\] ai-word: "seamless"/);
   assert.match(out, /\[summary\] long-sentence: 27 words \(limit 22\)/);

@@ -2994,7 +2994,8 @@ semicolon rule now carries the line it is in, like the dash rule does.
 The contraction and marketing-adjective rules carry the token they
 matched rather than the line it is in. The semicolon rule reports one
 violation for the whole draft: the count covers every line, and the
-line it names is the first one.
+line it names is the first one. The quoted text is the start of that
+line, cut at 80 characters, and the `…` marks it.
 
 The 80% calibration is deliberate. ASD-STE100 says 20 / 25 words and
 bans contractions in strict mode. This repo allows a two-word overrun

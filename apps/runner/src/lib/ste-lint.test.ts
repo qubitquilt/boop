@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   countAdvisory,
   countDrift,
+  isHeadingLine,
   lint,
   lintReview,
   proseLines,
@@ -68,12 +69,33 @@ test("a heading is a label, not a sentence", () => {
   // drift the loop could never clear: a heading has to survive the
   // rewrite, so the count never came down and the loop plateaued
   // with the draft unpolished.
-  const r = lint("## TL;DR\n\nThe audit found two follow-ups.");
+  //
+  // The prose line carries a semicolon of its own, so the fixture
+  // fails in both directions: a filter that was dropped reports two,
+  // and one that over-exempted (a filter that skipped the prose
+  // after a heading) reports none.
+  const r = lint("## TL;DR\n\nThe audit found two follow-ups; both shipped.");
+  const semicolons = r.violations.filter((v) => v.kind === "semicolon");
   assert.equal(
-    r.violations.filter((v) => v.kind === "semicolon").length,
-    0,
+    semicolons.length,
+    1,
     "the heading's semicolon is the abbreviation, not prose",
   );
+  assert.equal(
+    semicolons[0]?.preview,
+    "The audit found two follow-ups; both shipped.",
+    "the prose line after the heading is still prose",
+  );
+});
+
+test("isHeadingLine defines what counts as a heading", () => {
+  // One definition, shared by the structural rules, the dash skip
+  // and the semicolon skip.
+  assert.equal(isHeadingLine("## TL;DR"), true);
+  assert.equal(isHeadingLine("  ## Indented heading  "), true);
+  assert.equal(isHeadingLine("#NotAHeading"), false, "a hash needs a space");
+  assert.equal(isHeadingLine("####### Too deep"), false, "a heading is six hashes at most");
+  assert.equal(isHeadingLine("- A bullet"), false);
 });
 
 test("the dash rule skips a heading too", () => {

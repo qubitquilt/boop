@@ -1801,8 +1801,14 @@ const PLACEHOLDER_NARRATE_SUMMARY = [
 // (`proseLines` masks it), so the exact message survives and the
 // rules skip it. Backticks are stripped and the whitespace is
 // collapsed so the span cannot be broken from the inside.
-const failureReason = (reason: string): string => {
-  const literal = reason.replace(/`/g, "").replace(/\s+/g, " ").trim();
+//
+// A missing reason renders as `(unknown)`, so the caller does not
+// have to know the fallback.
+const failureReason = (reason: string | undefined): string => {
+  const literal = (reason ?? "")
+    .replace(/`/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
   return literal ? `\`${literal}\`` : "`(unknown)`";
 };
 
@@ -1818,7 +1824,7 @@ const PARTIAL_FAILURE_NARRATE_SUMMARY = (
   failedReasons: string[],
 ): string => {
   const expertList = failedExpertNames
-    .map((n, i) => `- \`${n}\`: ${failureReason(failedReasons[i] ?? "")}`)
+    .map((n, i) => `- \`${n}\`: ${failureReason(failedReasons[i])}`)
     .join("\n");
   return [
     "## TL;DR",
@@ -1957,7 +1963,10 @@ export function buildNarratorFailureReview(
     "",
     "The narrator LLM call failed after the experts produced findings. The findings below are valid; the summary prose could not be generated. This is not an approval — re-trigger once the upstream model is healthy, or pin a different narrator via `BOOP_AGENT_NARRATOR_MODEL`.",
     "",
-    `**Narrator error**: \`${errorName}\` — ${errorMessage}`,
+    // The narrator's error is upstream text, the same shape as the
+    // failed experts' reasons below: it ships as a code span, so
+    // the linter grades the runner's prose and not the message.
+    `**Narrator error** (\`${errorName}\`): ${failureReason(errorMessage)}`,
     "",
   ];
   if (failedExperts.length > 0) {
@@ -1968,7 +1977,7 @@ export function buildNarratorFailureReview(
         const reason = String(
           f.err instanceof Error ? f.err.message : f.err ?? "(unknown)",
         ).slice(0, 200);
-        return `- \`${f.name || "(unnamed)"}\`: ${reason}`;
+        return `- \`${f.name || "(unnamed)"}\`: ${failureReason(reason)}`;
       }),
       "",
     );

@@ -1979,6 +1979,41 @@ test("buildNarratorFailureReview lists failed experts in the summary when provid
   assert.match(review.summary, /402 in_flight_budget_exhausted/);
 });
 
+test("buildNarratorFailureReview: the upstream error text ships as a code span", () => {
+  // The narrator's error and the failed experts' reasons are
+  // upstream text, the same shape as the partial-failure
+  // placeholder's. Rendered as prose, a semicolon or an em dash
+  // inside them put the linted review at hard drift the polisher
+  // can only clear by rewriting the message itself.
+  const err = new Error("model refused; quota exhausted — retry later.");
+  const failedExperts = [
+    { name: "scenario-walk", err: new Error("dispatch failed; retry later.") },
+  ];
+  const review = buildNarratorFailureReview([], err, false, failedExperts, "");
+  // The messages survive verbatim, inside a code span.
+  assert.match(
+    review.summary,
+    /\*\*Narrator error\*\* \(`Error`\): `model refused; quota exhausted — retry later\.`/,
+  );
+  assert.match(
+    review.summary,
+    /- `scenario-walk`: `dispatch failed; retry later\.`/,
+  );
+  // And the linter does not grade them: no violation names the
+  // upstream text. The template's own prose still carries drift the
+  // polisher can rewrite, so the check is on the data lines.
+  const report = lint(review.summary, "narrate.summary");
+  const upstream = ["quota exhausted", "dispatch failed"];
+  const graded = report.violations.filter((v) =>
+    upstream.some((text) => (v.preview || "").includes(text)),
+  );
+  assert.equal(
+    graded.length,
+    0,
+    `the error text must not be drift: ${JSON.stringify(report.violations)}`,
+  );
+});
+
 test("buildNarratorFailureReview includes walkthrough audit material when non-empty", () => {
   const err = new Error("narrator aborted");
   const walkthrough = "Walkthrough: reviewed 14 files; expert dispatch returned 3 findings.";
