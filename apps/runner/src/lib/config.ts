@@ -70,12 +70,50 @@ export const DEFAULT_RUNNER_CALL_TIMEOUT_MS = RUNNER_CALL_TIMEOUT_MS;
 export const DEFAULT_STEP_CAP = 25;
 
 // Per-call timeouts for the multi-expert dispatch. The expert
-// pool runs in parallel (runExperts -> Promise.all), so the
-// wall time is bounded by the slowest expert. 15 min is
-// generous — pre-fix the value was 5 min, which made complex
-// reviews with lots of file reads + git diffs hit the timeout
-// on the slow model. Override via BOOP_EXPERT_TIMEOUT_MS.
+// pool runs through a bounded pool (see
+// DEFAULT_EXPERT_CONCURRENCY), so the wall time of one wave is
+// bounded by the slowest expert in it. 15 min is generous —
+// pre-fix the value was 5 min, which made complex reviews with
+// lots of file reads + git diffs hit the timeout on the slow
+// model. Override via BOOP_EXPERT_TIMEOUT_MS.
 export const DEFAULT_EXPERT_TIMEOUT_MS = 15 * 60 * 1000;
+
+// How many experts the dispatch runs at the same time.
+//
+// The dispatch ran one expert at a time after the 2026-08-29
+// boop-214 incident: OpenRouter rejected parallel expert
+// dispatches with 402 in_flight_budget_exhausted (2 experts ×
+// 65k max_tokens request against a 31k budget). The bound is
+// what makes parallelism survivable — the account's in-flight
+// budget, not the model, is what the incident exhausted — so
+// the bound stays and the wall time goes back to "the slowest
+// expert" instead of "the sum of the experts".
+//
+// 1 is the old sequential run. Operators set
+// BOOP_EXPERT_CONCURRENCY to trade the account's in-flight
+// budget for the wall time.
+export const DEFAULT_EXPERT_CONCURRENCY = 3;
+
+/**
+ * BOOP_EXPERT_CONCURRENCY: how many experts are in flight at
+ * once during the dispatch. A missing or unusable value falls
+ * back to the default; the value is floored at 1 so the
+ * sequential run stays reachable.
+ */
+export function expertConcurrencyFromEnv(
+  env: Record<string, string | undefined> | undefined,
+): number {
+  const raw = env?.BOOP_EXPERT_CONCURRENCY;
+  if (raw === undefined || raw === null || raw.trim() === "") {
+    return DEFAULT_EXPERT_CONCURRENCY;
+  }
+  // A whole number only. A fractional value would silently
+  // truncate, and a value below 1 would leave the dispatch with
+  // no experts at all — both fall back to the default.
+  const n = Number(raw.trim());
+  if (!Number.isInteger(n) || n < 1) return DEFAULT_EXPERT_CONCURRENCY;
+  return n;
+}
 
 // Walkthrough timeout. The walkthrough uses the agent tool set
 // when tools are enabled (run_command + read_file + git_diff).
@@ -124,8 +162,16 @@ export const AUTO_FIXER_FILE = "agents/auto-fixer.md" as const;
 // Defaults for the STE polish loop. The runner exposes both knobs as
 // env vars so an operator can tighten or relax the polisher without a
 // code change. Tests override via the Ctx fields on Deps / loadConfig.
+//
+// The iteration budget is 3, not 5. Each iteration costs a polisher
+// call and a decision call, and the loop keeps the best draft it
+// saw — so a budget of 5 mostly bought timeouts on a draft that had
+// already stopped improving (the 2026-09-04 batch saw 46 aborted
+// polisher calls across 12 runs). 3 is enough for a draft that is
+// actually converging, and an operator who wants more raises
+// BOOP_STE_MAX_ITERATIONS.
 export const DEFAULT_STE_MAX_DRIFT = 0;
-export const DEFAULT_STE_MAX_ITERATIONS = 5;
+export const DEFAULT_STE_MAX_ITERATIONS = 3;
 
 // BOOP-157: the auto-fix wave's budget slice. The fix stage is the
 // Job's tail, so its wall clock is bounded by its own knobs, not by
@@ -172,7 +218,7 @@ export const STE_POLISHER_TIMEOUT_MS = 60 * 1000;
 
 /**
  * BOOP-455: the polish loop's worst-case wall clock — N attempts at
- * the per-attempt cost.
+ * the per-attempt cost, plus the final gate's one call.
  *
  * Two places need it and they must agree on what an attempt costs:
  * the boot diagnostic that prints the ceiling an operator checks
@@ -181,14 +227,20 @@ export const STE_POLISHER_TIMEOUT_MS = 60 * 1000;
  * wall clock is under it (steLintPolisherSubStage, over the attempts
  * THIS draft would actually make — polisherIterationBudget). The
  * per-attempt cost is stePolisherAttemptMs (ste-lint-runner.ts): the
- * polisher call plus, when the meaning check is armed, the decision
+ * polisher call plus, when the span check is armed, the decision
  * call that follows every successful rewrite.
+ *
+ * The final gate is not an attempt: the whole-draft meaning check
+ * runs once, after the loop, on the draft the runner is about to
+ * ship. Its cost is stePolisherFinalGateMs, and it is added here so
+ * the reserve covers it too.
  */
 export function stePolisherWorstCaseMs(
   iterations: number,
   attemptMs: number,
+  finalGateMs: number = 0,
 ): number {
-  return iterations * attemptMs;
+  return iterations * attemptMs + finalGateMs;
 }
 
 // Per-call max output tokens. The ResponsesRequest surfaces this
@@ -353,6 +405,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   // can tighten via the matching BOOP_*_TIMEOUT_MS env var.
   runnerCallTimeoutMs: number;
   expertTimeoutMs: number;
+  // How many experts the dispatch runs at the same time. See
+  // DEFAULT_EXPERT_CONCURRENCY: 1 is the sequential run, and
+  // the default of 3 keeps the in-flight budget bounded the
+  // way the boop-214 incident required.
+  expertConcurrency: number;
   walkthroughTimeoutMs: number;
   stepCap: number;
   // Q3 2026 "let it fly harder": single per-call output-token
@@ -635,6 +692,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
       env.BOOP_EXPERT_TIMEOUT_MS,
       DEFAULT_EXPERT_TIMEOUT_MS,
     ),
+    expertConcurrency: expertConcurrencyFromEnv(env),
     walkthroughTimeoutMs: parsePositiveIntWithDefault(
       env.BOOP_WALKTHROUGH_TIMEOUT_MS,
       DEFAULT_WALKTHROUGH_TIMEOUT_MS,

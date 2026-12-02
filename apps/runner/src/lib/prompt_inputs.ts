@@ -292,6 +292,7 @@ export const PROMPT_INPUTS: readonly PromptInput[] = [
   env("BOOP_JOB_DEADLINE_SECS", ["budget"], true, "loadConfig → computeRunBudget", "run wall clock"),
   env("BOOP_RUNNER_CALL_TIMEOUT_MS", ["budget"], true, "loadConfig", "per-call ceiling"),
   env("BOOP_EXPERT_TIMEOUT_MS", ["budget"], true, "loadConfig", "expert call ceiling"),
+  env("BOOP_EXPERT_CONCURRENCY", ["budget"], true, "loadConfig", "experts in flight per dispatch"),
   env("BOOP_WALKTHROUGH_TIMEOUT_MS", ["budget"], true, "loadConfig", "walkthrough ceiling"),
   env("BOOP_CHUNK_TIME_BUDGET_MS", ["budget", "prompt"], false, "chunking.ts", "chunked dispatch budget"),
   env("BOOP_CHUNK_MAX_FILES", ["budget", "prompt"], false, "chunking.ts", "files per chunk"),
@@ -569,6 +570,12 @@ export const STAGE_ENV_READERS: Readonly<Record<string, readonly string[]>> = {
     "BOOP_DECISION_MIN_CONFIDENCE",
   ],
   stePolisherAttemptMs: [
+    "BOOP_DECISIONS_ENABLED",
+    "BOOP_DECISION_<NAME>",
+    "BOOP_DECISION_MIN_CONFIDENCE",
+    "BOOP_LLM_PROVIDER",
+  ],
+  stePolisherFinalGateMs: [
     "BOOP_DECISIONS_ENABLED",
     "BOOP_DECISION_<NAME>",
     "BOOP_DECISION_MIN_CONFIDENCE",

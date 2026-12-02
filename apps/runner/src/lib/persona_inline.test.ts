@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 
 import { renderPersonaDoc } from "./openrouter/prompt.ts";
 import { makeCustomExpert, parseCustomSkillsDoc, runExperts, selectSkills } from "./experts.ts";
+import { MAX_DISPATCH_SKILLS, SKILL_NAMES } from "./experts/registry.ts";
 import { applyInlineModelsDoc, type AgentSettings } from "./agents_config.ts";
 import { loadConfig } from "./config.ts";
 
@@ -234,7 +235,10 @@ test("runExperts dispatches a tenant custom skill through expertOverrides", asyn
 });
 
 test("selectSkills caps the classifier panel at MAX_DISPATCH_SKILLS", () => {
-  assert.equal(selectSkills(["a", "b", "c", "d", "e"]).length, 3);
+  // A short ranked list passes through whole; a long one is cut at
+  // the ceiling.
+  assert.equal(selectSkills(["a", "b", "c", "d", "e"]).length, 5);
+  assert.equal(selectSkills([...SKILL_NAMES]).length, MAX_DISPATCH_SKILLS);
 });
 
 // --- applyInlineModelsDoc -------------------------------------------------

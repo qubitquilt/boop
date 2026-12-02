@@ -282,8 +282,11 @@ test("countDrift counts hard rules only; advisories are reported separately", ()
   const review = lint("The outage was linked to the DNS change.");
   assert.equal(countDrift([review]), 0, "§14 is weak alone and must not count");
   assert.equal(countAdvisory([review]), 1);
-  // A hard tell in the same prose counts.
-  assert.equal(countDrift([lint("Great question! It's fine.")]), 2);
+  // A hard tell in the same prose counts; the contraction beside it
+  // does not — upstream's 80% column allows contractions, so S15's
+  // contraction half is advisory too.
+  assert.equal(countDrift([lint("Great question! It's fine.")]), 1, "§22 is hard; the contraction is advisory");
+  assert.equal(countAdvisory([lint("Great question! It's fine.")]), 1);
 });
 
 test("summarize still returns both weights for the dashboard and log", () => {

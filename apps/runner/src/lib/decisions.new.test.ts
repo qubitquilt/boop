@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  acceptPolishedSpans,
   decideComplexityTier,
   decideRuleEscalation,
   isBotBump,
@@ -175,6 +176,102 @@ test("the unredacted text is logged but never forwarded to the dashboard", async
   assert.equal(JSON.stringify(out.redacted).includes("sk-live-abc123"), false);
 });
 
+// --- 4b. the polisher's span check ----------------------------------------
+test("the span check is off by default and issues no request", async () => {
+  let called = 0;
+  const deps = depsWith({
+    decide: async () => {
+      called += 1;
+      return noulAnswer("accept_0", 0.01);
+    },
+  });
+  const out = await acceptPolishedSpans(
+    [{ surface: "summary", before: "a", after: "b" }],
+    ctx(),
+    deps,
+  );
+  assert.equal(called, 0);
+  assert.equal(out.size, 0);
+});
+test("the span check asks one question per span, in one request", async () => {
+  const seen: Array<{ questions: string[]; state: unknown }> = [];
+  const deps = depsWith({
+    env: { BOOP_DECISION_STE_POLISH_ACCEPT: "1" },
+    decide: async (req: { questions?: Record<string, unknown>; state?: unknown }) => {
+      const ids = Object.keys(req.questions ?? {});
+      seen.push({ questions: ids, state: req.state });
+      const answers: Record<string, { type: "noul"; noul: number }> = {};
+      for (const id of ids) answers[id] = { type: "noul", noul: 0.95 };
+      return { answers, model: "m", usage: { input_tokens: 1, output_tokens: 1 } };
+    },
+  });
+  const out = await acceptPolishedSpans(
+    [
+      { surface: "inline-1", before: "a", after: "b" },
+      { surface: "summary", before: "c", after: "d" },
+    ],
+    ctx(),
+    deps,
+  );
+  assert.equal(seen.length, 1, "the spans are batched into one request");
+  assert.deepEqual(seen[0]?.questions, ["accept_0", "accept_1"]);
+  assert.equal(out.size, 0, "both spans cleared");
+});
+test("a below-threshold span is rejected and the rest are kept", async () => {
+  const deps = depsWith({
+    env: { BOOP_DECISION_STE_POLISH_ACCEPT: "1" },
+    decide: async () => ({
+      answers: {
+        accept_0: { type: "noul" as const, noul: 0.95 },
+        accept_1: { type: "noul" as const, noul: 0.05 },
+      },
+      model: "m",
+      usage: { input_tokens: 1, output_tokens: 1 },
+    }),
+  });
+  const out = await acceptPolishedSpans(
+    [
+      { surface: "inline-1", before: "a", after: "b" },
+      { surface: "summary", before: "c", after: "d" },
+    ],
+    ctx(),
+    deps,
+  );
+  assert.deepEqual([...out], ["summary"], "only the span below the bar is rejected");
+});
+test("an answer with no readable probability keeps the rewrite", async () => {
+  // No signal is not a verdict. The rewrite ships as the polisher
+  // wrote it, which is what every run did before this check
+  // existed — the same fail-forward the other decisions make.
+  const deps = depsWith({
+    env: { BOOP_DECISION_STE_POLISH_ACCEPT: "1" },
+    decide: async () => ({
+      answers: { accept_0: { type: "choice" as const, choice: "x" } },
+      model: "m",
+      usage: { input_tokens: 1, output_tokens: 1 },
+    }),
+  });
+  const out = await acceptPolishedSpans(
+    [{ surface: "summary", before: "a", after: "b" }],
+    ctx(),
+    deps,
+  );
+  assert.equal(out.size, 0);
+});
+test("a throwing span check rejects nothing", async () => {
+  const deps = depsWith({
+    env: { BOOP_DECISION_STE_POLISH_ACCEPT: "1" },
+    decide: async () => {
+      throw new Error("decisions: breaker open");
+    },
+  });
+  const out = await acceptPolishedSpans(
+    [{ surface: "summary", before: "a", after: "b" }],
+    ctx(),
+    deps,
+  );
+  assert.equal(out.size, 0);
+});
 // --- 4. STE meaning drift -------------------------------------------------
 
 test("meaning drift is off by default and issues no request", async () => {
@@ -390,10 +487,22 @@ test("a tenant quota still wins over the complexity ceiling", async () => {
   configureResolvedSkills(null);
 });
 
-test("the mid-range complexity tiers reproduce today's static ceiling", async () => {
-  // MAX_DISPATCH_SKILLS is 3; a mid-range change must not change
-  // the panel size relative to the pre-BOOP-94 default.
-  assert.equal(COMPLEXITY_CEILINGS[2], MAX_DISPATCH_SKILLS);
+test("the complexity ladder ends at the static ceiling and narrows below it", async () => {
+  // The top tier is a run with no complexity signal: the static
+  // ceiling, unchanged. The tiers below it narrow the panel, so
+  // a mid-range change dispatches fewer lenses than the
+  // ceiling allows.
+  assert.equal(COMPLEXITY_CEILINGS[COMPLEXITY_CEILINGS.length - 1], MAX_DISPATCH_SKILLS);
+  for (let i = 1; i < COMPLEXITY_CEILINGS.length; i += 1) {
+    assert.ok(
+      COMPLEXITY_CEILINGS[i]! > COMPLEXITY_CEILINGS[i - 1]!,
+      `the ladder must grow with complexity: ${COMPLEXITY_CEILINGS[i - 1]} → ${COMPLEXITY_CEILINGS[i]}`,
+    );
+  }
+  assert.ok(
+    COMPLEXITY_CEILINGS[2]! < MAX_DISPATCH_SKILLS,
+    "a mid-range change must narrow the panel below the ceiling",
+  );
 });
 
 test("a null ceiling restores the static default", async () => {

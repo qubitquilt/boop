@@ -64,7 +64,8 @@ import {
 } from "./experts/registry.ts";
 import { defaultRankedForType } from "./classify.ts";
 import { renderChunkScope } from "./chunking.ts";
-import { DEFAULT_EXPERT_TIMEOUT_MS } from "./config.ts";
+import { DEFAULT_EXPERT_CONCURRENCY, DEFAULT_EXPERT_TIMEOUT_MS } from "./config.ts";
+import { MIN_CALL_CEILING_MS, remainingBudgetMs } from "./budget.ts";
 import { decideSeverities, screenUnparsedFindings } from "./decisions/backstops.ts";
 import type {
   Ctx,
@@ -83,12 +84,12 @@ import type {
   Verification,
 } from "../types.ts";
 
-// selectSkills takes the top MAX_DISPATCH_SKILLS (3) entries
-// from the classifier's ranked list. The menu the classifier
-// ranks is the full skill catalog, so the panel is simply the
-// three most relevant skills — no effort-budget arithmetic.
-// Selection is capped at 3 to bound cost and keep each skill's
-// findings reconcilable against the others.
+// selectSkills takes the top entries the ceiling allows from
+// the classifier's ranked list. The menu the classifier ranks is
+// the full skill catalog, so the panel is simply the most
+// relevant skills — no effort-budget arithmetic. The ceiling is
+// the receiver-resolved tier quota, the complexity decision's
+// tier ceiling, or MAX_DISPATCH_SKILLS, in that order.
 export function selectSkills(ranked: string[]): string[] {
   // BOOP-49 D5: the ceiling is the tier quota when the
   // receiver resolved one; MAX_DISPATCH_SKILLS otherwise.
@@ -208,7 +209,13 @@ export function makeCustomExpert(lens: CustomLens): ExpertFn {
     const walkthrough = shared.walkthrough || ctx.walkthrough || "";
     const brief = buildExpertBrief(name, walkthrough, shared.ranked);
     const userPrompt = buildExpertPrompt(name, ctx, deps, brief);
-    const EXPERT_TIMEOUT_MS = ctx.expertTimeoutMs || DEFAULT_EXPERT_TIMEOUT_MS;
+    const EXPERT_TIMEOUT_MS = Math.min(
+      ctx.expertTimeoutMs || DEFAULT_EXPERT_TIMEOUT_MS,
+      // BOOP-455: the run's remaining wall-clock budget bounds
+      // the call too — the pool sets `shared.callCeilingMs` to
+      // what the budget covers, and the tighter of the two wins.
+      shared.callCeilingMs ?? Number.POSITIVE_INFINITY,
+    );
     const callModelFn = deps.callOpenRouter || callModel;
     const expertTools = buildAgentTools(ctx, deps);
     const settings = ctx.agentSettings;
@@ -367,7 +374,7 @@ export function buildExpertBrief(
   const position = Array.isArray(ranked) ? ranked.indexOf(name) : -1;
   if (position >= 0) {
     lines.push(
-      `Priority: #${position + 1} of this review's selected skills (up to 3 are dispatched per review). Spend proportional depth on your facet (prompt emphasis, not a hard cap).`,
+      `Priority: #${position + 1} of this review's selected skills (up to ${dispatchCeiling()} are dispatched per review). Spend proportional depth on your facet (prompt emphasis, not a hard cap).`,
     );
   }
   const wt = (walkthrough || "").trim();
@@ -725,10 +732,18 @@ async function defaultExpert(
   // file reads + git diffs) doesn't hit the timeout. The env
   // override (BOOP_EXPERT_TIMEOUT_MS) wins when present;
   // loadConfig floors it at 1_000 ms so a fat-fingered value
-  // can't silently kill the run. The skill pool runs
-  // sequentially (for-await in runExperts), so wall time is
-  // bounded by the sum of all skill times.
-  const EXPERT_TIMEOUT_MS = ctx.expertTimeoutMs || DEFAULT_EXPERT_TIMEOUT_MS;
+  // can't silently kill the run.
+  //
+  // BOOP-455: the run's remaining wall-clock budget bounds the
+  // call too. The pool sets `shared.callCeilingMs` to what the
+  // budget covers; the tighter of the two wins, so a call can
+  // never outlive the Job's deadline and be killed by the kubelet
+  // with nothing posted. The pool runs the experts concurrently,
+  // so a wave costs the slowest expert in it, not the sum.
+  const EXPERT_TIMEOUT_MS = Math.min(
+    ctx.expertTimeoutMs || DEFAULT_EXPERT_TIMEOUT_MS,
+    shared.callCeilingMs ?? Number.POSITIVE_INFINITY,
+  );
   const callModelFn = deps.callOpenRouter || callModel;
   // BOOP-300: in a chunked review the diff tool is scoped to the
   // chunk's files, so the expert reads the chunk and not the whole
@@ -1020,6 +1035,80 @@ export type RunExpertsResult = {
   freshTelemetry: LensTelemetry[];
 };
 
+/**
+ * seedFindingsByExpert rebuilds the per-expert buckets from a
+ * snapshot: the stored buckets plus the flat legacy list, so a
+ * snapshot written before the buckets existed still resolves.
+ *
+ * The rows are copied. The caller's parsed snapshot must not be
+ * mutated — the flat list and the buckets both feed the
+ * buckets, and a second call would count the same finding
+ * twice.
+ */
+function seedFindingsByExpert(
+  snapshot: DispatchSnapshot,
+): NullProtoDict<Finding[]> {
+  const byExpert: NullProtoDict<Finding[]> = newNullProtoDict();
+  for (const [expert, rows] of Object.entries(snapshot.findingsByExpert || {})) {
+    byExpert[expert] = [...rows];
+  }
+  for (const f of snapshot.findings || []) {
+    if (!f || !f.expert) continue;
+    const bucket = byExpert[f.expert] || [];
+    bucket.push(f);
+    byExpert[f.expert] = bucket;
+  }
+  return byExpert;
+}
+
+/**
+ * runPool runs `fn` over `items` with at most `limit` of them in
+ * flight, and resolves once every item is done.
+ *
+ * The workers pull from a shared cursor, so one slow item does
+ * not hold a slot hostage: the next item starts as soon as a
+ * worker frees up. `fn` must not reject — the caller owns the
+ * failure handling, because a rejected item must not take the
+ * pool down with it.
+ */
+/**
+ * recordFailure writes one failed entry per expert name into the
+ * snapshot's failed list. A name that already has an entry keeps
+ * its place and takes the new error: the list is a set of
+ * missing contributions, not a log of attempts, so one failed
+ * expert must not count twice in the run index.
+ */
+function recordFailure(
+  failed: Array<{ name: string; err: unknown }>,
+  name: string,
+  err: unknown,
+): void {
+  const existing = failed.findIndex((f) => f.name === name);
+  if (existing >= 0) {
+    failed[existing] = { name, err };
+    return;
+  }
+  failed.push({ name, err });
+}
+
+async function runPool<T>(
+  items: T[],
+  limit: number,
+  fn: (item: T) => Promise<void>,
+): Promise<void> {
+  const width = Math.min(Math.max(1, limit), items.length);
+  let cursor = 0;
+  const worker = async (): Promise<void> => {
+    for (;;) {
+      const index = cursor;
+      cursor += 1;
+      if (index >= items.length) return;
+      await fn(items[index]!);
+    }
+  };
+  await Promise.all(Array.from({ length: width }, () => worker()));
+}
+
 export async function runExperts(
   names: string[],
   ctx: Ctx,
@@ -1029,6 +1118,16 @@ export async function runExperts(
   if (!Array.isArray(names) || names.length === 0) {
     return { findings: [], lensTelemetry: [], failed: [], freshRuns: [], freshFindings: [], freshTelemetry: [] };
   }
+  // A duplicate name would run the same lens twice and count its
+  // findings twice: the outcome map is keyed by name, so the
+  // second run overwrites the first (that run's findings are
+  // lost), and the snapshot's flat lists would carry both runs'
+  // rows. The sequential dispatch skipped a name it had already
+  // completed; the pool has no such guard, so the panel is
+  // deduped once, here, before anything else reads it. First
+  // occurrence wins, so the panel order stays the order the
+  // caller asked for.
+  const panel = [...new Set(names)];
   // Validate every name up-front. An unknown expert name is a
   // programmer / config error (the registry, the
   // meta-reviewer's reDispatch list, or the CLI got the
@@ -1045,7 +1144,7 @@ export async function runExperts(
   // to keep two maps in sync. Tenant custom skills (BOOP-30)
   // resolve through deps.expertOverrides instead of the pool,
   // so the seam counts as a valid name too.
-  for (const name of names) {
+  for (const name of panel) {
     if (
       !Object.prototype.hasOwnProperty.call(EXPERT_POOL, name) &&
       !Object.prototype.hasOwnProperty.call(deps.expertOverrides || {}, name)
@@ -1073,203 +1172,374 @@ export async function runExperts(
   // kept for backward compatibility with older snapshots.
   const snapshot = await readDispatchSnapshot(deps);
   const completedSet = new Set(snapshot.completed);
-  const findings: Finding[] = [...snapshot.findings];
   const lensTelemetry: LensTelemetry[] = [...snapshot.lensTelemetry];
-  const failed: Array<{ name: string; err: unknown }> = [...snapshot.failed];
-  // This is a null-prototype object at runtime; expert names may be `__proto__`.
-  const findingsByExpert: NullProtoDict<Finding[]> = newNullProtoDict();
-  for (const [expert, rows] of Object.entries(snapshot.findingsByExpert || {})) {
-    findingsByExpert[expert] = rows;
-  }
-  for (const f of findings) {
-    if (!f || !f.expert) continue;
-    const bucket = findingsByExpert[f.expert] || [];
-    bucket.push(f);
-    findingsByExpert[f.expert] = bucket;
-  }
-  const results: Array<{ name: string; ok: boolean; err?: unknown; result?: unknown }> = [];
+  // The per-expert buckets, seeded from the snapshot: the stored
+  // buckets plus the flat legacy list, so a snapshot written
+  // before the buckets existed still resolves. The rows are
+  // copied, so the parsed snapshot stays untouched.
+  const findingsByExpert = seedFindingsByExpert(snapshot);
+
+  // Dispatch shape: a bounded pool of concurrent experts.
+  //
+  // The 2026-08-29 boop-214 incident cascade had OpenRouter
+  // rejecting parallel expert dispatches with 402
+  // in_flight_budget_exhausted (2 experts × 65k max_tokens
+  // request against a 31k budget). The dispatch went
+  // sequential to survive that, and the wall time became the
+  // SUM of the experts instead of the slowest one.
+  //
+  // The pool gives the wall time back without giving up the
+  // bound that made the incident survivable: at most
+  // ctx.expertConcurrency experts in flight (default 3; 1 is
+  // the old sequential run). The account's in-flight budget,
+  // not the model, is what the incident exhausted, so the
+  // bound is the mitigation and the knob is the escape hatch.
+  //
+  // Three properties the pool has to keep:
+  //
+  // 1. One expert failing does not abort the others. The
+  //    per-expert catch is unchanged.
+  // 2. The crash-resume snapshot records each expert as it
+  //    returns, so a retry does not redo the work. N experts
+  //    in flight would mean N writers on one file, so every
+  //    write goes through one queue, and the file always
+  //    carries the latest state.
+  // 3. The result does not depend on which expert finished
+  //    first. Findings, telemetry, and failures are assembled
+  //    in panel order at the end, not in completion order.
+  const concurrency = Math.max(
+    1,
+    ctx.expertConcurrency || DEFAULT_EXPERT_CONCURRENCY,
+  );
+
+  // BOOP-455: the run's remaining wall-clock budget, when the
+  // receiver forwarded the Job's deadline. The expert calls set
+  // their own per-call timeout (the 15-min expert ceiling), so
+  // they never inherit the budget-tightened `deps.timeoutMs` the
+  // other stages read: the pool had no deadline signal at all,
+  // and a panel that outlived the Job's deadline was killed by
+  // the kubelet with nothing posted.
+  //
+  // Two things hang off it. Every call is capped at the time the
+  // run has left, so no call outlives the budget; and an expert
+  // that cannot be started inside the budget is recorded as not
+  // dispatched rather than started and killed. A run with no
+  // deadline signal (local runs, an older receiver) is unbounded,
+  // exactly as it was.
+  const runBudget = deps.runBudget;
+  const budgetRemainingMs = (): number =>
+    runBudget ? remainingBudgetMs(runBudget) : Number.POSITIVE_INFINITY;
+
+  // Per-expert outcome, keyed by name. The panel order is the
+  // assembly order; the completion order is only the order the
+  // work happened to finish in.
+  type ExpertOutcome = {
+    name: string;
+    // "resumed" = the snapshot already had this expert; "ok"
+    // and "failed" are this call's own work; "missing" is an
+    // expert that is not in the pool at all.
+    status: "resumed" | "ok" | "failed" | "missing";
+    err?: unknown;
+    // The expert's own return value, kept as it came back.
+    result?: unknown;
+    // The findings and the telemetry row THIS call produced.
+    // The snapshot's own rows come from the snapshot, not from
+    // here.
+    findings: Finding[];
+    telemetry?: LensTelemetry;
+  };
+  const outcomes = new Map<string, ExpertOutcome>();
+  // The names that completed in this call. The snapshot's
+  // completed list is append-only across attempts, so the file
+  // keeps the old names first and appends these.
+  const freshCompleted = new Set<string>();
+
+  // buildSnapshot assembles the file's contents from the
+  // snapshot plus the outcomes collected so far. Every write
+  // goes through it, so the file always carries the same shape
+  // and the same ordering.
+  const buildSnapshot = (): DispatchSnapshot => {
+    const snapFindings: Finding[] = [...snapshot.findings];
+    const snapByExpert = seedFindingsByExpert(snapshot);
+    const snapTelemetry: LensTelemetry[] = [...snapshot.lensTelemetry];
+    const snapFailed: Array<{ name: string; err: unknown }> = [
+      ...snapshot.failed,
+    ];
+    for (const name of panel) {
+      const outcome = outcomes.get(name);
+      if (!outcome) continue;
+      if (outcome.findings.length > 0) {
+        snapFindings.push(...outcome.findings);
+        if (!snapByExpert[name]) snapByExpert[name] = [];
+        snapByExpert[name].push(...outcome.findings);
+      }
+      if (outcome.telemetry) snapTelemetry.push(outcome.telemetry);
+      if (outcome.status === "missing") {
+        // An expert that is not in the pool at all. The name
+        // goes into `completed` so a retry does not re-attempt
+        // a known-missing expert, and into `failed` because its
+        // contribution is missing.
+        recordFailure(snapFailed, name, outcome.err);
+      } else if (outcome.status === "failed") {
+        // A fresh failure is the evidence the contribution is
+        // missing. The name stays OUT of `completed`, so a
+        // crash-resume retry re-runs this expert and gives it
+        // a second chance — the case the snapshot exists for
+        // (a 402 cascade kills every in-flight expert at
+        // once). The failed entry stays as the record of the
+        // gap until a later attempt succeeds (the "ok" branch
+        // below prunes it).
+        //
+        // The sequential dispatch wrote the failed name into
+        // `completed` for the write right after the failure
+        // and dropped it on the next one, so whether a retry
+        // skipped the expert depended on which expert finished
+        // last. The pool has no such order, so the contract is
+        // stated once, here. The resume tooling
+        // (scripts/resume.ts) reads the failed list to pick the
+        // experts it re-runs, so the entry stays authoritative.
+        recordFailure(snapFailed, name, outcome.err);
+      } else if (outcome.status === "resumed") {
+        // The snapshot's failed list is append-only across
+        // attempts, so a name can sit in both `completed` and
+        // `failed` — either it failed in an earlier attempt
+        // and was skipped (no findings, keep the entry: it is
+        // the evidence the contribution is missing), or a later
+        // attempt recovered it and the entry went stale
+        // (2026-09-16 review, O1). Findings or telemetry on
+        // file prove the recovery; drop the stale entry so the
+        // run index and the reliability panel don't count a
+        // recovered expert as failed.
+        const recovered =
+          (snapByExpert[name] || []).length > 0 ||
+          snapTelemetry.some((t) => t.lens === name);
+        if (recovered) {
+          const stale = snapFailed.findIndex((f) => f.name === name);
+          if (stale >= 0) snapFailed.splice(stale, 1);
+        }
+      } else {
+        // A successful (re-)run supersedes any failed entry
+        // the snapshot carried for this expert — the recovery
+        // must not keep counting as a failure (2026-09-16
+        // review, O1).
+        const stale = snapFailed.findIndex((f) => f.name === name);
+        if (stale >= 0) snapFailed.splice(stale, 1);
+      }
+    }
+    return {
+      completed: [
+        ...snapshot.completed,
+        ...panel.filter((n) => freshCompleted.has(n)),
+      ],
+      findings: snapFindings,
+      findingsByExpert: snapByExpert,
+      lensTelemetry: snapTelemetry,
+      failed: snapFailed,
+    };
+  };
+
+  // One writer for the snapshot file. The writes queue in
+  // completion order and each carries the state at queue time,
+  // so the last write holds the full state and no two writes
+  // race on the same file.
+  let snapshotWrites: Promise<void> = Promise.resolve();
+  const queueSnapshot = (): Promise<void> => {
+    const payload = buildSnapshot();
+    snapshotWrites = snapshotWrites.then(() =>
+      writeDispatchSnapshot(deps, payload),
+    );
+    return snapshotWrites;
+  };
+
+  // One expert's body. It owns one name end to end: the resume
+  // skip, the call, the collection, and the snapshot write.
+  const runExpert = async (name: string): Promise<void> => {
+    try {
+      if (completedSet.has(name)) {
+        const resumedFindingCount = (findingsByExpert[name] || []).length;
+        const recovered =
+          resumedFindingCount > 0 ||
+          lensTelemetry.some((t) => t.lens === name);
+        deps.log?.("expert", `${name} resumed from snapshot`, {
+          expert: name,
+          snapshotCompleted: snapshot.completed.length,
+          recovered,
+          findingCount: resumedFindingCount,
+        });
+        outcomes.set(name, { name, status: "resumed", findings: [] });
+        return;
+      }
+      const { fn, usesBuiltInSpanName } = resolveExpert(name, deps);
+      if (!fn) {
+        const err = new Error(`unknown expert: ${name}`);
+        deps.log?.("expert", `${name} skipped: no function in pool`, {
+          expert: name,
+        });
+        outcomes.set(name, { name, status: "missing", err, findings: [] });
+        completedSet.add(name);
+        freshCompleted.add(name);
+        // Snapshot the skip so a retry doesn't re-attempt a
+        // known-missing expert.
+        await queueSnapshot();
+        return;
+      }
+      deps.log?.("expert", "starting", {
+        expert: name,
+        snapshotCompleted: snapshot.completed.length,
+      });
+      const expertSpan = startEventSpan(
+        deps.runEvents,
+        "expert",
+        expertEventName(name, usesBuiltInSpanName),
+      );
+      let expertFinished = false;
+      try {
+        // BOOP-455: the ceiling for this call — what the run's
+        // remaining budget covers. Recomputed per call, not per
+        // panel: a wave that starts early still has the whole
+        // budget ahead of it, and a wave that starts late is
+        // bounded by what is left.
+        const remaining = budgetRemainingMs();
+        if (remaining < MIN_CALL_CEILING_MS) {
+          // Not dispatched: the budget is spent. The name is
+          // recorded as failed so the coverage gap names it (the
+          // narrator's TL;DR says which lens was skipped) and the
+          // resume tooling re-runs it in a later attempt. It is
+          // not a failure of the lens: nothing was asked of it.
+          const err = new Error(
+            "the run's wall-clock budget was spent before this expert started",
+          );
+          deps.log?.("expert", "not dispatched: the run budget is spent", {
+            expert: name,
+            remainingMs: Math.max(0, Math.round(remaining)),
+          });
+          outcomes.set(name, { name, status: "failed", err, findings: [] });
+          await queueSnapshot();
+          return;
+        }
+        const callShared: ExpertShared = {
+          ...shared,
+          callCeilingMs: Math.floor(remaining),
+        };
+        // BOOP-65: each expert streams to its own
+        // streams/<runId>/<expert-name>/ dir. Appended across
+        // workflow retries and meta-review refine re-passes so
+        // the earlier attempt's partial stream survives.
+        const result = await fn(
+          ctx,
+          withEventContext(withStreamSink(deps, name), expertSpan?.context),
+          callShared,
+        );
+        expertFinished = true;
+        expertSpan?.transition("passed");
+        // Collect findings + telemetry from this expert's
+        // result, then snapshot. Doing the snapshot after
+        // EVERY successful expert (not just at the end) is
+        // the whole point: a 402-cascade retry picks up where
+        // this run left off.
+        const res = result as ExpertResult | Finding[];
+        const expertFindings = Array.isArray(res)
+          ? res
+          : Array.isArray((res as ExpertResult).findings)
+          ? (res as ExpertResult).findings
+          : [];
+        let telemetry: LensTelemetry | undefined;
+        if (!Array.isArray(res) && (res as ExpertResult).telemetry) {
+          const t = (res as ExpertResult).telemetry as
+            | Partial<LensTelemetry>
+            | null;
+          if (t) {
+            telemetry = {
+              lens: name,
+              model: t.model ?? "",
+              provider: t.provider ?? "",
+              inputTokens: t.inputTokens ?? 0,
+              outputTokens: t.outputTokens ?? 0,
+              reasoningTokens: t.reasoningTokens ?? 0,
+              cacheReadTokens: t.cacheReadTokens ?? 0,
+              cacheWriteTokens: t.cacheWriteTokens ?? 0,
+              costUsd: t.costUsd ?? 0,
+              stepCount: t.stepCount ?? 1,
+              // BOOP-372: the expert's spend belongs to the
+              // dispatch stage.
+              stage: "dispatch",
+            };
+          }
+        }
+        outcomes.set(name, {
+          name,
+          status: "ok",
+          result,
+          findings: expertFindings,
+          telemetry,
+        });
+        completedSet.add(name);
+        freshCompleted.add(name);
+        await queueSnapshot();
+        deps.log?.("expert", "completed", {
+          expert: name,
+          findings: expertFindings.length,
+          remaining: panel.length - freshCompleted.size,
+        });
+      } catch (err) {
+        if (!expertFinished) expertSpan?.transition("failed");
+        // An expert that already succeeded keeps its outcome. The
+        // catch also covers the bookkeeping AFTER the call (the
+        // snapshot write, the log line), and overwriting an "ok"
+        // outcome there would drop that expert's findings and
+        // telemetry from the assembled review while the snapshot
+        // still says it completed.
+        if (outcomes.get(name)?.status !== "ok") {
+          outcomes.set(name, { name, status: "failed", err, findings: [] });
+        }
+        // Snapshot the failure too. The name stays out of
+        // `completed`, so the dispatch stage's retry re-runs
+        // this expert; if the operator wants to skip it they
+        // delete the entry from the snapshot by hand.
+        await queueSnapshot();
+        deps.log?.("expert", "failed", {
+          expert: name,
+          err: String(err instanceof Error ? err.message : err),
+          remaining: panel.length - freshCompleted.size,
+        });
+      }
+    } catch (err) {
+      // A failure in the bookkeeping around the expert (the
+      // pool, the snapshot queue) must not take the other
+      // experts down with it.
+      deps.log?.("expert", "dispatch bookkeeping failed", {
+        expert: name,
+        err: String(err instanceof Error ? err.message : err),
+      });
+      if (!outcomes.has(name)) {
+        outcomes.set(name, { name, status: "failed", err, findings: [] });
+      }
+    }
+  };
+
+  // The pool: at most `concurrency` experts are in flight, and
+  // the panel order is the order they start in.
+  await runPool(panel, concurrency, runExpert);
+
+  // Assemble in panel order, not completion order, so the review
+  // reads the same whichever expert finished first.
+  const assembled = buildSnapshot();
+  const findings = assembled.findings;
+  const failed = assembled.failed;
   // BOOP-69: per-call fresh-work accounting. An expert that
   // "resumed from snapshot" contributed nothing new this call;
   // only fresh executions land in these three.
   const freshRuns: string[] = [];
   const freshFindings: Finding[] = [];
   const freshTelemetry: LensTelemetry[] = [];
-
-  // Q3 2026 dispatch shape: sequential, NOT parallel.
-  // The 2026-08-29 boop-214 incident cascade had OpenRouter
-  // rejecting parallel expert dispatches with 402
-  // in_flight_budget_exhausted (2 experts × 65k max_tokens
-  // request against a 31k budget). Sequential dispatch:
-  //   - Halves the in-flight budget pressure (one call at a
-  //     time, not N).
-  //   - Lets the in-flight snapshot record each expert as it
-  //     returns, so a retry doesn't redo work.
-  //   - Surfaces partial findings on the first failure
-  //     instead of losing the parallel Promise.all wrapper.
-  // Wall time goes up (was: max(expert); now: sum(experts)),
-  // which the 15-min per-expert timeout already accounts for.
-  // The dispatch stage reports a per-expert progress log so
-  // an operator tailing the run sees the slow expert.
-  for (const name of names) {
-    if (completedSet.has(name)) {
-      const resumedFindingCount = (findingsByExpert[name] || []).length;
-      const recovered =
-        resumedFindingCount > 0 ||
-        lensTelemetry.some((t) => t.lens === name);
-      deps.log?.("expert", `${name} resumed from snapshot`, {
-        expert: name,
-        snapshotCompleted: snapshot.completed.length,
-        recovered,
-        findingCount: resumedFindingCount,
-      });
-      // The snapshot's failed list is append-only across
-      // attempts, so a name can sit in both `completed` and
-      // `failed` — either it failed in an earlier attempt and
-      // was skipped (no findings, keep the entry: it is the
-      // evidence the contribution is missing), or a later
-      // attempt recovered it and the entry went stale (2026-09-16
-      // review, O1). Findings or telemetry on file prove the
-      // recovery; drop the stale entry so the run index and the
-      // reliability panel don't count a recovered expert as
-      // failed.
-      if (recovered) {
-        const stale = failed.findIndex((f) => f.name === name);
-        if (stale >= 0) failed.splice(stale, 1);
-      }
-      // Reconstruct a "successful" results entry from the
-      // snapshot so downstream accounting (counts, telemetry
-      // shaping) stays accurate. Use the per-expert
-      // findings map rather than filtering the flat
-      // findings list — a finding without `f.expert` would
-      // otherwise leak into whichever expert is being
-      // looked up (silent cross-attribution across
-      // experts).
-      const expertFindings = findingsByExpert[name] || [];
-      const telemetry = lensTelemetry.find((t) => t.lens === name);
-      results.push({
-        name,
-        ok: true,
-        result: telemetry
-          ? { findings: expertFindings, telemetry }
-          : { findings: expertFindings },
-      });
-      continue;
-    }
-    const { fn, usesBuiltInSpanName } = resolveExpert(name, deps);
-    if (!fn) {
-      const err = new Error(`unknown expert: ${name}`);
-      deps.log?.("expert", `${name} skipped: no function in pool`, { expert: name });
-      results.push({ name, ok: false, err });
-      failed.push({ name, err });
-      // Snapshot the skip so a retry doesn't re-attempt a
-      // known-missing expert.
-      await writeDispatchSnapshot(deps, {
-        completed: [...completedSet, name],
-        findings,
-        findingsByExpert,
-        lensTelemetry,
-        failed,
-      });
-      completedSet.add(name);
-      continue;
-    }
-    deps.log?.("expert", "starting", { expert: name, snapshotCompleted: snapshot.completed.length });
-    const expertSpan = startEventSpan(
-      deps.runEvents,
-      "expert",
-      expertEventName(name, usesBuiltInSpanName),
-    );
-    let expertFinished = false;
-    try {
-      // BOOP-65: each expert streams to its own
-      // streams/<runId>/<expert-name>/ dir. Appended across
-      // workflow retries and meta-review refine re-passes so the
-      // earlier attempt's partial stream survives.
-      const result = await fn(ctx, withEventContext(withStreamSink(deps, name), expertSpan?.context), shared);
-      expertFinished = true;
-      expertSpan?.transition("passed");
-      results.push({ name, ok: true, result });
-      // Collect findings + telemetry from this expert's
-      // result, then snapshot. Doing the snapshot after
-      // EVERY successful expert (not just at the end) is
-      // the whole point: a 402-cascade retry picks up where
-      // this run left off.
-      const res = result as ExpertResult | Finding[];
-      const expertFindings = Array.isArray(res)
-        ? res
-        : Array.isArray((res as ExpertResult).findings)
-          ? (res as ExpertResult).findings
-          : [];
-      if (expertFindings.length > 0) {
-        findings.push(...expertFindings);
-        if (!findingsByExpert[name]) findingsByExpert[name] = [];
-        findingsByExpert[name].push(...expertFindings);
-      }
-      freshRuns.push(name);
-      freshFindings.push(...expertFindings);
-      if (!Array.isArray(res) && (res as ExpertResult).telemetry) {
-        const t = (res as ExpertResult).telemetry as Partial<LensTelemetry> | null;
-        if (t) {
-          const row: LensTelemetry = {
-            lens: name,
-            model: t.model ?? "",
-            provider: t.provider ?? "",
-            inputTokens: t.inputTokens ?? 0,
-            outputTokens: t.outputTokens ?? 0,
-            reasoningTokens: t.reasoningTokens ?? 0,
-            cacheReadTokens: t.cacheReadTokens ?? 0,
-            cacheWriteTokens: t.cacheWriteTokens ?? 0,
-            costUsd: t.costUsd ?? 0,
-            stepCount: t.stepCount ?? 1,
-            // BOOP-372: the expert's spend belongs to the dispatch
-            // stage.
-            stage: "dispatch",
-          };
-          lensTelemetry.push(row);
-          freshTelemetry.push(row);
-        }
-      }
-      completedSet.add(name);
-      // A successful (re-)run supersedes any failed entry the
-      // snapshot carried for this expert — the recovery must
-      // not keep counting as a failure (2026-09-16 review, O1).
-      const staleFail = failed.findIndex((f) => f.name === name);
-      if (staleFail >= 0) failed.splice(staleFail, 1);
-      await writeDispatchSnapshot(deps, {
-        completed: [...completedSet],
-        findings,
-        findingsByExpert,
-        lensTelemetry,
-        failed,
-      });
-      deps.log?.("expert", "completed", {
-        expert: name,
-        findings: expertFindings.length,
-        remaining: names.length - completedSet.size,
-      });
-    } catch (err) {
-      if (!expertFinished) expertSpan?.transition("failed");
-      results.push({ name, ok: false, err });
-      failed.push({ name, err });
-      // Snapshot the failure too. A retry sees this name in
-      // `completed` (with an entry in `failed`) and skips
-      // it; if the operator wants to re-run a known-failed
-      // expert they delete the entry from the snapshot by
-      // hand.
-      await writeDispatchSnapshot(deps, {
-        completed: [...completedSet, name],
-        findings,
-        findingsByExpert,
-        lensTelemetry,
-        failed,
-      });
-      deps.log?.("expert", "failed", {
-        expert: name,
-        err: String(err instanceof Error ? err.message : err),
-        remaining: names.length - completedSet.size,
-      });
-    }
+  for (const name of panel) {
+    const outcome = outcomes.get(name);
+    if (!outcome || outcome.status !== "ok") continue;
+    freshRuns.push(name);
+    freshFindings.push(...outcome.findings);
+    if (outcome.telemetry) freshTelemetry.push(outcome.telemetry);
   }
+
   // Surface failed experts as a structured field rather than
   // throwing. The workflow's dispatch stage logs the list and
   // continues with whatever findings the surviving experts
@@ -1281,15 +1551,21 @@ export async function runExperts(
       name: f.name,
       err: String(f.err instanceof Error ? f.err.message : f.err),
     }));
+    // The counts are the panel's, not the snapshot's: the failed
+    // list carries the names a PRIOR attempt failed, and those may
+    // not be in this panel at all.
+    const panelFailed = panel.filter((n) =>
+      failed.some((f) => f.name === n),
+    ).length;
     deps.log?.("expert", "partial dispatch", {
-      succeeded: results.length - failed.length,
-      failed: failed.length,
+      succeeded: panel.length - panelFailed,
+      failed: panelFailed,
       samples: failedSamples,
     });
   }
   return {
     findings,
-    lensTelemetry,
+    lensTelemetry: assembled.lensTelemetry,
     failed: failed.map((f) => ({ name: f.name, err: f.err })),
     freshRuns,
     freshFindings,

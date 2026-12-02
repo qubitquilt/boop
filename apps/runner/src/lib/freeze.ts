@@ -184,6 +184,7 @@ export function buildConfigurationManifest(
         job_deadline_secs: ctx.jobDeadlineSecs,
         runner_call_timeout_ms: ctx.runnerCallTimeoutMs,
         expert_timeout_ms: ctx.expertTimeoutMs,
+      expert_concurrency: ctx.expertConcurrency,
         walkthrough_timeout_ms: ctx.walkthroughTimeoutMs,
         openrouter_retry_window_ms: env.BOOP_OPENROUTER_RETRY_WINDOW_MS ?? null,
         autofix_deadline_ms: ctx.autofixDeadlineMs,

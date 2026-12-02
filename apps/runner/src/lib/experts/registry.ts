@@ -21,16 +21,21 @@
 //
 // Selection model: the classifier sees the full menu (one line
 // per skill) and ranks skills most-important-first; the
-// dispatcher takes the top MAX_DISPATCH_SKILLS entries. Effort
-// is metadata for the menu and the per-skill brief emphasis —
-// it does not gate selection.
+// dispatcher takes the top entries the ceiling allows.
+// MAX_DISPATCH_SKILLS is that ceiling for a runner with no
+// tenant quota bound. Effort is metadata for the menu and the
+// per-skill brief emphasis — it does not gate selection.
 
 import {
   SKILL_INDEX,
   type SkillIndexEntry,
 } from "./skill_index.gen.ts";
 
-export const MAX_DISPATCH_SKILLS = 3;
+// The panel ceiling for a runner with no tenant quota bound
+// (the local-review path, tests, pre-292 receivers). A
+// receiver-resolved tier quota always wins over this value;
+// the complexity decision's ceiling sits between them.
+export const MAX_DISPATCH_SKILLS = 10;
 
 // --- BOOP-49 D5: the resolved skill set ---------------------
 //
@@ -116,8 +121,8 @@ export function configureResolvedSkills(
 }
 
 // dispatchCeiling: the ceiling selectSkills applies — the
-// tier quota when the receiver resolved one, else the static
-// 3.
+// tier quota when the receiver resolved one, else the
+// complexity decision's ceiling, else the static 10.
 export function dispatchCeiling(): number {
   // A tenant quota always wins. Only when none is bound does the
   // BOOP-94 complexity score get a say — that ordering is the

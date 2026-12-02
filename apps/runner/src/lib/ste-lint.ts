@@ -26,10 +26,26 @@
 //
 // The 80% calibration is deliberate. ASD-STE100 caps instructions at
 // 20 words and descriptions at 25, and bans contractions. This repo
-// allows a two-word overrun (22 / 27) and keeps the contraction ban
-// because posted review prose is formal technical English. "May" and
-// "should" stay: they carry real uncertainty. The vocabulary is not
-// restricted to the STE dictionary.
+// allows a two-word overrun (22 / 27). "May" and "should" stay: they
+// carry real uncertainty. The vocabulary is not restricted to the STE
+// dictionary.
+//
+// The weights follow the upstream table's own 80% column
+// (github.com/Dodaios/ste80-humanizer): the rules it marks "weak
+// alone" are advisory here, so one sighting never moves the drift
+// count. Three rules moved on that reading:
+//
+//   - S15 contractions. Upstream's 80% column allows contractions
+//     ("Yes, in casual text"); only strict mode bans them. The
+//     semicolon half of S15 stays hard — upstream bans semicolons
+//     at both columns.
+//   - §21 curly quotes. Upstream marks them "weak alone".
+//   - §9 stacked hedges. Upstream marks them "weak alone".
+//
+// Nothing was hardened. The Pass 1 tells that make prose read as
+// machine-written (§1, §3, §4, §12, §22…) stay hard, so the polish
+// still happens — it just stops costing an iteration for a style
+// opinion the reviewer may legitimately keep.
 //
 // Markdown is protected. Code fences, inline code, links, and URLs
 // are masked before any rule runs, so a `don't` inside a code span or
@@ -194,8 +210,11 @@ const TELLS: Array<{
     hint: "delete the knowledge-limit hedge",
   },
   {
+    // Upstream marks stacked qualifiers "weak alone": a real
+    // writer stacks hedges rarely, but one sighting proves
+    // nothing. Advisory, so it never moves the drift count.
     rule: "§9",
-    weight: "hard",
+    weight: "advisory",
     re: /\b(?:could|may|might) (?:potentially|possibly|arguably)\b/i,
     hint: "keep one hedge, not two",
   },
@@ -479,9 +498,12 @@ function lintCurlyQuotes(lines: string[]): Violation[] {
   for (const line of lines) {
     if (/[“”‘’]/.test(line)) {
       out.push({
+        // Upstream marks curly quotes "weak alone". A straight
+        // quote is a house style, not a claim about the code, so
+        // one sighting never moves the drift count.
         kind: "curly-quotes",
         rule: "§21",
-        weight: "hard",
+        weight: "advisory",
         preview: line.trim().slice(0, 80),
         hint: "use straight quotes",
       });
@@ -548,9 +570,12 @@ export function lint(text: string | null | undefined, surface: string = "text"):
   const contractions = joined.match(CONTRACTIONS) || [];
   for (const c of contractions) {
     violations.push({
+      // Upstream's 80% column allows contractions; only strict
+      // mode bans them. The semicolon below stays hard, because
+      // upstream bans semicolons at both columns.
       kind: "contraction",
       rule: "S15",
-      weight: "hard",
+      weight: "advisory",
       match: c,
       hint: "expand the contraction: do not, is not, it is",
     });
@@ -585,17 +610,29 @@ export function lint(text: string | null | undefined, surface: string = "text"):
   return { surface, violations };
 }
 
+/**
+ * Lint every surface of a review.
+ *
+ * The surface prefix says which stage the report came from, and it is
+ * how the dashboard's drift report and the run log name the same
+ * surface. An EMPTY prefix yields the bare names — "summary",
+ * "inline-3" — which is what the polisher's own report uses: the
+ * polisher copies a surface name into its rewrite blocks, so the name
+ * it is given has to be the name the contract uses.
+ */
 export function lintReview(review: import("../types.ts").Review | null | undefined, surfacePrefix: string = "review"): LintReport[] {
   const reports: LintReport[] = [];
+  const surface = (name: string): string =>
+    surfacePrefix ? `${surfacePrefix}.${name}` : name;
   if (review && typeof review.summary === "string" && review.summary) {
-    reports.push(lint(review.summary, `${surfacePrefix}.summary`));
+    reports.push(lint(review.summary, surface("summary")));
   }
   if (review && Array.isArray(review.inlineComments)) {
     for (let i = 0; i < review.inlineComments.length; i++) {
       const c = review.inlineComments[i];
       if (!c) continue;
       if (typeof c.body === "string" && c.body) {
-        reports.push(lint(c.body, `${surfacePrefix}.inline-${i + 1}`));
+        reports.push(lint(c.body, surface(`inline-${i + 1}`)));
       }
     }
   }

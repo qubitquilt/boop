@@ -62,6 +62,11 @@ export type DecisionName =
   | "bot_bump"
   | "secret_guardrail"
   | "ste_meaning"
+  // The polisher's per-span acceptance check. One noul per rewritten
+  // span, batched into one request per iteration. It judges each
+  // rewrite as it happens; `ste_meaning` stays the final whole-draft
+  // gate on the draft the runner ships.
+  | "ste_polish_accept"
   | "prior_findings_credit"
   | "summary_attribution"
   // BOOP-371 — the stage-completion verdict. Default-off.
@@ -160,6 +165,13 @@ export const DECISION_POLICY: Record<DecisionName, DecisionPolicy> = {
   bot_bump: { enabled: false, minConfidence: 0.7 },
   secret_guardrail: { enabled: false, minConfidence: 0.5 },
   ste_meaning: { enabled: false, minConfidence: 0.7 },
+  // The polisher's span-level acceptance. Same bar as `ste_meaning`:
+  // a rewrite has to be confidently faithful, not probably faithful.
+  // The two answer different questions — this one asks about one
+  // rewritten span against the text it replaced, `ste_meaning` asks
+  // whether the shipped draft still says what the narrator's draft
+  // said — so they keep their own thresholds.
+  ste_polish_accept: { enabled: false, minConfidence: 0.7 },
   prior_findings_credit: { enabled: false, minConfidence: 0.5 },
   summary_attribution: { enabled: false, minConfidence: 0.6 },
   // BOOP-371: the stage-completion verdict. It adds a decision the

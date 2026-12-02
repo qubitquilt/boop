@@ -457,14 +457,14 @@ test("the polisher gate's threshold scales with steMaxIterations (BOOP-455)", as
 });
 
 test("the polisher gate follows the loop's small-drift budget (BOOP-455)", async (t) => {
-  // A draft with ≤ 2 violations gets at most two attempts (BOOP-66),
-  // so the loop's worst case for it is two minutes — not the
-  // operator's five-iteration budget. The gate reads the loop's own
-  // rule: with 120s left the two attempts fit, so the polish runs and
-  // the reserve narrate + the summary POST need survives (the gate
-  // compares the loop's worst case against the non-reserve budget,
-  // and the reserve is already excluded from it). The same 120s on a
-  // normal-drift draft — five attempts, five minutes — skips.
+  // A draft with ≤ 2 violations gets ONE attempt (BOOP-66 trim), so
+  // the loop's worst case for it is one minute — not the operator's
+  // five-iteration budget. The gate reads the loop's own rule: with
+  // 60s left the one attempt fits, so the polish runs and the reserve
+  // narrate + the summary POST need survives (the gate compares the
+  // loop's worst case against the non-reserve budget, and the reserve
+  // is already excluded from it). The same 59s on a normal-drift
+  // draft — five attempts, five minutes — skips.
   t.mock.timers.enable({ apis: ["Date"], now: FROZEN_NOW_MS });
   const ctx = { ...fakeCtx, steMaxIterations: 5 } as Ctx;
   const calls: string[] = [];
@@ -478,7 +478,7 @@ test("the polisher gate follows the loop's small-drift budget (BOOP-455)", async
     called = true;
     return { review, iterations: 0, finalDrift: 0, telemetry: [] };
   };
-  // 120s remaining is the 2 × 60s worst case of a small-drift draft
+  // 60s remaining is the 1 × 60s worst case of a small-drift draft
   // — the loop runs.
   await steLintPolisherSubStage(
     ctx,
@@ -487,11 +487,11 @@ test("the polisher gate follows the loop's small-drift budget (BOOP-455)", async
     {
       review: fakeReview(),
       steDriftCount: 1,
-      runBudget: { startedAt: Date.now(), budgetMs: 120_000 },
+      runBudget: { startedAt: Date.now(), budgetMs: 60_000 },
     } as never,
   );
-  assert.equal(called, true, "120s remaining covers a small-drift draft's two attempts — the loop must run");
-  // 119s remaining is under it — the loop skips.
+  assert.equal(called, true, "60s remaining covers a small-drift draft's single attempt — the loop must run");
+  // 59s remaining is under it — the loop skips.
   calls.length = 0;
   called = false;
   await steLintPolisherSubStage(
@@ -501,11 +501,11 @@ test("the polisher gate follows the loop's small-drift budget (BOOP-455)", async
     {
       review: fakeReview(),
       steDriftCount: 1,
-      runBudget: { startedAt: Date.now(), budgetMs: 119_000 },
+      runBudget: { startedAt: Date.now(), budgetMs: 59_000 },
     } as never,
   );
-  assert.equal(called, false, "119s remaining is under a small-drift draft's two attempts — the loop must skip");
-  // The same 119s on a normal-drift draft: five attempts, five
+  assert.equal(called, false, "59s remaining is under a small-drift draft's single attempt — the loop must skip");
+  // The same 59s on a normal-drift draft: five attempts, five
   // minutes — skips for the same reason, so the gate is not just
   // reading a smaller number for every draft.
   called = false;
@@ -516,20 +516,20 @@ test("the polisher gate follows the loop's small-drift budget (BOOP-455)", async
     {
       review: fakeReview(),
       steDriftCount: 3,
-      runBudget: { startedAt: Date.now(), budgetMs: 119_000 },
+      runBudget: { startedAt: Date.now(), budgetMs: 59_000 },
     } as never,
   );
-  assert.equal(called, false, "119s remaining is under a normal-drift draft's five attempts — the loop must skip");
+  assert.equal(called, false, "59s remaining is under a normal-drift draft's five attempts — the loop must skip");
 });
 
 test("the polisher gate counts the meaning check when it is armed (BOOP-455)", async (t) => {
   // Every successful rewrite is followed by a meaning check, so an
   // armed check (BOOP_DECISION_STE_MEANING=1) adds its decision
   // budget to each attempt: 60s of polisher call plus 20s of
-  // decision call. A gate that left the check out would let two
-  // attempts start with 150s left and take 160s — eating the
-  // reserve narrate + the summary POST need. With the check armed
-  // the small-drift bound is 160s, so 159s skips and 160s runs.
+  // decision call. A gate that left the check out would let an
+  // attempt start with 79s left and take 80s — eating the reserve
+  // narrate + the summary POST need. With the check armed the
+  // small-drift bound is 80s, so 79s skips and 80s runs.
   t.mock.timers.enable({ apis: ["Date"], now: FROZEN_NOW_MS });
   const ctx = { ...fakeCtx, steMaxIterations: 5 } as Ctx;
   const calls: string[] = [];
@@ -543,7 +543,7 @@ test("the polisher gate counts the meaning check when it is armed (BOOP-455)", a
     called = true;
     return { review, iterations: 0, finalDrift: 0, telemetry: [] };
   };
-  // 160s remaining is the 2 × 80s worst case of an armed small-drift
+  // 80s remaining is the 1 × 80s worst case of an armed small-drift
   // draft — the loop runs.
   await steLintPolisherSubStage(
     ctx,
@@ -552,11 +552,11 @@ test("the polisher gate counts the meaning check when it is armed (BOOP-455)", a
     {
       review: fakeReview(),
       steDriftCount: 1,
-      runBudget: { startedAt: Date.now(), budgetMs: 160_000 },
+      runBudget: { startedAt: Date.now(), budgetMs: 80_000 },
     } as never,
   );
-  assert.equal(called, true, "160s remaining covers two armed attempts — the loop must run");
-  // 159s remaining is under it — the loop skips.
+  assert.equal(called, true, "80s remaining covers one armed attempt — the loop must run");
+  // 79s remaining is under it — the loop skips.
   calls.length = 0;
   called = false;
   await steLintPolisherSubStage(
@@ -566,12 +566,12 @@ test("the polisher gate counts the meaning check when it is armed (BOOP-455)", a
     {
       review: fakeReview(),
       steDriftCount: 1,
-      runBudget: { startedAt: Date.now(), budgetMs: 159_000 },
+      runBudget: { startedAt: Date.now(), budgetMs: 79_000 },
     } as never,
   );
-  assert.equal(called, false, "159s remaining is under two armed attempts — the loop must skip");
-  // The same 159s with the check OFF: two attempts at 60s each fit,
-  // so the loop runs. The gate counts the check only when it runs.
+  assert.equal(called, false, "79s remaining is under one armed attempt — the loop must skip");
+  // The same 79s with the check OFF: one attempt at 60s fits, so the
+  // loop runs. The gate counts the check only when it runs.
   called = false;
   await steLintPolisherSubStage(
     ctx,
@@ -584,12 +584,12 @@ test("the polisher gate counts the meaning check when it is armed (BOOP-455)", a
     {
       review: fakeReview(),
       steDriftCount: 1,
-      runBudget: { startedAt: Date.now(), budgetMs: 159_000 },
+      runBudget: { startedAt: Date.now(), budgetMs: 79_000 },
     } as never,
   );
-  assert.equal(called, true, "159s remaining covers two unarmed attempts — the loop must run");
+  assert.equal(called, true, "79s remaining covers one unarmed attempt — the loop must run");
   // The module-wide brake disarms the check even when the
-  // per-decision switch is on: 159s is enough again.
+  // per-decision switch is on: 79s is enough again.
   called = false;
   await steLintPolisherSubStage(
     ctx,
@@ -602,10 +602,10 @@ test("the polisher gate counts the meaning check when it is armed (BOOP-455)", a
     {
       review: fakeReview(),
       steDriftCount: 1,
-      runBudget: { startedAt: Date.now(), budgetMs: 159_000 },
+      runBudget: { startedAt: Date.now(), budgetMs: 79_000 },
     } as never,
   );
-  assert.equal(called, true, "the global brake disarms the check — 159s covers two attempts");
+  assert.equal(called, true, "the global brake disarms the check — 79s covers one attempt");
 });
 
 // --- the per-call SDK ceiling tightens to the budget ------------------------
@@ -657,6 +657,77 @@ test("tightenCallCeiling leaves deps alone when there is no budget signal", () =
   const deps = {} as Deps;
   tightenCallCeiling({} as State, ctx, deps);
   assert.equal(deps.timeoutMs, undefined, "no budget signal → no tightening");
+});
+
+test("runStages stamps the budget on deps so the dispatch pool can bound its calls", async () => {
+  // The expert calls set their own per-call timeout (the 15-min
+  // expert ceiling), so they never inherit the budget-tightened
+  // `deps.timeoutMs` this file pins above. The dispatch pool needs
+  // the budget itself, and `deps` is how every stage reads the
+  // run's context.
+  const calls = { createComment: [] as unknown[], createReviewComment: [] as unknown[] };
+  const octokit = {
+    calls,
+    rest: {
+      issues: {
+        createComment: async (args: { body: string }) => {
+          calls.createComment.push(args);
+          return { data: { id: 1, body: args.body } };
+        },
+      },
+      pulls: {
+        createReviewComment: async (args: unknown) => {
+          calls.createReviewComment.push(args);
+          return { data: { id: 1 } };
+        },
+      },
+    },
+  };
+  const deps = recordingDeps({
+    postStatus: async () => {},
+    setOctokit: () => {},
+    cloneRepo: async () => {},
+  }) as Deps;
+  const ctx = { ...fakeCtx, jobDeadlineSecs: 1800 };
+  const state: Record<string, unknown> = {};
+  await runStages(
+    ctx,
+    deps,
+    {
+      makeOctokit: () => octokit,
+      classify: async () => ({ type: "feature", confidence: "high" }),
+      pickExperts: () => ["stub-expert"],
+      runExperts: async () => [
+        {
+          id: "f1",
+          expert: "stub-expert",
+          severity: "follow-up",
+          title: "A finding",
+          body: "This body carries more than five words.",
+          path: "src/a.ts",
+          line: 1,
+        },
+      ],
+      gather: (f) => f,
+      metaReview: async () => ({ reDispatch: [] }),
+      adversaryPass: async (findings) => ({
+        verdicts: findings.map((f) => ({ findingId: f.id, verdict: "confirmed" })),
+        aiGenerated: false,
+        dropThreshold: 0.4,
+        ran: true,
+      }),
+      adversaryTrapPass: async () => ({ traps: [], suppressed: 0, ran: true }),
+      runSteLint: async (review) => ({ review, iterations: 0, finalDrift: 0, telemetry: [] }),
+      runNarrator: async () => fakeReview(),
+    },
+    state,
+  );
+  assert.ok(deps.runBudget, "the budget must reach the dispatch through deps");
+  assert.equal(
+    deps.runBudget.budgetMs,
+    1800 * 1000 - REVIEW_BUDGET_RESERVE_MS,
+    "the stamped budget is the deadline minus the reserve",
+  );
 });
 
 // --- the exit-criterion harness ---------------------------------------------

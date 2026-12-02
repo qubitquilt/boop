@@ -163,6 +163,13 @@ export type Ctx = {
   // zero-timeout kills.
   runnerCallTimeoutMs: number;
   expertTimeoutMs: number;
+  // How many experts the dispatch runs at the same time.
+  // BOOP_EXPERT_CONCURRENCY; 1 is the sequential run, the
+  // default of 3 is the bound the 2026-08-29 boop-214
+  // incident (OpenRouter 402 in_flight_budget_exhausted)
+  // required. A zero or negative value falls back to the
+  // default.
+  expertConcurrency: number;
   walkthroughTimeoutMs: number;
   // BOOP-327: the PR's changed files, set by the walkthrough
   // sub-stage so the reference checker can tell an abbreviated
@@ -583,6 +590,16 @@ export type Deps = {
   // ctx.runnerCallTimeoutMs in index.ts.
   stepCap?: number;
   timeoutMs?: number;
+  // BOOP-455: the run's wall-clock budget — the same value
+  // `state.runBudget` carries. `runStages` stamps it here so the
+  // dispatch pool can bound its own calls by the time the Job has
+  // left: the expert calls set their own per-call timeout (the
+  // 15-min expert ceiling) and so never inherit the
+  // budget-tightened `deps.timeoutMs` the other stages read.
+  // Unset when the receiver forwarded no deadline (local runs, an
+  // older receiver): the dispatch then runs unbounded, as it
+  // always did.
+  runBudget?: RunBudget;
   // Walkthrough model override. Production uses ctx.openrouterModel;
   // an operator can force a specific model for the walkthrough via
   // this dep.
@@ -1577,14 +1594,13 @@ export type UnanchoredInline = {
 
 // Classification carries the PR type plus the ranked expert
 // list the classifier proposes (most important first). The
-// dispatcher packs experts from this list against a 5-point
-// effort budget (registry effort costs: deep=4 … simple=1)
-// with a hard cap of 3 experts — the budget, not the cap, is
-// often the binding limit (deep 4 + simple 1 = a 2-expert
-// panel). Ranked order feeds per-expert prompt emphasis
-// ("you are priority #N"); it is never a token or wall-clock
-// cap. Absent on legacy runs — every consumer must treat a
-// missing ranked list as "use the PR-type default pool".
+// dispatcher takes the top of this list up to the dispatch
+// ceiling (the tenant's tier quota when bound, else the
+// static ceiling). Ranked order feeds per-expert prompt
+// emphasis ("you are priority #N"); it is never a token or
+// wall-clock cap. Absent on legacy runs — every consumer must
+// treat a missing ranked list as "use the PR-type default
+// pool".
 export type Classification = {
   type: string;
   confidence: string;
@@ -1706,6 +1722,12 @@ export type ExpertShared = {
   // the prompt can say which chunk this is.
   chunkIndex?: number;
   chunkCount?: number;
+  // BOOP-455: the ceiling for THIS expert's SDK call, in ms. The
+  // dispatch pool sets it to what the run's remaining wall-clock
+  // budget covers, and the expert takes the smaller of it and its
+  // own timeout. Unset means no budget bound (a run with no
+  // deadline signal).
+  callCeilingMs?: number;
 };
 
 // Validator verdict per finding. Produced by the meta-review

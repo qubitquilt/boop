@@ -1369,7 +1369,8 @@ test("every decision name has an env key and a policy row", () => {
 
 test("the decisions that add behavior are all default-off", () => {
   const newOnes: DecisionName[] = [
-    "complexity", "bot_bump", "secret_guardrail", "ste_meaning", "prior_findings_credit", "summary_attribution",
+    "complexity", "bot_bump", "secret_guardrail", "ste_meaning", "ste_polish_accept",
+    "prior_findings_credit", "summary_attribution",
     // BOOP-371: the stage-completion verdict.
     "stage_verdict",
   ];

@@ -8,7 +8,7 @@ import {
   runSubWorkflow,
   checklistUpdatesForStage,
 } from "./workflow.ts";
-import { configureDispatchCeiling } from "./experts/registry.ts";
+import { configureDispatchCeiling, configureResolvedSkills } from "./experts/registry.ts";
 import { renderChunkCoverage } from "./chunking.ts";
 import { pickModel } from "./agents_config.ts";
 import { makeArtifactRecorder } from "../../scripts/artifact-octokit.ts";
@@ -167,12 +167,19 @@ test("the tenant's plan caps the review depth (BOOP-329)", async () => {
 });
 
 test("the depth budget caps the dispatch panel (BOOP-329)", async () => {
-  // The complexity ceiling is module-level state: a ceiling left
-  // behind by another test would narrow the panel to the same two
+  // The quota ceiling is module-level state: a quota left behind
+  // by another test would narrow the panel to the same three
   // lenses, and the test would pass with the depth block deleted.
-  // Reset it, and assert the names that survive, not the count.
+  // Bind an explicit tenant quota that does not narrow the panel,
+  // and assert the names that survive, not the count.
+  configureResolvedSkills(
+    JSON.stringify({ quota: 10, skills: [{ name: "naming-clarity" }] }),
+  );
   configureDispatchCeiling(null);
-  t_after(() => configureDispatchCeiling(null));
+  t_after(() => {
+    configureResolvedSkills(null);
+    configureDispatchCeiling(null);
+  });
   const ctx: any = {
     ...fakeCtx,
     paths: { repoDir: "/work/repo" },
@@ -194,12 +201,25 @@ test("the depth budget caps the dispatch panel (BOOP-329)", async () => {
     } as never,
     state,
   );
-  assert.deepEqual(dispatched, ["correctness", "api-design"], "the base budget keeps the first two lenses");
+  assert.deepEqual(
+    dispatched,
+    ["correctness", "api-design", "readability"],
+    "the base budget keeps the first three lenses",
+  );
 });
 
 test("the depth budget never widens the panel past the quota (BOOP-329)", async () => {
+  // The tenant quota is bound explicitly: the apex budget (10)
+  // is wider than the quota (3), so the quota has to be the cap
+  // that wins.
+  configureResolvedSkills(
+    JSON.stringify({ quota: 3, skills: [{ name: "naming-clarity" }] }),
+  );
   configureDispatchCeiling(null);
-  t_after(() => configureDispatchCeiling(null));
+  t_after(() => {
+    configureResolvedSkills(null);
+    configureDispatchCeiling(null);
+  });
   const ctx: any = {
     ...fakeCtx,
     paths: { repoDir: "/work/repo" },
@@ -207,7 +227,7 @@ test("the depth budget never widens the panel past the quota (BOOP-329)", async 
     featureFlags: {},
   };
   const deps = recordingDeps();
-  // The apex budget is six lenses, the tenant quota is three: the
+  // The apex budget is ten lenses, the tenant quota is three: the
   // effective panel is the smaller of the two.
   const state: any = { reviewDepth: { depth: "apex", reason: "test" } };
   let dispatched: string[] = [];

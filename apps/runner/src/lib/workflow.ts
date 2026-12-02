@@ -1184,6 +1184,14 @@ export async function runStages(
       reserveMs: REVIEW_BUDGET_RESERVE_MS,
     });
   }
+  // The same budget on deps, so the dispatch pool can bound its own
+  // calls by the time the Job has left. The expert calls set their
+  // own per-call timeout (the 15-min expert ceiling) and so never
+  // inherit the budget-tightened `deps.timeoutMs` that
+  // tightenCallCeiling lowers for the other stages — without this
+  // the pool had no deadline signal at all and could run past the
+  // Job's deadline with nothing posted.
+  deps.runBudget = state.runBudget;
   // BOOP-372: a macro stage's scope is empty — the scope is what
   // tells a sub-stage apart from a macro stage, and a macro stage
   // has no host. A sub-stage's scope names the macro stage it lives

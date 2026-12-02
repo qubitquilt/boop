@@ -52,6 +52,34 @@
 // bounded, deterministic, and emits audit telemetry
 // (iterations + final drift) the dashboard's STE polish
 // panel can graph.
+//
+// Two decisions guard the rewrite, and they answer different
+// questions at different times:
+//
+//   - The SPAN check (BOOP_DECISION_STE_POLISH_ACCEPT, default
+//     off) runs on every iteration. It asks one narrow question per
+//     rewritten span — "does the rewrite keep the claim, the number,
+//     the hedge?" — batched into ONE request per iteration. A
+//     rejected span goes back to the text it had; the rest of the
+//     rewrite stands. A rewrite that changed the review's structure
+//     (a finding dropped, a comment moved) is not a prose polish,
+//     so the whole candidate is dropped.
+//
+//   - The MEANING gate (BOOP_DECISION_STE_MEANING, default off)
+//     runs ONCE, after the loop, on the draft the runner is about
+//     to ship. It asks whether that draft still says what the
+//     narrator's draft said — the accumulated result of every
+//     rewrite, which no per-span question can see. A drifted draft
+//     is not published; the input review ships instead.
+//
+// With both switches off the loop makes no decision request at all,
+// which is how it ran before either existed.
+//
+// The polisher's OUTPUT is narrow too: it names the surfaces it
+// rewrote and carries only those, and the runner puts them back into
+// the draft it handed over. The review is most of what the model
+// would otherwise write on every iteration, and most of it is text
+// nobody asked it to change.
 
 import { callModel } from "./openrouter.ts";
 import { stripOpenRouterPrefix } from "./openrouter/telemetry.ts";
@@ -62,9 +90,16 @@ import { DECISION_RETRY_BUDGET_MS } from "./decisions/client.ts";
 import { isDecisionEnabled } from "./decisions/policy.ts";
 import { stripFrontmatter } from "./prompt_parts.ts";
 import { readWithRetry } from "./openrouter/read.ts";
-import { buildPolisherPrompt } from "./ste-lint-agent.ts";
+import {
+  buildPolisherPrompt,
+  looksLikeSummary,
+  parsePolisherRewrites,
+  polishSurfaceKey,
+  summaryStructurePreserved,
+  type PolisherRewrite,
+} from "./ste-lint-agent.ts";
 import { pickModel, pickTemperature } from "./agents_config.ts";
-import { hasSameClaims } from "./decisions/new.ts";
+import { acceptPolishedSpans, hasSameClaims, type PolishSpan } from "./decisions/new.ts";
 import type { Ctx, Deps, Review } from "../types.ts";
 
 export const POLISHER_NO_IMPROVEMENT_MARKER =
@@ -77,20 +112,38 @@ export const POLISHER_NO_IMPROVEMENT_MARKER =
 // on a model that never returned parseable output.
 export const POLISHER_MAX_CONSECUTIVE_FAILURES = 2;
 
-// BOOP-66: small-drift budget. When the draft starts at ≤ 2
-// violations the loop gets 2 iterations, not ctx.steMaxIterations.
-// The 2026-09-09 higharc/canon#1 run spent 4 polisher calls (one a
-// full 60s timeout) to end at the same drift it started with —
-// for a one-surface rewrite, two attempts is the useful signal;
-// beyond that the model is rewriting the same prose.
+// BOOP-66: small-drift budget. A draft that starts at ≤ 2 hard
+// violations gets ONE attempt, not ctx.steMaxIterations.
+//
+// The band allowed 2 attempts before this change. The 2026-09-09
+// higharc/canon#1 run spent 4 polisher calls (one a full 60s
+// timeout) to end at the same drift it started with: the model was
+// rewriting the same prose, and every attempt past the first
+// bought nothing. The polisher sees the whole violation list at
+// once and rewrites every offending span in one pass, so a
+// near-clean draft does not need a second round.
+//
+// The threshold stays at 2 and the allowance drops from 2 to 1.
+// Both numbers matter and they move for different reasons. The
+// threshold says which drafts are near-clean; the weak-alone family
+// (contractions, curly quotes, stacked hedges) becoming advisory
+// already moved most drafts INTO this band, because the violations
+// that used to push a draft out of it no longer count. The
+// allowance says how much a near-clean draft may spend, and that is
+// the trim.
+//
+// Nothing gets more expensive than before: a draft at ≤ 2 hard
+// violations goes from 2 attempts to 1, and a draft above that
+// goes from 5 to 3.
 export const POLISHER_SMALL_DRIFT = 2;
-export const POLISHER_SMALL_DRIFT_MAX_ITERATIONS = 2;
+export const POLISHER_SMALL_DRIFT_MAX_ITERATIONS = 1;
 
 /**
  * BOOP-455: how many attempts the loop may make on a draft that
  * starts at driftCount violations. A near-clean draft (≤
  * POLISHER_SMALL_DRIFT) gets at most POLISHER_SMALL_DRIFT_MAX_ITERATIONS
  * attempts; every other draft gets the operator's steMaxIterations.
+ *
  *
  * The budget gate that skips the loop reads the same number, so it
  * compares the remaining wall clock against the loop's OWN worst
@@ -113,24 +166,40 @@ export function polisherIterationBudget(
 /**
  * BOOP-455: the worst-case wall clock of ONE polish attempt — the
  * polisher call, plus the decision call that follows every
- * successful rewrite when the meaning check is armed.
+ * successful rewrite when the span check is armed.
  *
  * The gate that skips the loop compares the remaining wall clock
- * against attempts × this. Leaving the meaning check out
- * under-counts each attempt by its decision budget, and the loop
- * then overruns the time the gate reserved for narration and the
- * summary POST — the thing the gate exists to prevent.
+ * against attempts × this. Leaving the span check out under-counts
+ * each attempt by its decision budget, and the loop then overruns
+ * the time the gate reserved for narration and the summary POST —
+ * the thing the gate exists to prevent.
  *
- * The enablement check is the one hasSameClaims makes, so the gate
- * and the loop cannot disagree about whether the check runs.
+ * The enablement check is the one the span check makes, so the gate
+ * and the loop cannot disagree about whether it runs.
  */
 export function stePolisherAttemptMs(
   env: Record<string, string | undefined> | undefined,
 ): number {
-  const meaningMs = isDecisionEnabled("ste_meaning", env ?? {})
+  const spanMs = isDecisionEnabled("ste_polish_accept", env ?? {})
     ? DECISION_RETRY_BUDGET_MS
     : 0;
-  return STE_POLISHER_TIMEOUT_MS + meaningMs;
+  return STE_POLISHER_TIMEOUT_MS + spanMs;
+}
+
+/**
+ * The worst-case wall clock of the final whole-draft gate — one
+ * decision call, when the meaning check is armed.
+ *
+ * It is not part of an attempt: the gate runs once, after the loop,
+ * on the draft the runner is about to ship. The budget gate adds it
+ * to the loop's worst case so the reserve survives it.
+ */
+export function stePolisherFinalGateMs(
+  env: Record<string, string | undefined> | undefined,
+): number {
+  return isDecisionEnabled("ste_meaning", env ?? {})
+    ? DECISION_RETRY_BUDGET_MS
+    : 0;
 }
 
 export type SteLintRunResult = {
@@ -159,6 +228,183 @@ export type SteLintIteration = {
   // against the budget.
   parseFailed: boolean;
 };
+
+/**
+ * The spans a rewrite touched.
+ *
+ * The runner diffs the two drafts itself rather than asking the
+ * polisher what it rewrote: the polisher is a stateless model call,
+ * and "here is what I changed" is one more thing the model can get
+ * wrong. A span is a surface whose text changed — the summary, or
+ * one inline comment.
+ */
+function diffSpans(before: Review, after: Review): PolishSpan[] {
+  const spans: PolishSpan[] = [];
+  const beforeComments = before.inlineComments || [];
+  const afterComments = after.inlineComments || [];
+  for (let i = 0; i < afterComments.length && i < beforeComments.length; i += 1) {
+    const prior = beforeComments[i];
+    const next = afterComments[i];
+    if (!prior || !next) continue;
+    if (prior.body !== next.body) {
+      spans.push({
+        surface: `inline-${i + 1}`,
+        before: prior.body || "",
+        after: next.body || "",
+      });
+    }
+  }
+  if ((before.summary || "") !== (after.summary || "")) {
+    spans.push({
+      surface: "summary",
+      before: before.summary || "",
+      after: after.summary || "",
+    });
+  }
+  return spans;
+}
+
+/**
+ * What the rewrite changed about the review's SHAPE.
+ *
+ * A prose polish keeps the review's shape: the same findings (the
+ * same IDs in the summary's table), the same sections, and the same
+ * inline comments on the same paths and lines. A rewrite that
+ * changes any of those is a different review, not a cleaner one.
+ *
+ * This is a mechanical check, not a decision: it runs whether or not
+ * the span check is armed, because nothing downstream would notice.
+ * The reconciler that repairs a mismatched findings table runs in the
+ * narrate stage, before the polisher, and the post path has no table
+ * check of its own — a summary that lost a row would ship an empty
+ * findings index while the inline comments still went out.
+ */
+function structuralChange(before: Review, after: Review): string | null {
+  const beforeComments = before.inlineComments || [];
+  const afterComments = after.inlineComments || [];
+  if (beforeComments.length !== afterComments.length) {
+    return (
+      `the rewrite changed the number of inline comments ` +
+      `(${beforeComments.length} → ${afterComments.length})`
+    );
+  }
+  for (let i = 0; i < afterComments.length; i += 1) {
+    const prior = beforeComments[i];
+    const next = afterComments[i];
+    if (!prior || !next) continue;
+    if (prior.path !== next.path) {
+      return `the rewrite moved inline comment ${i + 1} to another path`;
+    }
+    // A line of 0 means the comment was never anchored; a rewrite
+    // that fills one in has not moved a finding.
+    if (prior.line !== next.line && prior.line > 0 && next.line > 0) {
+      return `the rewrite moved inline comment ${i + 1} to another line`;
+    }
+  }
+  if (!summaryStructurePreserved(before.summary, after.summary)) {
+    return "the rewrite changed the summary's structure (a finding or a section is missing)";
+  }
+  return null;
+}
+
+/**
+ * Put the polisher's rewritten surfaces back into the draft it was
+ * given.
+ *
+ * The polisher used to re-emit the whole review on every iteration,
+ * even when one sentence needed fixing: the review was most of what
+ * the model wrote, so most of the output was text nobody asked it to
+ * change. The cost of a polish scaled with the size of the review
+ * instead of with the size of the fix.
+ *
+ * Now the polisher names the surfaces it rewrote and carries only
+ * those. A surface it did not name is untouched by construction — an
+ * inline comment it never saw again cannot be dropped, renumbered,
+ * or moved.
+ *
+ * A rewrite that names a surface the runner does not know is dropped
+ * and logged. A rewrite of an inline comment whose text looks like a
+ * summary is refused for the same reason a misnamed rewrite is: the
+ * prior text is better than a wrong comment.
+ */
+function patchSurfaces(
+  draft: Review,
+  rewrites: PolisherRewrite[],
+): { review: Review; refused: string[] } {
+  const refused: string[] = [];
+  const comments = (draft.inlineComments || []).map((c) => c);
+  let summary = draft.summary;
+
+  for (const rewrite of rewrites) {
+    const key = polishSurfaceKey(rewrite.surface);
+    // An empty rewrite is a rewrite of nothing. The prior text is
+    // better than a surface the polisher emptied.
+    if (!rewrite.text.trim()) {
+      refused.push(rewrite.surface);
+      continue;
+    }
+    if (key === "summary") {
+      // The summary carries the findings table: the review's index,
+      // one row per finding. A rewrite that loses a row, invents an
+      // ID, or drops a section is not a prose polish, and nothing
+      // downstream would notice — the reconciler that repairs a
+      // mismatched table ran before the polisher.
+      if (!summaryStructurePreserved(draft.summary, rewrite.text)) {
+        refused.push(rewrite.surface);
+        continue;
+      }
+      summary = rewrite.text;
+      continue;
+    }
+    const inline = /^inline-(\d+)$/.exec(key);
+    if (!inline) {
+      refused.push(rewrite.surface);
+      continue;
+    }
+    const index = Number(inline[1]) - 1;
+    const comment = comments[index];
+    if (!comment) {
+      refused.push(rewrite.surface);
+      continue;
+    }
+    if (looksLikeSummary(rewrite.text)) {
+      refused.push(rewrite.surface);
+      continue;
+    }
+    comments[index] = { ...comment, body: rewrite.text };
+  }
+
+  return {
+    review: { ...draft, summary, inlineComments: comments },
+    refused,
+  };
+}
+
+/**
+ * Put the prior text back in the spans the check rejected.
+ *
+ * A rejected span keeps the text it had before the rewrite; every
+ * other span keeps the rewrite. The candidate's drift is measured
+ * after this, so a reverted span counts its violations again — the
+ * drift the runner reports is the drift of the text it ships.
+ */
+function revertSpans(
+  candidate: Review,
+  prior: Review,
+  rejected: Set<string>,
+): Review {
+  const priorComments = prior.inlineComments || [];
+  const comments = (candidate.inlineComments || []).map((c, i) => {
+    if (!c) return c;
+    if (!rejected.has(`inline-${i + 1}`)) return c;
+    return priorComments[i] ?? c;
+  });
+  return {
+    ...candidate,
+    summary: rejected.has("summary") ? prior.summary : candidate.summary,
+    inlineComments: comments,
+  };
+}
 
 // countDrift returns the total violation count across all
 // surfaces of a review. The mechanical linter's per-surface
@@ -320,6 +566,10 @@ export async function runSteLint(
   let current = review;
   let bestReview = review;
   let bestDrift = countDrift(review);
+  // The draft the narrator produced. The final whole-draft gate
+  // compares against it, and it is what ships when the gate says the
+  // polish drifted.
+  const initialDrift = bestDrift;
   // BOOP-66: the loop budget. Small-drift drafts (≤ 2 violations)
   // get at most POLISHER_SMALL_DRIFT_MAX_ITERATIONS attempts —
   // see the constant's comment for the measured evidence. Normal
@@ -357,13 +607,14 @@ export async function runSteLint(
   }
 
   for (let i = 1; i <= loopBudget; i++) {
-    // Use the same surface prefix the mechanical stage uses
-    // ("narrate") so a finding at "narrate.summary" stays
-    // pinned to the same label across the run log + the
-    // dashboard. The prefix is cosmetic — it does not
-    // affect the drift count or the polisher's rewrite
-    // contract — but operators grep logs by it.
-    const report = lintReview(current, "narrate");
+    // The polisher's report carries the BARE surface names
+    // ("summary", "inline-3"): the polisher copies a surface
+    // name into its rewrite blocks, so the name it is given
+    // has to be the name the contract uses. The dashboard's
+    // drift report keeps its "narrate." prefix — that is the
+    // mechanical stage's own report, and it names the same
+    // surfaces for the run log.
+    const report = lintReview(current, "");
     const draft = renderDraft(current);
     const prompt = buildPolisherPrompt({
       draft,
@@ -382,26 +633,55 @@ export async function runSteLint(
       if (marker) {
         noImprovement = true;
       }
-      // Re-parse through parseReviewOutput. A malformed
-      // response keeps the prior draft — the runner counts
-      // the iteration against the budget but does not replace
+      // A malformed response keeps the prior draft — the runner
+      // counts the iteration against the budget but does not replace
       // bestReview with a worse or broken version.
       const cleaned = text.split(POLISHER_NO_IMPROVEMENT_MARKER)[0] || "";
-      const parsed = parseReviewOutput(cleaned);
-      if (parsed.parseError) {
-        parseFailed = true;
-        deps.log?.("ste-polisher", "polisher output failed parse; keeping prior", {
-          iteration: i,
-          reason: parsed.parseError,
-        });
-      } else {
+      // Two shapes are accepted. The rewrite blocks are the current
+      // contract: the polisher names the surfaces it rewrote and
+      // carries only those, so the output scales with the fix and not
+      // with the size of the review. The full-review shape is the
+      // older contract and still parses, so a ConfigMap that has not
+      // been updated yet degrades to the old behaviour instead of
+      // failing the iteration.
+      const rewrites = parsePolisherRewrites(cleaned);
+      if (rewrites) {
+        const patched = patchSurfaces(current, rewrites);
+        if (patched.refused.length > 0) {
+          deps.log?.("ste-polisher", "polisher named a surface the runner refused", {
+            iteration: i,
+            surfaces: patched.refused,
+          });
+        }
         next = {
-          ...parsed,
+          ...patched.review,
           // Preserve the input telemetry if any; the polisher
           // does not stamp its own (the call-side captures it
           // for the dashboard).
           telemetry: current.telemetry,
         };
+      } else if (noImprovement) {
+        // The polisher said there is nothing to fix and emitted no
+        // rewrite. There is no candidate to parse, and the loop ends
+        // on the marker — not on a parse failure.
+        next = null;
+      } else {
+        const parsed = parseReviewOutput(cleaned);
+        if (parsed.parseError) {
+          parseFailed = true;
+          deps.log?.("ste-polisher", "polisher output failed parse; keeping prior", {
+            iteration: i,
+            reason: parsed.parseError,
+          });
+        } else {
+          next = {
+            ...parsed,
+            // Preserve the input telemetry if any; the polisher
+            // does not stamp its own (the call-side captures it
+            // for the dashboard).
+            telemetry: current.telemetry,
+          };
+        }
       }
     } catch (err) {
       parseFailed = true;
@@ -411,28 +691,53 @@ export async function runSteLint(
       });
     }
 
-    // BOOP-94 decision 4: meaning drift. A draft can score fewer lint
-    // violations and quietly stop making the claims it started
-    // with — the real risk of a text-rewriting polisher, and
-    // nothing checked it. A failing meaning check keeps the PRIOR
-    // draft, the same contract the parse-failure path uses, and
-    // the iteration still counts against the budget.
+    // The structural check, always: a prose polish keeps the
+    // review's SHAPE. A rewrite that dropped a finding, invented an
+    // ID, moved a comment or dropped a section is a different
+    // review, not a cleaner one — and nothing downstream would
+    // notice, because the reconciler that repairs a mismatched
+    // findings table ran before the polisher. The candidate is
+    // dropped and the prior draft stands, the same contract the
+    // parse-failure path uses.
+    //
+    // This is mechanical, not a decision: it runs whether or not the
+    // span check is armed.
     if (next && !parseFailed) {
-      // Compared against the arm, never negated: "unknown" is not
-      // drift, and a decision that never ran must not discard a
-      // draft the model said nothing about.
-      const meaning = await hasSameClaims(
-        current.summary,
-        next.summary,
-        ctx,
-        deps,
-      );
-      if (meaning === "drifted") {
+      const structural = structuralChange(current, next);
+      if (structural) {
         parseFailed = true;
-        deps.log?.("ste-polisher", "meaning drift; keeping prior draft", {
+        deps.log?.("ste-polisher", "rewrite changed the review's structure; keeping prior draft", {
           iteration: i,
+          reason: structural,
         });
         next = null;
+      }
+    }
+
+    // BOOP-94 decision 4: the span check. A rewrite can score fewer
+    // lint violations and quietly stop making the claims it started
+    // with — the real risk of a text-rewriting polisher, and
+    // nothing checked it.
+    //
+    // The check asks one narrow question per rewritten span ("does
+    // the rewrite keep the claim, the number, the hedge?"), batched
+    // into ONE request per iteration. A rejected span goes back to
+    // the text it had; the rest of the rewrite stands.
+    //
+    // With the switch off this block does nothing at all: no
+    // request, and the rewrite ships as the polisher wrote it. That
+    // is the "ships dark" contract.
+    if (
+      next &&
+      !parseFailed &&
+      isDecisionEnabled("ste_polish_accept", deps.env ?? {})
+    ) {
+      const spans = diffSpans(current, next);
+      if (spans.length > 0) {
+        const rejected = await acceptPolishedSpans(spans, ctx, deps);
+        if (rejected.size > 0) {
+          next = revertSpans(next, current, rejected);
+        }
       }
     }
 
@@ -541,6 +846,35 @@ export async function runSteLint(
         smallDrift: bestDrift <= POLISHER_SMALL_DRIFT,
       });
       break;
+    }
+  }
+
+  // The final whole-draft gate. `ste_meaning` asks the one question
+  // the per-span check cannot: does the draft the runner is about to
+  // ship still say what the narrator's draft said? The span check
+  // judges each rewrite as it happens; this judges the accumulated
+  // result, once, at the end.
+  //
+  // A drifted draft is not published: the input review ships, with
+  // its drift reported honestly. That is the conservative direction
+  // the per-iteration check used to take, now spent once instead of
+  // once per iteration.
+  if (bestDrift < initialDrift && bestReview !== review) {
+    // Compared against the arm, never negated: "unknown" is not
+    // drift, and a decision that never ran must not discard a draft
+    // the model said nothing about.
+    const meaning = await hasSameClaims(
+      renderDraft(review),
+      renderDraft(bestReview),
+      ctx,
+      deps,
+    );
+    if (meaning === "drifted") {
+      deps.log?.("ste-polisher", "meaning drift in the shipped draft; publishing the input draft", {
+        drift: initialDrift,
+      });
+      bestReview = review;
+      bestDrift = initialDrift;
     }
   }
 

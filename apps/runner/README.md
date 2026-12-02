@@ -17,9 +17,11 @@ PR. Invoked as a Kubernetes Job by the boop-receiver when a
      PR summary that every expert consumes as shared context.
    - **classify** — one LLM call tags the PR type so dispatch
      can pick the right experts.
-   - **N experts in parallel** — one LLM call per active lens,
-     with the lens file as system prompt and walkthrough + diff
-     as user message.
+   - **N experts in a bounded pool** — one LLM call per active
+     lens, with the lens file as system prompt and walkthrough +
+     diff as user message. At most `BOOP_EXPERT_CONCURRENCY`
+     experts are in flight at once (default 3; 1 is the
+     sequential run).
    - **gather** — de-duplicates the findings in-process.
    - **meta-review** — one LLM call that may request a bounded
      re-pass of experts whose findings "stick out as
@@ -40,6 +42,10 @@ PR. Invoked as a Kubernetes Job by the boop-receiver when a
       iteration budget is exhausted. Every stop path returns
       the best draft seen — a partially polished review ships,
       the loop never fails the run.
+      Two default-off decisions guard the rewrite: a
+      per-iteration span check
+      (`BOOP_DECISION_STE_POLISH_ACCEPT`) and a final
+      whole-draft gate (`BOOP_DECISION_STE_MEANING`).
       Skipped when `BOOP_STE_LINT_ENABLED=0`.
     - **learnings** — reads the repository's rolling markdown
       knowledge document and injects only its heading TOC with
@@ -182,5 +188,7 @@ pinned SHA-256 verifies the download.
 | `BOOP_DECISION_RULE_ESCALATE` | optional; `1` (BOOP-484) asks Jev which severity a project-rule violation should carry, applying it only when the answer clears the threshold. Default `0`: the escalator's regex decides every finding, exactly as it did before |
 | `BOOP_DECISION_MINED_RULE_PROMOTE` | optional; `1` (BOOP-484) gates the rule miner's candidates behind a `noul`, promoting only the ones above threshold. Default `0`: every well-formed candidate is promoted, exactly as it was before |
 | `BOOP_STE_MAX_DRIFT` | optional; maximum drift count the polisher accepts (default `0`, strict) |
-| `BOOP_STE_MAX_ITERATIONS` | optional; hard cap on the polisher's adaptive loop (default `5`; the loop also stops early on no-improvement plateau) |
+| `BOOP_STE_MAX_ITERATIONS` | optional; hard cap on the polisher's adaptive loop (default `3`; the loop also stops early on no-improvement plateau, and a draft with ≤2 hard violations gets one attempt) |
+| `BOOP_DECISION_STE_POLISH_ACCEPT` | optional; `1` asks Jev, once per iteration, whether each rewritten span kept its claim, its number and its hedge. A rejected span goes back to the text it had. Default `0`: no request is issued and the rewrite ships as the polisher wrote it |
+| `BOOP_DECISION_STE_MEANING` | optional; `1` asks Jev, once after the loop, whether the draft the runner ships still says what the narrator's draft said. A drifted answer ships the input draft. Default `0`: no request is issued |
 | `BOOP_LEARNINGS_FILE` | optional; where the repo-learnings document is seeded (default `/work/.boop/learnings.md`). Deliberately outside `/work/repo` — it is a BoopPr artifact, not part of the PR. |

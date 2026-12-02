@@ -160,10 +160,12 @@ was produced.
 (`apps/k8s/base/runner-config/skills/boop/agents/ste-polisher.md`).
 It is driven in an adaptive loop until the drift count drops to
 or below `BOOP_STE_MAX_DRIFT` (default 0), the loop plateaus, or
-the iteration budget (`BOOP_STE_MAX_ITERATIONS`, default 5) is
-exhausted. The polisher rewrites only the offending spans. The
-LLM is the source of truth; the linter surfaces drift and the
-polisher perfects it.
+the iteration budget (`BOOP_STE_MAX_ITERATIONS`, default 3) is
+exhausted. A draft with two or fewer hard violations gets one
+attempt. The polisher rewrites only the offending spans and returns
+only the surfaces it rewrote; the runner puts them back into the
+draft it handed over. The LLM is the source of truth; the linter
+surfaces drift and the polisher perfects it.
 
 The linter follows the two-pass STE80 method. Pass 1 removes AI
 tells (`§n`); Pass 2 fixes the sentence that is left (`Sn`).
@@ -174,20 +176,22 @@ Pass 1, hard unless noted:
   sayings; **§4** run-ups; **§5** arguing with no one.
 - **§8** dashes used as glue. No em dashes, en dashes, or spaced
   double hyphens in prose. Code, paths, and URLs are exempt.
-- **§9** stacked hedges; **§13** inflated significance; **§15**
-  shallow `-ing` riders; **§17** vague authority; **§21** curly
-  quotes; **§22** chatbot residue; **§23** knowledge-limit hedges.
+- **§13** inflated significance; **§15** shallow `-ing` riders;
+  **§17** borrowed authority; **§22** chatbot residue; **§23**
+  knowledge-limit hedges.
 - **§12** AI words: `seamless`, `robust`, `powerful`, `leverage`,
   `cutting-edge`, `world-class`, `pivotal`, `serves as`, `boasts`.
-- **§14** vague association is advisory. It is listed for the
-  polisher but never counts toward the threshold.
+- **§9** stacked hedges, **§14** vague association, **§21** curly
+  quotes, and the contraction half of **S15** are advisory. They are
+  listed for the polisher but never count toward the threshold.
 
 Pass 2:
 
 - **S2** sentence length. Instructions under 22 words, descriptive
   prose under 27.
 - **S13** paragraph length. Six sentences at most.
-- **S15** no semicolons; no contractions (`it's` becomes `it is`).
+- **S15** no semicolons (hard); no contractions (`it's` becomes
+  `it is`) is advisory.
 
 Active voice, simple tenses, plain verbs, and one-name-per-thing are
 checked by the Voice Contract in `SKILL.md`, not mechanically: they

@@ -1,7 +1,7 @@
 // New decisions, all default-off (BOOP-94).
 //
 // BOOP-90 through BOOP-93 replace parsing — like-for-like, the
-// same questions asked through a cheaper transport. These nine are
+// same questions asked through a cheaper transport. These ten are
 // different: each adds behaviour that did not exist, and each has
 // a new failure mode. So each ships dark behind its own
 // `BOOP_DECISION_<NAME>` switch, the same posture
@@ -11,7 +11,7 @@
 // today's behaviour byte for byte. That is the property
 // `every decision defaults off` in decisions.test.ts pins.
 //
-// Two of the first seven have a measured justification:
+// Three of the first ten have a measured justification:
 //   - Meaning drift is the real risk of a text-rewriting
 //     polisher, and nothing checked it. The 2026-09-17 canon#5 run
 //     shipped a two-iteration small-drift loop that ended where it
@@ -21,9 +21,12 @@
 //     its `not-verifiable` bucket is the honest answer to "I
 //     cannot tell from git alone", which is also the answer to
 //     "this fix does not address the finding it claims to fix".
+//   - The polisher's span check answers the same risk one span at a
+//     time, so a rewrite that mangles one inline comment does not
+//     cost the whole iteration's work.
 //
 // One convention for "unavailable", spelled the same way in all
-// nine so a reader does not have to learn it per entry:
+// ten so a reader does not have to learn it per entry:
 //
 //   - A scalar answer (`decideComplexityTier`, `isBotBump`,
 //     `hasSameClaims`) has an arm for "no answer": `null` for the
@@ -52,7 +55,13 @@
 // path is the no-answer arm, never a fabricated verdict.
 
 import { decisionLensRow, resolveDecider } from "./client.ts";
-import { clearsThreshold, isDecisionEnabled, type DecisionName } from "./policy.ts";
+import {
+  answerProbability,
+  clearsThreshold,
+  isDecisionEnabled,
+  minConfidenceFor,
+  type DecisionName,
+} from "./policy.ts";
 import {
   SEVERITY_CRITERIA,
   SEVERITY_ORDER,
@@ -122,11 +131,12 @@ export type ComplexityTier = 0 | 1 | 2 | 3 | 4;
  * Complexity tier → dispatch ceiling. Indexed by tier.
  *
  * A mechanical edit gets a one-lens panel; a change that crosses
- * module boundaries gets five. `MAX_DISPATCH_SKILLS` (3) is the
- * static default this replaces, so a mid-range tier reproduces
- * today's behaviour exactly.
+ * module boundaries gets the full catalog. `MAX_DISPATCH_SKILLS`
+ * (10) is the static default this scales against, so the top
+ * tier reproduces a run with no complexity signal and the
+ * tiers below it narrow the panel.
  */
-export const COMPLEXITY_CEILINGS = [1, 2, 3, 5, 5] as const;
+export const COMPLEXITY_CEILINGS = [1, 2, 4, 7, 10] as const;
 
 /**
  * Pick a dispatch ceiling from the diff's complexity.
@@ -350,7 +360,101 @@ export async function hasSameClaims(
   return sameClaims ? "same" : "drifted";
 }
 
-// --- 5. prior-findings credit --------------------------------------------
+// --- 5. the polisher's per-span acceptance check ------------------------
+
+/**
+ * One rewritten span: the surface it touched and the text before
+ * and after the rewrite.
+ */
+export type PolishSpan = {
+  /** The surface: "summary" or "inline-<n>", counting from 1. */
+  surface: string;
+  /** The text the rewrite replaced. */
+  before: string;
+  /** The text the rewrite produced. */
+  after: string;
+};
+
+/**
+ * Does each rewritten span keep what the draft said?
+ *
+ * One `noul` per span, all of them in ONE request. The decisions
+ * API evaluates every question in a request against the same state,
+ * so a batch is one round trip and one price instead of one per
+ * span — which is what makes a per-span check affordable inside the
+ * polisher loop.
+ *
+ * The question is deliberately narrow — the claim, the number, the
+ * hedge. "Does this draft still say the same thing?" is
+ * `ste_meaning`'s question, and it runs once, on the draft the
+ * runner is about to ship. A per-span question is cheaper to answer
+ * and a rejection is cheap to act on: the runner puts the prior text
+ * back in that one surface and keeps the rest of the rewrite.
+ *
+ * Fail-forward, the way every decision here does. A null response —
+ * the switch is off, the call threw, the breaker is open — rejects
+ * nothing: the rewrite ships as the polisher wrote it, which is what
+ * every run did before this check existed. An answer that is present
+ * but below the threshold is a real answer in the conservative
+ * direction, so that span goes back to the text it had.
+ */
+export async function acceptPolishedSpans(
+  spans: PolishSpan[],
+  ctx: Ctx,
+  deps: Deps,
+): Promise<Set<string>> {
+  const env = deps.env ?? {};
+  const rejected = new Set<string>();
+  const targets = spans.filter((s) => s && typeof s.after === "string");
+  if (targets.length === 0) return rejected;
+  if (!isDecisionEnabled("ste_polish_accept", env)) return rejected;
+
+  const questions: Record<string, DecisionQuestion> = {};
+  for (const [i] of targets.entries()) {
+    questions[`accept_${i}`] = {
+      type: "noul",
+      instructions:
+        `Does the rewrite at \`spans[${i}]\` keep the claim, the number, and the hedge ` +
+        "that the text it replaced made? It may reword and restructure, but it must not " +
+        "drop, weaken, strengthen, or invent a claim.",
+    };
+  }
+  const response = await ask(
+    {
+      state: {
+        spans: targets.map((s) => ({
+          surface: s.surface,
+          before: s.before,
+          after: s.after,
+        })),
+      },
+      questions,
+    },
+    "ste_polish_accept",
+    ctx,
+    deps,
+  );
+  if (!response) return rejected;
+
+  const bar = minConfidenceFor("ste_polish_accept", env);
+  targets.forEach((s, i) => {
+    const answer = response.answers[`accept_${i}`];
+    // No readable probability is no signal, not a verdict: the span
+    // keeps the rewrite. A noul below the bar IS an answer, in the
+    // conservative direction — the rewrite did not keep the claim, so
+    // that span goes back to the text it had.
+    const probability = answerProbability(answer);
+    if (probability === null || probability >= bar) return;
+    rejected.add(s.surface);
+    deps.log?.("ste-polisher", "polished span rejected; keeping the prior text", {
+      surface: s.surface,
+      noul: probability,
+    });
+  });
+  return rejected;
+}
+
+// --- 6. prior-findings credit --------------------------------------------
 
 export type PriorFindingRow = { id: string; headline: string; rationale: string };
 
@@ -411,7 +515,7 @@ export async function creditNotVerifiable(
   return out;
 }
 
-// --- 6. summary attribution drift ----------------------------------------
+// --- 7. summary attribution drift ----------------------------------------
 
 export type SummaryRow = { id: string; rendered: string };
 
@@ -462,7 +566,7 @@ export async function checkAttribution(
   });
   return mismatched;
 }
-// --- 7. stage completion verdict ----------------------------------------
+// --- 8. stage completion verdict ----------------------------------------
 
 /**
  * StageVerdict is the answer to "did this stage actually finish its
@@ -555,7 +659,7 @@ export async function decideStageVerdict(
   return null;
 }
 
-// --- 8. project-rule escalation severity (BOOP-484) ----------------------
+// --- 9. project-rule escalation severity (BOOP-484) ----------------------
 
 // The escalator judges a violation from what the pipeline already
 // holds where it runs: the changed-file set on `ctx` (BOOP-327) and
@@ -708,7 +812,7 @@ function isSeverity(value: string): value is Severity {
   return (SEVERITY_ORDER as readonly string[]).includes(value);
 }
 
-// --- 9. mined-rule promotion gate (BOOP-484) -----------------------------
+// --- 10. mined-rule promotion gate (BOOP-484) ----------------------------
 
 /** What the gate reads off a candidate: the rule text and nothing else. */
 type MinedRuleLike = { rule_body: string };
