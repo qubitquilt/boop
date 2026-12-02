@@ -203,6 +203,54 @@ test("an empty final answer is an error, not a success", async () => {
   }
 });
 
+test("a session that ends without text carries its spend on the error", async () => {
+  // The expert dispatch records a failed lens's cost row from this
+  // stamp: a session that ran out of steps or died thinking still
+  // burned real tokens, and the run's cost tables must include them.
+  const h = await harness((_b, i) =>
+    i === 0
+      ? { kind: "tool", name: "run_command", args: { command: "echo hi" } }
+      : { kind: "empty" },
+  );
+  try {
+    await assert.rejects(
+      () => callAgent("review", h.deps({ tools: [runCommand([])], stepCap: 5 })),
+      (err: Error & { usage?: { prompt_tokens?: number; completion_tokens?: number }; stepCount?: number; model?: string }) => {
+        assert.match(err.message, /no assistant text/);
+        assert.equal(err.usage?.prompt_tokens, 11);
+        assert.equal(err.usage?.completion_tokens, 3);
+        assert.equal(err.stepCount, 2);
+        assert.equal(err.model, "openrouter/auto");
+        return true;
+      },
+    );
+  } finally {
+    await h.close();
+  }
+});
+
+test("a provider error carries what the session spent before it", async () => {
+  const body = JSON.stringify({ error: { message: "credits", limit_source: "openrouter_credits" } });
+  const h = await harness((_b, i) =>
+    i === 0
+      ? { kind: "tool", name: "run_command", args: { command: "echo hi" } }
+      : { kind: "status", status: 402, body },
+  );
+  try {
+    await assert.rejects(
+      () => callAgent("review", h.deps({ tools: [runCommand([])] })),
+      (err: Error & { statusCode?: number; usage?: { prompt_tokens?: number }; stepCount?: number }) => {
+        assert.equal(err.statusCode, 402);
+        assert.equal(err.usage?.prompt_tokens, 11);
+        assert.ok((err.stepCount ?? 0) >= 1);
+        return true;
+      },
+    );
+  } finally {
+    await h.close();
+  }
+});
+
 test("the final turn carries a notice that the answer is due", async () => {
   // The step cap removes the tools to force the final answer, and
   // the notice is what turns that into an answer: a reasoning model

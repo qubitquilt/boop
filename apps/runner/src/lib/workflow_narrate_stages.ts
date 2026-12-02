@@ -34,6 +34,7 @@ import {
   unreadReviewedPaths,
 } from "./reading_coverage.ts";
 import { withStreamSink } from "./streams.ts";
+import { lensContributed } from "./lens_telemetry.ts";
 import { affectedTestsMessage, availableTestsMessage } from "./setup.ts";
 import { applyIgnoredSignal } from "./prior_findings.ts";
 import { checkAttribution } from "./decisions/new.ts";
@@ -263,10 +264,16 @@ async function prepareNarrateReview(
   // readability instead of a plan over the change's contracts reads
   // as a full-coverage approval.
   if (state.classifierDegraded) {
-    const panel = (state.lensTelemetry || []).map((l) => l.lens).filter(Boolean).join(", ");
+    const panel = (state.lensTelemetry || [])
+      // A failed attempt's spend row is not a lens that ran; its
+      // name reaches the TL;DR through the failed-expert gaps.
+      .filter(lensContributed)
+      .map((l) => l.lens)
+      .filter(Boolean)
+      .join(", ");
     coverageGaps.push(
       `the review plan could not be produced; the review ran the fallback expert panel` +
-        ` (${panel || "none dispatched"}) — the contracts were not reviewed`,
+        ` (${panel || "none contributed"}) — the contracts were not reviewed`,
     );
   }
   // Mirror the computed gaps on state so the artifact writer

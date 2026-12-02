@@ -578,6 +578,224 @@ test("runExperts returns partial results when one expert throws", async () => {
   assert.match(String(failed[0]?.err), /no lens file mapped/);
 });
 
+test("runExperts records a failed expert's spend as a failed telemetry row", async () => {
+  // callAgent stamps what the doomed session spent on the error it
+  // throws. The row rides the assembled telemetry marked failed, so
+  // the cost tables include an expert that died mid-run — the
+  // 2026-11-30 run's three dead experts (124 tool calls, ~38k
+  // reasoning tokens) reported $0.06 because this row never landed.
+  const spend = {
+    prompt_tokens: 1200,
+    completion_tokens: 300,
+    total_tokens: 1500,
+    cost: 0.0042,
+    cached_tokens: 40,
+    cache_write_tokens: 0,
+    reasoning_tokens: 800,
+  };
+  const err = new Error(
+    "OpenRouter completion failed: the model ran out of steps (cap 26) and returned no assistant text",
+  ) as Error & { usage?: typeof spend; stepCount?: number; model?: string };
+  err.usage = spend;
+  err.stepCount = 26;
+  err.model = "z-ai/glm-5.3";
+  const deps = {
+    log: () => {},
+    errlog: () => {},
+    expertOverrides: {
+      "scenario-walk": async () => {
+        throw err;
+      },
+      "assertion-intent": async () => ({
+        findings: [],
+        telemetry: {
+          lens: "assertion-intent",
+          model: "gpt-6-luna",
+          provider: "openrouter",
+          inputTokens: 10,
+          outputTokens: 2,
+          reasoningTokens: 0,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+          costUsd: 0.001,
+          stepCount: 3,
+        },
+      }),
+    },
+  };
+  const { lensTelemetry, failed } = await runExperts(
+    ["scenario-walk", "assertion-intent"],
+    {},
+    deps,
+  );
+  assert.equal(failed.length, 1);
+  const failedRow = lensTelemetry.find((t) => t.lens === "scenario-walk");
+  assert.ok(failedRow, "the failed expert's spend row is on the result");
+  assert.equal(failedRow.failed, true);
+  assert.equal(failedRow.stage, "dispatch");
+  assert.equal(failedRow.model, "z-ai/glm-5.3");
+  assert.equal(failedRow.costUsd, 0.0042);
+  assert.equal(failedRow.stepCount, 26);
+  assert.equal(failedRow.reasoningTokens, 800);
+  // The surviving expert's row is untouched.
+  const okRow = lensTelemetry.find((t) => t.lens === "assertion-intent");
+  assert.ok(okRow);
+  assert.notEqual(okRow.failed, true);
+});
+
+test("a failure without a spend stamp adds no telemetry row", async () => {
+  // Bookkeeping throws (missing lens file, registry miss) never
+  // reached the model; there is nothing to account for.
+  const deps = {
+    log: () => {},
+    errlog: () => {},
+    expertOverrides: {
+      "api-surface": async () => {
+        throw new Error("expert api-surface has no lens file mapped");
+      },
+    },
+  };
+  const { lensTelemetry, failed } = await runExperts(["api-surface"], {}, deps);
+  assert.equal(failed.length, 1);
+  assert.deepEqual(lensTelemetry, []);
+});
+
+test("a retried expert's failed and successful rows fold into one", async (t) => {
+  // The receiver's lens_telemetry is UNIQUE(run_id, lens, stage):
+  // the failed attempt's row and the successful retry's must sum
+  // into one row, and the failure entry must not survive the
+  // recovery.
+  const tmp = realpathSync(mkdtempSync(join(tmpdir(), "boop-fold-")));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const snapshotPath = join(tmp, "expert-progress.json");
+  const fsData: Record<string, string> = {};
+  const spend = {
+    prompt_tokens: 1200,
+    completion_tokens: 300,
+    total_tokens: 1500,
+    cost: 0.0042,
+    cached_tokens: 0,
+    cache_write_tokens: 0,
+    reasoning_tokens: 800,
+  };
+  let attempt = 0;
+  const deps = {
+    fs: {
+      readFile: async (p: string) => fsData[p] ?? "",
+      writeFile: async (p: string, body: string) => {
+        fsData[p] = typeof body === "string" ? body : body.toString("utf8");
+      },
+    },
+    log: () => {},
+    dispatchSnapshotPath: snapshotPath,
+    expertOverrides: {
+      "scenario-walk": async () => {
+        attempt++;
+        if (attempt === 1) {
+          const err = new Error("no assistant text") as Error & {
+            usage?: typeof spend;
+            stepCount?: number;
+            model?: string;
+          };
+          err.usage = spend;
+          err.stepCount = 26;
+          err.model = "z-ai/glm-5.3";
+          throw err;
+        }
+        return {
+          findings: [],
+          telemetry: {
+            lens: "scenario-walk",
+            model: "z-ai/glm-5.3",
+            provider: "openrouter",
+            inputTokens: 100,
+            outputTokens: 10,
+            reasoningTokens: 5,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
+            costUsd: 0.002,
+            stepCount: 4,
+          },
+        };
+      },
+    },
+  };
+  const first = await runExperts(["scenario-walk"], {}, deps);
+  assert.equal(first.failed.length, 1);
+  assert.equal(first.lensTelemetry.length, 1);
+  assert.equal(first.lensTelemetry[0]?.failed, true);
+
+  const second = await runExperts(["scenario-walk"], {}, deps);
+  assert.equal(second.failed.length, 0, "the recovery clears the failed entry");
+  assert.equal(second.lensTelemetry.length, 1, "one row per lens after the fold");
+  const row = second.lensTelemetry[0];
+  assert.notEqual(row?.failed, true, "the successful retry unmarks the row");
+  assert.equal(row?.costUsd, 0.0042 + 0.002, "both attempts' spend is summed");
+  assert.equal(row?.stepCount, 26 + 4);
+  // The snapshot file carries the same folded row.
+  const parsed = JSON.parse(fsData[snapshotPath]);
+  assert.equal(parsed.lensTelemetry.length, 1);
+  assert.notEqual(parsed.lensTelemetry[0].failed, true);
+});
+
+test("a failed spend row does not read as a recovered expert", async (t) => {
+  // Legacy snapshots can carry a name in both `completed` and
+  // `failed` (the sequential dispatch's fingerprint). The recovery
+  // proof is a successful attempt's findings or telemetry row — a
+  // row marked failed records the spend of the failure itself and
+  // must not clear the entry it belongs to.
+  const tmp = realpathSync(mkdtempSync(join(tmpdir(), "boop-proof-")));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const snapshotPath = join(tmp, "expert-progress.json");
+  const fsData: Record<string, string> = {};
+  fsData[snapshotPath] = JSON.stringify({
+    completed: ["scenario-walk"],
+    findings: [],
+    findingsByExpert: {},
+    lensTelemetry: [
+      {
+        lens: "scenario-walk",
+        model: "z-ai/glm-5.3",
+        provider: "openrouter",
+        inputTokens: 1200,
+        outputTokens: 300,
+        reasoningTokens: 800,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        costUsd: 0.0042,
+        stepCount: 26,
+        stage: "dispatch",
+        failed: true,
+      },
+    ],
+    failed: [{ name: "scenario-walk", err: "no assistant text" }],
+  });
+  let calls = 0;
+  const deps = {
+    fs: {
+      readFile: async (p: string) => fsData[p] ?? "",
+      writeFile: async (p: string, body: string) => {
+        fsData[p] = typeof body === "string" ? body : body.toString("utf8");
+      },
+    },
+    log: () => {},
+    dispatchSnapshotPath: snapshotPath,
+    expertOverrides: {
+      "scenario-walk": async () => {
+        calls++;
+        return { findings: [] };
+      },
+    },
+  };
+  const result = await runExperts(["scenario-walk"], {}, deps);
+  assert.equal(calls, 0, "a completed name resumes without a call");
+  assert.equal(
+    result.failed.some((f) => f.name === "scenario-walk"),
+    true,
+    "the failed entry survives: the only row on file is the failure's own spend",
+  );
+});
+
 test("pickExperts resolves every default-pool name to a registry skill", async () => {
   // With the skills catalog there are no lens:null ghosts: every
   // name in PR_TYPE_DEFAULT_POOLS must exist in the registry, or
