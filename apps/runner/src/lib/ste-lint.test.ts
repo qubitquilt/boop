@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   countAdvisory,
   countDrift,
+  isHeadingLine,
   lint,
   lintReview,
   proseLines,
@@ -38,6 +39,84 @@ test("lint flags semicolons", () => {
   const r = lint("First clause; second clause.");
   const kinds = r.violations.map((v) => v.kind);
   assert.ok(kinds.includes("semicolon"));
+});
+
+test("the semicolon violation names the line it is in", () => {
+  // Every other rule carries the offending text. The semicolon was
+  // the only one that did not, and the polisher had to guess where
+  // it was, so it could not fix one.
+  const r = lint("The first clause; the second clause.");
+  const semicolon = r.violations.find((v) => v.kind === "semicolon");
+  assert.ok(semicolon, "the semicolon must be flagged");
+  assert.equal(semicolon?.preview, "The first clause; the second clause.");
+  assert.equal(semicolon?.count, 1);
+});
+
+test("the semicolon count spans every line, and the preview names the first", () => {
+  // The count is the number of semicolons in the prose, not the
+  // number of lines that carry one. The preview names the first
+  // line, so the polisher gets one location for a count of two.
+  const r = lint("First line; second thought.\n\nAnother line; more drift here.");
+  const semicolon = r.violations.find((v) => v.kind === "semicolon");
+  assert.ok(semicolon, "both semicolons must be flagged");
+  assert.equal(semicolon?.count, 2);
+  assert.equal(semicolon?.preview, "First line; second thought.");
+});
+
+test("a heading is a label, not a sentence", () => {
+  // "## TL;DR" carries the semicolon of the abbreviation it is
+  // ("too long; didn't read"). Counting it put every review at one
+  // drift the loop could never clear: a heading has to survive the
+  // rewrite, so the count never came down and the loop plateaued
+  // with the draft unpolished.
+  //
+  // The prose line carries a semicolon of its own, so the fixture
+  // fails in both directions: a filter that was dropped reports two,
+  // and one that over-exempted (a filter that skipped the prose
+  // after a heading) reports none.
+  const r = lint("## TL;DR\n\nThe audit found two follow-ups; both shipped.");
+  const semicolons = r.violations.filter((v) => v.kind === "semicolon");
+  assert.equal(
+    semicolons.length,
+    1,
+    "the heading's semicolon is the abbreviation, not prose",
+  );
+  assert.equal(
+    semicolons[0]?.preview,
+    "The audit found two follow-ups; both shipped.",
+    "the prose line after the heading is still prose",
+  );
+});
+
+test("isHeadingLine defines what counts as a heading", () => {
+  // One definition, shared by the structural rules, the dash skip
+  // and the semicolon skip.
+  assert.equal(isHeadingLine("## TL;DR"), true);
+  assert.equal(isHeadingLine("  ## Indented heading  "), true);
+  assert.equal(isHeadingLine("#NotAHeading"), false, "a hash needs a space");
+  assert.equal(isHeadingLine("####### Too deep"), false, "a heading is six hashes at most");
+  assert.equal(isHeadingLine("- A bullet"), false);
+});
+
+test("the dash rule skips a heading too", () => {
+  // The dash rule skips headings for the same reason the semicolon
+  // rule does: a heading is a label rather than a sentence. Without
+  // the skip, "## TL;DR — notes" put a review at one drift the
+  // polisher could not clear.
+  const r = lint("## TL;DR — notes");
+  assert.equal(
+    r.violations.filter((v) => v.kind === "dash").length,
+    0,
+    "the heading's dash is a label, not prose",
+  );
+  // The same dash in prose is still drift, so the skip is not the
+  // rule getting weaker.
+  assert.ok(
+    lint("The migration — which took six weeks — is done.").violations.some(
+      (v) => v.kind === "dash",
+    ),
+    "a dash in a sentence is still drift",
+  );
 });
 
 test("lint flags marketing adjectives", () => {

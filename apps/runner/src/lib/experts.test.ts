@@ -19,6 +19,7 @@ import {
   _PLACEHOLDER_NARRATE_SUMMARY,
 } from "./experts.ts";
 import { parseReviewOutput } from "./openrouter.ts";
+import { countDrift, lint } from "./ste-lint.ts";
 import {
   buildPriorAdjudications,
   renderPriorAdjudicationsBlock,
@@ -1151,6 +1152,60 @@ test("placeholderNarrate: partial-failure summary explicitly says 'not an approv
   assert.match(placeholder.summary, /not an approval/i);
 });
 
+test("placeholderNarrate: the partial-failure summary is lint-clean", () => {
+  // The runner lints its own drafts, and the polisher cannot fix a
+  // table cell. A semicolon in the TL;DR and em dashes in the table
+  // row put every partial-failure review at two drift it could never
+  // clear, and the loop spent a polisher call proving it.
+  //
+  // The fixture carries a real dispatch failure, not a synthetic
+  // one: the reason is upstream text, and an error message with a
+  // semicolon and an em dash in it put the body back at drift the
+  // polisher cannot clear. The reason ships as a code span, so the
+  // linter skips it and the author still reads the message.
+  const placeholder = placeholderNarrate(
+    [],
+    "",
+    true,
+    {},
+    {
+      log: () => {},
+      failedExperts: [
+        {
+          name: "scenario-walk",
+          err: new Error("Model refused; quota exhausted — retry later."),
+        },
+      ],
+    },
+  );
+  const report = lint(placeholder.summary, "narrate.summary");
+  assert.equal(
+    countDrift([report]),
+    0,
+    `the placeholder must ship lint-clean: ${JSON.stringify(report.violations)}`,
+  );
+  // The message itself survives verbatim: the author reads the
+  // failure, the linter does not grade it.
+  assert.match(
+    placeholder.summary,
+    /Model refused; quota exhausted — retry later\./,
+  );
+});
+
+test("placeholderNarrate: the clean-approval summary is lint-clean", () => {
+  // The same rule as the partial-failure variant. The clean
+  // placeholder carried a semicolon in its TL;DR and em dashes in
+  // its table row, so every "no findings" review paid a polisher
+  // call the loop could never clear.
+  const placeholder = placeholderNarrate([], "", true, {}, { log: () => {} });
+  const report = lint(placeholder.summary, "narrate.summary");
+  assert.equal(
+    countDrift([report]),
+    0,
+    `the placeholder must ship lint-clean: ${JSON.stringify(report.violations)}`,
+  );
+});
+
 test("placeholderNarrate: empty failedExperts yields the clean approval path", () => {
   // Empty array is the documented contract for "experts
   // ran, none failed" — different from "no failedExperts
@@ -1922,6 +1977,41 @@ test("buildNarratorFailureReview lists failed experts in the summary when provid
   assert.match(review.summary, /silent-fallbacks/);
   assert.match(review.summary, /assertion-intent/);
   assert.match(review.summary, /402 in_flight_budget_exhausted/);
+});
+
+test("buildNarratorFailureReview: the upstream error text ships as a code span", () => {
+  // The narrator's error and the failed experts' reasons are
+  // upstream text, the same shape as the partial-failure
+  // placeholder's. Rendered as prose, a semicolon or an em dash
+  // inside them put the linted review at hard drift the polisher
+  // can only clear by rewriting the message itself.
+  const err = new Error("model refused; quota exhausted — retry later.");
+  const failedExperts = [
+    { name: "scenario-walk", err: new Error("dispatch failed; retry later.") },
+  ];
+  const review = buildNarratorFailureReview([], err, false, failedExperts, "");
+  // The messages survive verbatim, inside a code span.
+  assert.match(
+    review.summary,
+    /\*\*Narrator error\*\* \(`Error`\): `model refused; quota exhausted — retry later\.`/,
+  );
+  assert.match(
+    review.summary,
+    /- `scenario-walk`: `dispatch failed; retry later\.`/,
+  );
+  // And the linter does not grade them: no violation names the
+  // upstream text. The template's own prose still carries drift the
+  // polisher can rewrite, so the check is on the data lines.
+  const report = lint(review.summary, "narrate.summary");
+  const upstream = ["quota exhausted", "dispatch failed"];
+  const graded = report.violations.filter((v) =>
+    upstream.some((text) => (v.preview || "").includes(text)),
+  );
+  assert.equal(
+    graded.length,
+    0,
+    `the error text must not be drift: ${JSON.stringify(report.violations)}`,
+  );
 });
 
 test("buildNarratorFailureReview includes walkthrough audit material when non-empty", () => {
