@@ -55,7 +55,7 @@ always goes through the receiver, always counts against the
 active tenant's daily cap, and always uses the tenant's runner
 image, budget, and persona.
 
-`boop-review` (the standalone local command built from
+`boop-local` (the standalone local command built from
 `apps/runner/`) is a different
 tool: the operator's local reviewer. It uses the operator's
 `gh auth` token and their own OpenRouter key, never touches the
@@ -67,14 +67,14 @@ the operator-facing summary.
 
 ### Local reviewer command
 
-`boop-review` is the standalone local reviewer. Build and install it
+`boop-local` is the standalone local reviewer. Build and install it
 from `apps/runner`:
 
 ```sh
 make -C apps/runner build-local-cli
 make -C apps/runner install-local-cli
-boop-review doctor
-boop-review owner/repo#123
+boop-local doctor
+boop-local review 'owner/repo#123'
 ```
 
 The command uses the operator's GitHub and OpenRouter credentials and
@@ -82,8 +82,26 @@ never contacts the receiver. Its OpenTUI view shows the same stage
 transitions as the admin waterfall, tails live model reasoning and tool
 activity, and opens a command palette on Ctrl+K (Cmd+K where the terminal
 delivers the meta modifier) for model, clone
-mode, and rerun commands. `boop-review --help` lists the non-interactive
-flags; `--no-tui` selects plain progress output.
+mode, and rerun commands. `boop-local --help` lists the non-interactive
+flags; `--no-tui` selects plain progress output. The install also provides
+`boop-review` as a compatibility alias; the original positional review
+syntax continues to work.
+
+After a local review, copy the agent prompt from `fix-prompt.md` in the
+artifact directory, or print it from the latest local review for a PR:
+
+```sh
+boop-local prompt 'owner/repo#123' > fix-prompt.md
+boop-local prompt 'owner/repo#123' --all
+boop-local prompt --out /path/to/output
+```
+
+The command works offline, including with existing artifacts. It shows the
+reviewed head SHA, which may differ from the current PR head. The default
+includes actionable findings; `--all` (or `--include all`) adds rejected candidates as
+context only. Unreadable files and corrupt manifests fail the command
+instead of silently omitting context or selecting an older review. Use
+`--out` to select a known artifact directly. Nothing is posted to GitHub.
 
 ## Connecting to a receiver
 

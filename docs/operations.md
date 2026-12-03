@@ -1069,7 +1069,7 @@ Semantics:
 Two review paths exist; they are metered differently on
 purpose.
 
-|               | `boop prs review` (online)                         | `boop-review` (offline)                               |
+|               | `boop prs review` (online)                         | `boop-local review` (offline)                         |
 | ------------- | -------------------------------------------------- | ----------------------------------------------------- |
 | Where it runs | Through the receiver, as a K8s Job                 | Locally, as a standalone command                      |
 | Auth          | The user's session (loopback OAuth)                | The operator's `gh auth` token + their OpenRouter key |
@@ -1078,10 +1078,10 @@ purpose.
 | Run history   | Stored on the tenant (visible in the UI, billed)   | Nowhere — the output is local only                    |
 
 Use `boop prs review` for anything that should be tracked,
-billed, or visible to the tenant. Use `boop-review` for the
+billed, or visible to the tenant. Use `boop-local review` for the
 operator's own throwaway reads on their homelab PRs. The two
 share the runner pipeline (`apps/runner/src/index.ts` +
-`scripts/artifact-writer.ts`); `boop-review` sets
+`scripts/artifact-writer.ts`); `boop-local review` sets
 `BOOP_LOCAL_REVIEW=1` and never contacts the receiver. The source-mode
 equivalent is `bun run review`.
 

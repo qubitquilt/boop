@@ -1,4 +1,5 @@
 import path from "node:path";
+import { MERGE_SIGNAL_DERIVED } from "./review-log-events.ts";
 import { stat as fsStat } from "node:fs/promises";
 import { prepareToolchainCaches, type CacheFs } from "./cache-prep.ts";
 import { runAutoFixStage } from "./autofix.ts";
@@ -759,7 +760,7 @@ export async function summaryStage(ctx: Ctx, deps: Deps, _overrides: Overrides, 
   if (convergence) appendSummaryBlock(state, convergence);
   applyCoverageFooter(deps, state);
   const presented = applyPresentedSummary(state);
-  deps.log("summary", "merge signal derived", {
+  deps.log("summary", MERGE_SIGNAL_DERIVED, {
     confidence: state.review.confidence,
     verdict: presented.verdict,
     narrator_confidence: narratorConfidence,

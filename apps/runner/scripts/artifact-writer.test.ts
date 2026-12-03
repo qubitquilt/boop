@@ -18,6 +18,7 @@ import {
 } from "./artifact-writer.ts";
 import { createHash } from "node:crypto";
 import { makeArtifactRecorder } from "./artifact-octokit.ts";
+import { loadLocalFixPrompt } from "./fix-prompt.ts";
 
 const fixtureMeta = (
   outDir: string,
@@ -882,11 +883,48 @@ test("writeArtifact: local-mode manifest records mode + deliveredToGithub=false"
     assert.equal(manifest.run.mode, "local-recorder");
     assert.equal(manifest.totals.deliveredToGithub, false);
     assert.equal(manifest.totals.findingFolded, 0);
+    const prompt = await fs.readFile(path.join(outDir, "fix-prompt.md"), "utf8");
+    assert.match(prompt, /Review status: incomplete/);
+    assert.equal(prompt, (await loadLocalFixPrompt(outDir)).prompt);
+    assert.ok(manifest.files.includes("fix-prompt.md"));
     // manifest.json is the one-release pointer (BOOP-74).
     const pointer = JSON.parse(
       await fs.readFile(path.join(outDir, "manifest.json"), "utf8"),
     );
     assert.deepEqual(pointer, { moved_to: "artifact.manifest.json" });
+  } finally {
+    await fs.rm(outDir, { recursive: true, force: true });
+  }
+});
+
+test("local prompt matches the loader for a populated artifact", async () => {
+  const outDir = await freshOutDir();
+  try {
+    const recorder = makeArtifactRecorder();
+    recorder.summary = {
+      body: "<!-- boop-head-sha: abc -->\n## TL;DR\n\nReview summary.\n\n## Findings\nDetails",
+      postedCommentId: 1,
+      createdAt: "2026-08-29T20:01:00Z",
+    };
+    const kept = { id: "kept", expert: "lens", severity: "blocking" as const, title: "Fix this", body: "Rationale", path: "src/a.ts", line: 1 };
+    const nonIssue = { ...kept, id: "nonissue", kind: "non-issue" as const };
+    const rejected = { ...kept, id: "rejected", rejected_reason: "not in diff" };
+    await writeArtifact(
+      fixtureMeta(outDir, { localMode: true, runLog: [JSON.stringify({ msg: "merge signal derived", verdict: "approved" })] }),
+      recorder, "walkthrough", [], [kept, nonIssue], [rejected], null, null, [],
+      "/tmp/repo", "0123456789abcdef0123456789abcdef01234567", [],
+      { parseError: null, rawLlmOutput: null },
+    );
+    const written = await fs.readFile(path.join(outDir, "fix-prompt.md"), "utf8");
+    assert.equal(written, (await loadLocalFixPrompt(outDir)).prompt);
+    assert.match(written, /Verdict: approved/);
+    assert.match(written, /Review summary\./);
+    assert.match(written, /ID: kept/);
+    assert.match(written, /Coverage: 1 of 2 findings \(1 filtered\)/);
+    assert.doesNotMatch(written, /ID: nonissue|ID: rejected|Review status: incomplete/);
+    const all = (await loadLocalFixPrompt(outDir, "all")).prompt;
+    assert.match(all, /ID: rejected/);
+    assert.match(all, /Drop reason: not in diff/);
   } finally {
     await fs.rm(outDir, { recursive: true, force: true });
   }
@@ -915,6 +953,8 @@ test("writeArtifact: production manifest records mode=github + deliveredToGithub
     );
     assert.equal(manifest.run.mode, "github");
     assert.equal(manifest.totals.deliveredToGithub, true);
+    assert.ok(!manifest.files.includes("fix-prompt.md"));
+    await assert.rejects(fs.stat(path.join(outDir, "fix-prompt.md")), { code: "ENOENT" });
   } finally {
     await fs.rm(outDir, { recursive: true, force: true });
   }

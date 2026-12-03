@@ -116,15 +116,16 @@ product default was added.
 
 ## Local review CLI
 
-`boop-review` is the standalone, unmetered local reviewer. It runs the
+`boop-local` is the standalone, unmetered local reviewer. It runs the
 same review pipeline as `bun run review`, writes artifacts under
 `$BOOP_HOME` (default `~/.boop`), and never posts to GitHub.
 
 ```sh
-make build-local-cli       # -> bin/boop-review
-make install-local-cli     # -> ~/.local/bin/boop-review
-boop-review doctor        # check gh auth, git, key, skill, and OpenTUI
-boop-review higharc/product#28565
+make build-local-cli       # -> bin/boop-local
+make install-local-cli     # -> ~/.local/bin/boop-local (+ boop-review alias)
+boop-local doctor          # check gh auth, git, key, skill, and OpenTUI
+boop-local review 'higharc/product#28565'
+boop-local prompt 'higharc/product#28565' > fix-prompt.md
 ```
 
 The compiled command bundles Bun, OpenTUI's native renderer, and the
