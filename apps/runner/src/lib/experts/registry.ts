@@ -344,3 +344,18 @@ export function bundleQuestion(name: string): string | null {
     `The concern bundle \`${name}\` answers this question (question kind: \`${bundle.questionKind}\`).`,
   ].join("\n");
 }
+
+/**
+ * bundleQuestionOrDefault is the question a bundle answers, with the
+ * generic review question standing in for a bundle the catalog does
+ * not have.
+ *
+ * Every surface that asks a packet's question reads it here: the
+ * packet's prompt, the orchestrator's judgment, the finding's
+ * assignment (#1376), and the completeness score. One spelling of the
+ * fallback, so no two of them can drift on what an unnamed bundle is
+ * asking.
+ */
+export function bundleQuestionOrDefault(name: string): string {
+  return bundleQuestion(name) ?? DEFAULT_BUNDLE_QUESTION;
+}

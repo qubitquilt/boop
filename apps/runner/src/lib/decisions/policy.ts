@@ -77,6 +77,11 @@ export type DecisionName =
   // contract's kind is added on top of the answer, so the answer
   // cannot drop a category the catalog marked mandatory.
   | "bundle_assignment"
+  // BOOP-1376 — the packet completeness score. The plan asks the
+  // Decisions API whether each packet answered its question
+  // completely. A bad score earns one follow-up packet; it can never
+  // drop a finding.
+  | "packet_completeness"
   // BOOP-484 — the project-rule escalation severity and the
   // mined-rule promotion gate. Both default-off.
   | "rule_escalate"
@@ -200,6 +205,20 @@ export const DECISION_POLICY: Record<DecisionName, DecisionPolicy> = {
   // bundle still stands. Raising it on the recorded
   // `decisions:bundle_assignment` rows, not on a hunch.
   bundle_assignment: { enabled: true, minConfidence: 0.5 },
+
+  // BOOP-1376: the packet completeness score. It is on by default
+  // for the same reason `bundle_assignment` is: the score only exists
+  // on the plan path, so today's dispatch (no packets) is untouched,
+  // and the switch here is the ordinary per-decision knob rather than
+  // a gate on the plan.
+  //
+  // The bar is `bundle_assignment`'s. The polarity is inverted: the
+  // answer is the probability that the packet WAS complete, so a
+  // score below the bar is the one that escalates. The score's only
+  // power is to ask for one more pass, so the bar is the neutral one
+  // rather than a high one — a score the runner cannot read escalates
+  // nothing at all, and a low bar costs a follow-up, never a finding.
+  packet_completeness: { enabled: true, minConfidence: 0.5 },
 
   // BOOP-484: both gate something the pipeline did not ask before,
   // so both ship dark, and both sit at a high bar. A wrong

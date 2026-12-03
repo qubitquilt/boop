@@ -503,6 +503,14 @@ export type OrchestratorResult = {
   decisions: OrchestratorDecision[];
   /** The bounded follow-up packets. */
   followUps: FollowUpPacket[];
+  /**
+   * The completeness score of every packet that answered (BOOP-1376).
+   *
+   * The score says whether a packet finished its own scope. It has
+   * one power: a packet that scored badly earns a follow-up packet.
+   * It never removes a finding.
+   */
+  completeness: import("./lib/packet_completeness.ts").PacketCompleteness[];
   /** The contracts no packet answered. */
   uncoveredContracts: string[];
   /**
@@ -513,6 +521,29 @@ export type OrchestratorResult = {
   degraded: boolean;
   /** The telemetry of the one call. */
   telemetry: Telemetry | null;
+};
+
+// --- The finding's assignment (BOOP-1376) --------------------------------
+//
+// A packet answers ONE question about the contracts it carries. The
+// finding it produces either answers that question or answers a
+// different one. The assignment is what says which question, so a
+// decision can judge the finding against the assignment it was given
+// instead of against "is this finding real?" alone.
+//
+// The question is the concern bundle's, read through the registry's
+// one owner (`bundleQuestion`), so the packet's prompt and the
+// decision state cannot disagree about what was asked.
+
+export type FindingAssignment = {
+  /** The 0-based index of the packet that produced the finding. */
+  packet: number;
+  /** The concern bundle the packet was reviewed under. */
+  bundle: string;
+  /** The question the packet was asked. */
+  question: string;
+  /** The contracts the packet carried. */
+  contracts: string[];
 };
 
 // --- Contract card / range helpers (used by lib/range_partition.ts) ---
@@ -2069,6 +2100,12 @@ export type Finding = {
   // anchor); the finding never appears in Findings, only in the
   // Non-Issues section, and is counted separately in kill-filter.json.
   kind?: "non-issue";
+  // BOOP-1376: the assignment the finding answers: the packet's
+  // question and the contracts it carried. Absent on a finding no
+  // packet produced (the expert panel's findings, the static analysis
+  // pass, the adversary traps), so a decision never judges a finding
+  // on a question it was never asked.
+  assignment?: FindingAssignment;
 };
 
 export type RetroValidatorVerdict =

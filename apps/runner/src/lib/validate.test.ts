@@ -912,6 +912,150 @@ test("a protected-subject rejection still requires the evidence to prove it wron
   assert.equal(verdicts[0].verdict, "rejected");
 });
 
+// --- BOOP-1376: the question reaches the verdict --------------------------
+
+/** A finding a packet produced: it carries the packet's assignment. */
+function assignedFinding(over: Partial<Finding> = {}): Finding {
+  return finding({
+    id: "A",
+    assignment: {
+      packet: 0,
+      bundle: "behavior",
+      question:
+        "Does the code do what it claims, from input to output?\n\nThe concern bundle `behavior` answers this question (question kind: `behavior`).",
+      contracts: ["the review dispatch pipeline"],
+    },
+    ...over,
+  });
+}
+
+test("the per-finding decision state carries the packet's question and its contract", async () => {
+  let state: { findings?: Array<{ question?: string; contracts?: string[] }> } = {};
+  const deps = {
+    log: () => {},
+    errlog: () => {},
+    decide: async (req: { state?: unknown }) => {
+      state = req.state as typeof state;
+      return answered([{}]);
+    },
+  };
+  await defaultValidateFindings([assignedFinding()], baseCtx(), deps);
+  const sent = state.findings?.[0];
+  assert.match(
+    sent?.question ?? "",
+    /Does the code do what it claims, from input to output\?/,
+    "the question the packet was asked rides into the state",
+  );
+  assert.deepEqual(sent?.contracts, ["the review dispatch pipeline"]);
+});
+
+test("the verdict question asks about the question the finding was asked", async () => {
+  let questions: Record<string, { type: string; instructions?: string }> = {};
+  const deps = {
+    log: () => {},
+    errlog: () => {},
+    decide: async (req: { questions: Record<string, never> }) => {
+      questions = req.questions as typeof questions;
+      return answered([{}]);
+    },
+  };
+  await defaultValidateFindings([assignedFinding()], baseCtx(), deps);
+  const verdict = questions["v_0"];
+  assert.ok(verdict, "the verdict question must be asked");
+  // The question reaches the verdict: the instruction names the place
+  // the question lives in the state and says what a finding that
+  // answers a different one means.
+  assert.match(verdict.instructions ?? "", /findings\[0\]\.question/);
+  assert.match(verdict.instructions ?? "", /answers a different question does not stand/);
+  assert.match(verdict.instructions ?? "", /the review dispatch pipeline/);
+});
+
+test("a finding nobody assigned is judged with the pre-BOOP-1376 wording", async () => {
+  // A finding the expert panel produced has no question, so it is
+  // judged on what it is — not on a question it was never asked.
+  let questions: Record<string, { type: string; instructions?: string }> = {};
+  let state: { findings?: Array<{ question?: string }> } = {};
+  const deps = {
+    log: () => {},
+    errlog: () => {},
+    decide: async (req: { questions: Record<string, never>; state?: unknown }) => {
+      questions = req.questions as typeof questions;
+      state = req.state as typeof state;
+      return answered([{}]);
+    },
+  };
+  await defaultValidateFindings([finding({ id: "A" })], baseCtx(), deps);
+  assert.equal(state.findings?.[0]?.question, undefined);
+  const instructions = questions["v_0"]?.instructions ?? "";
+  assert.doesNotMatch(instructions, /answers a different question/);
+  assert.match(
+    instructions,
+    /decide whether it is real and actionable\. Challenge it/,
+    "the wording is the one the runner used before the question arrived",
+  );
+});
+
+test("a failed decision request keeps every finding (fail-open)", async () => {
+  // The question rides in the request, so a request that fails must
+  // not take the findings with it.
+  const findings = [assignedFinding({ id: "A" }), assignedFinding({ id: "B" })];
+  const deps = {
+    log: () => {},
+    errlog: () => {},
+    decide: async () => {
+      throw new Error("503 upstream");
+    },
+  };
+  const verdicts = await defaultValidateFindings(findings, baseCtx(), deps);
+  assert.equal(verdicts.length, 2);
+  for (const v of verdicts) {
+    assert.equal(v.verdict, "confirmed");
+    assert.equal(v.reason, VALIDATOR_FALLBACK_REASON);
+  }
+});
+
+test("a missing verdict answer keeps every finding (fail-open)", async () => {
+  const findings = [assignedFinding({ id: "A" }), assignedFinding({ id: "B" })];
+  const deps = {
+    log: () => {},
+    errlog: () => {},
+    decide: async () => {
+      const served = answered([{}, {}]) as { answers: Record<string, unknown> };
+      delete served.answers["v_0"];
+      delete served.answers["v_1"];
+      return served;
+    },
+  };
+  const verdicts = await defaultValidateFindings(findings, baseCtx(), deps);
+  assert.equal(verdicts.length, 2);
+  for (const v of verdicts) {
+    assert.equal(v.verdict, "confirmed");
+    assert.equal(v.reason, VALIDATOR_FALLBACK_REASON);
+  }
+});
+
+test("an unusable verdict answer keeps every finding (fail-open)", async () => {
+  // An answer outside the vocabulary is no answer: the finding stays.
+  const findings = [assignedFinding({ id: "A" })];
+  const deps = {
+    log: () => {},
+    errlog: () => {},
+    decide: async () => ({
+      answers: {
+        v_0: { type: "choice", choice: "looks-fine" },
+        s_0: { type: "choice", choice: "follow-up" },
+        e_0: { type: "noul", noul: 0.9 },
+      },
+      model: "m",
+      usage: { input_tokens: 1, output_tokens: 1 },
+    }),
+  };
+  const verdicts = await defaultValidateFindings(findings, baseCtx(), deps);
+  assert.equal(verdicts.length, 1);
+  assert.equal(verdicts[0]?.verdict, "confirmed");
+  assert.equal(verdicts[0]?.reason, VALIDATOR_FALLBACK_REASON);
+});
+
 // --- BOOP-320: the unverified cap ----------------------------------------
 
 test("a finding whose verification did not confirm is not Blocking", () => {

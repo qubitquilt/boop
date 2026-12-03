@@ -28,6 +28,7 @@ import {
   UNVERIFIED_KINDS,
   type PacketDispatchResult,
 } from "./packet_reader.ts";
+import { DEFAULT_BUNDLE_QUESTION } from "./experts/registry.ts";
 import { packetDispatchSubStage } from "./workflow_dispatch_stages.ts";
 import type {
   ContractCard,
@@ -385,10 +386,11 @@ test("the answer parses into the existing Finding shape plus the four new fields
   assert.equal(parsed.answer.verdict, "concerns");
 
   // The Finding shape is unchanged: exactly the fields the pipeline
-  // reads, and nothing else.
+  // reads, plus the assignment BOOP-1376 added, and nothing else.
   assert.equal(parsed.answer.findings.length, 1);
   const finding = parsed.answer.findings[0]!;
   assert.deepEqual(Object.keys(finding).sort(), [
+    "assignment",
     "body",
     "expert",
     "id",
@@ -424,6 +426,30 @@ test("the answer parses into the existing Finding shape plus the four new fields
     parsed.answer.nonIssues[0]!.reason,
     "the error is returned to the caller",
   );
+});
+
+test("every finding carries the packet's assignment (BOOP-1376)", () => {
+  // The assignment names the question the finding answers, so the
+  // decision that judges it later knows what it was asked. The
+  // question is the catalog's, read through the registry's one owner.
+  const parsed = parsePacketAnswer(GOOD_REPLY, DISPATCH_PACKET);
+  const assignment = parsed.answer.findings[0]!.assignment!;
+  assert.ok(assignment, "the finding carries the packet's assignment");
+  assert.equal(assignment.packet, 0);
+  assert.equal(assignment.bundle, "behavior");
+  assert.match(
+    assignment.question,
+    /Does the code do what it claims, from input to output\?/,
+  );
+  assert.deepEqual(assignment.contracts, ["the review dispatch pipeline"]);
+});
+
+test("a packet with no bundle falls back to the generic review question", () => {
+  const bare: Packet = { ...DISPATCH_PACKET, bundles: [] };
+  const parsed = parsePacketAnswer(GOOD_REPLY, bare);
+  const assignment = parsed.answer.findings[0]!.assignment!;
+  assert.equal(assignment.bundle, "");
+  assert.equal(assignment.question, DEFAULT_BUNDLE_QUESTION);
 });
 
 test("a malformed answer is an empty result, not a failed run", () => {

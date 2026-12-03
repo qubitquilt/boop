@@ -209,3 +209,104 @@ test("the pass asks all reasoning questions before any verdict", async () => {
   await defaultAdversaryPass([finding({ id: "A" }), finding({ id: "B" })], ctx(), d);
   assert.deepEqual(keys, ["wrong_0", "wrong_1", "verdict_0", "verdict_1"]);
 });
+
+// --- BOOP-1376: the question reaches the challenge ------------------------
+
+/** A finding a packet produced: it carries the packet's assignment. */
+function assignedFinding(over: Partial<Finding> = {}): Finding {
+  return finding({
+    id: "B-1",
+    assignment: {
+      packet: 0,
+      bundle: "behavior",
+      question:
+        "Does the code do what it claims, from input to output?\n\nThe concern bundle `behavior` answers this question (question kind: `behavior`).",
+      contracts: ["the review dispatch pipeline"],
+    },
+    ...over,
+  });
+}
+
+test("the challenge state carries the packet's question and its contract", async () => {
+  let state: { findings?: Array<{ question?: string; contracts?: string[] }> } = {};
+  const d = deps({ answers: {} });
+  const original = d.decide!;
+  (d as { decide: unknown }).decide = async (req: { state?: unknown }) => {
+    state = req.state as typeof state;
+    return (original as (...args: never[]) => Promise<unknown>)(req as never);
+  };
+  await defaultAdversaryPass([assignedFinding()], ctx(), d);
+  const sent = state.findings?.[0];
+  assert.match(
+    sent?.question ?? "",
+    /Does the code do what it claims, from input to output\?/,
+    "the question the packet was asked rides into the state",
+  );
+  assert.deepEqual(sent?.contracts, ["the review dispatch pipeline"]);
+});
+
+test("the challenge question asks about the question the finding was asked", async () => {
+  let questions: Record<string, { type: string; instructions?: string }> = {};
+  const d = deps({ answers: {} });
+  const original = d.decide!;
+  (d as { decide: unknown }).decide = async (req: { questions: Record<string, unknown> }) => {
+    questions = req.questions as typeof questions;
+    return (original as (...args: never[]) => Promise<unknown>)(req as never);
+  };
+  await defaultAdversaryPass([assignedFinding()], ctx(), d);
+  const verdict = questions["verdict_0"];
+  assert.ok(verdict, "the action question must be asked");
+  assert.match(verdict.instructions ?? "", /findings\[0\]\.question/);
+  assert.match(verdict.instructions ?? "", /answers a different question/);
+  assert.match(verdict.instructions ?? "", /the review dispatch pipeline/);
+});
+
+test("a finding nobody assigned is challenged with the pre-BOOP-1376 wording", async () => {
+  let questions: Record<string, { type: string; instructions?: string }> = {};
+  const d = deps({ answers: {} });
+  const original = d.decide!;
+  (d as { decide: unknown }).decide = async (req: { questions: Record<string, unknown> }) => {
+    questions = req.questions as typeof questions;
+    return (original as (...args: never[]) => Promise<unknown>)(req as never);
+  };
+  await defaultAdversaryPass([finding()], ctx(), d);
+  const instructions = questions["verdict_0"]?.instructions ?? "";
+  assert.doesNotMatch(instructions, /answers a different question/);
+  assert.match(instructions, /choose the action\. Be conservative/);
+});
+
+test("the question alone cannot drop a finding (fail-open)", async () => {
+  // The action says "drop", but the challenge never proved the
+  // finding wrong: the ground truth is what a drop stands on.
+  const result = await defaultAdversaryPass(
+    [assignedFinding()],
+    ctx(),
+    deps({ answers: answers(0.2, "rejected") }),
+  );
+  assert.equal(result.verdicts[0]?.action, "keep");
+  assert.equal(applyAdversary([assignedFinding()], result).kept.length, 1);
+});
+
+test("a failed challenge keeps every finding", async () => {
+  const result = await defaultAdversaryPass(
+    [assignedFinding({ id: "A" }), assignedFinding({ id: "B" })],
+    ctx(),
+    deps({ throws: true }),
+  );
+  assert.equal(result.ran, false);
+  for (const verdict of result.verdicts) {
+    assert.equal(verdict.action, "keep");
+  }
+});
+
+test("a missing challenge answer keeps every finding", async () => {
+  const result = await defaultAdversaryPass(
+    [assignedFinding({ id: "A" }), assignedFinding({ id: "B" })],
+    ctx(),
+    deps({ answers: {} }),
+  );
+  assert.equal(result.ran, false);
+  for (const verdict of result.verdicts) {
+    assert.equal(verdict.action, "keep");
+  }
+});

@@ -43,6 +43,13 @@
 //      decision so the decision API (#1376) can ask the same question
 //      without re-deriving the packet.
 //
+//   6. The completeness score only escalates (BOOP-1376). A packet that
+//      answered its question badly earns ONE follow-up packet. The
+//      score is a separate Decisions API request that runs BESIDE this
+//      call, not inside it, and it never removes a finding: the
+//      findings this module returns are the same set with and without
+//      it.
+//
 // The stage is NOT on the review's path yet: #1377 does the cutover.
 // Nothing here writes to the review: the decisions ride on the run's
 // state.
@@ -53,7 +60,11 @@ import { DEFAULT_EXPERT_TIMEOUT_MS } from "./config.ts";
 import { safeJsonParse } from "./json_shape.ts";
 import { looksLikeDiffRefusal } from "./walkthrough.ts";
 import { buildEvidencePack } from "./evidence.ts";
-import { DEFAULT_BUNDLE_QUESTION, bundleQuestion } from "./experts/registry.ts";
+import {
+  completenessFollowUps,
+  scorePacketCompleteness,
+} from "./packet_completeness.ts";
+import { bundleQuestionOrDefault } from "./experts/registry.ts";
 import { VERDICT_CRITERIA } from "./validate.ts";
 import { SEVERITY_ORDER } from "../types.ts";
 import type {
@@ -192,7 +203,7 @@ function buildPool(plan: Plan, answers: PacketResult[]): PoolEntry[] {
     const result = resultsByIndex.get(packet.index);
     if (!packetAnswered(result)) continue;
     const bundle = packet.bundles[0] ?? "";
-    const question = bundleQuestion(bundle) ?? DEFAULT_BUNDLE_QUESTION;
+    const question = bundleQuestionOrDefault(bundle);
     for (const finding of result?.answer.findings ?? []) {
       if (!finding || !finding.id) continue;
       pool.push({ key: "", finding, packet, bundle, question });
@@ -503,7 +514,7 @@ function renderPlan(plan: Plan): string[] {
     );
     lines.push(
       `  - question: ${indent(
-        bundleQuestion(bundle) ?? DEFAULT_BUNDLE_QUESTION,
+        bundleQuestionOrDefault(bundle),
         4,
       )}`,
     );
@@ -813,8 +824,29 @@ export async function runAnswerOrchestrator(
   const pool = dedupeFindings(uniqueFindingIds(buildPool(plan, answers)));
   const keptEntries = pool.filter((entry) => !entry.duplicateOf);
   const entries = withKeys(keptEntries);
-  const followUps = buildFollowUps(plan, answers);
+  const concernFollowUps = buildFollowUps(plan, answers);
   const uncovered = uncoveredContracts(plan, answers);
+
+  // BOOP-1376: the completeness score. It rides BESIDE this call, not
+  // inside it: the score is a Decisions API question about the
+  // packets' coverage of their own scope, and it runs whether the
+  // adjudication below succeeded or not. Its only power is to add a
+  // follow-up packet — it cannot remove a finding, and the findings
+  // this function returns are the same set with or without it.
+  const completeness = await scorePacketCompleteness(ctx, deps, plan, answers);
+  const escalations = completenessFollowUps(
+    plan,
+    answers,
+    completeness,
+    concernFollowUps,
+  );
+  // The concern follow-ups come first: they are the packet's own
+  // typed, routable work items, and their scope is more precise than
+  // the escalation's. The bound is shared — a follow-up is a whole
+  // extra review pass, so the count of them is a cost decision.
+  const followUps = [...concernFollowUps, ...escalations]
+    .slice(0, ORCHESTRATOR_MAX_FOLLOW_UPS)
+    .map((followUp, index) => ({ ...followUp, index }));
 
   // The call reads a bounded number of findings. The ones past the
   // bound are kept, not judged: they go to the summary unjudged, the
@@ -957,6 +989,7 @@ export async function runAnswerOrchestrator(
     dropped,
     decisions,
     followUps,
+    completeness,
     uncoveredContracts: uncovered,
     degraded: parsed.malformed,
     telemetry,

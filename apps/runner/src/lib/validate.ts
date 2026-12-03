@@ -302,6 +302,12 @@ type ValidateState = {
     // CONTEXT, not a verdict the validator must copy: the team may
     // have been wrong, and the code may have changed since.
     priorVerdict?: string;
+    // BOOP-1376: the question this finding was asked, and the
+    // contracts it was asked about. Absent when no packet produced
+    // the finding: a finding nobody assigned is judged on what it
+    // is, not on a question it was never asked.
+    question?: string;
+    contracts?: string[];
   }>;
   evidence: Record<string, string>;
 };
@@ -321,6 +327,11 @@ function buildValidateState(
         fullBody.length > VALIDATE_MAX_BODY_CHARS
           ? fullBody.slice(0, VALIDATE_MAX_EXTERNAL_BODY_CHARS)
           : "";
+      // BOOP-1376: the packet's question and the contracts it carried
+      // ride into the state, so the decision is asked against the
+      // assignment the finding answers rather than against the finding
+      // alone.
+      const assignment = f.assignment;
       return {
         id: f.id,
         expert: f.expert,
@@ -333,10 +344,51 @@ function buildValidateState(
         ...(externalBody ? { externalBody } : {}),
         ...(extracted ? { groundTruth: extracted } : {}),
         ...(prior ? { priorVerdict: renderPriorVerdict(prior) } : {}),
+        ...(assignment?.question ? { question: assignment.question } : {}),
+        ...(assignment && assignment.contracts.length > 0
+          ? { contracts: [...assignment.contracts] }
+          : {}),
       };
     }),
     evidence,
   };
+}
+
+/**
+ * verdictInstructions is the wording of one finding's verdict
+ * question.
+ *
+ * Without an assignment the wording is the pre-BOOP-1376 one, byte
+ * for byte: a finding no packet produced (the expert panel's
+ * findings, the static analysis pass, the adversary traps) is judged
+ * on what it is, not on a question it was never asked.
+ *
+ * With an assignment the question rides into the judgment. The
+ * question itself lives in the state (`findings[i].question`), the
+ * place the decision is asked against, and the instruction names it.
+ * A finding that answers a different question does not stand — but
+ * the drop still comes from the verdict under the shared criteria, so
+ * the question has no drop path of its own.
+ */
+function verdictInstructions(
+  ref: string,
+  index: number,
+  finding: ValidateState["findings"][number] | undefined,
+): string {
+  const base = `For the finding at ${ref}, decide whether it is real and actionable. Challenge it — do not rubber-stamp it. Only remove what the evidence proves wrong.`;
+  const question = finding?.question;
+  if (!question) return base;
+  const contracts = finding.contracts ?? [];
+  const contractText =
+    contracts.length > 0
+      ? ` for the contract(s) ${contracts.map((c) => `\`${c}\``).join(", ")}`
+      : "";
+  return (
+    `For the finding at ${ref}, decide whether it is real and actionable. ` +
+    `It was produced answering the question in \`findings[${index}].question\`${contractText}. ` +
+    `A finding that answers a different question does not stand. ` +
+    `Challenge it — do not rubber-stamp it. Only remove what the evidence proves wrong.`
+  );
 }
 
 /**
@@ -388,11 +440,11 @@ function buildValidateQuestions(
       criteria: EXTERNAL_CLAIM_CRITERIA,
     };
   });
-  state.findings.forEach((_finding, index) => {
+  state.findings.forEach((finding, index) => {
     const ref = `\`findings[${index}]\``;
     questions[`v_${index}`] = {
       type: "choice",
-      instructions: `For the finding at ${ref}, decide whether it is real and actionable. Challenge it — do not rubber-stamp it. Only remove what the evidence proves wrong.`,
+      instructions: verdictInstructions(ref, index, finding),
       criteria: VERDICT_CRITERIA,
     };
   });
