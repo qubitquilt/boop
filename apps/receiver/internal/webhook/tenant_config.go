@@ -340,6 +340,15 @@ func (h *Handler) resolveTenantConfigInline(ctx context.Context, tenantID string
 			"tenant", tenantID, "err", serr)
 	}
 
+	// BOOP-1378: resolve the packet set (bundle set) for the tenant
+	// and carry it in the Job env. This enables the plan to use the
+	// bundle catalog instead of just the skill catalog.
+	if packetSet, err := h.store.ResolvePacketSet(ctx, tenantID); err == nil {
+		if raw, merr := json.Marshal(packetSet); merr == nil {
+			inline.PacketSetJson = string(raw)
+		}
+	}
+
 	// BOOP-48: the persona bundle replaces the raw blob.
 	// The assembly resolves persona_id (default: direct) +
 	// the addendum into the final prompt document; the
@@ -403,6 +412,10 @@ type tenantInline struct {
 	SkillsJSON string
 	SkillQuota string
 	SkillsTier string
+	// BOOP-1378: the resolved bundle set (packet set), capped by
+	// the tier's packet ceiling. This is the menu the plan picks
+	// from; bundles not in this set cannot be assigned.
+	PacketSetJson string
 	Models     string
 	DefaultSkillSet string
 	CustomSkills    string
@@ -533,4 +546,13 @@ func inlineSkillsTier(in *tenantInline) string {
 		return ""
 	}
 	return in.SkillsTier
+}
+
+// inlinePacketSetJSON unwraps the BOOP-1378 resolved bundle
+// set field (nil-safe like the persona siblings).
+func inlinePacketSetJSON(in *tenantInline) string {
+	if in == nil {
+		return ""
+	}
+	return in.PacketSetJson
 }

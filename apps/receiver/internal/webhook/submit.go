@@ -694,6 +694,7 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 		SkillsJSON:      inlineSkillsJSON(inline),
 		SkillQuota:      inlineSkillQuota(inline),
 		SkillsTier:      inlineSkillsTier(inline),
+		PacketSetJson:   inlinePacketSetJSON(inline),
 		ModelsConfig:    inlineModels(inline),
 		DefaultSkillSet: inlineDefaultSkillSet(inline),
 		CustomSkills:    inlineCustomSkills(inline),

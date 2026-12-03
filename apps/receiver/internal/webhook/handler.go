@@ -2314,6 +2314,7 @@ type templateVars struct {
 	PersonaSlug     string // BOOP_PERSONA_SLUG — the resolved persona id
 	SkillsJSON      string // BOOP_SKILLS_JSON — the resolved skill set (BOOP-49)
 	SkillQuota      string // BOOP_SKILL_QUOTA — the tier's packet ceiling (BOOP-1370)
+	PacketSetJson   string // BOOP_PACKET_SET_JSON — the resolved packet set (BOOP-1378)
 	SkillsTier      string // BOOP_SKILLS_TIER_MIN — the tenant's tier
 	ModelsConfig    string // BOOP_MODELS_JSON — agents-config merge
 	DefaultSkillSet string // BOOP_DEFAULT_SKILL_SET_JSON — dispatch panel

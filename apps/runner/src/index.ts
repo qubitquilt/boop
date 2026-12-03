@@ -24,7 +24,10 @@ import { randomUUID } from "node:crypto";
 import { spawn, execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
-import { configureResolvedSkills } from "./lib/experts/registry.ts";
+import {
+  configureResolvedSkills,
+  configureResolvedBundles,
+} from "./lib/experts/registry.ts";
 import { configurePRTypeExperts } from "./lib/experts/pr_type_pools.ts";
 
 import { loadConfig } from "./lib/config.ts";
@@ -359,6 +362,22 @@ async function runReview(
     });
   } else if (typeof ctx.skillsJson === "string" && ctx.skillsJson.trim() !== "") {
     log.log("skill", "BOOP_SKILLS_JSON unreadable; static catalog applies", {});
+  }
+
+  // BOOP-1378: bind the receiver's resolved packet set. The
+  // dispatch ceiling and the dispatchable menu become
+  // DB-driven for this run; absent env keeps the static
+  // catalog. The summary line surfaces the packet numbers
+  // (packets=<count> ceiling=<ceiling> plan=<plan>).
+  const resolvedBundles = configureResolvedBundles(ctx.packetSetJson);
+  if (resolvedBundles) {
+    log.log("bundle", "resolved packet set bound", {
+      packets: resolvedBundles.count,
+      ceiling: resolvedBundles.ceiling,
+      plan: ctx.packetSetJson ? "(bound)" : "(unset)",
+    });
+  } else if (typeof ctx.packetSetJson === "string" && ctx.packetSetJson.trim() !== "") {
+    log.log("bundle", "BOOP_PACKET_SET_JSON unreadable; static catalog applies", {});
   }
 
   // BOOP-49: bind the receiver's pr_type_experts table. The

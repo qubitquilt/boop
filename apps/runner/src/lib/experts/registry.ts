@@ -83,6 +83,76 @@ function normalizeQuota(v: unknown): number | null {
     : null;
 }
 
+// --- BOOP-1378: the resolved packet set ---------------------
+//
+// When the receiver resolved the packet set (BOOP_PACKET_SET_JSON:
+// {tenant_id, plan, packet_ceiling, bundles:[{name, skills,...}]})
+// the bundle menu the classifier ranks and the ceiling selectSkills
+// applies are DB-driven: tier-filtered, allow-listed, and capped by
+// the tier's packet_ceiling. The static catalog remains the fallback
+// shape for a runner without the env (local reviews, tests,
+// pre-292 receivers).
+//
+// The ceiling is the per-review packet budget, not a cap on the set:
+// the plan picks the packets out of the set and stops at the ceiling.
+
+export type ResolvedPacketSetDoc = {
+  tenant_id: string;
+  plan: string;
+  packet_ceiling: number;
+  bundles: Array<{
+    name: string;
+    skills: Array<string>;
+  }>;
+  always_on: Array<string>;
+};
+
+// configureResolvedBundles binds BOOP_PACKET_SET_JSON into the
+// registry. Returns {ceiling, count} on success, null when raw is
+// absent (the fallback stays armed). A corrupt document is logged by
+// the caller and ignored — the run continues on the static catalog
+// rather than failing.
+export function configureResolvedBundles(
+  raw: string | null | undefined,
+): { ceiling: number; count: number } | null {
+  if (typeof raw !== "string" || raw.trim() === "") {
+    // Unbinding (null/absent) restores the static catalog —
+    // the local-review path and tests rely on the reset.
+    resolvedNames = null;
+    resolvedNamesInOrder = null;
+    resolvedCeiling = null;
+    return null;
+  }
+  let doc: ResolvedPacketSetDoc;
+  try {
+    doc = JSON.parse(raw) as ResolvedPacketSetDoc;
+  } catch {
+    return null;
+  }
+  // Collect all skill names from all bundles into the resolved set.
+  // Always-on bundles' skills are mandatory; other bundles contribute
+  // their runnable skills.
+  const names = new Set<string>();
+  const namesInOrder: string[] = [];
+  const seen = new Set<string>();
+  for (const bundle of doc.bundles) {
+    for (const name of bundle.skills) {
+      if (!seen.has(name)) {
+        seen.add(name);
+        names.add(name);
+        namesInOrder.push(name);
+      }
+    }
+  }
+  // Always-on bundles' skills are always included even if somehow
+  // missed above, but the loop already covers all bundles.
+  const quota = doc.packet_ceiling;
+  resolvedNames = names;
+  resolvedNamesInOrder = namesInOrder;
+  resolvedCeiling = quota;
+  return { ceiling: quota, count: names.size };
+}
+
 // configureResolvedSkills binds BOOP_SKILLS_JSON into the
 // registry. Returns {ceiling, count} on success, null when
 // raw is absent (the fallback stays armed). A corrupt

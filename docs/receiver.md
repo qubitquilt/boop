@@ -1347,7 +1347,7 @@ audit `skill.<name>.update` / `tier.<tier>.update`.
 ceilings count **packets**, not skills. A packet is one contract
 or behavior reviewed under one concern bundle; a bundle is a
 named group of catalog skills that answer the same question kind.
-The stored column is renamed — `tier_skill_quotas.max_skills_per_review`
+The stored column is renamed — `tier_skill_quotas.max_packets_per_review`
 became `max_packets_per_review` in migration v70, and the ladder's
 numbers (solo 3, power_solo 5, team 8, enterprise 12) did not
 change. The table keeps its name; the column carries the unit.

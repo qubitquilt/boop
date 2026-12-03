@@ -460,6 +460,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   skillsJson: string | null;
   skillQuota: string | null;
   skillsTier: string | null;
+  // BOOP-1378: the resolved bundle set (packet set), capped by
+  // the tier's packet ceiling. The runner uses this as its menu
+  // and the plan picks packets from it.
+  packetSetJson: string | null;
   // BOOP-49: the pr_type_experts table, threaded as
   // {"<pr-type>": ["skill", ...]}. The classifier's per-type
   // fallback pools become DB-driven (admin editable); null = no
@@ -746,6 +750,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
     skillsJson: env.BOOP_SKILLS_JSON || null,
     skillQuota: env.BOOP_SKILL_QUOTA || null,
     skillsTier: env.BOOP_SKILLS_TIER_MIN || null,
+    packetSetJson: env.BOOP_PACKET_SET_JSON || null,
     prTypeExpertsJson: env.BOOP_PR_TYPE_EXPERTS_JSON || null,
     modelsJson: env.BOOP_MODELS_JSON || null,
     defaultSkillSetJson: env.BOOP_DEFAULT_SKILL_SET_JSON || null,
