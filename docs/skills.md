@@ -427,8 +427,21 @@ the catalog: `BUNDLES`, `BUNDLE_NAMES`,
 `bundlesForContractKind(kind)`, `alwaysOnBundlesForContractKind(kind)`,
 and `bundleSkills(name)`. The dispatch itself is unchanged — the
 classifier still ranks the flat menu and the tier ceiling still caps
-the panel. The plan that assigns a bundle to every contract lands in
-a later ticket; this ticket gives the plan something to assign.
+the panel.
+
+**The assignment (BOOP-1372).**
+[`bundle_assignment.ts`](../apps/runner/src/lib/bundle_assignment.ts)
+is the plan's assignment step: one Decisions API request carrying one
+choice question per contract the survey named, asked against the
+bundles that apply to that contract's kind, plus a not-applicable
+option. The always-on bundle for the contract's kind is added on top
+of the answer, so the model cannot drop a category the catalog marked
+mandatory; a contract whose answer named that same bundle carries it
+once. The step is **fail-open**: a failed request, a missing answer,
+and an answer naming an unknown bundle all leave every contract with
+its always-on bundle, and the run continues. Like the survey it
+consumes, it is not on the review's path yet — the cutover is a later
+ticket.
 
 **The receiver's side.** The receiver seeds two tables at boot from
 `bundle_seed.json`: `concern_bundles` (the bundle, its question
