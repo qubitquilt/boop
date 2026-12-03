@@ -19,7 +19,7 @@ import { recordingDeps, fakeOctokit, fakeCtx, fakeReview, runStructuralContext, 
 
 // --- BOOP-329: the review-depth tier ---------------------------------
 
-test("the classify stage picks the review depth (BOOP-329)", async () => {
+test("the plan stage picks the review depth (BOOP-329)", async () => {
   const ctx: any = {
     ...fakeCtx,
     paths: { repoDir: "/work/repo" },
@@ -38,7 +38,7 @@ test("the classify stage picks the review depth (BOOP-329)", async () => {
       excludedDecisions: [],
     },
   };
-  await REVIEW_SUB_STAGES.find((s) => s.id === "classify")!.run(
+  await REVIEW_SUB_STAGES.find((s) => s.id === "plan")!.run(
     ctx,
     deps as never,
     { classify: async () => ({ type: "feature", confidence: "high" }) } as never,
@@ -61,7 +61,7 @@ test("an unmeasured change set gets no review depth (BOOP-329)", async () => {
   };
   const deps = recordingDeps();
   const state: any = { runStatsDraft: {} };
-  await REVIEW_SUB_STAGES.find((s) => s.id === "classify")!.run(
+  await REVIEW_SUB_STAGES.find((s) => s.id === "plan")!.run(
     ctx,
     deps as never,
     { classify: async () => ({ type: "feature", confidence: "high" }) } as never,
@@ -96,7 +96,7 @@ test("an excluded risky path still raises the review depth (BOOP-329)", async ()
       excludedDecisions: [{ path: "db/migrations/0042.sql", willReview: false, reason: "unsupported_ext" }],
     },
   };
-  await REVIEW_SUB_STAGES.find((s) => s.id === "classify")!.run(
+  await REVIEW_SUB_STAGES.find((s) => s.id === "plan")!.run(
     ctx,
     deps as never,
     { classify: async () => ({ type: "feature", confidence: "high" }) } as never,
@@ -127,7 +127,7 @@ test("a risky path raises the review depth (BOOP-329)", async () => {
       excludedDecisions: [],
     },
   };
-  await REVIEW_SUB_STAGES.find((s) => s.id === "classify")!.run(
+  await REVIEW_SUB_STAGES.find((s) => s.id === "plan")!.run(
     ctx,
     deps as never,
     { classify: async () => ({ type: "feature", confidence: "high" }) } as never,
@@ -156,7 +156,7 @@ test("the tenant's plan caps the review depth (BOOP-329)", async () => {
       excludedDecisions: [],
     },
   };
-  await REVIEW_SUB_STAGES.find((s) => s.id === "classify")!.run(
+  await REVIEW_SUB_STAGES.find((s) => s.id === "plan")!.run(
     ctx,
     deps as never,
     { classify: async () => ({ type: "feature", confidence: "high" }) } as never,
@@ -189,7 +189,7 @@ test("the depth budget caps the dispatch panel (BOOP-329)", async () => {
   const deps = recordingDeps();
   const state: any = { reviewDepth: { depth: "base", reason: "test" } };
   let dispatched: string[] = [];
-  await REVIEW_SUB_STAGES.find((s) => s.id === "dispatch")!.run(
+  await REVIEW_SUB_STAGES.find((s) => s.id === "packet-dispatch")!.run(
     ctx,
     deps as never,
     {
@@ -231,7 +231,7 @@ test("the depth budget never widens the panel past the quota (BOOP-329)", async 
   // effective panel is the smaller of the two.
   const state: any = { reviewDepth: { depth: "apex", reason: "test" } };
   let dispatched: string[] = [];
-  await REVIEW_SUB_STAGES.find((s) => s.id === "dispatch")!.run(
+  await REVIEW_SUB_STAGES.find((s) => s.id === "packet-dispatch")!.run(
     ctx,
     deps as never,
     {
@@ -273,7 +273,7 @@ test("a half-measured change set gets no review depth (BOOP-329)", async () => {
       excludedDecisions: [],
     },
   };
-  await REVIEW_SUB_STAGES.find((s) => s.id === "classify")!.run(
+  await REVIEW_SUB_STAGES.find((s) => s.id === "plan")!.run(
     ctx,
     deps as never,
     { classify: async () => ({ type: "feature", confidence: "high" }) } as never,
@@ -299,7 +299,7 @@ test("unknown changed paths do not narrow the panel (BOOP-329)", async () => {
     runStatsDraft: { diffFiles: 2, diffInsertions: 30, diffDeletions: 10 },
     selectionDegradedReason: "git could not diff any candidate range",
   };
-  await REVIEW_SUB_STAGES.find((s) => s.id === "classify")!.run(
+  await REVIEW_SUB_STAGES.find((s) => s.id === "plan")!.run(
     ctx,
     deps as never,
     { classify: async () => ({ type: "feature", confidence: "high" }) } as never,
@@ -579,8 +579,8 @@ test("a macro retrigger re-runs the named stage and every stage after it (BOOP-3
   const state = {
     passed: ["handshake", "fetch", "sniff"],
     inheritedPassed: ["handshake", "fetch", "sniff"],
-    sub: { sniff: ["classify"] },
-    inheritedSub: { sniff: ["classify"] },
+    sub: { sniff: ["survey"] },
+    inheritedSub: { sniff: ["survey"] },
   };
   const ctx = { ...fakeCtx, retriggerStage: "summary", retriggerScope: null };
 
@@ -644,8 +644,8 @@ test("a macro retrigger keeps the stages before it that the pipeline does not ne
   const state = {
     passed: ["handshake", "fetch", "sniff", "summary"],
     inheritedPassed: ["handshake", "fetch", "sniff", "summary"],
-    sub: { sniff: ["classify"] },
-    inheritedSub: { sniff: ["classify"] },
+    sub: { sniff: ["survey"] },
+    inheritedSub: { sniff: ["survey"] },
   };
   const ctx = { ...fakeCtx, retriggerStage: "inlines", retriggerScope: null };
 
@@ -666,8 +666,8 @@ test("a sub-stage retrigger re-runs the named sub-stage and the ones after it (B
   // resolved against the real list, so a name the runner does not
   // know starts no cascade.
   const stages = [
-    retriggerStage(ran, "classify"),
-    retriggerStage(ran, "dispatch"),
+    retriggerStage(ran, "survey"),
+    retriggerStage(ran, "packet-dispatch"),
     retriggerStage(ran, "gather"),
   ];
   const deps = recordingDeps();
@@ -677,30 +677,30 @@ test("a sub-stage retrigger re-runs the named sub-stage and the ones after it (B
   const state = {
     passed: [],
     inheritedPassed: [],
-    sub: { sniff: ["classify", "dispatch"] },
-    inheritedSub: { sniff: ["classify", "dispatch"] },
+    sub: { sniff: ["survey", "packet-dispatch"] },
+    inheritedSub: { sniff: ["survey", "packet-dispatch"] },
     _subWorkflowOf: "sniff",
   };
-  const ctx = { ...fakeCtx, retriggerStage: "dispatch", retriggerScope: "sniff" };
+  const ctx = { ...fakeCtx, retriggerStage: "packet-dispatch", retriggerScope: "sniff" };
 
   await runSubWorkflow(stages as never, ctx as never, deps, {} as never, state as never);
 
-  assert.deepEqual(ran, ["dispatch", "gather"]);
+  assert.deepEqual(ran, ["packet-dispatch", "gather"]);
 });
 
 test("without a retrigger the sub-stages a prior pod passed stay skipped (BOOP-369)", async () => {
   const ran = [];
   const stages = [
-    retriggerStage(ran, "classify"),
-    retriggerStage(ran, "dispatch"),
+    retriggerStage(ran, "survey"),
+    retriggerStage(ran, "packet-dispatch"),
     retriggerStage(ran, "gather"),
   ];
   const deps = recordingDeps();
   const state = {
     passed: [],
     inheritedPassed: [],
-    sub: { sniff: ["classify", "dispatch"] },
-    inheritedSub: { sniff: ["classify", "dispatch"] },
+    sub: { sniff: ["survey", "packet-dispatch"] },
+    inheritedSub: { sniff: ["survey", "packet-dispatch"] },
     _subWorkflowOf: "sniff",
   };
   const ctx = { ...fakeCtx, retriggerStage: null, retriggerScope: null };
@@ -712,13 +712,13 @@ test("without a retrigger the sub-stages a prior pod passed stay skipped (BOOP-3
 
 test("a retrigger that names a stage the runner does not know fails the run (BOOP-368)", async () => {
   const ran = [];
-  const stages = [retriggerStage(ran, "classify"), retriggerStage(ran, "dispatch")];
+  const stages = [retriggerStage(ran, "survey"), retriggerStage(ran, "packet-dispatch")];
   const deps = recordingDeps();
   const state = {
     passed: [],
     inheritedPassed: [],
-    sub: { sniff: ["classify"] },
-    inheritedSub: { sniff: ["classify"] },
+    sub: { sniff: ["survey"] },
+    inheritedSub: { sniff: ["survey"] },
     _subWorkflowOf: "sniff",
   };
   const ctx = { ...fakeCtx, retriggerStage: "no-such-stage", retriggerScope: "sniff" };
@@ -740,16 +740,16 @@ test("a retrigger whose scope the runner does not know fails the run (BOOP-368)"
   // escalate a sub-stage retrigger into a macro one: the cascade
   // would move in the opposite direction from the request.
   const ran = [];
-  const stages = [retriggerStage(ran, "classify"), retriggerStage(ran, "dispatch")];
+  const stages = [retriggerStage(ran, "survey"), retriggerStage(ran, "packet-dispatch")];
   const deps = recordingDeps();
   const state = {
     passed: [],
     inheritedPassed: [],
-    sub: { sniff: ["classify"] },
-    inheritedSub: { sniff: ["classify"] },
+    sub: { sniff: ["survey"] },
+    inheritedSub: { sniff: ["survey"] },
     _subWorkflowOf: "sniff",
   };
-  const ctx = { ...fakeCtx, retriggerStage: "dispatch", retriggerScope: "no-such-scope" };
+  const ctx = { ...fakeCtx, retriggerStage: "packet-dispatch", retriggerScope: "no-such-scope" };
 
   await runSubWorkflow(stages as never, ctx as never, deps, {} as never, state as never);
 

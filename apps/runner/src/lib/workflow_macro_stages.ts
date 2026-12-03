@@ -48,6 +48,7 @@ import {
   SELECTION_FOOTER_MARKER,
 } from "./selection.ts";
 import { hasChunkCoverage, renderChunkCoverage } from "./chunking.ts";
+import { hasPlanFallback, renderPlanFallbackNote } from "./plan_fallback.ts";
 import { hasPreExistingSection, renderPreExistingSection } from "./preexisting-section.ts";
 import {
   preExistingStampedIds,
@@ -659,6 +660,24 @@ function applyPreExistingDemotion(state: State): void {
   }
 }
 
+/**
+ * applyPlanFallback states that the fallback ran (BOOP-1377).
+ *
+ * A review that ran the chunk partition and the skill dispatch is not
+ * a planned review, and the reader has to be able to tell the two
+ * apart. The block is appended here, after the narrator and the STE
+ * polisher have run, for the same reason the coverage footer is: a
+ * block the polisher could rewrite is not a label the run can
+ * promise.
+ */
+function applyPlanFallback(state: State): void {
+  if (!state.review?.summary || !state.planFallback) return;
+  const block = renderPlanFallbackNote(state.planFallback);
+  if (block && !hasPlanFallback(state.review.summary)) {
+    appendSummaryBlock(state, block);
+  }
+}
+
 function applyCoverageFooter(deps: Deps, state: State): void {
   // BOOP-297: append the deterministic coverage footer (what was not
   // reviewed and why) mechanically, after the narrator and the STE
@@ -674,6 +693,7 @@ function applyCoverageFooter(deps: Deps, state: State): void {
   if (!state.review?.summary) return;
   appendSelectionCoverage(deps, state);
   applyChunkCoverage(state);
+  applyPlanFallback(state);
 }
 
 function applyPresentedSummary(state: State): ReturnType<typeof formatReviewAndVerdict> {

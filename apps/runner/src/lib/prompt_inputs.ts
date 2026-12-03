@@ -524,7 +524,6 @@ const MODEL_CALL_INPUTS = [
  * reads it after the freeze.
  */
 export const STAGE_ENV_READERS: Readonly<Record<string, readonly string[]>> = {
-  classifyFn: MODEL_CALL_INPUTS,
   authorOrAmendLocalNarrative: MODEL_CALL_INPUTS,
   runObligationsPass: MODEL_CALL_INPUTS,
   runAdversary: MODEL_CALL_INPUTS,
@@ -535,6 +534,35 @@ export const STAGE_ENV_READERS: Readonly<Record<string, readonly string[]>> = {
   runSteLintFn: MODEL_CALL_INPUTS,
   runAutoFixFn: MODEL_CALL_INPUTS,
   checkpointEnabled: ["BOOP_CHECKPOINT_ENABLED"],
+  defaultRunContractSurvey: MODEL_CALL_INPUTS,
+  defaultRunBundleAssignment: [
+    "BOOP_DECISIONS_ENABLED",
+    "BOOP_DECISION_<NAME>",
+    "BOOP_DECISION_MIN_CONFIDENCE",
+    "BOOP_LLM_PROVIDER",
+  ],
+  skillDispatchSubStage: [
+    "BOOP_DECISIONS_ENABLED",
+    "BOOP_DECISION_<NAME>",
+    "BOOP_DECISION_MIN_CONFIDENCE",
+    "BOOP_LLM_PROVIDER",
+    "BOOP_CHUNK_MAX_FILES",
+    "BOOP_CHUNK_MAX_LINES",
+    "BOOP_CHUNK_MAX_CHUNKS",
+    "BOOP_CHUNK_TIME_BUDGET_MS",
+    "BOOP_SKILLS_JSON",
+    "BOOP_CUSTOM_SKILLS_JSON",
+    "BOOP_DEFAULT_SKILL_SET_JSON",
+    ...MODEL_CALL_INPUTS,
+  ],
+  packetDispatchSubStage: [...MODEL_CALL_INPUTS],
+  orchestratorSubStage: [
+    "BOOP_DECISIONS_ENABLED",
+    "BOOP_DECISION_<NAME>",
+    "BOOP_DECISION_MIN_CONFIDENCE",
+    "BOOP_LLM_PROVIDER",
+    ...MODEL_CALL_INPUTS,
+  ],
   runSelection: [
     "BOOP_REVIEW_INCLUDE",
     "BOOP_REVIEW_EXCLUDE",
@@ -697,17 +725,19 @@ export const FREEZE_MANIFEST: Readonly<Record<string, readonly string[]>> = {
   learnings: ["learnings:document"],
   "mined-rules": ["store:mined-rules"],
   "risk-areas": ["store:risk-areas"],
-  classify: [
+  "prior-adjudications": ["store:prior-findings"],
+  survey: [
     "BOOP_PROVIDER_CONFIG_PATH",
-    "BOOP_PR_TYPE_EXPERTS_JSON",
+    ...MODEL_CALL_INPUTS,
+  ],
+  assignment: [
     "BOOP_DECISIONS_ENABLED",
     "BOOP_DECISION_<NAME>",
     "BOOP_DECISION_MIN_CONFIDENCE",
     "BOOP_LLM_PROVIDER",
-    ...MODEL_CALL_INPUTS,
   ],
-  "prior-adjudications": ["store:prior-findings"],
-  dispatch: [
+  plan: [],
+  "packet-dispatch": [
     "BOOP_DECISIONS_ENABLED",
     "BOOP_DECISION_<NAME>",
     "BOOP_DECISION_MIN_CONFIDENCE",
@@ -723,6 +753,13 @@ export const FREEZE_MANIFEST: Readonly<Record<string, readonly string[]>> = {
     "skill:review/*.md",
     "skill:review/_contract.md",
     "skill:agents.yaml",
+  ],
+  orchestrator: [
+    "BOOP_DECISIONS_ENABLED",
+    "BOOP_DECISION_<NAME>",
+    "BOOP_DECISION_MIN_CONFIDENCE",
+    "BOOP_LLM_PROVIDER",
+    ...MODEL_CALL_INPUTS,
   ],
   gather: [],
   obligations: [...MODEL_CALL_INPUTS],
@@ -831,7 +868,7 @@ export const KNOWN_GAPS: readonly KnownGap[] = [
       "BOOP_CHUNK_TIME_BUDGET_MS",
     ],
     reason:
-      "Chunk budgets are read at the `dispatch` sub-stage, so a re-review can split the same diff differently.",
+      "Chunk budgets are read at the `packet-dispatch` sub-stage, so a re-review can split the same diff differently.",
     owner: "runner maintainers",
   },
   {

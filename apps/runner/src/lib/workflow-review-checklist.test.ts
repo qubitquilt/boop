@@ -19,7 +19,7 @@ import { applyVerdicts } from "./validate.ts";
 import { SKILL_NAMES, configureResolvedSkills } from "./experts/registry.ts";
 import { parseReviewOutput, isPermanent402 } from "./openrouter.ts";
 import type { Ctx, Deps, Finding, State } from "../types.ts";
-import { statusPostCall, recordingDeps, fakeOctokit, fakeCtx, fakeReview, testGapFinding, canon5Findings, canon5Telemetry, prNarrativeDeps, PRIOR_SUMMARY_OK, runFraming, FIX_STAGE, runNarrateFixture, ANCHOR_DIFF, DELETION_ONLY_DIFF, anchorBlock, reviewAfterNarrate, assertRowsJoinFindings, runNarrateStage } from "./workflow_test_helpers.ts";
+import { statusPostCall, recordingDeps, fakeOctokit, fakeCtx, fakeReview, testGapFinding, canon5Findings, canon5Telemetry, prNarrativeDeps, PRIOR_SUMMARY_OK, runFraming, FIX_STAGE, runNarrateFixture, ANCHOR_DIFF, DELETION_ONLY_DIFF, anchorBlock, reviewAfterNarrate, assertRowsJoinFindings, runNarrateStage, planPathCtx, planPathDeps, planPathOverrides } from "./workflow_test_helpers.ts";
 
 // BOOP-293: the OpenRouter key arrives as a mounted file and
 // nothing else. The receiver picks which file — the tenant's
@@ -70,18 +70,30 @@ test("checklistUpdatesForStage: stage → row mapping table", () => {
       },
     },
     {
-      name: "classify completes the classify row with the classification detail",
-      stageId: "classify",
-      state: { classification: { type: "feature", confidence: "high" } },
+      name: "plan completes the plan row with the coverage it produced",
+      stageId: "plan",
+      state: {
+        plan: {
+          packets: [{ index: 0, bundles: ["failure"], contracts: ["c"], ranges: [] }],
+          coverage: { changedRanges: 12, assignedRanges: 12, complete: true },
+          ceiling: 8,
+          ceilingExceeded: false,
+        },
+      },
       expected: {
-        classify: { state: "done", detail: "feature (high confidence)" },
+        plan: { state: "done", detail: "1 packet cover 12 of 12 changed ranges" },
       },
     },
     {
-      name: "classify without a classification still completes the row",
-      stageId: "classify",
-      state: {},
-      expected: { classify: { state: "done" } },
+      name: "a run that fell back says so on the plan row",
+      stageId: "plan",
+      state: { planFallback: { stage: "survey", reason: "the survey named no contract card" } },
+      expected: {
+        plan: {
+          state: "done",
+          detail: "no plan (the survey named no contract card); the fallback ran",
+        },
+      },
     },
     {
       name: "kill-filter completes verify with kept/rejected counts",
@@ -245,8 +257,8 @@ test("checklistStartUpdatesForStage: stage start puts the row in motion", () => 
   const cases = [
     { stageId: "handshake", expected: { prepare: { state: "in_progress" } } },
     { stageId: "scope", expected: { context: { state: "in_progress" } } },
-    { stageId: "classify", expected: { classify: { state: "in_progress" } } },
-    { stageId: "dispatch", expected: { lenses: { state: "in_progress" } } },
+    { stageId: "survey", expected: { plan: { state: "in_progress" } } },
+    { stageId: "packet-dispatch", expected: { lenses: { state: "in_progress" } } },
     { stageId: "gather", expected: { verify: { state: "in_progress" } } },
     { stageId: "prior-findings", expected: { prior: { state: "in_progress" } } },
     { stageId: "narrate", expected: { write: { state: "in_progress" } } },
@@ -275,7 +287,7 @@ test("checklistUpdatesForStage: dispatch names the lenses that ran", () => {
       { lens: "assertion-intent" },
     ],
     failedExperts: [],
-  }, "dispatch");
+  }, "packet-dispatch");
   assert.deepEqual(bothRan.lenses, {
     state: "done",
     detail: "cross-module-coupling, naming-clarity, assertion-intent",
@@ -285,21 +297,21 @@ test("checklistUpdatesForStage: dispatch names the lenses that ran", () => {
   const noneRan = checklistUpdatesForStage(fakeCtx, {
     lensTelemetry: [],
     failedExperts: [],
-  }, "dispatch");
+  }, "packet-dispatch");
   assert.deepEqual(noneRan.lenses, { state: "skipped", detail: "no expert dispatched" });
 
   // Every dispatched expert failed → a stated skip with the reason.
   const allFailed = checklistUpdatesForStage(fakeCtx, {
     lensTelemetry: [],
     failedExperts: [{ name: "naming-clarity", err: new Error("boom") }],
-  }, "dispatch");
+  }, "packet-dispatch");
   assert.deepEqual(allFailed.lenses, { state: "skipped", detail: "every expert failed" });
 
   // A failed expert alongside successes names both facts.
   const partial = checklistUpdatesForStage(fakeCtx, {
     lensTelemetry: [{ lens: "cross-module-coupling" }, { lens: "assertion-intent" }],
     failedExperts: [{ name: "silent-fallbacks", err: new Error("boom") }],
-  }, "dispatch");
+  }, "packet-dispatch");
   assert.deepEqual(partial.lenses, {
     state: "done",
     detail: "cross-module-coupling, assertion-intent · 1 failed",
@@ -365,34 +377,6 @@ test("checklistUpdatesForStage: inlines row surfaces unanchored findings (BOOP-4
   });
 });
 
-// --- classify ranked list → dispatch passthrough (challenge/refine loop) --
-
-test("classify's ranked expert list reaches runExperts as shared.ranked", async () => {
-  // The classifier emits { type, confidence, ranked }; the
-  // dispatch stage must hand that list to every expert as
-  // ExpertShared.ranked (prompt emphasis only). A dropped
-  // ranked list silently flattens the review's attention
-  // split.
-  const deps = recordingDeps();
-  const overrides = {
-    classify: async () => ({
-      type: "bug-fix",
-      confidence: "high",
-      ranked: ["regression-hunter", "readability"],
-    }),
-    pickExperts: () => ["regression-hunter"],
-    runExperts: async (_names, _ctx, _d, shared) => {
-      sequenceRanked.push(shared?.ranked);
-      return { findings: [], lensTelemetry: [], failed: [] };
-    },
-  };
-  const sequenceRanked = [];
-  await runSubWorkflow(REVIEW_SUB_STAGES, { ...fakeCtx }, deps, overrides, {
-    providerApiKey: "fake",
-  });
-  assert.deepEqual(sequenceRanked[0], ["regression-hunter", "readability"]);
-});
-
 test("meta-review challenge pass rejects a validator-rejected finding before narrate", async () => {
   // The challenge pass sits between gather and narrate. A
   // finding the validator rejects must never reach the
@@ -401,7 +385,6 @@ test("meta-review challenge pass rejects a validator-rejected finding before nar
   const narratedFindings = [];
   const overrides = {
     generateWalkthrough: async () => ({ walkthrough: "wt", telemetry: null }),
-    classify: async () => ({ type: "bug-fix", confidence: "high" }),
     pickExperts: () => ["regression-hunter"],
     runExperts: async () => ({
       findings: [
@@ -449,20 +432,14 @@ test("meta-review challenge pass rejects a validator-rejected finding before nar
   assert.match(state.rejectedFindings?.[0]?.rejected_reason ?? "", /hallucination/);
 });
 
-test("degraded classifier adds a coverage gap and caps confidence at medium", async () => {
-  // The 2026-09-08 local run: classify aborted → unknown
-  // fallback → the panel collapsed to the two cheapest lenses
-  // → the narrator still posted confidence "high". The narrate
-  // stage must (a) tell the author the deep lens never ran and
+test("a fallback review adds a coverage gap and caps confidence at medium", async () => {
+  // The plan could not be produced, so the review ran the tier
+  // default panel instead of a plan over the change's contracts. The
+  // narrator must (a) tell the author the fallback panel ran and
   // (b) demote a high confidence rating to medium so a
   // degraded-coverage review never reads as an approval.
   const deps = recordingDeps();
   const overrides = {
-    classify: async () => ({
-      type: "unknown",
-      confidence: "low",
-      degraded: true,
-    }),
     pickExperts: () => ["readability"],
     runExperts: async () => ({
       findings: [
@@ -489,34 +466,38 @@ test("degraded classifier adds a coverage gap and caps confidence at medium", as
   };
   const state = { providerApiKey: "fake" };
   await runSubWorkflow(REVIEW_SUB_STAGES, { ...fakeCtx }, deps, overrides, state);
-  assert.equal(state.classifierDegraded, true, "classify fallback must set the degraded flag");
+  assert.equal(state.classifierDegraded, true, "the fallback must set the degraded flag");
   assert.equal(
     state.review.confidence,
     "medium",
-    "high confidence must be capped to medium on a degraded classifier",
+    "high confidence must be capped to medium on a degraded routing",
   );
   const gap = (state.coverageGaps || []).find((g) => String(g).includes("fallback expert panel"));
   assert.ok(gap, "coverage gap naming the fallback panel must reach the narrator");
   assert.match(String(gap), /readability/);
 });
 
-test("a healthy classification does not cap confidence", async () => {
-  const deps = recordingDeps();
-  const overrides = {
-    classify: async () => ({ type: "bug-fix", confidence: "high" }),
-    pickExperts: () => ["regression-hunter"],
-    runExperts: async () => ({ findings: [], lensTelemetry: [], failed: [] }),
-    gather: (f) => f,
+test("a planned review does not cap confidence", async () => {
+  // The plan path: the packets answered and the review is planned, so
+  // the routing is not guessed and the confidence stands.
+  const deps = planPathDeps();
+  const overrides = planPathOverrides([], {
     narrate: async () => ({
       summary: "s",
       inlineComments: [],
       confidence: "high",
       telemetry: null,
     }),
-  };
+  });
   const state = { providerApiKey: "fake" };
-  await runSubWorkflow(REVIEW_SUB_STAGES, { ...fakeCtx }, deps, overrides, state);
-  assert.equal(state.classifierDegraded, false);
+  await runSubWorkflow(
+    REVIEW_SUB_STAGES,
+    planPathCtx(),
+    deps,
+    overrides as never,
+    state as never,
+  );
+  assert.ok(!state.classifierDegraded, "a planned review is not a guessed routing");
   assert.equal(state.review.confidence, "high");
 });
 

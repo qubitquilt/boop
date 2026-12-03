@@ -1,6 +1,6 @@
 # The PR Review definition (BOOP-533).
 #
-# The 32 sub-stages of the runner's review pipeline, in the order the
+# The 35 sub-stages of the runner's review pipeline, in the order the
 # compiled REVIEW_SUB_STAGES list walks them. These bytes are the bundled
 # fallback a Job uses when it carries neither a definition nor a
 # BOOP_WORKFLOW_DIGEST; the generated parity_definition.gen.ts holds the
@@ -30,7 +30,7 @@ checkpoints:
   - checkpoint
   - scope
   - walkthrough
-  - dispatch
+  - packet-dispatch
   - gather
 
 stages:
@@ -176,17 +176,6 @@ stages:
         primitive: noul
         question: Did the risk-areas stage render the areas touching the change?
 
-  - id: classify
-    deliverable: classification
-    retry:
-      attempts: 3
-      backoff: exponential
-    rewind_to: walkthrough
-    outcome:
-      - dimension: change-clarity
-        primitive: noul
-        question: Did the classify stage identify the PR type?
-
   - id: prior-adjudications
     deliverable: prior-adjudications
     retry:
@@ -198,8 +187,19 @@ stages:
         primitive: noul
         question: Did the prior-adjudications stage classify the prior run's findings?
 
-  - id: dispatch
-    deliverable: expert-findings
+  - id: survey
+    deliverable: contract-cards
+    retry:
+      attempts: 3
+      backoff: exponential
+    rewind_to: walkthrough
+    outcome:
+      - dimension: change-clarity
+        primitive: noul
+        question: Did the survey name the contracts the change touches?
+
+  - id: assignment
+    deliverable: contract-assignments
     retry:
       attempts: 3
       backoff: exponential
@@ -207,14 +207,48 @@ stages:
     outcome:
       - dimension: review-coverage
         primitive: noul
-        question: Did the dispatch stage gather the expert findings?
+        question: Did the assignment give every contract a concern bundle?
+
+  - id: plan
+    mode: mechanical
+    deliverable: review-plan
+    retry:
+      attempts: 1
+      backoff: none
+    rewind_to: walkthrough
+    outcome:
+      - dimension: review-coverage
+        primitive: noul
+        question: Did the plan give every changed range to exactly one packet?
+
+  - id: packet-dispatch
+    deliverable: packet-findings
+    retry:
+      attempts: 3
+      backoff: exponential
+    rewind_to: walkthrough
+    outcome:
+      - dimension: review-coverage
+        primitive: noul
+        question: Did the packet dispatch gather the packets' answers?
+
+  - id: orchestrator
+    deliverable: adjudicated-findings
+    retry:
+      attempts: 3
+      backoff: exponential
+    rewind_to: walkthrough
+    outcome:
+      - dimension: review-coverage
+        primitive: noul
+        question: Did the orchestrator adjudicate the packets' answers?
 
   - id: gather
     deliverable: gathered-findings
     retry:
       attempts: 3
       backoff: exponential
-    rewind_to: dispatch
+    rewind_to: packet-dispatch
     outcome:
       - dimension: review-coverage
         primitive: noul

@@ -57,7 +57,6 @@ import {
   isRiskyPath,
   selectReviewDepth,
 } from "./review_depth.ts";
-import { defaultClassify } from "./classify.ts";
 import { untrustedDelimiters } from "./prompt_parts.ts";
 import { withStreamSink } from "./streams.ts";
 import { changedLineRanges } from "./git.ts";
@@ -647,8 +646,6 @@ export async function prNarrativeSubStage(ctx: Ctx, deps: Deps, _overrides: Over
   await authorOrAmendLocalNarrative(ctx, deps, state, metaDir, prior);
 }
 
-
-
 /**
  * attachSharedUntrustedBlocks renders the walkthrough stage's three
  * untrusted blocks against ONE delimiter pair and attaches them to
@@ -880,11 +877,15 @@ export async function rangePartitionSubStage(
   deps: Deps,
   overrides: Overrides,
   state: State,
-): Promise<PlanResult | null> {
+): Promise<PlanResult> {
   const repoDir = repoDirFor(ctx, deps);
   if (!repoDir) {
     deps.log("range-partition", "no repo directory; the partition produced no plan", {});
-    return null;
+    return {
+      ok: false,
+      plan: null,
+      reason: "the repository directory could not be resolved",
+    };
   }
 
   // Resolve the scope the way every other consumer does: through the
@@ -894,7 +895,11 @@ export async function rangePartitionSubStage(
   const scope = await scopeForRun(ctx, scopeDepsFrom(deps, ctx));
   if (!scope) {
     deps.log("range-partition", "no review scope; the partition produced no plan", {});
-    return null;
+    return {
+      ok: false,
+      plan: null,
+      reason: "the review scope was not resolved",
+    };
   }
 
   // The changed line ranges are the runner's, read from git over the
@@ -911,13 +916,21 @@ export async function rangePartitionSubStage(
   );
   if (ranges.size === 0) {
     deps.log("range-partition", "no changed ranges; the partition produced no plan", {});
-    return null;
+    return {
+      ok: false,
+      plan: null,
+      reason: "the change set carries no changed range",
+    };
   }
 
   const cards = state.contractCards ?? [];
   if (cards.length === 0) {
     deps.log("range-partition", "no contract cards; the partition produced no plan", {});
-    return null;
+    return {
+      ok: false,
+      plan: null,
+      reason: "the survey named no contract card",
+    };
   }
   const assignments = state.contractAssignments ?? [];
 
@@ -937,6 +950,93 @@ export async function rangePartitionSubStage(
     reason: result.reason,
   });
   return result;
+}
+
+/**
+ * planSubStage builds the review's plan (BOOP-1377).
+ *
+ * The plan is the partition of the changed ranges into packets: every
+ * changed range belongs to exactly one packet, and the packets carry
+ * the contracts the survey named under the concern bundles the
+ * assignment chose.
+ *
+ * The stage is fail-open by plan, and it says which way it fell. A
+ * survey that named no contract, an assignment that could not be
+ * made, and a partition that rejected the plan are three different
+ * facts, and each one is recorded so the dispatch stage can fall back
+ * and the summary can say why. The run is never blocked by the plan.
+ *
+ * The review depth (BOOP-329) is chosen here: it is a decision about
+ * the size of the change set and the paths it touches, and the plan
+ * is what the depth's budget bounds.
+ */
+export async function planSubStage(
+  ctx: Ctx,
+  deps: Deps,
+  overrides: Overrides,
+  state: State,
+): Promise<void> {
+  selectReviewDepthForRun(ctx, deps, state);
+  const cards = state.contractCards;
+  if (!cards || cards.length === 0) {
+    recordPlanFallback(
+      deps,
+      state,
+      "survey",
+      cards
+        ? "the survey named no contract card"
+        : "the survey did not run, so no contract was named",
+    );
+    return;
+  }
+  const assignments = state.contractAssignments ?? [];
+  if (assignments.length === 0) {
+    recordPlanFallback(
+      deps,
+      state,
+      "assignment",
+      "the concern bundle assignment could not be made",
+    );
+    return;
+  }
+  const result = await rangePartitionSubStage(ctx, deps, overrides, state);
+  if (!result.ok || !result.plan) {
+    recordPlanFallback(
+      deps,
+      state,
+      "plan",
+      result.reason || "the partition produced no plan",
+    );
+    return;
+  }
+  state.plan = result.plan;
+  deps.log("plan", "every changed range belongs to exactly one packet", {
+    packets: result.plan.packets.length,
+    changed_ranges: result.plan.coverage.changedRanges,
+    assigned_ranges: result.plan.coverage.assignedRanges,
+    complete: result.plan.coverage.complete,
+  });
+}
+
+/**
+ * recordPlanFallback writes the fail-open record.
+ *
+ * The reason is the whole record: the summary states it, so a reader
+ * learns which step degraded the review rather than only that it
+ * did.
+ */
+function recordPlanFallback(
+  deps: Deps,
+  state: State,
+  stage: "survey" | "assignment" | "plan",
+  reason: string,
+): void {
+  state.plan = undefined;
+  state.planFallback = { stage, reason };
+  deps.log("plan", "no plan; the review falls back to the chunk partition", {
+    stage,
+    reason,
+  });
 }
 
 // mineCoChanges runs BOOP-323's co-change mining. It is independent
@@ -1221,80 +1321,5 @@ function selectReviewDepthForRun(ctx: Ctx, deps: Deps, state: State): void {
   });
 }
 
-
-
-export async function classifySubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
-  // BOOP-329: the depth tier for this run. It is chosen here,
-  // before the classification, because the signals are the size
-  // of the change set and the paths it touches — not the PR
-  // type. It sits above the narrative short-circuit so both
-  // paths carry a tier.
-  selectReviewDepthForRun(ctx, deps, state);
-  // BOOP-PR-META short-circuit: when the narrative is fresh
-  // (authored against the current head SHA) and already carries
-  // a classification, reuse it. Classification is a routing
-  // decision that only changes when the code does; re-running it
-  // per re-review would burn an LLM call and risk flipping the
-  // expert panel between reviews of identical code. "Classify
-  // only once" per head SHA.
-  const narrative = state.prNarrative;
-  // BOOP-456: the short-circuit key is a USABLE carried
-  // classification, not a truthy one. A string-typed (or
-  // field-missing) carried value must not be trusted as the
-  // routing decision — it falls through to the fresh classify
-  // below, which sets state.classification and the degraded
-  // flag from its own honest result.
-  const carried = usableClassification(narrative?.classification);
-  if (narrative && carried && narrative.authoredAgainstSha === ctx.prHeadSha) {
-    state.classification = carried;
-    state.classifierDegraded =
-      carried.degraded === true ||
-      carried.type === "unknown" ||
-      carried.confidence === "low";
-    deps.log("classify", "reused classification from narrative", {
-      type: carried.type,
-      confidence: carried.confidence,
-      degraded: state.classifierDegraded,
-    });
-    return;
-  }
-  const classifyFn = overrides.classify || defaultClassify;
-  // BOOP-65: classify's SDK call streams to streams/<runId>/classify/.
-  const classification = await classifyFn(ctx, withStreamSink(deps, "classify"));
-  state.classification = classification;
-  // Persist the classification into the narrative's frontmatter
-  // when the narrative predates it (authored earlier this run,
-  // a legacy narrative, or BOOP-456: a carried value that was
-  // unusable and has just been replaced). Next review at this
-  // head short-circuits off the stored value.
-  if (narrative && !carried && ctx.prMetaDir) {
-    narrative.classification = classification;
-    try {
-      await writeNarrative(ctx.prMetaDir, narrative);
-    } catch (err) {
-      deps.log("classify", "narrative classification write-back failed (non-fatal)", {
-        err: String(err instanceof Error ? err.message : err),
-      });
-    }
-  }
-  // Degraded-coverage flag: a low-confidence classification
-  // means the dispatch ran the light fallback panel (the
-  // unknown-type default pool — the two cheapest lenses).
-  // The narrate sub-stage reads this to add a coverage gap, and the
-  // merge signal reads it as partial coverage, so a review that
-  // never saw the deep lens never reads as a confident approval
-  // (extension of the QUB-1 contract from failed experts to a
-  // failed classifier).
-  state.classifierDegraded =
-    classification.degraded === true ||
-    classification.type === "unknown" ||
-    classification.confidence === "low";
-  deps.log("classify", "classified PR", {
-    type: classification.type,
-    confidence: classification.confidence,
-    ranked: classification.ranked ?? null,
-    degraded: state.classifierDegraded,
-  });
-}
 
 

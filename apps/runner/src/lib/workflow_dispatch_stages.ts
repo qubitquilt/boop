@@ -233,7 +233,18 @@ function recordSkippedChunkCoverage(
   };
 }
 
-export async function dispatchSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
+/**
+ * skillDispatchSubStage is today's skill dispatch: the expert panel,
+ * chunked when the change set needs chunks.
+ *
+ * BOOP-1377: this is the FAIL-OPEN path. The plan replaced it on the
+ * review's path, and a plan that cannot be produced, an assignment
+ * that cannot be made, and a plan that leaves a changed range
+ * unassigned all land here. It is not a second pipeline: it is the
+ * path the review took before the plan existed, reached through one
+ * branch, and the summary states that the fallback ran.
+ */
+export async function skillDispatchSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
   const pick = overrides.pickExperts || pickExperts;
   const run = overrides.runExperts || runExperts;
   let names = pick(state.classification || { type: "unknown", confidence: "low" });
@@ -307,14 +318,40 @@ export async function dispatchSubStage(ctx: Ctx, deps: Deps, overrides: Override
 }
 
 /**
+ * reviewDispatchSubStage is the review's dispatch stage (BOOP-1377).
+ *
+ * Two paths, one stage. A plan means the packets run: each packet
+ * reads its own ranges and answers its own concern's question. No
+ * plan means the fail-open path runs: today's chunk partition and
+ * skill dispatch, and the summary says the fallback ran.
+ *
+ * The run is never blocked by the plan. That is the whole reason the
+ * fallback exists, and it is why there is no feature flag.
+ */
+export async function reviewDispatchSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
+  const plan = state.plan;
+  if (!plan) {
+    deps.log("dispatch", "no plan; the fallback skill dispatch runs", {
+      reason: state.planFallback?.reason ?? null,
+    });
+    // The routing was guessed: the tier default panel over the whole
+    // change set, not a plan over the change's contracts. The flag
+    // says so, and the narrate stage turns it into a coverage gap
+    // and a capped confidence, so a fallback review never reads as a
+    // planned one.
+    state.classifierDegraded = true;
+    await skillDispatchSubStage(ctx, deps, overrides, state);
+    return;
+  }
+  await packetDispatchSubStage(ctx, deps, overrides, state, plan);
+}
+
+/**
  * packetDispatchSubStage runs a plan's packets.
  *
- * The stage is NOT on the review's path yet: it is in neither the
- * compiled stage table (workflow.ts) nor the workflow definition
- * (workflows/pr-review.yaml), for the same reason the survey, the
- * assignment and the partition are not — a stage in that table runs
- * on every review, and this one costs a model call per packet. The
- * cutover (#1377) puts it there.
+ * BOOP-1377: this is on the review's path. The plan is read from
+ * the state (the plan sub-stage wrote it), and the packets answer
+ * the concern their bundle carries.
  *
  * The stage writes the pipeline's own fields — the findings, the
  * telemetry, the failed packets — so the rest of the pipeline reads

@@ -70,7 +70,6 @@ test("refine re-pass with a snapshot-skipped expert merges nothing and stops the
   const narrated: { findings: unknown[]; lenses: unknown } = { findings: [], lenses: null };
   const overrides = {
     generateWalkthrough: async () => ({ walkthrough: "wt", telemetry: null }),
-    classify: async () => ({ type: "bug-fix", confidence: "high" }),
     pickExperts: () => ["scenario-walk", "cross-module-coupling", "coupled-invariants"],
     validateFindings: async () => {
       validatorCalls += 1;
@@ -199,7 +198,6 @@ test("refine re-pass merge re-gates fresh findings through the kill filter (BOOP
   });
   const overrides = {
     generateWalkthrough: async () => ({ walkthrough: "wt", telemetry: null }),
-    classify: async () => ({ type: "bug-fix", confidence: "high" }),
     pickExperts: () => ["scenario-walk"],
     validateFindings: async (fs: Array<{ id: string }>) =>
       fs.map((f) =>
@@ -307,7 +305,6 @@ test("after a refine merge the ledger reconciles: posted − unanchored == comme
   });
   const overrides = {
     generateWalkthrough: async () => ({ walkthrough: "wt", telemetry: null }),
-    classify: async () => ({ type: "bug-fix", confidence: "high" }),
     pickExperts: () => ["scenario-walk"],
     validateFindings: async (fs: Array<{ id: string }>) =>
       fs.map((f) =>
@@ -381,7 +378,6 @@ test("a validator repeating the same revision stops the loop (BOOP-70)", async (
   let validatorCalls = 0;
   const overrides = {
     generateWalkthrough: async () => ({ walkthrough: "wt", telemetry: null }),
-    classify: async () => ({ type: "bug-fix", confidence: "high" }),
     pickExperts: () => ["scenario-walk"],
     runExperts: async () => ({ findings: [{ ...f1 }], lensTelemetry: [row], failed: [] }),
     validateFindings: async (fs: Array<{ id: string }>) => {
@@ -424,7 +420,6 @@ test("kill-filter flags sibling test-gap findings as one cluster for the narrato
   const narratedCtx: { testGapClusters?: unknown } = {};
   const overrides = {
     generateWalkthrough: async () => ({ walkthrough: "wt", telemetry: null }),
-    classify: async () => ({ type: "bug-fix", confidence: "high" }),
     pickExperts: () => ["scenario-walk"],
     runExperts: async () => ({
       findings: [
@@ -476,7 +471,6 @@ test("two test-gap siblings do not cluster (BOOP-73)", async () => {
   const testGap = testGapFinding;
   const overrides = {
     generateWalkthrough: async () => ({ walkthrough: "wt", telemetry: null }),
-    classify: async () => ({ type: "bug-fix", confidence: "high" }),
     pickExperts: () => ["scenario-walk"],
     runExperts: async () => ({
       findings: [testGap("F2", "internal/apiserver/server.go", 75), testGap("F4", "internal/apiserver/endpoints.go", 115)],
@@ -515,7 +509,6 @@ test("a genuinely new revision in pass 2 still loops (BOOP-70)", async () => {
   const severities = ["follow-up", "info", "follow-up"] as const;
   const overrides = {
     generateWalkthrough: async () => ({ walkthrough: "wt", telemetry: null }),
-    classify: async () => ({ type: "bug-fix", confidence: "high" }),
     pickExperts: () => ["scenario-walk"],
     runExperts: async () => ({ findings: [{ ...f1 }], lensTelemetry: [row], failed: [] }),
     validateFindings: async (fs: Array<{ id: string }>) => {

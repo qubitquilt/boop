@@ -695,7 +695,6 @@ test("runStages stamps the budget on deps so the dispatch pool can bound its cal
     deps,
     {
       makeOctokit: () => octokit,
-      classify: async () => ({ type: "feature", confidence: "high" }),
       pickExperts: () => ["stub-expert"],
       runExperts: async () => [
         {
@@ -771,7 +770,6 @@ test("a budget-pressured run skips polish and still posts the summary (BOOP-455)
   const state: Record<string, unknown> = {};
   await runStages(ctx, deps, {
     makeOctokit: () => octokit,
-    classify: async () => ({ type: "feature", confidence: "high" }),
     pickExperts: () => ["stub-expert"],
     runExperts: async () => [
       {

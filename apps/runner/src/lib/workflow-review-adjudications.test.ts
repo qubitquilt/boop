@@ -111,7 +111,6 @@ test("prior-adjudications sub-stage seeds from the local run index on a local fi
   // read would retry with backoff against a missing configSrc
   // and blow the test's 5s budget.
   const overrides = {
-    classify: async () => ({ type: "feature", confidence: "high" }),
     pickExperts: () => ["stub-expert"],
     // Capture the ctx the experts receive: BOOP-68 classifies the
     // prior findings BEFORE dispatch, so the seeded summary must
@@ -196,7 +195,6 @@ test("dispatch applies the tenant default skill set + custom skills", async () =
   // classifier panel applies unchanged.
   const deps = recordingDeps();
   const overrides = {
-    classify: async () => ({ type: "feature", confidence: "high" }),
     pickExperts: () => ["classifier-pick"],
     runExperts: async (names: readonly string[]) => ({
       findings: [],
@@ -255,7 +253,6 @@ test("dispatch caps authored lenses at the tier quota", async () => {
   try {
     const deps = recordingDeps();
     const overrides = {
-      classify: async () => ({ type: "feature", confidence: "high" }),
       pickExperts: () => [SKILL_NAMES[0]],
       runExperts: async (names: readonly string[]) => ({
         findings: [],
@@ -312,7 +309,6 @@ test("dispatch leaves a panel under the ceiling untouched", async () => {
   try {
     const deps = recordingDeps();
     const overrides = {
-      classify: async () => ({ type: "feature", confidence: "high" }),
       pickExperts: () => [SKILL_NAMES[0]],
       runExperts: async (names: readonly string[]) => ({
         findings: [],
@@ -349,7 +345,6 @@ test("dispatch leaves a panel under the ceiling untouched", async () => {
 test("dispatchSubStage drops unknown tenant skills with an errlog", async () => {
   const deps = recordingDeps();
   const overrides = {
-    classify: async () => ({ type: "feature", confidence: "high" }),
     pickExperts: () => ["classifier-pick"],
     runExperts: async (names: readonly string[]) => ({
       findings: [],
@@ -386,7 +381,6 @@ test("dispatchSubStage drops unknown tenant skills with an errlog", async () => 
 test("prior-adjudications sub-stage still skips cleanly without a meta dir (production shape)", async () => {
   const deps = recordingDeps();
   const overrides = {
-    classify: async () => ({ type: "feature", confidence: "high" }),
     pickExperts: () => ["stub-expert"],
     runExperts: async () => [],
     gather: (findings) => findings,
@@ -454,7 +448,6 @@ test("the receiver-fed re-review branch hands the experts the adjudication block
   });
   let expertCtx: Record<string, unknown> | null = null;
   const overrides = {
-    classify: async () => ({ type: "feature", confidence: "high" }),
     pickExperts: () => ["stub-expert"],
     runExperts: async (
       _names: readonly string[],
@@ -547,7 +540,6 @@ test("the narrate stage re-applies the addressed signal to a finding merged afte
   let expertPass = 0;
   let rePassCtx: Record<string, unknown> | null = null;
   const overrides = {
-    classify: async () => ({ type: "feature", confidence: "high" }),
     pickExperts: () => ["stub-expert"],
     // Pass 1 dispatches nothing; pass 2 is the meta-review re-pass
     // and merges a follow-up finding from the suppressed lens.

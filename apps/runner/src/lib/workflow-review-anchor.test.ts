@@ -69,7 +69,6 @@ test("narrate resolves inline snippet anchors against the diff and folds the una
     fs: { readFile: async () => "const a = 1;\nconst b = 2;\nconst c = 3;\n" },
   });
   const overrides = {
-    classify: async () => ({ type: "feature", confidence: "high" }),
     pickExperts: () => ["stub-expert"],
     runExperts: async () => [
       {
@@ -390,7 +389,6 @@ test("narrate hides verified non-issues from the narrator and renders them under
     fs: { readFile: async () => "const a = 1;\nconst b = 2;\nconst c = 3;\n" },
   });
   const overrides = {
-    classify: async () => ({ type: "feature", confidence: "high" }),
     pickExperts: () => ["stub-expert"],
     runExperts: async () => findings,
     gather: (f: unknown[]) => f,
@@ -466,7 +464,6 @@ test("the challenge and adversary passes cannot erase a verified non-issue (BOOP
     fs: { readFile: async () => "const a = 1;\nconst b = 2;\nconst c = 3;\n" },
   });
   const overrides = {
-    classify: async () => ({ type: "feature", confidence: "high" }),
     pickExperts: () => ["stub-expert"],
     runExperts: async () => findings,
     gather: (f: unknown[]) => f,

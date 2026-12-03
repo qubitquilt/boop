@@ -94,12 +94,17 @@ test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, prior
   //     symbols from the CodeGraph index. Flag-gated; a repo
   //     with no index logs its skip and continues without
   //     structural context.
-  //   - classify (QUB-94): identify the PR type
   //   - prior-adjudications (BOOP-68): classify the prior run's
-  //     findings BEFORE the experts run so the panel cites
+  //     findings BEFORE the review runs so the panel cites
   //     settled ground instead of re-deriving it; the narrator's
   //     triage reads the same state.
-  //   - dispatch (QUB-95): pick + run experts in parallel
+  //   - survey (BOOP-1371): name the contracts the change touches
+  //   - assignment (BOOP-1372): one concern bundle per contract
+  //   - plan (BOOP-1373): every changed range in exactly one packet
+  //   - packet-dispatch (BOOP-1374): the packets answer their own
+  //     questions; without a plan the chunk partition and the skill
+  //     dispatch run instead (the fail-open path)
+  //   - orchestrator (BOOP-1375): adjudicate the packets' answers
   //   - gather (QUB-95): de-dupe the findings
   //   - kill-filter (QUB-146): mechanical pre-narrate gate
   //     that drops orphan / underweight / duplicate findings
@@ -154,9 +159,12 @@ test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, prior
       "learnings",
       "mined-rules",
       "risk-areas",
-      "classify",
       "prior-adjudications",
-      "dispatch",
+      "survey",
+      "assignment",
+      "plan",
+      "packet-dispatch",
+      "orchestrator",
       "gather",
       "obligations",
       "static-analysis",

@@ -1455,12 +1455,16 @@ async function main(overrides: LocalRunOverrides = {}) {
   out.info(`artifact written to ${outDir}`);
   // Degradation is part of the result, not a footnote. Keep every
   // gap visible in the final status and warning count.
-  const degradedClassification = finalState?.classification?.degraded === true;
+  //
+  // BOOP-1377: the PR-type classifier left the review path, so the
+  // degraded flag means the routing was guessed: the plan could not
+  // be produced and the fallback panel ran.
+  const degradedRouting = finalState?.classifierDegraded === true;
   const gaps = finalState?.coverageGaps ?? [];
   const unanchored = finalState?.unanchoredInlineCount ?? 0;
-  if (degradedClassification) {
+  if (degradedRouting) {
     out.warn(
-      `classifier degraded (type: ${finalState?.classification?.type ?? "unknown"}, confidence: ${finalState?.classification?.confidence ?? "low"}) — the fallback expert panel ran instead of a targeted one`,
+      `the review plan was unavailable — the fallback expert panel ran instead of a plan over the change's contracts`,
     );
   }
   for (const gap of gaps) {
@@ -1496,7 +1500,7 @@ async function main(overrides: LocalRunOverrides = {}) {
       gaps: gaps.length,
       failedExperts: expertFailures.length,
       unanchored,
-      classifierDegraded: degradedClassification,
+      classifierDegraded: degradedRouting,
       runCoverage: out.state.coverage,
     }),
     openBlocking: out.state.openBlocking,

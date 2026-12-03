@@ -76,7 +76,7 @@ test("a chunk narrows the rule layer the way the selection does (BOOP-305)", asy
   // The chunked dispatch: each chunk carries the layer for its own
   // files, and only those.
   const chunkPaths: string[][] = [];
-  const dispatchStage = REVIEW_SUB_STAGES.find((s) => s.id === "dispatch")!;
+  const dispatchStage = REVIEW_SUB_STAGES.find((s) => s.id === "packet-dispatch")!;
   await dispatchStage.run(
     ctx,
     deps as never,
@@ -549,7 +549,6 @@ test("a stamped finding the resolver folded renders once, unlabeled (BOOP-471)",
     },
   });
   const overrides = {
-    classify: async () => ({ type: "feature", confidence: "high" }),
     pickExperts: () => ["stub-expert"],
     runExperts: async () => [
       {

@@ -212,7 +212,7 @@ test("postStatus on failed sweeps pending/in-progress checklist rows", async () 
     "",
     "- [x] Prepare the repository — commit abc1234",
     "- [x] Check prior findings — none (first review)",
-    "- [ ] Classify the change — running",
+    "- [ ] Plan the review — running",
     "- [ ] Run review lenses",
     "- [ ] Post the review summary",
     "<!-- /boop-checklist -->",
@@ -230,7 +230,7 @@ test("postStatus on failed sweeps pending/in-progress checklist rows", async () 
   assert.match(captured.body, /- \[x\] Prepare the repository — commit abc1234/);
   assert.match(captured.body, /- \[x\] Check prior findings — none \(first review\)/);
   // In-progress + pending rows closed out.
-  assert.match(captured.body, /- \[ \] ~~Classify the change~~ — skipped \(run failed\)/);
+  assert.match(captured.body, /- \[ \] ~~Plan the review~~ — skipped \(run failed\)/);
   assert.match(captured.body, /- \[ \] ~~Run review lenses~~ — skipped \(run failed\)/);
   assert.match(captured.body, /- \[ \] ~~Post the review summary~~ — skipped \(run failed\)/);
   // The failure block still lands.
@@ -242,7 +242,7 @@ test("postStatus on a non-failed stage leaves the checklist rows alone", async (
   const octokit = makeFakeOctokit({
     getComment: async () => {
       reads++;
-      return { data: { body: "header\n<!-- boop-checklist -->\n- [ ] Classify the change — running\n<!-- /boop-checklist -->" } };
+      return { data: { body: "header\n<!-- boop-checklist -->\n- [ ] Plan the review — running\n<!-- /boop-checklist -->" } };
     },
     updateComment: async () => {
       throw new Error("must not PATCH on a passing stage");
@@ -284,7 +284,7 @@ test("updateStatusChecklist: inserts the unchecked checklist into the status com
 
 test("updateStatusChecklist: checks rows off and merges into the existing section", async () => {
   let served =
-    "header\n<!-- boop-checklist -->\n### Progress\n\n- [ ] Prepare the repository\n- [ ] Read the diff and context\n- [ ] Classify the change\n- [ ] Run review lenses\n- [ ] Check prior findings\n- [ ] Verify findings\n- [ ] Write the review\n- [ ] Retire prior review\n- [ ] Post the review summary\n- [ ] Post inline findings\n- [ ] Auto-fix findings\n<!-- /boop-checklist -->\n";
+    "header\n<!-- boop-checklist -->\n### Progress\n\n- [ ] Prepare the repository\n- [ ] Read the diff and context\n- [ ] Plan the review\n- [ ] Run review lenses\n- [ ] Check prior findings\n- [ ] Verify findings\n- [ ] Write the review\n- [ ] Retire prior review\n- [ ] Post the review summary\n- [ ] Post inline findings\n- [ ] Auto-fix findings\n<!-- /boop-checklist -->\n";
   const updates = [];
   const octokit = makeFakeOctokit({
     getComment: async () => ({ data: { body: served } }),
@@ -308,7 +308,7 @@ test("updateStatusChecklist: checks rows off and merges into the existing sectio
 });
 
 test("updateStatusChecklist: skips the PATCH when the merged checklist is unchanged", async () => {
-  const body = "header\n<!-- boop-checklist -->\n### Progress\n\n- [x] Prepare the repository\n- [ ] Read the diff and context\n- [ ] Classify the change\n- [ ] Run review lenses\n- [ ] Check prior findings\n- [ ] Verify findings\n- [ ] Write the review\n- [ ] Retire prior review\n- [ ] Post the review summary\n- [ ] Post inline findings\n- [ ] Auto-fix findings\n<!-- /boop-checklist -->";
+  const body = "header\n<!-- boop-checklist -->\n### Progress\n\n- [x] Prepare the repository\n- [ ] Read the diff and context\n- [ ] Plan the review\n- [ ] Run review lenses\n- [ ] Check prior findings\n- [ ] Verify findings\n- [ ] Write the review\n- [ ] Retire prior review\n- [ ] Post the review summary\n- [ ] Post inline findings\n- [ ] Auto-fix findings\n<!-- /boop-checklist -->";
   const octokit = makeFakeOctokit({
     getComment: async () => ({ data: { body } }),
     updateComment: async () => { throw new Error("must not PATCH"); },

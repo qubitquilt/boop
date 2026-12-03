@@ -6,7 +6,7 @@
 //
 //   - [x] Prepare the repository — commit a4fafff
 //   - [x] Read the diff and context — reviewing 7 of 11 changed files
-//   - [x] Classify the change — feature (medium confidence)
+//   - [x] Plan the review — 3 packets cover 12 changed ranges
 //   - [x] Run review lenses — assertion-intent, api-surface
 //   - [x] Check prior findings — none (first review)
 //   - [x] Verify findings — 3 kept, 2 rejected
@@ -38,7 +38,7 @@ export type ChecklistRowState = "pending" | "in_progress" | "done" | "skipped";
 export const CHECKLIST_ROWS = [
   { id: "prepare", label: "Prepare the repository" },
   { id: "context", label: "Read the diff and context" },
-  { id: "classify", label: "Classify the change" },
+  { id: "plan", label: "Plan the review" },
   { id: "lenses", label: "Run review lenses" },
   { id: "prior", label: "Check prior findings" },
   { id: "verify", label: "Verify findings" },

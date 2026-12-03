@@ -240,13 +240,13 @@ test("macro and nested stages retain the exact workflow scope and stage pair", a
     runNarrator: async () => fakeReview(),
   }, {});
   const macro = events.find((e) => e.kind === "stage" && e.stage === "sniff" && e.status === "running")!;
-  const dispatch = events.find((e) => e.kind === "stage" && e.stage === "dispatch" && e.status === "running")!;
+  const dispatch = events.find((e) => e.kind === "stage" && e.stage === "packet-dispatch" && e.status === "running")!;
   assert.equal(macro.scope, "");
   assert.equal(dispatch.scope, "sniff");
   assert.equal(dispatch.parent_span_id, macro.span_id);
   for (const expert of events.filter((e) => e.kind === "expert")) {
     assert.equal(expert.scope, "sniff");
-    assert.equal(expert.stage, "dispatch");
+    assert.equal(expert.stage, "packet-dispatch");
     assert.equal(expert.parent_span_id, dispatch.span_id);
   }
 });
