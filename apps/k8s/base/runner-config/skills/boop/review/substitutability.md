@@ -3,6 +3,7 @@ name: substitutability
 description: Checks inheritance and interface use — overrides that change expected behavior, instanceof workarounds, not-implemented methods, over-broad imports.
 effort: 1
 bucket: pattern
+question_kind: boundaries
 version: "1.0"
 ---
 

@@ -3,6 +3,7 @@ name: conditional-dispatch
 description: Flags if/else or switch dispatch on type/string where adding a case requires editing this block plus other files.
 effort: 1
 bucket: pattern
+question_kind: maintainability
 version: "1.0"
 ---
 

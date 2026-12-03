@@ -3,6 +3,7 @@ name: magic-values
 description: Flags numeric or string literals whose meaning is not obvious from context, where a named constant would carry the intent.
 effort: 1
 bucket: pattern
+question_kind: maintainability
 version: "1.0"
 ---
 

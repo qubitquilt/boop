@@ -3,6 +3,7 @@ name: cross-module-coupling
 description: Flags modules reaching into each other's internals, invisible callback/import dependencies, and raw persistence models leaking to outer layers.
 effort: 2
 bucket: pattern
+question_kind: boundaries
 version: "1.0"
 ---
 

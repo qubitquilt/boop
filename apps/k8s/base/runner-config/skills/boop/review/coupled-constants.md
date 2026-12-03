@@ -3,6 +3,7 @@ name: coupled-constants
 description: Audits magic numbers in physical units and cross-module field bindings for implicit dependencies held together only by author memory.
 effort: 2
 bucket: correctness
+question_kind: boundaries
 version: "1.0"
 ---
 

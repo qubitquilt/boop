@@ -3,6 +3,7 @@ name: complexity-hotspots
 description: Flags cyclomatic/cognitive complexity and size only where they obscure intent, hide bugs, or make the next change risky.
 effort: 2
 bucket: pattern
+question_kind: maintainability
 version: "1.0"
 ---
 

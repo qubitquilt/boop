@@ -3,6 +3,7 @@ name: performance-lens
 description: Flags algorithmic cost the PR sizes — per-item queries in loops over their own result (N+1), unbounded caches and buffers, blocking calls in async or request paths, and repeated work the diff could hoist.
 effort: 2
 bucket: correctness
+question_kind: performance
 version: "1.0"
 ---
 

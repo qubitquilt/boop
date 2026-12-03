@@ -1,0 +1,162 @@
+# The concern bundles (BOOP-1369).
+#
+# A bundle is a named group of catalog skills that answer the SAME
+# question kind. The bundle declares:
+#
+#   question_kind  — the kind of question the bundle's skills answer
+#   contract_kinds — the kinds of contract the bundle applies to
+#   always_on      — true when the bundle is mandatory for every
+#                    contract of the kinds it applies to
+#   skills         — the catalog skills in the bundle
+#
+# Every skill in review/ belongs to exactly one bundle, and every
+# skill in a bundle answers the bundle's question kind. The skill's
+# own frontmatter carries the question kind it answers
+# (`question_kind:`), and the generator
+# (apps/runner/scripts/gen-skill-index.ts) rejects the catalog when
+# a bundle mixes question kinds, when a skill belongs to no bundle,
+# or when a skill belongs to two.
+#
+# The generator writes this file's contents into two artifacts: the
+# runner's bundle index (src/lib/experts/bundle_index.gen.ts) and
+# the receiver's bundle seed (apps/receiver/skills/bundle_seed.json).
+#
+# The contract-kind vocabulary is closed. A bundle that names a kind
+# outside it is rejected.
+contract_kinds:
+  - api
+  - behavior
+  - data
+  - docs
+  - ops
+
+bundles:
+  # The failure question: what breaks, and does the breakage stay
+  # visible? Always-on is false: a bundle that answers the failure
+  # question is a candidate the plan assigns, not a tax on every
+  # contract.
+  - name: failure
+    question_kind: failure
+    description: What can fail here, and does the failure stay visible to the caller?
+    contract_kinds:
+      - api
+      - behavior
+      - data
+      - ops
+    always_on: false
+    skills:
+      - silent-fallbacks
+      - unhandled-failures
+      - error-categorization
+      - error-info-hygiene
+      - recovery-resilience
+      - threading-cancellation
+
+  # The behavior question: does the code do what it claims, end to
+  # end? The scenario walk and the pattern audit both answer it.
+  - name: behavior
+    question_kind: behavior
+    description: Does the code do what it claims, from input to output?
+    contract_kinds:
+      - api
+      - behavior
+      - data
+    always_on: false
+    skills:
+      - scenario-walk
+      - regex-literals
+
+  # The verification question: what proves the change works? The
+  # assertion read, the gap taxonomy, the composition test, the
+  # skipped test, and the cross-module invariant all answer it.
+  - name: verification
+    question_kind: verification
+    description: Is the change proved by a test that would fail without it?
+    contract_kinds:
+      - api
+      - behavior
+      - data
+    always_on: false
+    skills:
+      - assertion-intent
+      - test-gap-taxonomy
+      - composition-tests
+      - conditional-test-absence
+      - coupled-invariants
+
+  # The maintainability question: will this still read clearly, and
+  # still be safe to change? Always-on for the contract kinds it
+  # applies to: the bench recorded maintainability findings that no
+  # candidate ever carried, so this bundle is a property of the
+  # catalog now rather than a ranking accident.
+  - name: maintainability
+    question_kind: maintainability
+    description: Will this still read clearly, and still be safe to change?
+    contract_kinds:
+      - api
+      - behavior
+      - data
+    always_on: true
+    skills:
+      - mixed-responsibilities
+      - module-cohesion
+      - complexity-hotspots
+      - conditional-dispatch
+      - naming-clarity
+      - naming-consistency
+      - magic-values
+      - clarity-patterns
+
+  # The boundaries question: are the dependencies explicit, in the
+  # right place, and swappable?
+  - name: boundaries
+    question_kind: boundaries
+    description: Are the dependencies explicit, in the right place, and swappable?
+    contract_kinds:
+      - api
+      - behavior
+      - data
+      - ops
+    always_on: false
+    skills:
+      - cross-module-coupling
+      - substitutability
+      - dependency-testability
+      - infra-boundaries
+      - coupled-constants
+
+  # The interface question: does the surface keep the promise it
+  # makes to the caller?
+  - name: interface
+    question_kind: interface
+    description: Does the surface keep the promise it makes to its callers?
+    contract_kinds:
+      - api
+    always_on: false
+    skills:
+      - api-surface
+      - factory-closure-capture
+
+  # The documentation question: does the documentation match the
+  # code? Always-on for the docs contract kind: the bench recorded
+  # documentation findings that no candidate ever carried.
+  - name: documentation
+    question_kind: documentation
+    description: Does the documentation match what the code actually does?
+    contract_kinds:
+      - docs
+    always_on: true
+    skills:
+      - doc-accuracy
+
+  # The performance question: does the work cost what it should?
+  - name: performance
+    question_kind: performance
+    description: Does the work cost what the change makes it cost?
+    contract_kinds:
+      - api
+      - behavior
+      - data
+    always_on: false
+    skills:
+      - performance-lens

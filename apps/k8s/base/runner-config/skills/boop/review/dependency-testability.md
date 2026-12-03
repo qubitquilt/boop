@@ -3,6 +3,7 @@ name: dependency-testability
 description: Flags business logic that instantiates its own dependencies or imports concrete implementations, making it hard to test or swap.
 effort: 2
 bucket: pattern
+question_kind: boundaries
 version: "1.0"
 ---
 

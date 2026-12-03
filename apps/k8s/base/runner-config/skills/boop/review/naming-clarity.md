@@ -3,6 +3,7 @@ name: naming-clarity
 description: Flags names that fail to communicate what they hold or do — framed around the misread they cause, not the preference they violate.
 effort: 1
 bucket: pattern
+question_kind: maintainability
 version: "1.0"
 ---
 

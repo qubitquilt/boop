@@ -1,0 +1,136 @@
+{
+  "bundles": [
+    {
+      "name": "behavior",
+      "question_kind": "behavior",
+      "description": "Does the code do what it claims, from input to output?",
+      "contract_kinds": [
+        "api",
+        "behavior",
+        "data"
+      ],
+      "always_on": false,
+      "skills": [
+        "regex-literals",
+        "scenario-walk"
+      ]
+    },
+    {
+      "name": "boundaries",
+      "question_kind": "boundaries",
+      "description": "Are the dependencies explicit, in the right place, and swappable?",
+      "contract_kinds": [
+        "api",
+        "behavior",
+        "data",
+        "ops"
+      ],
+      "always_on": false,
+      "skills": [
+        "coupled-constants",
+        "cross-module-coupling",
+        "dependency-testability",
+        "infra-boundaries",
+        "substitutability"
+      ]
+    },
+    {
+      "name": "documentation",
+      "question_kind": "documentation",
+      "description": "Does the documentation match what the code actually does?",
+      "contract_kinds": [
+        "docs"
+      ],
+      "always_on": true,
+      "skills": [
+        "doc-accuracy"
+      ]
+    },
+    {
+      "name": "failure",
+      "question_kind": "failure",
+      "description": "What can fail here, and does the failure stay visible to the caller?",
+      "contract_kinds": [
+        "api",
+        "behavior",
+        "data",
+        "ops"
+      ],
+      "always_on": false,
+      "skills": [
+        "error-categorization",
+        "error-info-hygiene",
+        "recovery-resilience",
+        "silent-fallbacks",
+        "threading-cancellation",
+        "unhandled-failures"
+      ]
+    },
+    {
+      "name": "interface",
+      "question_kind": "interface",
+      "description": "Does the surface keep the promise it makes to its callers?",
+      "contract_kinds": [
+        "api"
+      ],
+      "always_on": false,
+      "skills": [
+        "api-surface",
+        "factory-closure-capture"
+      ]
+    },
+    {
+      "name": "maintainability",
+      "question_kind": "maintainability",
+      "description": "Will this still read clearly, and still be safe to change?",
+      "contract_kinds": [
+        "api",
+        "behavior",
+        "data"
+      ],
+      "always_on": true,
+      "skills": [
+        "clarity-patterns",
+        "complexity-hotspots",
+        "conditional-dispatch",
+        "magic-values",
+        "mixed-responsibilities",
+        "module-cohesion",
+        "naming-clarity",
+        "naming-consistency"
+      ]
+    },
+    {
+      "name": "performance",
+      "question_kind": "performance",
+      "description": "Does the work cost what the change makes it cost?",
+      "contract_kinds": [
+        "api",
+        "behavior",
+        "data"
+      ],
+      "always_on": false,
+      "skills": [
+        "performance-lens"
+      ]
+    },
+    {
+      "name": "verification",
+      "question_kind": "verification",
+      "description": "Is the change proved by a test that would fail without it?",
+      "contract_kinds": [
+        "api",
+        "behavior",
+        "data"
+      ],
+      "always_on": false,
+      "skills": [
+        "assertion-intent",
+        "composition-tests",
+        "conditional-test-absence",
+        "coupled-invariants",
+        "test-gap-taxonomy"
+      ]
+    }
+  ]
+}

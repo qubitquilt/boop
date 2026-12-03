@@ -3,6 +3,7 @@ name: doc-accuracy
 description: Checks documentation against behavior — README commands and flags exist, config examples match the schema, documented defaults match the code, changelog entries match the changes.
 effort: 2
 bucket: correctness
+question_kind: documentation
 version: "1.0"
 ---
 

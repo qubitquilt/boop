@@ -3,6 +3,7 @@ name: conditional-test-absence
 description: Audits skips, todo gates, and env-var conditions — a test that does not run is not coverage, and green CI is not the same as coverage.
 effort: 1
 bucket: correctness
+question_kind: verification
 version: "1.0"
 ---
 
