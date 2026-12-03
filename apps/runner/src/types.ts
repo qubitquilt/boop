@@ -119,6 +119,89 @@ export type ContractAssignment = {
   degraded: boolean;
 };
 
+// --- Plan and packets (BOOP-1373) -------------------------------------
+
+/**
+ * PacketRange is one changed line range a packet owns.
+ *
+ * The line numbers are the new-side numbers git reports for the
+ * review's range, the same numbers `changedLineRanges` returns; the
+ * path is the repository-relative path the range is in.
+ */
+export type PacketRange = ContractRange;
+
+/**
+ * Packet is one unit of review work: the contracts reviewed under the
+ * concern bundles assigned to them, owning a set of changed ranges.
+ *
+ * A packet is scoped to the contracts it carries, not to a file
+ * region: the packet's ranges are the changed lines those contracts
+ * own, read from git over the scope the run established. `bundles`
+ * are the concern bundles the packet's contracts are reviewed under;
+ * the first entry is the packet's primary bundle, whose skill bodies
+ * run in this packet.
+ */
+export type Packet = {
+  /** 0-based position in the plan. */
+  index: number;
+  /** The concern bundles the packet's contracts are reviewed under. */
+  bundles: string[];
+  /** The contracts the packet carries, in survey order. */
+  contracts: string[];
+  /** The changed line ranges the packet owns. */
+  ranges: PacketRange[];
+};
+
+/**
+ * PlanCoverage is the plan's coverage report: set equality over the
+ * changed ranges. The set of ranges assigned to packets equals the set
+ * of changed ranges, or the plan is rejected.
+ */
+export type PlanCoverage = {
+  /** The changed ranges the plan was given. */
+  changedRanges: number;
+  /** The ranges assigned to packets. */
+  assignedRanges: number;
+  /** True when the two sets are equal. */
+  complete: boolean;
+};
+
+/**
+ * Plan is the mechanical partition of the changed ranges into packets.
+ *
+ * Every changed range belongs to exactly one packet, and
+ * `plan.coverage.complete` is the mechanical check that every changed
+ * range is assigned. A plan that leaves a range unassigned is
+ * rejected: `plan.result.ok` is false rather than dispatching a
+ * partial review.
+ */
+export type Plan = {
+  /** The packets to review, in order. */
+  packets: Packet[];
+  /** The coverage report. */
+  coverage: PlanCoverage;
+  /** The tier's packet ceiling, when one was given. */
+  ceiling: number | null;
+  /** True when the natural packet count exceeds the ceiling. */
+  ceilingExceeded: boolean;
+};
+
+/**
+ * PlanResult is the plan builder's answer: a usable plan, or an
+ * explicit rejection the caller falls back from.
+ */
+export type PlanResult = {
+  ok: boolean;
+  plan: Plan | null;
+  /** Why the plan was rejected. Empty when `ok` is true. */
+  reason: string;
+};
+
+// --- Contract card / range helpers (shared with lib/contract_survey.ts) ---
+export function rangeKey(path: string, start: number, end: number): string {
+  return `${path}\u0000${start}\u0000${end}`;
+}
+
 // --- Ctx ----------------------------------------------------------------
 
 // DedupeRecordEntry: one canonical finding the narrator merged

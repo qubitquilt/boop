@@ -444,6 +444,36 @@ all leave every contract with its always-on bundle, and the run
 continues. Like the survey it consumes, it is not on the review's
 path yet — the cutover is a later ticket.
 
+**The partition (BOOP-1373).**
+[`range_partition.ts`](../apps/runner/src/lib/range_partition.ts) is
+the plan builder: a mechanical stage that gives every changed range to
+exactly one packet, groups the contracts by their primary concern
+bundle, and computes the coverage as **set equality** over the
+ranges. The ranges are the runner's, read from git over the scope the
+run established — the survey's cards say which files a contract lives
+in, and the runner says which lines changed.
+
+Three rules shape the result:
+
+- Every changed range belongs to exactly one packet. A range is
+  assigned to the first contract card that owns its path, so the same
+  range is never reviewed twice and never dropped.
+- Contracts sharing a primary bundle share a packet. The packet's
+  `bundles` is that concern; its `contracts` are the cards in survey
+  order; its `ranges` are the union of the ranges its contracts own.
+- The stage is **fail-open by plan**. A range no card owns rejects
+  the plan (`PlanResult.ok` is false) rather than dispatching a
+  partial review. The packet ceiling is reported the same way: a
+  plan needing more packets than the tier buys says so instead of
+  silently dropping packets.
+
+The ceiling comes from the tier. The Job's own value wins — the
+tenant's quota row is editable — and the tier ladder (solo 3,
+power_solo 5, team 8, enterprise 12) is the fallback for a run that
+carries none. Like the survey and the assignment it consumes, the
+partition is not on the review's path yet — the cutover is a later
+ticket.
+
 **The receiver's side.** The receiver seeds two tables at boot from
 `bundle_seed.json`: `concern_bundles` (the bundle, its question
 kind, its contract kinds, and its always-on flag) and
