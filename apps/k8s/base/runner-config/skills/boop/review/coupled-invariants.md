@@ -3,6 +3,7 @@ name: coupled-invariants
 description: Finds invariants that span functions or modules — no single function verifies them and no test asserts them.
 effort: 2
 bucket: correctness
+question_kind: verification
 version: "1.0"
 ---
 

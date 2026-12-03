@@ -3,6 +3,7 @@ name: clarity-patterns
 description: Flags boolean-logic tangles, nested ternaries, what-not-why comments, and function signatures that hide meaning from call sites.
 effort: 1
 bucket: pattern
+question_kind: maintainability
 version: "1.0"
 ---
 

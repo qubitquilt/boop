@@ -3,6 +3,7 @@ name: recovery-resilience
 description: Checks external calls for retry coverage and the service for graceful shutdown.
 effort: 1
 bucket: correctness
+question_kind: failure
 version: "1.0"
 ---
 

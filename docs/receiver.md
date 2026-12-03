@@ -1357,6 +1357,19 @@ fallback when the classifier returns no ranked list. Admin
 override a pool — every named skill must exist in the catalog,
 and a PATCH audits `pr_type_experts.<pr_type>.update`.
 
+**Concern bundles (BOOP-1369).** The catalog's concern bundles — a
+named group of skills that answer the same question kind — live in
+`concern_bundles` (the bundle, its question kind, its contract
+kinds, its always-on flag) and `concern_bundle_skills` (the
+membership). Both are seeded at boot from the embedded
+`apps/receiver/skills/bundle_seed.json`, which the runner's
+`gen-skill-index.ts` writes from the same catalog the runner's
+bundle index is generated from. `ResolveConcernBundles` returns the
+bundles the runner's catalog actually has: a row left behind by a
+catalog that dropped (or renamed) a bundle never resolves, the same
+filter the runner's `resolvedMenu()` applies to the resolved skill
+names. The bundle set reaches the Job in a later ticket.
+
 **Tenant-authored lenses (BOOP-341).** `tenant_config.custom_skills`
 holds the tenant's own review lenses. The entry shape is
 `{name, prompt}` plus an optional `model` and `temperature`

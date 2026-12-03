@@ -18,6 +18,7 @@ boop/                                  (orchestrator)
 │   └── ste-polisher.md                dedicated agent: rewrites STE drift in the narrator's draft
 ├── review/                            the skill catalog (30 skills, one file each)
 │   ├── _contract.md                   shared contract every skill's system prompt inherits
+│   ├── _bundles.yaml                  the concern bundles (BOOP-1369)
 │   ├── silent-fallbacks.md            correctness
 │   ├── scenario-walk.md               correctness
 │   ├── unhandled-failures.md          correctness
@@ -34,12 +35,13 @@ boop/                                  (orchestrator)
 
 Each review-skill file carries YAML frontmatter metadata: `name`,
 `description` (one line — this is what the classifier ranks from),
-`effort` (1–3, prompt-emphasis depth), and `bucket`
+`effort` (1–3, prompt-emphasis depth), `bucket`
 (`correctness` or `pattern`, drives the status-comment checklist
-rows). The shared contract (`_contract.md`) carries the tier
-definitions, voice rules, and non-issue requirements every skill
-inherits; the runner prepends it to each dispatched skill's system
-prompt.
+rows), and `question_kind` (the kind of question the skill answers —
+see [The concern bundles](#the-concern-bundles-boop-1369)). The
+shared contract (`_contract.md`) carries the tier definitions,
+voice rules, and non-issue requirements every skill inherits; the
+runner prepends it to each dispatched skill's system prompt.
 
 The orchestrator drives the multi-skill pipeline
 ([runner.md](./runner.md#prompt-construction-buildboopprompt)):
@@ -354,6 +356,94 @@ design-pattern → `conditional-dispatch` + `cross-module-coupling` +
   `coupled-invariants` + `coupled-constants` + `silent-fallbacks` +
   `regex-literals`.
 
+## The concern bundles (BOOP-1369)
+
+Thirty narrow skills, each one lens, each tagged `correctness` or
+`pattern`. Nothing grouped them by concern, so a run dispatched one
+skill per agent and a whole category could go unrun: the dispatch
+pools decided which categories ran, and a category that lost the
+ranking never ran at all. The bench recorded the hole directly
+([GOLDEN-MISS-ANALYSIS.md](./bench-eval-20261102-150555/GOLDEN-MISS-ANALYSIS.md)):
+in the five zero-recall pull requests, the documentation and
+maintainability golden findings were missed with no candidate ever
+carrying that category.
+
+A **concern bundle** is a named group of skills that answer the same
+question kind. The catalog defines the bundles in
+[`review/_bundles.yaml`](../apps/k8s/base/runner-config/skills/boop/review/_bundles.yaml),
+beside the skill bodies they group. Each bundle declares:
+
+| Field            | Meaning                                                                            |
+| ---------------- | ---------------------------------------------------------------------------------- |
+| `question_kind`  | The kind of question the bundle's skills answer.                                   |
+| `contract_kinds` | The kinds of contract the bundle applies to.                                       |
+| `always_on`      | `true` when the bundle is mandatory for every contract of the kinds it applies to. |
+| `skills`         | The catalog skills in the bundle.                                                  |
+
+**One kind per bundle.** Every skill's own frontmatter carries the
+`question_kind` it answers, and the generator rejects a bundle whose
+skills do not all answer the bundle's kind. It also rejects a skill
+that belongs to no bundle, a skill that belongs to two, a bundle
+that names a skill the catalog does not have, and a contract kind
+outside the vocabulary. The rules are hard errors: a catalog that
+breaks one stops the generator.
+
+**The taxonomy.**
+
+| Bundle            | Question kind   | Contract kinds           | Always-on | Skills                                                                                                                                                                 |
+| ----------------- | --------------- | ------------------------ | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `behavior`        | behavior        | api, behavior, data      | no        | `scenario-walk`, `regex-literals`                                                                                                                                      |
+| `boundaries`      | boundaries      | api, behavior, data, ops | no        | `cross-module-coupling`, `substitutability`, `dependency-testability`, `infra-boundaries`, `coupled-constants`                                                         |
+| `documentation`   | documentation   | docs                     | **yes**   | `doc-accuracy`                                                                                                                                                         |
+| `failure`         | failure         | api, behavior, data, ops | no        | `silent-fallbacks`, `unhandled-failures`, `error-categorization`, `error-info-hygiene`, `recovery-resilience`, `threading-cancellation`                                |
+| `interface`       | interface       | api                      | no        | `api-surface`, `factory-closure-capture`                                                                                                                               |
+| `maintainability` | maintainability | api, behavior, data      | **yes**   | `mixed-responsibilities`, `module-cohesion`, `complexity-hotspots`, `conditional-dispatch`, `naming-clarity`, `naming-consistency`, `magic-values`, `clarity-patterns` |
+| `performance`     | performance     | api, behavior, data      | no        | `performance-lens`                                                                                                                                                     |
+| `verification`    | verification    | api, behavior, data      | no        | `assertion-intent`, `test-gap-taxonomy`, `composition-tests`, `conditional-test-absence`, `coupled-invariants`                                                         |
+
+**The contract kinds.** The vocabulary is closed: `api` (the surface
+a consumer calls), `behavior` (what the code decides), `data` (what
+is stored or exchanged), `docs` (what is written), and `ops` (how it
+runs). A bundle that names a kind outside it is rejected.
+
+**Always-on.** The flag makes the coverage a property of the
+catalog rather than of a ranking: an always-on bundle is mandatory
+for every contract of the kinds it applies to, so the concern it
+carries cannot be dropped. `maintainability` and `documentation` are
+the always-on bundles — the two categories the bench recorded going
+unrun.
+
+**The artifacts.** The generator writes the bundles twice, from the
+one definition:
+
+| Artifact                                          | Side     | What it is                                            |
+| ------------------------------------------------- | -------- | ----------------------------------------------------- |
+| `apps/runner/src/lib/experts/bundle_index.gen.ts` | runner   | The import-time catalog, beside `skill_index.gen.ts`. |
+| `apps/receiver/skills/bundle_seed.json`           | receiver | The seed the receiver seeds its bundle tables from.   |
+
+`cd apps/runner && bun scripts/gen-skill-index.ts` writes both.
+The drift test byte-checks them against `review/_bundles.yaml`, so
+a bundle edit without a regeneration fails CI.
+
+**What the runner reads.**
+[`registry.ts`](../apps/runner/src/lib/experts/registry.ts) exposes
+the catalog: `BUNDLES`, `BUNDLE_NAMES`,
+`bundlesForContractKind(kind)`, `alwaysOnBundlesForContractKind(kind)`,
+and `bundleSkills(name)`. The dispatch itself is unchanged — the
+classifier still ranks the flat menu and the tier ceiling still caps
+the panel. The plan that assigns a bundle to every contract lands in
+a later ticket; this ticket gives the plan something to assign.
+
+**The receiver's side.** The receiver seeds two tables at boot from
+`bundle_seed.json`: `concern_bundles` (the bundle, its question
+kind, its contract kinds, and its always-on flag) and
+`concern_bundle_skills` (the membership). `ResolveConcernBundles`
+returns the bundles the runner's catalog actually has: a row left
+behind by a catalog that dropped (or renamed) a bundle never
+resolves — the same filter the runner's `resolvedMenu()` applies to
+the resolved skill names. The bundle set reaches the Job in a later
+ticket.
+
 ## The per-language rule layer (BOOP-305)
 
 The skill catalog is language-agnostic: every lens applies the same
@@ -465,28 +555,36 @@ To add a new skill:
 
 1. Drop the file in
    `apps/k8s/base/runner-config/skills/boop/review/<name>.md` with
-   YAML frontmatter (`name`, `description`, `effort`, `bucket`) and
-   the checklist body. The shared contract in `review/_contract.md`
-   is prepended automatically; do not duplicate the tier table.
-2. Regenerate the catalogs:
+   YAML frontmatter (`name`, `description`, `effort`, `bucket`,
+   `question_kind`) and the checklist body. The shared contract in
+   `review/_contract.md` is prepended automatically; do not duplicate
+   the tier table. `question_kind` is the kind of question the skill
+   answers — it is what the bundle check reads.
+2. Add the skill to a bundle in `review/_bundles.yaml`, under the
+   bundle whose `question_kind` matches the skill's. Every skill
+   belongs to exactly one bundle, and the generator rejects a catalog
+   that breaks either rule.
+3. Regenerate the catalogs:
    ```sh
    cd apps/runner && bun scripts/gen-skill-index.ts
    ```
    This rewrites `src/lib/experts/skill_index.gen.ts`, the
    kustomization `files` block, the receiver's `skillvolumes_gen.go`,
-   and the receiver's `skill_seed.json` + `pr_type_experts_seed.json`
-   in one pass. A test fails CI if the index drifts from the directory.
-3. Add the skill's name to `review/_catalog-pin.json` by hand, in
+   the receiver's `skill_seed.json` + `pr_type_experts_seed.json`,
+   and the bundle artifacts (`bundle_index.gen.ts` +
+   `bundle_seed.json`) in one pass. A test fails CI if the index
+   drifts from the directory.
+4. Add the skill's name to `review/_catalog-pin.json` by hand, in
    sorted order. The generator does not write this file — it is the one
    deliberate manual edit point for catalog names, read by
    `TestTenantSkillsCatalog` (Go) and the runner preflight test
    (`apps/runner/scripts/status.test.ts`). A skill missing from the pin
    fails both suites.
-4. Commit + push. ArgoCD syncs the ConfigMap; the next PR review
+5. Commit + push. ArgoCD syncs the ConfigMap; the next PR review
    uses the new skill. The classifier picks it up from the menu
    automatically — no dispatcher change needed.
 
-If you only edited an existing skill's body, steps 2-3 are skipped; the
+If you only edited an existing skill's body, steps 3-4 are skipped; the
 file contents are repacked into the ConfigMap on the next sync.
 
 To add a new resource (e.g. a new curated phrasing pool):

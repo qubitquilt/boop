@@ -25,11 +25,21 @@
 // MAX_DISPATCH_SKILLS is that ceiling for a runner with no
 // tenant quota bound. Effort is metadata for the menu and the
 // per-skill brief emphasis — it does not gate selection.
+//
+// Concern bundles (BOOP-1369) group the catalog's skills by the
+// question kind they answer, so a concern is a property of the
+// catalog rather than of a ranking: the bundles below come from
+// the generated bundle index, and an always-on bundle is
+// mandatory for every contract of the kinds it applies to.
 
 import {
   SKILL_INDEX,
   type SkillIndexEntry,
 } from "./skill_index.gen.ts";
+import {
+  BUNDLE_INDEX,
+  type BundleIndexEntry,
+} from "./bundle_index.gen.ts";
 
 // The panel ceiling for a runner with no tenant quota bound
 // (the local-review path, tests, pre-292 receivers). A
@@ -220,4 +230,70 @@ export function skillsForBucket(bucket: "correctness" | "pattern"): string[] {
     .filter((s) => s.bucket === bucket)
     .map((s) => s.name)
     .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+// --- BOOP-1369: the concern bundles ----------------------
+//
+// A concern bundle is a named group of skills that answer the same
+// question kind. The catalog declares the bundles beside the skill
+// bodies (`review/_bundles.yaml`); the generated index carries them
+// here. The plan (a later ticket) picks a bundle per contract, and
+// an always-on bundle is mandatory for every contract of the kinds
+// it applies to — the coverage a bundle carries is a property of
+// the catalog, not of a ranking.
+
+export type BundleInfo = {
+  questionKind: string;
+  description: string;
+  contractKinds: readonly string[];
+  alwaysOn: boolean;
+  skills: readonly string[];
+};
+
+// BUNDLES: name → metadata. Built from the generated index at
+// import time. Null-prototype, like SKILLS, so a bundle named
+// "__proto__" never resolves an inherited member.
+export const BUNDLES: Readonly<Record<string, BundleInfo>> = Object.assign(
+  Object.create(null) as Record<string, BundleInfo>,
+  Object.fromEntries(
+    BUNDLE_INDEX.map((b: BundleIndexEntry) => [
+      b.name,
+      {
+        questionKind: b.questionKind,
+        description: b.description,
+        contractKinds: b.contractKinds,
+        alwaysOn: b.alwaysOn,
+        skills: b.skills,
+      } satisfies BundleInfo,
+    ]),
+  ),
+);
+
+// BUNDLE_NAMES: every bundle the catalog defines, sorted.
+export const BUNDLE_NAMES: readonly string[] = BUNDLE_INDEX.map((b) => b.name).sort();
+
+// bundlesForContractKind: the bundles that apply to one contract
+// kind, sorted by name. An unknown kind yields an empty list — the
+// plan has no bundle to assign.
+export function bundlesForContractKind(kind: string): string[] {
+  return BUNDLE_INDEX.filter((b) => b.contractKinds.includes(kind))
+    .map((b) => b.name)
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+// alwaysOnBundlesForContractKind: the always-on subset of the
+// bundles that apply to one contract kind. These are mandatory:
+// the plan cannot drop them, so the concern they carry cannot go
+// unrun the way a category lost a ranking used to.
+export function alwaysOnBundlesForContractKind(kind: string): string[] {
+  return BUNDLE_INDEX.filter((b) => b.alwaysOn && b.contractKinds.includes(kind))
+    .map((b) => b.name)
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+// bundleSkills: the skill names in a bundle, sorted. An unknown
+// bundle yields an empty list.
+export function bundleSkills(name: string): string[] {
+  const bundle = BUNDLES[name];
+  return bundle ? [...bundle.skills].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)) : [];
 }

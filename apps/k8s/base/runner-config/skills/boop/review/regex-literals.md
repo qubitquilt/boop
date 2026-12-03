@@ -3,6 +3,7 @@ name: regex-literals
 description: Audits regex literals for greedy/lazy mistakes, missing multiline flags, unbalanced groups, and capture-group misuse.
 effort: 1
 bucket: correctness
+question_kind: behavior
 version: "1.0"
 ---
 

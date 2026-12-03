@@ -3,6 +3,7 @@ name: error-info-hygiene
 description: Checks that error responses and logs do not leak internals, and that user-facing messages are actionable.
 effort: 1
 bucket: correctness
+question_kind: failure
 version: "1.0"
 ---
 

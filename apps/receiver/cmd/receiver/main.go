@@ -1396,6 +1396,25 @@ func seedGlobalFixtures(ctx context.Context, st *store.Store, logger *slog.Logge
 		return fmt.Errorf("seed skills: %w", err)
 	}
 
+	// BOOP-1369: the concern bundles, generated from the same
+	// catalog as the skill index (apps/receiver/skills/
+	// bundle_seed.json, written by the runner's gen-skill-index
+	// script — one source of truth). A bundle is a named group of
+	// skills that answer one question kind.
+	bundleSeedRaw, err := skills.FS.ReadFile("bundle_seed.json")
+	if err != nil {
+		return fmt.Errorf("bundle seed fixture missing: %w", err)
+	}
+	var bundleSeedDoc struct {
+		Bundles []store.ConcernBundleSeedEntry `json:"bundles"`
+	}
+	if err := json.Unmarshal(bundleSeedRaw, &bundleSeedDoc); err != nil {
+		return fmt.Errorf("parse bundle seed: %w", err)
+	}
+	if err := st.SeedConcernBundles(ctx, bundleSeedDoc.Bundles); err != nil {
+		return fmt.Errorf("seed concern bundles: %w", err)
+	}
+
 	// BOOP-49: the per-PR-type expert pools, generated from the
 	// runner's static PR_TYPE_DEFAULT_POOLS by gen-skill-index.ts.
 	prSeedRaw, err := prtypeexperts.FS.ReadFile("pr_type_experts_seed.json")

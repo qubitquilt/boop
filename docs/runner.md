@@ -1158,8 +1158,10 @@ apps/runner/
 │       │   └── new.ts              # New decisions, all default-off (BOOP-94; BOOP-484 adds entries 9 and 10)
 │       ├── experts.ts              # expert dispatch (bounded pool, partial-failure tolerant) + dispatch snapshot
 │       ├── experts/
-│       │   ├── registry.ts         # SKILLS catalog registry
-│       │   └── skill_index.gen.ts  # generated index (name, description, effort, bucket)
+│       │   ├── registry.ts         # SKILLS catalog registry + the BOOP-1369 bundle catalog readers
+│       │   ├── skill_index.gen.ts  # generated index (name, description, effort, bucket)
+│       │   ├── bundle_index.gen.ts # generated concern-bundle index (name, question kind, contract kinds, always-on, skills)
+│       │   └── bundle_catalog.ts   # BOOP-1369 the bundle model: parse the catalog's bundle file, check it, render the artifacts
 │       ├── pr_narrative.ts         # BOOP-PR-META PR grounding narrative (local mode)
 │       ├── kill_filter.ts          # mechanical pre-narrate gate (orphan / underweight / duplicate findings)
 │       ├── preexisting.ts          # BOOP-471 the mechanical pre-existing gate (content match at base, stamp in place, fail-soft) + the stamp predicate and its id-invariant logs

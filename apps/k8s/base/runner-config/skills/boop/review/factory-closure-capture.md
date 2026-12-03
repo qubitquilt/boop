@@ -3,6 +3,7 @@ name: factory-closure-capture
 description: Audits factories, builders, and closures for captured values silently shadowing forwarded arguments.
 effort: 2
 bucket: pattern
+question_kind: interface
 version: "1.0"
 ---
 

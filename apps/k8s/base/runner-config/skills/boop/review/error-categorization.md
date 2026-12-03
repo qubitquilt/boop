@@ -3,6 +3,7 @@ name: error-categorization
 description: Checks that failure conditions return the right status/error class — wrong codes for known conditions mislead callers.
 effort: 1
 bucket: correctness
+question_kind: failure
 version: "1.0"
 ---
 

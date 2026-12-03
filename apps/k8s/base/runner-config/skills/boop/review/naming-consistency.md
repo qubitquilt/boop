@@ -3,6 +3,7 @@ name: naming-consistency
 description: Flags case-style mixing, domain-term drift, and inconsistent abbreviations within the changed files.
 effort: 1
 bucket: pattern
+question_kind: maintainability
 version: "1.0"
 ---
 

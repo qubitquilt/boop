@@ -3,6 +3,7 @@ name: composition-tests
 description: Checks that coupled invariants and multi-step pipelines have at least one test exercising the composition, not just the pieces.
 effort: 2
 bucket: correctness
+question_kind: verification
 version: "1.0"
 ---
 

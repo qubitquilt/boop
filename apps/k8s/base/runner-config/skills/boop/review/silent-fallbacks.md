@@ -3,6 +3,7 @@ name: silent-fallbacks
 description: Audits every silent fallback for bug-shape re-introduction — a fallback returning the pre-fix value is the highest-priority finding.
 effort: 2
 bucket: correctness
+question_kind: failure
 version: "1.0"
 ---
 

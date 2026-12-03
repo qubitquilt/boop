@@ -3,6 +3,7 @@ name: test-gap-taxonomy
 description: Categorizes missing coverage as Missing / Mis-shaped / Weak-boundary, and checks fixtures against the real reported scenario.
 effort: 2
 bucket: correctness
+question_kind: verification
 version: "1.0"
 ---
 
