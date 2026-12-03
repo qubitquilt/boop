@@ -27,6 +27,7 @@ import { fileURLToPath } from "node:url";
 import {
   configureResolvedSkills,
   configureResolvedBundles,
+  resolvedBundleMenu,
 } from "./lib/experts/registry.ts";
 import { configurePRTypeExperts } from "./lib/experts/pr_type_pools.ts";
 
@@ -364,18 +365,38 @@ async function runReview(
     log.log("skill", "BOOP_SKILLS_JSON unreadable; static catalog applies", {});
   }
 
-  // BOOP-1378: bind the receiver's resolved packet set. The
-  // dispatch ceiling and the dispatchable menu become
-  // DB-driven for this run; absent env keeps the static
-  // catalog. The summary line surfaces the packet numbers
-  // (packets=<count> ceiling=<ceiling> plan=<plan>).
+  // BOOP-1378: bind the receiver's resolved packet set as the run's
+  // bundle menu. The concern bundles the tenant's tier may dispatch
+  // become the menu the plan assigns from and a packet dispatches
+  // under; absent env keeps the static catalog. The log line surfaces
+  // the packet numbers (bundles=<count> ceiling=<ceiling>
+  // plan=<plan>) and the menu itself.
   const resolvedBundles = configureResolvedBundles(ctx.packetSetJson);
   if (resolvedBundles) {
     log.log("bundle", "resolved packet set bound", {
-      packets: resolvedBundles.count,
+      bundles: resolvedBundles.count,
       ceiling: resolvedBundles.ceiling,
-      plan: ctx.packetSetJson ? "(bound)" : "(unset)",
+      plan: resolvedBundles.plan || "(unset)",
+      menu: (resolvedBundleMenu() ?? []).join(","),
     });
+    // The packet ceiling rides the Job twice: BOOP_SKILL_QUOTA (the
+    // number the plan applies) and the packet set's packet_ceiling.
+    // They are the same tier row, read twice, so they agree — unless
+    // the tier changed between the two reads. Say so rather than let
+    // the log show two numbers and no word about which one is used.
+    const jobCeiling = Number(ctx.skillQuota ?? "");
+    if (
+      resolvedBundles.ceiling > 0 &&
+      Number.isFinite(jobCeiling) &&
+      jobCeiling > 0 &&
+      jobCeiling !== resolvedBundles.ceiling
+    ) {
+      log.log("bundle", "the packet set's ceiling and the Job's quota disagree", {
+        packet_set_ceiling: resolvedBundles.ceiling,
+        job_quota: jobCeiling,
+        applied: jobCeiling,
+      });
+    }
   } else if (typeof ctx.packetSetJson === "string" && ctx.packetSetJson.trim() !== "") {
     log.log("bundle", "BOOP_PACKET_SET_JSON unreadable; static catalog applies", {});
   }

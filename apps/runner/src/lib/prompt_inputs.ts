@@ -255,7 +255,7 @@ export const PROMPT_INPUTS: readonly PromptInput[] = [
   env("BOOP_SKILLS_JSON", ["prompt"], true, "loadConfig", "dispatch menu + panel"),
   env("BOOP_SKILL_QUOTA", ["prompt"], true, "loadConfig", "dispatch ceiling"),
   env("BOOP_SKILLS_TIER_MIN", ["prompt"], true, "loadConfig", "tenant tier gate"),
-	env("BOOP_PACKET_SET_JSON", ["prompt"], true, "loadConfig", "dispatch menu + packet set"),
+  env("BOOP_PACKET_SET_JSON", ["prompt"], true, "loadConfig", "bundle menu + packet set"),
   env("BOOP_DEFAULT_SKILL_SET_JSON", ["prompt"], true, "loadConfig", "default skill set"),
   env("BOOP_CUSTOM_SKILLS_JSON", ["prompt"], true, "loadConfig", "custom lens panel"),
   env("BOOP_PR_TYPE_EXPERTS_JSON", ["prompt"], true, "loadConfig", "per-type classifier panel"),

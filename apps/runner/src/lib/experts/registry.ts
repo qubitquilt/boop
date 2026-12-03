@@ -31,6 +31,12 @@
 // catalog rather than of a ranking: the bundles below come from
 // the generated bundle index, and an always-on bundle is
 // mandatory for every contract of the kinds it applies to.
+//
+// BOOP-1378 narrows that catalog per run: the receiver resolves the
+// concern bundles the tenant's tier may dispatch and the Job carries
+// them, and the registry binds them as the run's bundle menu. The
+// menu filters the bundle readers below; the skill menu (the tenant's
+// resolved skill set) is a different menu with a different owner.
 
 import {
   SKILL_INDEX,
@@ -87,14 +93,26 @@ function normalizeQuota(v: unknown): number | null {
 //
 // When the receiver resolved the packet set (BOOP_PACKET_SET_JSON:
 // {tenant_id, plan, packet_ceiling, bundles:[{name, skills,...}]})
-// the bundle menu the classifier ranks and the ceiling selectSkills
-// applies are DB-driven: tier-filtered, allow-listed, and capped by
-// the tier's packet_ceiling. The static catalog remains the fallback
-// shape for a runner without the env (local reviews, tests,
-// pre-292 receivers).
+// the BUNDLE menu is DB-driven: the concern bundles the tenant's tier
+// may dispatch. The static catalog remains the fallback shape for a
+// runner without the env (local reviews, tests, pre-292 receivers).
+//
+// Two menus, two owners. The bundle menu is the one the plan assigns
+// from and the one a packet dispatches under. The SKILL menu is the
+// tenant's resolved skill set (BOOP_SKILLS_JSON), and it is the one
+// the fallback's skill dispatch ranks. `configureResolvedSkills` owns
+// it; this module's packet-set binding must not touch it — the
+// packet set's skills are the bundle set's skills, not the tenant's
+// skill set, and binding them over the resolved skill set would
+// silently replace the tenant's menu with a subset of it.
 //
 // The ceiling is the per-review packet budget, not a cap on the set:
 // the plan picks the packets out of the set and stops at the ceiling.
+// The ceiling the plan applies is the Job's own BOOP_SKILL_QUOTA (the
+// tier's packet ceiling since #1370) — one number, read once, in
+// `range_partition.ts`'s `resolveCeiling`. The document's copy is
+// reported, never applied: a second source for the same number is
+// how a ceiling and its copy drift apart.
 
 export type ResolvedPacketSetDoc = {
   tenant_id: string;
@@ -107,50 +125,109 @@ export type ResolvedPacketSetDoc = {
   always_on: Array<string>;
 };
 
-// configureResolvedBundles binds BOOP_PACKET_SET_JSON into the
-// registry. Returns {ceiling, count} on success, null when raw is
-// absent (the fallback stays armed). A corrupt document is logged by
-// the caller and ignored — the run continues on the static catalog
-// rather than failing.
+// The bound bundle menu: the concern bundles the tenant's tier may
+// dispatch. Null when no packet set is bound — the static catalog is
+// the menu then.
+let boundBundleMenu: Set<string> | null = null;
+
+/**
+ * configureResolvedBundles binds BOOP_PACKET_SET_JSON into the
+ * registry as the run's bundle menu.
+ *
+ * The menu is the concern bundles the tenant's tier may dispatch. A
+ * bundle the set does not name cannot be assigned to a contract and
+ * cannot be dispatched; a bundle the runner's catalog does not have
+ * never reaches a packet.
+ *
+ * It binds ONE menu. The skill menu — the tenant's resolved skill
+ * set, which the fallback's dispatch reads — belongs to
+ * `configureResolvedSkills` and is left alone here.
+ *
+ * Returns {ceiling, count, plan} on success, null when raw is absent
+ * (the fallback stays armed). A corrupt document is logged by the
+ * caller and ignored — the run continues on the static catalog rather
+ * than failing.
+ */
 export function configureResolvedBundles(
   raw: string | null | undefined,
-): { ceiling: number; count: number } | null {
+): { ceiling: number; count: number; plan: string } | null {
   if (typeof raw !== "string" || raw.trim() === "") {
     // Unbinding (null/absent) restores the static catalog —
     // the local-review path and tests rely on the reset.
-    resolvedNames = null;
-    resolvedNamesInOrder = null;
-    resolvedCeiling = null;
+    boundBundleMenu = null;
     return null;
   }
   let doc: ResolvedPacketSetDoc;
   try {
     doc = JSON.parse(raw) as ResolvedPacketSetDoc;
   } catch {
+    // A document the runner cannot read leaves the static catalog,
+    // which is what the caller's log line says.
+    boundBundleMenu = null;
     return null;
   }
-  // Collect all skill names from all bundles into the resolved set.
-  // Always-on bundles' skills are mandatory; other bundles contribute
-  // their runnable skills.
-  const names = new Set<string>();
-  const namesInOrder: string[] = [];
-  const seen = new Set<string>();
-  for (const bundle of doc.bundles) {
-    for (const name of bundle.skills) {
-      if (!seen.has(name)) {
-        seen.add(name);
-        names.add(name);
-        namesInOrder.push(name);
-      }
-    }
+  // The menu is the bundle names. The document's per-bundle skill
+  // lists are the receiver's record of what the tenant may run; the
+  // skill menu is the tenant's resolved skill set, read elsewhere.
+  const bundles = Array.isArray(doc?.bundles) ? doc.bundles : null;
+  if (!bundles) {
+    // A document without a bundle list is not a packet set. The
+    // caller logs it and the run continues on the static catalog.
+    boundBundleMenu = null;
+    return null;
   }
-  // Always-on bundles' skills are always included even if somehow
-  // missed above, but the loop already covers all bundles.
-  const quota = doc.packet_ceiling;
-  resolvedNames = names;
-  resolvedNamesInOrder = namesInOrder;
-  resolvedCeiling = quota;
-  return { ceiling: quota, count: names.size };
+  const names = new Set<string>();
+  for (const bundle of bundles) {
+    const name = typeof bundle?.name === "string" ? bundle.name.trim() : "";
+    if (name !== "") names.add(name);
+  }
+  boundBundleMenu = names;
+  // The document's copy of the packet ceiling, for the boot log. The
+  // plan's ceiling is the Job's BOOP_SKILL_QUOTA.
+  const ceiling = normalizeQuota(doc?.packet_ceiling) ?? 0;
+  const plan = typeof doc?.plan === "string" ? doc.plan.trim() : "";
+  return { ceiling, count: names.size, plan };
+}
+
+/**
+ * resolvedBundleMenu is the bound bundle menu: the concern bundles
+ * the tenant's tier may dispatch, sorted by name. Null when no packet
+ * set is bound — the static catalog is the menu then.
+ *
+ * The boot log line and the run's status read it, so the run says
+ * which concerns it could choose from.
+ */
+export function resolvedBundleMenu(): readonly string[] | null {
+  if (boundBundleMenu === null) return null;
+  return [...boundBundleMenu].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+/**
+ * eligibleBundleCount is how many bundles the runner can actually
+ * dispatch: the bound menu's bundles the runner's catalog has, or the
+ * whole catalog when no menu is bound.
+ *
+ * Zero means a tenant whose tier buys no concern bundle at all. There
+ * is nothing to assign, so the review takes the fallback path rather
+ * than dispatching packets with no concern.
+ */
+export function eligibleBundleCount(): number {
+  if (boundBundleMenu === null) return BUNDLE_INDEX.length;
+  let count = 0;
+  for (const name of boundBundleMenu) {
+    if (BUNDLES[name]) count += 1;
+  }
+  return count;
+}
+
+/**
+ * inBundleMenu answers whether a bundle is in the bound menu.
+ *
+ * An unbound menu (no BOOP_PACKET_SET_JSON) admits every catalog
+ * bundle: the static catalog is the menu then.
+ */
+function inBundleMenu(name: string): boolean {
+  return boundBundleMenu === null || boundBundleMenu.has(name);
 }
 
 // configureResolvedSkills binds BOOP_SKILLS_JSON into the
@@ -345,8 +422,14 @@ export const BUNDLE_NAMES: readonly string[] = BUNDLE_INDEX.map((b) => b.name).s
 // bundlesForContractKind: the bundles that apply to one contract
 // kind, sorted by name. An unknown kind yields an empty list — the
 // plan has no bundle to assign.
+//
+// A bound menu narrows the list to the bundles the tenant's tier may
+// dispatch (BOOP-1378): a bundle the resolved set does not include
+// cannot be assigned to a contract.
 export function bundlesForContractKind(kind: string): string[] {
-  return BUNDLE_INDEX.filter((b) => appliesToContractKind(b, kind))
+  return BUNDLE_INDEX.filter(
+    (b) => appliesToContractKind(b, kind) && inBundleMenu(b.name),
+  )
     .map((b) => b.name)
     .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
@@ -355,8 +438,14 @@ export function bundlesForContractKind(kind: string): string[] {
 // bundles that apply to one contract kind. These are mandatory:
 // the plan cannot drop them, so the concern they carry cannot go
 // unrun the way a category lost a ranking used to.
+//
+// The bound menu applies here too (BOOP-1378): an always-on bundle
+// the tenant's tier excludes is not a bundle this run may dispatch.
 export function alwaysOnBundlesForContractKind(kind: string): string[] {
-  return BUNDLE_INDEX.filter((b) => b.alwaysOn && appliesToContractKind(b, kind))
+  return BUNDLE_INDEX.filter(
+    (b) =>
+      b.alwaysOn && appliesToContractKind(b, kind) && inBundleMenu(b.name),
+  )
     .map((b) => b.name)
     .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
@@ -376,9 +465,15 @@ function appliesToContractKind(bundle: BundleIndexEntry, kind: string): boolean 
 
 // bundleSkills: the skill names in a bundle, sorted. An unknown
 // bundle yields an empty list.
+//
+// A bundle outside the bound menu yields an empty list too
+// (BOOP-1378): a bundle the runner's catalog does not have cannot be
+// dispatched, and a bundle the tenant's tier excludes cannot be
+// dispatched either.
 export function bundleSkills(name: string): string[] {
   const bundle = BUNDLES[name];
-  return bundle ? [...bundle.skills].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)) : [];
+  if (!bundle || !inBundleMenu(name)) return [];
+  return [...bundle.skills].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
 /**
