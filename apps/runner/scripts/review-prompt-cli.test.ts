@@ -33,6 +33,15 @@ test("prompt CLI handles filters, artifacts, and errors without credentials", as
   for (const args of [["prompt"], ["prompt", "bad"], ["prompt", "org/repo#1", "--include", "posted"], ["prompt", "org/repo#1", "--include"], ["review", "org/repo#1", "--all"], ["prompt", "org/repo#1", "--unknown"]]) {
     assert.equal(run(...args).status, 2, args.join(" "));
   }
+  for (const [flag, ...values] of [
+    ["--model", "model"], ["--mode", "local"], ["--workdir", "/tmp/work"],
+    ["--rerun-full"], ["--rerun-partial"], ["--preview"], ["--no-tui"], ["--verbose"],
+  ] as const) {
+    const result = run("prompt", "org/repo#1", flag, ...values);
+    assert.equal(result.status, 2, flag);
+    assert.equal(result.stdout, "", flag);
+    assert.ok(result.stderr.includes(`${flag} is only valid for review`), result.stderr);
+  }
   assert.equal(run("prompt", "org/repo#2").status, 1);
   const mismatch = run("prompt", "org/repo#2", "--out", out);
   assert.equal(mismatch.status, 1);

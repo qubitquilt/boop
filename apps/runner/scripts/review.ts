@@ -287,6 +287,7 @@ export function parseArgs(argv: string[]): {
     help: false,
   };
   let promptFilterSpecified = false;
+  let reviewOnlyFlag: string | undefined;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--help" || a === "-h") {
@@ -294,10 +295,13 @@ export function parseArgs(argv: string[]): {
     } else if (a === "--version") {
       out.version = true;
     } else if (a === "--preview") {
+      reviewOnlyFlag ??= a;
       out.preview = true;
     } else if (a === "--no-tui") {
+      reviewOnlyFlag ??= a;
       out.noTui = true;
     } else if (a === "--verbose") {
+      reviewOnlyFlag ??= a;
       out.verbose = true;
     } else if (a === "--out") {
       out.outDir = argv[++i] || null;
@@ -315,10 +319,13 @@ export function parseArgs(argv: string[]): {
       }
       out.include = v;
     } else if (a === "--model") {
+      reviewOnlyFlag ??= a;
       out.model = argv[++i] || null;
     } else if (a === "--workdir") {
+      reviewOnlyFlag ??= a;
       out.workdir = argv[++i] || null;
     } else if (a === "--mode") {
+      reviewOnlyFlag ??= a;
       const v = argv[++i];
       if (v !== "local" && v !== "runner-clone") {
         console.error(`[review] unknown --mode '${v}'; expected 'local' or 'runner-clone'`);
@@ -326,6 +333,7 @@ export function parseArgs(argv: string[]): {
       }
       out.mode = v;
     } else if (a === "--rerun-full" || a === "--rerun-partial") {
+      reviewOnlyFlag ??= a;
       const v: RerunMode = a === "--rerun-full" ? "full" : "partial";
       if (out.rerun && out.rerun !== v) {
         console.error("[review] --rerun-full and --rerun-partial are mutually exclusive");
@@ -345,6 +353,10 @@ export function parseArgs(argv: string[]): {
   }
   if (promptFilterSpecified && out.command !== "prompt") {
     console.error("[review] --all and --include are only valid for prompt");
+    process.exit(2);
+  }
+  if (out.command === "prompt" && reviewOnlyFlag) {
+    console.error(`[review] ${reviewOnlyFlag} is only valid for review; prompt reads an existing artifact`);
     process.exit(2);
   }
   return out;
@@ -369,7 +381,7 @@ Prompt:
   --out <dir>      read this artifact directory instead of resolving the PR's
                    newest one under $BOOP_HOME
 
-Options:
+Review options:
   --model <id>     override the OpenRouter model (default: OPENROUTER_MODEL env or openrouter/auto)
   --mode <name>    clone behavior (default: local)
                      local        — script clones with \`gh auth\`; deps.cloneRepo is a no-op
@@ -386,6 +398,8 @@ Options:
                    call, no artifact, nothing posted.
   --no-tui         use plain stage output even in a terminal
   --verbose        keep the runner's raw JSON logs
+
+Global options:
   --version        print the local CLI version
   --help, -h       show this help
 
