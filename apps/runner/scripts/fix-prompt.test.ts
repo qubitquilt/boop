@@ -3,7 +3,7 @@ import test from "node:test";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { asFindings, loadLocalFixPrompt, renderLocalFixPrompt, resolveLatestArtifactDir, tldrFromSummary, verdictFromRunLog } from "./fix-prompt.ts";
+import { asFindings, loadLocalFixPrompt, renderLocalFixPrompt, resolveLatestArtifactDir, reviewWasIncomplete, tldrFromSummary, verdictFromRunLog } from "./fix-prompt.ts";
 import { reviewRunDirs } from "./paths.ts";
 
 const rows = [
@@ -46,6 +46,13 @@ test("summary and verdict use the existing local artifact formats", () => {
   assert.throws(() => asFindings([{ id: "bad" }], "posted"), /id and title required/);
 });
 
+test("incomplete rule handles both current and legacy artifacts", () => {
+  assert.equal(reviewWasIncomplete(true, true), true);
+  assert.equal(reviewWasIncomplete(false, false), true);
+  assert.equal(reviewWasIncomplete(false, true), false);
+  assert.equal(reviewWasIncomplete(undefined, undefined), false);
+});
+
 test("latest artifact selection works offline and loader fails closed on malformed ledger", async (t) => {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), "boop-prompt-"));
   t.after(() => fs.rm(home, { recursive: true, force: true }));
@@ -65,7 +72,30 @@ test("latest artifact selection works offline and loader fails closed on malform
   const result = await loadLocalFixPrompt(dir);
   assert.match(result.prompt, /Head: new/);
   assert.match(result.prompt, /Coverage: 2 of 3 findings/);
+  // Missing optional files are supported, but a read error must not
+  // silently remove the summary or verdict from a successful prompt.
+  for (const filename of ["summary.md", "run.jsonl"]) {
+    const file = path.join(dir, filename);
+    await fs.mkdir(file);
+    await assert.rejects(loadLocalFixPrompt(dir), { code: "EISDIR" });
+    await fs.rmdir(file);
+  }
   await fs.writeFile(path.join(dir, "findings.json"), JSON.stringify({ posted: [{ id: "bad" }], rejected: [] }));
   await assert.rejects(loadLocalFixPrompt(dir), /invalid finding row/);
   await assert.rejects(resolveLatestArtifactDir({ owner: "org", repo: "repo", number: 9 }, { BOOP_HOME: home }), /no local reviews found/);
+  const wrongDir = path.join(home, "reviews", "org-repo", "9");
+  await fs.writeFile(wrongDir, "not a directory");
+  await assert.rejects(resolveLatestArtifactDir({ owner: "org", repo: "repo", number: 9 }, env), { code: "ENOTDIR" });
+  // A corrupt candidate cannot be ignored in favor of an older run.
+  const manifest = path.join(dir, "artifact.manifest.json");
+  await fs.writeFile(manifest, "{bad json");
+  await assert.rejects(resolveLatestArtifactDir(pr, env), /invalid JSON.*artifact\.manifest\.json/);
+  await fs.writeFile(manifest, "{}");
+  await assert.rejects(resolveLatestArtifactDir(pr, env), /invalid local review artifact manifest/);
+  await fs.rm(manifest);
+  await fs.mkdir(manifest);
+  await assert.rejects(resolveLatestArtifactDir(pr, env), { code: "EISDIR" });
+  // An absent manifest is a partially written run, not a read error.
+  await fs.rmdir(manifest);
+  assert.equal(await resolveLatestArtifactDir(pr, env), oldDir);
 });

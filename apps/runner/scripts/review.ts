@@ -370,10 +370,9 @@ const HELP = `Usage: boop-local review <PR_URL_or_owner/repo#N> [options]
 The legacy boop-review command and positional review syntax remain supported.
 
 Prompt:
-  prompt           print the agent fix prompt for the newest local review of
-                   the PR (the artifact's fix-prompt.md), ready to paste to a
-                   coding agent or pipe to a file. No gh call or OpenRouter
-                   key needed.
+  prompt           re-render the agent fix prompt from the newest local review
+                   artifact, ready to paste to a coding agent or pipe to a file.
+                   No gh call or OpenRouter key needed.
   --include <set>  actionable (default): findings that survived the kill
                    filter and the validator. all: also the rejected rows,
                    labeled with their drop reason, in a context-only section.
@@ -456,11 +455,6 @@ async function main(overrides: LocalRunOverrides = {}) {
   // call, no OpenRouter key, no skill catalog. It runs before every
   // preflight the review path needs.
   if (args.command === "prompt") {
-    if (!args.prArg && !args.outDir) {
-      console.error("[review] usage: boop-local prompt (<PR_URL_or_owner/repo#N> | --out <dir>) [--all | --include actionable|all]");
-      process.exitCode = 2;
-      return;
-    }
     const pr = args.prArg ? parsePR(args.prArg) : null;
     if (args.prArg && !pr) {
       console.error(`[review] unrecognized PR reference: ${args.prArg}`);
@@ -474,12 +468,12 @@ async function main(overrides: LocalRunOverrides = {}) {
         outDir = await resolveLatestArtifactDir(pr);
       } catch (err) {
         console.error(`[review] ${err instanceof Error ? err.message : String(err)}`);
-        console.error(`[review] run 'boop-local review ${args.prArg}' first, or pass --out <artifact dir>`);
         process.exitCode = 1;
         return;
       }
     }
     if (!outDir) {
+      console.error("[review] usage: boop-local prompt (<PR_URL_or_owner/repo#N> | --out <dir>) [--all | --include actionable|all]");
       process.exitCode = 2;
       return;
     }

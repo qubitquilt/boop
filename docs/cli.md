@@ -99,7 +99,9 @@ boop-local prompt --out /path/to/output
 The command works offline, including with existing artifacts. It shows the
 reviewed head SHA, which may differ from the current PR head. The default
 includes actionable findings; `--all` (or `--include all`) adds rejected candidates as
-context only. Nothing is posted to GitHub.
+context only. Unreadable files and corrupt manifests fail the command
+instead of silently omitting context or selecting an older review. Use
+`--out` to select a known artifact directly. Nothing is posted to GitHub.
 
 ## Connecting to a receiver
 

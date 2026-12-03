@@ -74,6 +74,7 @@ import {
   FIX_PROMPT_FILENAME,
   asFindings,
   renderLocalFixPrompt,
+  reviewWasIncomplete,
   tldrFromSummary,
   verdictFromRunLog,
 } from "./fix-prompt.ts";
@@ -516,7 +517,7 @@ export async function writeArtifact(
       include: "actionable",
       verdict: verdictFromRunLog(meta.runLog ?? []),
       narrative: tldrFromSummary(summaryMarkdown),
-      incomplete: meta.parseFailed || !recorder.summary,
+      incomplete: reviewWasIncomplete(meta.parseFailed, !!recorder.summary),
       findings: [
         ...asFindings(findingsPosted, "posted"),
         ...asFindings(findingsRejected, "rejected"),

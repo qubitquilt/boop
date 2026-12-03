@@ -30,7 +30,10 @@ test("prompt CLI handles filters, artifacts, and errors without credentials", as
   assert.match(all.stdout, /ID: dropped/);
   assert.equal(all.stdout, run("prompt", "--out", out, "--include", "all").stdout);
   assert.match(run("prompt", "org/repo#1").stdout, /Coverage: 1 of 2 findings/);
-  for (const args of [["prompt"], ["prompt", "bad"], ["prompt", "org/repo#1", "--include", "posted"], ["prompt", "org/repo#1", "--include"], ["review", "org/repo#1", "--all"], ["prompt", "org/repo#1", "--unknown"]]) {
+  const missingInput = run("prompt");
+  assert.equal(missingInput.status, 2);
+  assert.match(missingInput.stderr, /usage: boop-local prompt/);
+  for (const args of [["prompt", "bad"], ["prompt", "org/repo#1", "--include", "posted"], ["prompt", "org/repo#1", "--include"], ["review", "org/repo#1", "--all"], ["prompt", "org/repo#1", "--unknown"]]) {
     assert.equal(run(...args).status, 2, args.join(" "));
   }
   for (const [flag, ...values] of [
@@ -46,4 +49,15 @@ test("prompt CLI handles filters, artifacts, and errors without credentials", as
   const mismatch = run("prompt", "org/repo#2", "--out", out);
   assert.equal(mismatch.status, 1);
   assert.match(mismatch.stderr, /artifact is for org\/repo#1, not org\/repo#2/);
+  await fs.mkdir(path.join(out, "summary.md"));
+  const unreadable = run("prompt", "--out", out);
+  assert.equal(unreadable.status, 1);
+  assert.equal(unreadable.stdout, "");
+  assert.match(unreadable.stderr, /EISDIR/);
+  await fs.rmdir(path.join(out, "summary.md"));
+  await fs.writeFile(path.join(out, "artifact.manifest.json"), "{bad");
+  const corrupt = run("prompt", "org/repo#1");
+  assert.equal(corrupt.status, 1);
+  assert.match(corrupt.stderr, /invalid JSON.*artifact\.manifest\.json/);
+  assert.doesNotMatch(corrupt.stderr, /run .* first/);
 });

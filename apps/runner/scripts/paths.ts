@@ -69,6 +69,13 @@ export function reviewPRDir(
   return path.join(boopHome(env, home), "reviews", `${ref.owner}-${ref.repo}`, String(ref.number));
 }
 
+export const REVIEW_META_DIRNAME = "meta";
+
+// Derive the output dir from the findings-ledger layout shared by readers and writers.
+export function reviewRunOutputDir(prDir: string, runDirName: string): string {
+  return path.dirname(findingsLedgerPath(prDir, runDirName));
+}
+
 // Resolve the stable per-PR run directories:
 //   <home>/reviews/<org>-<repo>/<pr#>/<sha>/{workdir,output}
 export function reviewRunDirs(
@@ -78,19 +85,14 @@ export function reviewRunDirs(
 ): ReviewRunDirs {
   const homeDir = boopHome(env, home);
   const prDir = reviewPRDir(ref, env, home);
-  // The output dir is derived from the findings-ledger layout
-  // (<prDir>/<sha>/output/findings.json) so the on-disk contract
-  // the prior-findings seeder reads has a single owner — a layout
-  // move updates the writer and reader together (2026-09-16
-  // review, F3).
-  const output = path.dirname(findingsLedgerPath(prDir, ref.headSha));
+  const output = reviewRunOutputDir(prDir, ref.headSha);
   const runDir = path.dirname(output);
   return {
     home: homeDir,
     runDir,
     workdir: path.join(runDir, "workdir"),
     output,
-    metaDir: path.join(prDir, "meta"),
+    metaDir: path.join(prDir, REVIEW_META_DIRNAME),
   };
 }
 

@@ -31,7 +31,7 @@ import path from "node:path";
 import { untrustedDelimiters, wrapUntrusted } from "../src/lib/prompt_parts.ts";
 import { SEVERITY_ORDER } from "../src/types.ts";
 import { MERGE_SIGNAL_DERIVED } from "../src/lib/review-log-events.ts";
-import { reviewPRDir, reviewRunDirs } from "./paths.ts";
+import { REVIEW_META_DIRNAME, reviewPRDir, reviewRunOutputDir } from "./paths.ts";
 
 export const FIX_PROMPT_FILENAME = "fix-prompt.md";
 
@@ -210,7 +210,10 @@ export function asFindings(value: unknown, source: "posted" | "rejected"): Local
     if (typeof r.id !== "string" || !r.id || typeof r.title !== "string") {
       throw new Error("invalid finding row: id and title required");
     }
-    const rejected = source === "rejected" || r.validatorVerdict === "rejected" || typeof r.rejected_reason === "string";
+    // Legacy posted rows can still carry rejection evidence. Being in
+    // the posted array does not override the pipeline's decision.
+    const rejectedByPipeline = r.validatorVerdict === "rejected" || typeof r.rejected_reason === "string";
+    const rejected = source === "rejected" || rejectedByPipeline;
     const dropReason =
       str(r.rejected_reason) || str(r.validatorReason) ||
       (rejected ? "rejected (no reason recorded)" : "");
@@ -231,7 +234,30 @@ export function asFindings(value: unknown, source: "posted" | "rejected"): Local
 }
 
 async function readJson(file: string): Promise<unknown> {
-  return JSON.parse(await fs.readFile(file, "utf8")) as unknown;
+  const text = await fs.readFile(file, "utf8");
+  try {
+    return JSON.parse(text) as unknown;
+  } catch (err) {
+    throw new Error(`invalid JSON in ${file}`, { cause: err });
+  }
+}
+
+function isMissing(err: unknown): boolean {
+  return typeof err === "object" && err !== null && "code" in err && err.code === "ENOENT";
+}
+
+async function readOptionalText(file: string): Promise<string> {
+  try {
+    return await fs.readFile(file, "utf8");
+  } catch (err) {
+    if (isMissing(err)) return "";
+    throw err;
+  }
+}
+
+// Missing legacy totals are not evidence of a failed review.
+export function reviewWasIncomplete(parseFailed: unknown, summaryPosted: unknown): boolean {
+  return parseFailed === true || summaryPosted === false;
 }
 
 // loadLocalFixPrompt renders the prompt for one artifact directory.
@@ -264,12 +290,8 @@ export async function loadLocalFixPrompt(
     throw new Error(`artifact is for ${pr.owner}/${pr.repo}#${pr.number}, not ${expectedPR.owner}/${expectedPR.repo}#${expectedPR.number}`);
   }
 
-  const summary = await fs
-    .readFile(path.join(outDir, "summary.md"), "utf8")
-    .catch(() => "");
-  const runLog = await fs
-    .readFile(path.join(outDir, "run.jsonl"), "utf8")
-    .catch(() => "");
+  const summary = await readOptionalText(path.join(outDir, "summary.md"));
+  const runLog = await readOptionalText(path.join(outDir, "run.jsonl"));
 
   // Both arrays always ride in: the renderer applies the include
   // filter, so the coverage counts describe the whole ledger under
@@ -288,7 +310,7 @@ export async function loadLocalFixPrompt(
     include,
     verdict: verdictFromRunLog(runLog.split("\n")),
     narrative: tldrFromSummary(summary),
-    incomplete: manifest.totals?.parseFailed === true || manifest.totals?.summaryPosted === false,
+    incomplete: reviewWasIncomplete(manifest.totals?.parseFailed, manifest.totals?.summaryPosted),
     findings,
   });
 }
@@ -308,29 +330,35 @@ export async function resolveLatestArtifactDir(
   let entries;
   try {
     entries = await fs.readdir(prDir, { withFileTypes: true });
-  } catch {
+  } catch (err) {
+    if (!isMissing(err)) throw err;
     throw new Error(
       `no local reviews found for ${pr.owner}/${pr.repo}#${pr.number} under ${prDir}`,
+      { cause: err },
     );
   }
   let best: { dir: string; finishedAt: number } | null = null;
   for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
-    const dir = reviewRunDirs({ ...pr, headSha: entry.name }, env).output;
+    if (!entry.isDirectory() || entry.name === REVIEW_META_DIRNAME) continue;
+    const dir = reviewRunOutputDir(prDir, entry.name);
+    const manifestPath = path.join(dir, "artifact.manifest.json");
     try {
-      const manifest = (await readJson(
-        path.join(dir, "artifact.manifest.json"),
-      )) as ManifestShape;
-      const finishedAt = Date.parse(str(manifest.run?.finishedAt));
+      const manifest = (await readJson(manifestPath)) as ManifestShape;
+      const finishedAt = Date.parse(str(manifest?.run?.finishedAt));
+      if (!Number.isFinite(finishedAt) || !str(manifest?.pr?.owner) || !str(manifest?.pr?.repo) ||
+          typeof manifest?.pr?.number !== "number") {
+        throw new Error(`invalid local review artifact manifest: ${manifestPath}`);
+      }
       if (
-        !Number.isFinite(finishedAt) ||
-        str(manifest.pr?.owner).toLowerCase() !== pr.owner.toLowerCase() ||
-        str(manifest.pr?.repo).toLowerCase() !== pr.repo.toLowerCase() ||
-        manifest.pr?.number !== pr.number
+        str(manifest.pr.owner).toLowerCase() !== pr.owner.toLowerCase() ||
+        str(manifest.pr.repo).toLowerCase() !== pr.repo.toLowerCase() ||
+        manifest.pr.number !== pr.number
       ) continue;
       if (!best || finishedAt > best.finishedAt) best = { dir, finishedAt };
-    } catch {
+    } catch (err) {
       // A run dir without a manifest is not a finished review.
+      // Other failures must not silently select an older artifact.
+      if (!isMissing(err)) throw err;
     }
   }
   if (!best) {
