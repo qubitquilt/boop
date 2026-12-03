@@ -214,7 +214,20 @@ export function buildBundles(
 // The runner's catalog is TypeScript, so its fields are camelCase;
 // the receiver's seed (renderBundleSeed) keeps the snake_case the
 // Go structs read.
-export function renderBundleIndex(bundles: readonly BundleDefinition[]): string {
+//
+// The contract-kind vocabulary travels with the index. The YAML is
+// the source of truth for the closed set of contract kinds, and the
+// runner's code needs that set as a TYPE: a contract card names one
+// kind, and the assignment (a later ticket) matches a card against
+// the bundles that apply to that kind. A hand-written union beside
+// the catalog would be a second copy of a closed vocabulary, so the
+// index carries the list as a const tuple and derives the union from
+// it — one source of truth, and the type follows it.
+export function renderBundleIndex(
+  vocabulary: readonly string[],
+  bundles: readonly BundleDefinition[],
+): string {
+  const kinds = vocabulary.map((kind) => JSON.stringify(kind)).join(", ");
   const entries = bundles
     .map(
       (b) =>
@@ -225,11 +238,15 @@ export function renderBundleIndex(bundles: readonly BundleDefinition[]): string 
 // Source of truth: apps/k8s/base/runner-config/skills/boop/review/_bundles.yaml
 // Regenerate: cd apps/runner && bun scripts/gen-skill-index.ts
 
+export const CONTRACT_KINDS = [${kinds}] as const;
+
+export type ContractKind = (typeof CONTRACT_KINDS)[number];
+
 export type BundleIndexEntry = {
   name: string;
   questionKind: string;
   description: string;
-  contractKinds: string[];
+  contractKinds: ContractKind[];
   alwaysOn: boolean;
   skills: string[];
 };

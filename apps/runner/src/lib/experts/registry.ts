@@ -276,7 +276,7 @@ export const BUNDLE_NAMES: readonly string[] = BUNDLE_INDEX.map((b) => b.name).s
 // kind, sorted by name. An unknown kind yields an empty list — the
 // plan has no bundle to assign.
 export function bundlesForContractKind(kind: string): string[] {
-  return BUNDLE_INDEX.filter((b) => b.contractKinds.includes(kind))
+  return BUNDLE_INDEX.filter((b) => appliesToContractKind(b, kind))
     .map((b) => b.name)
     .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
@@ -286,9 +286,22 @@ export function bundlesForContractKind(kind: string): string[] {
 // the plan cannot drop them, so the concern they carry cannot go
 // unrun the way a category lost a ranking used to.
 export function alwaysOnBundlesForContractKind(kind: string): string[] {
-  return BUNDLE_INDEX.filter((b) => b.alwaysOn && b.contractKinds.includes(kind))
+  return BUNDLE_INDEX.filter((b) => b.alwaysOn && appliesToContractKind(b, kind))
     .map((b) => b.name)
     .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+// appliesToContractKind answers whether a bundle applies to a kind.
+//
+// The kind is a plain string here, not the catalog's `ContractKind`:
+// the registry answers for whatever kind it is asked about, and a
+// kind outside the vocabulary has no bundle — an empty list, which is
+// the answer the plan's fallback needs. The bundle's own kinds are
+// the catalog's closed vocabulary, and the widening assignment below
+// is what lets a string be compared against them.
+function appliesToContractKind(bundle: BundleIndexEntry, kind: string): boolean {
+  const kinds: readonly string[] = bundle.contractKinds;
+  return kinds.includes(kind);
 }
 
 // bundleSkills: the skill names in a bundle, sorted. An unknown

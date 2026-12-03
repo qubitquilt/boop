@@ -60,6 +60,10 @@ import {
 import { defaultClassify } from "./classify.ts";
 import { untrustedDelimiters } from "./prompt_parts.ts";
 import { withStreamSink } from "./streams.ts";
+import { changedLineRanges } from "./git.ts";
+import {
+  runContractSurvey as defaultRunContractSurvey,
+} from "./contract_survey.ts";
 import {
   FLAG_CODE_GRAPH,
   FLAG_LANGUAGE_RULES,
@@ -725,6 +729,72 @@ export async function walkthroughSubStage(ctx: Ctx, deps: Deps, overrides: Overr
     chars: (walkthrough || "").length,
     isPlaceholder: startsWithPlaceholderSentinel(walkthrough),
     changedPaths: changedPaths.length,
+  });
+}
+
+// --- contract survey sub-stage (BOOP-1371) ---------------------------
+//
+// A packet is scoped to a contract, so something has to name the
+// contracts a change touches. This stage is that something: one
+// tool-enabled model call that reads the diff and returns contract
+// cards.
+//
+// The stage is NOT on the review's path yet. It is not in the
+// compiled stage table (workflow.ts) and not in the workflow
+// definition (workflows/pr-review.yaml), because the table is the
+// executor registry: a stage in it runs on every review, and this
+// stage costs a model call. The cutover (#1377) puts it there.
+//
+// Until then the stage is here, beside the other sub-stage bodies, so
+// it exists and is testable: its own test drives it directly.
+//
+// Fail-open by contract. A survey that cannot be made, a reply that
+// cannot be parsed, and a card whose references do not resolve all
+// leave the caller with no cards. The caller falls back; the run does
+// not fail.
+
+export async function surveySubStage(
+  ctx: Ctx,
+  deps: Deps,
+  overrides: Overrides,
+  state: State,
+): Promise<void> {
+  const repoDir = repoDirFor(ctx, deps);
+  // The same scope every other consumer reads, resolved through the
+  // same memoized resolver: a stage that derived a range of its own
+  // would survey a different diff than the review.
+  const scope = await scopeForRun(ctx, scopeDepsFrom(deps, ctx));
+  if (!repoDir || !scope) {
+    deps.log("survey", "no review scope; the survey produced no cards", {});
+    state.contractCards = [];
+    return;
+  }
+  // The changed line ranges are the runner's answer to "which lines
+  // changed", read from git over the scope's range.
+  const ranges = await changedLineRanges(deps.execFile, repoDir, scope.range);
+  const gen = overrides.runContractSurvey || defaultRunContractSurvey;
+  let result;
+  try {
+    result = await gen(ctx, deps, {
+      changedFiles: scope.changedFiles,
+      ranges,
+    });
+  } catch (err) {
+    // Fail-open: the survey is an enhancement, never a gate. The
+    // reason is logged so an operator can tell an empty survey from
+    // a survey that never ran.
+    deps.errlog("survey", "the survey failed; no cards", {
+      err: String(err instanceof Error ? err.message : err),
+    });
+    state.contractCards = [];
+    return;
+  }
+  state.contractCards = result.cards;
+  state.contractSurveyTelemetry = result.telemetry;
+  deps.log("survey", "the survey named the contracts the change touches", {
+    cards: result.cards.length,
+    rejected: result.rejected.length,
+    ranges: ranges.size,
   });
 }
 

@@ -295,6 +295,7 @@ type DerivedBundle = {
 
 function deriveBundles(): DerivedBundle[] {
   const doc = parseYaml(readFileSync(BUNDLES_YAML, "utf8")) as {
+    contract_kinds?: string[];
     bundles?: Array<{
       name?: string;
       question_kind?: string;
@@ -316,7 +317,20 @@ function deriveBundles(): DerivedBundle[] {
     .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 }
 
+// deriveContractKinds re-reads the catalog's closed contract-kind
+// vocabulary. The runner's bundle index carries it as a const tuple
+// so the runner's code has the vocabulary as a type; a vocabulary
+// edit without a regeneration would leave the type and the catalog
+// on different sets.
+function deriveContractKinds(): string[] {
+  const doc = parseYaml(readFileSync(BUNDLES_YAML, "utf8")) as {
+    contract_kinds?: string[];
+  };
+  return doc.contract_kinds ?? [];
+}
+
 function deriveBundleIndexTs(bundles: DerivedBundle[]): string {
+  const kinds = deriveContractKinds().map((kind) => JSON.stringify(kind)).join(", ");
   const entries = bundles
     .map(
       (b) =>
@@ -327,11 +341,15 @@ function deriveBundleIndexTs(bundles: DerivedBundle[]): string {
 // Source of truth: apps/k8s/base/runner-config/skills/boop/review/_bundles.yaml
 // Regenerate: cd apps/runner && bun scripts/gen-skill-index.ts
 
+export const CONTRACT_KINDS = [${kinds}] as const;
+
+export type ContractKind = (typeof CONTRACT_KINDS)[number];
+
 export type BundleIndexEntry = {
   name: string;
   questionKind: string;
   description: string;
-  contractKinds: string[];
+  contractKinds: ContractKind[];
   alwaysOn: boolean;
   skills: string[];
 };

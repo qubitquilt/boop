@@ -357,8 +357,13 @@ console.log(
 // --- BOOP-1369: the concern bundles ------------------------
 
 // The bundle definitions were checked against the skill catalog
-// above; this writes the two artifacts they produce.
-writeFileSync(BUNDLE_INDEX_OUT, renderBundleIndex(bundles));
+// above; this writes the two artifacts they produce. The index
+// carries the contract-kind vocabulary with them, so the runner's
+// code has the closed set as a type and not as a second copy of it.
+writeFileSync(
+  BUNDLE_INDEX_OUT,
+  renderBundleIndex(bundleCatalog.contractKinds, bundles),
+);
 writeFileSync(BUNDLE_SEED_OUT, renderBundleSeed(bundles));
 console.log(
   `wrote bundle_index.gen.ts and bundle_seed.json (${bundles.length} bundles: ${bundles.filter((b) => b.alwaysOn).length} always-on)`,

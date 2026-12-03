@@ -22,6 +22,66 @@
  *    without a separate type.
  */
 
+import type { ContractKind } from "./lib/experts/bundle_index.gen.ts";
+
+export type { ContractKind };
+
+// --- Contract cards (BOOP-1371) ---------------------------------------
+
+/**
+ * ContractRange is one changed line range a contract card owns.
+ *
+ * The line numbers are the new-side numbers git reports for the
+ * review's range, the same numbers `changedLineRanges` returns. The
+ * runner owns them: a card names the files a contract lives in, and
+ * the runner reads the ranges from git. A model that named its own
+ * line numbers would put a hallucination in every packet's scope,
+ * and the survey is the one place a wrong line number travels
+ * furthest.
+ */
+export type ContractRange = {
+  /** The repository-relative path the range is in. */
+  path: string;
+  /** The first changed line (new side). */
+  start: number;
+  /** The last changed line (new side). */
+  end: number;
+};
+
+/**
+ * ContractCard is one contract the change touches.
+ *
+ * A packet is scoped to a contract, so the cards are the input to
+ * that partition: the survey names the contracts, the assignment
+ * picks a concern bundle per contract, and the partition gives every
+ * changed range to exactly one packet.
+ *
+ * Every field is the survey's answer except the ranges, which are
+ * the runner's (see ContractRange). The guard
+ * (`walkthrough_verify.ts`) checks that every file and symbol a card
+ * names resolves in the clone; a card that names a missing one is
+ * rejected before the card set reaches the caller.
+ */
+export type ContractCard = {
+  /** The contract's name, in the repository's own words. */
+  contract: string;
+  /** The contract's kind, from the catalog's closed vocabulary. */
+  kind: ContractKind;
+  /** The changed files the contract lives in. */
+  files: string[];
+  /**
+   * The callers of the contract, as `path::symbol`. A caller with no
+   * path is kept: the guard cannot check a symbol it cannot place.
+   */
+  callers: string[];
+  /** The user-visible workflow the contract belongs to. */
+  workflow: string;
+  /** One line on what changed in the contract. */
+  change: string;
+  /** The changed line ranges the card owns. */
+  ranges: ContractRange[];
+};
+
 // --- Ctx ----------------------------------------------------------------
 
 // DedupeRecordEntry: one canonical finding the narrator merged
@@ -711,6 +771,14 @@ export type State = {
   walkthrough?: string;
   walkthroughTelemetry?: Telemetry | null;
 
+  // BOOP-1371: the contract cards the survey produced. Populated
+  // by the survey sub-stage; absent when the survey did not run or
+  // produced nothing. The cards are the input to the packet
+  // partition (a later ticket), and an empty set is a normal
+  // outcome: the caller falls back to the chunk partition.
+  contractCards?: ContractCard[];
+  contractSurveyTelemetry?: Telemetry | null;
+
   // PR grounding narrative (BOOP-PR-META). Populated by the
   // pr-narrative sub-stage: the narrative text plus the head
   // SHA it was authored/amended against. When authoredAgainstSha
@@ -1239,6 +1307,17 @@ export type Overrides = {
     ctx: Ctx,
     deps: Deps,
   ) => Promise<{ walkthrough: string; telemetry: Telemetry | null }>;
+  // BOOP-1371: the contract survey's test seam. Tests inject a stub
+  // so they can drive the survey sub-stage without an LLM call. The
+  // seam covers the whole survey — prompt, call, parse, and the
+  // reference guard — because the behavior under test is what the
+  // stage hands the caller: cards whose references resolve, or an
+  // empty set.
+  runContractSurvey?: (
+    ctx: Ctx,
+    deps: Deps,
+    input: import("./lib/contract_survey.ts").SurveyInput,
+  ) => Promise<import("./lib/contract_survey.ts").SurveyResult>;
   cleanupPriorReview?: (
     token: string,
     ctx: Ctx,
