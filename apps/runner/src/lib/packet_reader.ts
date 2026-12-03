@@ -38,8 +38,9 @@ import { renderRuleBlock, selectRuleBindings } from "./rules/rules.ts";
 import { buildAgentTools, toolsAvailable } from "./tools.ts";
 import { normalizeSeverity, readSkillBody, runExperts } from "./experts.ts";
 import {
-  BUNDLES,
+  DEFAULT_BUNDLE_QUESTION,
   SHARED_CONTRACT_MOUNT,
+  bundleQuestion,
   bundleSkills,
   skillFile,
 } from "./experts/registry.ts";
@@ -315,22 +316,22 @@ function renderContractCards(cards: ContractCard[]): string[] {
  * question kind a bundle's skills answer, and the packet answers that
  * question over its own scope. A packet with no bundle falls back to
  * the generic review question.
+ *
+ * The bundle's question is read through the registry's one owner
+ * (`bundleQuestion`), so the packet's prompt and the orchestrator's
+ * judgment (#1375) ask the same thing.
  */
 function renderQuestion(packet: Packet): string {
   const primary = packet.bundles[0];
-  const bundle = primary ? BUNDLES[primary] : undefined;
-  if (!bundle) {
+  const question = primary ? bundleQuestion(primary) : null;
+  if (!question) {
     return [
-      "Review the contracts and the ranges below for defects.",
+      DEFAULT_BUNDLE_QUESTION,
       "",
       "Report what you find. Do not re-state what the change does.",
     ].join("\n");
   }
-  return [
-    bundle.description,
-    "",
-    `The concern bundle \`${primary}\` answers this question (question kind: \`${bundle.questionKind}\`).`,
-  ].join("\n");
+  return question;
 }
 
 /**

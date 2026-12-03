@@ -1141,6 +1141,7 @@ apps/runner/
 │       ├── bundle_assignment.ts    # BOOP-1372 the assignment: one Decisions request, one choice question per contract, over the bundle catalog
 │       ├── range_partition.ts      # BOOP-1373 the plan builder: every changed range to exactly one packet, coverage as set equality
 │       ├── packet_reader.ts        # BOOP-1374 the packet: its own prompt, its own ranges, a typed answer
+│       ├── answer_orchestrator.ts  # BOOP-1375 the orchestrator: one call over the plan and every answer (dedupe, inline/summary, drops with reasons, follow-ups, coverage)
 │       ├── init_mode.ts            # BOOP-14 tenant-repo onboarding init Job (clone + LFS into the PVC)
 │       ├── workflow.ts             # macro + sub-workflow executor (STAGES, REVIEW_SUB_STAGES, withRetry)
 │       ├── workflow_status.ts      # checklist row mapping + stage-completion verdict

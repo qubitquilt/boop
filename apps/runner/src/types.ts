@@ -343,6 +343,178 @@ export type PacketResult = {
   telemetry: LensTelemetry | null;
 };
 
+// --- The answer orchestrator (BOOP-1375) ---------------------------------
+//
+// The packets answer; something has to read the answers. The
+// orchestrator is that reader: one call that takes the plan and every
+// packet's answer and returns the review's decisions.
+//
+// The asymmetry the repo already states governs here too: keeping a
+// wrong comment costs the author a few seconds, dropping a right one
+// destroys a finding silently. So a finding the orchestrator cannot
+// judge is KEPT, and every drop carries a recorded reason.
+
+/**
+ * OrchestratorAction is where one finding goes.
+ *
+ * - "inline": the finding becomes a line-specific comment.
+ * - "summary": the finding stays in the summary table.
+ * - "drop": the finding does not reach the review, and the drop carries
+ *   a reason.
+ *
+ * This is the review's placement, not a verdict: the verdict that
+ * decides it is the shared one (`OrchestratorVerdict`).
+ */
+export type OrchestratorAction = "inline" | "summary" | "drop";
+
+/**
+ * OrchestratorVerdict is the verdict vocabulary the orchestrator uses
+ * for its drops.
+ *
+ * It is the validator's vocabulary, unchanged: `confirmed`, `rejected`,
+ * `revised`. The orchestrator does not invent a parallel one — a
+ * rejection is a rejection wherever it happens, and the retrospective
+ * reads both the same way.
+ */
+export type OrchestratorVerdict = FindingVerdict["verdict"];
+
+/**
+ * OrchestratorDecision is one finding's decision: what was decided, why,
+ * and the question it was judged against.
+ *
+ * The question is the concern bundle's question — the catalog's
+ * `questionKind` and its description. It rides on the decision so the
+ * decision API (#1376) can ask a finding the question its packet was
+ * asked, without re-deriving which packet produced it.
+ */
+export type OrchestratorDecision = {
+  /** The finding's id, as the packet minted it. */
+  id: string;
+  /** The 0-based index of the packet that produced the finding. */
+  packet: number;
+  /** The concern bundle the finding was reviewed under. */
+  bundle: string;
+  /** The question the finding was judged against. */
+  question: string;
+  /**
+   * The verdict, from the shared vocabulary. A finding the orchestrator
+   * could not judge carries the fail-forward verdict ("confirmed"): it
+   * stands, because nobody proved otherwise.
+   */
+  verdict: OrchestratorVerdict;
+  /** The severity the finding carries after the orchestrator's read. */
+  severity: Severity;
+  /** Where the finding goes. */
+  action: OrchestratorAction;
+  /** Why. Empty when the model judged the finding without a reason. */
+  reason: string;
+  /**
+   * True when the orchestrator could not judge the finding and kept it:
+   * no answer, an answer outside the vocabulary, or a rejection that
+   * carried no reason. The finding stays in the review and the reason
+   * says why it was not dropped.
+   */
+  unjudged: boolean;
+};
+
+/**
+ * OrchestratorDrop is one finding the orchestrator dropped, with the
+ * reason.
+ *
+ * Every drop carries a reason: a drop without one is not a drop, it is
+ * a finding the orchestrator could not judge, and those are kept.
+ *
+ * The drop does NOT enter the rejected ledger (`state.rejectedFindings`):
+ * that ledger's `reject_stage` vocabulary is closed and the receiver
+ * mirrors it, and the orchestrator's drops are their own kind of
+ * death. They ride on the orchestrator's result until the cutover
+ * (#1377) decides where they belong.
+ */
+export type OrchestratorDrop = {
+  /** The finding that was dropped. */
+  finding: Finding;
+  /** Why it was dropped. Never empty. */
+  reason: string;
+  /**
+   * Which rule dropped it. The coarse bucket; the reason says why.
+   *
+   * - "duplicate": another packet reported the same finding.
+   * - "rejected": the adjudication rejected it.
+   */
+  cause: "duplicate" | "rejected";
+};
+
+/**
+ * FollowUpPacket is one bounded follow-up a packet's unverified concern
+ * asked for.
+ *
+ * It is a work item, not prose: the kind says what kind of follow-up
+ * it needs, the question says what was asked, the path and line say
+ * where, and `needed` says what would answer it.
+ */
+export type FollowUpPacket = {
+  /** The follow-up's own index, in the order the concerns were read. */
+  index: number;
+  /** The 0-based index of the packet that raised the concern. */
+  source: number;
+  /** Why the packet could not settle the concern. */
+  kind: UnverifiedKind;
+  /** The question the packet could not answer. */
+  question: string;
+  /** The path the concern is about, when the packet named one. */
+  path?: string;
+  /** The line the concern is about, when the packet named one. */
+  line?: number;
+  /** What would answer the question: a file, a symbol, a fixture. */
+  needed?: string;
+  /** The concern bundle the follow-up is reviewed under. */
+  bundle: string;
+  /** The contracts the follow-up covers. */
+  contracts: string[];
+  /** The changed ranges the follow-up reads. */
+  ranges: PacketRange[];
+  /**
+   * How many packets raised this same concern. Two packets that
+   * touched the same contract can ask the same question; they share
+   * one follow-up.
+   */
+  merged: number;
+};
+
+/**
+ * OrchestratorResult is what the orchestrator decided.
+ *
+ * The six outputs the ticket names: the deduped findings, the inline
+ * set, the summary set, the dropped set (each drop with a reason), the
+ * follow-up packets, and the uncovered contracts. The decisions ride
+ * beside them: one per finding, carrying the question it was judged
+ * against.
+ */
+export type OrchestratorResult = {
+  /** The deduped findings, in packet order. */
+  findings: Finding[];
+  /** The findings that become inline comments. */
+  inline: Finding[];
+  /** The findings that stay in the summary. */
+  summary: Finding[];
+  /** The findings the orchestrator dropped, each with a reason. */
+  dropped: OrchestratorDrop[];
+  /** One decision per finding, with the question it was judged against. */
+  decisions: OrchestratorDecision[];
+  /** The bounded follow-up packets. */
+  followUps: FollowUpPacket[];
+  /** The contracts no packet answered. */
+  uncoveredContracts: string[];
+  /**
+   * True when the adjudication call failed or its answer could not be
+   * read. Every finding was kept in that case: a degraded run still
+   * reviews.
+   */
+  degraded: boolean;
+  /** The telemetry of the one call. */
+  telemetry: Telemetry | null;
+};
+
 // --- Contract card / range helpers (used by lib/range_partition.ts) ---
 export function rangeKey(path: string, start: number, end: number): string {
   return `${path}\u0000${start}\u0000${end}`;
@@ -1059,6 +1231,13 @@ export type State = {
   // reads them; an absent set means the packet dispatch never ran.
   packetResults?: PacketResult[];
 
+  // BOOP-1375: what the orchestrator decided about the packets'
+  // answers. Populated by the orchestrator sub-stage; absent when the
+  // stage did not run. It carries the deduped findings, the inline and
+  // summary sets, the dropped set (each drop with its reason), the
+  // bounded follow-up packets, and the contracts no packet answered.
+  orchestrator?: OrchestratorResult;
+
   // PR grounding narrative (BOOP-PR-META). Populated by the
   // pr-narrative sub-stage: the narrative text plus the head
   // SHA it was authored/amended against. When authoredAgainstSha
@@ -1620,6 +1799,19 @@ export type Overrides = {
     plan: Plan,
     cards: ContractCard[],
   ) => Promise<import("./lib/packet_reader.ts").PacketDispatchResult>;
+  // BOOP-1375: the answer orchestrator's test seam. Tests inject a
+  // stub so they can drive the orchestrator sub-stage without a model
+  // call. The seam covers the whole orchestration — the prompt, the
+  // call, the parse, and the decisions — because the behavior under
+  // test is what the stage hands the caller: the deduped findings, the
+  // inline and summary sets, the drops with their reasons, the bounded
+  // follow-ups, and the uncovered contracts.
+  runAnswerOrchestrator?: (
+    ctx: Ctx,
+    deps: Deps,
+    plan: Plan,
+    answers: PacketResult[],
+  ) => Promise<OrchestratorResult>;
   cleanupPriorReview?: (
     token: string,
     ctx: Ctx,
