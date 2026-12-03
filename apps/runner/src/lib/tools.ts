@@ -61,7 +61,7 @@ import { markAllRead, markPathOpened, markPathRead } from "./reading_coverage.ts
 import { deniedFixPathReason } from "./autofix_select.ts";
 import { isWrappedToolExecution } from "./tool_capture_context.ts";
 import type { ArtifactsRuntime } from "./artifacts.ts";
-import type { Ctx, Deps, ExecFileLike, FsLike } from "../types.ts";
+import type { Ctx, Deps, ExecFileLike, FsLike, PacketRange } from "../types.ts";
 
 function recordToolArtifact(deps: { artifacts?: unknown }, entry: Parameters<ArtifactsRuntime["recordToolInvocation"]>[0]): void {
   if (isWrappedToolExecution()) return;
@@ -538,6 +538,7 @@ async function runGitDiff(
   p: string | null | undefined,
   caps: { timeoutMs: number; outputCapBytes: number },
   scope: readonly string[] | null | undefined,
+  rangeScope: DiffRangeScope | null,
 ): Promise<{ diff: string; truncated: boolean; totalBytes: number; error: string | null; errorName: string | null }> {
   if (typeof range !== "string" || range.length === 0 || range.startsWith("-")) {
     return {
@@ -548,7 +549,15 @@ async function runGitDiff(
       errorName: "unsafe_range",
     };
   }
-  const args: string[] = ["diff", range];
+  // BOOP-1374: a range-scoped diff reads the paths with
+  // core.quotePath=false, the way `changedLineRanges` does. A path
+  // with a non-ASCII byte is quoted in the diff header without it,
+  // and the quoted spelling would not match the scope's path, so
+  // every hunk of that file would be dropped from the diff. The
+  // unscoped diff keeps today's bytes.
+  const args: string[] = rangeScope
+    ? ["-c", "core.quotePath=false", "diff", range]
+    : ["diff", range];
   // BOOP-300: a chunked review scopes the diff to the chunk's
   // files. Without the scope the model would read the whole range
   // in every chunk, and the chunking would bound nothing.
@@ -575,13 +584,23 @@ async function runGitDiff(
     const out = await execFile("git", args, {
       cwd: repoDir,
       timeout: caps.timeoutMs,
-      maxBuffer: caps.outputCapBytes,
+      // BOOP-1374: a range-scoped diff is filtered AFTER git runs,
+      // so the raw output has to survive long enough to be filtered.
+      // The 50 KB cap is the OUTPUT cap (what the model reads); the
+      // buffer is how much git may say before the run gives up. A
+      // scoped diff is a subset of the change set, so the buffer is
+      // generous where the unscoped one is not.
+      maxBuffer: rangeScope ? GIT_DIFF_SCOPE_BUFFER_BYTES : caps.outputCapBytes,
     });
-    const stdout = String(out?.stdout || "");
+    const raw = String(out?.stdout || "");
+    // BOOP-1374: the scope decides which hunks the model sees. A
+    // packet reads its own ranges and not the rest of the change
+    // set.
+    const scoped = rangeScope ? filterDiffToRanges(raw, rangeScope) : raw;
     return {
-      diff: stdout.slice(0, caps.outputCapBytes),
-      truncated: stdout.length > caps.outputCapBytes,
-      totalBytes: stdout.length,
+      diff: scoped.slice(0, caps.outputCapBytes),
+      truncated: scoped.length > caps.outputCapBytes,
+      totalBytes: scoped.length,
       error: null,
       errorName: null,
     };
@@ -595,6 +614,152 @@ async function runGitDiff(
       errorName: e?.code || e?.name || "error",
     };
   }
+}
+
+/**
+ * DiffRangeScope is the changed line ranges a diff may show, per
+ * path. The keys are repository-relative paths; the values are the
+ * new-side line ranges the pass owns.
+ */
+export type DiffRangeScope = Map<string, Array<{ start: number; end: number }>>;
+
+/**
+ * GIT_DIFF_SCOPE_BUFFER_BYTES is how much git may say before a
+ * range-scoped diff gives up. The scoped output is filtered down
+ * afterwards, so the buffer has to hold the WHOLE scoped diff: a
+ * buffer that cut it would drop the in-scope hunks that sat past
+ * the cut, and the packet would read as if those lines had not
+ * changed.
+ */
+export const GIT_DIFF_SCOPE_BUFFER_BYTES = 4 << 20;
+
+/**
+ * diffPath normalizes a repository path the way the diff reports it
+ * and the way the scope carries it, so the two compare equal. The
+ * diff writes the new side as `b/<path>`; the scope carries the
+ * path as the runner read it.
+ */
+function diffPath(path: string): string {
+  let p = (path || "").trim();
+  if (p.startsWith("b/")) p = p.slice(2);
+  while (p.startsWith("./")) p = p.slice(2);
+  return p;
+}
+
+/**
+ * normalizeRangeScope turns a packet's ranges into the scope the
+ * diff tool reads.
+ *
+ * Null when there is nothing to scope: an empty scope means "no
+ * scope", exactly like an absent path scope, so the diff behaves as
+ * it did before the packet path existed.
+ */
+export function normalizeRangeScope(
+  ranges: readonly PacketRange[] | null | undefined,
+): DiffRangeScope | null {
+  if (!Array.isArray(ranges) || ranges.length === 0) return null;
+  const scope: DiffRangeScope = new Map();
+  for (const r of ranges) {
+    if (!r || typeof r.path !== "string") continue;
+    const path = diffPath(r.path);
+    if (!path) continue;
+    if (!Number.isFinite(r.start) || !Number.isFinite(r.end)) continue;
+    const list = scope.get(path) ?? [];
+    list.push({
+      start: Math.min(r.start, r.end),
+      end: Math.max(r.start, r.end),
+    });
+    scope.set(path, list);
+  }
+  return scope.size > 0 ? scope : null;
+}
+
+/**
+ * The hunk header git writes: `@@ -old,oldCount +new,newCount @@`.
+ * The new-side numbers are the ones the scope carries.
+ */
+const DIFF_HUNK_HEADER = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/;
+
+/**
+ * filterDiffToRanges keeps the hunks a scope owns.
+ *
+ * The diff is split into file sections, and each section into hunks.
+ * A hunk is kept when its new-side lines overlap one of the scope's
+ * ranges for that file. A hunk that only DELETES lines has no
+ * new-side lines to overlap, so it is kept when the scope owns
+ * anything in that file: the deletion is part of the file's change,
+ * and the partition gives a file's whole change to one packet.
+ *
+ * The file header (the `diff --git` line, the index, the `---`/`+++`
+ * pair) is kept with the first hunk that survives, so the model
+ * still knows which file it is reading.
+ */
+export function filterDiffToRanges(diff: string, scope: DiffRangeScope): string {
+  const out: string[] = [];
+  let header: string[] = [];
+  let headerEmitted = false;
+  let path: string | null = null;
+  let hunk: string[] | null = null;
+  let keep = false;
+
+  const flushHunk = (): void => {
+    if (hunk && keep) out.push(...hunk);
+    hunk = null;
+  };
+
+  for (const line of diff.split("\n")) {
+    if (line.startsWith("diff --git ")) {
+      flushHunk();
+      header = [line];
+      headerEmitted = false;
+      path = null;
+      continue;
+    }
+    if (hunk === null && !line.startsWith("@@ ")) {
+      // A file header line: the index, the mode, the ---/+++ pair.
+      const m = /^\+\+\+ b\/(.+)$/.exec(line);
+      if (m) path = diffPath(m[1]!);
+      header.push(line);
+      continue;
+    }
+    if (line.startsWith("@@ ")) {
+      flushHunk();
+      const m = DIFF_HUNK_HEADER.exec(line);
+      keep = m ? hunkInScope(m, path, scope) : false;
+      hunk = [line];
+      if (keep && !headerEmitted) {
+        out.push(...header);
+        headerEmitted = true;
+      }
+      continue;
+    }
+    if (hunk) hunk.push(line);
+  }
+  flushHunk();
+  return out.join("\n");
+}
+
+/**
+ * hunkInScope answers whether a hunk's new-side lines overlap the
+ * scope's ranges for the file the hunk belongs to.
+ */
+function hunkInScope(
+  match: RegExpExecArray,
+  path: string | null,
+  scope: DiffRangeScope,
+): boolean {
+  if (!path) return false;
+  const ranges = scope.get(path);
+  if (!ranges || ranges.length === 0) return false;
+  const start = Number.parseInt(match[1]!, 10);
+  if (!Number.isFinite(start)) return false;
+  const count = match[2] === undefined ? 1 : Number.parseInt(match[2]!, 10);
+  if (!Number.isFinite(count) || count <= 0) {
+    // A pure deletion: no new-side lines to overlap.
+    return true;
+  }
+  const end = start + count - 1;
+  return ranges.some((r) => start <= r.end && r.start <= end);
 }
 
 /**
@@ -861,7 +1026,7 @@ function editFileTool(
 export function buildAgentTools(
   ctx: Partial<Ctx> | null | undefined,
   deps: Partial<Deps> & { paths?: { repoDir: string }; execFile?: ExecFileLike; fs?: FsLike; caps?: unknown; diffRange?: string },
-  opts: { surface?: ToolSurface; pathScope?: readonly string[] } = {},
+  opts: { surface?: ToolSurface; pathScope?: readonly string[]; rangeScope?: readonly PacketRange[] } = {},
 ): unknown[] {
   if (!toolsAvailable(ctx, deps)) {
     return [];
@@ -877,8 +1042,20 @@ export function buildAgentTools(
   // normalized to no scope: the diff is unscoped, and the
   // read-coverage marking must agree with that rather than
   // treating the empty list as "a scope with nothing in it".
+  //
+  // BOOP-1374: a packet passes its own changed line ranges. The
+  // range scope wins over the path scope: the paths come from the
+  // ranges, and the hunks the diff returns are narrowed to them. A
+  // packet therefore cannot read the change set outside its own
+  // scope, not even the other ranges of a file it owns.
+  const rangeScope = normalizeRangeScope(opts.rangeScope);
+  const scopedPaths = rangeScope ? [...rangeScope.keys()] : null;
   const pathScope =
-    Array.isArray(opts.pathScope) && opts.pathScope.length > 0 ? opts.pathScope : null;
+    scopedPaths && scopedPaths.length > 0
+      ? scopedPaths
+      : Array.isArray(opts.pathScope) && opts.pathScope.length > 0
+        ? opts.pathScope
+        : null;
   const repoDir = deps.paths!.repoDir;
   const execFile = deps.execFile!;
   const fs = deps.fs!;
@@ -1004,7 +1181,10 @@ export function buildAgentTools(
     tool({
       name: "git_diff",
       description:
-        "Run `git diff <range>` for a path (or the whole range) inside the PR. Read-only. Use this to verify a finding's line numbers against the actual post-diff state of the file.",
+        "Run `git diff <range>` for a path (or the whole range) inside the PR. Read-only. Use this to verify a finding's line numbers against the actual post-diff state of the file." +
+        (rangeScope
+          ? " This pass is scoped to the changed line ranges it owns: the diff shows those ranges and nothing else, and a path outside them is refused."
+          : ""),
       inputSchema: z.object({
         path: z
           .string()
@@ -1045,7 +1225,7 @@ export function buildAgentTools(
             errorName: "no_range",
           };
         }
-        const out = await runGitDiff(execFile, repoDir, range, p, caps.gitDiff, pathScope);
+        const out = await runGitDiff(execFile, repoDir, range, p, caps.gitDiff, pathScope, rangeScope);
         // BOOP-308: a path-scoped diff covers that file; a whole-range
         // diff covers every selected file.
         if (!out.error) {

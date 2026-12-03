@@ -209,6 +209,140 @@ export type PlanResult = {
   reason: string;
 };
 
+// --- Packet answers (BOOP-1374) -----------------------------------------
+//
+// A packet reads its own scope and answers its own question. The
+// answer keeps the existing `Finding` shape and adds four things
+// AROUND it: a verdict, the ranges the packet read, the concerns it
+// could not verify, and the non-issues it checked.
+//
+// `Finding` itself does not change. The kill filter, the line anchor,
+// the pre-existing gate, the scope validator, the narrator, the
+// summary reconciler and the dashboard all read it, and a shape
+// change there is a rewrite of the pipeline rather than an addition.
+
+/**
+ * PacketVerdict is the packet's read on its own scope.
+ *
+ * - "clear": the scope was reviewed and nothing needs attention.
+ * - "concerns": the scope was reviewed and at least one finding
+ *   stands.
+ * - "incomplete": the scope was not fully judged. The unverified
+ *   list says what was missing.
+ *
+ * A packet that produced no answer at all (a failed call, a
+ * malformed reply) is "incomplete": the runner cannot claim a scope
+ * it never read.
+ */
+export type PacketVerdict = "clear" | "concerns" | "incomplete";
+
+/**
+ * UnverifiedKind is why a packet could not settle a concern.
+ *
+ * The vocabulary is closed on purpose. The orchestrator (#1375) turns
+ * each entry into a bounded follow-up packet, and a follow-up packet
+ * is scoped by the kind: a missing caller is answered by a packet
+ * that reads the caller, and an external fact is answered by a
+ * packet that is allowed to look outside the repo. A free-text
+ * reason would give the orchestrator nothing to scope with, which is
+ * what the contract's "Unable to verify" line was: prose nothing
+ * routes.
+ */
+export type UnverifiedKind =
+  /** The answer needs a file, a caller, or a fixture the packet does not have. */
+  | "missing-context"
+  /** The file could not be read (deleted, binary, too large, unreadable). */
+  | "unreadable"
+  /** The concern is about code the packet does not own. */
+  | "outside-scope"
+  /** The answer depends on how an external system behaves. */
+  | "external-fact"
+  /** The contract's intent could not be determined from the change. */
+  | "unclear-intent";
+
+/**
+ * UnverifiedConcern is one concern the packet could not verify.
+ *
+ * It is a work item, not a sentence: the kind says what kind of
+ * follow-up it needs, the question says what was asked, the path and
+ * line say where, and `needed` says what would answer it.
+ */
+export type UnverifiedConcern = {
+  /** Why the packet could not settle it. */
+  kind: UnverifiedKind;
+  /** One line: the question the packet could not answer. */
+  question: string;
+  /** The path the concern is about, when the packet names one. */
+  path?: string;
+  /** The line the concern is about, when the packet names one. */
+  line?: number;
+  /** What would answer the question: a file, a symbol, a fixture. */
+  needed?: string;
+};
+
+/**
+ * PacketNonIssue is one check the packet ran and deliberately did
+ * not flag.
+ *
+ * The shared review contract asks for these: noticing what was not
+ * broken is part of the review. The packet keeps them beside its
+ * findings rather than inside them, because a passing check is not a
+ * defect row.
+ */
+export type PacketNonIssue = {
+  /** One line: what the packet checked. */
+  check: string;
+  /** One line: why it is not a finding. */
+  reason: string;
+  /** The path the check was about, when the packet names one. */
+  path?: string;
+};
+
+/**
+ * PacketAnswer is one packet's answer: the findings in the existing
+ * shape, plus the four things that surround them.
+ */
+export type PacketAnswer = {
+  /** The findings, in the existing `Finding` shape, unchanged. */
+  findings: Finding[];
+  /** The packet's read on its own scope. */
+  verdict: PacketVerdict;
+  /**
+   * The ranges the packet says it read. The runner keeps only the
+   * ranges the packet owns: a range the packet was never given is
+   * not something it can have read.
+   */
+  rangesRead: PacketRange[];
+  /** The concerns the packet could not verify. */
+  unverified: UnverifiedConcern[];
+  /** The checks the packet ran and deliberately did not flag. */
+  nonIssues: PacketNonIssue[];
+};
+
+/**
+ * PacketResult is one packet's outcome: its answer, and what the
+ * runner knows about how that answer came about.
+ *
+ * A packet that failed carries an empty answer and the failure. A
+ * packet whose reply could not be parsed carries an empty answer and
+ * `malformed`. Neither is a failed run: the other packets' answers
+ * stand, and the orchestrator (#1375) sees the gap explicitly.
+ */
+export type PacketResult = {
+  /** The packet's 0-based position in the plan. */
+  index: number;
+  /** The answer. Empty when the packet produced none. */
+  answer: PacketAnswer;
+  /** True when the reply could not be parsed into an answer. */
+  malformed: boolean;
+  /** True when the packet's call failed. */
+  failed: boolean;
+  /** Why the packet has no answer, for the run log. */
+  reason: string;
+  /** The packet's telemetry row, when the call ran. */
+  telemetry: LensTelemetry | null;
+};
+
 // --- Contract card / range helpers (used by lib/range_partition.ts) ---
 export function rangeKey(path: string, start: number, end: number): string {
   return `${path}\u0000${start}\u0000${end}`;
@@ -917,6 +1051,14 @@ export type State = {
   // and the caller falls back to the chunk partition.
   contractAssignments?: ContractAssignment[];
 
+  // BOOP-1374: one result per packet, in plan order. Populated by
+  // the packet dispatch stage; each result carries the packet's
+  // answer (the findings, the verdict, the ranges read, the
+  // unverified concerns, the non-issues) and what the runner knows
+  // about how that answer came about. The orchestrator (#1375)
+  // reads them; an absent set means the packet dispatch never ran.
+  packetResults?: PacketResult[];
+
   // PR grounding narrative (BOOP-PR-META). Populated by the
   // pr-narrative sub-stage: the narrative text plus the head
   // SHA it was authored/amended against. When authoredAgainstSha
@@ -1467,6 +1609,17 @@ export type Overrides = {
     deps: Deps,
     cards: ContractCard[],
   ) => Promise<import("./lib/bundle_assignment.ts").AssignmentResult>;
+  // BOOP-1374: the packet dispatch's test seam. Tests inject a stub
+  // so they can drive the packet dispatch sub-stage without a model
+  // call. The seam covers the whole dispatch — the prompt, the
+  // pool, and the answer parse — because the behavior under test is
+  // what the stage hands the caller: one answer per packet.
+  runPackets?: (
+    ctx: Ctx,
+    deps: Deps,
+    plan: Plan,
+    cards: ContractCard[],
+  ) => Promise<import("./lib/packet_reader.ts").PacketDispatchResult>;
   cleanupPriorReview?: (
     token: string,
     ctx: Ctx,

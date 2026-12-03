@@ -813,7 +813,16 @@ async function defaultExpert(
   return { findings, telemetry };
 }
 
-async function readSkillBody(skillPath: string, fs: Deps["fs"], deps: Deps): Promise<string> {
+/**
+ * readSkillBody reads one mounted markdown file: the shared review
+ * contract, a skill's checklist, or (BOOP-1374) the skill bodies a
+ * packet's bundle carries.
+ *
+ * Exported for the packet reader: the packet assembles its system
+ * prompt from the same contract and the same skill bodies the expert
+ * path uses, and two readers of the same file would drift.
+ */
+export async function readSkillBody(skillPath: string, fs: Deps["fs"], deps: Deps): Promise<string> {
   const reader = async (p: string): Promise<string> => {
     const data = await fs.readFile(p, "utf8");
     return typeof data === "string" ? data : data.toString("utf8");
@@ -998,7 +1007,14 @@ function stringList(raw: unknown): string[] {
     .map((v) => v.trim());
 }
 
-function normalizeSeverity(s: unknown): Finding["severity"] {
+/**
+ * normalizeSeverity maps a model's severity onto the ladder.
+ *
+ * Exported for the packet reader (BOOP-1374): a packet's findings
+ * are ordinary findings, so they carry the same severity ladder, and
+ * two copies of the ladder would drift.
+ */
+export function normalizeSeverity(s: unknown): Finding["severity"] {
   switch (s) {
     case "blocking":
     case "follow-up":

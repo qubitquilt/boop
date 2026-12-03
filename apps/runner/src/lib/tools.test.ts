@@ -331,6 +331,7 @@ function buildTools(opts = {}) {
   }
   return buildAgentTools(opts.ctx ?? { diffRange: "main...abc" }, deps, {
     pathScope: opts.pathScope,
+    rangeScope: opts.rangeScope,
   });
 }
 
@@ -1637,6 +1638,108 @@ test("git_diff refuses a path outside the chunk (BOOP-300)", async () => {
   assert.equal(out.error, "path is outside this review chunk");
   assert.equal(out.errorName, "out_of_scope");
   assert.equal(calls.length, 0, "must not spawn for an out-of-scope path");
+});
+
+// --- BOOP-1374: the range-scoped diff -----------------------------------
+
+// A diff with two hunks in one file: the first is in the scope, the
+// second is not.
+const TWO_HUNK_DIFF = [
+  "diff --git a/src/a.ts b/src/a.ts",
+  "index 1111111..2222222 100644",
+  "--- a/src/a.ts",
+  "+++ b/src/a.ts",
+  "@@ -1,3 +1,4 @@",
+  " keep",
+  "+added",
+  "@@ -100,2 +100,3 @@",
+  " keep2",
+  "+other",
+  "",
+].join("\n");
+
+test("git_diff shows only the hunks the scope owns (BOOP-1374)", async () => {
+  const { fn: execFile, calls } = makeExecFileFake({
+    result: { stdout: TWO_HUNK_DIFF, stderr: "", exitCode: 0 },
+  });
+  const tools = buildTools({
+    execFile,
+    rangeScope: [{ path: "src/a.ts", start: 1, end: 4 }],
+  });
+  const out = await findTool(tools, "git_diff").execute({});
+  // The in-scope hunk is there; the other one is not.
+  assert.ok(out.diff.includes("+added"), out.diff);
+  assert.ok(!out.diff.includes("+other"), out.diff);
+  // The file header travels with the hunk that survived.
+  assert.ok(out.diff.includes("+++ b/src/a.ts"), out.diff);
+  assert.equal(out.error, null);
+  // The pathspec carries the scoped paths, so git never reads the
+  // rest of the change set either. The scope's paths come from
+  // `changedLineRanges`, which reads the diff unquoted.
+  assert.deepEqual(calls[0].args, [
+    "-c",
+    "core.quotePath=false",
+    "diff",
+    "main...abc",
+    "--",
+    "src/a.ts",
+  ]);
+});
+
+test("git_diff refuses a path outside the range scope (BOOP-1374)", async () => {
+  const { fn: execFile, calls } = makeExecFileFake({
+    result: { stdout: "", stderr: "", exitCode: 0 },
+  });
+  const tools = buildTools({
+    execFile,
+    rangeScope: [{ path: "src/a.ts", start: 1, end: 4 }],
+  });
+  const out = await findTool(tools, "git_diff").execute({ path: "src/other.ts" });
+  assert.equal(out.errorName, "out_of_scope");
+  assert.equal(calls.length, 0, "must not spawn for an out-of-scope path");
+});
+
+test("a pure deletion in a scoped file stays in the diff (BOOP-1374)", async () => {
+  // A hunk that only deletes lines has no new-side lines to overlap
+  // the scope. It is still part of the file's change, so it stays.
+  const diff = [
+    "diff --git a/src/a.ts b/src/a.ts",
+    "--- a/src/a.ts",
+    "+++ b/src/a.ts",
+    "@@ -50,2 +49,0 @@",
+    "-gone",
+    "-also gone",
+    "",
+  ].join("\n");
+  const { fn: execFile } = makeExecFileFake({
+    result: { stdout: diff, stderr: "", exitCode: 0 },
+  });
+  const tools = buildTools({
+    execFile,
+    rangeScope: [{ path: "src/a.ts", start: 10, end: 20 }],
+  });
+  const out = await findTool(tools, "git_diff").execute({});
+  assert.ok(out.diff.includes("-gone"), out.diff);
+});
+
+test("a file the scope does not own contributes no hunk (BOOP-1374)", async () => {
+  const diff = [
+    "diff --git a/src/b.ts b/src/b.ts",
+    "--- a/src/b.ts",
+    "+++ b/src/b.ts",
+    "@@ -1,1 +1,2 @@",
+    "+not mine",
+    "",
+  ].join("\n");
+  const { fn: execFile } = makeExecFileFake({
+    result: { stdout: diff, stderr: "", exitCode: 0 },
+  });
+  const tools = buildTools({
+    execFile,
+    rangeScope: [{ path: "src/a.ts", start: 1, end: 4 }],
+  });
+  const out = await findTool(tools, "git_diff").execute({});
+  assert.equal(out.diff, "");
 });
 
 // --- BOOP-320: the verification script guard -------------------------------
