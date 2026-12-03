@@ -61,6 +61,14 @@ export function boopHome(
   return raw ? expandTilde(raw, home) : path.join(home, ".boop");
 }
 
+export function reviewPRDir(
+  ref: Pick<ReviewRef, "owner" | "repo" | "number">,
+  env: NodeJS.ProcessEnv = process.env,
+  home: string = os.homedir(),
+): string {
+  return path.join(boopHome(env, home), "reviews", `${ref.owner}-${ref.repo}`, String(ref.number));
+}
+
 // Resolve the stable per-PR run directories:
 //   <home>/reviews/<org>-<repo>/<pr#>/<sha>/{workdir,output}
 export function reviewRunDirs(
@@ -69,12 +77,7 @@ export function reviewRunDirs(
   home: string = os.homedir(),
 ): ReviewRunDirs {
   const homeDir = boopHome(env, home);
-  const prDir = path.join(
-    homeDir,
-    "reviews",
-    `${ref.owner}-${ref.repo}`,
-    String(ref.number),
-  );
+  const prDir = reviewPRDir(ref, env, home);
   // The output dir is derived from the findings-ledger layout
   // (<prDir>/<sha>/output/findings.json) so the on-disk contract
   // the prior-findings seeder reads has a single owner — a layout

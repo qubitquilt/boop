@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { asFindings, loadLocalFixPrompt, renderLocalFixPrompt, resolveLatestArtifactDir, tldrFromSummary, verdictFromRunLog } from "./fix-prompt.ts";
+import { reviewRunDirs } from "./paths.ts";
 
 const rows = [
   { id: "optional", expert: "lens", severity: "optional", title: "Later", body: "Body" },
@@ -14,7 +15,7 @@ const rows = [
 const input = {
   owner: "org", repo: "repo", prNumber: 1, headSha: "abc", runId: "run",
   verdict: "approved", narrative: "Summary", include: "actionable" as const,
-  findings: asFindings(rows, false),
+  findings: asFindings(rows, "posted"),
 };
 
 test("prompt orders actionable findings, excludes rejected and frames untrusted text", () => {
@@ -41,22 +42,26 @@ test("include all labels rejected rows as context and counts them", () => {
 test("summary and verdict use the existing local artifact formats", () => {
   assert.equal(tldrFromSummary("# Review\n\n## TL;DR\n\nFirst paragraph.\n\nSecond.\n\n## Findings\nHidden"), "First paragraph.\n\nSecond.");
   assert.equal(tldrFromSummary("No summary"), "");
-  assert.equal(verdictFromRunLog(['{"msg":"merge signal derived","verdict":"approved"}', '{broken']), "approved");
-  assert.throws(() => asFindings([{ id: "bad" }], false), /id and title required/);
+  assert.equal(verdictFromRunLog(['{"msg":"merge signal derived","verdict":"approved"}', ' {"msg":"merge signal derived","verd']), "approved");
+  assert.throws(() => asFindings([{ id: "bad" }], "posted"), /id and title required/);
 });
 
 test("latest artifact selection works offline and loader fails closed on malformed ledger", async (t) => {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), "boop-prompt-"));
   t.after(() => fs.rm(home, { recursive: true, force: true }));
-  const base = path.join(home, "reviews", "org-repo", "1");
+  const pr = { owner: "org", repo: "repo", number: 1 };
+  const env = { BOOP_HOME: home };
   for (const [sha, date] of [["old", "2026-01-01T00:00:00Z"], ["new", "2026-02-01T00:00:00Z"]]) {
-    const dir = path.join(base, sha!, "output");
+    const dir = reviewRunDirs({ ...pr, headSha: sha! }, env).output;
     await fs.mkdir(dir, { recursive: true });
     await fs.writeFile(path.join(dir, "artifact.manifest.json"), JSON.stringify({ pr: { owner: "org", repo: "repo", number: 1, headSha: sha }, run: { reviewId: "run", finishedAt: date } }));
     await fs.writeFile(path.join(dir, "findings.json"), JSON.stringify({ posted: rows, rejected: [] }));
   }
-  const dir = await resolveLatestArtifactDir({ owner: "org", repo: "repo", number: 1 }, { BOOP_HOME: home });
-  assert.equal(dir, path.join(base, "new", "output"));
+  const dir = await resolveLatestArtifactDir(pr, env);
+  assert.equal(dir, reviewRunDirs({ ...pr, headSha: "new" }, env).output);
+  const oldDir = reviewRunDirs({ ...pr, headSha: "old" }, env).output;
+  await fs.writeFile(path.join(oldDir, "artifact.manifest.json"), JSON.stringify({ pr: { ...pr, headSha: "old" }, run: { reviewId: "run", finishedAt: "2026-03-01T00:00:00Z" } }));
+  assert.equal(await resolveLatestArtifactDir(pr, env), oldDir);
   const result = await loadLocalFixPrompt(dir);
   assert.match(result.prompt, /Head: new/);
   assert.match(result.prompt, /Coverage: 2 of 3 findings/);

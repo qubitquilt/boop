@@ -518,11 +518,8 @@ export async function writeArtifact(
       narrative: tldrFromSummary(summaryMarkdown),
       incomplete: meta.parseFailed || !recorder.summary,
       findings: [
-        ...asFindings(
-          findingsPosted.filter((f) => f.kind !== "non-issue"),
-          false,
-        ),
-        ...asFindings(findingsRejected, true),
+        ...asFindings(findingsPosted, "posted"),
+        ...asFindings(findingsRejected, "rejected"),
       ],
     });
     await writeText(path.join(outDir, FIX_PROMPT_FILENAME), prompt);

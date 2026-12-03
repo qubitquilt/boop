@@ -22,16 +22,16 @@
 // Two callers, one renderer: writeArtifact writes fix-prompt.md at
 // the end of a review, and `boop-local prompt` re-renders on demand
 // from an existing artifact (including artifacts written before this
-// feature landed). The loader below is the only place the on-disk
-// shapes are projected, so the two paths cannot disagree about what
-// the prompt contains.
+// feature landed). The writer projects in-memory data; the loader reads
+// the persisted files. Their byte parity is covered by artifact tests.
 
 import fs from "node:fs/promises";
 import path from "node:path";
 
 import { untrustedDelimiters, wrapUntrusted } from "../src/lib/prompt_parts.ts";
 import { SEVERITY_ORDER } from "../src/types.ts";
-import { boopHome } from "./paths.ts";
+import { MERGE_SIGNAL_DERIVED } from "../src/lib/review-log-events.ts";
+import { reviewPRDir, reviewRunDirs } from "./paths.ts";
 
 export const FIX_PROMPT_FILENAME = "fix-prompt.md";
 
@@ -80,10 +80,10 @@ export type LocalFixPromptResult = {
 export function verdictFromRunLog(lines: string[]): string {
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i];
-    if (!line || !line.includes("merge signal derived")) continue;
+    if (!line || !line.includes(MERGE_SIGNAL_DERIVED)) continue;
     try {
       const record = JSON.parse(line) as { msg?: unknown; verdict?: unknown };
-      if (record.msg === "merge signal derived" && typeof record.verdict === "string") {
+      if (record.msg === MERGE_SIGNAL_DERIVED && typeof record.verdict === "string") {
         return record.verdict;
       }
     } catch {
@@ -200,7 +200,7 @@ function str(value: unknown): string {
 
 // Never silently omit a malformed row: an incomplete prompt could be
 // mistaken for a clean review. Legacy ledgers still have these arrays.
-export function asFindings(value: unknown, dropped: boolean): LocalFixPromptFinding[] {
+export function asFindings(value: unknown, source: "posted" | "rejected"): LocalFixPromptFinding[] {
   if (!Array.isArray(value)) throw new Error("invalid findings ledger: expected an array");
   const out: LocalFixPromptFinding[] = [];
   for (const row of value) {
@@ -210,7 +210,7 @@ export function asFindings(value: unknown, dropped: boolean): LocalFixPromptFind
     if (typeof r.id !== "string" || !r.id || typeof r.title !== "string") {
       throw new Error("invalid finding row: id and title required");
     }
-    const rejected = dropped || r.validatorVerdict === "rejected" || typeof r.rejected_reason === "string";
+    const rejected = source === "rejected" || r.validatorVerdict === "rejected" || typeof r.rejected_reason === "string";
     const dropReason =
       str(r.rejected_reason) || str(r.validatorReason) ||
       (rejected ? "rejected (no reason recorded)" : "");
@@ -241,6 +241,7 @@ async function readJson(file: string): Promise<unknown> {
 export async function loadLocalFixPrompt(
   outDir: string,
   include: FixPromptInclude = "actionable",
+  expectedPR?: { owner: string; repo: string; number: number },
 ): Promise<LocalFixPromptResult> {
   const manifest = (await readJson(
     path.join(outDir, "artifact.manifest.json"),
@@ -250,9 +251,17 @@ export async function loadLocalFixPrompt(
     rejected?: unknown;
   };
 
-  if (!manifest?.pr || !str(manifest.pr.owner) || !str(manifest.pr.repo) ||
-      typeof manifest.pr.number !== "number" || !str(manifest.pr.headSha) || !ledger || typeof ledger !== "object") {
-    throw new Error("invalid local review artifact manifest or findings ledger");
+  const pr = manifest?.pr;
+  if (!pr || typeof pr.owner !== "string" || !pr.owner || typeof pr.repo !== "string" || !pr.repo ||
+      typeof pr.number !== "number" || typeof pr.headSha !== "string" || !pr.headSha) {
+    throw new Error("invalid local review artifact manifest: PR coordinates or head SHA missing");
+  }
+  if (!ledger || typeof ledger !== "object" || Array.isArray(ledger)) {
+    throw new Error("invalid local review findings ledger");
+  }
+  if (expectedPR && (pr.owner.toLowerCase() !== expectedPR.owner.toLowerCase() ||
+      pr.repo.toLowerCase() !== expectedPR.repo.toLowerCase() || pr.number !== expectedPR.number)) {
+    throw new Error(`artifact is for ${pr.owner}/${pr.repo}#${pr.number}, not ${expectedPR.owner}/${expectedPR.repo}#${expectedPR.number}`);
   }
 
   const summary = await fs
@@ -266,15 +275,15 @@ export async function loadLocalFixPrompt(
   // filter, so the coverage counts describe the whole ledger under
   // either filter — the same rule the receiver's handler follows.
   const findings = [
-    ...asFindings(ledger.posted, false),
-    ...asFindings(ledger.rejected, true),
+    ...asFindings(ledger.posted, "posted"),
+    ...asFindings(ledger.rejected, "rejected"),
   ];
 
   return renderLocalFixPrompt({
-    owner: str(manifest.pr?.owner),
-    repo: str(manifest.pr?.repo),
-    prNumber: typeof manifest.pr?.number === "number" ? manifest.pr.number : 0,
-    headSha: str(manifest.pr?.headSha),
+    owner: pr.owner,
+    repo: pr.repo,
+    prNumber: pr.number,
+    headSha: pr.headSha,
     runId: str(manifest.run?.reviewId),
     include,
     verdict: verdictFromRunLog(runLog.split("\n")),
@@ -295,12 +304,7 @@ export async function resolveLatestArtifactDir(
   if (![pr.owner, pr.repo].every((part) => /^[a-z0-9_.-]+$/i.test(part) && part !== "." && part !== "..")) {
     throw new Error("invalid owner or repository name");
   }
-  const prDir = path.join(
-    boopHome(env),
-    "reviews",
-    `${pr.owner}-${pr.repo}`,
-    String(pr.number),
-  );
+  const prDir = reviewPRDir(pr, env);
   let entries;
   try {
     entries = await fs.readdir(prDir, { withFileTypes: true });
@@ -312,7 +316,7 @@ export async function resolveLatestArtifactDir(
   let best: { dir: string; finishedAt: number } | null = null;
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
-    const dir = path.join(prDir, entry.name, "output");
+    const dir = reviewRunDirs({ ...pr, headSha: entry.name }, env).output;
     try {
       const manifest = (await readJson(
         path.join(dir, "artifact.manifest.json"),

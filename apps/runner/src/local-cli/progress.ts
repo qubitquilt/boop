@@ -7,6 +7,8 @@
 // state, so a terminal can never claim a stage the runner did not
 // report.
 
+import { MERGE_SIGNAL_DERIVED } from "../lib/review-log-events.ts";
+
 export const MACRO_STAGE_DEFINITIONS = [
   { id: "handshake", label: "Prepare" },
   { id: "fetch", label: "Repository" },
@@ -336,7 +338,7 @@ export function applyRunnerLog(
     const confidence =
       typeof record.confidence === "string" ? record.confidence : "unknown";
     state.latestEvent = `classified · ${type} (${confidence})`;
-  } else if (stage === "summary" && message === "merge signal derived") {
+  } else if (stage === "summary" && message === MERGE_SIGNAL_DERIVED) {
     const verdict = typeof record.verdict === "string" ? record.verdict : "complete";
     state.verdict = verdict;
     state.coverage =

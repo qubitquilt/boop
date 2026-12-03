@@ -3719,7 +3719,7 @@ Local artifacts include `fix-prompt.md`, rendered from the findings ledger.
 `boop-local prompt 'owner/repo#N'` renders the latest local artifact
 again without contacting GitHub or a model. It includes the reviewed head
 SHA, which may no longer be the PR head. `--out <dir>` selects an artifact
-directly; `--include all` includes rejected candidates as context only.
+directly; `--all` (or `--include all`) includes rejected candidates as context only.
 Non-issues are excluded. Existing artifacts can also be used.
 
 Running a review still requires `gh`, `git`, and `OPENROUTER_API_KEY`.

@@ -286,6 +286,7 @@ export function parseArgs(argv: string[]): {
     version: false,
     help: false,
   };
+  let promptFilterSpecified = false;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--help" || a === "-h") {
@@ -300,7 +301,11 @@ export function parseArgs(argv: string[]): {
       out.verbose = true;
     } else if (a === "--out") {
       out.outDir = argv[++i] || null;
+    } else if (a === "--all") {
+      promptFilterSpecified = true;
+      out.include = "all";
     } else if (a === "--include") {
+      promptFilterSpecified = true;
       const v = argv[++i];
       if (v !== "actionable" && v !== "all") {
         console.error(
@@ -333,7 +338,14 @@ export function parseArgs(argv: string[]): {
       out.command = a;
     } else if (a && !a.startsWith("-")) {
       out.prArg = a;
+    } else if (a) {
+      console.error(`[review] unknown option: ${a}`);
+      process.exit(2);
     }
+  }
+  if (promptFilterSpecified && out.command !== "prompt") {
+    console.error("[review] --all and --include are only valid for prompt");
+    process.exit(2);
   }
   return out;
 }
@@ -341,7 +353,7 @@ export function parseArgs(argv: string[]): {
 const HELP = `Usage: boop-local review <PR_URL_or_owner/repo#N> [options]
        boop-local doctor
        boop-local self-check
-       boop-local prompt <PR_URL_or_owner/repo#N> [--include actionable|all] [--out <dir>]
+       boop-local prompt (<PR_URL_or_owner/repo#N> | --out <dir>) [--all | --include actionable|all]
 
 The legacy boop-review command and positional review syntax remain supported.
 
@@ -353,6 +365,7 @@ Prompt:
   --include <set>  actionable (default): findings that survived the kill
                    filter and the validator. all: also the rejected rows,
                    labeled with their drop reason, in a context-only section.
+  --all            shorthand for --include all (prompt only)
   --out <dir>      read this artifact directory instead of resolving the PR's
                    newest one under $BOOP_HOME
 
@@ -430,19 +443,19 @@ async function main(overrides: LocalRunOverrides = {}) {
   // preflight the review path needs.
   if (args.command === "prompt") {
     if (!args.prArg && !args.outDir) {
-      console.error("[review] usage: boop-local prompt <PR_URL_or_owner/repo#N> [--include actionable|all] [--out <dir>]");
+      console.error("[review] usage: boop-local prompt (<PR_URL_or_owner/repo#N> | --out <dir>) [--all | --include actionable|all]");
+      process.exitCode = 2;
+      return;
+    }
+    const pr = args.prArg ? parsePR(args.prArg) : null;
+    if (args.prArg && !pr) {
+      console.error(`[review] unrecognized PR reference: ${args.prArg}`);
+      console.error("[review] expected a github.com PR URL or owner/repo#number");
       process.exitCode = 2;
       return;
     }
     let outDir = args.outDir ? expandTilde(args.outDir) : null;
-    if (!outDir) {
-      const pr = parsePR(args.prArg || "");
-      if (!pr) {
-        console.error(`[review] unrecognized PR reference: ${args.prArg}`);
-        console.error("[review] expected a github.com PR URL or owner/repo#number");
-        process.exitCode = 2;
-        return;
-      }
+    if (!outDir && pr) {
       try {
         outDir = await resolveLatestArtifactDir(pr);
       } catch (err) {
@@ -452,8 +465,12 @@ async function main(overrides: LocalRunOverrides = {}) {
         return;
       }
     }
+    if (!outDir) {
+      process.exitCode = 2;
+      return;
+    }
     try {
-      const { prompt } = await loadLocalFixPrompt(outDir, args.include);
+      const { prompt } = await loadLocalFixPrompt(outDir, args.include, pr ?? undefined);
       process.stdout.write(prompt);
     } catch (err) {
       console.error(

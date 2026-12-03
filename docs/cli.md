@@ -92,13 +92,13 @@ artifact directory, or print it from the latest local review for a PR:
 
 ```sh
 boop-local prompt 'owner/repo#123' > fix-prompt.md
-boop-local prompt 'owner/repo#123' --include all
+boop-local prompt 'owner/repo#123' --all
 boop-local prompt --out /path/to/output
 ```
 
 The command works offline, including with existing artifacts. It shows the
 reviewed head SHA, which may differ from the current PR head. The default
-includes actionable findings; `--include all` adds rejected candidates as
+includes actionable findings; `--all` (or `--include all`) adds rejected candidates as
 context only. Nothing is posted to GitHub.
 
 ## Connecting to a receiver
