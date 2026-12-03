@@ -3,7 +3,8 @@ package store
 // Skills + tier quotas (BOOP-49): the review-skill catalog
 // lives in the DB (seeded from the generated index — see
 // apps/receiver/skills), tier_skill_quotas carries the
-// per-tier dispatch ceiling, and ResolveSkills produces the
+// per-tier packet ceiling (BOOP-1370: the ladder counts
+// packets, not skills), and ResolveSkills produces the
 // eligible menu the Job's BOOP_SKILLS_JSON carries.
 
 import (
@@ -153,54 +154,60 @@ type SkillPatch struct {
 	MaxConcurrency     *int
 }
 
-// TierSkillQuota is the per-tier dispatch ceiling.
-type TierSkillQuota struct {
+// TierPacketQuota is the per-tier packet ceiling.
+//
+// BOOP-1370: the ladder counts packets, not skills. The stored
+// column is tier_skill_quotas.max_packets_per_review (renamed from
+// max_skills_per_review in migration v70); the numbers are unchanged
+// — solo 3, power_solo 5, team 8, enterprise 12 — only the unit
+// changed.
+type TierPacketQuota struct {
 	Tier                TenantPlan `json:"tier"`
-	MaxSkillsPerReview  int        `json:"max_skills_per_review"`
+	MaxPacketsPerReview int        `json:"max_packets_per_review"`
 	Description         string     `json:"description"`
 }
 
-// GetTierSkillQuota returns the ceiling for one tier. An
-// unknown tier yields the solo rung (fail closed to the
-// smallest ceiling, never to unbounded).
-func (s *Store) GetTierSkillQuota(ctx context.Context, tier TenantPlan) (TierSkillQuota, error) {
+// GetTierPacketQuota returns the packet ceiling for one tier. An
+// unknown tier yields the solo rung (fail closed to the smallest
+// ceiling, never to unbounded).
+func (s *Store) GetTierPacketQuota(ctx context.Context, tier TenantPlan) (TierPacketQuota, error) {
 	row := s.db.QueryRowContext(ctx, `
-		SELECT tier, max_skills_per_review, COALESCE(description, '')
+		SELECT tier, max_packets_per_review, COALESCE(description, '')
 		FROM tier_skill_quotas WHERE tier = $1
 	`, string(tier))
-	var q TierSkillQuota
-	if err := row.Scan(&q.Tier, &q.MaxSkillsPerReview, &q.Description); err != nil {
+	var q TierPacketQuota
+	if err := row.Scan(&q.Tier, &q.MaxPacketsPerReview, &q.Description); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			// Unknown tier → the smallest ceiling.
 			row2 := s.db.QueryRowContext(ctx, `
-				SELECT tier, max_skills_per_review, COALESCE(description, '')
-				FROM tier_skill_quotas ORDER BY max_skills_per_review ASC LIMIT 1
+				SELECT tier, max_packets_per_review, COALESCE(description, '')
+				FROM tier_skill_quotas ORDER BY max_packets_per_review ASC LIMIT 1
 			`)
-			if err2 := row2.Scan(&q.Tier, &q.MaxSkillsPerReview, &q.Description); err2 != nil {
-				return TierSkillQuota{}, fmt.Errorf("store: tier quota %s: %w", tier, err2)
+			if err2 := row2.Scan(&q.Tier, &q.MaxPacketsPerReview, &q.Description); err2 != nil {
+				return TierPacketQuota{}, fmt.Errorf("store: tier quota %s: %w", tier, err2)
 			}
 			return q, nil
 		}
-		return TierSkillQuota{}, fmt.Errorf("store: tier quota %s: %w", tier, err)
+		return TierPacketQuota{}, fmt.Errorf("store: tier quota %s: %w", tier, err)
 	}
 	return q, nil
 }
 
-// UpdateTierSkillQuota sets the ceiling (the admin tiers
+// UpdateTierPacketQuota sets the ceiling (the admin tiers
 // PATCH). Returns sql.ErrNoRows for an unknown tier — the
 // ladder is fixed at migration time; adding a tier is a
 // migration, not a PATCH.
-func (s *Store) UpdateTierSkillQuota(ctx context.Context, tier TenantPlan, maxPerReview int) (TierSkillQuota, error) {
+func (s *Store) UpdateTierPacketQuota(ctx context.Context, tier TenantPlan, maxPerReview int) (TierPacketQuota, error) {
 	res, err := s.db.ExecContext(ctx, `
-		UPDATE tier_skill_quotas SET max_skills_per_review = $2 WHERE tier = $1
+		UPDATE tier_skill_quotas SET max_packets_per_review = $2 WHERE tier = $1
 	`, string(tier), maxPerReview)
 	if err != nil {
-		return TierSkillQuota{}, fmt.Errorf("store: update tier quota: %w", err)
+		return TierPacketQuota{}, fmt.Errorf("store: update tier quota: %w", err)
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		return TierSkillQuota{}, sql.ErrNoRows
+		return TierPacketQuota{}, sql.ErrNoRows
 	}
-	return s.GetTierSkillQuota(ctx, tier)
+	return s.GetTierPacketQuota(ctx, tier)
 }
 
 // SeedSkills inserts the embedded fixture skills
@@ -276,8 +283,11 @@ type ResolvedSkills struct {
 	TenantID string `json:"tenant_id"`
 	Plan     string `json:"plan"`
 	TierMin  string `json:"tier_min"`
-	// Quota is the tier's dispatch ceiling; Skills is the full menu,
-	// NOT capped to it.
+	// Quota is the tier's packet ceiling (BOOP-1370); Skills is the
+	// full menu, NOT capped to it. The runner's dispatch reads this
+	// number as the panel ceiling it applies today; the packet
+	// dispatch reads it as the packet ceiling. The two are the same
+	// number, so the interim behavior is unchanged.
 	Quota  int     `json:"quota"`
 	Skills []Skill `json:"skills"`
 }
@@ -296,7 +306,7 @@ func (s *Store) ResolveSkills(ctx context.Context, tenantID string) (ResolvedSki
 	if err != nil {
 		return ResolvedSkills{}, fmt.Errorf("store: resolve skills: %w", err)
 	}
-	quota, err := s.GetTierSkillQuota(ctx, tenant.Plan)
+	quota, err := s.GetTierPacketQuota(ctx, tenant.Plan)
 	if err != nil {
 		return ResolvedSkills{}, fmt.Errorf("store: resolve skills: %w", err)
 	}
@@ -332,7 +342,7 @@ func (s *Store) ResolveSkills(ctx context.Context, tenantID string) (ResolvedSki
 		TenantID: tenantID,
 		Plan:     string(tenant.Plan),
 		TierMin:  string(tenant.Plan),
-		Quota:    quota.MaxSkillsPerReview,
+		Quota:    quota.MaxPacketsPerReview,
 		Skills:   out,
 	}, nil
 }

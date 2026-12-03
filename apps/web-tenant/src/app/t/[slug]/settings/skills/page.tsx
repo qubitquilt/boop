@@ -386,14 +386,16 @@ export default function SkillsSettingsPage(props: {
             header={
               <SurfaceHeaderTitle
                 title="Review skills"
-                subtitle={`${activeCount} of ${eligible} enabled · limit ${quota} on the ${plan} plan`}
+                subtitle={`${activeCount} of ${eligible} enabled · ${quota} packets per review on the ${plan} plan`}
               />
             }
           >
             <div className="flex flex-col gap-3">
               <p className="m-0 text-sm text-muted-foreground">
                 These skills form the panel new reviews can draw from. Disabled
-                skills are skipped; the plan limit caps how many run.
+                skills are skipped; a review groups them into packets, one
+                concern each, and the plan limit caps how many packets a
+                review runs.
               </p>
               <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,280px),1fr))] gap-2">
                 {resolved.map((s) => {
@@ -447,11 +449,12 @@ export default function SkillsSettingsPage(props: {
               </p>
               {lensesAtOrPastCeiling ? (
                 <Alert className="mb-3">
-                  <AlertTitle>Review skill limit reached</AlertTitle>
+                  <AlertTitle>Review packet limit reached</AlertTitle>
                   <AlertDescription>
-                    Your custom lenses share the {quota}-skill limit with the
-                    built-in skills above. Some may be skipped. Keep the custom
-                    list short or disable built-in skills you do not need.
+                    Your custom lenses spend the same {quota}-packet limit as
+                    the built-in concerns. Some may be skipped. Keep the
+                    custom list short or disable built-in skills you do not
+                    need.
                   </AlertDescription>
                 </Alert>
               ) : null}

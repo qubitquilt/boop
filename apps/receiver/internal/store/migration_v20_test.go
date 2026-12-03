@@ -50,6 +50,17 @@ func TestV20_BackfillAndRoundTrip(t *testing.T) {
 	if _, err := s1.db.ExecContext(ctx, `ALTER TABLE tenants DROP COLUMN allowed_cli_client_ids`); err != nil {
 		t.Fatalf("drop column: %v", err)
 	}
+	// BOOP-1370 renamed the tier ceiling column in v70, so the
+	// schema this rewind presents must be the pre-v70 shape: the
+	// re-run of v22 seeds the ladder with the old column name, and
+	// v70 renames it again on the way up. An upgrading deployment
+	// runs the same chain.
+	if _, err := s1.db.ExecContext(ctx, `
+		ALTER TABLE tier_skill_quotas
+			RENAME COLUMN max_packets_per_review TO max_skills_per_review
+	`); err != nil {
+		t.Fatalf("restore the pre-v70 ceiling column: %v", err)
+	}
 	// Rewind past v20 so the re-open re-applies it. The
 	// later migrations (v21+) re-run too — their addColumn
 	// guards make that a no-op, matching the real upgrade

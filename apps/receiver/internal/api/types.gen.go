@@ -406,12 +406,12 @@ const (
 	Proposed  ThemeState = "proposed"
 )
 
-// Defines values for TierSkillQuotaTier.
+// Defines values for TierPacketQuotaTier.
 const (
-	TierSkillQuotaTierEnterprise TierSkillQuotaTier = "enterprise"
-	TierSkillQuotaTierPowerSolo  TierSkillQuotaTier = "power_solo"
-	TierSkillQuotaTierSolo       TierSkillQuotaTier = "solo"
-	TierSkillQuotaTierTeam       TierSkillQuotaTier = "team"
+	TierPacketQuotaTierEnterprise TierPacketQuotaTier = "enterprise"
+	TierPacketQuotaTierPowerSolo  TierPacketQuotaTier = "power_solo"
+	TierPacketQuotaTierSolo       TierPacketQuotaTier = "solo"
+	TierPacketQuotaTierTeam       TierPacketQuotaTier = "team"
 )
 
 // Defines values for TrackedPRReviewStatus.
@@ -2756,15 +2756,15 @@ type Theme struct {
 // keeps its history and carries nothing new.
 type ThemeState string
 
-// TierSkillQuota defines model for TierSkillQuota.
-type TierSkillQuota struct {
-	Description        string             `json:"description"`
-	MaxSkillsPerReview int                `json:"max_skills_per_review"`
-	Tier               TierSkillQuotaTier `json:"tier"`
+// TierPacketQuota defines model for TierPacketQuota.
+type TierPacketQuota struct {
+	Description         string              `json:"description"`
+	MaxPacketsPerReview int                 `json:"max_packets_per_review"`
+	Tier                TierPacketQuotaTier `json:"tier"`
 }
 
-// TierSkillQuotaTier defines model for TierSkillQuota.Tier.
-type TierSkillQuotaTier string
+// TierPacketQuotaTier defines model for TierPacketQuota.Tier.
+type TierPacketQuotaTier string
 
 // TimeSeriesPoint defines model for TimeSeriesPoint.
 type TimeSeriesPoint struct {
@@ -2964,7 +2964,7 @@ type ListAdminTenantRunsParams struct {
 
 // PatchTierJSONBody defines parameters for PatchTier.
 type PatchTierJSONBody struct {
-	MaxSkillsPerReview int `json:"max_skills_per_review"`
+	MaxPacketsPerReview int `json:"max_packets_per_review"`
 }
 
 // PatchTierParamsTier defines parameters for PatchTier.

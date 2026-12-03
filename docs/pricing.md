@@ -22,6 +22,7 @@ these numbers publicly.
 | Priority class         | `boop-low` | `boop-medium` | `boop-medium` | `boop-high` |
 | Storage (per-repo PVC) | 1 GB       | 30 GB         | 100 GB shared | custom      |
 | Multi-user dashboard   | —          | —             | yes           | yes         |
+| Packets per review     | 3          | 5             | 8             | 12          |
 
 - **Solo** — one developer, one seat. Reviews queue at
   `boop-low` and yield the cluster first under node
@@ -104,13 +105,48 @@ endpoint.
 Personas carry a `tier_min` (default `solo`). A tenant can only
 pick a persona whose floor its plan covers — a `team` persona is
 invisible to a `solo` tenant's picker, and a raw PATCH that names
-one 422s. The same gate shape governs 292's skill ceilings.
+one 422s. The same gate shape governs the tier ceilings below.
 
-## Skill ceilings (BOOP-49)
+## Packet ceilings (BOOP-1370)
 
-Each tier carries a `max_skills_per_review` ceiling
+A **packet** is one contract or behavior reviewed under one
+concern bundle. A bundle is a named group of catalog skills
+that answer the same question kind — "what can fail here?",
+"does the documentation match the code?" — so a packet carries
+the whole bundle, not one skill: every skill that answers that
+one question, read over that one scope.
+
+Each tier carries a `max_packets_per_review` ceiling
 (`tier_skill_quotas`): solo 3, power_solo 5, team 8,
-enterprise 12. The receiver resolves the dispatch menu
-before submit — tier-eligible, allow-listed, capped — and
-stamps the Job; the classifier ranks within it. Operators
-tune the ceiling via `PATCH /api/admin/tiers/<tier>`.
+enterprise 12. The receiver resolves the tenant's packet set
+before submit — the concern bundles the tier may dispatch,
+tier-eligible and allow-listed — and the Job carries the set
+and the ceiling. The ceiling bounds how many packets one
+review dispatches. Operators tune the ceiling via
+`PATCH /api/admin/tiers/<tier>`.
+
+The numbers are the ladder's, unchanged from the skill
+ceilings they replace; the unit is what moved. A solo review
+that once ran three skills now runs up to three packets, each
+with the skills of one concern, drawn from the concerns the
+change actually raises.
+
+**The ceiling bounds the packets, not the set.** The set is
+every concern the catalog has that the tier may run, and the
+catalog is larger than the smallest ceiling. A review picks
+its packets out of the set and stops at the ceiling, so a tier
+whose catalog holds more concerns than its ceiling runs fewer
+concerns per review, never more.
+
+**The always-on concerns spend the ceiling first.** The catalog
+marks two bundles always-on: `maintainability` (for api,
+behavior, and data contracts) and `documentation` (for docs
+contracts). They apply to every contract of the kinds they
+cover, so a review that touches a code contract spends a packet
+slot on maintainability whatever the plan assigned, and a
+review that touches documentation spends one on documentation.
+A solo review that touches both therefore holds two of its
+three packets for the mandatory concerns and one for the plan's
+assignment. A change that needs more packets than the tier
+buys is the plan's decision, and the plan says so rather than
+dropping coverage silently.
