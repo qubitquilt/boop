@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 69
+const currentSchemaVersion = 70
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -1359,6 +1359,15 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 69: %w", err)
 		}
 		v = 69
+	}
+	// BOOP-1370: the tier ceiling counts packets, not skills. The
+	// stored column is renamed in place; the ladder's numbers are
+	// unchanged, so no row is rewritten.
+	if v < 70 {
+		if err := applyBlock(ctx, db, 70, "migrateV70", migrateV70); err != nil {
+			return fmt.Errorf("migration 70: %w", err)
+		}
+		v = 70
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -4114,5 +4123,40 @@ func migrateV69(ctx context.Context, tx *sql.Tx) error {
 			PRIMARY KEY (bundle_name, skill_name)
 		)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_concern_bundle_skills_skill ON concern_bundle_skills(skill_name)`)
+	return m.migrationError()
+}
+
+// migrateV70 (BOOP-1370) renames the tier ceiling column: the ladder
+// counts packets, not skills.
+//
+// Under the plan model a run dispatches packets, and a packet carries a
+// whole concern bundle, so the old "skills per review" ceiling bought a
+// fraction of the coverage its number read like. The ladder's numbers do
+// not change — solo 3, power_solo 5, team 8, enterprise 12 — only the
+// unit does, so the rename keeps every row and every number.
+//
+// The seeded descriptions name the unit, so they are rewritten too.
+// Each UPDATE is guarded on the old text, so a description an operator
+// edited keeps its words.
+func migrateV70(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v70")
+	// The rename is guarded: a database whose rename landed but whose
+	// version row did not must not fail the next boot.
+	renamed, err := hasColumn(ctx, tx, "tier_skill_quotas", "max_packets_per_review")
+	if err != nil {
+		return fmt.Errorf("migration v70: read the quota columns: %w", err)
+	}
+	if !renamed {
+		m.exec(`ALTER TABLE tier_skill_quotas
+			RENAME COLUMN max_skills_per_review TO max_packets_per_review`)
+	}
+	m.exec(`UPDATE tier_skill_quotas SET description = 'three packets per review'
+		WHERE tier = 'solo' AND description = 'the starter ceiling'`)
+	m.exec(`UPDATE tier_skill_quotas SET description = 'five packets per review'
+		WHERE tier = 'power_solo' AND description = 'the homelab rung'`)
+	m.exec(`UPDATE tier_skill_quotas SET description = 'eight packets per review'
+		WHERE tier = 'team' AND description = 'multi-team depth'`)
+	m.exec(`UPDATE tier_skill_quotas SET description = 'twelve packets per review'
+		WHERE tier = 'enterprise' AND description = 'the full catalog per review'`)
 	return m.migrationError()
 }

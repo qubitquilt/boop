@@ -2249,7 +2249,7 @@ paths:
     patch:
       tags: [admin]
       operationId: patchTier
-      summary: "The tier's skills-per-review ceiling (BOOP-49/D2). Review caps stay with the BOOP-10/BOOP-21 gates — this endpoint owns only the dispatch ceiling. Audited as tier.<tier>.update."
+      summary: "The tier's packets-per-review ceiling (BOOP-49/D2, BOOP-1370). Review caps stay with the BOOP-10/BOOP-21 gates — this endpoint owns only the packet ceiling. Audited as tier.<tier>.update."
       security: [{ boopSession: [] }]
       parameters:
         - name: tier
@@ -2262,15 +2262,15 @@ paths:
           application/json:
             schema:
               type: object
-              required: [max_skills_per_review]
+              required: [max_packets_per_review]
               properties:
-                max_skills_per_review: { type: integer, minimum: 1, maximum: 100 }
+                max_packets_per_review: { type: integer, minimum: 1, maximum: 100 }
       responses:
         "200":
           description: The updated quota row.
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/TierSkillQuota" }
+              schema: { $ref: "#/components/schemas/TierPacketQuota" }
         "404": { $ref: "#/components/responses/NotFound" }
   /api/admin/pr_type_experts:
     get:
@@ -3048,12 +3048,12 @@ components:
         enabled: { type: boolean }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
-    TierSkillQuota:
+    TierPacketQuota:
       type: object
-      required: [tier, max_skills_per_review, description]
+      required: [tier, max_packets_per_review, description]
       properties:
         tier: { type: string, enum: [solo, power_solo, team, enterprise] }
-        max_skills_per_review: { type: integer }
+        max_packets_per_review: { type: integer }
         description: { type: string }
     PRTypeExpert:
       type: object

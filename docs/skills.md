@@ -287,8 +287,9 @@ registered at boot via `deps.expertOverrides` (tenant intent beats a
 same-named catalog entry).
 
 **Authored lenses share the dispatch ceiling (BOOP-341).** The panel
-is capped at `dispatchCeiling()` — the tenant's tier quota — as one
-number, catalog and authored lenses together, and the cap is applied
+is capped at `dispatchCeiling()` — the tenant's tier quota, which is the
+tier's packet ceiling (BOOP-1370) — as one number, catalog and authored
+lenses together, and the cap is applied
 after the complexity decision sets the ceiling. Lenses dispatch last,
 in the order they are listed, so an authored lens can be crowded out
 by the catalog panel; the dropped names appear on a `panel capped at

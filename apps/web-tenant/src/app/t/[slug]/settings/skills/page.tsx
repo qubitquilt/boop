@@ -352,6 +352,10 @@ export default function SkillsSettingsPage(props: {
   // and re-check this copy. Named for what it measures (the authored
   // count reaching or passing the ceiling) rather than for the
   // ambiguous "near", which would read as "approaching but under".
+  // The warning below stays in skill units because the trigger counts
+  // authored skills and today's runner caps the skill panel at this
+  // number; it moves to packets when the Job carries the packet set
+  // (#1378).
   const lensesAtOrPastCeiling = quota > 0 && customs.length >= quota;
 
   return (
@@ -386,14 +390,16 @@ export default function SkillsSettingsPage(props: {
             header={
               <SurfaceHeaderTitle
                 title="Review skills"
-                subtitle={`${activeCount} of ${eligible} enabled · limit ${quota} on the ${plan} plan`}
+                subtitle={`${activeCount} of ${eligible} enabled · ${quota} packets per review on the ${plan} plan`}
               />
             }
           >
             <div className="flex flex-col gap-3">
               <p className="m-0 text-sm text-muted-foreground">
                 These skills form the panel new reviews can draw from. Disabled
-                skills are skipped; the plan limit caps how many run.
+                skills are skipped; a review groups them into packets, one
+                concern each, and the plan limit caps how many packets a
+                review runs.
               </p>
               <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,280px),1fr))] gap-2">
                 {resolved.map((s) => {

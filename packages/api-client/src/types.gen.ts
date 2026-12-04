@@ -1580,7 +1580,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** The tier's skills-per-review ceiling (BOOP-49/D2). Review caps stay with the BOOP-10/BOOP-21 gates — this endpoint owns only the dispatch ceiling. Audited as tier.<tier>.update. */
+        /** The tier's packets-per-review ceiling (BOOP-49/D2, BOOP-1370). Review caps stay with the BOOP-10/BOOP-21 gates — this endpoint owns only the packet ceiling. Audited as tier.<tier>.update. */
         patch: operations["patchTier"];
         trace?: never;
     };
@@ -2179,10 +2179,10 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
-        TierSkillQuota: {
+        TierPacketQuota: {
             /** @enum {string} */
             tier: "solo" | "power_solo" | "team" | "enterprise";
-            max_skills_per_review: number;
+            max_packets_per_review: number;
             description: string;
         };
         PRTypeExpert: {
@@ -7058,7 +7058,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    max_skills_per_review: number;
+                    max_packets_per_review: number;
                 };
             };
         };
@@ -7069,7 +7069,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TierSkillQuota"];
+                    "application/json": components["schemas"]["TierPacketQuota"];
                 };
             };
             404: components["responses"]["NotFound"];

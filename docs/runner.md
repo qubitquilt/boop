@@ -1198,7 +1198,9 @@ apps/runner/
 │       ├── checklist.ts            # status-comment checklist rows (monotonic merge)
 │       ├── dashboard.ts            # postTelemetry, postStage, postFindings, startHeartbeat — data-layer hooks
 │       │                           # BOOP-49: BOOP_SKILLS_JSON (the receiver-resolved dispatch menu),
-│       │                           # BOOP_SKILL_QUOTA (tier ceiling), BOOP_SKILLS_TIER_MIN (plan).
+│       │                           # BOOP_SKILL_QUOTA (the tier's packet ceiling, BOOP-1370 — the number
+│       │                           # today's dispatch still caps the skill panel with),
+│       │                           # BOOP_SKILLS_TIER_MIN (plan).
 │       │                           # registry.ts binds them at boot; selectSkills caps + filters
 │       │                           # against them. Absent env = the static catalog (pre-292 shape).
 │       │                           # BOOP-49: BOOP_PR_TYPE_EXPERTS_JSON binds the per-type fallback
