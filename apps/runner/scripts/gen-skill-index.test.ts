@@ -30,6 +30,10 @@ import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
 
 import { PR_TYPE_DEFAULT_POOLS } from "../src/lib/experts/pr_type_pools.ts";
+import {
+  buildBundles,
+  parseBundleCatalog,
+} from "../src/lib/experts/bundle_catalog.ts";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const REPO_ROOT = join(HERE, "..", "..", "..");
@@ -369,5 +373,47 @@ test("bundle_seed.json matches review/_bundles.yaml", () => {
     committed,
     derived,
     "bundle_seed.json drifted from review/_bundles.yaml; run `cd apps/runner && bun scripts/gen-skill-index.ts`",
+  );
+});
+
+// The drift tests above re-derive the artifacts from
+// review/_bundles.yaml alone, so they cannot see a skill whose own
+// frontmatter disagrees with the bundle that claims it: the
+// question kind is not part of either artifact's bytes. The rules
+// are the generator's job and are tested beside the module, but
+// nothing checked the REAL catalog against the REAL skills — a
+// bundle edit that leaves a skill's question kind behind would leave
+// every test green and stop the generator.
+function deriveSkillQuestionKinds(): Array<{
+  name: string;
+  questionKind: string;
+}> {
+  const files = readdirSync(SKILL_DIR)
+    .filter((f) => f.endsWith(".md") && !f.startsWith("_"))
+    .sort();
+  return files.map((file) => {
+    const fm = parseFrontmatter(readFileSync(join(SKILL_DIR, file), "utf8"));
+    return {
+      name: fm.name || basename(file, ".md"),
+      questionKind: fm.question_kind ?? "",
+    };
+  });
+}
+
+test("the real catalog builds against the real skill frontmatter", () => {
+  const catalog = parseBundleCatalog(readFileSync(BUNDLES_YAML, "utf8"));
+  const skills = deriveSkillQuestionKinds();
+  assert.ok(skills.length > 0, "the skill catalog is empty");
+  let built: ReturnType<typeof buildBundles> = [];
+  assert.doesNotThrow(
+    () => {
+      built = buildBundles(skills, catalog);
+    },
+    "the catalog's bundles do not build against the real skill frontmatter",
+  );
+  assert.equal(
+    built.length,
+    catalog.bundles.length,
+    "the built bundles do not match the catalog's bundle count",
   );
 });

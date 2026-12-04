@@ -1364,11 +1364,18 @@ kinds, its always-on flag) and `concern_bundle_skills` (the
 membership). Both are seeded at boot from the embedded
 `apps/receiver/skills/bundle_seed.json`, which the runner's
 `gen-skill-index.ts` writes from the same catalog the runner's
-bundle index is generated from. `ResolveConcernBundles` returns the
-bundles the runner's catalog actually has: a row left behind by a
-catalog that dropped (or renamed) a bundle never resolves, the same
-filter the runner's `resolvedMenu()` applies to the resolved skill
-names. The bundle set reaches the Job in a later ticket.
+bundle index is generated from. The seed is parsed once at boot
+(`seedGlobalFixtures`), and the store takes the entries rather than
+reading the file, so a seed shape change fails at boot instead of
+inside a request. `ResolveConcernBundles` returns the bundles the
+runner's catalog actually has, each carrying only the skills the
+catalog gives it: a row left behind by a catalog that dropped (or
+renamed) a bundle never resolves, and neither does a membership row
+for a skill the catalog removed from a bundle — the same filters the
+runner's `bundleSkills()` and `resolvedMenu()` apply. The resolved
+shape is a type of its own, separate from the row, so a column
+rename cannot break a consumer. The bundle set reaches the Job in a
+later ticket.
 
 **Tenant-authored lenses (BOOP-341).** `tenant_config.custom_skills`
 holds the tenant's own review lenses. The entry shape is

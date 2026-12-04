@@ -8,6 +8,8 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/michaelruelas/boop-receiver/skills"
@@ -15,6 +17,14 @@ import (
 
 // bundleSeedEntries reads the generated bundle seed the receiver
 // embeds: the catalog's bundles, one entry per bundle.
+//
+// The guards are part of the helper because every test here
+// compares one decoded value to another decoded value: a seed key
+// that stopped matching its struct tag decodes to the zero value on
+// both sides, and a test that only compares the two stays green
+// while the receiver seeds an empty question kind and no membership
+// rows. Requiring the decoded values to be present is what makes a
+// broken decode fail.
 func bundleSeedEntries(t *testing.T) []ConcernBundleSeedEntry {
 	t.Helper()
 	raw, err := skills.FS.ReadFile("bundle_seed.json")
@@ -30,7 +40,64 @@ func bundleSeedEntries(t *testing.T) []ConcernBundleSeedEntry {
 	if len(doc.Bundles) == 0 {
 		t.Fatal("the bundle seed carries no bundle")
 	}
+	for _, e := range doc.Bundles {
+		if e.Name == "" {
+			t.Fatalf("a bundle seed entry decoded without a name: %+v", e)
+		}
+		if e.QuestionKind == "" {
+			t.Fatalf("the bundle %s decoded without a question kind", e.Name)
+		}
+		if len(e.ContractKinds) == 0 {
+			t.Fatalf("the bundle %s decoded without contract kinds", e.Name)
+		}
+		if len(e.Skills) == 0 {
+			t.Fatalf("the bundle %s decoded without skills", e.Name)
+		}
+	}
 	return doc.Bundles
+}
+
+// The seed's keys are the entry struct's JSON tags. Both the
+// seeding path and this test decode the same embedded file, so a
+// renamed key would decode to the zero value on both sides and
+// every other assertion here would still pass; the key set is the
+// one contract that needs pinning on its own.
+func TestBundleSeed_KeysMatchTheEntryTags(t *testing.T) {
+	raw, err := skills.FS.ReadFile("bundle_seed.json")
+	if err != nil {
+		t.Fatalf("read the bundle seed: %v", err)
+	}
+	var doc struct {
+		Bundles []map[string]json.RawMessage `json:"bundles"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("parse the bundle seed: %v", err)
+	}
+	if len(doc.Bundles) == 0 {
+		t.Fatal("the bundle seed carries no bundle")
+	}
+	want := map[string]bool{}
+	entry := reflect.TypeOf(ConcernBundleSeedEntry{})
+	for i := 0; i < entry.NumField(); i++ {
+		tag, _, _ := strings.Cut(entry.Field(i).Tag.Get("json"), ",")
+		if tag == "" || tag == "-" {
+			t.Errorf("ConcernBundleSeedEntry.%s has no JSON tag", entry.Field(i).Name)
+			continue
+		}
+		want[tag] = true
+	}
+	for _, keys := range doc.Bundles {
+		for key := range keys {
+			if !want[key] {
+				t.Errorf("the seed key %q has no field on ConcernBundleSeedEntry", key)
+			}
+		}
+		for key := range want {
+			if _, ok := keys[key]; !ok {
+				t.Errorf("a seed entry is missing the key %q", key)
+			}
+		}
+	}
 }
 
 // The seed lands the bundle row and its skill membership.
@@ -49,6 +116,9 @@ func TestSeedConcernBundles_SeedsTheBundleAndItsSkills(t *testing.T) {
 	if got.QuestionKind != first.QuestionKind {
 		t.Errorf("question kind = %q, want %q", got.QuestionKind, first.QuestionKind)
 	}
+	if got.QuestionKind == "" {
+		t.Error("the seeded question kind is empty (the seed key did not decode)")
+	}
 	if got.AlwaysOn != first.AlwaysOn {
 		t.Errorf("always_on = %v, want %v", got.AlwaysOn, first.AlwaysOn)
 	}
@@ -57,6 +127,9 @@ func TestSeedConcernBundles_SeedsTheBundleAndItsSkills(t *testing.T) {
 	}
 	if len(got.Skills) != len(first.Skills) {
 		t.Errorf("skills = %v, want %v", got.Skills, first.Skills)
+	}
+	if len(got.Skills) == 0 {
+		t.Error("the seeded bundle carries no skill (the membership rows did not land)")
 	}
 	if !got.Enabled {
 		t.Error("a seeded bundle is disabled")
@@ -107,7 +180,7 @@ func TestResolveConcernBundles_DropsAStaleRow(t *testing.T) {
 	if len(all) != len(entries)+1 {
 		t.Fatalf("bundles = %d, want %d (the stale row is in the table)", len(all), len(entries)+1)
 	}
-	resolved, err := s.ResolveConcernBundles(ctx)
+	resolved, err := s.ResolveConcernBundles(ctx, entries)
 	if err != nil {
 		t.Fatalf("resolve the bundles: %v", err)
 	}
@@ -117,6 +190,46 @@ func TestResolveConcernBundles_DropsAStaleRow(t *testing.T) {
 	for _, b := range resolved {
 		if b.Name == "retired-bundle" {
 			t.Error("a stale bundle row resolved")
+		}
+	}
+}
+
+// A skill removed from a bundle in the catalog never reaches the
+// resolved set either. The membership table is additive and is
+// never pruned, so a reseed after a bundle loses a skill leaves the
+// row behind; the runner's bundleSkills() follows the catalog, and
+// the resolved set must agree with it.
+func TestResolveConcernBundles_DropsASkillTheCatalogDropped(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	entries := bundleSeedEntries(t)
+	if err := s.SeedConcernBundles(ctx, entries); err != nil {
+		t.Fatalf("seed the bundles: %v", err)
+	}
+	first := entries[0]
+	// A membership row left behind by a catalog that removed the
+	// skill from this bundle.
+	if _, err := s.db.ExecContext(ctx, `
+		INSERT INTO concern_bundle_skills (bundle_name, skill_name)
+		VALUES ($1, 'retired-skill')
+	`, first.Name); err != nil {
+		t.Fatalf("insert the stale membership row: %v", err)
+	}
+	resolved, err := s.ResolveConcernBundles(ctx, entries)
+	if err != nil {
+		t.Fatalf("resolve the bundles: %v", err)
+	}
+	for _, b := range resolved {
+		for _, skill := range b.Skills {
+			if skill == "retired-skill" {
+				t.Errorf("%s: a membership row the catalog dropped resolved", b.Name)
+			}
+		}
+		if b.Name != first.Name {
+			continue
+		}
+		if len(b.Skills) != len(first.Skills) {
+			t.Errorf("%s: skills = %v, want %v", b.Name, b.Skills, first.Skills)
 		}
 	}
 }
@@ -133,7 +246,7 @@ func TestResolveConcernBundles_DropsADisabledBundle(t *testing.T) {
 		`UPDATE concern_bundles SET enabled = FALSE WHERE name = $1`, entries[0].Name); err != nil {
 		t.Fatalf("disable the bundle: %v", err)
 	}
-	resolved, err := s.ResolveConcernBundles(ctx)
+	resolved, err := s.ResolveConcernBundles(ctx, entries)
 	if err != nil {
 		t.Fatalf("resolve the bundles: %v", err)
 	}
@@ -156,14 +269,14 @@ func TestResolveConcernBundles_CarriesTheCatalog(t *testing.T) {
 	if err := s.SeedConcernBundles(ctx, entries); err != nil {
 		t.Fatalf("seed the bundles: %v", err)
 	}
-	resolved, err := s.ResolveConcernBundles(ctx)
+	resolved, err := s.ResolveConcernBundles(ctx, entries)
 	if err != nil {
 		t.Fatalf("resolve the bundles: %v", err)
 	}
 	if len(resolved) != len(entries) {
 		t.Fatalf("resolved = %d, want %d", len(resolved), len(entries))
 	}
-	byName := map[string]ConcernBundle{}
+	byName := map[string]ResolvedConcernBundle{}
 	for _, b := range resolved {
 		byName[b.Name] = b
 	}

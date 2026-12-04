@@ -23,21 +23,57 @@ import (
 	"errors"
 	"fmt"
 	"time"
-
-	"github.com/michaelruelas/boop-receiver/skills"
 )
 
-// ConcernBundle is one row in the concern_bundles table.
+// ConcernBundle is one row in the concern_bundles table. It is the
+// row, not a wire shape: the column names stay inside the store,
+// and ResolvedConcernBundle is what crosses the boundary, so a
+// column rename cannot break a consumer.
 type ConcernBundle struct {
-	Name          string    `json:"name"`
-	QuestionKind  string    `json:"question_kind"`
-	Description   string    `json:"description"`
-	ContractKinds []string  `json:"contract_kinds"`
-	AlwaysOn      bool      `json:"always_on"`
-	Enabled       bool      `json:"enabled"`
-	Skills        []string  `json:"skills"`
-	CreatedAt     time.Time `json:"created_at"`
-	UpdatedAt     time.Time `json:"updated_at"`
+	Name          string
+	QuestionKind  string
+	Description   string
+	ContractKinds []string
+	AlwaysOn      bool
+	Enabled       bool
+	Skills        []string
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+}
+
+// ResolvedConcernBundle is one bundle as it crosses the boundary:
+// the resolved shape a Job's payload or an API response carries.
+// It holds no row internals — enabled, created_at, and updated_at
+// are the store's business, and a resolved bundle is enabled by
+// construction — the same separation ResolvedSkills gives the
+// skill rows.
+type ResolvedConcernBundle struct {
+	Name          string   `json:"name"`
+	QuestionKind  string   `json:"question_kind"`
+	Description   string   `json:"description"`
+	ContractKinds []string `json:"contract_kinds"`
+	AlwaysOn      bool     `json:"always_on"`
+	Skills        []string `json:"skills"`
+}
+
+// resolvedConcernBundle turns a row into the wire shape.
+func resolvedConcernBundle(b ConcernBundle) ResolvedConcernBundle {
+	kinds := b.ContractKinds
+	if kinds == nil {
+		kinds = []string{}
+	}
+	skills := b.Skills
+	if skills == nil {
+		skills = []string{}
+	}
+	return ResolvedConcernBundle{
+		Name:          b.Name,
+		QuestionKind:  b.QuestionKind,
+		Description:   b.Description,
+		ContractKinds: kinds,
+		AlwaysOn:      b.AlwaysOn,
+		Skills:        skills,
+	}
 }
 
 const concernBundleColumns = `name, question_kind, COALESCE(description, ''),
@@ -226,64 +262,61 @@ func (s *Store) SeedConcernBundles(ctx context.Context, entries []ConcernBundleS
 }
 
 // ResolveConcernBundles returns the bundles the runner's catalog
-// actually has.
+// actually has, each carrying only the skills the catalog gives
+// it.
 //
 // A row outlives a catalog edit: a bundle the catalog dropped (or
-// renamed) keeps its row, because a seed never deletes a row an
+// renamed) keeps its row, and a skill removed from a bundle keeps
+// its membership row, because a seed never deletes a row an
 // operator may have edited. A stale row must never reach a Job —
 // the runner's catalog is the truth about what can run — so the
-// resolved set is filtered to the bundle names the embedded
-// generated seed carries, the same way the runner's resolvedMenu()
-// filters the resolved skill names to the ones the runner's catalog
-// has.
+// resolved set is filtered to the catalog on both axes: the bundle
+// names the catalog has, and, inside each bundle, the skills the
+// catalog gives that bundle. The runner's bundleSkills() follows
+// the same catalog, so the two sides cannot disagree about what a
+// bundle carries. resolvedMenu() applies the same filter to the
+// resolved skill names.
 //
 // A disabled bundle is dropped too: the flag is the operator's
 // switch.
-func (s *Store) ResolveConcernBundles(ctx context.Context) ([]ConcernBundle, error) {
+//
+// catalog is the parsed generated seed
+// (apps/receiver/skills/bundle_seed.json), read once at boot and
+// passed in. The store never parses the seed itself, so a seed
+// shape change fails at boot instead of inside a request.
+func (s *Store) ResolveConcernBundles(ctx context.Context, catalog []ConcernBundleSeedEntry) ([]ResolvedConcernBundle, error) {
 	all, err := s.ListConcernBundles(ctx)
 	if err != nil {
 		return nil, err
 	}
-	catalog, err := catalogConcernBundleNames()
-	if err != nil {
-		return nil, err
+	catalogSkills := make(map[string]map[string]bool, len(catalog))
+	for _, e := range catalog {
+		if e.Name == "" {
+			continue
+		}
+		skills := make(map[string]bool, len(e.Skills))
+		for _, skill := range e.Skills {
+			skills[skill] = true
+		}
+		catalogSkills[e.Name] = skills
 	}
-	out := []ConcernBundle{}
+	out := []ResolvedConcernBundle{}
 	for _, b := range all {
 		if !b.Enabled {
 			continue
 		}
-		if !catalog[b.Name] {
+		wanted, ok := catalogSkills[b.Name]
+		if !ok {
 			continue
 		}
-		out = append(out, b)
+		kept := []string{}
+		for _, skill := range b.Skills {
+			if wanted[skill] {
+				kept = append(kept, skill)
+			}
+		}
+		b.Skills = kept
+		out = append(out, resolvedConcernBundle(b))
 	}
 	return out, nil
-}
-
-// catalogConcernBundleNames returns the bundle names the runner's
-// catalog has. The embedded seed is written by the runner's
-// generator from the same catalog the runner's bundle index is
-// generated from, so it is the catalog's truth on this side.
-func catalogConcernBundleNames() (map[string]bool, error) {
-	raw, err := skills.FS.ReadFile("bundle_seed.json")
-	if err != nil {
-		return nil, fmt.Errorf("store: read the bundle seed: %w", err)
-	}
-	var doc struct {
-		Bundles []struct {
-			Name string `json:"name"`
-		} `json:"bundles"`
-	}
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		return nil, fmt.Errorf("store: parse the bundle seed: %w", err)
-	}
-	names := make(map[string]bool, len(doc.Bundles))
-	for _, b := range doc.Bundles {
-		if b.Name == "" {
-			continue
-		}
-		names[b.Name] = true
-	}
-	return names, nil
 }
