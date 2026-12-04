@@ -1,0 +1,62 @@
+# Gitleaks configuration for BoopPr.
+#
+# The repo is public, so the working tree and the history are both
+# readable by anyone. GitHub's own secret scanning (enabled on the
+# repo) covers the partner patterns and the push protection path;
+# this config runs the broader gitleaks rule set on top, in CI, so a
+# credential that GitHub's patterns miss still fails a pull request
+# instead of landing on main.
+#
+# The allowlists below are exact: every entry names a value that was
+# reviewed and is not a credential. Each one is a false positive the
+# default `generic-api-key` rule produced, and each is narrow enough
+# that a real secret in the same file still fails the scan. Do not
+# widen a path to a directory and do not add a regex that would match
+# a credential shape.
+#
+# Run it locally with:
+#   gitleaks git . --log-opts="--all" --config .gitleaks.toml
+#   gitleaks dir . --config .gitleaks.toml
+
+[extend]
+useDefault = true
+
+# Toolchain checksum pins. The runner image pins the Tokenade binary
+# per architecture and verifies it with sha256sum -c, so the digest
+# is a checksum, not a credential. The same two digests appear in the
+# Dockerfile and in the build matrix that fills them in.
+[[allowlists]]
+description = "Tokenade toolchain sha256 pins"
+regexes = [
+  '''1b582e895bcd5a0d09f3fc314ad1e06941931012277671a9fadbb0e5777dcbaa''',
+  '''e3d63c60f590e535566783b341a5ffa6271d69c4422754e71b777de8cfbd6bd2''',
+]
+
+# The OpenRouter key in the example env file is a placeholder. The
+# runner reads a real key from a 0400 file, never from the example.
+[[allowlists]]
+description = "OpenRouter placeholder in .env.local.example"
+regexes = ['''sk-or-v1-REPLACE-ME''']
+
+# Test fixtures. The receiver's dedup test and the runner's decision
+# test both carry fake credentials to assert the screening path. They
+# are literals in a test, not credentials.
+[[allowlists]]
+description = "Credential-shaped test fixtures"
+paths = [
+  '''apps/receiver/internal/webhook/dedup_test\.go$''',
+  '''apps/runner/src/lib/decisions\.new\.test\.ts$''',
+]
+
+# Benchmark corpus identifiers. The pr_key values are the public
+# pull-request coordinates of the benchmark corpus, shaped
+# `owner_repo_NNN-<8 hex>`.
+[[allowlists]]
+description = "Benchmark corpus pull-request identifiers"
+regexes = ['''^[A-Za-z0-9-]+_[A-Za-z0-9-]+_[0-9]+-[0-9a-f]{8}$''']
+
+# The Sonar project key is a UUID-suffixed project identifier, not a
+# token.
+[[allowlists]]
+description = "Sonar project key"
+regexes = ['''^qubitquilt_boop_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$''']
