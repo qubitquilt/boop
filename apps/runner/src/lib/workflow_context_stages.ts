@@ -82,8 +82,11 @@ import type {
   Deps,
   GateResult,
   Overrides,
+  PlanResult,
   State,
 } from "../types.ts";
+import { partitionRanges, resolveCeiling } from "./range_partition.ts";
+import type { ChangedLineRange } from "./git.ts";
 
 const TAG_CI_ARTIFACT = "ci-artifact";
 const TAG_PR_NARRATIVE = "pr-narrative";
@@ -870,6 +873,70 @@ export async function assignmentSubStage(
     contracts: result.assignments.length,
     degraded: result.degraded,
   });
+}
+
+export async function rangePartitionSubStage(
+  ctx: Ctx,
+  deps: Deps,
+  overrides: Overrides,
+  state: State,
+): Promise<PlanResult | null> {
+  const repoDir = repoDirFor(ctx, deps);
+  if (!repoDir) {
+    deps.log("range-partition", "no repo directory; the partition produced no plan", {});
+    return null;
+  }
+
+  // Resolve the scope the way every other consumer does: through the
+  // same memoized resolver, so a run whose scope never landed in the
+  // context does not skip the partition while the resolver could still
+  // supply one.
+  const scope = await scopeForRun(ctx, scopeDepsFrom(deps, ctx));
+  if (!scope) {
+    deps.log("range-partition", "no review scope; the partition produced no plan", {});
+    return null;
+  }
+
+  // The changed line ranges are the runner's, read from git over the
+  // scope the run established.
+  const ranges = await changedLineRanges(
+    deps.execFile,
+    repoDir,
+    scope.range,
+    (err: unknown) => {
+      deps.errlog("range-partition", "the changed ranges could not be read", {
+        err: String(err instanceof Error ? err.message : err),
+      });
+    },
+  );
+  if (ranges.size === 0) {
+    deps.log("range-partition", "no changed ranges; the partition produced no plan", {});
+    return null;
+  }
+
+  const cards = state.contractCards ?? [];
+  if (cards.length === 0) {
+    deps.log("range-partition", "no contract cards; the partition produced no plan", {});
+    return null;
+  }
+  const assignments = state.contractAssignments ?? [];
+
+  // The tier's packet ceiling. The Job's own value wins (the
+  // tenant's quota row is editable); the tier ladder is the
+  // fallback. A run with neither has no ceiling, and the partition
+  // rejects only on unassigned ranges. Null is passed through, not
+  // Infinity: `Plan.ceiling` reports "none given" as null, the same
+  // value a serialized plan carries.
+  const packetCeiling = resolveCeiling(ctx.skillQuota, ctx.skillsTier);
+
+  const result = partitionRanges({ ranges, cards, assignments }, packetCeiling);
+
+  deps.log("range-partition", "range partition complete", {
+    packets: result.plan?.packets.length ?? 0,
+    ok: result.ok,
+    reason: result.reason,
+  });
+  return result;
 }
 
 // mineCoChanges runs BOOP-323's co-change mining. It is independent

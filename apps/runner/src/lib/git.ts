@@ -644,14 +644,21 @@ export type ChangedLineRange = { start: number; end: number };
  * 200 of the same file, and a path-only comparison cannot tell the
  * two apart.
  *
- * Fail-soft: an empty map on any git failure. A caller with no
- * ranges has no overlap to test, and "no overlap" is the safe
- * answer — showing everything would be the noisy one.
+ * Fail-soft: an empty map on any git failure. When `onError` is
+ * given, the error is reported through it so the caller can
+ * distinguish a failed read from a diff with no changes. A caller
+ * with no ranges has no overlap to test, and "no overlap" is the
+ * safe answer — showing everything would be the noisy one.
+ *
+ * @param onError A callback that receives the error on a failed
+ *   git read. Callers that need to distinguish a failure from a
+ *   no-change diff pass one.
  */
 export async function changedLineRanges(
   execFile: ExecFileLike,
   repoDir: string,
   range: string,
+  onError?: (err: unknown) => void,
 ): Promise<Map<string, ChangedLineRange[]>> {
   const out = new Map<string, ChangedLineRange[]>();
   let stdout: string;
@@ -666,9 +673,13 @@ export async function changedLineRanges(
         stdio: ["ignore", "pipe", "pipe"],
       },
     );
-    if (typeof res?.exitCode === "number" && res.exitCode !== 0) return out;
+    if (typeof res?.exitCode === "number" && res.exitCode !== 0) {
+      onError?.(new Error(`git diff exited with code ${res.exitCode}`));
+      return out;
+    }
     stdout = String(res?.stdout ?? "");
-  } catch {
+  } catch (err) {
+    onError?.(err);
     return out;
   }
   // The path the hunks below this point belong to. A diff names
