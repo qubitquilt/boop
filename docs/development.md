@@ -558,6 +558,17 @@ changes for anyone working in this repo:
   can open a pull request is what keeps the self-hosted runners out
   of reach of the public. Do not relax it without moving the
   `pull_request` workflows to GitHub-hosted runners first.
+- **Outside contributors need an approval before their workflow
+  runs.** The org setting is `fork-pr-contributor-approval:
+all_external_contributors`, and it is the second layer behind the
+  setting above: if a pull request from outside ever does exist, its
+  workflow does not run until someone with write access approves the
+  run. GitHub's own warning is that "potentially malicious
+  user-controlled workflow code will execute automatically" on a
+  self-hosted runner once the approval is given, so the approval is
+  the thing to be careful with. It is an org-level setting because
+  GitHub refuses the repository-level equivalent while this repo is
+  private.
 - **GitHub secret scanning and push protection are on**, and
   `secret-scan.yaml` runs the broader gitleaks rule set beside them:
   the merged tree on every pull request, and every commit on every ref
@@ -581,6 +592,14 @@ changes for anyone working in this repo:
 - **Credentials do not live here.** The receiver and the runner read
   them from OpenBao through External Secrets Operator. `docs/secrets.md`
   is the inventory of what exists and where it lives, not the values.
+- **The action allowlist is the org's, and it is explicit.** The
+  org-level policy lists every third-party action any repo in the
+  org uses, by name, with `docker/*` narrowed to the four docker
+  actions that are actually used. This repo additionally requires
+  every `uses:` to be pinned to a full commit SHA, which the
+  `pinact.yaml` workflow enforces. The org-level policy cannot require
+  SHA pinning: nine other repos in the org still reference actions by
+  tag, and turning it on would stop their workflows from running.
 
 ### Sonar coverage
 
