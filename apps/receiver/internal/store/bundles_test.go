@@ -180,7 +180,7 @@ func TestResolveConcernBundles_DropsAStaleRow(t *testing.T) {
 	if len(all) != len(entries)+1 {
 		t.Fatalf("bundles = %d, want %d (the stale row is in the table)", len(all), len(entries)+1)
 	}
-	resolved, err := s.ResolveConcernBundles(ctx, entries)
+	resolved, err := s.ResolveConcernBundles(ctx)
 	if err != nil {
 		t.Fatalf("resolve the bundles: %v", err)
 	}
@@ -215,7 +215,7 @@ func TestResolveConcernBundles_DropsASkillTheCatalogDropped(t *testing.T) {
 	`, first.Name); err != nil {
 		t.Fatalf("insert the stale membership row: %v", err)
 	}
-	resolved, err := s.ResolveConcernBundles(ctx, entries)
+	resolved, err := s.ResolveConcernBundles(ctx)
 	if err != nil {
 		t.Fatalf("resolve the bundles: %v", err)
 	}
@@ -246,7 +246,7 @@ func TestResolveConcernBundles_DropsADisabledBundle(t *testing.T) {
 		`UPDATE concern_bundles SET enabled = FALSE WHERE name = $1`, entries[0].Name); err != nil {
 		t.Fatalf("disable the bundle: %v", err)
 	}
-	resolved, err := s.ResolveConcernBundles(ctx, entries)
+	resolved, err := s.ResolveConcernBundles(ctx)
 	if err != nil {
 		t.Fatalf("resolve the bundles: %v", err)
 	}
@@ -269,7 +269,7 @@ func TestResolveConcernBundles_CarriesTheCatalog(t *testing.T) {
 	if err := s.SeedConcernBundles(ctx, entries); err != nil {
 		t.Fatalf("seed the bundles: %v", err)
 	}
-	resolved, err := s.ResolveConcernBundles(ctx, entries)
+	resolved, err := s.ResolveConcernBundles(ctx)
 	if err != nil {
 		t.Fatalf("resolve the bundles: %v", err)
 	}
