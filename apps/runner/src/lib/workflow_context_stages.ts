@@ -63,6 +63,7 @@ import {
   runBundleAssignment as defaultRunBundleAssignment,
   type AssignmentResult,
 } from "./bundle_assignment.ts";
+import { eligibleBundleCount } from "./experts/registry.ts";
 import {
   FLAG_CODE_GRAPH,
   FLAG_LANGUAGE_RULES,
@@ -956,9 +957,10 @@ export async function rangePartitionSubStage(
  *
  * The stage is fail-open by plan, and it says which way it fell. A
  * survey that named no contract, an assignment that could not be
- * made, and a partition that rejected the plan are three different
- * facts, and each one is recorded so the dispatch stage can fall back
- * and the summary can say why. The run is never blocked by the plan.
+ * made, a tenant with no eligible concern bundle, and a partition
+ * that rejected the plan are four different facts, and each one is
+ * recorded so the dispatch stage can fall back and the summary can say
+ * why. The run is never blocked by the plan.
  *
  * The plan is the plan and nothing else. The review depth (BOOP-329)
  * is not chosen here: the depth is a budget on the fallback's skill
@@ -990,6 +992,23 @@ export async function planSubStage(
       state,
       "assignment",
       "the concern bundle assignment could not be made",
+    );
+    return;
+  }
+  // BOOP-1378: a tenant whose tier buys no concern bundle has no
+  // plan to build. The partition would hand every contract an empty
+  // primary bundle, and the packets would ask the generic question
+  // instead of a concern's — a review of the change with no concern
+  // behind it. The count is kind-aware: a menu that cannot serve any
+  // kind this change's contracts carry is the same dead end. The
+  // fallback runs instead: the chunk partition and the skill dispatch,
+  // and the summary says why.
+  if (eligibleBundleCount(cards.map((card) => card.kind)) === 0) {
+    recordPlanFallback(
+      deps,
+      state,
+      "assignment",
+      "the tenant has no eligible concern bundle",
     );
     return;
   }

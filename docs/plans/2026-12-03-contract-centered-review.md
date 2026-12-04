@@ -79,7 +79,7 @@ The waves are ordered by dependency. The board carries the edges, so
 | 6     | [#1375](https://github.com/qubitquilt/boop/issues/1375) the orchestrator adjudicates the packets' answers                 | packets   | 1374             | 1377, 1379             |
 | 6     | [#1376](https://github.com/qubitquilt/boop/issues/1376) the decision API judges a finding against the question it answers | packets   | 1374             | 1377                   |
 | 7     | [#1377](https://github.com/qubitquilt/boop/issues/1377) the review workflow runs the plan and the packets                 | cutover   | 1374, 1375, 1376 | 1380                   |
-| 7     | [#1378](https://github.com/qubitquilt/boop/issues/1378) the Job carries the bundle set and the packet ceiling             | cutover   | 1369, 1370       | 1380                   |
+| 7     | [#1378](https://github.com/qubitquilt/boop/issues/1378) the Job carries the bundle set and the packet ceiling             | cutover   | 1369, 1370, 1377 | 1380                   |
 | 8     | [#1379](https://github.com/qubitquilt/boop/issues/1379) the review publishes the coverage it claims                       | cutover   | 1375             | 1380                   |
 | 9     | [#1380](https://github.com/qubitquilt/boop/issues/1380) the coverage claim is measured against the recorded baseline      | benchmark | 1377, 1378, 1379 | —                      |
 
@@ -112,10 +112,11 @@ recorded baseline.
 ## The two things that must not be skipped
 
 **The fail-open path.** A plan that cannot be produced, an assignment
-that cannot be made, or a plan with an unassigned range falls back to
-the chunk partition and today's skill dispatch, and the summary says the
-fallback ran. That is error handling the repo's invariants already
-require, and it is the reason there is no feature flag here.
+that cannot be made, a tenant whose tier buys no eligible concern
+bundle, or a plan with an unassigned range falls back to the chunk
+partition and today's skill dispatch, and the summary says the fallback
+ran. That is error handling the repo's invariants already require, and
+it is the reason there is no feature flag here.
 
 **The measurement.** The decision to replace the dispatch in place was
 made for the build speed. The coverage claim is a claim about a corpus,

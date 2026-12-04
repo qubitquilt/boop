@@ -977,6 +977,12 @@ func inlineConfigEnvVars(v templateVars) []corev1.EnvVar {
 	if v.SkillsTier != "" {
 		out = append(out, corev1.EnvVar{Name: "BOOP_SKILLS_TIER_MIN", Value: v.SkillsTier})
 	}
+	// BOOP-1378: the resolved bundle set (packet set), capped by
+	// the tier's packet ceiling. The Job carries this so the
+	// runner can use the bundle catalog as its menu.
+	if v.PacketSetJson != "" {
+		out = append(out, corev1.EnvVar{Name: "BOOP_PACKET_SET_JSON", Value: v.PacketSetJson})
+	}
 	if v.ModelsConfig != "" {
 		out = append(out, corev1.EnvVar{Name: "BOOP_MODELS_JSON", Value: v.ModelsConfig})
 	}

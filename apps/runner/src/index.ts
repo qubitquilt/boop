@@ -24,10 +24,15 @@ import { randomUUID } from "node:crypto";
 import { spawn, execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
-import { configureResolvedSkills } from "./lib/experts/registry.ts";
+import {
+  configureResolvedSkills,
+  configureResolvedBundles,
+  resolvedBundleMenu,
+} from "./lib/experts/registry.ts";
 import { configurePRTypeExperts } from "./lib/experts/pr_type_pools.ts";
 
 import { loadConfig } from "./lib/config.ts";
+import { resolveCeiling } from "./lib/range_partition.ts";
 import { makeLogger, type LogWriter } from "./lib/log.ts";
 import { OctokitSlot, StatusCommentSlot } from "./lib/slots.ts";
 import { assertSafeRef, assertSafeSha, readSecretFile } from "./lib/security.ts";
@@ -359,6 +364,43 @@ async function runReview(
     });
   } else if (typeof ctx.skillsJson === "string" && ctx.skillsJson.trim() !== "") {
     log.log("skill", "BOOP_SKILLS_JSON unreadable; static catalog applies", {});
+  }
+
+  // BOOP-1378: bind the receiver's resolved packet set as the run's
+  // bundle menu. The concern bundles the tenant's tier may dispatch
+  // become the menu the plan assigns from and a packet dispatches
+  // under; absent env keeps the static catalog. The log line surfaces
+  // the packet numbers (bundles=<count> ceiling=<ceiling>
+  // plan=<plan>) and the menu itself.
+  const resolvedBundles = configureResolvedBundles(ctx.packetSetJson);
+  if (resolvedBundles) {
+    log.log("bundle", "resolved packet set bound", {
+      bundles: resolvedBundles.namedBundles,
+      ceiling: resolvedBundles.documentCeiling,
+      plan: resolvedBundles.plan || "(unset)",
+      menu: (resolvedBundleMenu() ?? []).join(","),
+    });
+    // The packet ceiling rides the Job twice: BOOP_SKILL_QUOTA (the
+    // number the plan applies) and the packet set's quota.
+    // They are the same tier row, read twice, so they agree — unless
+    // the tier changed between the two reads. The comparison is
+    // against the ceiling the plan applies: the Job's own value when
+    // it has one, the tier ladder when it does not. Say so rather
+    // than let the log show two numbers and no word about which one
+    // is used.
+    const appliedCeiling = resolveCeiling(ctx.skillQuota, ctx.skillsTier);
+    if (
+      resolvedBundles.documentCeiling > 0 &&
+      appliedCeiling !== null &&
+      appliedCeiling !== resolvedBundles.documentCeiling
+    ) {
+      log.log("bundle", "the packet set's ceiling and the Job's quota disagree", {
+        packet_set_ceiling: resolvedBundles.documentCeiling,
+        applied: appliedCeiling,
+      });
+    }
+  } else if (typeof ctx.packetSetJson === "string" && ctx.packetSetJson.trim() !== "") {
+    log.log("bundle", "BOOP_PACKET_SET_JSON unreadable; static catalog applies", {});
   }
 
   // BOOP-49: bind the receiver's pr_type_experts table. The

@@ -229,6 +229,10 @@ export function buildConfigurationManifest(
         skills_json: ctx.skillsJson ?? null,
         skill_quota: ctx.skillQuota ?? null,
         skills_tier: ctx.skillsTier ?? null,
+        // BOOP-1378: the resolved bundle set. It is the run's bundle
+        // menu, so a run over the same SHA with a different packet set
+        // is a different review — the manifest has to say so.
+        packet_set_json: ctx.packetSetJson ?? null,
         models_json: ctx.modelsJson ?? null,
         default_skill_set_json: ctx.defaultSkillSetJson ?? null,
         custom_skills_json: ctx.customSkillsJson ?? null,

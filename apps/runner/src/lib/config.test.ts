@@ -679,6 +679,29 @@ test("loadConfig reads BOOP_CI_ARTIFACT_PATH (BOOP-307)", () => {
   );
 });
 
+// --- BOOP-1378: the resolved bundle set ------------------------------
+
+test("loadConfig reads BOOP_PACKET_SET_JSON into packetSetJson (BOOP-1378)", () => {
+  // The document is the receiver's resolved packet set: the concern
+  // bundles the tenant's tier may dispatch, and the tier's packet
+  // ceiling. The runner binds it as its bundle menu at boot.
+  const raw = JSON.stringify({
+    tenant_id: "acme",
+    plan: "team",
+    quota: 8,
+    bundles: [{ name: "maintainability", eligible_skills: ["naming-clarity"] }],
+    always_on: ["maintainability"],
+  });
+  const ctx = loadConfig({ ...validEnv, BOOP_PACKET_SET_JSON: raw });
+  assert.equal(ctx.packetSetJson, raw);
+});
+
+test("loadConfig defaults packetSetJson to null when the env var is absent", () => {
+  // An absent packet set is the static bundle catalog: a local run, a
+  // test, or a receiver too old to send it.
+  assert.equal(loadConfig(validEnv).packetSetJson, null);
+});
+
 // --- BOOP-329: the review-depth cap ---------------------------------
 
 test("loadConfig parses BOOP_REVIEW_MAX_DEPTH into reviewMaxDepth", () => {

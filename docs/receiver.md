@@ -1372,10 +1372,19 @@ and data contracts; `documentation` for docs contracts) apply to
 every contract of the kinds they cover, so they spend a packet
 slot on a review that touches those contracts.
 
-Until the Job carries the packet set (#1378), the Job carries the
-resolved skill set and `BOOP_SKILL_QUOTA` — the same number, read
-by today's dispatch as the skill-panel ceiling it caps. The
-number did not change, so the interim behavior did not either.
+The Job carries the packet set in `BOOP_PACKET_SET_JSON` (BOOP-1378),
+beside `BOOP_SKILL_QUOTA` — the same number, read by today's dispatch
+as the skill-panel ceiling it caps. The runner binds the packet set as
+its **bundle menu** (the concern bundles the plan may assign and a
+packet may dispatch under) and keeps the resolved skill set as its
+**skill menu** (the fallback's dispatch panel). The two menus have
+separate owners on the runner side, so binding one never replaces the
+other.
+
+The ceiling rides the Job twice: `BOOP_SKILL_QUOTA` (which the plan
+applies) and the packet set's `quota` (which the boot log
+reports). Both are the tier's `max_packets_per_review`, read from the
+same row, so they agree; the runner logs a line when they do not.
 
 **PR-type default pools (BOOP-49).** The classifier's
 per-type fallback dispatch pools — previously the runner's static
@@ -1401,15 +1410,16 @@ membership). Both are seeded at boot from the embedded
 bundle index is generated from. The seed is parsed once at boot
 (`seedGlobalFixtures`), and the store takes the entries rather than
 reading the file, so a seed shape change fails at boot instead of
-inside a request. `ResolveConcernBundles` returns the bundles the
+inside a request; the store keeps them, because the resolved set
+filters against the catalog at request time. `ResolveConcernBundles` returns the bundles the
 runner's catalog actually has, each carrying only the skills the
 catalog gives it: a row left behind by a catalog that dropped (or
 renamed) a bundle never resolves, and neither does a membership row
 for a skill the catalog removed from a bundle — the same filters the
 runner's `bundleSkills()` and `resolvedMenu()` apply. The resolved
 shape is a type of its own, separate from the row, so a column
-rename cannot break a consumer. The bundle set reaches the Job in a
-later ticket.
+rename cannot break a consumer. The bundle set reaches the Job in #1378; the packet set that carries it
+is `ResolvePacketSet` (BOOP-1370).
 
 **Tenant-authored lenses (BOOP-341).** `tenant_config.custom_skills`
 holds the tenant's own review lenses. The entry shape is

@@ -966,6 +966,12 @@ export type Ctx = {
   skillsJson?: string | null;
   skillQuota?: string | null;
   skillsTier?: string | null;
+  // BOOP-1378: the resolved bundle set (the packet set), capped by
+  // the tier's packet ceiling. The registry binds it as the run's
+  // bundle menu at boot: the concern bundles the plan may assign and
+  // a packet may dispatch under. Null/absent = the static bundle
+  // catalog applies.
+  packetSetJson?: string | null;
   // BOOP-49: the pr_type_experts table, {"<pr-type>": [...]}.
   prTypeExpertsJson?: string | null;
   modelsJson?: string | null;

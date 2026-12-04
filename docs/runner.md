@@ -53,6 +53,33 @@ plan existed — and the posted summary carries a
 `**Review plan fallback:**` block that says the fallback ran. The run
 is never blocked by the plan.
 
+**The bundle menu (BOOP-1378).** The runner's bundle menu is the
+receiver's resolved bundle set. The Job carries it in
+`BOOP_PACKET_SET_JSON`: the concern bundles the tenant's tier may
+dispatch, and the tier's packet ceiling. `registry.ts` binds it at
+boot, and the three bundle readers answer from it —
+`bundlesForContractKind` and `alwaysOnBundlesForContractKind` (what a
+contract may be assigned) and `bundleSkills` (what a packet
+dispatches). A bundle the resolved set does not include cannot be
+assigned to a contract, and a bundle the runner's catalog does not
+have cannot be dispatched.
+
+The menu is the BUNDLE menu. The tenant's resolved skill set
+(`BOOP_SKILLS_JSON`) is the SKILL menu, and the fallback's dispatch
+ranks that one. The two have separate owners: binding the bundle set
+never touches the skill menu, so the fallback's panel is still the
+tenant's own skill set.
+
+**No eligible concern bundle.** A tenant whose tier buys no concern
+bundle has no plan to build: the partition would hand every contract
+an empty primary bundle, and the packets would ask the generic
+question instead of a concern's. The plan stage records the fail-open
+record (`the tenant has no eligible concern bundle`), the review takes
+the chunk partition and the skill dispatch, and the summary says the
+fallback ran. The plan stage names `"assignment"` as the step that
+could not produce a plan: with no eligible bundle there is nothing to
+assign, whatever the partition would have built.
+
 `checkpoint` (BOOP-301) is the fail-closed re-review scope gate.
 It narrows the diff to `previousHead...head` only when the prior
 head is an ancestor of the new head and differs from it, the base
@@ -1229,7 +1256,7 @@ apps/runner/
 │       │   └── new.ts              # New decisions, all default-off (BOOP-94; BOOP-484 adds entries 9 and 10)
 │       ├── experts.ts              # expert dispatch (bounded pool, partial-failure tolerant) + dispatch snapshot
 │       ├── experts/
-│       │   ├── registry.ts         # SKILLS catalog registry + the BOOP-1369 bundle catalog readers
+│       │   ├── registry.ts         # SKILLS catalog registry + the BOOP-1369 bundle catalog readers + the BOOP-1378 bound bundle menu
 │       │   ├── skill_index.gen.ts  # generated index (name, description, effort, bucket)
 │       │   ├── bundle_index.gen.ts # generated concern-bundle index (name, question kind, contract kinds, always-on, skills)
 │       │   └── bundle_catalog.ts   # BOOP-1369 the bundle model: parse the catalog's bundle file, check it, render the artifacts
@@ -1256,6 +1283,12 @@ apps/runner/
 │       │                           # BOOP_SKILLS_TIER_MIN (plan).
 │       │                           # registry.ts binds them at boot; selectSkills caps + filters
 │       │                           # against them. Absent env = the static catalog (pre-292 shape).
+│       │                           # BOOP-1378: BOOP_PACKET_SET_JSON (the receiver-resolved bundle
+│       │                           # set) binds the BUNDLE menu: the concern bundles the plan may
+│       │                           # assign and a packet may dispatch under. It is a different menu
+│       │                           # from BOOP_SKILLS_JSON and a different owner; binding it
+│       │                           # leaves the resolved skill menu alone. Absent env = the static
+│       │                           # bundle catalog.
 │       │                           # BOOP-49: BOOP_PR_TYPE_EXPERTS_JSON binds the per-type fallback
 │       │                           # pools from the receiver's pr_type_experts table; absent env
 │       │                           # = the static PR_TYPE_DEFAULT_POOLS map. BOOP-343: the fallback
