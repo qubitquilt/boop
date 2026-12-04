@@ -65,6 +65,11 @@ import {
   runContractSurvey as defaultRunContractSurvey,
 } from "./contract_survey.ts";
 import {
+  alwaysOnAssignment,
+  runBundleAssignment as defaultRunBundleAssignment,
+  type AssignmentResult,
+} from "./bundle_assignment.ts";
+import {
   FLAG_CODE_GRAPH,
   FLAG_LANGUAGE_RULES,
   FLAG_LEARNINGS,
@@ -812,6 +817,58 @@ export async function surveySubStage(
     cards: result.cards.length,
     rejected: result.rejected.length,
     ranges: ranges.size,
+  });
+}
+
+// --- bundle assignment sub-stage (BOOP-1372) ---------------------------
+//
+// The survey names the contracts; something has to decide which
+// concern each contract is reviewed under. This stage is that
+// something: one Decisions request carrying one choice question per
+// contract, over the bundle catalog.
+//
+// Like the survey, the stage is NOT on the review's path yet. It is
+// in neither the compiled stage table (workflow.ts) nor the workflow
+// definition (workflows/pr-review.yaml): a stage in that table runs
+// on every review, and this one costs a decision call. The cutover
+// (#1377) puts it there.
+//
+// Fail-open by contract, like the survey: a request that fails, an
+// answer that is missing, and an answer that names an unknown bundle
+// all leave the caller with a usable assignment. Every contract
+// keeps the always-on bundle its kind carries, so the category the
+// catalog marked mandatory cannot go unrun because the model was
+// silent.
+
+export async function assignmentSubStage(
+  ctx: Ctx,
+  deps: Deps,
+  overrides: Overrides,
+  state: State,
+): Promise<void> {
+  const cards = state.contractCards ?? [];
+  if (cards.length === 0) {
+    deps.log("assign", "no contract cards; there is nothing to assign", {});
+    state.contractAssignments = [];
+    return;
+  }
+  const gen = overrides.runBundleAssignment || defaultRunBundleAssignment;
+  let result: AssignmentResult;
+  try {
+    result = await gen(ctx, deps, cards);
+  } catch (err) {
+    // Fail-open: the assignment is an enhancement, never a gate. The
+    // always-on bundles stand alone.
+    deps.errlog("assign", "the assignment failed; the always-on bundles stand alone", {
+      err: String(err instanceof Error ? err.message : err),
+    });
+    state.contractAssignments = alwaysOnAssignment(cards);
+    return;
+  }
+  state.contractAssignments = result.assignments;
+  deps.log("assign", "the plan assigned a concern bundle to every contract", {
+    contracts: result.assignments.length,
+    degraded: result.degraded,
   });
 }
 

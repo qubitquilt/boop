@@ -385,9 +385,10 @@ beside the skill bodies they group. Each bundle declares:
 `question_kind` it answers, and the generator rejects a bundle whose
 skills do not all answer the bundle's kind. It also rejects a skill
 that belongs to no bundle, a skill that belongs to two, a bundle
-that names a skill the catalog does not have, and a contract kind
-outside the vocabulary. The rules are hard errors: a catalog that
-breaks one stops the generator.
+that names a skill the catalog does not have, a contract kind
+outside the vocabulary, and a bundle that takes the name the
+assignment reserves for its not-applicable option. The rules are hard
+errors: a catalog that breaks one stops the generator.
 
 **The taxonomy.** The bundles live in
 [`review/_bundles.yaml`](../apps/k8s/base/runner-config/skills/boop/review/_bundles.yaml)
@@ -427,8 +428,21 @@ the catalog: `BUNDLES`, `BUNDLE_NAMES`,
 `bundlesForContractKind(kind)`, `alwaysOnBundlesForContractKind(kind)`,
 and `bundleSkills(name)`. The dispatch itself is unchanged — the
 classifier still ranks the flat menu and the tier ceiling still caps
-the panel. The plan that assigns a bundle to every contract lands in
-a later ticket; this ticket gives the plan something to assign.
+the panel.
+
+**The assignment (BOOP-1372).**
+[`bundle_assignment.ts`](../apps/runner/src/lib/bundle_assignment.ts)
+is the plan's assignment step: one Decisions API request carrying one
+choice question per contract the survey named, asked against the
+bundles that apply to that contract's kind, plus a not-applicable
+option. The always-on bundle for the contract's kind is added on top
+of the answer, so the model cannot drop a category the catalog marked
+mandatory; a contract whose answer named that same bundle carries it
+once. The step is **fail-open**: a failed request, a missing answer,
+an answer of the wrong type, and an answer naming an unknown bundle
+all leave every contract with its always-on bundle, and the run
+continues. Like the survey it consumes, it is not on the review's
+path yet — the cutover is a later ticket.
 
 **The receiver's side.** The receiver seeds two tables at boot from
 `bundle_seed.json`: `concern_bundles` (the bundle, its question

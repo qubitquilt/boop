@@ -1156,6 +1156,7 @@ apps/runner/
 │       ├── cochange.ts             # BOOP-323 bounded co-change edges mined from git history (advisory context)
 │       ├── walkthrough_verify.ts   # BOOP-327 drop walkthrough file pointers that do not resolve (fail-open); BOOP-1371 the same guard over contract cards
 │       ├── contract_survey.ts      # BOOP-1371 the survey: one tool-enabled call that names the contracts a change touches (cards, kinds, git-owned ranges)
+│       ├── bundle_assignment.ts    # BOOP-1372 the assignment: one Decisions request, one choice question per contract, over the bundle catalog
 │       ├── init_mode.ts            # BOOP-14 tenant-repo onboarding init Job (clone + LFS into the PVC)
 │       ├── workflow.ts             # macro + sub-workflow executor (STAGES, REVIEW_SUB_STAGES, withRetry)
 │       ├── workflow_status.ts      # checklist row mapping + stage-completion verdict
@@ -2154,7 +2155,10 @@ Two shapes in the API docs are load-bearing and easy to get wrong:
 
 **Where it is used.** `classify.ts` (BOOP-91) asks `pr_type` over
 the seven `PR_TYPES` and `skills` over the 30 registry names, and
-takes the top three by returned probability. `validate.ts`
+takes the top three by returned probability. `bundle_assignment.ts`
+(BOOP-1372) asks one choice question per contract the survey named,
+over the concern bundles that apply to that contract's kind, plus a
+not-applicable option. `validate.ts`
 (BOOP-92) asks `v_<i>` / `s_<i>` / `e_<i>` / `x_<i>` per finding;
 the evidence question `e_<i>` — "is there enough evidence to judge
 this?" — is the point. The old prompt had no way to say "no signal",

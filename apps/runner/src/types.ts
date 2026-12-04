@@ -82,6 +82,43 @@ export type ContractCard = {
   ranges: ContractRange[];
 };
 
+/**
+ * ContractAssignment is one contract's concern bundle.
+ *
+ * The survey names the contracts; the assignment decides which
+ * concern each contract is reviewed under. Every contract gets a
+ * record, whatever the model answered: the assignment is fail-open,
+ * so a contract whose answer was unusable keeps the always-on
+ * bundle its kind carries and says so.
+ *
+ * `bundles` is the assignment itself. It holds the always-on bundle
+ * for the contract's kind first, and the bundle the model named
+ * after it, without a duplicate: a contract whose assigned bundle
+ * IS the always-on bundle carries it once.
+ */
+export type ContractAssignment = {
+  /** The contract's name, as the survey named it. */
+  contract: string;
+  /** The contract's kind, from the catalog's closed vocabulary. */
+  kind: ContractKind;
+  /** The concern bundles the contract is reviewed under. */
+  bundles: string[];
+  /**
+   * The bundle the model named, when it named one that applies to
+   * this contract's kind. Null when the model named none (the
+   * not-applicable answer) or when its answer could not be used.
+   */
+  selected: string | null;
+  /**
+   * True when the model's answer could not be used: no answer, no
+   * usable signal, an unknown bundle, or a bundle that does not
+   * apply to this contract's kind. The always-on bundle still
+   * stands, so a degraded contract is reviewed, just not with the
+   * concern the model would have added.
+   */
+  degraded: boolean;
+};
+
 // --- Ctx ----------------------------------------------------------------
 
 // DedupeRecordEntry: one canonical finding the narrator merged
@@ -779,6 +816,12 @@ export type State = {
   contractCards?: ContractCard[];
   contractSurveyTelemetry?: Telemetry | null;
 
+  // BOOP-1372: the concern bundle each contract is reviewed under.
+  // Populated by the assignment sub-stage from the cards above; an
+  // empty set is a normal outcome (the survey named no contracts),
+  // and the caller falls back to the chunk partition.
+  contractAssignments?: ContractAssignment[];
+
   // PR grounding narrative (BOOP-PR-META). Populated by the
   // pr-narrative sub-stage: the narrative text plus the head
   // SHA it was authored/amended against. When authoredAgainstSha
@@ -1318,6 +1361,17 @@ export type Overrides = {
     deps: Deps,
     input: import("./lib/contract_survey.ts").SurveyInput,
   ) => Promise<import("./lib/contract_survey.ts").SurveyResult>;
+  // BOOP-1372: the concern-bundle assignment's test seam. Tests
+  // inject a stub so they can drive the assignment sub-stage without
+  // a Decisions call. The seam covers the whole assignment — the
+  // question, the request, and the reading of the answers — because
+  // the behavior under test is what the stage hands the caller: a
+  // bundle per contract, always-on bundle included.
+  runBundleAssignment?: (
+    ctx: Ctx,
+    deps: Deps,
+    cards: ContractCard[],
+  ) => Promise<import("./lib/bundle_assignment.ts").AssignmentResult>;
   cleanupPriorReview?: (
     token: string,
     ctx: Ctx,
