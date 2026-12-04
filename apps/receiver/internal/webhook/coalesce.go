@@ -1,20 +1,23 @@
 package webhook
 
-// BOOP-303: coalesce commits that arrive mid-run.
+// BOOP-303: coalesce mid-run pushes so the in-flight review's
+// follow-up reviews the newest head.
 //
-// A plain `synchronize` used to be acked-ignored: only the auto-fix
-// trailer re-triggered a review. A human push that landed while a
-// review Job was running was therefore never reviewed — the in-flight
-// run had already checked out the older head, and no later delivery
-// existed to pick the new one up.
+// A push to a pull request's head branch never starts a review. A
+// plain `synchronize` with no active review Job is acked `ignored` —
+// the author asks with `@BoopPr review` to trigger a new review.
+// A push that lands while a review Job IS active records the newest
+// head in `pr_pending_reviews` so the in-flight run's follow-up
+// reviews it. The auto-fix carve-out (BOOP-162) does not go through
+// this path; it has its own branch in handlePullRequest.
 //
-// Two signals close the gap:
+// Two signals close the mid-run gap:
 //
 //  1. The webhook path. A plain synchronize checks whether a review
 //     Job for this PR is still active. If it is, the newest head SHA
 //     is recorded in pr_pending_reviews and the delivery is acked
-//     `accepted` (coalesced) instead of starting a second Job. If no
-//     Job is active, the push is a normal review.
+//     `accepted` (coalesced) instead of being dropped. If no Job is
+//     active, the delivery is acked `ignored`.
 //  2. The runner's terminal status POST. The runner reads the PR's
 //     current head before reporting done/failed and includes
 //     `latest_head_sha` when it moved after checkout. The receiver
@@ -103,11 +106,14 @@ func (h *Handler) hasActiveReviewForPR(ctx context.Context, owner, repo string, 
 	return false, nil
 }
 
-// handleSynchronize is the plain-push path. It either starts a review
-// (no run in flight) or records the coalesced head (a run is in
-// flight). The caller has already applied the skip-label, pause, and
-// tenant gates.
-func (h *Handler) handleSynchronize(
+// handleSynchronizeCoalesce is the plain-push path. A push never
+// starts a review: when no review Job is active the delivery is acked
+// `ignored`, and the author asks with `@BoopPr review` to trigger
+// a new review. When a review Job IS in flight the newest head is
+// recorded so the in-flight run's follow-up reviews it (coalescing).
+// The caller has already applied the skip-label, pause, and tenant
+// gates.
+func (h *Handler) handleSynchronizeCoalesce(
 	ctx context.Context,
 	w http.ResponseWriter,
 	delivery string,
@@ -115,29 +121,6 @@ func (h *Handler) handleSynchronize(
 	tenantID string,
 	pr prMeta,
 ) {
-	// Snapshot the pending row BEFORE the fresh head read below. A row
-	// that exists at this moment was written from an observation older
-	// than the read, so the head this delivery submits covers it and it
-	// is safe to clear after the submit. A row written after this point
-	// (a concurrent delivery inside the submit window) may hold a newer
-	// head; only the SHAs observed here and the submitted SHA get
-	// deleted, so such a row survives to be dispatched once this run
-	// exits. A failed snapshot read is unknown, not empty: no snapshot
-	// SHA joins the delete set, and the submitted SHA alone is cleared.
-	var pendingBefore store.PendingReview
-	pendingKnown := false
-	if h.ghClient != nil {
-		if read, available := h.pendingReviewRead(); available {
-			p, err := read.GetPendingReview(ctx, pr.Owner, pr.Repo, pr.Number)
-			switch {
-			case err == nil && p.HeadSHA != "":
-				pendingBefore, pendingKnown = p, true
-			case err != nil && !errors.Is(err, store.ErrUnknownPendingReview):
-				h.logger.Warn("coalesce: pending-head snapshot read failed", "delivery", delivery, "err", err)
-			}
-		}
-	}
-
 	// Resolve the PR's current head before recording anything. A
 	// delivery can arrive late (GitHub retries, or two pushes race),
 	// and its payload's SHA may already be superseded. Writing the
@@ -222,66 +205,13 @@ func (h *Handler) handleSynchronize(
 		return
 	}
 
-	// No run in flight: this is an ordinary re-review of the new head.
-	if claimed, _ := h.claimJobSlot(ctx, delivery, tenantID, pr.Owner, pr.Repo, pr.Number, pr.HeadSHA, w); !claimed {
-		return
-	}
-	// BOOP-524: the review number is resolved once, from the pull
-	// request's runs. The GitHub call stays for the previous head
-	// SHA (the runner's prior-review context).
-	previousHeadSHA := ""
-	if client != nil {
-		_, lastSHA, err := h.computeReviewNumber(ctx, client, pr.Owner, pr.Repo, pr.Number)
-		if err != nil {
-			h.logger.Warn("count prior reviews", "delivery", delivery, "err", err)
-			previousHeadSHA = ""
-		} else {
-			previousHeadSHA = lastSHA
-		}
-	}
-	accepted, _ := h.submitJob(ctx, w, submitJobArgs{
-		delivery:          delivery,
-		owner:             pr.Owner,
-		repo:              pr.Repo,
-		number:            pr.Number,
-		headSHA:           pr.HeadSHA,
-		baseRef:           pr.BaseRef,
-		previousHeadSHA:   previousHeadSHA,
-		reason:            "pull_request.synchronize",
-		triggeredBy:       pr.SenderLogin,
-		triggeredByUserID: pr.AuthorUserID,
-		installationID:    installationID,
-		labels:            pr.Labels,
-		verifiedTenantID:  tenantID,
-	})
-	if accepted && h.store != nil {
-		h.clearPendingHeadsAfterSubmit(ctx, delivery, pr, pendingBefore, pendingKnown, headResolved)
-	}
-}
-
-// clearPendingHeadsAfterSubmit deletes the pending rows this delivery
-// knows are covered, never by PR. The submitted head was the PR's
-// current head when the fresh read succeeded, so the pre-read snapshot
-// row is older or equal and must not survive to dispatch a superseded
-// review — but a row a concurrent delivery wrote inside the submit
-// window may hold a newer head, and erasing it would lose that push
-// (if this run died before a status POST, nothing else would re-record
-// it). That is the ordering contract handleSynchronize's snapshot
-// comment carries: the snapshot must be taken before the fresh head
-// read, because only SHAs observed before it can be proven covered. A
-// failed snapshot read is unknown, not empty, so no snapshot SHA joins
-// the delete set. When the head did not resolve, only the exact event
-// SHA is safe to clear.
-func (h *Handler) clearPendingHeadsAfterSubmit(ctx context.Context, delivery string, pr prMeta, pendingBefore store.PendingReview, pendingKnown, headResolved bool) {
-	shas := []string{pr.HeadSHA}
-	if headResolved && pendingKnown && pendingBefore.HeadSHA != pr.HeadSHA {
-		shas = append(shas, pendingBefore.HeadSHA)
-	}
-	for _, sha := range shas {
-		if err := h.store.DeletePendingReview(ctx, pr.Owner, pr.Repo, pr.Number, sha); err != nil {
-			h.logger.Warn("coalesce: clear pending head", "delivery", delivery, "sha", sha, "err", err)
-		}
-	}
+	// No run in flight: a push does not start a review. The author
+	// asks with @BoopPr review to trigger one. Ack ignored so
+	// GitHub stops retrying.
+	h.logger.Debug("push does not start a review", "delivery", delivery,
+		"pr", fmt.Sprintf("%s/%s#%d", pr.Owner, pr.Repo, pr.Number),
+		"sha", pr.HeadSHA)
+	writeAck(w, "ignored", "a push does not start a review; use @BoopPr review to request one", delivery)
 }
 
 // recordPendingHead folds the runner's terminal `latest_head_sha`
@@ -319,7 +249,7 @@ func (h *Handler) recordPendingHead(ctx context.Context, runID, latestHead strin
 		// No row yet: the runner's end-of-run observation is the
 		// freshest signal anyone holds. Record it.
 	case err != nil:
-		// Unknown, not empty — the same rule handleSynchronize
+		// Unknown, not empty — the same rule handleSynchronizeCoalesce
 		// follows: never write through a failed presence read. A
 		// redelivered status POST or the next push re-arms the signal.
 		h.logger.Warn("coalesce: pending-head read failed", "run", runID, "err", err)

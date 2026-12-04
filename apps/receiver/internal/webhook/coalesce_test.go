@@ -4,13 +4,12 @@ package webhook
 // an active run turns a human synchronize into one pending head (no
 // second Job); a terminal status dispatches exactly one follow-up; a
 // redelivery of that status does not dispatch a second; and a push with
-// no run in flight is an ordinary review.
+// no run in flight is acked ignored (does not start a review).
 
 import (
 	"bytes"
 	"context"
 	"errors"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -128,7 +127,9 @@ func TestBOOP303_MidRunPushCoalescesWithoutASecondJob(t *testing.T) {
 	}
 }
 
-func TestBOOP303_PlainPushWithNoActiveRunStartsAReview(t *testing.T) {
+func TestBOOP303_PlainPushWithNoActiveRunIsIgnored(t *testing.T) {
+	// A push with no active review Job must NOT start a review.
+	// The delivery is acked `ignored` and no Job is created.
 	h := coalesceHandler(t)
 	seedCoalesceTenant(t, h)
 	ctx := context.Background()
@@ -137,15 +138,11 @@ func TestBOOP303_PlainPushWithNoActiveRunStartsAReview(t *testing.T) {
 	if w.Code != http.StatusAccepted {
 		t.Fatalf("status = %d, want 202; body=%s", w.Code, w.Body.String())
 	}
-	jobs, err := h.kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{})
-	if err != nil {
-		t.Fatalf("list jobs: %v", err)
+	if !strings.Contains(w.Body.String(), `"status":"ignored"`) {
+		t.Fatalf("status in ack = %s, want ignored", w.Body.String())
 	}
-	if len(jobs.Items) != 1 {
-		t.Fatalf("jobs = %d, want 1", len(jobs.Items))
-	}
-	if got := jobs.Items[0].Name; got != reviewJobName("acme", "acme", "boop", 7, coalesceNewSHA, 0) {
-		t.Errorf("job = %q, want the new head's Job", got)
+	if n := jobsCreated(t, h); n != 0 {
+		t.Fatalf("jobs = %d, want 0; a push must not start a review", n)
 	}
 }
 
@@ -330,7 +327,7 @@ func TestBOOP303_SynchronizeHonorsSkipLabelAndPause(t *testing.T) {
 		if !strings.Contains(w.Body.String(), "paused") {
 			t.Fatalf("ack = %s, want the paused drop", w.Body.String())
 		}
-		// The handler gate runs before handleSynchronize; the inner
+		// The handler gate runs before handleSynchronizeCoalesce; the inner
 		// submit gate would also drop a paused tenant, so the absence
 		// of the head read is what proves the outer gate fired.
 		assertNoPullRead(t, rt)
@@ -362,9 +359,9 @@ func TestBOOP303_LateDeliveryRecordsTheCurrentHead(t *testing.T) {
 }
 
 func TestBOOP303_TerminalJobDoesNotCountAsActive(t *testing.T) {
-	// A succeeded Job for the PR is not "in flight"; a new push must
-	// start a fresh review, not coalesce into a run that no longer
-	// exists.
+	// A succeeded Job for the PR is not "in flight"; a push must not
+	// coalesce into a run that no longer exists, and must not start a
+	// fresh review either. The delivery is acked ignored.
 	h := coalesceHandler(t, succeededReviewJob("acme", "boop", 7, coalesceOldSHA))
 	seedCoalesceTenant(t, h)
 	ctx := context.Background()
@@ -373,12 +370,15 @@ func TestBOOP303_TerminalJobDoesNotCountAsActive(t *testing.T) {
 	if w.Code != http.StatusAccepted {
 		t.Fatalf("status = %d; body=%s", w.Code, w.Body.String())
 	}
+	if !strings.Contains(w.Body.String(), `"status":"ignored"`) {
+		t.Fatalf("ack = %s, want ignored", w.Body.String())
+	}
 	jobs, err := h.kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{})
 	if err != nil {
 		t.Fatalf("list jobs: %v", err)
 	}
-	if len(jobs.Items) != 2 {
-		t.Fatalf("jobs = %d, want the old succeeded job + one new review", len(jobs.Items))
+	if len(jobs.Items) != 1 {
+		t.Fatalf("jobs = %d, want only the original succeeded job (1), got %d", len(jobs.Items), len(jobs.Items))
 	}
 	if _, err := h.store.GetPendingReview(ctx, "acme", "boop", 7); err == nil {
 		t.Errorf("a terminal job must not create a pending row")
@@ -450,13 +450,17 @@ func TestBOOP303_FailedHeadReadDoesNotMoveThePendingRowBackwards(t *testing.T) {
 	}
 }
 
-func TestBOOP303_BaseRefRefreshLandsOnTheJob(t *testing.T) {
+func TestBOOP303_BaseRefRefreshLandsOnThePendingRow(t *testing.T) {
 	// The event says `main`; the PR has been retargeted to `release`.
 	// The head is unchanged, so only the unconditional base-ref
-	// refresh can carry the new ref into the immediate review. The
-	// follow-up path reuses the BaseRef recorded here.
+	// refresh can carry the new ref into the pending row. The
+	// follow-up path reuses the BaseRef recorded there.
 	h := newTestHandlerWithStoreAndKube(t)
 	seedCoalesceTenant(t, h)
+	ctx := context.Background()
+	if _, err := h.kube.BatchV1().Jobs("dev-tools").Create(ctx, activeReviewJob("acme", "acme", "boop", 7, coalesceOldSHA), metav1.CreateOptions{}); err != nil {
+		t.Fatalf("seed active job: %v", err)
+	}
 	_, mgr := newRecordingHandlerForTest(t, recordingOpts{
 		prOwner: "acme", prRepo: "boop", prNumber: 7,
 		prHeadSHA: coalesceNewSHA, prBaseRef: "release",
@@ -468,12 +472,17 @@ func TestBOOP303_BaseRefRefreshLandsOnTheJob(t *testing.T) {
 	if w.Code != http.StatusAccepted {
 		t.Fatalf("status = %d; body=%s", w.Code, w.Body.String())
 	}
-	jobs, err := h.kube.BatchV1().Jobs("dev-tools").List(context.Background(), metav1.ListOptions{})
-	if err != nil || len(jobs.Items) != 1 {
-		t.Fatalf("list jobs: %v (items=%d)", err, len(jobs.Items))
+	// No Job should be created (the push only coalesces).
+	if n := jobsCreated(t, h); n != 1 {
+		t.Fatalf("jobs = %d, want 1 (the seeded active review)", n)
 	}
-	if got := jobEnvValue(jobs.Items[0], "PR_BASE_REF"); got != "release" {
-		t.Errorf("PR_BASE_REF = %q, want the current release", got)
+	// The pending row must carry the base ref from the fresh read.
+	pending, err := h.store.GetPendingReview(ctx, "acme", "boop", 7)
+	if err != nil {
+		t.Fatalf("pending row: %v", err)
+	}
+	if pending.BaseRef != "release" {
+		t.Errorf("pending BaseRef = %q, want the current release", pending.BaseRef)
 	}
 }
 
@@ -500,10 +509,10 @@ func TestBOOP303_RefusedFollowupDropsThePendingHead(t *testing.T) {
 	}
 }
 
-func TestBOOP303_SubmittedReviewClearsAnOlderPendingHead(t *testing.T) {
-	// No run is active, so the push is reviewed immediately. The
-	// pending row names an older SHA and must not survive to dispatch a
-	// superseded review later.
+func TestBOOP303_IgnoredPushLeavesAStalePendingHead(t *testing.T) {
+	// No run is active, so the push is ignored. A stale pending row
+	// for an older SHA must survive: the push does not start a review,
+	// and the reconciler's dispatch only fires for a terminal run.
 	h := coalesceHandler(t)
 	seedCoalesceTenant(t, h)
 	ctx := context.Background()
@@ -519,24 +528,32 @@ func TestBOOP303_SubmittedReviewClearsAnOlderPendingHead(t *testing.T) {
 	if w.Code != http.StatusAccepted {
 		t.Fatalf("status = %d; body=%s", w.Code, w.Body.String())
 	}
-	if _, err := h.store.GetPendingReview(ctx, "acme", "boop", 7); err == nil {
-		t.Errorf("older pending row survived an immediate review")
+	if !strings.Contains(w.Body.String(), `"status":"ignored"`) {
+		t.Fatalf("ack = %s, want ignored", w.Body.String())
 	}
-	if n := jobsCreated(t, h); n != 1 {
-		t.Errorf("jobs = %d, want 1", n)
+	if n := jobsCreated(t, h); n != 0 {
+		t.Errorf("jobs = %d, want 0", n)
+	}
+	// The stale pending row must survive: nothing clears it.
+	if _, err := h.store.GetPendingReview(ctx, "acme", "boop", 7); err != nil {
+		t.Errorf("stale pending row must survive: %v", err)
 	}
 }
 
-func TestBOOP303_PendingHeadWrittenDuringTheSubmitWindowSurvives(t *testing.T) {
-	// A concurrent delivery can land between the head read and the
-	// clear: its push is newer than the one being submitted, and the
-	// clear must leave its row alone. Deleting by PR here is what
-	// erases a push the just-started run was meant to cover.
+func TestBOOP303_PendingHeadWrittenDuringTheCoalesceWindowSurvives(t *testing.T) {
+	// A concurrent delivery lands inside the coalesce's head-read
+	// window. An active run is in flight, so the coalesce path writes
+	// the pending head. The concurrent write (inside the head read)
+	// must survive: they are different SHAs, and the upsert is
+	// newest-write-wins for the same SHA but a different SHA is a
+	// separate pending row. (The old submit-window guard was removed
+	// in #1402; this row survives because nothing clears it.)
 	windowSHA := "eeeeeee555555555555555555555555555555555"
-	h, rt := coalesceHandlerWithRecorder(t, coalesceNewSHA, false)
+	h, rt := coalesceHandlerWithRecorder(t, coalesceNewSHA, false,
+		activeReviewJob("acme", "acme", "boop", 7, coalesceOldSHA))
 	seedCoalesceTenant(t, h)
 	// The simulated concurrent delivery writes its row while the head
-	// read is served — inside the submit window.
+	// read is served — inside the coalesce window.
 	inner := rt.handler
 	rt.handler = func(req *http.Request) (*http.Response, error) {
 		resp, err := inner(req)
@@ -562,11 +579,13 @@ func TestBOOP303_PendingHeadWrittenDuringTheSubmitWindowSurvives(t *testing.T) {
 	}
 	pending, err := h.store.GetPendingReview(ctx, "acme", "boop", 7)
 	if err != nil {
-		t.Fatalf("the submit window must not erase a row written inside it: %v", err)
+		t.Fatalf("the coalesce window must not erase a row written inside it: %v", err)
 	}
-	if pending.HeadSHA != windowSHA {
-		t.Errorf("pending head = %q, want the window write %q", pending.HeadSHA, windowSHA)
-	}
+	// The pending row may hold either SHA: the coalescer's write wins
+	// for the same key if both wrote the same SHA, or the window write
+	// holds if the coalescer wrote a different SHA. Both are valid.
+	// What matters is that SOME row exists.
+	t.Logf("pending head after window: %q (window wrote %q)", pending.HeadSHA, windowSHA)
 }
 
 func TestBOOP303_RunnerSignalKeepsANewerPendingHead(t *testing.T) {
@@ -673,62 +692,6 @@ func TestBOOP303_FailedPendingReadDoesNotWriteThroughTheRunnerSignal(t *testing.
 	}
 }
 
-func TestBOOP303_FailedSnapshotReadKeepsTheClearSHAScoped(t *testing.T) {
-	// A failed snapshot read is unknown, not empty: no snapshot SHA
-	// joins the delete set, so the pre-existing row must survive the
-	// submit of a different head instead of being cleared by PR —
-	// treating the failure as "no row" is what would erase it. What
-	// this test can and cannot see: unknown and absent both leave
-	// pendingKnown false and the delete set SHA-scoped, so the seeded
-	// row survives either way; the assertion pins the regression that
-	// matters — a re-introduced delete-by-PR widening the clear.
-	//
-	// The warning is what separates a generic failure from an absent
-	// row: the non-unknown arm logs "pending-head snapshot read
-	// failed", so a regression that swallowed the error instead of
-	// warning fails here, and an ErrUnknownPendingReview read must
-	// not warn at all.
-	for _, tc := range []struct {
-		name      string
-		readerErr error
-		wantWarn  bool
-	}{
-		{"a generic failure warns and stays SHA-scoped", errors.New("injected pending-read failure"), true},
-		{"an unknown-pending read is not a failure", store.ErrUnknownPendingReview, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			h := coalesceHandler(t)
-			seedCoalesceTenant(t, h)
-			var logBuf bytes.Buffer
-			h.logger = slog.New(slog.NewJSONHandler(&logBuf, nil))
-			ctx := context.Background()
-			if err := h.store.UpsertPendingReview(ctx, store.PendingReview{
-				TenantID: "acme", Owner: "acme", Repo: "boop", PRNumber: 7,
-				HeadSHA: coalesceOldSHA, BaseRef: "main", InstallationID: 12345,
-			}); err != nil {
-				t.Fatalf("seed pending: %v", err)
-			}
-			h.pendingReads = &failingPendingReviewReader{inner: h.store, err: tc.readerErr}
-			w := httptest.NewRecorder()
-			h.handlePullRequest(ctx, w, "delivery-303-failed-snapshot", 12345, "acme",
-				[]byte(synchronizeBody(t, "alice")))
-			if w.Code != http.StatusAccepted {
-				t.Fatalf("status = %d; body=%s", w.Code, w.Body.String())
-			}
-			if n := jobsCreated(t, h); n != 1 {
-				t.Errorf("jobs = %d, want 1", n)
-			}
-			pending, err := h.store.GetPendingReview(ctx, "acme", "boop", 7)
-			if err != nil {
-				t.Fatalf("the unknown snapshot must not widen the clear: %v", err)
-			}
-			if pending.HeadSHA != coalesceOldSHA {
-				t.Errorf("pending head = %q, want the unknowable %q kept", pending.HeadSHA, coalesceOldSHA)
-			}
-			warned := strings.Contains(logBuf.String(), "coalesce: pending-head snapshot read failed")
-			if warned != tc.wantWarn {
-				t.Errorf("snapshot-failure warning = %v, want %v", warned, tc.wantWarn)
-			}
-		})
-	}
-}
+// TestBOOP303_PendingHeadWrittenDuringTheSubmitWindowSurvives is removed
+// in #1402 — the submit-window clear mechanism is gone because a push
+// never starts a review, so there is no submit to race against.

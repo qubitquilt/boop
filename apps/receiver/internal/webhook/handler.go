@@ -1404,17 +1404,20 @@ func (h *Handler) handlePullRequest(ctx context.Context, w http.ResponseWriter, 
 	// review → fix → re-review from spinning. A human push resets
 	// the chain the same way: it fails check 1 here.
 	autoFixPush := false
-	// plainPush is a human push that should be reviewed. It is
-	// deferred until after the shared skip-label and pause gates.
-	plainPush := false
+	// humanPush is a human push that does NOT start a review. It
+	// is deferred until after the shared skip-label and pause gates
+	// so their ack classes are preserved.
+	humanPush := false
 	if pr.Action == "synchronize" {
 		autoFixPush = h.isAutoFixPush(ctx, delivery, installationID, pr)
 		if !autoFixPush {
-			// BOOP-303: a human push is a review trigger. The gate
-			// order still matters: it must run AFTER the skip-label and
-			// pause checks below, or a paused tenant or skip-labeled PR
-			// would start a Job through this path.
-			plainPush = true
+			// A human push is not a review trigger. A push that lands
+			// while a review is running is coalesced; a push with no
+			// active run is acked ignored. The gate order still matters:
+			// it must run AFTER the skip-label and pause checks below,
+			// or a paused tenant or skip-labeled PR would skip this
+			// path and get the wrong ack class.
+			humanPush = true
 		} else {
 			h.logger.Info("auto-fix re-review", "delivery", delivery,
 				"pr", fmt.Sprintf("%s/%s#%d", pr.Owner, pr.Repo, pr.Number), "sha", pr.HeadSHA)
@@ -1438,10 +1441,11 @@ func (h *Handler) handlePullRequest(ctx context.Context, w http.ResponseWriter, 
 		h.writePausedAck(w, delivery, reason)
 		return
 	}
-	if plainPush {
-		// BOOP-303: coalesce or submit the push now that the shared
-		// gates (skip-label, pause) have passed.
-		h.handleSynchronize(ctx, w, delivery, installationID, tenantID, pr)
+	if humanPush {
+		// A push does not start a review. Coalesce when a review is
+		// in flight, ack ignored when not. The shared gates
+		// (skip-label, pause) have already passed.
+		h.handleSynchronizeCoalesce(ctx, w, delivery, installationID, tenantID, pr)
 		return
 	}
 	client := h.ghClient.ClientFor(installationID)

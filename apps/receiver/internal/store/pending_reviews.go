@@ -60,7 +60,7 @@ func validPendingReview(p PendingReview) error {
 
 // UpsertPendingReview records (or replaces) the PR's pending head.
 // Last write wins BY DESIGN: the store does not compare SHAs. The
-// monotonicity guarantee lives in the callers — handleSynchronize
+// monotonicity guarantee lives in the callers — handleSynchronizeCoalesce
 // resolves the PR's current head from GitHub before writing and
 // refuses to write through a failed presence read, and
 // recordPendingHead writes only over an absent row or one still

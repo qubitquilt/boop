@@ -98,21 +98,7 @@ func synchronizeBody(t *testing.T, sender string) string {
 	}`, sender)
 }
 
-// assertNormalAttribution pins that the push was reviewed as an
-// ordinary push, not through the auto-fix carve-out.
-func assertNormalAttribution(t *testing.T, h *Handler) {
-	t.Helper()
-	kube := h.kube.(*fake.Clientset)
-	jobs, err := kube.BatchV1().Jobs("dev-tools").List(context.Background(), metav1.ListOptions{})
-	if err != nil || len(jobs.Items) == 0 {
-		t.Fatalf("list jobs: %v (items=%d)", err, len(jobs.Items))
-	}
-	for _, j := range jobs.Items {
-		if got := jobEnvValue(j, "BOOP_SENDER_LOGIN"); got == autoFixTriggerCopy {
-			t.Errorf("job %s has the auto-fix attribution %q; the push was not a carve-out", j.Name, got)
-		}
-	}
-}
+
 
 func jobsCreated(t *testing.T, h *Handler) int {
 	t.Helper()
@@ -179,11 +165,10 @@ func TestBOOP413_CommitterFallbackTriggersWithoutSenderMatch(t *testing.T) {
 	}
 }
 
-// newSynchronizeReviewFixture is the BOOP-303 shape: a store-backed
-// handler whose installation resolves to a tenant, so an ordinary push
-// can submit a review. BOOP-413's four "stays ignored" cases below used
-// to assert the pre-303 behavior; the carve-out now decides only whether
-// the push is an auto-fix re-review, not whether any review runs.
+// newSynchronizeReviewFixture is a store-backed handler whose
+// installation resolves to a tenant, so the handler gates work.
+// The fixture is used by tests that assert a non-auto-fix push is
+// ignored (does not start a review).
 func newSynchronizeReviewFixture(t *testing.T, stub *autofixGHStub) *Handler {
 	t.Helper()
 	h := newAutofixFixture(t, stub)
@@ -203,7 +188,7 @@ func newSynchronizeReviewFixture(t *testing.T, stub *autofixGHStub) *Handler {
 	return h
 }
 
-func TestBOOP413_AuthorSynchronizeIsAReviewNotAnAutoFix(t *testing.T) {
+func TestBOOP413_AuthorSynchronizeIsIgnored(t *testing.T) {
 	stub := &autofixGHStub{
 		commitMessage:  "wip: the author's own push\n",
 		committerLogin: "alice",
@@ -211,16 +196,18 @@ func TestBOOP413_AuthorSynchronizeIsAReviewNotAnAutoFix(t *testing.T) {
 	h := newSynchronizeReviewFixture(t, stub)
 	w := httptest.NewRecorder()
 	h.handlePullRequest(context.Background(), w, "delivery-1", 12345, "", []byte(synchronizeBody(t, "alice")))
-	if w.Code != 202 || !strings.Contains(w.Body.String(), `"status":"accepted"`) {
-		t.Fatalf("status = %d, body = %s; want a 202 accepted review", w.Code, w.Body.String())
+	if w.Code != 202 {
+		t.Fatalf("status = %d; body=%s", w.Code, w.Body.String())
 	}
-	if n := jobsCreated(t, h); n != 1 {
-		t.Fatalf("an author push is a review; got %d Jobs", n)
+	if !strings.Contains(w.Body.String(), `"status":"ignored"`) {
+		t.Fatalf("ack = %s, want ignored", w.Body.String())
 	}
-	assertNormalAttribution(t, h)
+	if n := jobsCreated(t, h); n != 0 {
+		t.Fatalf("a plain push must not start a review; got %d Jobs", n)
+	}
 }
 
-func TestBOOP413_BotPushWithoutTrailerIsAReviewNotAnAutoFix(t *testing.T) {
+func TestBOOP413_BotPushWithoutTrailerIsIgnored(t *testing.T) {
 	stub := &autofixGHStub{
 		commitMessage:  "feat: the bot pushed something else\n",
 		committerLogin: "booppr[bot]",
@@ -228,24 +215,20 @@ func TestBOOP413_BotPushWithoutTrailerIsAReviewNotAnAutoFix(t *testing.T) {
 	h := newSynchronizeReviewFixture(t, stub)
 	w := httptest.NewRecorder()
 	h.handlePullRequest(context.Background(), w, "delivery-1", 12345, "", []byte(synchronizeBody(t, "booppr[bot]")))
-	if w.Code != 202 || !strings.Contains(w.Body.String(), `"status":"accepted"`) {
-		t.Fatalf("status = %d, body = %s; want a 202 accepted review", w.Code, w.Body.String())
+	if w.Code != 202 {
+		t.Fatalf("status = %d; body=%s", w.Code, w.Body.String())
 	}
-	if n := jobsCreated(t, h); n != 1 {
-		t.Fatalf("a bot push without the trailer is still a review; got %d Jobs", n)
+	if !strings.Contains(w.Body.String(), `"status":"ignored"`) {
+		t.Fatalf("ack = %s, want ignored", w.Body.String())
 	}
-	// The review's attribution is the sender, not the auto-fix copy:
-	// the trailer is what selects the carve-out, not bot authorship.
-	kube := h.kube.(*fake.Clientset)
-	jobs, _ := kube.BatchV1().Jobs("dev-tools").List(context.Background(), metav1.ListOptions{})
-	if got := jobEnvValue(jobs.Items[0], "BOOP_SENDER_LOGIN"); got == autoFixTriggerCopy {
-		t.Errorf("BOOP_SENDER_LOGIN = %q, want a normal sender attribution", got)
+	if n := jobsCreated(t, h); n != 0 {
+		t.Fatalf("a bot push without the trailer must not start a review; got %d Jobs", n)
 	}
 }
 
-func TestBOOP413_ProseTrailerMentionIsAReviewNotAnAutoFix(t *testing.T) {
+func TestBOOP413_ProseTrailerMentionIsIgnored(t *testing.T) {
 	// The trailer is a whole line. A prose mention inside a sentence
-	// is not the wire format; the push is an ordinary review.
+	// is not the wire format; the push is ignored.
 	stub := &autofixGHStub{
 		commitMessage:  "docs: see the Auto-fix: boop section for details\n",
 		committerLogin: "booppr[bot]",
@@ -253,30 +236,34 @@ func TestBOOP413_ProseTrailerMentionIsAReviewNotAnAutoFix(t *testing.T) {
 	h := newSynchronizeReviewFixture(t, stub)
 	w := httptest.NewRecorder()
 	h.handlePullRequest(context.Background(), w, "delivery-1", 12345, "", []byte(synchronizeBody(t, "booppr[bot]")))
-	if w.Code != 202 || !strings.Contains(w.Body.String(), `"status":"accepted"`) {
-		t.Fatalf("status = %d, body = %s; want a 202 accepted review", w.Code, w.Body.String())
+	if w.Code != 202 {
+		t.Fatalf("status = %d; body=%s", w.Code, w.Body.String())
 	}
-	if n := jobsCreated(t, h); n != 1 {
-		t.Fatalf("a prose mention is an ordinary review; got %d Jobs", n)
+	if !strings.Contains(w.Body.String(), `"status":"ignored"`) {
+		t.Fatalf("ack = %s, want ignored", w.Body.String())
 	}
-	assertNormalAttribution(t, h)
+	if n := jobsCreated(t, h); n != 0 {
+		t.Fatalf("a prose mention must not start a review; got %d Jobs", n)
+	}
 }
 
-func TestBOOP413_CommitFetchErrorFallsBackToANormalReview(t *testing.T) {
+func TestBOOP413_CommitFetchErrorFallsBackToIgnored(t *testing.T) {
 	// The carve-out fails closed: an unreadable commit is not the
-	// auto-fix push. BOOP-303 then treats it as an ordinary push, so
-	// the commit is still reviewed.
+	// auto-fix push. The push is then ignored — a plain synchronize
+	// does not start a review.
 	stub := &autofixGHStub{commitErr: true}
 	h := newSynchronizeReviewFixture(t, stub)
 	w := httptest.NewRecorder()
 	h.handlePullRequest(context.Background(), w, "delivery-1", 12345, "", []byte(synchronizeBody(t, "booppr[bot]")))
-	if w.Code != 202 || !strings.Contains(w.Body.String(), `"status":"accepted"`) {
-		t.Fatalf("status = %d, body = %s; want a 202 accepted review", w.Code, w.Body.String())
+	if w.Code != 202 {
+		t.Fatalf("status = %d; body=%s", w.Code, w.Body.String())
 	}
-	if n := jobsCreated(t, h); n != 1 {
-		t.Fatalf("an unreadable commit is still reviewed; got %d Jobs", n)
+	if !strings.Contains(w.Body.String(), `"status":"ignored"`) {
+		t.Fatalf("ack = %s, want ignored", w.Body.String())
 	}
-	assertNormalAttribution(t, h)
+	if n := jobsCreated(t, h); n != 0 {
+		t.Fatalf("an unreadable commit must not start a review; got %d Jobs", n)
+	}
 }
 
 func TestBOOP413_RedeliverySubmitsExactlyOneJob(t *testing.T) {
