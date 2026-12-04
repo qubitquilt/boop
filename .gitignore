@@ -64,6 +64,10 @@ apps/receiver/vendor/
 apps/receiver/*.exe
 apps/receiver/*.test
 apps/receiver/*.out
+# A `go build ./cmd/receiver` run from inside the package directory
+# drops the binary next to the source. `make build` writes to
+# apps/receiver/bin/ (above); this catches the stray one.
+apps/receiver/cmd/receiver/receiver
 
 # Go (apps/cli)
 apps/cli/bin/

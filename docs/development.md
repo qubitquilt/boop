@@ -536,11 +536,51 @@ The CI workflows run on push to `main`, on `v*` tags, and on
 - `sync-image-digests.yaml` (digest-pinning PR after each build)
 - `rebuild-runner-nightly.yaml` (nightly rebuild + digest sync)
 - `pinact.yaml` (fails PRs with unpinned `uses:` SHAs)
+- `secret-scan.yaml` (fails PRs that introduce a credential)
 
 `sonarqube.yaml` is not an image workflow: push to `main` (source
 paths) plus `workflow_dispatch` only. Its `coverage-*` jobs run the
 same suites the per-component workflows run, and the final job scans
 the repo with the SonarQube Server scanner.
+
+### Public repository posture
+
+The source is public. The deployment is not: the cluster, the OpenBao
+paths, and the tenant data all live outside this repository. What that
+changes for anyone working in this repo:
+
+- **Pull requests are limited to collaborators.** The repo setting is
+  `pull_request_creation_policy: collaborators_only`, and it is not a
+  politeness setting. Every workflow here runs on the self-hosted
+  `boop-runner-set`, and those runners are pods inside the cluster:
+  a pull request from an outsider would run its code on the cluster
+  and reach the runner's network and service account. Restricting who
+  can open a pull request is what keeps the self-hosted runners out
+  of reach of the public. Do not relax it without moving the
+  `pull_request` workflows to GitHub-hosted runners first.
+- **GitHub secret scanning and push protection are on**, and
+  `secret-scan.yaml` runs the broader gitleaks rule set beside them:
+  the merged tree on every pull request, and every commit on every ref
+  nightly at 02:30 UTC. The reviewed exceptions live in
+  `.gitleaks.toml`; each one names a value that was checked and is not
+  a credential, so a new entry needs the same review.
+- **`main` requires a pull request**, with signed commits and a linear
+  history, and no force push and no branch deletion. The ruleset and
+  the branch protection both enforce it, and neither has a bypass
+  actor, so an administrator cannot push to `main` either.
+- **No pull request needs an approving review.** GitHub forbids an
+  author from approving their own pull request, and `michaelruelas`
+  is the only human with write access here, so requiring one would
+  make every pull request he opens permanently unmergeable. The
+  protection that matters against an attacker is kept instead: the
+  pull request is required, admins are covered, a push to `main`
+  needs a signed commit, and pull request creation is limited to
+  collaborators. The code owners in `.github/CODEOWNERS` still ask
+  for the review; they do not gate the merge. Raising the count to
+  one needs a second reviewer first.
+- **Credentials do not live here.** The receiver and the runner read
+  them from OpenBao through External Secrets Operator. `docs/secrets.md`
+  is the inventory of what exists and where it lives, not the values.
 
 ### Sonar coverage
 
