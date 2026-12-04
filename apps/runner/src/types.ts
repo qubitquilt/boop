@@ -172,7 +172,7 @@ export type PlanCoverage = {
  * Every changed range belongs to exactly one packet, and
  * `plan.coverage.complete` is the mechanical check that every changed
  * range is assigned. A plan that leaves a range unassigned is
- * rejected: `plan.result.ok` is false rather than dispatching a
+ * rejected: `PlanResult.ok` is false rather than dispatching a
  * partial review.
  */
 export type Plan = {
@@ -180,9 +180,16 @@ export type Plan = {
   packets: Packet[];
   /** The coverage report. */
   coverage: PlanCoverage;
-  /** The tier's packet ceiling, when one was given. */
+  /**
+   * The tier's packet ceiling, or null when the run named none (no
+   * Job quota and a tier the ladder does not name).
+   */
   ceiling: number | null;
-  /** True when the natural packet count exceeds the ceiling. */
+  /**
+   * True when the natural packet count exceeds `ceiling`. Always
+   * false when `ceiling` is null: a run with no ceiling cannot
+   * exceed one.
+   */
   ceilingExceeded: boolean;
 };
 

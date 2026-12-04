@@ -913,13 +913,12 @@ export async function rangePartitionSubStage(
   // The tier's packet ceiling. The Job's own value wins (the
   // tenant's quota row is editable); the tier ladder is the
   // fallback. A run with neither has no ceiling, and the partition
-  // rejects only on unassigned ranges.
+  // rejects only on unassigned ranges. Null is passed through, not
+  // Infinity: `Plan.ceiling` reports "none given" as null, the same
+  // value a serialized plan carries.
   const packetCeiling = resolveCeiling(ctx.skillQuota, ctx.skillsTier);
 
-  const result = partitionRanges(
-    { ranges, cards, assignments },
-    packetCeiling ?? Infinity,
-  );
+  const result = partitionRanges({ ranges, cards, assignments }, packetCeiling);
 
   deps.log("range-partition", "range partition complete", {
     packets: result.plan?.packets.length ?? 0,

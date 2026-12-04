@@ -92,6 +92,26 @@ test("every changed range lands in exactly one packet", () => {
   assert.equal(seen.size, 3);
 });
 
+test("a range repeated in the input is not in exactly one packet", () => {
+  const result = partitionRanges(
+    {
+      // The same range twice in one path's list. The set equality
+      // still holds (one distinct range, one assigned), so only the
+      // exactly-once half of the contract can reject it.
+      ranges: ranges([["src/a.ts", [{ start: 1, end: 10 }, { start: 1, end: 10 }]]]),
+      cards: [card("a", "api", ["src/a.ts"])],
+      assignments: [assignment("a", "api", ["maintainability"])],
+    },
+    8,
+  );
+
+  assert.equal(result.ok, false);
+  const plan = result.plan!;
+  assert.equal(plan.coverage.changedRanges, 1);
+  assert.equal(plan.coverage.assignedRanges, 1);
+  assert.equal(plan.coverage.complete, false);
+});
+
 test("a range no contract card owns rejects the plan", () => {
   const result = partitionRanges(
     {
@@ -184,6 +204,31 @@ test("the packet ceiling is reported, never silently applied", () => {
   // The coverage still holds: the rejection is about the ceiling,
   // not about a missing range.
   assert.equal(plan.coverage.complete, true);
+});
+
+test("a ceiling-less plan reports no ceiling and does not exceed one", () => {
+  const result = partitionRanges(
+    {
+      ranges: ranges([
+        ["src/a.ts", [{ start: 1, end: 10 }]],
+        ["src/b.ts", [{ start: 1, end: 10 }]],
+      ]),
+      cards: [card("a", "api", ["src/a.ts"]), card("b", "behavior", ["src/b.ts"])],
+      assignments: [
+        assignment("a", "api", ["maintainability"]),
+        assignment("b", "behavior", ["failure"]),
+      ],
+    },
+    // No Job quota and a tier the ladder does not name: no ceiling.
+    null,
+  );
+
+  // The plan is accepted on coverage alone, and it says "no ceiling"
+  // with the same null a serialized plan carries, not Infinity.
+  assert.equal(result.ok, true, result.reason);
+  const plan = result.plan!;
+  assert.equal(plan.ceiling, null);
+  assert.equal(plan.ceilingExceeded, false);
 });
 
 test("the partition is deterministic", () => {
@@ -423,4 +468,29 @@ test("the stage applies the Job's packet ceiling", async () => {
   assert.match(result.reason, /ceiling/);
   assert.equal(result.plan?.packets.length, 2);
   assert.equal(result.plan?.coverage.complete, true);
+});
+
+test("the stage reports no ceiling when neither the Job nor the tier names one", async () => {
+  const { deps } = makeDeps(TWO_FILE_HUNKS);
+  // No `skillQuota`, and a tier the ladder does not name: the run has
+  // no ceiling, and the stage passes that through as null rather than
+  // handing the partition an Infinity.
+  const ctx = {
+    repoDir: "/repo",
+    scope: { range: "base...head", changedFiles: ["src/a.ts", "src/b.ts"], crossChecked: false },
+    skillsTier: "unknown_tier",
+  } as unknown as Ctx;
+  const state: State = {
+    contractCards: [card("a", "api", ["src/a.ts"]), card("b", "behavior", ["src/b.ts"])],
+    contractAssignments: [
+      assignment("a", "api", ["maintainability"]),
+      assignment("b", "behavior", ["failure"]),
+    ],
+  };
+
+  const result = await rangePartitionSubStage(ctx, deps, {}, state);
+  assert.ok(result);
+  assert.equal(result.ok, true, result.reason);
+  assert.equal(result.plan?.ceiling, null);
+  assert.equal(result.plan?.ceilingExceeded, false);
 });

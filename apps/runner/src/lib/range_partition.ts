@@ -65,12 +65,14 @@ export type PartitionInput = {
  * @param input The ranges, cards, and assignments.
  * @param packetCeiling The tier's packet ceiling (max packets per
  *   review). When the natural packet count exceeds it, the plan is
- *   rejected rather than silently capped.
+ *   rejected rather than silently capped. Null means the run named no
+ *   ceiling: the plan reports none and is rejected only for a range
+ *   that is not in exactly one packet.
  * @returns The plan, or a rejection with the reason.
  */
 export function partitionRanges(
   input: PartitionInput,
-  packetCeiling: number,
+  packetCeiling: number | null,
 ): PlanResult {
   const { ranges, cards, assignments } = input;
 
@@ -188,7 +190,12 @@ export function partitionRanges(
   const complete = assigned === changed && doubleAssigned === 0;
   const unassigned = changed - assigned;
 
-  const ceilingExceeded = packets.length > packetCeiling;
+  // A run with no ceiling cannot exceed one, and says so the same way
+  // a bounded plan does: `ceilingExceeded` is false, not "unknown".
+  // `ceiling` stays null rather than Infinity, which would serialize
+  // back to null and make an in-process reader and a serialized reader
+  // disagree.
+  const ceilingExceeded = packetCeiling !== null && packets.length > packetCeiling;
 
   const plan: Plan = {
     packets,
