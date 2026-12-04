@@ -20,6 +20,7 @@ import {
   readCeiling,
   resolveCeiling,
 } from "./range_partition.ts";
+import { alwaysOnBundlesForContractKind } from "./experts/registry.ts";
 import { rangePartitionSubStage } from "./workflow_context_stages.ts";
 import type {
   ContractAssignment,
@@ -49,8 +50,17 @@ function card(
 }
 
 // An assignment builder with the fields the partition reads.
+//
+// The bundle list mirrors the real assignment shape: the always-on
+// bundle for the contract's kind first, then the model's choice.
+// Bundles that appear in the always-on set are not duplicated.
 function assignment(contract: string, kind: ContractKind, bundles: string[]): ContractAssignment {
-  return { contract, kind, bundles, selected: null, degraded: false };
+  const alwaysOn = alwaysOnBundlesForContractKind(kind);
+  const merged = [...alwaysOn];
+  for (const b of bundles) {
+    if (!merged.includes(b)) merged.push(b);
+  }
+  return { contract, kind, bundles: merged, selected: null, degraded: false };
 }
 
 // A ranges map from a path to its ranges.
@@ -145,12 +155,14 @@ test("contracts sharing a primary bundle share a packet", () => {
       cards: [
         card("a", "api", ["src/a.ts"]),
         card("b", "api", ["src/b.ts"]),
-        card("c", "behavior", ["src/c.ts"]),
+        // ops kind has no always-on bundle, so the assigned bundle
+        // becomes its primary without a maintainability prefix.
+        card("c", "ops", ["src/c.ts"]),
       ],
       assignments: [
         assignment("a", "api", ["maintainability"]),
         assignment("b", "api", ["maintainability"]),
-        assignment("c", "behavior", ["failure"]),
+        assignment("c", "ops", ["failure"]),
       ],
     },
     8,
@@ -181,13 +193,15 @@ test("the packet ceiling is reported, never silently applied", () => {
       ]),
       cards: [
         card("a", "api", ["src/a.ts"]),
-        card("b", "behavior", ["src/b.ts"]),
-        card("c", "data", ["src/c.ts"]),
+        // ops has no always-on bundle; each gets a unique primary
+        // without the maintainability prefix.
+        card("b", "ops", ["src/b.ts"]),
+        card("c", "ops", ["src/c.ts"]),
       ],
       assignments: [
         assignment("a", "api", ["maintainability"]),
-        assignment("b", "behavior", ["failure"]),
-        assignment("c", "data", ["interface"]),
+        assignment("b", "ops", ["failure"]),
+        assignment("c", "ops", ["interface"]),
       ],
     },
     2,
@@ -270,10 +284,12 @@ test("a path two cards own goes to the first card, and only once", () => {
   const result = partitionRanges(
     {
       ranges: ranges([["src/shared.ts", [{ start: 1, end: 10 }]]]),
-      cards: [card("a", "api", ["src/shared.ts"]), card("b", "behavior", ["src/shared.ts"])],
+      // Card b uses ops kind (no always-on bundle) so the two cards
+      // get distinct primary bundles and separate packets.
+      cards: [card("a", "api", ["src/shared.ts"]), card("b", "ops", ["src/shared.ts"])],
       assignments: [
         assignment("a", "api", ["maintainability"]),
-        assignment("b", "behavior", ["failure"]),
+        assignment("b", "ops", ["failure"]),
       ],
     },
     8,
@@ -295,10 +311,13 @@ test("a card with no file of its own gets no packet", () => {
   const result = partitionRanges(
     {
       ranges: ranges([["src/a.ts", [{ start: 1, end: 10 }]]]),
-      cards: [card("a", "api", ["src/a.ts"]), card("b", "behavior", ["src/other.ts"])],
+      // Card b uses ops kind (no always-on bundle) so it gets its own
+      // bundle group; cards that share maintainability would be in the
+      // same packet regardless of ranges.
+      cards: [card("a", "api", ["src/a.ts"]), card("b", "ops", ["src/other.ts"])],
       assignments: [
         assignment("a", "api", ["maintainability"]),
-        assignment("b", "behavior", ["failure"]),
+        assignment("b", "ops", ["failure"]),
       ],
     },
     8,
@@ -385,11 +404,13 @@ test("the stage builds a plan whose coverage is complete", async () => {
     repoDir: "/repo",
     scope: { range: "base...head", changedFiles: ["src/a.ts", "src/b.ts"], crossChecked: false },
   } as unknown as Ctx;
+  // Card b uses ops kind (no always-on bundle), so the two cards
+  // get distinct primary bundles and separate packets.
   const state: State = {
-    contractCards: [card("a", "api", ["src/a.ts"]), card("b", "behavior", ["src/b.ts"])],
+    contractCards: [card("a", "api", ["src/a.ts"]), card("b", "ops", ["src/b.ts"])],
     contractAssignments: [
       assignment("a", "api", ["maintainability"]),
-      assignment("b", "behavior", ["failure"]),
+      assignment("b", "ops", ["failure"]),
     ],
   };
 
@@ -452,11 +473,13 @@ test("the stage applies the Job's packet ceiling", async () => {
     // The Job carries the tier's ceiling.
     skillQuota: "1",
   } as unknown as Ctx;
+  // Card b uses ops kind (no always-on bundle) so the two cards
+  // get distinct primary bundles and two packets.
   const state: State = {
-    contractCards: [card("a", "api", ["src/a.ts"]), card("b", "behavior", ["src/b.ts"])],
+    contractCards: [card("a", "api", ["src/a.ts"]), card("b", "ops", ["src/b.ts"])],
     contractAssignments: [
       assignment("a", "api", ["maintainability"]),
-      assignment("b", "behavior", ["failure"]),
+      assignment("b", "ops", ["failure"]),
     ],
   };
 
@@ -480,11 +503,13 @@ test("the stage reports no ceiling when neither the Job nor the tier names one",
     scope: { range: "base...head", changedFiles: ["src/a.ts", "src/b.ts"], crossChecked: false },
     skillsTier: "unknown_tier",
   } as unknown as Ctx;
+  // Card b uses ops kind (no always-on bundle) so the two cards
+  // get distinct primary bundles and two packets.
   const state: State = {
-    contractCards: [card("a", "api", ["src/a.ts"]), card("b", "behavior", ["src/b.ts"])],
+    contractCards: [card("a", "api", ["src/a.ts"]), card("b", "ops", ["src/b.ts"])],
     contractAssignments: [
       assignment("a", "api", ["maintainability"]),
-      assignment("b", "behavior", ["failure"]),
+      assignment("b", "ops", ["failure"]),
     ],
   };
 
@@ -492,5 +517,29 @@ test("the stage reports no ceiling when neither the Job nor the tier names one",
   assert.ok(result);
   assert.equal(result.ok, true, result.reason);
   assert.equal(result.plan?.ceiling, null);
+  assert.equal(result.plan?.ceilingExceeded, false);
+});
+
+test("the stage applies the tier ladder ceiling when there is no Job quota", async () => {
+  const { deps } = makeDeps(TWO_FILE_HUNKS);
+  // No Job quota, but a named tier: the stage should use the ladder
+  // value for that tier.
+  const ctx = {
+    repoDir: "/repo",
+    scope: { range: "base...head", changedFiles: ["src/a.ts", "src/b.ts"], crossChecked: false },
+    skillsTier: "team",
+  } as unknown as Ctx;
+  const state: State = {
+    contractCards: [card("a", "api", ["src/a.ts"]), card("b", "ops", ["src/b.ts"])],
+    contractAssignments: [
+      assignment("a", "api", ["maintainability"]),
+      assignment("b", "ops", ["failure"]),
+    ],
+  };
+
+  const result = await rangePartitionSubStage(ctx, deps, {}, state);
+  assert.ok(result);
+  assert.equal(result.plan?.ceiling, 8);
+  // Two packets against a team ceiling of 8: well within bounds.
   assert.equal(result.plan?.ceilingExceeded, false);
 });

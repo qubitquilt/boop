@@ -137,6 +137,11 @@ export function partitionRanges(
   const packets: Packet[] = [];
   let packetIndex = 0;
   for (const [bundle, indices] of cardIndicesByBundle) {
+    // A card whose kind has no always-on bundle and no assignment
+    // gets the empty-string sentinel. No packet is built for it:
+    // a packet whose only bundle resolves no skills would review
+    // nothing and raise no error — a silent hole in coverage.
+    if (bundle === "") continue;
     const packetRanges: PacketRange[] = [];
     const contracts: string[] = [];
     let hasRanges = false;

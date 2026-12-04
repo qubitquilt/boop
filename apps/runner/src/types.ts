@@ -162,18 +162,23 @@ export type PlanCoverage = {
   changedRanges: number;
   /** The ranges assigned to packets. */
   assignedRanges: number;
-  /** True when the two sets are equal. */
+  /**
+   * True when the two sets are equal and no range is assigned to more
+   * than one packet. A consumer that re-derives `complete` from the
+   * two counts alone would miss a duplicate assignment.
+   */
   complete: boolean;
 };
 
 /**
  * Plan is the mechanical partition of the changed ranges into packets.
  *
- * Every changed range belongs to exactly one packet, and
- * `plan.coverage.complete` is the mechanical check that every changed
- * range is assigned. A plan that leaves a range unassigned is
- * rejected: `PlanResult.ok` is false rather than dispatching a
- * partial review.
+ * Every changed range belongs to exactly one packet: the coverage
+ * report counts each range once, and `plan.coverage.complete` is the
+ * mechanical check that every changed range was assigned and none was
+ * assigned to more than one packet. A plan that leaves a range
+ * unassigned or duplicates one across packets is rejected:
+ * `PlanResult.ok` is false rather than dispatching a partial review.
  */
 export type Plan = {
   /** The packets to review, in order. */
@@ -204,7 +209,7 @@ export type PlanResult = {
   reason: string;
 };
 
-// --- Contract card / range helpers (shared with lib/contract_survey.ts) ---
+// --- Contract card / range helpers (used by lib/range_partition.ts) ---
 export function rangeKey(path: string, start: number, end: number): string {
   return `${path}\u0000${start}\u0000${end}`;
 }
