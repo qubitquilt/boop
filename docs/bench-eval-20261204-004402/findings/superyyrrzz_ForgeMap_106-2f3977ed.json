@@ -1,0 +1,18 @@
+{
+  "pr": {
+    "repo": "https://github.com/superyyrrzz/ForgeMap",
+    "pr_number": 106,
+    "base": "2ce83d91f981fc579ec53baf9bce4957fdc240fc",
+    "head": "2f3977edabcb8fdf5f947704e727d798a46fe96f"
+  },
+  "agent": "boop",
+  "findings": [],
+  "usage": {
+    "time_in_ms": 77695,
+    "prompt_tokens": 143043,
+    "completion_tokens": 1737,
+    "total_tokens": 144780,
+    "cached_tokens": 244224,
+    "cost_usd": 0.03403870889999999
+  }
+}

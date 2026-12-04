@@ -1,0 +1,40 @@
+{
+  "pr": {
+    "repo": "https://github.com/brexhq/CrabTrap",
+    "pr_number": 15,
+    "base": "b29930e93765700608313c0f0d32c4818734e158",
+    "head": "5ef0884c59b3ee1d5a986dd02686a8232570c80f"
+  },
+  "agent": "boop",
+  "findings": [
+    {
+      "file": "internal/admin/audit_integration_test.go",
+      "start_line": 67,
+      "end_line": 67,
+      "message": "A test exists for `QuerySummaries` that checks payload omission. It does not validate that `Count` returns accurate counts with the same filter. The two methods do not surface consistent data. This gap means a bug where `Count` and `QuerySummaries` use different filtering logic or order could go undetected.",
+      "producer": "boop"
+    },
+    {
+      "file": "internal/admin/audit_integration_test.go",
+      "start_line": 149,
+      "end_line": 149,
+      "message": "The test function `TestAuditList_OmitsPayloadsAndReturnsTotal` in `internal/admin/audit_integration_test.go` is gated by a conditional skip when `testPool == nil`. This means it will not run if there is no test database available. This creates a gap in coverage where the core functionality of audit list responses omitting payloads is not tested in environments without a database. The test does not include an alternative implementation or a fallback to ensure this logic is always validated.",
+      "producer": "boop"
+    },
+    {
+      "file": "internal/admin/api.go",
+      "start_line": 311,
+      "end_line": 311,
+      "message": "While the code checks for 'limit > 0', negative values will never reach that condition. Zero values will fail the 'limit > 0' check. This causes the default to be used without any indication to the client that their limit was rejected. This allows for potential abuse by bypassing intended rate control.\n\n(source: adversary trap pass. A finding the first review pass did not surface)",
+      "producer": "boop"
+    }
+  ],
+  "usage": {
+    "time_in_ms": 450734,
+    "prompt_tokens": 1854393,
+    "completion_tokens": 11034,
+    "total_tokens": 1865427,
+    "cached_tokens": 468256,
+    "cost_usd": 0.2974294572
+  }
+}

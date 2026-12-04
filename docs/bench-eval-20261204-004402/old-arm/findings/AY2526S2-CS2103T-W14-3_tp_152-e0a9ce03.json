@@ -1,0 +1,35 @@
+{
+  "pr": {
+    "repo": "https://github.com/AY2526S2-CS2103T-W14-3/tp",
+    "pr_number": 152,
+    "base": "a27b3e40d94f92f229b9301a8a9d5207d9a5b0bb",
+    "head": "e0a9ce03c8c1cc839eaf409e2677b9abf2017b1f"
+  },
+  "agent": "boop",
+  "findings": [
+    {
+      "file": "src/main/java/seedu/address/model/Model.java",
+      "start_line": 178,
+      "end_line": 178,
+      "message": "A delete request still reaches `DeleteNoteCommand`, which reports success without removing this map entry, so the note remains persisted and visible. Could the model API expose removal and have the delete path refresh the planner note?",
+      "producer": "boop"
+    },
+    {
+      "file": "src/main/java/seedu/address/storage/JsonSerializableAddressBook.java",
+      "start_line": 35,
+      "end_line": 35,
+      "message": "The current notes test converts the wrapper to a model in memory. It does not verify Jackson encoding and decoding or the save/load path. Could a round-trip test cover note content with newlines?",
+      "producer": "boop"
+    },
+    {
+      "file": "src/main/java/seedu/address/ui/PlannerListPanel.java",
+      "start_line": 47,
+      "end_line": 47,
+      "message": "The model tests cover the observable value. They do not cover whether the panel updates after a change and clears the rendered card when the value becomes null. A panel-level test would protect this last step in the flow.",
+      "producer": "boop"
+    }
+  ],
+  "usage": {
+    "time_in_ms": 357086
+  }
+}

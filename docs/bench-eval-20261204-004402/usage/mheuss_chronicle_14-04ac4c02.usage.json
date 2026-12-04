@@ -1,0 +1,16 @@
+{
+  "pr_key": "mheuss_chronicle_14-04ac4c02",
+  "model": "qwen/qwen3-coder-30b-a3b-instruct",
+  "model_calls": 172,
+  "prompt_tokens": 2057773,
+  "completion_tokens": 17886,
+  "total_tokens": 2075659,
+  "cached_tokens": 1806048,
+  "cost_usd": 0.39237342000000003,
+  "time_in_ms": 749991,
+  "rows": {
+    "lens": 10,
+    "decision": 5,
+    "stage": 3
+  }
+}

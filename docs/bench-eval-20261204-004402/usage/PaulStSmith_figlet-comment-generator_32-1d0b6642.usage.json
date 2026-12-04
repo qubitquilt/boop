@@ -1,0 +1,16 @@
+{
+  "pr_key": "PaulStSmith_figlet-comment-generator_32-1d0b6642",
+  "model": "qwen/qwen3-coder-30b-a3b-instruct",
+  "model_calls": 169,
+  "prompt_tokens": 3076145,
+  "completion_tokens": 14248,
+  "total_tokens": 3090393,
+  "cached_tokens": 3360,
+  "cost_usd": 0.4586103878999999,
+  "time_in_ms": 406138,
+  "rows": {
+    "lens": 10,
+    "decision": 6,
+    "stage": 3
+  }
+}

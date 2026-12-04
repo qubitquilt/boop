@@ -1,0 +1,47 @@
+{
+  "pr": {
+    "repo": "https://github.com/sdsykes/fastimage",
+    "pr_number": 165,
+    "base": "7a0dcf780e6d8cd7686520a3a1f57e7cd85b0b46",
+    "head": "8fc7cd32904240c2c841e70aef2ba5c3bb659ffd"
+  },
+  "agent": "boop",
+  "findings": [
+    {
+      "file": "lib/fastimage/fastimage.rb",
+      "start_line": 181,
+      "end_line": 181,
+      "message": "The FastImage class now handles multiple distinct concerns that change independently. It manages basic image operations like sizing, type detection, and animation checks, along with the new resolution extraction functionality. Consider separating these concerns into distinct classes or modules to improve maintainability and reduce risk of changes in one area affecting others.",
+      "producer": "boop"
+    },
+    {
+      "file": "lib/fastimage/fastimage_parsing/jpeg.rb",
+      "start_line": 4,
+      "end_line": 4,
+      "message": "The JPEG resolution parsing method contains a complex state machine with multiple case branches that make the control flow extremely difficult to follow. This high cyclomatic complexity obscures potential bugs and makes future modifications risky. The method uses an open-ended loop with case-based state transitions that would be hard for a new contributor to reason about correctly.",
+      "producer": "boop"
+    },
+    {
+      "file": "lib/fastimage/fastimage_parsing/exif.rb",
+      "start_line": 1,
+      "end_line": 1,
+      "message": "The EXIF resolution parsing logic mixes data type handling, tag processing, and offset resolution in a complex fashion that across 30+ lines is hard to reason through. The nested case statements and multiple early returns make it difficult to verify correctness and could mask bugs in the parsing of rational resolution values.",
+      "producer": "boop"
+    },
+    {
+      "file": "lib/fastimage/fastimage.rb",
+      "start_line": 181,
+      "end_line": 181,
+      "message": "The conditional dispatch for resolution parsing requires editing both the main dispatch logic and the parser classes.",
+      "producer": "boop"
+    }
+  ],
+  "usage": {
+    "time_in_ms": 330204,
+    "prompt_tokens": 842600,
+    "completion_tokens": 12759,
+    "total_tokens": 855359,
+    "cached_tokens": 1361824,
+    "cost_usd": 0.1962309144
+  }
+}

@@ -1,0 +1,61 @@
+{
+  "pr": {
+    "repo": "https://github.com/PierreJanineh/TechDebtMCP",
+    "pr_number": 135,
+    "base": "ea0385c7349bbaee04456c57bf0ec3f217d63532",
+    "head": "16a54f0f85a9091f220418850eac6b4122782be5"
+  },
+  "agent": "boop",
+  "findings": [
+    {
+      "file": "src/core/customRulesEngine.ts",
+      "start_line": 19,
+      "end_line": 19,
+      "message": "The `CustomRulesEngine` class combines validation, execution, and flag normalization responsibilities. This mixing makes the class harder to understand, test, and maintain. Consider separating these concerns into distinct methods or classes.",
+      "producer": "boop"
+    },
+    {
+      "file": "src/server/tools.ts",
+      "start_line": 104,
+      "end_line": 104,
+      "message": "The `CustomRulesEngine` class combines validation, execution, and flag normalization responsibilities. This mixing makes the class harder to understand, test, and maintain. Consider separating these concerns into distinct methods or classes.",
+      "producer": "boop"
+    },
+    {
+      "file": "src/core/customRulesEngine.ts",
+      "start_line": 19,
+      "end_line": 19,
+      "message": "The `executePattern` method has high cyclomatic complexity due to multiple branching paths and nested conditions related to flag validation and normalization. This makes the method difficult to follow and reason about correctness. Consider simplifying the control flow or extracting parts into smaller methods.",
+      "producer": "boop"
+    },
+    {
+      "file": "src/core/customRulesEngine.ts",
+      "start_line": 19,
+      "end_line": 19,
+      "message": "The `validatePattern` method is difficult to read due to complex nested conditions, especially around flag validation and regex compilation. The logic flow mixes validation, normalization, and error collection in a way that obscures its intent. Consider refactoring to improve readability.",
+      "producer": "boop"
+    },
+    {
+      "file": "src/server/handlers.ts",
+      "start_line": 6,
+      "end_line": 6,
+      "message": "The `dispatchTool` function uses a switch statement to route tool calls, requiring edits to both the switch block and `TOOL_DEFINITIONS` when adding new tools. This duplication increases the chance of inconsistencies and makes adding new tools more error-prone. Consider using a registry pattern instead.",
+      "producer": "boop"
+    },
+    {
+      "file": "src/core/customRulesEngine.ts",
+      "start_line": 19,
+      "end_line": 19,
+      "message": "There is an inconsistency in how regex flags are handled between validation and execution phases. While both implement flag stripping and deduplication, they use different variables ('normalizedFlags' vs 'safeFlags') and the execution path does not provide the same validation context. This could lead to inconsistent behavior when rules bypass validation.",
+      "producer": "boop"
+    }
+  ],
+  "usage": {
+    "time_in_ms": 285182,
+    "prompt_tokens": 752615,
+    "completion_tokens": 13584,
+    "total_tokens": 766199,
+    "cached_tokens": 38432,
+    "cost_usd": 0.11037406170000001
+  }
+}

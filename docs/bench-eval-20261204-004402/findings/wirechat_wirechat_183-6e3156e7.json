@@ -1,0 +1,33 @@
+{
+  "pr": {
+    "repo": "https://github.com/wirechat/wirechat",
+    "pr_number": 183,
+    "base": "7f645146da1285f3817a9dfcb04be0a53ee50ecd",
+    "head": "6e3156e78da9b47cb4c6d596883b3ef0730b8cf8"
+  },
+  "agent": "boop",
+  "findings": [
+    {
+      "file": "resources/views/livewire/chats/partials/list.blade.php",
+      "start_line": 98,
+      "end_line": 98,
+      "message": "The unread indicator logic incorrectly shows badges for the currently selected conversation. The condition should be `x-show=\"selectedConversationId !== conversationID || selectedConversationId === null\"` to properly hide unread indicators when the conversation is active.",
+      "producer": "boop"
+    },
+    {
+      "file": "tests/Feature/ChatTest.php",
+      "start_line": 152,
+      "end_line": 161,
+      "message": "The tests for `jumpToMessage` verify a single behavior but don't assert the combined effect of setting `anchorId` and rebuilding `loadedMessages`. Similarly, `loadOlder` and `loadNewer` are tested in isolation but not integrated with other behaviors.",
+      "producer": "boop"
+    }
+  ],
+  "usage": {
+    "time_in_ms": 430927,
+    "prompt_tokens": 4841096,
+    "completion_tokens": 15233,
+    "total_tokens": 4856329,
+    "cached_tokens": 2111008,
+    "cost_usd": 0.8248036493999997
+  }
+}

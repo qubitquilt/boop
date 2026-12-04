@@ -1,0 +1,29 @@
+# Bench run bench-eval-20261204-004402
+
+The artifacts of one ReviewBench run, saved beside the recorded baseline in `docs/bench-eval-20261102-150555/`. The comparison against that baseline is in `comparison.md`.
+
+## What ran
+
+|                  |                                                                                                                                  |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| Reviewer model   | `qwen/qwen3-coder-30b-a3b-instruct`                                                                                              |
+| Judge model      | `qwen/qwen3-coder-30b-a3b-instruct`                                                                                              |
+| Emission profile | `github`                                                                                                                         |
+| Concurrency      | 5                                                                                                                                |
+| Corpus commit    | `228f2a8d662c9c1c12d25757e23c52c9a6170d5a`                                                                                       |
+| Note             | the corpus ran on a cheap paid model: the free model's account-wide daily cap is 1000 requests and this corpus costs about 4,300 |
+
+The old arm — the recorded baseline's own findings files, re-judged with this run's judge — is under `old-arm/scoring/`, with its own classification under `old-arm/analysis/`. The recorded baseline's own directory was read, never written.
+
+## What is here
+
+- `findings` — `AA-Factory_aafactory-prototype_17-a1978cb7.json`, `AY2526S2-CS2103T-W14-3_tp_152-e0a9ce03.json`, `DisciplinedSoftware_Codebase-Conversion_1-4b46d68c.json`, `Marvell-Consulting_statswales-frontend_626-30ba27a5.json`, `NCATSTranslator_translator-ingests_336-efb31e9c.json`, `PaulStSmith_figlet-comment-generator_32-1d0b6642.json`, `PierreJanineh_TechDebtMCP_135-16a54f0f.json`, `allan-mobley-jr_gimmes_468-e1477f8b.json`, `ardevd_jadx-collaboration_3-853179dc.json`, `brexhq_CrabTrap_15-5ef0884c.json`, `brianc_node-postgres_3650-b922f0dd.json`, `cmik_apilix_12-0c34439a.json`, `gagneurlab_PROTRIDER_10-b462b109.json`, `k1LoW_gh-copilot-review_9-f9828193.json`, `konturio_disaster-ninja-fe_1230-d169e9da.json`, `mheuss_chronicle_14-04ac4c02.json`, `renedierking_LANdalf_88-bc1698f4.json`, `scotthamilton77_agents-config_1-1fc78970.json`, `scottlz0310_Mcp-Docker_29-e7705d26.json`, `sdsykes_fastimage_165-8fc7cd32.json`, `simnaut_emdash_2-41d75006.json`, `superhighfives_pika_200-b227aff0.json`, `superyyrrzz_ForgeMap_106-2f3977ed.json`, `vanyastaff_nebula_224-d5ba86dd.json`, `wirechat_wirechat_183-6e3156e7.json`
+- `usage` — `AA-Factory_aafactory-prototype_17-a1978cb7.usage.json`, `AY2526S2-CS2103T-W14-3_tp_152-e0a9ce03.usage.json`, `DisciplinedSoftware_Codebase-Conversion_1-4b46d68c.usage.json`, `Marvell-Consulting_statswales-frontend_626-30ba27a5.usage.json`, `NCATSTranslator_translator-ingests_336-efb31e9c.usage.json`, `PaulStSmith_figlet-comment-generator_32-1d0b6642.usage.json`, `PierreJanineh_TechDebtMCP_135-16a54f0f.usage.json`, `allan-mobley-jr_gimmes_468-e1477f8b.usage.json`, `ardevd_jadx-collaboration_3-853179dc.usage.json`, `brexhq_CrabTrap_15-5ef0884c.usage.json`, `brianc_node-postgres_3650-b922f0dd.usage.json`, `cmik_apilix_12-0c34439a.usage.json`, `gagneurlab_PROTRIDER_10-b462b109.usage.json`, `k1LoW_gh-copilot-review_9-f9828193.usage.json`, `konturio_disaster-ninja-fe_1230-d169e9da.usage.json`, `mheuss_chronicle_14-04ac4c02.usage.json`, `renedierking_LANdalf_88-bc1698f4.usage.json`, `scotthamilton77_agents-config_1-1fc78970.usage.json`, `scottlz0310_Mcp-Docker_29-e7705d26.usage.json`, `sdsykes_fastimage_165-8fc7cd32.usage.json`, `simnaut_emdash_2-41d75006.usage.json`, `superhighfives_pika_200-b227aff0.usage.json`, `superyyrrzz_ForgeMap_106-2f3977ed.usage.json`, `vanyastaff_nebula_224-d5ba86dd.usage.json`, `wirechat_wirechat_183-6e3156e7.usage.json`
+- `scoring` — `results.details.json`, `results.json`
+- `analysis` — `changed_files.json`, `coverage-map.json`, `miss-classification.json`, `run-fingerprint.json`, `tables.md`
+- `old-arm/scoring` — `results.details.json`, `results.json`
+- `old-arm/analysis` — `changed_files.json`, `coverage-map.json`, `miss-classification.json`, `run-fingerprint.json`, `tables.md`
+- `old-arm/findings` — `AA-Factory_aafactory-prototype_17-a1978cb7.json`, `AY2526S2-CS2103T-W14-3_tp_152-e0a9ce03.json`, `DisciplinedSoftware_Codebase-Conversion_1-4b46d68c.json`, `Marvell-Consulting_statswales-frontend_626-30ba27a5.json`, `NCATSTranslator_translator-ingests_336-efb31e9c.json`, `PaulStSmith_figlet-comment-generator_32-1d0b6642.json`, `PierreJanineh_TechDebtMCP_135-16a54f0f.json`, `allan-mobley-jr_gimmes_468-e1477f8b.json`, `ardevd_jadx-collaboration_3-853179dc.json`, `brexhq_CrabTrap_15-5ef0884c.json`, `brianc_node-postgres_3650-b922f0dd.json`, `cmik_apilix_12-0c34439a.json`, `gagneurlab_PROTRIDER_10-b462b109.json`, `k1LoW_gh-copilot-review_9-f9828193.json`, `konturio_disaster-ninja-fe_1230-d169e9da.json`, `mheuss_chronicle_14-04ac4c02.json`, `renedierking_LANdalf_88-bc1698f4.json`, `scotthamilton77_agents-config_1-1fc78970.json`, `scottlz0310_Mcp-Docker_29-e7705d26.json`, `sdsykes_fastimage_165-8fc7cd32.json`, `simnaut_emdash_2-41d75006.json`, `superhighfives_pika_200-b227aff0.json`, `superyyrrzz_ForgeMap_106-2f3977ed.json`, `vanyastaff_nebula_224-d5ba86dd.json`, `wirechat_wirechat_183-6e3156e7.json`
+- `run-events.jsonl` — `407 line(s)`
+
+The markdown here is the repository's markdown formatter's output. The tables are the baseline's `make_tables.py` output cell for cell; the formatter aligns the columns and changes nothing else. The JSON files are the artifacts verbatim.

@@ -1,0 +1,47 @@
+{
+  "pr": {
+    "repo": "https://github.com/vanyastaff/nebula",
+    "pr_number": 224,
+    "base": "c4879eb1c460e45c11ce28e3e8a305194023b64e",
+    "head": "d5ba86dd1014b79e263d93a1e324eeec0d0b306c"
+  },
+  "agent": "boop",
+  "findings": [
+    {
+      "file": "crates/credential/src/credentials/oauth2.rs",
+      "start_line": 343,
+      "end_line": 343,
+      "message": "In `OAuth2Credential::continue_resolve()`, the logic for handling different grant types uses nested `match` expressions. The expressions combine `match` and `if` statements. This could benefit from being broken into helper functions. Specifically, the handling of `GrantType::AuthorizationCode` involves a nested `match` expression. It checks both the `pending.grant_type` and `input` type. This makes it hard to follow the control flow at a glance.",
+      "producer": "boop"
+    },
+    {
+      "file": "crates/credential/src/credentials/oauth2.rs",
+      "start_line": 466,
+      "end_line": 466,
+      "message": "[clarity-patterns] The `OAuth2Credential::resolve()` function takes `(values: &ParameterValues, _ctx: &CredentialContext)` which is fine, but some of the helper functions like `build_config()` take a long parameter list: `(grant_type: GrantType, auth_url: &str, token_url: &str, scopes: &[String])`. These could be made more readable by wrapping parameters into a struct or using an options pattern, especially since `scopes` is used in multiple places.",
+      "producer": "boop"
+    },
+    {
+      "file": "crates/credential/src/credentials/oauth2.rs",
+      "start_line": 118,
+      "end_line": 118,
+      "message": "The OAuth2Credential struct implements the Credential trait. It handles core credential resolution logic. This includes all OAuth2 grant types like Authorization Code, Client Credentials, and Device Code. It also handles the HTTP networking aspects of the OAuth2 flow through the oauth2_flow module. It is responsible for: 1) OAuth2 configuration validation, user input parsing and mapping to parameters, 2) Credential resolution workflows for different grant types, 3) Interactive callback handling for Authorization Code flow, 4) Device code polling logic, 5) Token exchange HTTP requests, 6) Refresh logic including HTTP requests for refresh token exchange. This makes it too complex to change one aspect without affecting others. It violates the single responsibility principle and increases friction for future maintenance.",
+      "producer": "boop"
+    },
+    {
+      "file": "crates/credential/src/credentials/oauth2.rs",
+      "start_line": 460,
+      "end_line": 460,
+      "message": "The OAuth2 refresh function does not include client_id and client_secret when constructing the refresh request configuration. According to OAuth2 RFC 6749, refresh token exchanges require client authentication. This includes client_id and client_secret. This implementation will cause refresh operations to fail with most OAuth2 providers that enforce client authentication for token refresh. The client_id and client_secret are available in OAuth2State but are completely omitted from the refresh call. This makes refresh functionality non-functional for compliant OAuth2 providers.",
+      "producer": "boop"
+    }
+  ],
+  "usage": {
+    "time_in_ms": 402695,
+    "prompt_tokens": 1738876,
+    "completion_tokens": 14833,
+    "total_tokens": 1753709,
+    "cached_tokens": 856384,
+    "cost_usd": 0.3046025426999999
+  }
+}

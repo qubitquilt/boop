@@ -1,0 +1,16 @@
+{
+  "pr_key": "superyyrrzz_ForgeMap_106-2f3977ed",
+  "model": "qwen/qwen3-coder-30b-a3b-instruct",
+  "model_calls": 34,
+  "prompt_tokens": 143043,
+  "completion_tokens": 1737,
+  "total_tokens": 144780,
+  "cached_tokens": 244224,
+  "cost_usd": 0.03403870889999999,
+  "time_in_ms": 77695,
+  "rows": {
+    "lens": 2,
+    "decision": 2,
+    "stage": 3
+  }
+}

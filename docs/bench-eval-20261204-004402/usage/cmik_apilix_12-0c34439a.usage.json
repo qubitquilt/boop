@@ -1,0 +1,16 @@
+{
+  "pr_key": "cmik_apilix_12-0c34439a",
+  "model": "qwen/qwen3-coder-30b-a3b-instruct",
+  "model_calls": 220,
+  "prompt_tokens": 2660872,
+  "completion_tokens": 26974,
+  "total_tokens": 2687846,
+  "cached_tokens": 1395456,
+  "cost_usd": 0.47915679840000003,
+  "time_in_ms": 1000729,
+  "rows": {
+    "lens": 9,
+    "decision": 5,
+    "stage": 3
+  }
+}

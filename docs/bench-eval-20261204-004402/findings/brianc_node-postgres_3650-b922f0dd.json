@@ -1,0 +1,68 @@
+{
+  "pr": {
+    "repo": "https://github.com/brianc/node-postgres",
+    "pr_number": 3650,
+    "base": "c6028a875f953eff9e8e403622b0aac127d1b4a6",
+    "head": "b922f0ddfa3914cc7b05387cd12fc606bc658dc4"
+  },
+  "agent": "boop",
+  "findings": [
+    {
+      "file": "packages/pg-pool/diagnostics.js",
+      "start_line": 1,
+      "end_line": 1,
+      "message": "[mixed-responsibilities] The `packages/pg-pool/diagnostics.js` file handles multiple distinct concerns related to diagnostics: connection, release, and remove events, all in one module. Each event type has different change drivers and purposes, making this module harder to maintain and reason about. The module directly exports channels and a tracing decision function that are used across different event processing logic.",
+      "producer": "boop"
+    },
+    {
+      "file": "packages/pg/lib/diagnostics.js",
+      "start_line": 1,
+      "end_line": 1,
+      "message": "[mixed-responsibilities] The `packages/pg/lib/diagnostics.js` file handles multiple distinct concerns: query tracing and connection tracing. These concerns have different lifecycles and use cases, with queries being executed multiple times during a client's lifetime while connections are established once per client. This mix makes it harder to reason about diagnostics logic and increases the risk of changes in one concern affecting the other.",
+      "producer": "boop"
+    },
+    {
+      "file": "packages/pg/lib/client.js",
+      "start_line": 210,
+      "end_line": 210,
+      "message": "[complexity-hotspots] The Client.connect method has significant conditional complexity due to repeated checks for `shouldTrace(connectionChannel)` and corresponding calls to `connectionChannel.traceCallback`. This results in duplicate logic paths for tracing versus non-tracing branches, making it harder to follow the execution flow and increasing the risk of maintenance errors. The function is 72 lines with nested conditionals that obscure the core logic of connecting a client.",
+      "producer": "boop"
+    },
+    {
+      "file": "packages/pg/lib/client.js",
+      "start_line": 701,
+      "end_line": 701,
+      "message": "[complexity-hotspots] The Client.query method features complex logic for enriching callbacks with tracing context when `shouldTrace(queryChannel)` returns true. This includes creating an enriched callback closure, modifying the query's callback property inside a traceCallback call, and enqueuing the query via a callback wrapper. The mixing of promise and callback flows increases the cognitive load and makes this logic difficult to reason about and extend safely.",
+      "producer": "boop"
+    },
+    {
+      "file": "packages/pg-pool/index.js",
+      "start_line": 204,
+      "end_line": 204,
+      "message": "[complexity-hotspots] The Pool.connect method contains a significant conditional branch involving `shouldTrace(poolConnectChannel)` that wraps and enriches the response callback. This logic requires additional nested conditionals and callback manipulation with the `traceCallback` API, making the flow of execution complex. The code uses `promisify` and modifies the response callback directly in a way that obscures how the traced callback ultimately gets invoked.",
+      "producer": "boop"
+    },
+    {
+      "file": "packages/pg/test/unit/client/diagnostics-tests.js",
+      "start_line": 10,
+      "end_line": 10,
+      "message": "The diagnostics code for the pg client is gated behind a conditional test check using `hasStableTracingChannel`. Tests for this feature are skipped on Node versions where this check fails. This ensures that this functionality is not actually tested under many common Node versions where `diagnostics_channel` is available but `TracingChannel` lacks the stable `hasSubscribers` getter. The feature likely runs untested even if users are on those versions.",
+      "producer": "boop"
+    },
+    {
+      "file": "packages/pg-pool/test/diagnostics.js",
+      "start_line": 14,
+      "end_line": 14,
+      "message": "The diagnostics tests for pg-pool also use a conditional skip based on `hasStableTracingChannel`. This checks for `dc.tracingChannel('pg:pool:test:probe').hasSubscribers` being a boolean. These tests are skipped in Node versions where `TracingChannel` exists but the corresponding `hasSubscribers` getter isn't reliable. The diagnostics code path in pg-pool is left untested in those relevant Node versions.",
+      "producer": "boop"
+    }
+  ],
+  "usage": {
+    "time_in_ms": 367610,
+    "prompt_tokens": 730377,
+    "completion_tokens": 8984,
+    "total_tokens": 739361,
+    "cached_tokens": 570432,
+    "cost_usd": 0.1408379502
+  }
+}

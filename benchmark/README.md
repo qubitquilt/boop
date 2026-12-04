@@ -258,37 +258,79 @@ comparison is analyzed by passing **that run's own** `--run-dir`,
 ```sh
 # 1. the run (the plan pipeline), into a fresh directory
 cd apps/runner
-bun run bench --set test --concurrency 5 \
+BOOP_BENCH_EMISSION=github bun run bench --set test --concurrency 5 \
   --out "$RUN/findings" --usage-out "$RUN/usage" \
   --model openrouter/free
 #    BOOP_BENCH_EMISSION=github pins the baseline's emission profile (see
 #    above); unset means "full", which is NOT comparable with the
 #    recorded baseline.
+#    --model is the provider's model id: "openrouter/free", NOT
+#    "openrouter/openrouter/free". The runner prepends the provider
+#    itself, so a provider-qualified id is sent as a model that does
+#    not exist and every call fails.
 
-# 2. the judge, in a ReviewBench checkout
-cd "$REVIEWBENCH"
-npm ci                                  # once
-PI_CODING_AGENT_DIR=$PWD/.judge npm run judge -- \
-  --candidate "$RUN/findings" --provider openrouter --model openrouter/free \
-  --output "$RUN/scoring/results.json" --repo-dir ./.reviewbench-repos \
-  --concurrency 1
-#    --provider/--model name the judge's model: the provider's model id,
-#    the way --model does for the reviewer ("openrouter/free", not
-#    "openrouter/openrouter/free"). A model the bundled registry does
-#    not know needs the models.json overlay the baseline used
+# 2. the judge, in a ReviewBench checkout — once per arm, same model
+cd "$BOOP"
+python3 benchmark/analysis/judge_arm.py \
+  --findings-dir "$RUN/findings" --run-dir "$RUN" \
+  --reviewbench "$REVIEWBENCH" \
+  --provider openrouter --model openrouter/free
+#    The same command judges the OLD arm: point --findings-dir at a
+#    COPY of docs/bench-eval-20261102-150555/findings/ and --run-dir at
+#    the copy's run directory. The baseline's own files are read only.
+#    OPENROUTER_API_KEY must be in the environment; the script passes
+#    the caller's environment through, so the key never appears in an
+#    argv, a log line or a file.
+#    --provider/--model name the judge's model the way --model does for
+#    the reviewer. A model the bundled registry does not know needs the
+#    models.json overlay the baseline used
 #    (docs/bench-eval-20261102-150555/judge-config/models.json): set
 #    PI_CODING_AGENT_DIR to a directory holding that file. The overlay
 #    names the key by ENV VAR, never by value.
+#    The judge scores one pull request per model call and a model that
+#    answers with a malformed response fails that pull request and no
+#    other. The script re-runs the judge for the failures it left
+#    behind (the judge's own checkpoint keeps the pull requests it
+#    scored) and stops when a re-run scores no new pull request. Pass
+#    --no-strict to let the judge write the pull requests it scored even
+#    if one pull request errored; the comparison then runs over the
+#    pull requests both arms share, and the report names the ones that
+#    are missing.
 
-# 3. the changed-file sets, the fingerprint, the classification, the
-#    tables, and the comparison
+# 3. the instrument validation, the plan coverage, and the comparison
 cd "$BOOP"
+python3 benchmark/analysis/validate_judge.py \
+  --rerun-dir "$OLD_ARM" --out "$RUN/instrument-validation.md" \
+  --json-out "$RUN/instrument-validation.json"
+python3 benchmark/analysis/plan_coverage.py \
+  --run-log "$RUN/run.log" --findings-dir "$RUN/findings" \
+  --out "$RUN/plan-coverage.json" --markdown "$RUN/plan-coverage.md"
+python3 benchmark/analysis/run_usage.py \
+  --run-log "$RUN/run.log" --findings-dir "$RUN/findings" \
+  --out "$RUN/run-usage.json" --markdown "$RUN/run-usage.md"
+python3 benchmark/analysis/run_report.py \
+  --run-dir "$RUN" --run-log "$RUN/run.log" \
+  --judge-model "$JUDGE_MODEL" --emission-profile github --concurrency 5 \
+  --corpus-commit "$CORPUS_COMMIT" --out "$RUN/preamble.md"
 python3 benchmark/analysis/compare_runs.py \
   --run-dir "$RUN" \
   --golden-dir "$REVIEWBENCH/golden" --corpus-dir "$REVIEWBENCH/corpus" \
   --scratch /tmp/boop-bench-scratch \
   --baseline-rerun-dir "$OLD_ARM" \
+  --validation "$RUN/instrument-validation.json" \
+  --plan-coverage "$RUN/plan-coverage.json" \
+  --run-usage "$RUN/run-usage.json" \
+  --reviewer-model "$REVIEWER_MODEL" \
+  --preamble "$RUN/preamble.md" \
   --out "$RUN/comparison.md" --json-out "$RUN/comparison.json"
+
+# 4. publish the run's artifacts beside the recorded baseline
+python3 benchmark/analysis/publish_run.py \
+  --run-dir "$RUN" --destination "docs/bench-eval-$STAMP" \
+  --old-arm-dir "$OLD_ARM" \
+  --reviewer-model "$REVIEWER_MODEL" --judge-model "$JUDGE_MODEL" \
+  --emission-profile github --concurrency 5 --corpus-commit "$CORPUS_COMMIT" \
+  --run-log "$RUN/run.log"
 ```
 
 **One judge, two arms.** The judge is the measuring instrument: two
@@ -300,6 +342,39 @@ judge the new arm used, and compares the two under that one judge. The
 comparison prints both sets of numbers, labelled: the A/B (old arm vs
 new arm, one judge) and the recorded baseline's own numbers (under
 Claude Sonnet 5). They are never mixed.
+
+**The instrument is validated before it is trusted.**
+`benchmark/analysis/validate_judge.py` is the step that decides whether
+the A/B means anything: the old arm, re-judged with this comparison's
+judge, must reproduce the recorded baseline's classification for the
+metrics the epic claims — the a/b/c/d miss classes and the grounded
+recall, per pull request. It reports the agreement rate per metric and
+names every pull request that disagrees. If the instrument does not
+reproduce the baseline, the comparison says so and says what it means.
+
+**The label vocabulary the judge used.** The judge's classifier answers
+the prompt's `"tp" | "fp"` question. A judge that answers with a label
+outside that vocabulary (the free model answers `"true"`) has every
+unmatched candidate mapped to `novel_fp` by the judge's own
+post-processing. The a/b/c/d classes and the grounded recall do not read
+that label — the classification is driven by `covered_golden_indices` and
+by a candidate's status being one of `novel_tp`/`novel_fp`, and class c
+treats both novel statuses identically — so they are sound. The
+novel_tp / novel_fp **split** is not, and everything derived from it
+(`unmatched_fp_count`, `augmented_precision`, `novel_tp_yield`) is
+excluded from the headline. `validate_judge.py` reports the split as
+recorded and reports whether reading `"true"` as `"tp"` reproduces the
+recorded baseline's split, so the exclusion is a measurement and not an
+assumption.
+
+**The plan is fail-open, so the arms are per pull request.** A plan that
+cannot be built, or one that leaves a changed range unassigned, falls
+back to the chunk partition and the skill dispatch: the old shape. A
+fallback review is not a plan review, and a comparison that counted one
+as the other would measure the panel and call it the plan. The run log
+says which is which — the plan stage logs one of two lines per review —
+and `benchmark/analysis/plan_coverage.py` turns that into a per-pull-
+request table. The comparison prints it.
 
 **The emission profile is pinned.** The recorded baseline ran before
 BOOP-465, so its shape is today's `github` profile: the narrator's
@@ -314,11 +389,16 @@ rather than what the old panel covered.
 **The cost metrics.** The baseline's run recorded wall time only, so
 its token and model-call columns read "not recorded" — with the artifact
 and the key that proves it. The wall-clock column is the one cost
-number both runs carry. The new run's model-call count and tokens come
-from the cost accounting the adapter writes; they are the first run's
-cost numbers that exist at all, and the old arm's cannot be recovered:
-the panel the baseline ran is gone from the code, so its cost can only
-be read from what the baseline recorded (wall time, nothing else).
+number both runs carry, and it is **model-confounded**: the baseline
+ran on `openrouter/auto` and this run ran on the free model. The new
+run's model-call count and tokens come from the cost accounting the
+adapter writes, and `benchmark/analysis/run_usage.py` recomputes them
+from the run log's `completion` records, which carry every model call
+the run made. The two differ: the accounting sums the lens rows, the
+decision rows and five named orchestrator stage rows, and two stages
+that make model calls of their own — the adversary-traps pass and the
+STE polisher — carry no row in that sum, so the accounting's count is
+lower than the run's own. The comparison reports both, each named.
 
 **The artifact layout** a comparison run produces:
 
@@ -333,6 +413,9 @@ be read from what the baseline recorded (wall time, nothing else).
   analysis/coverage-map.json          the baseline's classify.py output
   analysis/miss-classification.json   the baseline's classify.py output
   analysis/tables.md                  the baseline's make_tables.py output
+  plan-coverage.json / .md            the plan-or-fallback verdict per PR
+  run-usage.json / .md                the run's own cost, from the log
+  instrument-validation.json / .md    the judge's agreement with the baseline
   comparison.md                       the comparison
 ```
 
@@ -352,8 +435,56 @@ own files are read only.
 ```sh
 python3 benchmark/analysis/verify_baseline_reproduction.py \
   --golden-dir "$REVIEWBENCH/golden"
-python3 benchmark/analysis/test_compare_runs.py   # the tooling's own tests
+python3 benchmark/analysis/test_compare_runs.py      # the tooling's own tests
+python3 benchmark/analysis/test_judge_validation.py  # the validation's own tests
 ```
+
+### What the run found (20261204-004402)
+
+The comparison is committed beside the recorded baseline, in
+[`docs/bench-eval-20261204-004402/`](../docs/bench-eval-20261204-004402/);
+`comparison.md` is the document. The short version:
+
+- **The judge is a valid instrument for the metric the exit criterion
+  names.** The old arm, re-judged with the same judge the new arm used,
+  reproduced the recorded baseline's **coverage-miss class on all 25
+  pull requests**. It did not reproduce the matching-miss class on 6 of
+  them (19/25) or the grounded recall on 8 of them (17/25), so the
+  coverage verdict is the strong half of the comparison and the recall
+  comparison is the weak half.
+- **The coverage-miss class GREW: 144 to 177.** The grounded recall fell
+  from 0.148 to 0.105. The comparison names what the plan dropped: 45
+  golden entries the old arm covered and the new arm did not, by pull
+  request, file and line, and the 30 it gained.
+- **The plan ran on 4 of the 25 pull requests.** The other 21 fell back
+  to the chunk partition and the skill dispatch — the old shape — because
+  the survey named no contract card, or because the partition left a
+  changed range unassigned and the plan was rejected. Those pull
+  requests are counted as fallbacks, never as plan runs.
+- **The growth is the plan's, not the reviewer's model's.** The
+  fallback pull requests ran the OLD shape on the new arm's model, and
+  their coverage-miss rate barely moved (0.406 → 0.423); the plan pull
+  requests' rate went 0.424 → 0.898. The decomposition is in
+  `comparison.md`'s "Where the regression comes from".
+- **The cost claim holds, in the epic's own unit.** The plan pull
+  requests and the fallback pull requests ran in the SAME run on the
+  SAME model, so the two shapes' costs are directly comparable: the old
+  shape (the fallback group) made **17.3 model invocations per review**
+  against the new shape's **6.5** — the measured counterparts of the
+  epic's code-derived "about nineteen" and its "six plus the packet
+  count" — and 2,168,538 tokens per review against 714,116. The tokens
+  ride the agent loops' steps, so a model that loops longer spends
+  more; the invocation count is the unit the epic's claim is in.
+- **The cost numbers against the recorded baseline.** The new arm's
+  model calls and tokens per review are the first run's cost numbers
+  that exist; the recorded baseline carried wall time only, so its
+  token and model-call columns read "not recorded", and the wall-clock
+  comparison is model-confounded. The "about nineteen model calls"
+  figure the epic quotes is code-derived, not recorded.
+- **The free model cannot run this corpus.** The free model's
+  account-wide daily cap is 1000 requests and this corpus costs about
+  4,300, so the run used a cheap paid model. The model is named in the
+  comparison's preamble and in the published directory's README.
 
 ## The container image
 

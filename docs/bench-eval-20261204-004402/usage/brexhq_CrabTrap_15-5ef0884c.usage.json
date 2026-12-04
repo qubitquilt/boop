@@ -1,0 +1,16 @@
+{
+  "pr_key": "brexhq_CrabTrap_15-5ef0884c",
+  "model": "qwen/qwen3-coder-30b-a3b-instruct",
+  "model_calls": 97,
+  "prompt_tokens": 1854393,
+  "completion_tokens": 11034,
+  "total_tokens": 1865427,
+  "cached_tokens": 468256,
+  "cost_usd": 0.2974294572,
+  "time_in_ms": 450734,
+  "rows": {
+    "lens": 10,
+    "decision": 6,
+    "stage": 3
+  }
+}

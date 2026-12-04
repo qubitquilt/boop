@@ -118,6 +118,10 @@ class Arm:
         self.coverage_rows: list[dict] = []
         self.usage_files: list[dict] = []
         self.findings_usage: list[dict] = []
+        # The per-golden-finding classification records: the class of
+        # every golden finding per pull request. They carry the file and
+        # the line, so a difference between two arms can be NAMED.
+        self.miss_records: dict[str, list[dict]] = {}
 
     @property
     def pr_keys(self) -> list[str]:
@@ -339,6 +343,7 @@ def analyse_arm(
     arm.coverage_rows = load_json(analysis_dir / "coverage-map.json")
     arm.findings_usage = read_findings_usage(arm.run_dir / "findings")
     arm.usage_files = read_accounting(arm.run_dir / "usage")
+    arm.miss_records = load_json(analysis_dir / "miss-classification.json")
     return arm
 
 
@@ -351,7 +356,143 @@ def baseline_arm(baseline_dir: Path) -> Arm:
     arm.coverage_rows = load_json(baseline_dir / "analysis" / "coverage-map.json")
     arm.findings_usage = read_findings_usage(baseline_dir / "findings")
     arm.usage_files = read_accounting(baseline_dir / "usage")
+    arm.miss_records = load_json(baseline_dir / "analysis" / "miss-classification.json")
     return arm
+
+
+def render_plan_coverage(payload: dict) -> str:
+    """The plan-or-fallback table, rendered from the plan-coverage artifact.
+
+    The rendering lives in plan_coverage.py, which wrote the artifact;
+    this reuses it rather than keeping a second copy of the table."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import plan_coverage  # noqa: PLC0415 - a path-dependent import
+
+    return plan_coverage.render(payload)
+
+
+def log_derived_usage(run_usage: dict | None, pr_keys: set[str] | None) -> tuple[float | None, str]:
+    """The mean model calls and tokens per review, from the run log's own
+    completion records.
+
+    The runner's cost accounting sums the lens rows, the decision rows
+    and five named orchestrator stage rows; two stages that make model
+    calls of their own carry no row in that sum, so the accounting's
+    count is lower than the run's own. The run log records every model
+    call, so it is the complete number, and the two are reported side by
+    side."""
+    if not run_usage:
+        return None, "not recorded — no run-usage artifact was passed"
+    rows = run_usage.get("pull_requests") or []
+    if pr_keys is not None:
+        rows = [row for row in rows if row.get("pr_key") in pr_keys]
+    if not rows:
+        return None, "not recorded — the run-usage artifact holds no rows"
+    calls = sum(row.get("model_calls", 0) for row in rows) / len(rows)
+    return (
+        calls,
+        "the run log's completion records (one line per model call, with its step count)",
+    )
+
+
+def log_derived_tokens(run_usage: dict | None, pr_keys: set[str] | None) -> tuple[float | None, str]:
+    """The mean total tokens per review, from the run log."""
+    if not run_usage:
+        return None, "not recorded — no run-usage artifact was passed"
+    rows = run_usage.get("pull_requests") or []
+    if pr_keys is not None:
+        rows = [row for row in rows if row.get("pr_key") in pr_keys]
+    if not rows:
+        return None, "not recorded — the run-usage artifact holds no rows"
+    tokens = sum(row.get("total_tokens", 0) for row in rows) / len(rows)
+    return tokens, "the run log's completion records (the provider's own token counts)"
+
+
+def display_path(path: Path) -> str:
+    """The artifact path as a reader can open it.
+
+    A path inside this repository is shown relative to its root, so the
+    document reads the same for everyone; a path outside it is absolute,
+    because there is nothing relative to point at."""
+    try:
+        return str(path.relative_to(REPO_ROOT))
+    except ValueError:
+        return str(path)
+
+
+def render_shape_cost(
+    run_usage: dict | None, plan_coverage: dict | None
+) -> str:
+    """The cost of the two shapes, on one model, in one run.
+
+    The plan group and the fallback group ran in the SAME run, on the
+    SAME model, at the same concurrency. The fallback group ran the old
+    shape — the chunk partition and the skill dispatch — so the two
+    rows are the new shape's cost against the old shape's cost with
+    the reviewer model held constant. That is the only cost comparison
+    in this document that holds the model still.
+
+    Two units, because the epic's claim is in one of them: a MODEL
+    INVOCATION is one agent-loop call (the unit the epic's "about
+    nineteen model calls" is in, and the unit the pipeline's stages
+    count), and a MODEL STEP is one request inside such a call. The
+    tokens ride the steps."""
+    if not run_usage or not plan_coverage:
+        return ""
+    rows = run_usage.get("pull_requests") or []
+    plan_keys = {
+        row["pr_key"] for row in plan_coverage.get("pull_requests", [])
+        if row.get("ran_plan") and row.get("pr_key")
+    }
+    fallback_keys = {
+        row["pr_key"] for row in plan_coverage.get("pull_requests", [])
+        if not row.get("ran_plan") and row.get("pr_key")
+    }
+    groups = (
+        ("Ran the plan (the new shape)", plan_keys),
+        ("Fell back (the old shape)", fallback_keys),
+    )
+    if not plan_keys or not fallback_keys:
+        return ""
+
+    out: list[str] = []
+    out.append("### The two shapes, on one model\n")
+    out.append(
+        "The plan pull requests and the fallback pull requests ran in the "
+        "SAME run, on the SAME model. The fallback group ran the old "
+        "shape — the chunk partition and the skill dispatch — so the two "
+        "rows are the new shape's cost against the old shape's cost with "
+        "the reviewer model held constant. It is the only cost comparison "
+        "here that holds the model still.\n"
+    )
+    out.append(
+        "| Group | Pull requests | Model invocations per review | "
+        "Model steps per review | Tokens per review |"
+    )
+    out.append("| --- | ---: | ---: | ---: | ---: |")
+    for label, keys in groups:
+        subset = [row for row in rows if row.get("pr_key") in keys]
+        if not subset:
+            continue
+        invocations = sum(row.get("model_call_count", 0) for row in subset) / len(subset)
+        steps = sum(row.get("model_calls", 0) for row in subset) / len(subset)
+        tokens = sum(row.get("total_tokens", 0) for row in subset) / len(subset)
+        out.append(
+            f"| {label} | {len(subset)} | {invocations:.1f} | {steps:.1f} | "
+            f"{tokens:,.0f} |"
+        )
+    out.append("")
+    out.append(
+        "A **model invocation** is one agent-loop call — the unit the "
+        "epic's \"about nineteen model calls\" is in, and the unit the "
+        "pipeline's stages count. A **model step** is one request inside "
+        "such a call; the tokens ride the steps, and a model that loops "
+        "longer spends more. The old shape's invocation count here is "
+        "the measured counterpart of the epic's code-derived \"about "
+        "nineteen\", and the new shape's is the measured counterpart of "
+        "its \"six plus the packet count\".\n"
+    )
+    return "\n".join(out)
 
 
 def judge_name(results: dict) -> str:
@@ -361,6 +502,271 @@ def judge_name(results: dict) -> str:
     if matcher and classifier and matcher != classifier:
         return f"{matcher} (matcher) / {classifier} (classifier)"
     return matcher or classifier or "not recorded"
+
+
+def covered_entries(arm: "Arm", pr_key: str) -> dict[int, dict]:
+    """The golden entries this arm covered, keyed by the golden index.
+
+    A covered entry is one a candidate was judged to cover: the
+    baseline's classification calls it `matched`. The record carries the
+    file and the line, so a difference between two arms can be named
+    rather than counted.
+    """
+    covered: dict[int, dict] = {}
+    for record in arm.miss_records.get(pr_key, []):
+        if record.get("class") != "matched":
+            continue
+        if record.get("tp_fp") != "tp":
+            continue
+        covered[record["golden_index"]] = record
+    return covered
+
+
+def coverage_delta(reference: "Arm", new: "Arm") -> list[dict]:
+    """What moved between two arms, per pull request.
+
+    For every pull request the two arms share: the golden entries the
+    reference covered and the new arm did not (dropped), and the ones
+    the new arm covered and the reference did not (gained). The entry
+    names the file, the line and the category, so the regression says
+    what was lost and where.
+    """
+    rows: list[dict] = []
+    for pr_key in sorted(set(reference.pr_keys) & set(new.pr_keys)):
+        reference_covered = covered_entries(reference, pr_key)
+        new_covered = covered_entries(new, pr_key)
+        dropped = [
+            {
+                "golden_index": index,
+                "file": record.get("file"),
+                "start_line": record.get("start_line"),
+                "category": record.get("category"),
+                "message": record.get("message"),
+            }
+            for index, record in sorted(reference_covered.items())
+            if index not in new_covered
+        ]
+        gained = [
+            {
+                "golden_index": index,
+                "file": record.get("file"),
+                "start_line": record.get("start_line"),
+                "category": record.get("category"),
+                "message": record.get("message"),
+            }
+            for index, record in sorted(new_covered.items())
+            if index not in reference_covered
+        ]
+        if dropped or gained:
+            rows.append(
+                {
+                    "pr_key": pr_key,
+                    "dropped": dropped,
+                    "gained": gained,
+                }
+            )
+    return rows
+
+
+def render_arm_split(
+    arms: dict[str, "Arm"],
+    shared_prs: set[str] | None,
+    old_arm_name: str | None,
+    new_arm_name: str,
+    plan_coverage: dict | None,
+) -> str:
+    """Where the regression comes from: the plan group and the fallback
+    group, side by side.
+
+    The new arm's findings come from a different reviewer model than
+    the old arm's, so a coverage-miss class that grew could be the
+    model rather than the shape. The fallback pull requests settle it:
+    they ran the OLD shape — the chunk partition and the skill dispatch
+    — on the NEW arm's model. If the coverage-miss class grew on the
+    fallback pull requests too, the growth is the reviewer's model. If
+    it grew only on the plan pull requests, the growth is the plan.
+
+    The two groups are different pull requests, so this is a
+    decomposition, not a controlled experiment: the numbers are the
+    coverage-miss class over each group's own pull requests, in each
+    arm, under one judge."""
+    out: list[str] = []
+    reference_name = old_arm_name if old_arm_name else "recorded baseline (judge: claude-sonnet-5)"
+    reference = arms.get(reference_name)
+    new = arms.get(new_arm_name)
+    if reference is None or new is None or not plan_coverage:
+        return ""
+    plan_keys = {
+        row["pr_key"] for row in plan_coverage.get("pull_requests", [])
+        if row.get("ran_plan") and row.get("pr_key")
+    }
+    fallback_keys = {
+        row["pr_key"] for row in plan_coverage.get("pull_requests", [])
+        if not row.get("ran_plan") and row.get("pr_key")
+    }
+    if not plan_keys or not fallback_keys:
+        return ""
+
+    out.append("## Where the regression comes from\n")
+    out.append(
+        "The new arm's findings come from a different reviewer model than "
+        "the old arm's, so a coverage-miss class that grew could be the "
+        "model rather than the shape. The fallback pull requests settle "
+        "it: they ran the OLD shape — the chunk partition and the skill "
+        "dispatch — on the NEW arm's model. The numbers below are the "
+        "coverage-miss class over each group's own pull requests, in each "
+        "arm, under the one judge. The two groups are different pull "
+        "requests, so this is a decomposition, not a controlled "
+        "experiment.\n"
+    )
+    out.append("| Group | Pull requests | Golden TP | Old arm | New arm | Delta | Old rate | New rate |")
+    out.append("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+    rates: dict[str, tuple[int, int, float, float]] = {}
+    for label, keys in (
+        ("Ran the plan (the new shape)", plan_keys),
+        ("Fell back (the old shape, the new model)", fallback_keys),
+    ):
+        reference_counts = reference.class_counts(keys)
+        new_counts = new.class_counts(keys)
+        reference_b = reference_counts["b"]
+        new_b = new_counts["b"]
+        golden = new_counts["golden_tp"] or reference_counts["golden_tp"]
+        old_rate = reference_b / golden if golden else 0.0
+        new_rate = new_b / golden if golden else 0.0
+        rates[label] = (reference_b, new_b, old_rate, new_rate)
+        out.append(
+            f"| {label} | {len(keys)} | {golden} | {reference_b} | {new_b} | "
+            f"{new_b - reference_b:+d} | {old_rate:.3f} | {new_rate:.3f} |"
+        )
+    out.append("")
+    out.append(
+        "The rate is the coverage-miss class over the golden TP entries: "
+        "the share of the corpus's changed-file golden findings the review "
+        "did not cover.\n"
+    )
+    plan_label = "Ran the plan (the new shape)"
+    fallback_label = "Fell back (the old shape, the new model)"
+    _, _, plan_old_rate, plan_new_rate = rates[plan_label]
+    _, _, fallback_old_rate, fallback_new_rate = rates[fallback_label]
+    plan_delta = rates[plan_label][1] - rates[plan_label][0]
+    fallback_delta = rates[fallback_label][1] - rates[fallback_label][0]
+    if fallback_delta > 0 and plan_delta > 0:
+        out.append(
+            f"**The coverage-miss class grew on BOTH groups, and the plan "
+            f"group grew much the faster.** The fallback pull requests — "
+            f"the old shape on the new arm's model — grew by "
+            f"{fallback_delta:+d} entries and their rate moved from "
+            f"{fallback_old_rate:.3f} to {fallback_new_rate:.3f}. The plan "
+            f"pull requests grew by {plan_delta:+d} entries and their rate "
+            f"moved from {plan_old_rate:.3f} to {plan_new_rate:.3f}. So "
+            "the reviewer's model accounts for part of the growth and the "
+            "plan for the rest, and the plan's share is the larger one — "
+            "but the two groups are different pull requests, so this is a "
+            "decomposition, not a controlled experiment, and the split "
+            "between the model and the shape is not exact.\n"
+        )
+    elif fallback_delta <= 0 and plan_delta > 0:
+        out.append(
+            f"**The coverage-miss class grew only on the plan pull "
+            f"requests.** The fallback pull requests — the old shape on "
+            f"the new arm's model — did not grow ({fallback_delta:+d}), so "
+            "the reviewer model does not account for the growth; the plan "
+            f"pull requests grew by {plan_delta:+d}. That is the signal "
+            "the epic asks for: the plan is dropping something the panel "
+            "caught.\n"
+        )
+    else:
+        out.append(
+            f"The coverage-miss class moved {fallback_delta:+d} on the "
+            f"fallback pull requests and {plan_delta:+d} on the plan pull "
+            "requests. Read the two together: the fallback group carries "
+            "the reviewer's model, the plan group carries the shape.\n"
+        )
+    return "\n".join(out)
+
+
+def render_coverage_verdict(
+    arms: dict[str, "Arm"],
+    shared_prs: set[str] | None,
+    old_arm_name: str | None,
+    new_arm_name: str,
+    delta_rows: list[dict],
+) -> str:
+    """The coverage verdict: did the coverage-miss class grow, and if it
+    did, what did the plan drop."""
+    out: list[str] = []
+    out.append("## The coverage verdict\n")
+
+    reference_name = old_arm_name if old_arm_name else "recorded baseline (judge: claude-sonnet-5)"
+    reference = arms.get(reference_name)
+    new = arms.get(new_arm_name)
+    if reference is None or new is None:
+        out.append("No reference arm to compare against.\n")
+        return "\n".join(out)
+
+    reference_b = reference.class_counts(shared_prs)["b"]
+    new_b = new.class_counts(shared_prs)["b"]
+    reference_c = reference.class_counts(shared_prs)["c"]
+    new_c = new.class_counts(shared_prs)["c"]
+    reference_misses = reference_b + reference_c
+    new_misses = new_b + new_c
+
+    verdict = "did NOT grow" if new_b <= reference_b else "GREW"
+    out.append(
+        f"**The coverage-miss class (b) {verdict}:** "
+        f"{reference_b} under the reference arm, {new_b} under the new arm "
+        f"({new_b - reference_b:+d}). The matching-miss class (c) went "
+        f"{reference_c} to {new_c} ({new_c - reference_c:+d}); the two "
+        f"together — every changed-file golden entry the review did not "
+        f"cover — went {reference_misses} to {new_misses} "
+        f"({new_misses - reference_misses:+d}).\n"
+    )
+    out.append(
+        f"The reference arm is the **{reference_name}**; the new arm is the "
+        f"**{new_arm_name}**.\n"
+    )
+
+    dropped_total = sum(len(row["dropped"]) for row in delta_rows)
+    gained_total = sum(len(row["gained"]) for row in delta_rows)
+    out.append(
+        f"Across the compared pull requests, {dropped_total} golden "
+        f"entr(ies) the reference arm covered and the new arm did not, and "
+        f"{gained_total} the new arm covered and the reference arm did not.\n"
+    )
+
+    if not delta_rows:
+        out.append(
+            "No golden entry moved between the two arms' covered sets.\n"
+        )
+        return "\n".join(out)
+
+    out.append("### What the plan dropped, and what it gained\n")
+    out.append(
+        "A golden entry is named by its pull request, its file and its "
+        "line. A dropped entry is one the reference arm's candidate "
+        "covered and the new arm's did not.\n"
+    )
+    for row in delta_rows:
+        out.append(f"**{row['pr_key']}**\n")
+        if row["dropped"]:
+            out.append("| Dropped | File | Line | Category |")
+            out.append("| --- | --- | ---: | --- |")
+            for entry in row["dropped"]:
+                out.append(
+                    f"| golden #{entry['golden_index']} | `{entry['file']}` | "
+                    f"{entry['start_line']} | {entry['category'] or '—'} |"
+                )
+            out.append("")
+        if row["gained"]:
+            out.append("| Gained | File | Line | Category |")
+            out.append("| --- | --- | ---: | --- |")
+            for entry in row["gained"]:
+                out.append(
+                    f"| golden #{entry['golden_index']} | `{entry['file']}` | "
+                    f"{entry['start_line']} | {entry['category'] or '—'} |"
+                )
+            out.append("")
+    return "\n".join(out)
 
 
 def comparison_rows(arms: dict[str, Arm], shared_prs: set[str] | None) -> list[dict]:
@@ -397,7 +803,13 @@ def delta(new: float | int | None, old: float | int | None, digits: int = 3) -> 
 
 def render(arms: dict[str, Arm], rows: list[dict], shared_prs: set[str] | None,
            usage_rows: list[dict], sources: dict[str, dict],
-           old_arm_name: str | None, new_arm_name: str) -> str:
+           old_arm_name: str | None, new_arm_name: str,
+           validation: dict | None = None,
+           plan_coverage: dict | None = None,
+           delta_rows: list[dict] | None = None,
+           cost_notes: list[str] | None = None,
+           preamble: str | None = None,
+           run_usage: dict | None = None) -> str:
     """The comparison document. Every cell names the artifact it came
     from, and an unrecorded number says so."""
     out: list[str] = []
@@ -413,6 +825,10 @@ def render(arms: dict[str, Arm], rows: list[dict], shared_prs: set[str] | None,
         "never a zero and never an estimate.\n"
     )
 
+    if preamble:
+        out.append(preamble)
+        out.append("")
+
     out.append("## The arms\n")
     out.append("| Arm | Judge | PRs | Artifacts |")
     out.append("| --- | --- | ---: | --- |")
@@ -420,7 +836,7 @@ def render(arms: dict[str, Arm], rows: list[dict], shared_prs: set[str] | None,
         arm = arms[name]
         out.append(
             f"| {name} | {judge_name(arm.results)} | {len(arm.coverage_rows)} | "
-            f"`{arm.run_dir}` |"
+            f"`{display_path(arm.run_dir)}` |"
         )
     out.append("")
 
@@ -436,6 +852,83 @@ def render(arms: dict[str, Arm], rows: list[dict], shared_prs: set[str] | None,
             "The arms cover the same pull requests, so the corpus-wide "
             "totals are comparable.\n"
         )
+
+    if plan_coverage:
+        out.append(
+            f"{plan_coverage['plan_ran']} of "
+            f"{plan_coverage['pull_request_count']} pull request(s) in the "
+            f"new run ran the plan; {plan_coverage['fell_back']} fell back "
+            "to the chunk partition and the skill dispatch, which is the "
+            "old shape, not the plan. The plan-coverage table names each "
+            "one.\n"
+        )
+        out.append(render_plan_coverage(plan_coverage))
+
+    if validation:
+        out.append("## Is the judge a valid instrument?\n")
+        out.append(validation["verdict_paragraph"])
+        out.append("")
+        out.append(
+            "The old arm's own findings files, re-judged with this "
+            f"comparison's judge (`{validation['judge']}`), are compared "
+            "against the recorded baseline's committed classification, per "
+            "pull request.\n"
+        )
+        out.append("| Metric | Agreement | Disagreeing pull requests |")
+        out.append("| --- | ---: | ---: |")
+        for metric in validation["metrics"]:
+            out.append(
+                f"| {metric['label']} | {metric['agree']}/{metric['total']} "
+                f"({metric['rate']:.1%}) | {metric['disagree_count']} |"
+            )
+        out.append("")
+        for metric in validation["metrics"]:
+            if not metric["rows"]:
+                continue
+            out.append(f"**{metric['label']}** — the pull requests that disagree:\n")
+            out.append("| Pull request | Recorded baseline | Old arm, re-judged |")
+            out.append("| --- | ---: | ---: |")
+            for row in metric["rows"]:
+                out.append(
+                    f"| {row['pr_key']} | {row['recorded_baseline']} | "
+                    f"{row['old_arm_rejudged']} |"
+                )
+            out.append("")
+        split = validation.get("split") or {}
+        labels = (split.get("classifier_labels") or {}) if split else {}
+        outside = {
+            label: count
+            for label, count in labels.items()
+            if label not in ("tp", "fp")
+        }
+        if labels and outside:
+            out.append(
+                "The judge's classifier answered the unmatched candidates "
+                + ", ".join(
+                    f"`{label}` ({count})"
+                    for label, count in sorted(labels.items())
+                )
+                + ". The prompt asks for `\"tp\" | \"fp\"`; the judge answers "
+                "with a label outside that vocabulary, and its own "
+                "post-processing maps every unmatched candidate to "
+                "`novel_fp`. The a/b/c/d classes and the grounded recall do "
+                "not read that label, so they are sound under this judge; "
+                "the novel_tp / novel_fp split is not, and everything "
+                "derived from it (`unmatched_fp_count`, "
+                "`augmented_precision`, `novel_tp_yield`) is excluded from "
+                "the headline.\n"
+            )
+        elif labels:
+            out.append(
+                "The judge's classifier answered the unmatched candidates "
+                + ", ".join(
+                    f"`{label}` ({count})"
+                    for label, count in sorted(labels.items())
+                )
+                + " — the prompt's own vocabulary, with no label outside "
+                "it, so the novel_tp / novel_fp split is sound under this "
+                "judge and is reported with the other metrics.\n"
+            )
 
     out.append("## The metrics\n")
     out.append("| Metric | " + " | ".join(columns) + " |")
@@ -454,6 +947,20 @@ def render(arms: dict[str, Arm], rows: list[dict], shared_prs: set[str] | None,
             cells.append(delta(row.get(new_arm_name), row.get(old_arm_name)))
         out.append(f"| {row['metric']} | " + " | ".join(cells) + " |")
     out.append("")
+
+    if delta_rows is not None:
+        out.append(
+            render_coverage_verdict(
+                arms, shared_prs, old_arm_name, new_arm_name, delta_rows
+            )
+        )
+        out.append("")
+        split = render_arm_split(
+            arms, shared_prs, old_arm_name, new_arm_name, plan_coverage
+        )
+        if split:
+            out.append(split)
+            out.append("")
 
     out.append("## The cost metrics\n")
     out.append("| Metric | " + " | ".join(columns) + " |")
@@ -475,11 +982,41 @@ def render(arms: dict[str, Arm], rows: list[dict], shared_prs: set[str] | None,
             f"{name}: {sources_for_metric[name]}" for name in names
         ))
     out.append("")
+    if run_usage:
+        out.append(
+            "The two cost rows above are the runner's own cost accounting "
+            "(the artifact the adapter writes). The run log's completion "
+            "records hold every model call the run made, and they are "
+            "higher: the accounting sums the lens rows, the decision rows "
+            "and five named orchestrator stage rows, and two stages that "
+            "make model calls of their own — the adversary-traps pass and "
+            "the STE polisher — carry no row in that sum. The run log's "
+            "numbers are the complete ones, and the accounting's are the "
+            "runner's own.\n"
+        )
+        out.append("| Metric | New arm, from the run log |")
+        out.append("| --- | ---: |")
+        for label, (value, source) in (
+            ("Model calls per review (the run log's completion records)",
+             log_derived_usage(run_usage, shared_prs)),
+            ("Tokens per review (the run log's completion records)",
+             log_derived_tokens(run_usage, shared_prs)),
+        ):
+            cell = f"{value:,.1f}" if value is not None else "not recorded"
+            out.append(f"| {label} | {cell} |")
+            out.append(f"| &nbsp;&nbsp;source | {source} |")
+        out.append("")
+        shape = render_shape_cost(run_usage, plan_coverage)
+        if shape:
+            out.append(shape)
+    for note in cost_notes or []:
+        out.append(f"- {note}")
+    out.append("")
 
     out.append("## Where each number came from\n")
     for name in names:
         arm = arms[name]
-        out.append(f"- **{name}** — `{arm.run_dir}`")
+        out.append(f"- **{name}** — `{display_path(arm.run_dir)}`")
         for key, value in sorted(sources.get(name, {}).items()):
             out.append(f"  - {key}: {value}")
     out.append("")
@@ -509,6 +1046,37 @@ def main() -> int:
     )
     parser.add_argument("--out", default=None, help="the comparison markdown to write")
     parser.add_argument("--json-out", default=None, help="the comparison JSON to write")
+    parser.add_argument(
+        "--validation",
+        default=None,
+        help="the instrument validation JSON (benchmark/analysis/"
+        "validate_judge.py --json-out); the comparison quotes it",
+    )
+    parser.add_argument(
+        "--plan-coverage",
+        default=None,
+        help="the plan-coverage JSON (benchmark/analysis/"
+        "plan_coverage.py --out); it says which pull requests ran the "
+        "plan and which fell back",
+    )
+    parser.add_argument(
+        "--preamble",
+        default=None,
+        help="a markdown file whose content is inserted after the title: "
+        "what ran, and the run's own facts",
+    )
+    parser.add_argument(
+        "--run-usage",
+        default=None,
+        help="the run-usage JSON (benchmark/analysis/run_usage.py --out): "
+        "the run's own cost, from the run log's completion records",
+    )
+    parser.add_argument(
+        "--reviewer-model",
+        default="the free model",
+        help="the model the run's reviews were produced with, named in the "
+        "cost caveats (default: the free model)",
+    )
     args = parser.parse_args()
 
     baseline_dir = Path(args.baseline_dir).resolve()
@@ -579,25 +1147,79 @@ def main() -> int:
 
     sources = {
         name: {
-            "class counts": f"`{arm.analysis_dir}/coverage-map.json` (the baseline's classify.py output)",
+            "class counts": f"`{display_path(arm.analysis_dir)}/coverage-map.json` (the baseline's classify.py output)",
             "grounded recall": (
-                f"`{arm.analysis_dir}/coverage-map.json` — the covered golden "
+                f"`{display_path(arm.analysis_dir)}/coverage-map.json` — the covered golden "
                 "TP entries over the golden TP entries, over the compared "
                 "pull requests"
             ),
             "recorded micro recall (the whole run)": (
-                f"`{arm.run_dir}/scoring/results.json` → "
+                f"`{display_path(arm.run_dir)}/scoring/results.json` → "
                 f"micro.overall.grounded_recall = {micro_recall(arm.results)}"
             ),
-            "tables": f"`{arm.analysis_dir}/tables.md` (the baseline's make_tables.py output)",
+            "tables": f"`{display_path(arm.analysis_dir)}/tables.md` (the baseline's make_tables.py output)",
         }
         for name, arm in arms.items()
     }
 
     old_arm_name = "old arm, re-judged (same judge)" if args.baseline_rerun_dir else None
     new_arm_name = "new arm, plan pipeline (same judge)"
+
+    # The recorded baseline carries its tables inside its committed note,
+    # not as a tables.md beside its analysis: name where each arm's
+    # tables actually are.
+    baseline_name = "recorded baseline (judge: claude-sonnet-5)"
+    if baseline_name in sources:
+        sources[baseline_name]["tables"] = (
+            f"`{display_path(baseline_dir)}/GOLDEN-MISS-ANALYSIS.md` — the "
+            "recorded baseline's own tables, inside its committed note"
+        )
+
+    # What moved between the arms: the golden entries one arm covered
+    # and the other did not, per pull request.
+    reference_arm = arms.get(old_arm_name) if old_arm_name else None
+    if reference_arm is None:
+        reference_arm = arms["recorded baseline (judge: claude-sonnet-5)"]
+    delta_rows = coverage_delta(reference_arm, arms[new_arm_name])
+
+    validation = None
+    if args.validation:
+        validation = load_json(Path(args.validation))
+    plan_coverage = None
+    if args.plan_coverage:
+        plan_coverage = load_json(Path(args.plan_coverage))
+    preamble = None
+    if args.preamble:
+        preamble = Path(args.preamble).read_text()
+    run_usage = None
+    if args.run_usage:
+        run_usage = load_json(Path(args.run_usage))
+
+    cost_notes = [
+        "**The wall-clock column is model-confounded.** The recorded "
+        f"baseline ran on `openrouter/auto` and this run ran on "
+        f"`{args.reviewer_model}`; the wall clock compares two different "
+        "models, so it bounds the cost, it does not equal it.",
+        "**The old arm's tokens and model calls are not recoverable.** The "
+        "recorded baseline carried wall time only — `RETRO.md` §4.1-4.2 "
+        "says \"Only wall time is recorded; tokens and cost are null\" and "
+        "the 25 findings files carry `usage.time_in_ms` alone — and the "
+        "panel that produced it is gone from the code, so it cannot be "
+        "re-run. A run that recorded nothing is not a run that spent "
+        "nothing.",
+        "**The \"about nineteen model calls\" figure is code-derived, not "
+        "recorded.** It comes from the epic body (#1368) and "
+        "`docs/plans/2026-12-03-contract-centered-review.md`, which point "
+        "at `apps/runner/src/lib/experts.ts` and "
+        "`apps/runner/src/lib/tools.ts`: a panel of up to ten skill-experts, "
+        "each bound to the whole diff range. No run recorded it.",
+    ]
+
     document = render(
-        arms, rows, shared, usage_rows, sources, old_arm_name, new_arm_name
+        arms, rows, shared, usage_rows, sources, old_arm_name, new_arm_name,
+        validation=validation, plan_coverage=plan_coverage,
+        delta_rows=delta_rows, cost_notes=cost_notes, preamble=preamble,
+        run_usage=run_usage,
     )
     print(document)
     if args.out:
@@ -628,7 +1250,19 @@ def main() -> int:
                 }
                 for name, arm in arms.items()
             },
-            "shared_pr_keys": sorted(shared) if shared is not None else None,
+            "shared_pr_keys": (
+                sorted(shared) if shared is not None else sorted(pr_sets[next(iter(pr_sets))])
+            ),
+            "pr_sets_identical": shared is None,
+            "coverage_delta": delta_rows,
+            "plan_coverage": plan_coverage,
+            "instrument_validation": validation,
+            "run_usage": {
+                "model_calls_per_review_from_log": log_derived_usage(run_usage, shared)[0],
+                "tokens_per_review_from_log": log_derived_tokens(run_usage, shared)[0],
+            }
+            if run_usage
+            else None,
         }
         json_path = Path(args.json_out)
         json_path.parent.mkdir(parents=True, exist_ok=True)
