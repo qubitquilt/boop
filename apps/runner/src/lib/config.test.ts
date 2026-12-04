@@ -688,8 +688,8 @@ test("loadConfig reads BOOP_PACKET_SET_JSON into packetSetJson (BOOP-1378)", () 
   const raw = JSON.stringify({
     tenant_id: "acme",
     plan: "team",
-    packet_ceiling: 8,
-    bundles: [{ name: "maintainability", skills: ["naming-clarity"] }],
+    quota: 8,
+    bundles: [{ name: "maintainability", eligible_skills: ["naming-clarity"] }],
     always_on: ["maintainability"],
   });
   const ctx = loadConfig({ ...validEnv, BOOP_PACKET_SET_JSON: raw });

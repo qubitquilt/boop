@@ -92,7 +92,7 @@ function normalizeQuota(v: unknown): number | null {
 // --- BOOP-1378: the resolved packet set ---------------------
 //
 // When the receiver resolved the packet set (BOOP_PACKET_SET_JSON:
-// {tenant_id, plan, packet_ceiling, bundles:[{name, skills,...}]})
+// {tenant_id, plan, quota, bundles:[{name, eligible_skills,...}]})
 // the BUNDLE menu is DB-driven: the concern bundles the tenant's tier
 // may dispatch. The static catalog remains the fallback shape for a
 // runner without the env (local reviews, tests, pre-292 receivers).
@@ -136,10 +136,10 @@ function normalizeQuota(v: unknown): number | null {
 export type ResolvedPacketSetDoc = {
   tenant_id?: string;
   plan?: string;
-  packet_ceiling?: number;
+  quota?: number;
   bundles?: Array<{
     name?: string;
-    skills?: Array<string>;
+    eligible_skills?: Array<string>;
   }>;
 };
 
@@ -207,7 +207,7 @@ export function configureResolvedBundles(
     // A bundle the document names without a skill list dispatches
     // nothing: the list is a tenant boundary, so a missing one is not
     // read as "the whole catalog".
-    const listed = Array.isArray(bundle?.skills) ? bundle.skills : [];
+    const listed = Array.isArray(bundle?.eligible_skills) ? bundle.eligible_skills : [];
     const runnable: string[] = [];
     for (const skill of listed) {
       if (typeof skill !== "string") continue;
@@ -220,7 +220,7 @@ export function configureResolvedBundles(
   boundBundleMenu = menu;
   // The document's copy of the packet ceiling, for the boot log. The
   // plan's ceiling is the Job's BOOP_SKILL_QUOTA.
-  const documentCeiling = normalizeQuota(doc?.packet_ceiling) ?? 0;
+  const documentCeiling = normalizeQuota(doc?.quota) ?? 0;
   const plan = typeof doc?.plan === "string" ? doc.plan.trim() : "";
   return { documentCeiling, namedBundles: menu.size, plan };
 }

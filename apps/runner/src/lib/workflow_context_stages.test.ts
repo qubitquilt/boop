@@ -39,7 +39,7 @@ afterEach(() => {
 const EMPTY_MENU = JSON.stringify({
   tenant_id: "acme",
   plan: "solo",
-  packet_ceiling: 3,
+  quota: 3,
   bundles: [],
   always_on: [],
 });
@@ -165,8 +165,8 @@ test("an eligible bundle keeps the plan on its path", async () => {
     JSON.stringify({
       tenant_id: "acme",
       plan: "solo",
-      packet_ceiling: 3,
-      bundles: [{ name: "performance", skills: ["performance-lens"] }],
+      quota: 3,
+      bundles: [{ name: "performance", eligible_skills: ["performance-lens"] }],
       always_on: [],
     }),
   );

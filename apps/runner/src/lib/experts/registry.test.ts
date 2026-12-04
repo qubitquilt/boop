@@ -94,13 +94,13 @@ test("bundleSkills returns the bundle's skills, and nothing for an unknown bundl
 // A packet set as the receiver sends it: the concern bundles the
 // tenant's tier may dispatch, each with the skills it dispatches.
 function packetSet(
-  bundles: Array<{ name: string; skills?: string[] }>,
-  packetCeiling = 3,
+  bundles: Array<{ name: string; eligible_skills?: string[] }>,
+  quota = 3,
 ): string {
   return JSON.stringify({
     tenant_id: "acme",
     plan: "solo",
-    packet_ceiling: packetCeiling,
+    quota,
     bundles,
     always_on: [],
   });
@@ -128,8 +128,8 @@ test("an unbound menu keeps the static catalog", () => {
 test("the bound menu narrows the bundles a contract can be assigned", () => {
   const bound = configureResolvedBundles(
     packetSet([
-      { name: "maintainability", skills: ["naming-clarity"] },
-      { name: "documentation", skills: ["doc-accuracy"] },
+      { name: "maintainability", eligible_skills: ["naming-clarity"] },
+      { name: "documentation", eligible_skills: ["doc-accuracy"] },
     ]),
   );
   assert.ok(bound, "the packet set bound");
@@ -151,12 +151,37 @@ test("the bound menu narrows the bundles a contract can be assigned", () => {
 
 test("a bundle outside the bound menu cannot be dispatched", () => {
   configureResolvedBundles(
-    packetSet([{ name: "documentation", skills: ["doc-accuracy"] }]),
+    packetSet([{ name: "documentation", eligible_skills: ["doc-accuracy"] }]),
   );
   // The catalog has "failure"; the tenant's tier does not buy it.
   assert.deepEqual(bundleSkills("failure"), []);
   // The one the menu names still dispatches its skills.
   assert.deepEqual(bundleSkills("documentation"), ["doc-accuracy"]);
+});
+
+test("the binder reads the receiver's key names, not the ones it used to", () => {
+  // BOOP-1378: the receiver sends `quota` for the ceiling and
+  // `eligible_skills` for a bundle's runnable list — the same names
+  // `ResolvedSkills` and `ConcernBundle` use, so one number has one
+  // name on the wire. The binder reads those.
+  //
+  // A document in the old shape binds nothing: a half-read document
+  // would leave the ceiling at zero and every bundle with an empty
+  // skill list, which is a silent fallback to the static catalog
+  // rather than an error.
+  const stale = configureResolvedBundles(
+    JSON.stringify({
+      tenant_id: "acme",
+      plan: "solo",
+      packet_ceiling: 3,
+      bundles: [{ name: "documentation", skills: ["doc-accuracy"] }],
+    }),
+  );
+  assert.ok(stale, "the document parsed");
+  assert.equal(stale.documentCeiling, 0, "the old ceiling key is not read");
+  // The bundle IS named, so the menu binds it — but with no runnable
+  // list, which is the boundary the list exists for.
+  assert.deepEqual(bundleSkills("documentation"), []);
 });
 
 test("a bundle dispatches the skills the receiver left in it", () => {
@@ -165,7 +190,7 @@ test("a bundle dispatches the skills the receiver left in it", () => {
   // catalog's whole list — a tenant must not run a skill it may not
   // run.
   configureResolvedBundles(
-    packetSet([{ name: "failure", skills: ["silent-fallbacks"] }]),
+    packetSet([{ name: "failure", eligible_skills: ["silent-fallbacks"] }]),
   );
   assert.deepEqual(bundleSkills("failure"), ["silent-fallbacks"]);
 });
@@ -182,7 +207,7 @@ test("a bundle the receiver named without a skill list dispatches nothing", () =
 });
 
 test("a bundle the runner's catalog does not have cannot be dispatched", () => {
-  configureResolvedBundles(packetSet([{ name: "retired-bundle", skills: [] }]));
+  configureResolvedBundles(packetSet([{ name: "retired-bundle", eligible_skills: [] }]));
   assert.deepEqual(bundleSkills("retired-bundle"), []);
   assert.deepEqual(bundlesForContractKind("api"), []);
   // A menu the catalog cannot honour at all is no eligible bundle.
@@ -194,7 +219,7 @@ test("the eligible count is kind-aware", () => {
   // contract and nothing else. An api contract has no bundle to be
   // assigned, so the run takes the fallback.
   configureResolvedBundles(
-    packetSet([{ name: "documentation", skills: ["doc-accuracy"] }]),
+    packetSet([{ name: "documentation", eligible_skills: ["doc-accuracy"] }]),
   );
   assert.equal(eligibleBundleCount(["docs"]), 1);
   assert.equal(eligibleBundleCount(["api"]), 0);
@@ -223,7 +248,7 @@ test("binding the bundle menu does not disturb the skill menu", () => {
   const ceiling = dispatchCeiling();
 
   configureResolvedBundles(
-    packetSet([{ name: "maintainability", skills: ["naming-clarity"] }], 8),
+    packetSet([{ name: "maintainability", eligible_skills: ["naming-clarity"] }], 8),
   );
 
   // The skill menu belongs to configureResolvedSkills: the packet

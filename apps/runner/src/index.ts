@@ -381,7 +381,7 @@ async function runReview(
       menu: (resolvedBundleMenu() ?? []).join(","),
     });
     // The packet ceiling rides the Job twice: BOOP_SKILL_QUOTA (the
-    // number the plan applies) and the packet set's packet_ceiling.
+    // number the plan applies) and the packet set's quota.
     // They are the same tier row, read twice, so they agree — unless
     // the tier changed between the two reads. The comparison is
     // against the ceiling the plan applies: the Job's own value when

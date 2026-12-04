@@ -1381,7 +1381,7 @@ separate owners on the runner side, so binding one never replaces the
 other.
 
 The ceiling rides the Job twice: `BOOP_SKILL_QUOTA` (which the plan
-applies) and the packet set's `packet_ceiling` (which the boot log
+applies) and the packet set's `quota` (which the boot log
 reports). Both are the tier's `max_packets_per_review`, read from the
 same row, so they agree; the runner logs a line when they do not.
 
