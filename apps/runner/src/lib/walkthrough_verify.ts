@@ -130,6 +130,37 @@ export type VerifiedWalkthrough = {
 };
 
 /**
+ * The pre-built path-lookup index for a changed-file set.
+ *
+ * Build once with {@link buildChangedPathIndex} and reuse across
+ * every card in a survey pass: the changed-file list can run to
+ * thousands of entries, and scanning it once per file (per card)
+ * turns a cheap function into an O(n^2) bottleneck.
+ */
+export type ChangedPathIndex = {
+  /** The exact-match set: `changedFiles.includes` without scanning. */
+  exact: Set<string>;
+  /** The basename map: a bare filename to the full paths that carry it. */
+  basenames: Map<string, string[]>;
+};
+
+/**
+ * buildChangedPathIndex builds the path-lookup indexes once.
+ *
+ * Every card in a survey pass reads the same changed-file list.
+ * Scanning it separately for each card would be O(cards × files).
+ * Build the indexes once here and look up.
+ */
+export function buildChangedPathIndex(
+  changedPaths: readonly string[] | undefined,
+): ChangedPathIndex {
+  return {
+    exact: changedExactIndex(changedPaths),
+    basenames: changedBasenameIndex(changedPaths),
+  };
+}
+
+/**
  * changedBasenameIndex maps a bare filename to the repo-relative
  * paths that carry it.
  *
@@ -146,7 +177,7 @@ export type VerifiedWalkthrough = {
  * several changed files share stays unresolved — the reference is
  * genuinely ambiguous, and the checker's usual verdict applies.
  */
-function changedBasenameIndex(changedPaths: readonly string[] | undefined): Map<string, string[]> {
+export function changedBasenameIndex(changedPaths: readonly string[] | undefined): Map<string, string[]> {
   const index = new Map<string, string[]>();
   if (!changedPaths || changedPaths.length === 0) return index;
   for (const p of changedPaths) {
@@ -269,7 +300,7 @@ export type RejectedContractCard = {
 
 export type VerifiedContractCards = {
   /** The cards whose references resolve. */
-  cards: ContractCard[];
+  cards: Omit<ContractCard, "ranges">[];
   /** The cards that were dropped, with the reason. */
   rejected: RejectedContractCard[];
 };
@@ -361,7 +392,7 @@ type CardVerdict = { ok: true } | { ok: false; reason: string };
  * checked in the file the card placed it in.
  */
 async function verifyOneCard(
-  card: ContractCard,
+  card: Omit<ContractCard, "ranges">,
   repoDir: string,
   fs: Pick<FsLike, "readFile"> & Partial<Pick<FsLike, "stat">>,
   opts: {
@@ -412,28 +443,31 @@ async function verifyOneCard(
  * does not exist in the checkout.
  *
  * It never throws: on an unexpected error every card is kept (the
- * fail-open rule above). `opts.changedPaths` is the PR's
- * changed-file set, the same set `ctx.changedPaths` carries — a
- * removed file is still a real file of the PR, and a bare name that
- * exactly one changed file carries resolves to it.
+ * fail-open rule above). `opts.scopeChangedFiles` is the changed-file
+ * set of the review scope — the same set the survey reads, distinct
+ * from the selection-filtered `ctx.changedPaths` the walkthrough's
+ * guard uses. A card that names a file in the scope that the selection
+ * later discards survives here; the walkthrough's own guard catches it
+ * when the packet gets there.
  */
 export async function verifyContractCards(
-  cards: readonly ContractCard[],
+  cards: readonly Omit<ContractCard, "ranges">[],
   repoDir: string | null | undefined,
   fs: (Pick<FsLike, "readFile"> & Partial<Pick<FsLike, "stat">>) | null | undefined,
   opts?: {
     log?: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
-    changedPaths?: readonly string[];
+    /** The changed-file set of the review scope (not the selection). */
+    scopeChangedFiles?: readonly string[];
   },
 ): Promise<VerifiedContractCards> {
   if (!cards || cards.length === 0) return { cards: [], rejected: [] };
   // No checkout to check against: the guard cannot answer, and an
   // unanswerable check keeps the cards.
   if (!repoDir || !fs) return { cards: [...cards], rejected: [] };
-  const { log, changedPaths } = opts ?? {};
-  const changedExact = changedExactIndex(changedPaths);
-  const changedBasenames = changedBasenameIndex(changedPaths);
-  const kept: ContractCard[] = [];
+  const { log, scopeChangedFiles } = opts ?? {};
+  const changedExact = changedExactIndex(scopeChangedFiles);
+  const changedBasenames = changedBasenameIndex(scopeChangedFiles);
+  const kept: Omit<ContractCard, "ranges">[] = [];
   const rejected: RejectedContractCard[] = [];
   try {
     for (const card of cards) {

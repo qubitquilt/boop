@@ -36,12 +36,15 @@ import { RANGE_UNAVAILABLE, establishedScopeRange } from "./diff_scope.ts";
 import { buildAgentTools, toolsAvailable } from "./tools.ts";
 import { safeJsonParse, stripJsonFence } from "./json_shape.ts";
 import { looksLikeDiffRefusal } from "./walkthrough.ts";
-import { verifyContractCards } from "./walkthrough_verify.ts";
+import { verifyContractCards, buildChangedPathIndex } from "./walkthrough_verify.ts";
 import {
   CONTRACT_KINDS,
   type ContractKind,
 } from "./experts/bundle_index.gen.ts";
 import type { ChangedLineRange } from "./git.ts";
+import type {
+  ChangedPathIndex,
+} from "./walkthrough_verify.ts";
 import type {
   ContractCard,
   ContractRange,
@@ -78,6 +81,9 @@ export type RejectedSurveyCard = {
   reason: string;
 };
 
+/** A tagged rejection, the same shape the guard returns. */
+type CardReadRejection = { contract: string; reason: string };
+
 export type SurveyResult = {
   /** The cards that survived the guard. */
   cards: ContractCard[];
@@ -108,7 +114,7 @@ export type RawSurveyCard = {
 export function buildSurveyPrompt(
   ctx: Ctx,
   deps: Deps,
-  input: SurveyInput,
+  changedFiles: readonly string[],
 ): string {
   const { paths } = ctx;
   // Only the scope this run established. A prompt must not hand the
@@ -123,7 +129,7 @@ export function buildSurveyPrompt(
         "",
       ]
     : [];
-  const files = input.changedFiles.slice(0, SURVEY_MAX_FILE_NAMES);
+  const files = changedFiles.slice(0, SURVEY_MAX_FILE_NAMES);
   const kinds = CONTRACT_KINDS.join(", ");
   // The example card names its kind from the same list the instruction
   // above quotes. A kind that leaves the catalog can never linger in
@@ -288,10 +294,11 @@ export function parseSurveyCards(text: string): {
   for (const body of surveyBodies(text)) {
     const parsed = safeJsonParse<unknown>(body, null);
     if (parsed === null || parsed === undefined) continue;
+    const contracts = isRecord(parsed) ? parsed["contracts"] : null;
     const entries = Array.isArray(parsed)
       ? parsed
-      : isRecord(parsed) && Array.isArray(parsed["contracts"])
-        ? (parsed["contracts"] as unknown[])
+      : Array.isArray(contracts)
+        ? (contracts as unknown[])
         : [];
     for (const entry of entries) {
       const card = readCard(entry);
@@ -316,7 +323,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function readCard(
   entry: unknown,
-): RawSurveyCard | { contract: string; reason: string } {
+): RawSurveyCard | CardReadRejection {
   if (!isRecord(entry)) {
     return { contract: "", reason: "is not an object" };
   }
@@ -393,19 +400,21 @@ function readTextList(value: unknown): string[] | null {
  * `apps/runner/src/lib/workflow.ts`. A bare name exactly one changed
  * file carries is that file. Anything else that does not match a
  * changed path exactly is not a file of this change.
+ *
+ * @param index - Pre-built path-lookup indexes (build once with
+ *   {@link buildChangedPathIndex} to avoid scanning the changed-file
+ *   list per call).
  */
 export function resolveChangedPath(
   file: string,
-  changedFiles: readonly string[],
+  index: ChangedPathIndex,
 ): string | null {
   const rel = file.trim().replace(/^\.\//, "");
   if (!rel) return null;
-  if (changedFiles.includes(rel)) return rel;
+  if (index.exact.has(rel)) return rel;
   if (!rel.includes("/")) {
-    const matches = changedFiles.filter(
-      (p) => p.slice(p.lastIndexOf("/") + 1) === rel,
-    );
-    if (matches.length === 1) return matches[0]!;
+    const matches = index.basenames.get(rel);
+    if (matches && matches.length === 1) return matches[0]!;
   }
   return null;
 }
@@ -419,11 +428,12 @@ export function resolveChangedPath(
 export function rangesForCard(
   card: RawSurveyCard,
   input: SurveyInput,
+  index: ChangedPathIndex,
 ): { files: string[]; ranges: ContractRange[] } {
   const files: string[] = [];
   const ranges: ContractRange[] = [];
   for (const file of card.files) {
-    const rel = resolveChangedPath(file, input.changedFiles);
+    const rel = resolveChangedPath(file, index);
     if (!rel) continue;
     if (!files.includes(rel)) files.push(rel);
     for (const span of input.ranges.get(rel) ?? []) {
@@ -446,7 +456,7 @@ export async function runContractSurvey(
   deps: Deps,
   input: SurveyInput,
 ): Promise<SurveyResult> {
-  const prompt = buildSurveyPrompt(ctx, deps, input);
+  const prompt = buildSurveyPrompt(ctx, deps, input.changedFiles);
   const toolsOn = toolsAvailable(ctx, deps);
   const surveyTools = toolsOn ? buildAgentTools(ctx, deps) : [];
   // The survey shares the walkthrough's timeout knob (BOOP_WALKTHROUGH_
@@ -512,17 +522,22 @@ export async function runContractSurvey(
   // the files that happen to exist.
   const repoDir = deps.paths?.repoDir || ctx.paths?.repoDir || ctx.repoDir;
   const guarded = await verifyContractCards(
-    parsed.cards.map((card) => ({ ...card, ranges: [] })),
+    parsed.cards,
     repoDir,
     deps.fs,
-    { log: deps.log, changedPaths: input.changedFiles },
+    { log: deps.log, scopeChangedFiles: input.changedFiles },
   );
   for (const rejection of guarded.rejected) {
     rejected.push({ contract: rejection.contract, reason: rejection.reason });
   }
+  // Build the path-lookup indexes once for every card (Finding 7).
+  // The changed-file list can run to thousands of entries, and scanning
+  // it per-card would be O(cards x files). The indexes turn every
+  // resolveChangedPath call into a set or map lookup.
+  const pathIndex = buildChangedPathIndex(input.changedFiles);
   const cards: ContractCard[] = [];
   for (const card of guarded.cards) {
-    const resolved = rangesForCard(card, input);
+    const resolved = rangesForCard(card, input, pathIndex);
     if (resolved.ranges.length === 0) {
       rejected.push({
         contract: card.contract,

@@ -767,11 +767,27 @@ export async function surveySubStage(
   if (!repoDir || !scope) {
     deps.log("survey", "no review scope; the survey produced no cards", {});
     state.contractCards = [];
+    state.contractSurveyTelemetry = null;
     return;
   }
   // The changed line ranges are the runner's answer to "which lines
   // changed", read from git over the scope's range.
   const ranges = await changedLineRanges(deps.execFile, repoDir, scope.range);
+  // Fail-soft: changedLineRanges returns an empty map on any git
+  // failure, which looks like a diff with no hunks. Log a note when
+  // the map is empty so an operator can tell the two apart: if the
+  // scope lists changed files but ranges are empty, git likely failed
+  // (and the survey's cards will own no ranges).
+  if (ranges.size === 0) {
+    const hasChangedFiles = scope.changedFiles.length > 0;
+    deps.log("survey", "changed line ranges returned empty", {
+      hasChangedFiles,
+      range: scope.range,
+      ...(hasChangedFiles
+        ? { note: "git diff likely failed; cards will own no ranges" }
+        : {}),
+    });
+  }
   const gen = overrides.runContractSurvey || defaultRunContractSurvey;
   let result;
   try {
@@ -787,6 +803,7 @@ export async function surveySubStage(
       err: String(err instanceof Error ? err.message : err),
     });
     state.contractCards = [];
+    state.contractSurveyTelemetry = null;
     return;
   }
   state.contractCards = result.cards;

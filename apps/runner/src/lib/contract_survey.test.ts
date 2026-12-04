@@ -24,6 +24,7 @@ import {
 import { surveySubStage } from "./workflow_context_stages.ts";
 import { CONTRACT_KINDS } from "./experts/bundle_index.gen.ts";
 import type { Ctx, Deps, State } from "../types.ts";
+import { buildChangedPathIndex } from "./walkthrough_verify.ts";
 
 const RANGE = "main...0123456789abcdef0123456789abcdef01234567";
 
@@ -150,7 +151,7 @@ test("the prompt asks for one card per contract, in the closed vocabulary", () =
   const prompt = buildSurveyPrompt(
     baseCtx as unknown as Ctx,
     makeDeps(() => {}) as unknown as Deps,
-    SURVEY_INPUT,
+    CHANGED_FILES,
   );
   assert.match(prompt, /# Task/);
   assert.match(prompt, /# Output/);
@@ -169,16 +170,22 @@ test("the prompt asks for one card per contract, in the closed vocabulary", () =
   assert.match(prompt, /working_directory: \/work\/repo/);
 });
 
-test("the example card's kind comes from the live vocabulary", () => {
+test("the example card's kind comes from the live vocabulary and matches the prompt builder's own derivation", () => {
   // The example is a template a model copies, so its kind must be one
   // the vocabulary carries. It is read from CONTRACT_KINDS rather than
   // written out, and this pins that: a hardcoded kind would go stale
   // the day the catalog drops it, and every copied card would be
   // rejected by isContractKind.
+  //
+  // The assertion below is against CONTRACT_KINDS[0] — the exact value
+  // buildSurveyPrompt interpolates. A revert that hardcodes the example
+  // kind to any literal (even one that still happens to be in the list)
+  // fails this assertion the moment the catalog's order or membership
+  // shifts.
   const prompt = buildSurveyPrompt(
     baseCtx as unknown as Ctx,
     makeDeps(() => {}) as unknown as Deps,
-    SURVEY_INPUT,
+    CHANGED_FILES,
   );
   const fenced = /```json\s*([\s\S]*?)```/.exec(prompt);
   assert.ok(fenced, "the prompt carries one JSON example");
@@ -196,9 +203,11 @@ test("the example card's kind comes from the live vocabulary", () => {
   );
   const kind = (card as { kind?: unknown }).kind;
   assert.ok(typeof kind === "string", "the example card names a kind");
-  assert.ok(
-    (CONTRACT_KINDS as readonly string[]).includes(kind),
-    `the example names the kind ${kind}, which the vocabulary does not carry (${CONTRACT_KINDS.join(", ")})`,
+  const expected = CONTRACT_KINDS[0];
+  assert.equal(
+    kind,
+    expected,
+    `the example names the kind ${kind}, but buildSurveyPrompt reads ${expected} from CONTRACT_KINDS[0]`,
   );
 });
 
@@ -206,7 +215,7 @@ test("the prompt carries the tools section when the repo is reachable", () => {
   const withTools = buildSurveyPrompt(
     baseCtx as unknown as Ctx,
     makeDeps(() => {}, { withTools: true }) as unknown as Deps,
-    SURVEY_INPUT,
+    CHANGED_FILES,
   );
   assert.match(withTools, /# Tools/);
   assert.match(withTools, /git_diff/);
@@ -215,7 +224,7 @@ test("the prompt carries the tools section when the repo is reachable", () => {
   const withoutTools = buildSurveyPrompt(
     baseCtx as unknown as Ctx,
     makeDeps(() => {}) as unknown as Deps,
-    SURVEY_INPUT,
+    CHANGED_FILES,
   );
   assert.match(withoutTools, /no tools available/i);
   assert.doesNotMatch(withoutTools, /^# Tools$/m);
@@ -225,7 +234,7 @@ test("the prompt says no range is available rather than inventing one", () => {
   const prompt = buildSurveyPrompt(
     { ...baseCtx, scope: undefined } as unknown as Ctx,
     makeDeps(() => {}) as unknown as Deps,
-    SURVEY_INPUT,
+    CHANGED_FILES,
   );
   assert.match(prompt, /range: \(unavailable — do not run git_diff\)/);
   assert.doesNotMatch(prompt, /range: main\.\.\./);
@@ -329,24 +338,26 @@ test("a model that echoes the prompt's example still answers with its own cards"
 // --- the changed ranges -------------------------------------------------
 
 test("a file the card names resolves onto the change set", () => {
+  const index = buildChangedPathIndex(CHANGED_FILES);
   assert.equal(
-    resolveChangedPath("apps/runner/src/lib/workflow.ts", CHANGED_FILES),
+    resolveChangedPath("apps/runner/src/lib/workflow.ts", index),
     "apps/runner/src/lib/workflow.ts",
   );
   // The model abbreviates: a bare name exactly one changed file
   // carries is that file.
   assert.equal(
-    resolveChangedPath("workflow.ts", CHANGED_FILES),
+    resolveChangedPath("workflow.ts", index),
     "apps/runner/src/lib/workflow.ts",
   );
   // A name no changed file carries is not a file of this change.
-  assert.equal(resolveChangedPath("src/ghost.ts", CHANGED_FILES), null);
+  assert.equal(resolveChangedPath("src/ghost.ts", index), null);
 });
 
 test("the ranges a card owns come from git, not from the model", () => {
   const parsed = parseSurveyCards(GOOD_REPLY);
   const card = parsed.cards[0]!;
-  const resolved = rangesForCard(card, SURVEY_INPUT);
+  const index = buildChangedPathIndex(SURVEY_INPUT.changedFiles);
+  const resolved = rangesForCard(card, SURVEY_INPUT, index);
   assert.deepEqual(resolved.files, ["apps/runner/src/lib/workflow.ts"]);
   assert.deepEqual(resolved.ranges, [
     { path: "apps/runner/src/lib/workflow.ts", start: 11, end: 15 },

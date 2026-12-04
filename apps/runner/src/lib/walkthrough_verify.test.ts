@@ -318,7 +318,7 @@ test("a removed file the worktree no longer has is still a changed file", async 
     [card({ files: ["src/removed.ts"] })],
     "/work/repo",
     repoFs({}),
-    { changedPaths: ["src/removed.ts"] },
+    { scopeChangedFiles: ["src/removed.ts"] },
   );
   assert.equal(out.cards.length, 1);
   assert.deepEqual(out.rejected, []);
