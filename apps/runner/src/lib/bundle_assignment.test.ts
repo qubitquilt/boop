@@ -31,6 +31,7 @@ import {
   BUNDLES,
   BUNDLE_NAMES,
 } from "./experts/registry.ts";
+import { CONTRACT_KINDS } from "./experts/bundle_index.gen.ts";
 import type {
   ContractCard,
   Ctx,
@@ -179,6 +180,38 @@ test("the criteria of a question are the bundles that apply to the contract's ki
     Object.keys(ops).sort(),
     [...bundlesForContractKind("ops"), NOT_APPLICABLE].sort(),
   );
+});
+
+test("every offered criterion reads back as the selected bundle", () => {
+  // Every kind, not only the ones with a fixture above: `behavior`
+  // and `data` carry the widest menus and appear in no other test. A
+  // reader-side narrowing would degrade every answer for them with
+  // nothing failing, so each kind's own criteria are read back here.
+  for (const kind of CONTRACT_KINDS) {
+    const offered = Object.keys(criteriaForKind(kind));
+    assert.ok(
+      offered.includes(NOT_APPLICABLE),
+      `${kind} must offer the not-applicable option`,
+    );
+    for (const key of offered) {
+      const reading = readAssignmentAnswer(
+        { type: "choice", choice: key, confidence: 0.9 },
+        offered,
+        {},
+      );
+      if (key === NOT_APPLICABLE) {
+        assert.equal(reading.selected, null);
+        assert.equal(reading.degraded, false, `${kind} degraded on ${key}`);
+        continue;
+      }
+      assert.equal(
+        reading.selected,
+        key,
+        `${kind} offered ${key}, which the reader did not honour`,
+      );
+      assert.equal(reading.degraded, false, `${kind} degraded on ${key}`);
+    }
+  }
 });
 
 test("the not-applicable option is not a bundle name", () => {
@@ -365,6 +398,91 @@ test("an answer that names a bundle which does not apply to the kind yields a us
   assert.equal(result.assignments[0]!.degraded, true);
 });
 
+test("every failure path leaves the same always-on assignment", async () => {
+  // `alwaysOnAssignment` and `assign(card, null, true)` reach the
+  // same degraded outcome by two routes. Each failure path is held to
+  // that one value here, so a change to either route fails this test
+  // rather than only the tests an author remembered to update.
+  const cards = [API_CARD, DOCS_CARD, OPS_CARD];
+  const cases: Array<{ name: string; deps: Record<string, unknown> }> = [
+    {
+      name: "the decision is off",
+      deps: makeDeps({
+        env: { OPENROUTER_API_KEY: "sk-test", BOOP_DECISIONS_ENABLED: "0" },
+      }),
+    },
+    {
+      name: "the request failed",
+      deps: makeDeps({
+        decide: async () => {
+          throw new Error("decisions: HTTP 500");
+        },
+      }),
+    },
+    {
+      name: "the answer is missing",
+      deps: makeDeps({ decide: async () => served({}) }),
+    },
+    {
+      name: "the answer is of the wrong type",
+      deps: makeDeps({
+        decide: async () =>
+          served({
+            contract_0: { type: "noul", noul: 0.9 },
+            contract_1: { type: "noul", noul: 0.9 },
+            contract_2: { type: "noul", noul: 0.9 },
+          }),
+      }),
+    },
+    {
+      name: "the answer is below the threshold",
+      deps: makeDeps({
+        decide: async () =>
+          served({
+            contract_0: choice("failure", 0.2),
+            contract_1: choice("documentation", 0.2),
+            contract_2: choice("boundaries", 0.2),
+          }),
+      }),
+    },
+    {
+      name: "the answer names an unknown bundle",
+      deps: makeDeps({
+        decide: async () =>
+          served({
+            contract_0: choice("performance-review"),
+            contract_1: choice("performance-review"),
+            contract_2: choice("performance-review"),
+          }),
+      }),
+    },
+    {
+      name: "the answer names a bundle the contract was not offered",
+      deps: makeDeps({
+        decide: async () =>
+          served({
+            contract_0: choice("documentation"),
+            contract_1: choice("failure"),
+            contract_2: choice("interface"),
+          }),
+      }),
+    },
+  ];
+  for (const testCase of cases) {
+    const result = await runBundleAssignment(
+      baseCtx as unknown as Ctx,
+      testCase.deps as unknown as Deps,
+      cards,
+    );
+    assert.deepEqual(
+      result.assignments,
+      alwaysOnAssignment(cards),
+      testCase.name,
+    );
+    assert.equal(result.degraded, true, testCase.name);
+  }
+});
+
 test("the decision being off issues no request and leaves the always-on bundles standing", async () => {
   let called = 0;
   const deps = makeDeps({
@@ -435,11 +553,25 @@ test("an answer with no probability is not a usable signal", () => {
   // not clear the threshold, so it contributes nothing.
   const reading = readAssignmentAnswer(
     { type: "choice", choice: "failure" },
-    "api",
+    Object.keys(criteriaForKind("api")),
     {},
   );
   assert.equal(reading.selected, null);
   assert.equal(reading.degraded, true);
+});
+
+test("an answer of the wrong type is reported as the wrong type", () => {
+  // The model did answer; the answer was not a choice. The run log
+  // must not claim the request carried no answer, so the two stay
+  // apart.
+  const reading = readAssignmentAnswer(
+    { type: "noul", noul: 0.9 },
+    Object.keys(criteriaForKind("api")),
+    {},
+  );
+  assert.equal(reading.selected, null);
+  assert.equal(reading.degraded, true);
+  assert.match(reading.reason, /noul answer, not a choice/);
 });
 
 // --- the stage -----------------------------------------------------------

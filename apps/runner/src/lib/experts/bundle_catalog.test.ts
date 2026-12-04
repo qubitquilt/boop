@@ -12,6 +12,7 @@ import assert from "node:assert/strict";
 
 import {
   buildBundles,
+  NOT_APPLICABLE_BUNDLE,
   parseBundleCatalog,
   renderBundleIndex,
   renderBundleSeed,
@@ -159,6 +160,30 @@ bundles:
       - unhandled-failures
 `),
     /duplicate bundle/,
+  );
+});
+
+test("a bundle that takes the not-applicable option's name is rejected", () => {
+  // The assignment offers the not-applicable option in the same
+  // criteria map as the bundle names, so a bundle with that name
+  // would shadow the option and read as the not-applicable outcome.
+  // The catalog refuses the name where the bundle is defined.
+  assert.throws(
+    () =>
+      parseBundleCatalog(`
+contract_kinds:
+  - api
+bundles:
+  - name: ${NOT_APPLICABLE_BUNDLE}
+    question_kind: failure
+    description: A name the assignment reserves.
+    contract_kinds:
+      - api
+    always_on: false
+    skills:
+      - silent-fallbacks
+`),
+    /reserved/,
   );
 });
 

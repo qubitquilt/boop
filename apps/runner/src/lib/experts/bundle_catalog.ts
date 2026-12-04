@@ -21,12 +21,22 @@
 //   - a bundle that names a skill the catalog does not have is
 //     rejected;
 //   - a bundle that names a contract kind outside the catalog's
-//     vocabulary is rejected.
+//     vocabulary is rejected;
+//   - a bundle that takes the not-applicable option's name is
+//     rejected.
 //
 // The module is pure: it reads nothing and writes nothing. The
 // generator calls it, and the tests call it.
 
 import { parse as parseYaml } from "yaml";
+
+// NOT_APPLICABLE_BUNDLE is the choice key the assignment's questions
+// use for "the contract carries no concern of its own". It travels in
+// the same criteria map as the bundle names, so a bundle that took it
+// would shadow the option and a model that picked it would read as the
+// not-applicable outcome. The parser refuses the name where the bundle
+// is defined, not where the assignment reads the answer.
+export const NOT_APPLICABLE_BUNDLE = "not_applicable";
 
 // BundleDefinition is one concern bundle as the catalog declares
 // it. `contractKinds` are the kinds of contract the bundle applies
@@ -102,6 +112,11 @@ export function parseBundleCatalog(text: string): BundleCatalog {
   rawBundles.forEach((raw, i) => {
     const entry = asRecord(raw, `bundles[${i}]`);
     const name = asText(entry["name"], `bundles[${i}].name`);
+    if (name === NOT_APPLICABLE_BUNDLE) {
+      throw new Error(
+        `bundle catalog: the bundle name ${name} is reserved for the assignment's not-applicable option`,
+      );
+    }
     if (seen.has(name)) {
       throw new Error(`bundle catalog: duplicate bundle ${name}`);
     }

@@ -31,10 +31,10 @@
 //      stands.
 //
 //   3. The stage is fail-open. A failed request, a missing answer,
-//      an answer that names an unknown bundle, and an answer below
-//      the policy threshold all leave the contract with its
-//      always-on bundle, and the run continues. The assignment is
-//      an enhancement, never a gate.
+//      an answer of the wrong type, an answer that names an unknown
+//      bundle, and an answer below the policy threshold all leave the
+//      contract with its always-on bundle, and the run continues. The
+//      assignment is an enhancement, never a gate.
 //
 // A contract whose assigned bundle IS the always-on bundle carries it
 // once: the bundle list is a set, not a tally, so the model naming
@@ -52,10 +52,11 @@ import {
   isDecisionEnabled,
 } from "./decisions/policy.ts";
 import type {
-  ChoiceAnswer,
+  DecisionAnswer,
   DecisionQuestion,
   DecisionsResponse,
 } from "./decisions/types.ts";
+import { NOT_APPLICABLE_BUNDLE } from "./experts/bundle_catalog.ts";
 import {
   BUNDLES,
   alwaysOnBundlesForContractKind,
@@ -76,9 +77,10 @@ import type {
  * and the runner reads it back the same way it reads a bundle name.
  * It is not a bundle name: the catalog's bundles are named for their
  * concern (`failure`, `interface`, `maintainability`), and this key
- * names the absence of one.
+ * names the absence of one. `parseBundleCatalog` reserves the name,
+ * so a bundle cannot take it and shadow the option.
  */
-export const NOT_APPLICABLE = "not_applicable";
+export const NOT_APPLICABLE = NOT_APPLICABLE_BUNDLE;
 
 /**
  * What the not-applicable option means to the model.
@@ -198,19 +200,25 @@ export type AnswerReading = {
 };
 
 /**
- * Read one contract's answer.
+ * Read one contract's answer against the criteria its question sent.
  *
- * The order matters. The threshold comes first: an answer with no
- * usable signal is not an answer, whatever it names. Then the
- * not-applicable option, which is a legitimate outcome and not an
- * error. Then the bundle: a bundle the catalog does not have, and a
- * bundle that does not apply to this contract's kind, are both
- * answers the runner cannot honour, and the contract keeps its
- * always-on bundle.
+ * The order matters. The type comes first: only a choice answer can
+ * name a criterion, and an answer of another type is reported as the
+ * wrong answer it is rather than as one the request never carried.
+ * The threshold comes next: an answer with no usable signal is not an
+ * answer, whatever it names. Then the not-applicable option, which is
+ * a legitimate outcome and not an error. Then the bundle: a bundle
+ * the catalog does not have, and a bundle this contract was not
+ * offered, are both answers the runner cannot honour, and the
+ * contract keeps its always-on bundle.
+ *
+ * `offered` is the criteria the question actually sent, so the set
+ * the model chose from and the set the runner validates against are
+ * one list rather than two that can drift apart.
  */
 export function readAssignmentAnswer(
-  answer: ChoiceAnswer | undefined,
-  kind: ContractKind,
+  answer: DecisionAnswer | undefined,
+  offered: readonly string[],
   env: Record<string, string | undefined>,
 ): AnswerReading {
   if (!answer) {
@@ -218,6 +226,13 @@ export function readAssignmentAnswer(
       selected: null,
       degraded: true,
       reason: "the request carried no answer for this contract",
+    };
+  }
+  if (answer.type !== "choice") {
+    return {
+      selected: null,
+      degraded: true,
+      reason: `the answer was a ${answer.type} answer, not a choice`,
     };
   }
   if (!clearsThreshold(answer, "bundle_assignment", env)) {
@@ -242,11 +257,11 @@ export function readAssignmentAnswer(
       reason: `the answer named "${choice}", which is not a bundle in the catalog`,
     };
   }
-  if (!bundlesForContractKind(kind).includes(choice)) {
+  if (!offered.includes(choice)) {
     return {
       selected: null,
       degraded: true,
-      reason: `the answer named "${choice}", which does not apply to a ${kind} contract`,
+      reason: `the answer named "${choice}", which the request did not offer this contract`,
     };
   }
   return { selected: choice, degraded: false, reason: "" };
@@ -303,9 +318,10 @@ export type AssignmentResult = {
  *
  * One request, one choice question per contract. The stage is
  * fail-open by contract: a failed request, a missing answer, an
- * answer naming an unknown bundle, and a disabled decision all leave
- * the caller with a usable assignment — every contract carries its
- * always-on bundle — and the run continues.
+ * answer of the wrong type, an answer naming an unknown bundle, and a
+ * disabled decision all leave the caller with a usable assignment —
+ * every contract carries its always-on bundle — and the run
+ * continues.
  */
 export async function runBundleAssignment(
   ctx: Ctx,
@@ -330,12 +346,16 @@ export async function runBundleAssignment(
     deps.fetch,
   );
 
+  // The questions the request sends are the questions the answers are
+  // read against: one list, so a criterion cannot be offered and then
+  // rejected.
+  const questions = buildAssignmentQuestions(cards);
   let response: DecisionsResponse;
   try {
     response = await decide(
       {
         state: buildAssignmentState(cards),
-        questions: buildAssignmentQuestions(cards),
+        questions,
       },
       { env, log: deps.log, decisionName: "bundle_assignment" },
     );
@@ -350,12 +370,11 @@ export async function runBundleAssignment(
   const assignments: ContractAssignment[] = [];
   let degraded = false;
   cards.forEach((card, index) => {
+    const question = questions[questionId(index)];
+    const offered =
+      question?.type === "choice" ? Object.keys(question.criteria) : [];
     const answer = response.answers[questionId(index)];
-    const reading = readAssignmentAnswer(
-      answer?.type === "choice" ? answer : undefined,
-      card.kind,
-      env,
-    );
+    const reading = readAssignmentAnswer(answer, offered, env);
     if (reading.degraded) degraded = true;
     if (reading.reason) {
       deps.log?.("assign", reading.reason, {
