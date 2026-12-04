@@ -28,9 +28,37 @@
 //   2. The nudge is computed once per run, at narrate time, and rides
 //      the narrator prompt as a coverage gap. It never blocks a post
 //      and it cannot fire twice in one run.
+//
+// BOOP-1379 widens the tracker from paths to the ranges and the units
+// the plan assigned. The path notion stays: it answers "did a tool
+// open this file", and the obligations pass reads it. The range and
+// unit notions answer a different question — "what did the review
+// actually read, and what did it leave alone" — and they are what the
+// published review now states. Four facts live here, all of them the
+// run's own:
+//
+//   - the units that ran (the plan's packets), the question each one
+//     answered, and the ranges it owned;
+//   - the changed ranges no unit read;
+//   - the concerns no unit could settle;
+//   - whether the plan fell back.
+//
+// The report is computed once per run, at narrate time, and rides the
+// narrator prompt as a coverage gap. It never blocks a post and it
+// cannot fire twice.
 
 import path from "node:path";
 import { matchGlobs } from "./selection.ts";
+import { bundleQuestionOrDefault } from "./experts/registry.ts";
+import { rangeKey } from "../types.ts";
+import type {
+  PacketRange,
+  PacketResult,
+  PacketVerdict,
+  Plan,
+  UnverifiedConcern,
+} from "../types.ts";
+import type { PlanFallback } from "./plan_fallback.ts";
 
 /**
  * Generated-file globs. Deliberately a subset of
@@ -76,6 +104,15 @@ export type ReadCoverage = {
   openedFiles: Set<string>;
   /** True when a whole-diff read happened (`git_diff` with no path). */
   readAll: boolean;
+  /**
+   * The review units (BOOP-1379): the plan's packets, by name.
+   *
+   * A unit is the review's own unit of work — one packet, one concern
+   * bundle's question, one set of changed ranges. The tracker records
+   * them so the coverage report reads the run's facts from one place
+   * instead of re-deriving them from the plan at publish time.
+   */
+  units: Map<string, CoverageUnit>;
 };
 
 export function createReadCoverage(): ReadCoverage {
@@ -83,6 +120,7 @@ export function createReadCoverage(): ReadCoverage {
     readFiles: new Set<string>(),
     openedFiles: new Set<string>(),
     readAll: false,
+    units: new Map<string, CoverageUnit>(),
   };
 }
 
@@ -202,4 +240,343 @@ export function renderReadingCoverageNudge(unread: readonly string[]): string {
     `reading coverage: ${unread.length} selected file${unread.length === 1 ? "" : "s"} were not read by a read tool this run ` +
     `(${list}). Name this gap in the TL;DR instead of implying full coverage.`
   );
+}
+
+// --- BOOP-1379: the units and the coverage report ---------------------
+//
+// The path notion above answers "did a tool open this file". The
+// range and unit notions answer the question the published review now
+// answers: "what did this review actually read, and what did it leave
+// alone".
+//
+// A unit is the plan's packet: one concern bundle's question, one set
+// of changed ranges, one answer. The tracker records the units so the
+// report reads the run's facts from one place.
+
+/**
+ * CoverageUnit is one review unit: the plan's packet, the question it
+ * answered, and the ranges it owned.
+ */
+export type CoverageUnit = {
+  /** The unit's position in the plan. */
+  index: number;
+  /** The concern bundle the unit answered. Empty when it had none. */
+  bundle: string;
+  /** The contracts the unit carried. */
+  contracts: string[];
+  /** The changed ranges the unit owned. */
+  owned: PacketRange[];
+  /** The ranges the unit says it read. */
+  read: PacketRange[];
+  /** The concerns the unit could not settle. */
+  unverified: UnverifiedConcern[];
+  /** The unit's verdict. Null when it produced no answer. */
+  verdict: PacketVerdict | null;
+  /** True when the unit produced an answer. */
+  answered: boolean;
+  /** Why the unit has no answer. Empty when it answered. */
+  reason: string;
+};
+
+/**
+ * CoverageReport is what the review publishes about its own coverage.
+ *
+ * Four facts, and no more: the units that ran, the changed ranges no
+ * unit read, the concerns no unit could settle, and whether the plan
+ * fell back. The report never claims a range was read that no unit can
+ * prove it read.
+ */
+export type CoverageReport = {
+  /** The units, in plan order. */
+  units: CoverageUnit[];
+  /** The changed ranges no unit read. */
+  unreadRanges: PacketRange[];
+  /** The concerns no unit could settle, in unit order. */
+  unverified: UnverifiedConcern[];
+  /** The fallback record, when the plan could not be produced. */
+  fallback: PlanFallback | null;
+};
+
+/**
+ * unitsFromPlan builds the run's units from the plan and the packets'
+ * answers.
+ *
+ * A packet that failed, replied with something unreadable, or never
+ * replied has no answer: the unit carries the reason, and the report
+ * says so rather than letting the reader assume the scope was
+ * reviewed.
+ */
+export function unitsFromPlan(
+  plan: Plan | undefined,
+  results: readonly PacketResult[],
+): CoverageUnit[] {
+  if (!plan) return [];
+  const byIndex = new Map<number, PacketResult>();
+  for (const result of results ?? []) {
+    if (result) byIndex.set(result.index, result);
+  }
+  const units: CoverageUnit[] = [];
+  for (const packet of plan.packets ?? []) {
+    const result = byIndex.get(packet.index);
+    // A reason is the runner's record that the packet produced no
+    // usable answer: a failed call, a malformed reply, or silence.
+    const answered = !!result && !result.failed && !result.malformed && result.reason === "";
+    const answer = result?.answer;
+    units.push({
+      index: packet.index,
+      bundle: packet.bundles[0] ?? "",
+      contracts: [...(packet.contracts ?? [])],
+      owned: [...(packet.ranges ?? [])],
+      read: answered ? [...(answer?.rangesRead ?? [])] : [],
+      unverified: answered ? [...(answer?.unverified ?? [])] : [],
+      verdict: answered ? (answer?.verdict ?? null) : null,
+      answered,
+      reason: result?.reason ?? "",
+    });
+  }
+  return units;
+}
+
+/**
+ * recordUnits records the run's units on the tracker.
+ *
+ * The tracker is where the run's coverage facts live, so the report
+ * reads them from here rather than re-deriving them from the plan at
+ * publish time. The recorded set replaces the previous one: the plan's
+ * units are the whole set, and a retried dispatch records them again.
+ */
+export function recordUnits(
+  coverage: ReadCoverage | undefined,
+  units: readonly CoverageUnit[],
+): void {
+  if (!coverage) return;
+  coverage.units.clear();
+  for (const unit of units) {
+    coverage.units.set(String(unit.index), unit);
+  }
+}
+
+/**
+ * unitReadRanges is the set of ranges a unit read.
+ *
+ * The packet's own contract is the rule. `ranges_read` lists the
+ * ranges the packet actually read, and a verdict of `clear` or
+ * `concerns` means the scope was reviewed. A unit that judged its
+ * scope and raised no concern about it therefore read the scope it
+ * owned, even when the model left `ranges_read` empty. A unit that
+ * answered `incomplete`, or that raised an unverified concern, has
+ * read only what it declared: the gap is the point.
+ */
+export function unitReadRanges(unit: CoverageUnit): PacketRange[] {
+  if (!unit.answered || !unit.verdict) return [];
+  if (unit.verdict === "incomplete") return [...unit.read];
+  if (unit.unverified.length > 0) return [...unit.read];
+  return [...unit.owned];
+}
+
+/**
+ * buildCoverageReport computes the run's coverage report.
+ *
+ * The report is computed once per run, at narrate time, and rides the
+ * narrator prompt as a coverage gap. It never blocks a post and it
+ * cannot fire twice.
+ *
+ * The unread set is the changed ranges no unit read. The changed set
+ * is the set the plan assigned: every changed range belongs to
+ * exactly one unit, or the plan was rejected. The plan's own blind
+ * spot is stated in the rendered report rather than hidden here — a
+ * pure deletion or a deleted file contributes no changed range, so
+ * the plan cannot know about it.
+ */
+export function buildCoverageReport(
+  coverage: ReadCoverage | undefined,
+  fallback: PlanFallback | undefined,
+): CoverageReport {
+  // A tracker that carries no unit map (a caller that built one
+  // before the units existed) yields an empty report, never a failed
+  // review: the report is an enrichment, not a gate.
+  const units = [...(coverage?.units?.values() ?? [])].sort((a, b) => a.index - b.index);
+  const owned = new Map<string, PacketRange>();
+  for (const unit of units) {
+    for (const range of unit.owned) {
+      owned.set(rangeKey(range.path, range.start, range.end), range);
+    }
+  }
+  const read = new Set<string>();
+  for (const unit of units) {
+    for (const range of unitReadRanges(unit)) {
+      read.add(rangeKey(range.path, range.start, range.end));
+    }
+  }
+  const unreadRanges = [...owned.values()].filter(
+    (range) => !read.has(rangeKey(range.path, range.start, range.end)),
+  );
+  return {
+    units,
+    unreadRanges,
+    unverified: collectUnverified(units),
+    fallback: fallback ?? null,
+  };
+}
+
+/**
+ * collectUnverified gathers the concerns no unit could settle.
+ *
+ * Two units that raised the same concern raised one concern, so the
+ * report names it once. The first unit's entry wins: the units are in
+ * plan order, and the plan's order is the review's reading order.
+ */
+function collectUnverified(units: readonly CoverageUnit[]): UnverifiedConcern[] {
+  const seen = new Set<string>();
+  const out: UnverifiedConcern[] = [];
+  for (const unit of units) {
+    for (const concern of unit.unverified) {
+      if (!concern || !concern.question) continue;
+      const key = `${concern.kind}\u0000${concern.question}\u0000${concern.path ?? ""}\u0000${concern.line ?? ""}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(concern);
+    }
+  }
+  return out;
+}
+
+/**
+ * unitQuestion is the question a unit answered, as one line.
+ *
+ * The question comes from the registry's one owner (`bundleQuestion`),
+ * so the published report and the packet's prompt ask the same thing.
+ * The registry's answer is two paragraphs: the question itself, and a
+ * note about which bundle answers it. The note is for the model; the
+ * author reads the question.
+ */
+function unitQuestion(bundle: string): string {
+  const question = bundleQuestionOrDefault(bundle);
+  const first = question.split("\n\n")[0] || question;
+  return first.replace(/\s+/g, " ").trim();
+}
+
+/**
+ * rangeText is one changed range as the report names it.
+ */
+function rangeText(range: PacketRange): string {
+  return `\`${range.path}:${range.start}-${range.end}\``;
+}
+
+/**
+ * renderCoverageReport renders the report's section body.
+ *
+ * Every line is a fact the run computed. The section says what the
+ * review covered, what it did not, and what it could not settle, and
+ * it states the plan's blind spot rather than leaving the reader to
+ * assume a coverage the plan cannot prove.
+ */
+export function renderCoverageReport(report: CoverageReport): string[] {
+  if (report.fallback) {
+    const reason = report.fallback.reason.trim() || "the plan could not be produced";
+    return [
+      `The review plan could not be produced (${reason}). The review ran the chunk ` +
+        "partition and the skill dispatch instead. No unit of the plan ran, so this " +
+        "report names no units and claims no covered range.",
+    ];
+  }
+  const lines: string[] = [
+    "Each unit below is one concern the review asked about. It read its own changed " +
+      "ranges and answered its own question.",
+    "",
+    "The ranges are the changed ranges git reports. A pure deletion or a deleted file " +
+      "contributes no range. This report does not claim to have read those lines.",
+    "",
+  ];
+  if (report.units.length === 0) {
+    lines.push(
+      "- No unit of the plan ran, so this report names no covered range and no settled concern.",
+    );
+  }
+  for (const unit of report.units) {
+    lines.push(...renderUnit(unit));
+  }
+  if (report.unreadRanges.length > 0) {
+    lines.push("");
+    lines.push(`Ranges no unit read (${report.unreadRanges.length}):`);
+    lines.push("");
+    for (const range of report.unreadRanges) {
+      lines.push(`- ${rangeText(range)}`);
+    }
+  }
+  if (report.unverified.length > 0) {
+    lines.push("");
+    lines.push(`Concerns no unit could settle (${report.unverified.length}):`);
+    lines.push("");
+    for (const concern of report.unverified) {
+      lines.push(`- ${concernText(concern)}`);
+    }
+  }
+  return lines;
+}
+
+/**
+ * renderUnit renders one unit's line.
+ */
+function renderUnit(unit: CoverageUnit): string[] {
+  const name = unit.bundle ? `\`${unit.bundle}\`` : "(no concern bundle)";
+  const asked = `Asked: "${unitQuestion(unit.bundle)}"`;
+  if (!unit.answered) {
+    const reason = unit.reason.trim() || "the unit produced no answer";
+    const contracts =
+      unit.contracts.length > 0 ? ", so the contracts it carried were not reviewed" : "";
+    return [`- ${name}: no answer (${reason})${contracts}. ${asked}`];
+  }
+  const read = unitReadRanges(unit).length;
+  const owned = unit.owned.length;
+  const verdict = unit.verdict ?? "incomplete";
+  return [
+    `- ${name}: read ${read} of ${owned} owned range${owned === 1 ? "" : "s"} ` +
+      `(verdict: ${verdict}). ${asked}`,
+  ];
+}
+
+/**
+ * concernText renders one unverified concern.
+ *
+ * The kind, the place, the question, and what would answer it. The
+ * prose carries no dash: the STE linter counts a dash as drift, and
+ * this section is written for the same reader as the rest of the
+ * summary.
+ */
+function concernText(concern: UnverifiedConcern): string {
+  const where = concern.path
+    ? ` at \`${concern.path}${typeof concern.line === "number" ? `:${concern.line}` : ""}\``
+    : "";
+  const needed = concern.needed ? ` Needs \`${concern.needed}\`.` : "";
+  return `(${concern.kind})${where}: ${concern.question}${needed}`;
+}
+
+/**
+ * coverageGapLine is the one line the report adds to the narrator's
+ * coverage gaps.
+ *
+ * Empty when the report has nothing to say: a run that covered its
+ * scope and settled every concern has no gap to lead the TL;DR with.
+ * A fallback run returns empty too — the dispatch stage already marks
+ * the run degraded and the narrate stage already says the fallback
+ * ran, so the report adds no second statement.
+ */
+export function coverageGapLine(report: CoverageReport): string {
+  if (report.fallback) return "";
+  const parts: string[] = [];
+  const unanswered = report.units.filter((unit) => !unit.answered).length;
+  if (report.units.length === 0) {
+    parts.push("no unit of the plan ran");
+  } else if (unanswered > 0) {
+    parts.push(`${unanswered} of ${report.units.length} unit(s) did not answer`);
+  }
+  if (report.unreadRanges.length > 0) {
+    parts.push(`${report.unreadRanges.length} changed range(s) no unit read`);
+  }
+  if (report.unverified.length > 0) {
+    parts.push(`${report.unverified.length} concern(s) no unit could settle`);
+  }
+  if (parts.length === 0) return "";
+  return `review coverage: ${parts.join("; ")}`;
 }

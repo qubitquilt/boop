@@ -28,6 +28,8 @@ import {
 } from "./experts.ts";
 import { startsWithPlaceholderSentinel, walkthroughCoverageGaps } from "./walkthrough.ts";
 import {
+  buildCoverageReport,
+  coverageGapLine,
   renderReadingCoverageNudge,
   unreadReviewedPaths,
 } from "./reading_coverage.ts";
@@ -98,6 +100,41 @@ function addReadingCoverageGap(
   deps.log("narrate", "reading-coverage nudge fired", {
     unread: unread.length,
     selected: state.selection.reviewedPaths.length,
+  });
+}
+
+/**
+ * addCoverageReportGap computes the run's coverage report and rides it
+ * on the narrate prompt (BOOP-1379).
+ *
+ * The report is computed once per run, here, at the first (and only)
+ * post. It rides the prompt as a coverage gap so the narrator leads
+ * the TL;DR with what the review could not cover, and the summary stage
+ * publishes the report itself as the runner-owned "Review coverage"
+ * section.
+ *
+ * The report never blocks a post: it is a gap, not a gate. It cannot
+ * fire twice: the report is computed once and kept on the state, and a
+ * retried narrate stage reuses it instead of computing a second one.
+ */
+function addCoverageReportGap(
+  deps: Deps,
+  state: State,
+  coverageGaps: string[],
+): void {
+  if (!state.coverageReport) {
+    state.coverageReport = buildCoverageReport(state.readCoverage, state.planFallback);
+  }
+  const report = state.coverageReport;
+  const gap = coverageGapLine(report);
+  if (!gap) return;
+  coverageGaps.push(gap);
+  deps.log("narrate", "the coverage report rides the prompt", {
+    units: report.units.length,
+    unanswered: report.units.filter((unit) => !unit.answered).length,
+    unread_ranges: report.unreadRanges.length,
+    unverified: report.unverified.length,
+    fell_back: report.fallback !== null,
   });
 }
 
@@ -220,6 +257,7 @@ async function prepareNarrateReview(
   const narrateDeps = withStreamSink(depsForNarrate, "narrate");
   const coverageGaps = [...walkthroughCoverageGaps(ctx, narrateDeps)];
   addReadingCoverageGap(deps, state, coverageGaps);
+  addCoverageReportGap(deps, state, coverageGaps);
   // Degraded routing → tell the author the panel was the fallback
   // one. Without this, a review that ran design-pattern +
   // readability instead of a plan over the change's contracts reads

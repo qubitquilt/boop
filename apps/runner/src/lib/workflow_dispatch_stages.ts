@@ -35,6 +35,7 @@ import {
   type ReviewChunk,
 } from "./chunking.ts";
 import { mergeChunkOutcomes, type ChunkOutcome } from "./chunk_merge.ts";
+import { recordUnits, unitsFromPlan } from "./reading_coverage.ts";
 import {
   FLAG_CHUNKING,
   FLAG_REVIEW_DEPTH,
@@ -467,6 +468,11 @@ export async function packetDispatchSubStage(
   state.failedExperts = result.failed.map((f) => ({ name: f.name, err: f.err }));
   state.dispatchedExperts = plan.packets.map((p) => packetLensName(p.index));
   state.packetResults = result.packets;
+  // BOOP-1379: the run's units are recorded on the coverage tracker.
+  // The tracker is where the run's coverage facts live, so the report
+  // the summary publishes reads them from one place instead of
+  // re-deriving them from the plan at publish time.
+  recordUnits(state.readCoverage, unitsFromPlan(plan, result.packets));
   deps.log("dispatch", "the packets answered", {
     packets: result.packets.length,
     findings: result.findings.length,

@@ -56,9 +56,11 @@ import {
   stampedWithIdFindings,
 } from "./preexisting.ts";
 import {
+  appendCoverageSection,
   dropFindingsRows,
   narratorTagToCanonicalId,
 } from "./summary_reconcile.ts";
+import { renderCoverageReport } from "./reading_coverage.ts";
 import { parseFindingsRow } from "./table_row.ts";
 import { withStreamSink } from "./streams.ts";
 import { scanForSecrets } from "./decisions/new.ts";
@@ -678,6 +680,31 @@ function applyPlanFallback(state: State): void {
   }
 }
 
+/**
+ * applyCoverageSection publishes the coverage the review claims
+ * (BOOP-1379).
+ *
+ * The report was computed once, at narrate time, and rides on the
+ * state. Here it becomes the runner-owned "Review coverage" section:
+ * the units that ran, the question each one answered, the changed
+ * ranges no unit read, and every concern no unit could settle.
+ *
+ * The section is appended here, after the narrator and the STE
+ * polisher have run, for the same reason the coverage footer is: a
+ * block the polisher could rewrite is not a label the run can promise.
+ * The heading check keeps a retried summary stage from stacking the
+ * section.
+ */
+function applyCoverageSection(state: State): void {
+  const report = state.coverageReport;
+  if (!report || !state.review?.summary) return;
+  const lines = renderCoverageReport(report);
+  if (lines.length === 0) return;
+  const summary = appendCoverageSection(state.review.summary, lines);
+  if (summary === state.review.summary) return;
+  state.review = { ...state.review, summary };
+}
+
 function applyCoverageFooter(deps: Deps, state: State): void {
   // BOOP-297: append the deterministic coverage footer (what was not
   // reviewed and why) mechanically, after the narrator and the STE
@@ -779,6 +806,7 @@ export async function summaryStage(ctx: Ctx, deps: Deps, _overrides: Overrides, 
   );
   if (convergence) appendSummaryBlock(state, convergence);
   applyCoverageFooter(deps, state);
+  applyCoverageSection(state);
   const presented = applyPresentedSummary(state);
   deps.log("summary", MERGE_SIGNAL_DERIVED, {
     confidence: state.review.confidence,

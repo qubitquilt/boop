@@ -39,6 +39,13 @@ export type SummaryArtifact = {
    */
   files_touched?: string[];
   coverage_gaps: string[];
+  /**
+   * BOOP-1379: the coverage the review published — the units that ran,
+   * the question each one answered, the changed ranges no unit read,
+   * and the concerns no unit could settle. Absent when the run
+   * produced no report (a run that never reached the narrate stage).
+   */
+  coverage_report?: import("./reading_coverage.ts").CoverageReport;
   failed_experts: Array<{ name: string; err: string }>;
   // BOOP-373: the retry budget could not be read, so the stages of
   // this run started with a fresh budget. The operator reads it
@@ -106,6 +113,7 @@ export async function buildSummaryArtifact(
     findings_by_severity: bySeverity,
     ...(scope ? { files_touched: scope.changedFiles } : {}),
     coverage_gaps: state.review?.coverageGaps || state.coverageGaps || [],
+    ...(state.coverageReport ? { coverage_report: state.coverageReport } : {}),
     failed_experts: (state.failedExperts || []).map((f) => ({
       name: f.name,
       err: String(f.err instanceof Error ? f.err.message : f.err ?? ""),
