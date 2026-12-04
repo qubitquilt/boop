@@ -807,10 +807,13 @@ depth budget narrows it further.
   depth the same way, and the rerun path resolves the tenant's plan
   so a rerun carries the same cap as the review it repeats.
 
-The tier is chosen in the plan sub-stage — because the signals are
-the size of the change set and the paths it touches — and it is
-reported with the run's stats (`review_depth`), so the tier is a fact
-about the run rather than a value that vanished with the process.
+The tier is chosen in the fallback's skill dispatch — because the depth
+is a budget on the panel, and the panel is where the budget is spent.
+The planned path does not read the depth: a plan's packets are bounded
+by the tier's packet ceiling (BOOP-1370), and the depth budget is a
+fallback-only measure. The depth is reported with the run's stats
+(`review_depth`), so the tier is a fact about the run rather than a
+value that vanished with the process.
 
 The tier's expert budget is 3 lenses for `base`, 6 for `plus` and 10
 for `apex`.

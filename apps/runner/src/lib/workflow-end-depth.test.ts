@@ -19,7 +19,9 @@ import { recordingDeps, fakeOctokit, fakeCtx, fakeReview, runStructuralContext, 
 
 // --- BOOP-329: the review-depth tier ---------------------------------
 
-test("the plan stage picks the review depth (BOOP-329)", async () => {
+test("the fallback dispatch picks the review depth (BOOP-329)", async () => {
+  // The depth is chosen where the panel is budgeted: the fallback
+  // skill dispatch, not the plan stage.
   const ctx: any = {
     ...fakeCtx,
     paths: { repoDir: "/work/repo" },
@@ -38,10 +40,16 @@ test("the plan stage picks the review depth (BOOP-329)", async () => {
       excludedDecisions: [],
     },
   };
-  await REVIEW_SUB_STAGES.find((s) => s.id === "plan")!.run(
+  // The depth is picked in the fallback dispatch path. Run the
+  // packet-dispatch stage with no plan: it hits the fallback.
+  await REVIEW_SUB_STAGES.find((s) => s.id === "packet-dispatch")!.run(
     ctx,
     deps as never,
-    { classify: async () => ({ type: "feature", confidence: "high" }) } as never,
+    {
+      classify: async () => ({ type: "feature", confidence: "high" }),
+      pickExperts: () => [],
+      runExperts: async () => ({ findings: [], lensTelemetry: [], failed: [] }),
+    } as never,
     state,
   );
   assert.equal(state.reviewDepth?.depth, "base");
@@ -61,10 +69,14 @@ test("an unmeasured change set gets no review depth (BOOP-329)", async () => {
   };
   const deps = recordingDeps();
   const state: any = { runStatsDraft: {} };
-  await REVIEW_SUB_STAGES.find((s) => s.id === "plan")!.run(
+  await REVIEW_SUB_STAGES.find((s) => s.id === "packet-dispatch")!.run(
     ctx,
     deps as never,
-    { classify: async () => ({ type: "feature", confidence: "high" }) } as never,
+    {
+      classify: async () => ({ type: "feature", confidence: "high" }),
+      pickExperts: () => [],
+      runExperts: async () => ({ findings: [], lensTelemetry: [], failed: [] }),
+    } as never,
     state,
   );
   assert.equal(state.reviewDepth, undefined);
@@ -96,10 +108,14 @@ test("an excluded risky path still raises the review depth (BOOP-329)", async ()
       excludedDecisions: [{ path: "db/migrations/0042.sql", willReview: false, reason: "unsupported_ext" }],
     },
   };
-  await REVIEW_SUB_STAGES.find((s) => s.id === "plan")!.run(
+  await REVIEW_SUB_STAGES.find((s) => s.id === "packet-dispatch")!.run(
     ctx,
     deps as never,
-    { classify: async () => ({ type: "feature", confidence: "high" }) } as never,
+    {
+      classify: async () => ({ type: "feature", confidence: "high" }),
+      pickExperts: () => [],
+      runExperts: async () => ({ findings: [], lensTelemetry: [], failed: [] }),
+    } as never,
     state,
   );
   assert.equal(state.reviewDepth?.depth, "plus");
@@ -127,10 +143,14 @@ test("a risky path raises the review depth (BOOP-329)", async () => {
       excludedDecisions: [],
     },
   };
-  await REVIEW_SUB_STAGES.find((s) => s.id === "plan")!.run(
+  await REVIEW_SUB_STAGES.find((s) => s.id === "packet-dispatch")!.run(
     ctx,
     deps as never,
-    { classify: async () => ({ type: "feature", confidence: "high" }) } as never,
+    {
+      classify: async () => ({ type: "feature", confidence: "high" }),
+      pickExperts: () => [],
+      runExperts: async () => ({ findings: [], lensTelemetry: [], failed: [] }),
+    } as never,
     state,
   );
   assert.equal(state.reviewDepth?.depth, "plus");
@@ -156,10 +176,14 @@ test("the tenant's plan caps the review depth (BOOP-329)", async () => {
       excludedDecisions: [],
     },
   };
-  await REVIEW_SUB_STAGES.find((s) => s.id === "plan")!.run(
+  await REVIEW_SUB_STAGES.find((s) => s.id === "packet-dispatch")!.run(
     ctx,
     deps as never,
-    { classify: async () => ({ type: "feature", confidence: "high" }) } as never,
+    {
+      classify: async () => ({ type: "feature", confidence: "high" }),
+      pickExperts: () => [],
+      runExperts: async () => ({ findings: [], lensTelemetry: [], failed: [] }),
+    } as never,
     state,
   );
   assert.equal(state.reviewDepth?.depth, "base");
@@ -299,10 +323,14 @@ test("unknown changed paths do not narrow the panel (BOOP-329)", async () => {
     runStatsDraft: { diffFiles: 2, diffInsertions: 30, diffDeletions: 10 },
     selectionDegradedReason: "git could not diff any candidate range",
   };
-  await REVIEW_SUB_STAGES.find((s) => s.id === "plan")!.run(
+  await REVIEW_SUB_STAGES.find((s) => s.id === "packet-dispatch")!.run(
     ctx,
     deps as never,
-    { classify: async () => ({ type: "feature", confidence: "high" }) } as never,
+    {
+      classify: async () => ({ type: "feature", confidence: "high" }),
+      pickExperts: () => [],
+      runExperts: async () => ({ findings: [], lensTelemetry: [], failed: [] }),
+    } as never,
     state,
   );
   assert.equal(state.reviewDepth?.depth, "base");

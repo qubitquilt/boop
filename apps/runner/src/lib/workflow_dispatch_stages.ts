@@ -19,7 +19,12 @@ import {
 } from "./decisions/new.ts";
 import { isDecisionEnabled } from "./decisions/policy.ts";
 import { readDiffFingerprint } from "./classify.ts";
-import { depthExpertBudget } from "./review_depth.ts";
+import {
+  capDepth,
+  depthExpertBudget,
+  isRiskyPath,
+  selectReviewDepth,
+} from "./review_depth.ts";
 import { scopeDepsFrom, scopeForRun } from "./diff_scope.ts";
 import {
   chunkOptionsFromEnv,
@@ -32,6 +37,7 @@ import {
 import { mergeChunkOutcomes, type ChunkOutcome } from "./chunk_merge.ts";
 import {
   FLAG_CHUNKING,
+  FLAG_REVIEW_DEPTH,
   isEnabled,
 } from "./flags.ts";
 import type {
@@ -168,6 +174,89 @@ function capPanelAtQuota(deps: Deps, names: string[]): string[] {
   return capped;
 }
 
+/**
+ * selectReviewDepthForRun picks the depth tier the run is reviewed
+ * at (BOOP-329).
+ *
+ * The depth is a budget on the panel, so it is chosen where the panel
+ * is budgeted: the fallback's skill dispatch. The planned path does
+ * not read it — a plan's packets are bounded by the tier's packet
+ * ceiling — so a run that produced a plan carries no depth tier.
+ *
+ * The signals are the size of the change set and whether it
+ * touches a risky path. The tier the tenant's plan buys caps the
+ * choice: a plan that buys Base never runs an Apex review.
+ *
+ * Fail-soft: with the flag off, or with nothing to measure, the
+ * run carries no tier and the dispatch panel is unchanged.
+ */
+function selectReviewDepthForRun(ctx: Ctx, deps: Deps, state: State): void {
+  if (!isEnabled(ctx.featureFlags ?? {}, FLAG_REVIEW_DEPTH)) return;
+  const draft = state.runStatsDraft ?? {};
+  // The risk floor reads every changed file, not only the ones the
+  // selector kept: a migration or a key file is often excluded
+  // from the review, and it is exactly the file that must raise
+  // the floor.
+  const changedPaths = (state.selection?.decisions ?? []).map((d) => d.path);
+  // The raw figures, not a coalesced zero: a measurement that was
+  // never taken must not read as a small change set.
+  const files = draft.diffFiles;
+  const insertions = draft.diffInsertions;
+  const deletions = draft.diffDeletions;
+  // A tier is a decision about a change set somebody measured. A
+  // half-measured change set has no size to act on, and an
+  // unmeasured diff is not a small diff: it would be pinned at the
+  // shallowest tier and its panel cut to two lenses.
+  if (files === undefined || insertions === undefined || deletions === undefined) {
+    deps.log("classify", "review depth not selected: the change set was not measured", {
+      files: files ?? null,
+      changed_lines:
+        insertions === undefined || deletions === undefined
+          ? null
+          : insertions + deletions,
+      paths: changedPaths.length,
+    });
+    return;
+  }
+  const changedLines = insertions + deletions;
+  if (files === 0 && changedLines === 0) {
+    deps.log("classify", "review depth not selected: the diff is empty", {
+      files,
+      changed_lines: changedLines,
+      paths: changedPaths.length,
+    });
+    return;
+  }
+  // The changed paths are a separate matter. When the selector
+  // soft-failed, the size is still measured — the diff shape came
+  // from the fetch stage — so the tier is chosen from the size.
+  // The risk floor cannot be evaluated without the paths, and a
+  // floor that might have raised the tier must not quietly narrow
+  // the panel: the tier is recorded, but the panel budget is not
+  // applied. The reason says so.
+  const pathsKnown = changedPaths.length > 0;
+  const riskyPath = pathsKnown ? changedPaths.find((p) => isRiskyPath(p)) : undefined;
+  const choice = selectReviewDepth({ files, changedLines, risky: Boolean(riskyPath) });
+  const depth = capDepth(choice.depth, ctx.reviewMaxDepth);
+  const sizeReason = pathsKnown
+    ? choice.reason
+    : `${choice.reason}; the changed paths are unknown, so the risk floor did not apply`;
+  const reason =
+    depth === choice.depth
+      ? sizeReason
+      : `${sizeReason}; capped at ${depth} by the tenant's plan`;
+  state.reviewDepth = { depth, reason, panelNarrowed: pathsKnown };
+  state.runStatsDraft = { ...(state.runStatsDraft ?? {}), reviewDepth: depth };
+  deps.log("classify", "review depth selected", {
+    depth,
+    files,
+    changed_lines: changedLines,
+    risky_path: riskyPath ?? null,
+    paths_known: pathsKnown,
+    reason,
+  });
+}
+
 function capPanelAtReviewDepth(deps: Deps, state: State, names: string[]): string[] {
   // BOOP-329: the depth tier's own budget. The tier quota says
   // how many lenses a tenant may pay for; the depth says how many
@@ -255,6 +344,9 @@ export async function skillDispatchSubStage(ctx: Ctx, deps: Deps, overrides: Ove
   // a complexity decision narrow the ceiling with no second pass to
   // apply it.
   names = capPanelAtQuota(deps, names);
+  // BOOP-329: the depth tier is this panel's own budget, so it is
+  // picked here, where the budget is spent.
+  selectReviewDepthForRun(ctx, deps, state);
   names = capPanelAtReviewDepth(deps, state, names);
   if (names.length === 0) {
     failEmptyDispatch(deps, state);
