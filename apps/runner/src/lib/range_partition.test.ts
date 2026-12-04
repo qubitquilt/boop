@@ -442,6 +442,60 @@ test("the stage rejects a plan that leaves a range unassigned", async () => {
   assert.equal(result.plan?.coverage.complete, false);
 });
 
+test("the plan's reason names both causes when both are present", async () => {
+  // Two different reasons a range can go unassigned: a card that owns
+  // the path but resolves no concern bundle, and a path no card owns.
+  // When both happen the reason has to name both, or an operator fixes
+  // one cause and finds the other waiting.
+  const hunks = [
+    "diff --git a/src/a.ts b/src/a.ts",
+    "--- a/src/a.ts",
+    "+++ b/src/a.ts",
+    "@@ -0,0 +1,10 @@",
+    "+one",
+    "diff --git a/src/b.ts b/src/b.ts",
+    "--- a/src/b.ts",
+    "+++ b/src/b.ts",
+    "@@ -0,0 +5,8 @@",
+    "+two",
+    "diff --git a/src/c.ts b/src/c.ts",
+    "--- a/src/c.ts",
+    "+++ b/src/c.ts",
+    "@@ -0,0 +2,3 @@",
+    "+three",
+    "",
+  ].join("\n");
+  const { deps } = makeDeps(hunks);
+  const ctx = {
+    repoDir: "/repo",
+    scope: {
+      range: "base...head",
+      changedFiles: ["src/a.ts", "src/b.ts", "src/c.ts"],
+      crossChecked: false,
+    },
+  } as unknown as Ctx;
+  const state: State = {
+    // "a" is an api contract with its always-on bundle: it is covered.
+    contractCards: [
+      card("a", "api", ["src/a.ts"]),
+      // "b" is an ops contract, which has no always-on bundle, and
+      // the assignment named none: its ranges resolve to no concern.
+      card("b", "ops", ["src/b.ts"]),
+    ],
+    contractAssignments: [
+      assignment("a", "api", ["maintainability"]),
+      assignment("b", "ops", []),
+    ],
+  };
+
+  const result = await rangePartitionSubStage(ctx, deps, {}, state);
+  assert.ok(result);
+  assert.equal(result.ok, false);
+  assert.match(result.reason, /resolved no concern bundle/);
+  assert.match(result.reason, /no contract owns/);
+  assert.equal(result.plan?.coverage.complete, false);
+});
+
 test("the stage with no scope produces no plan", async () => {
   const { deps, logs } = makeDeps(TWO_FILE_HUNKS);
   const result = await rangePartitionSubStage(

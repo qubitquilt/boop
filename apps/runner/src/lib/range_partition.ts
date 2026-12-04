@@ -241,12 +241,20 @@ export function partitionRanges(
       }
     }
 
+    // The two causes can happen together: a range whose path no card
+    // owns, and a range whose owning card resolved no bundle. When
+    // both are present the reason has to name both, or an operator
+    // fixes one cause and finds the other waiting.
+    const ownershipUnassigned = unassigned - emptyBundleUnassigned;
+
     const reason =
       doubleAssigned > 0
         ? `the plan assigned ${doubleAssigned} changed range(s) to more than one packet`
-        : emptyBundleUnassigned > 0
-          ? `the plan has ${emptyBundleUnassigned} changed range(s) whose contract(s) resolved no concern bundle`
-          : `the plan left ${unassigned} changed range(s) unassigned`;
+        : emptyBundleUnassigned > 0 && ownershipUnassigned > 0
+          ? `the plan has ${emptyBundleUnassigned} changed range(s) whose contract(s) resolved no concern bundle and ${ownershipUnassigned} changed range(s) no contract owns`
+          : emptyBundleUnassigned > 0
+            ? `the plan has ${emptyBundleUnassigned} changed range(s) whose contract(s) resolved no concern bundle`
+            : `the plan left ${unassigned} changed range(s) unassigned`;
     return {
       ok: false,
       plan,
