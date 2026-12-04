@@ -3,6 +3,11 @@ import {
   runExperts,
 } from "./experts.ts";
 import {
+  dispatchPackets,
+  packetLensName,
+  type PacketDispatchResult,
+} from "./packet_reader.ts";
+import {
   SKILLS,
   configureDispatchCeiling,
   dispatchCeiling,
@@ -35,6 +40,7 @@ import type {
   Finding,
   LensTelemetry,
   Overrides,
+  Plan,
   State,
   ExpertShared,
 } from "../types.ts";
@@ -298,6 +304,46 @@ export async function dispatchSubStage(ctx: Ctx, deps: Deps, overrides: Override
     lensRows: lensTelemetry.length,
     failed_experts: expertFailed.length,
   });
+}
+
+/**
+ * packetDispatchSubStage runs a plan's packets.
+ *
+ * The stage is NOT on the review's path yet: it is in neither the
+ * compiled stage table (workflow.ts) nor the workflow definition
+ * (workflows/pr-review.yaml), for the same reason the survey, the
+ * assignment and the partition are not — a stage in that table runs
+ * on every review, and this one costs a model call per packet. The
+ * cutover (#1377) puts it there.
+ *
+ * The stage writes the pipeline's own fields — the findings, the
+ * telemetry, the failed packets — so the rest of the pipeline reads
+ * a packet run the way it reads an expert run. The packets' answers
+ * (the verdict, the ranges read, the unverified concerns, the
+ * non-issues) ride on `state.packetResults` for the orchestrator
+ * (#1375).
+ */
+export async function packetDispatchSubStage(
+  ctx: Ctx,
+  deps: Deps,
+  overrides: Overrides,
+  state: State,
+  plan: Plan,
+): Promise<PacketDispatchResult> {
+  const run = overrides.runPackets || dispatchPackets;
+  const cards = state.contractCards ?? [];
+  const result = await run(ctx, deps, plan, cards);
+  state.findings = result.findings;
+  state.lensTelemetry = result.telemetry;
+  state.failedExperts = result.failed.map((f) => ({ name: f.name, err: f.err }));
+  state.dispatchedExperts = plan.packets.map((p) => packetLensName(p.index));
+  state.packetResults = result.packets;
+  deps.log("dispatch", "the packets answered", {
+    packets: result.packets.length,
+    findings: result.findings.length,
+    failed_experts: result.failed.length,
+  });
+  return result;
 }
 
 // ctxWithAdjudications returns the ctx copy the expert prompt builder

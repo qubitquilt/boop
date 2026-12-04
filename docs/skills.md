@@ -475,6 +475,50 @@ carries none. Like the survey and the assignment it consumes, the
 partition is not on the review's path yet — the cutover is a later
 ticket.
 
+**The packet reader (BOOP-1374).**
+[`packet_reader.ts`](../apps/runner/src/lib/packet_reader.ts) is the
+packet: the prompt one packet carries, the model call it makes, and
+the answer it parses. The prompt carries the shared review contract,
+the bundle's skill bodies, the per-language rule layer, the contract
+cards, the packet's own question, and **only its own ranges**. The
+`git_diff` tool is scoped to those ranges too, so a packet cannot
+read the rest of the change set.
+
+The answer keeps the `Finding` shape **unchanged** — the kill filter,
+the line anchor, the pre-existing gate, the scope validator, the
+narrator, the summary reconciler and the dashboard all read it — and
+adds four things around it:
+
+- a **verdict**: `clear`, `concerns`, or `incomplete`
+  (the vocabulary is defined once in
+  [`PACKET_VERDICTS`](../apps/runner/src/lib/packet_reader.ts), and
+  the prompt renders it from that array, so a verdict added there
+  reaches the model and the parser together).
+- the **ranges read**: the packet's own ranges it says it read. A
+  range it was never given is dropped.
+- the **unverified concerns**: a typed list. Each entry names a kind
+  (`missing-context`, `unreadable`, `outside-scope`, `external-fact`,
+  `unclear-intent` — the vocabulary is defined once in
+  [`UNVERIFIED_KINDS`](../apps/runner/src/lib/packet_reader.ts)
+  and the prompt renders from that array), the question the packet
+  could not answer, and
+  what would answer it. The kind is what makes the concern routable:
+  the orchestrator turns each entry into a bounded follow-up packet.
+- the **non-issues**: the checks the packet ran and deliberately did
+  not flag.
+
+Two rules shape the dispatch. The packets go through the **existing
+expert pool** unchanged — the bounded concurrency, the crash-resume
+snapshot, the budget-aware per-call ceiling and the telemetry all
+carry over, and there is no second pool. And a **malformed answer is
+an empty result, not a failed run**: a packet that cannot be parsed
+leaves one missing contribution and an explicit reason, and the other
+packets' answers stand.
+
+Like the survey, the assignment and the partition it consumes, the
+packet reader is not on the review's path yet — the cutover is a later
+ticket.
+
 **The receiver's side.** The receiver seeds two tables at boot from
 `bundle_seed.json`: `concern_bundles` (the bundle, its question
 kind, its contract kinds, and its always-on flag) and
