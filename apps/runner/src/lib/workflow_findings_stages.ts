@@ -21,6 +21,7 @@ import {
   type PriorFindingInput,
 } from "./prior_findings.ts";
 import { detectTestGapClusters, killFilter } from "./kill_filter.ts";
+import { runAnswerOrchestrator } from "./answer_orchestrator.ts";
 import { gatePreExistingFindings, reportIdlessFindings } from "./preexisting.ts";
 import { readRepoFileText } from "./line_anchor.ts";
 import { assertSafeRef, assertSafeSha } from "./security.ts";
@@ -55,7 +56,9 @@ import type {
   Finding,
   FindingVerdict,
   LensTelemetry,
+  OrchestratorResult,
   Overrides,
+  Plan,
   State,
 } from "../types.ts";
 
@@ -72,6 +75,49 @@ export async function gatherSubStage(_ctx: Ctx, deps: Deps, overrides: Overrides
   deps.log("gather", "de-duplicated findings", {
     count: (state.findings || []).length,
   });
+}
+
+/**
+ * orchestratorSubStage adjudicates the packets' answers (BOOP-1375).
+ *
+ * The packets answer; this stage reads the answers. One call takes the
+ * plan and every packet's answer and returns the review's decisions:
+ * the deduped findings, the inline set, the summary set, the dropped
+ * set (each drop with a reason), the bounded follow-up packets, and the
+ * contracts no packet answered.
+ *
+ * The stage is NOT on the review's path yet: it is in neither the
+ * compiled stage table (workflow.ts) nor the workflow definition
+ * (workflows/pr-review.yaml), for the same reason the packet dispatch
+ * is not — the cutover (#1377) puts it there.
+ *
+ * The orchestrator FEEDS the mechanical kill filter; it does not replace
+ * it. The findings it kept become the pipeline's findings, and the
+ * kill-filter sub-stage gates them exactly as it gates the expert
+ * panel's findings: the orchestrator never drops a finding for having
+ * no path:line or a short body.
+ */
+export async function orchestratorSubStage(
+  ctx: Ctx,
+  deps: Deps,
+  overrides: Overrides,
+  state: State,
+  plan: Plan,
+): Promise<OrchestratorResult> {
+  const run = overrides.runAnswerOrchestrator || runAnswerOrchestrator;
+  const result = await run(ctx, deps, plan, state.packetResults || []);
+  state.orchestrator = result;
+  state.findings = result.findings;
+  deps.log("orchestrator", "the packets' answers were adjudicated", {
+    findings: result.findings.length,
+    inline: result.inline.length,
+    summary: result.summary.length,
+    dropped: result.dropped.length,
+    follow_ups: result.followUps.length,
+    uncovered_contracts: result.uncoveredContracts.length,
+    degraded: result.degraded,
+  });
+  return result;
 }
 
 

@@ -310,3 +310,37 @@ export function bundleSkills(name: string): string[] {
   const bundle = BUNDLES[name];
   return bundle ? [...bundle.skills].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)) : [];
 }
+
+/**
+ * DEFAULT_BUNDLE_QUESTION is the question a packet with no concern
+ * bundle answers.
+ *
+ * The runner does not invent a concern: a packet with no bundle asks
+ * the generic review question. The packet's prompt and the
+ * orchestrator's judgment both read it, so the two cannot drift on
+ * what an unnamed bundle is asking.
+ */
+export const DEFAULT_BUNDLE_QUESTION =
+  "Review the contracts and the changed ranges for defects.";
+
+/**
+ * bundleQuestion is the question a concern bundle answers.
+ *
+ * The catalog's `questionKind` names the kind of question; the
+ * description says it in words. Both travel together: a packet asks
+ * the question, and the orchestrator (#1375) judges a finding against
+ * it. One spelling, so the packet's prompt and the orchestrator's
+ * decision state cannot disagree about what was asked.
+ *
+ * Null when the catalog has no such bundle: the caller decides what to
+ * ask then, and the runner never guesses a concern.
+ */
+export function bundleQuestion(name: string): string | null {
+  const bundle = BUNDLES[name];
+  if (!bundle) return null;
+  return [
+    bundle.description,
+    "",
+    `The concern bundle \`${name}\` answers this question (question kind: \`${bundle.questionKind}\`).`,
+  ].join("\n");
+}

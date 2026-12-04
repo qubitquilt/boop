@@ -426,9 +426,11 @@ a bundle edit without a regeneration fails CI.
 [`registry.ts`](../apps/runner/src/lib/experts/registry.ts) exposes
 the catalog: `BUNDLES`, `BUNDLE_NAMES`,
 `bundlesForContractKind(kind)`, `alwaysOnBundlesForContractKind(kind)`,
-and `bundleSkills(name)`. The dispatch itself is unchanged — the
-classifier still ranks the flat menu and the tier ceiling still caps
-the panel.
+`bundleSkills(name)`, and `bundleQuestion(name)` — the question a
+bundle answers, read by the packet's prompt and by the orchestrator's
+judgment alike, so the two cannot ask different things. The dispatch
+itself is unchanged — the classifier still ranks the flat menu and the
+tier ceiling still caps the panel.
 
 **The assignment (BOOP-1372).**
 [`bundle_assignment.ts`](../apps/runner/src/lib/bundle_assignment.ts)
@@ -518,6 +520,61 @@ packets' answers stand.
 Like the survey, the assignment and the partition it consumes, the
 packet reader is not on the review's path yet — the cutover is a later
 ticket.
+
+**The answer orchestrator (BOOP-1375).**
+[`answer_orchestrator.ts`](../apps/runner/src/lib/answer_orchestrator.ts)
+is the reader of the answers: **one call** that takes the plan and every
+packet's answer and returns the review's decisions. It de-duplicates the
+findings two packets reported about the same contract, ranks them,
+decides which become line-specific comments and which stay in the
+summary, records the reason for every drop, turns each unverified
+concern into a bounded follow-up packet, and names the contract no
+packet answered.
+
+The result carries six things: the deduped findings, the inline set,
+the summary set, the dropped set (each drop with a reason), the
+follow-up packets, and the uncovered contracts. Beside them rides one
+decision per finding, carrying the **question** the finding was judged
+against — the concern bundle's question, read from the catalog through
+the registry's one owner (`bundleQuestion`). That is the question the
+decision API asks a finding in a later ticket.
+
+The asymmetry the repo already states governs here: keeping a wrong
+comment costs the author a few seconds, dropping a right one destroys a
+finding silently. So:
+
+- A finding the orchestrator could not judge is **kept**. An answer
+  that named no finding, a verdict outside the vocabulary, and a
+  rejection that carried no reason all leave the finding in the summary
+  with a recorded reason.
+- Every drop carries a **reason**. A drop without one is not a drop.
+- The **verdict vocabulary is the validator's**, unchanged: `confirmed`,
+  `rejected`, `revised`, read from their one owner
+  (`validate.ts`'s `VERDICT_CRITERIA`). The orchestrator does not
+  invent a parallel vocabulary — a rejection means the same thing
+  wherever it happens. The placement (inline or summary) is the
+  review's own, not a verdict.
+- The adjudication reads the **ground truth** (`evidence.ts`): the code
+  at the claimed line, its imports, the identifier mentions, the
+  dependents. The shared criteria judge a finding against "the diff or
+  ground truth", so a rejection has something to stand on. The pack is
+  bounded by its own budget, and a finding with no pack is judged on
+  its claim alone — where uncertainty is not a rejection.
+- The **mechanical kill filter still runs**. The orchestrator feeds it;
+  it does not replace it. Nothing here drops a finding for having no
+  path:line or a short body — that gate is `kill_filter.ts`'s.
+- The stage is **fail-open**. A failed call, a malformed answer, and a
+  missing answer all still yield a usable review: the findings you
+  have, the follow-ups, and the coverage report.
+
+Two packets that touched the same contract can raise the same unverified
+concern, so each concern becomes **at most one** follow-up packet (the
+repeat rides on it as `merged`), and the number of follow-ups is
+capped — a follow-up is a whole extra review pass.
+
+Like the survey, the assignment, the partition and the packet reader it
+consumes, the orchestrator is not on the review's path yet — the cutover
+is a later ticket.
 
 **The receiver's side.** The receiver seeds two tables at boot from
 `bundle_seed.json`: `concern_bundles` (the bundle, its question
