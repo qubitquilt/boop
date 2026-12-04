@@ -9,6 +9,7 @@ import {
   checklistUpdatesForStage,
 } from "./workflow.ts";
 import { configureDispatchCeiling } from "./experts/registry.ts";
+import { createReadCoverage } from "./reading_coverage.ts";
 import { renderChunkCoverage } from "./chunking.ts";
 import { pickModel } from "./agents_config.ts";
 import { makeArtifactRecorder } from "../../scripts/artifact-octokit.ts";
@@ -523,7 +524,7 @@ test("narrate emits the reading-coverage nudge once (BOOP-308)", async () => {
       reviewedPaths: ["src/app.ts"],
       excludedDecisions: [],
     },
-    readCoverage: { readFiles: new Set<string>(), readAll: false },
+    readCoverage: createReadCoverage(),
   };
   const stage = REVIEW_SUB_STAGES.find((s) => s.id === "narrate")!;
   await stage.run(

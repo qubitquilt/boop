@@ -1289,6 +1289,13 @@ export type State = {
   // when the plan was produced.
   planFallback?: import("./lib/plan_fallback.ts").PlanFallback;
 
+  // BOOP-1379: the coverage the review publishes. Computed once per
+  // run, at narrate time, from the tracker's units and the fallback
+  // record. It rides the narrator prompt as a coverage gap, and the
+  // summary stage publishes it as the runner-owned "Review coverage"
+  // section. Absent when the run never reached the narrate stage.
+  coverageReport?: import("./lib/reading_coverage.ts").CoverageReport;
+
   // PR grounding narrative (BOOP-PR-META). Populated by the
   // pr-narrative sub-stage: the narrative text plus the head
   // SHA it was authored/amended against. When authoredAgainstSha

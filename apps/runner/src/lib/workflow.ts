@@ -828,7 +828,7 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     id: "narrate",
     statusStage: null,
     description:
-      "Produce the cohesive summary + inline-comment set from the (possibly re-reviewed) findings. The output shape is identical to the single-LLM-call path so the downstream summary + inlines stages are unaffected. BOOP-361: the reconciliation pass receives the scope's changed-file set (ctx.scope.changedFiles) and moves any finding whose path sits outside it out of the Findings table into the tier-less Adjacent observations section, so tiering never outranks relevance.",
+      "Produce the cohesive summary + inline-comment set from the (possibly re-reviewed) findings. The output shape is identical to the single-LLM-call path so the downstream summary + inlines stages are unaffected. BOOP-361: the reconciliation pass receives the scope's changed-file set (ctx.scope.changedFiles) and moves any finding whose path sits outside it out of the Findings table into the tier-less Adjacent observations section, so tiering never outranks relevance. BOOP-1379: the stage also computes the run's coverage report once (the units that ran, the changed ranges no unit read, the concerns no unit could settle) and rides it on the prompt as a coverage gap; the summary stage publishes it as the runner-owned Review coverage section.",
     input: "state.findings, ctx, /work/repo",
     output: "state.review = { summary, inlineComments, confidence, telemetry }",
     idempotent: false,

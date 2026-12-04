@@ -21,6 +21,7 @@ import { REVIEW_SUB_STAGES } from "./workflow.ts";
 import { configureResolvedBundles } from "./experts/registry.ts";
 import { reviewDispatchSubStage } from "./workflow_dispatch_stages.ts";
 import { summaryStage } from "./workflow_macro_stages.ts";
+import { createReadCoverage } from "./reading_coverage.ts";
 import {
   fakeOctokit,
   PLAN_ASSIGNMENT,
@@ -186,4 +187,50 @@ test("an eligible bundle keeps the plan on its path", async () => {
   assert.ok(state.plan, "the plan stage wrote a plan");
   assert.equal(state.planFallback, undefined, "a produced plan records no fallback");
   assert.deepEqual(state.plan.packets[0]!.bundles, ["performance"]);
+});
+
+test("the dispatch stage records units on the coverage tracker", async () => {
+  configureResolvedBundles(
+    JSON.stringify({
+      tenant_id: "acme",
+      plan: "solo",
+      quota: 3,
+      bundles: [{ name: "performance", eligible_skills: ["performance-lens"] }],
+      always_on: [],
+    }),
+  );
+  const state: State = {
+    providerApiKey: "fake",
+    contractCards: [PLAN_CARD],
+    contractAssignments: [PLAN_ASSIGNMENT],
+    readCoverage: createReadCoverage(),
+  };
+
+  await planStage().run(
+    scopedCtx(),
+    planPathDeps() as never,
+    {} as never,
+    state,
+  );
+
+  await reviewDispatchSubStage(
+    planPathCtx(),
+    planPathDeps() as never,
+    {} as never,
+    state,
+  );
+
+  assert.ok(
+    state.readCoverage,
+    "the coverage tracker is present",
+  );
+  assert.equal(
+    state.readCoverage!.units.size,
+    1,
+    "the dispatch recorded the plan's one packet as a unit",
+  );
+  const unit = state.readCoverage!.units.get("0");
+  assert.ok(unit, "the unit at index 0 was recorded");
+  assert.equal(unit!.bundle, "performance", "the unit carries the concern bundle");
+  assert.equal(unit!.owned.length, 1, "the unit owns its changed range");
 });

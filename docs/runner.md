@@ -80,6 +80,15 @@ fallback ran. The plan stage names `"assignment"` as the step that
 could not produce a plan: with no eligible bundle there is nothing to
 assign, whatever the partition would have built.
 
+**The published coverage (BOOP-1379).** The review publishes the
+coverage it claims. The **Review coverage** section names the units
+that ran, the question each one answered, the changed ranges no unit
+read, and every concern no unit could settle. A review whose plan
+fell back says so in the same section, so the report never implies the
+plan covered the change. The report is computed once per run, rides the
+narrate prompt as a coverage gap, never blocks a post, and cannot fire
+twice. See [Published coverage (BOOP-1379)](#published-coverage-boop-1379).
+
 `checkpoint` (BOOP-301) is the fail-closed re-review scope gate.
 It narrows the diff to `previousHead...head` only when the prior
 head is an ancestor of the new head and differs from it, the base
@@ -863,6 +872,53 @@ coverage. It never blocks a post, and it cannot fire twice in a run.
 `lib/reading_coverage.ts` holds the pure tracker and renderer; the
 tool instrumentation lives in `lib/tools.ts`.
 
+### Published coverage (BOOP-1379)
+
+The reading tracker tracks paths. The review's coverage is a claim
+about ranges and units, so the tracker grew a second notion on top of
+the first: the plan's packets are recorded as **units**, each with the
+concern bundle it answered, the changed ranges it owned, the ranges it
+read, and the concerns it could not settle. `lib/reading_coverage.ts`
+owns both notions.
+
+The **coverage report** is computed once per run, at narrate time. It
+names four facts:
+
+- the units that ran, and the question each one answered (read from
+  the registry's one owner, so the report and the packet's prompt ask
+  the same thing);
+- the changed ranges no unit read;
+- every concern no unit could settle;
+- whether the plan fell back.
+
+A unit's read set follows the packet's own contract. `ranges_read`
+lists the ranges the packet actually read, and a verdict of `clear` or
+`concerns` means the scope was reviewed — so a unit that judged its
+scope and raised no concern about it read the scope it owned. A unit
+that answered `incomplete`, or that raised an unverified concern, has
+read only what it declared: the gap is the point.
+
+The report rides the narrate prompt as a coverage gap, so the TL;DR
+leads with what the review could not cover. It never blocks a post, and
+it cannot fire twice: the report is computed once and kept on the
+state, and the summary stage's section is appended once.
+
+The **Review coverage** section is runner-owned: every line is a fact
+the run computed, never a narrator claim. `lib/summary_reconcile.ts`
+owns the section (heading, placement, the once-only append) the way it
+owns the other runner-owned sections. Two gates leave it alone, for the
+same reason they leave **Also flagged (not inlined)** alone: the
+inline-only placement check does not strip its ranges (they are scope
+statements, not references to a finding's anchor), and the summary lint
+does not rewrite its words (a concern's question is the packet's own
+prose, and the orphan-id repair is for narrator text).
+
+**What the report does not claim.** The changed ranges are the ones git
+reports: `git diff --unified=0` gives no range for a pure deletion or a
+deleted file, so those lines are in nobody's scope while the plan's own
+coverage reads "complete". The report says so in the summary rather
+than letting the reader assume a coverage the plan cannot prove.
+
 ### Repository context (BOOP-306)
 
 The `repo-context` sub-stage reads the repository's `AGENTS.md`
@@ -1214,7 +1270,7 @@ apps/runner/
 │       ├── selection.ts            # BOOP-297 pure file selector + glob matcher + renderers (scope block, coverage footer, preview table)
 │       ├── selection_rules.ts      # BOOP-297 built-in gate lists (defaults, secrets, extensions) + .boop/review.yaml loader
 │       ├── selection_collect.ts    # BOOP-297 git collector + runSelection (the entry point the stage and --preview share)
-│       ├── reading_coverage.ts     # BOOP-308 per-run read tracker + one-time coverage nudge (generated files exempt)
+│       ├── reading_coverage.ts     # BOOP-308 per-run read tracker + one-time coverage nudge (generated files exempt); BOOP-1379 the units and the published coverage report
 │       ├── chunking.ts             # BOOP-300 pure chunk planner (file/line budgets) + the chunk scope + coverage renderers
 │       ├── chunk_merge.ts          # BOOP-300 pure conservative merge reducer (union, worst-wins, failed chunks reported)
 │       ├── model_routing.ts        # BOOP-309 pure diff-size router (the size bands, the band match, the routing lens row)
@@ -1271,7 +1327,7 @@ apps/runner/
 │       ├── validate.ts             # findings validator: mechanical + LLM challenge, per-finding verdicts
 │       ├── adversary.ts            # BOOP-317 independent skeptical pass (drop/downgrade, fail-open)
 │       ├── adversary_traps.ts      # BOOP-380 the pass's additive half: bounded hidden-trap generation, dedupe, fail-open
-│       ├── summary_reconcile.ts    # summary Findings-table reconciler
+│       ├── summary_reconcile.ts    # summary Findings-table reconciler + the runner-owned sections (Adjacent, Non-Issues, Also flagged, Review coverage)
 │       ├── summary_lint.ts         # BOOP-83 pre-post summary lint (empty husks, orphan ids, broken tables)
 │       ├── agents_config.ts        # per-stage model/temperature (agents.yaml + BOOP_AGENT_* + BOOP_MODELS_JSON)
 │       ├── persona_inline.ts       # persona rendering for the narrator prompt
@@ -1649,7 +1705,8 @@ feature flag, skipped with one log line when the flag is off.
                                                      ← status: review
 5.  summary — post the summary comment (confidence + verdict badges,
     findings table (joined ID+tier badges), collapsed Non-Issues,
-    boop-head-sha / boop-review-id dedup markers, artifacts block)
+    the Review coverage section, boop-head-sha / boop-review-id dedup
+    markers, artifacts block)
 6.  inlines — post line-pinned review comments (boop-inline dedup)
 7.  fix — auto_fix flag only: fixer loop + one commit + fix summary
     (BOOP-157/BOOP-160/BOOP-161); silence when nothing is fixable
@@ -2933,9 +2990,12 @@ unreferenced `path:line` mentions against the computed inline key
 set. BOOP-82: the runner-owned **Also flagged (not inlined)** section
 is exempt — every row there is a canonical finding with deliberately
 no inline comment, and its Location cell is the finding's real anchor.
-The exemption runs from that section's heading (one shared spelling,
-exported from `summary_reconcile.ts`) to the next `##` heading, and
-never touches narrator prose. The posted body carries confidence +
+BOOP-1379: the runner-owned **Review coverage** section is exempt the
+same way — its ranges are scope statements about what the review read,
+not references to a finding's anchor. The exemption runs from those
+sections' headings (one shared spelling, exported from
+`summary_reconcile.ts`) to the next `##` heading, and never touches
+narrator prose. The posted body carries confidence +
 verdict badge images and
 the `<!-- boop-head-sha: … -->` + `<!-- boop-review-id: … -->`
 markers; `findExistingSummaryCommentID` matches those to update (not
