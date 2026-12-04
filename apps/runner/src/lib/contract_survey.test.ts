@@ -127,6 +127,10 @@ function makeDeps(callOpenRouter: unknown, opts: { withTools?: boolean } = {}) {
   };
 }
 
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return v !== null && typeof v === "object" && !Array.isArray(v);
+}
+
 const GOOD_REPLY = JSON.stringify({
   contracts: [
     {
@@ -180,15 +184,15 @@ test("the example card's kind comes from the live vocabulary", () => {
   assert.ok(fenced, "the prompt carries one JSON example");
   const parsed = JSON.parse(fenced[1]!) as unknown;
   assert.ok(
-    parsed !== null && typeof parsed === "object" && !Array.isArray(parsed),
-    "the example is one JSON object",
+    isRecord(parsed),
+    `the example is one JSON object, got ${typeof parsed}`,
   );
   const contracts = (parsed as { contracts?: unknown }).contracts;
   assert.ok(Array.isArray(contracts) && contracts.length > 0);
   const card = contracts[0] as unknown;
   assert.ok(
-    card !== null && typeof card === "object" && !Array.isArray(card),
-    "the example holds one card",
+    isRecord(card),
+    `the example holds one card, got ${typeof card}`,
   );
   const kind = (card as { kind?: unknown }).kind;
   assert.ok(typeof kind === "string", "the example card names a kind");
