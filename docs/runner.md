@@ -807,6 +807,24 @@ agent's role, output schema, or review rules. A missing or unreadable
 file is a no-op — this stage never fails a review. See
 [skills.md](./skills.md#repository-context-boop-306).
 
+The skill files are found with a **bounded** query:
+`git ls-files -z -- ':(glob,icase)**/SKILL.md'
+':(glob,icase).boop/skills/*.md'`. The listing is one path per
+tracked file when git is asked for everything, and on a monorepo that
+listing overflows the exec buffer: the run loaded zero repo skills
+while the review still read as complete coverage (2026-12-04 retro,
+R2: higharc/product#27550, 52,000 tracked files, 51 `SKILL.md`
+files, 0 discovered). The pathspecs make the output scale with the
+number of skill files instead of the size of the repository, and the
+in-process matcher stays the authority on what counts as a skill
+file.
+
+A **lost** skill file is a degradation, not a log line (#1405).
+When the discovery query fails, or when a listed file cannot be
+read, the local final summary prints a `Repo skills` row naming the
+loss and the coverage reads `degraded`. A repository that ships no
+skill files at all loses nothing and is not a degradation.
+
 ### CI artifacts (BOOP-307)
 
 When `BOOP_CI_ARTIFACT_PATH` names a repo-relative file (forwarded by

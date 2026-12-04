@@ -5,18 +5,35 @@
 //   - a repo skill file is honored,
 //   - a missing file is a no-op,
 //   - the block's containment header says untrusted data, not instructions.
+//
+// #1405 pins the discovery query:
+//   - git is asked for the skill paths, not for the whole repository,
+//   - a repository whose file listing exceeds the old exec buffer
+//     still has its repo skills discovered,
+//   - the bounded query selects exactly the declared globs, checked
+//     against the real git binary.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFile as execFileCb } from "node:child_process";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
 
 import {
   AGENTS_MAX_CHARS,
   REPO_CONTEXT_MAX_SKILLS,
+  REPO_SKILL_GLOBS,
+  REPO_SKILL_PATHSPECS,
   loadRepoContext,
   renderRepoContextBlock,
   repoContextUntrustedText,
 } from "./repo_context.ts";
+import { matchGlobs } from "./selection.ts";
 import { untrustedDelimiters } from "./prompt_parts.ts";
+
+const execFile = promisify(execFileCb);
 
 // pairFor picks the block's pair the way the production caller does:
 // against the inventory the renderer carries, paths included.
@@ -35,12 +52,56 @@ function fakeFs(files: Record<string, string>) {
   };
 }
 
+// The listing is NUL-separated: the discovery query asks git for `-z`,
+// which never quotes a path.
 function fakeGit(paths: string[]) {
   return async () => ({
-    stdout: paths.join("\n"),
+    stdout: paths.length > 0 ? `${paths.join("\0")}\0` : "",
     stderr: "",
     exitCode: 0,
   });
+}
+
+/**
+ * The exec buffer the old whole-repo query ran into. The discovery
+ * query is bounded, so a listing this size can never reach it.
+ */
+const OLD_LISTING_CAP = 4 * 1024 * 1024;
+
+/**
+ * A git fake that answers the way git answers the discovery
+ * pathspecs: it prints only the paths the query selects, and it
+ * enforces the exec buffer the way node's execFile does, so a
+ * listing that does not fit throws instead of resolving.
+ *
+ * The fake selects with the in-process matcher — its model of what
+ * git's pathspecs select. The real-git test below pins that model
+ * against git itself, so the two cannot drift apart.
+ */
+function fakeGitRepo(tracked: string[]) {
+  const calls: string[][] = [];
+  const exec = async (
+    _cmd: string,
+    args: string[],
+    opts?: Record<string, unknown>,
+  ) => {
+    calls.push(args);
+    const separator = args.indexOf("--");
+    const selected =
+      separator >= 0
+        ? tracked.filter((p) => matchGlobs(p, REPO_SKILL_GLOBS) !== null)
+        : tracked;
+    const stdout = selected.length > 0 ? `${selected.join("\0")}\0` : "";
+    const limit =
+      typeof opts?.maxBuffer === "number" ? opts.maxBuffer : OLD_LISTING_CAP;
+    if (Buffer.byteLength(stdout) > limit) {
+      throw Object.assign(new Error("stdout maxBuffer length exceeded"), {
+        code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER",
+      });
+    }
+    return { stdout, stderr: "", exitCode: 0 };
+  };
+  return { exec, calls };
 }
 
 test("a missing AGENTS.md and no skills is a no-op", async () => {
@@ -49,7 +110,13 @@ test("a missing AGENTS.md and no skills is a no-op", async () => {
     fakeGit([]),
     "/work/repo",
   );
-  assert.deepEqual(context, { agentsMd: null, skills: [], omitted: 0, discoveryFailed: false });
+  assert.deepEqual(context, {
+    agentsMd: null,
+    skills: [],
+    omitted: 0,
+    discoveryFailed: false,
+    unreadable: 0,
+  });
   assert.equal(renderRepoContextBlock(context, pairFor(context)), "");
 });
 
@@ -213,7 +280,7 @@ test("the production exec shape (no exitCode on success) still lists skills", as
   // every repo skill file.
   const context = await loadRepoContext(
     fakeFs({ "/work/repo/.boop/skills/style.md": "style" }),
-    async () => ({ stdout: ".boop/skills/style.md\n", stderr: "" }),
+    async () => ({ stdout: ".boop/skills/style.md\0", stderr: "" }),
     "/work/repo",
   );
   assert.deepEqual(context.skills.map((s) => s.path), [".boop/skills/style.md"]);
@@ -261,4 +328,132 @@ test("a discovery failure renders even with no AGENTS.md or skills", async () =>
   );
   const block = renderRepoContextBlock(context, pairFor(context));
   assert.match(block, /Repository skill discovery failed/);
+});
+
+// --- #1405: the bounded discovery query -------------------------------
+
+test("the discovery query is bounded: git is asked for the skill paths, not the whole repository", async () => {
+  // The old query was `git ls-files` with no pathspec: one line per
+  // tracked file. The query now carries the two skill pathspecs, so
+  // the output scales with the number of skill files.
+  const { exec, calls } = fakeGitRepo([".boop/skills/style.md"]);
+  await loadRepoContext(fakeFs({}), exec, "/work/repo");
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0], ["ls-files", "-z", "--", ...REPO_SKILL_PATHSPECS]);
+});
+
+test("a repository whose file listing exceeds the old cap still yields its repo skills", async () => {
+  // The 2026-12-04 retro (R2): a 52,000-file monorepo overflowed the
+  // 4 MB exec buffer, the catch swallowed the overflow, and the run
+  // loaded 0 of the repository's 51 SKILL.md files while the review
+  // still read as complete coverage.
+  const tracked = [
+    ...Array.from(
+      { length: 52_000 },
+      (_, i) => `src/module-${i}/${"x".repeat(70)}.ts`,
+    ),
+    ".boop/skills/house-style.md",
+    "packages/p1/SKILL.md",
+  ];
+  // The whole-repo listing is what overflowed. The paths above make
+  // it clear the buffer the old query ran into.
+  const wholeListing = `${tracked.join("\0")}\0`;
+  assert.ok(
+    Buffer.byteLength(wholeListing) > OLD_LISTING_CAP,
+    "the fixture's whole-repo listing exceeds the old cap",
+  );
+
+  const { exec, calls } = fakeGitRepo(tracked);
+  const context = await loadRepoContext(
+    fakeFs({
+      "/work/repo/.boop/skills/house-style.md": "house style",
+      "/work/repo/packages/p1/SKILL.md": "skill",
+    }),
+    exec,
+    "/work/repo",
+  );
+  assert.deepEqual(context.skills.map((s) => s.path).sort(), [
+    ".boop/skills/house-style.md",
+    "packages/p1/SKILL.md",
+  ]);
+  assert.equal(context.discoveryFailed, false);
+  assert.equal(calls.length, 1, "one bounded query, not a whole-repo listing");
+});
+
+test("a listed skill file that cannot be read is counted as a loss", async () => {
+  // The repository ships the file and git lists it, so the runner
+  // knows a skill file is missing from the prompt. That is a loss,
+  // not a no-op.
+  const context = await loadRepoContext(
+    fakeFs({ "/work/repo/.boop/skills/present.md": "present" }),
+    fakeGit([".boop/skills/missing.md", ".boop/skills/present.md"]),
+    "/work/repo",
+  );
+  assert.equal(context.unreadable, 1);
+  assert.deepEqual(context.skills.map((s) => s.path), [".boop/skills/present.md"]);
+  assert.match(
+    renderRepoContextBlock(context, pairFor(context)),
+    /1 repository skill file was listed but could not be read/,
+  );
+});
+
+test("the bounded query selects exactly the declared repo skill globs (real git)", async () => {
+  // The fake above trusts the pathspecs. This test runs the real git
+  // binary, so the pathspec syntax, its case handling, and its "one
+  // path segment" rule are pinned against git rather than against
+  // this file's model of it — and the two declarations (the globs
+  // and the pathspecs) are pinned against each other.
+  const files = [
+    "SKILL.md",
+    "packages/p1/SKILL.md",
+    "packages/p2/skill.md",
+    ".boop/skills/house-style.md",
+    ".boop/skills/nested/deep.md",
+    "packages/p1/SKILLS.md",
+    "packages/p1/skill.md.bak",
+    "src/index.ts",
+  ];
+  // Ordinary source files, so the repository is bigger than the set of
+  // skill files the query selects.
+  const filler = Array.from({ length: 500 }, (_, i) => `src/gen/f${i}.ts`);
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "boop-repo-context-"));
+  try {
+    await fs.mkdir(path.join(dir, "src", "gen"), { recursive: true });
+    for (const file of files) {
+      await fs.mkdir(path.join(dir, path.dirname(file)), { recursive: true });
+      await fs.writeFile(path.join(dir, file), "x\n");
+    }
+    for (const file of filler) {
+      await fs.writeFile(path.join(dir, file), "x\n");
+    }
+    await execFile("git", ["init", "-q", "."], { cwd: dir });
+    await execFile("git", ["add", "-A"], { cwd: dir });
+
+    let listingBytes = 0;
+    const context = await loadRepoContext(
+      { readFile: (p: string) => fs.readFile(p, "utf8") },
+      async (cmd, args, opts) => {
+        const out = await execFile(cmd, args, opts as never);
+        listingBytes = Buffer.byteLength(out.stdout);
+        return { stdout: out.stdout, stderr: out.stderr };
+      },
+      dir,
+    );
+    assert.equal(context.discoveryFailed, false);
+    assert.deepEqual(
+      context.skills.map((s) => s.path).sort(),
+      files.filter((f) => matchGlobs(f, REPO_SKILL_GLOBS) !== null).sort(),
+    );
+    // The listing the query produced holds the skill files and
+    // nothing else: its size follows the skill count, not the size of
+    // the repository. That is the property the old whole-repo query
+    // lacked.
+    const whole = await execFile("git", ["ls-files", "-z"], { cwd: dir });
+    assert.ok(
+      Buffer.byteLength(whole.stdout) > 10 * listingBytes,
+      "the whole-repo listing is far larger than the bounded one",
+    );
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
 });

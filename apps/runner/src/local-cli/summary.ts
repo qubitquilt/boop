@@ -21,6 +21,18 @@ export type FinalSummaryInput = {
   unanchoredFindings: number;
   warningCount: number;
   warningMessages?: string[];
+  /**
+   * The repository's own skill discovery failed: the runner could not
+   * list the tracked skill files, so an empty skill list proves
+   * nothing about what the repository ships.
+   */
+  repoSkillDiscoveryFailed?: boolean;
+  /**
+   * Tracked repo skill files the runner listed but could not read.
+   * Each one is a skill file the repository ships and the prompt
+   * never saw.
+   */
+  repoSkillFilesUnreadable?: number;
   durationMs: number;
   costUsd: number;
   inputTokens: number;
@@ -30,12 +42,32 @@ export type FinalSummaryInput = {
 };
 
 /**
+ * The repository's own skill files did not reach the prompt.
+ *
+ * Two ways to lose them: the discovery query failed (the runner never
+ * learned what the repository ships), or a listed file could not be
+ * read (the runner knew and could not use it). Either way the review
+ * covered less than the repository asked for, so the run reads as
+ * degraded. A repository with no skill files at all loses nothing and
+ * is not a degradation.
+ */
+export function hasRepoSkillLoss(input: {
+  repoSkillDiscoveryFailed?: boolean;
+  repoSkillFilesUnreadable?: number;
+}): boolean {
+  return (
+    input.repoSkillDiscoveryFailed === true ||
+    (input.repoSkillFilesUnreadable ?? 0) > 0
+  );
+}
+
+/**
  * The local coverage status.
  *
  * The run's own coverage claim is the baseline, but the local evidence
- * wins: a gap, a failed expert, an unanchored finding, or a degraded
- * classifier means the review covered less than "complete" whatever the
- * summary reported.
+ * wins: a gap, a failed expert, an unanchored finding, a degraded
+ * classifier, or a lost repo skill file means the review covered less
+ * than "complete" whatever the summary reported.
  */
 export function resolveCoverage(input: {
   gaps: number;
@@ -43,12 +75,14 @@ export function resolveCoverage(input: {
   unanchored: number;
   classifierDegraded: boolean;
   runCoverage: string | null;
+  repoSkillsLost?: boolean;
 }): string {
   if (
     input.gaps > 0 ||
     input.failedExperts > 0 ||
     input.unanchored > 0 ||
-    input.classifierDegraded
+    input.classifierDegraded ||
+    input.repoSkillsLost
   ) {
     return "degraded";
   }
@@ -78,11 +112,46 @@ function compact(value: string, max = 180): string {
   return oneLine.length > max ? `${oneLine.slice(0, max - 1)}…` : oneLine;
 }
 
+/**
+ * The row that names a lost repo skill file. The loss is the point:
+ * a run that loaded no repository skill files has to say so, not
+ * print "Coverage: complete" (the 2026-12-04 retro, R2; #1405).
+ */
+function repoSkillLossText(input: FinalSummaryInput): string {
+  const parts: string[] = [];
+  if (input.repoSkillDiscoveryFailed) parts.push("discovery failed · 0 loaded");
+  const unreadable = input.repoSkillFilesUnreadable ?? 0;
+  if (unreadable > 0) parts.push(`${unreadable} file(s) unreadable`);
+  return parts.join(" · ");
+}
+
+/**
+ * The coverage row. The run's own claim is the baseline, but the
+ * local evidence wins: a gap, a failed expert, an unanchored
+ * finding, or a lost repo skill file means the review covered less
+ * than "complete", whatever the run reported. A row that says
+ * "complete" while the status says "degraded" is the lie this module
+ * exists to remove.
+ */
+function coverageRow(
+  input: FinalSummaryInput,
+  hasCoverageGap: boolean,
+): string {
+  if (input.coverageGaps > 0) return `${input.coverageGaps} gap(s)`;
+  const claim = input.coverage;
+  if (hasCoverageGap && (claim === null || claim === "complete")) {
+    return "degraded";
+  }
+  return claim || "complete";
+}
+
 export function buildFinalSummary(input: FinalSummaryInput): FinalSummary {
+  const repoSkillLoss = hasRepoSkillLoss(input);
   const hasCoverageGap =
     input.coverageGaps > 0 ||
     input.failedExperts > 0 ||
     input.unanchoredFindings > 0 ||
+    repoSkillLoss ||
     (input.coverage !== null && input.coverage !== "complete");
   // A degraded review is still a completed artifact and exits zero;
   // only a thrown or parse-failed run is a failed exit. The explicit
@@ -112,11 +181,16 @@ export function buildFinalSummary(input: FinalSummaryInput): FinalSummary {
     },
     {
       label: "Coverage",
-      value:
-        input.coverageGaps > 0
-          ? `${input.coverageGaps} gap(s)`
-          : input.coverage || (hasCoverageGap ? "degraded" : "complete"),
+      value: coverageRow(input, hasCoverageGap),
     },
+    ...(repoSkillLoss
+      ? [
+          {
+            label: "Repo skills",
+            value: repoSkillLossText(input),
+          },
+        ]
+      : []),
     {
       label: "Experts",
       value:

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { buildFinalSummary, resolveCoverage } from "./summary.ts";
+import { buildFinalSummary, hasRepoSkillLoss, resolveCoverage } from "./summary.ts";
 
 const base = {
   ok: true,
@@ -84,6 +84,73 @@ test("local evidence wins over the run's own coverage claim", () => {
       runCoverage: "partial",
     }),
     "partial",
+  );
+  assert.equal(
+    resolveCoverage({
+      gaps: 0,
+      failedExperts: 0,
+      unanchored: 0,
+      classifierDegraded: false,
+      runCoverage: "complete",
+      repoSkillsLost: true,
+    }),
+    "degraded",
+    "a lost repo skill file means the review covered less than complete",
+  );
+});
+
+test("a lost repo skill file is a degradation the summary names", () => {
+  // The 2026-12-04 retro (R2): a run that lost every one of a
+  // monorepo's SKILL.md files printed "Coverage: complete". The loss
+  // has to be a visible degradation, not a log line (#1405).
+  assert.equal(hasRepoSkillLoss({ repoSkillDiscoveryFailed: true }), true);
+  assert.equal(hasRepoSkillLoss({ repoSkillFilesUnreadable: 2 }), true);
+  assert.equal(
+    hasRepoSkillLoss({ repoSkillDiscoveryFailed: false, repoSkillFilesUnreadable: 0 }),
+    false,
+  );
+  assert.equal(
+    hasRepoSkillLoss({}),
+    false,
+    "a repository with no skill files loses nothing",
+  );
+
+  const summary = buildFinalSummary({
+    ...base,
+    repoSkillDiscoveryFailed: true,
+  });
+  assert.equal(summary.status, "degraded");
+  assert.ok(
+    summary.rows.some((row) => row.label === "Coverage" && row.value === "degraded"),
+  );
+  assert.ok(
+    summary.rows.some(
+      (row) => row.label === "Repo skills" && row.value === "discovery failed · 0 loaded",
+    ),
+    "the summary names the loss",
+  );
+});
+
+test("a repo skill file the runner could not read is reported too", () => {
+  const summary = buildFinalSummary({
+    ...base,
+    repoSkillFilesUnreadable: 3,
+  });
+  assert.equal(summary.status, "degraded");
+  assert.ok(
+    summary.rows.some(
+      (row) => row.label === "Repo skills" && row.value === "3 file(s) unreadable",
+    ),
+  );
+});
+
+test("a run with no repo skill loss keeps the plain complete row set", () => {
+  const summary = buildFinalSummary(base);
+  assert.equal(summary.status, "complete");
+  assert.equal(
+    summary.rows.some((row) => row.label === "Repo skills"),
+    false,
+    "no loss, no row",
   );
 });
 

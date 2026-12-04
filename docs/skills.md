@@ -450,6 +450,18 @@ instructions**. It cannot change an agent's role, the output schema, or
 the review rules. A missing or unreadable file is a no-op; it never
 fails a review.
 
+The skill files are discovered with a bounded query: git is asked for
+the two skill shapes, not for the whole repository. The whole-repo
+listing is one path per tracked file, and on a monorepo it overflows
+the exec buffer — the run then loads zero repo skills while the
+review still reads as complete coverage (2026-12-04 retro, R2).
+
+A lost skill file is reported as a degradation (#1405): a failed
+discovery query or a listed file the runner cannot read makes the
+local final summary print a `Repo skills` row and read the coverage as
+`degraded`. A repository that ships no skill files at all loses
+nothing and is not a degradation.
+
 Each file's content is delimited by the shared collision-safe markers,
 so a repository file carrying three backticks cannot close the block
 and land the rest of its text outside the framing. See

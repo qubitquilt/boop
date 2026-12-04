@@ -119,7 +119,7 @@ import {
 import { runDoctor } from "../src/local-cli/doctor.ts";
 import { stageSkillCatalog } from "../src/local-cli/skill-assets.ts";
 import { summarizeUsage } from "../src/local-cli/usage.ts";
-import { resolveCoverage } from "../src/local-cli/summary.ts";
+import { hasRepoSkillLoss, resolveCoverage } from "../src/local-cli/summary.ts";
 import {
   LocalReviewPresenter,
   selectPresenterMode,
@@ -1483,21 +1483,35 @@ async function main(overrides: LocalRunOverrides = {}) {
     decisions: decisionTelemetry,
     orchestrator: orchestratorTelemetry,
   });
+  // The repository's own skill files. A failed discovery means the
+  // run never learned what the repository ships, and a file it could
+  // not read never reached the prompt: either way the review covered
+  // less than the repository asked for. The 2026-12-04 retro (R2) saw
+  // a run print "Coverage: complete" after losing every one of a
+  // monorepo's 51 SKILL.md files, so the loss has to be visible in
+  // the final summary, not only in run.jsonl (#1405).
+  const repoSkillDiscoveryFailed =
+    finalState?.repoContext?.discoveryFailed === true;
+  const repoSkillFilesUnreadable = finalState?.repoContext?.unreadable ?? 0;
   const finalSummaryInput = {
     ok: !parseFailed && !runThrew,
     confidence: review?.confidence || null,
     verdict:
       out.state.verdict || (parseFailed || runThrew ? "failed" : "complete"),
     // The local evidence wins over the run's own coverage claim: a
-    // gap, a failed expert, or an unanchored finding means the
-    // review covered less than "complete", whatever the summary
-    // stage reported.
+    // gap, a failed expert, an unanchored finding, or a lost repo
+    // skill file means the review covered less than "complete",
+    // whatever the summary stage reported.
     coverage: resolveCoverage({
       gaps: gaps.length,
       failedExperts: expertFailures.length,
       unanchored,
       classifierDegraded: degradedClassification,
       runCoverage: out.state.coverage,
+      repoSkillsLost: hasRepoSkillLoss({
+        repoSkillDiscoveryFailed,
+        repoSkillFilesUnreadable,
+      }),
     }),
     openBlocking: out.state.openBlocking,
     findingsKept: findingsPosted.length,
@@ -1506,6 +1520,8 @@ async function main(overrides: LocalRunOverrides = {}) {
     failedExperts: expertFailures.length,
     coverageGaps: gaps.length,
     unanchoredFindings: unanchored,
+    repoSkillDiscoveryFailed,
+    repoSkillFilesUnreadable,
     warningCount: out.state.warnings.length,
     warningMessages: out.state.warnings.map(
       (warning) =>

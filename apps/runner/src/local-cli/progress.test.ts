@@ -146,15 +146,19 @@ test("expected local skips and local artifact absence are not warnings", () => {
 });
 
 test("a failed fallback is not hidden by the word skipped", () => {
+  // The line the repo-context stage emits when the discovery query
+  // fails. It carries "skipped", so the warning rule has to keep
+  // recognizing the failure word in it — otherwise a run that lost
+  // every repository skill file reports no warning at all.
   const state = initialProgressState(meta, 1_000);
   applyRunnerLog(state, {
     level: "INFO",
     stage: "repo-context",
-    msg: "git ls-files threw; repo skills skipped",
+    msg: "repo skill discovery failed; repo skills skipped",
   });
 
   assert.equal(state.warnings.length, 1);
-  assert.match(state.warnings[0]?.message || "", /git ls-files threw/);
+  assert.match(state.warnings[0]?.message || "", /repo skill discovery failed/);
 });
 
 test("formatDuration uses readable terminal units", () => {
