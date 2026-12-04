@@ -625,6 +625,20 @@ export function hasCoverageSection(summary: string): boolean {
 }
 
 /**
+ * beforeFirstHeading is the insertion point for a section the summary
+ * has no heading for yet: before ## Non-Issues, or before ## What this
+ * PR does well, or at the body's end. Both placement sites share this
+ * so the two rules cannot drift apart.
+ */
+function beforeFirstHeading(out: string[]): number {
+  const nonIssuesAt = out.findIndex((l) => /^##\s+Non-?Issues/i.test(l.trim()));
+  const doesWellAt = out.findIndex((l) =>
+    /^##\s+What this PR does well/i.test(l.trim()),
+  );
+  return nonIssuesAt >= 0 ? nonIssuesAt : doesWellAt >= 0 ? doesWellAt : out.length;
+}
+
+/**
  * appendCoverageSection places the coverage section in a summary.
  *
  * The section is placed once: a summary that already carries the
@@ -643,11 +657,7 @@ export function appendCoverageSection(
   if (!summary || lines.length === 0) return summary || "";
   if (hasCoverageSection(summary)) return summary;
   const out = summary.split("\n");
-  const nonIssuesAt = out.findIndex((l) => /^##\s+Non-?Issues/i.test(l.trim()));
-  const doesWellAt = out.findIndex((l) =>
-    /^##\s+What this PR does well/i.test(l.trim()),
-  );
-  const at = nonIssuesAt >= 0 ? nonIssuesAt : doesWellAt >= 0 ? doesWellAt : out.length;
+  const at = beforeFirstHeading(out);
   const needsBlank = at > 0 && (out[at - 1] ?? "").trim() !== "";
   out.splice(at, 0, ...(needsBlank ? [""] : []), `## ${COVERAGE_HEADING}`, "", ...lines);
   return out.join("\n");
@@ -996,11 +1006,7 @@ function placeAlsoFlaggedSection(
     out.splice(end, 0, "", ...alsoFlaggedRows(entries), ...alsoFlaggedPointer(hiddenCount));
     return;
   }
-  const nonIssuesAt = out.findIndex((l) => /^##\s+Non-?Issues/i.test(l.trim()));
-  const doesWellAt = out.findIndex((l) =>
-    /^##\s+What this PR does well/i.test(l.trim()),
-  );
-  const at = nonIssuesAt >= 0 ? nonIssuesAt : doesWellAt >= 0 ? doesWellAt : out.length;
+  const at = beforeFirstHeading(out);
   // One blank line before the heading; skip it when the line above the
   // insert point is already blank so two blanks never stack.
   const needsBlank = at > 0 && (out[at - 1] ?? "").trim() !== "";

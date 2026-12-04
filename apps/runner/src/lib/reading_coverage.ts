@@ -108,9 +108,7 @@ export type ReadCoverage = {
    * The review units (BOOP-1379): the plan's packets, by name.
    *
    * A unit is the review's own unit of work — one packet, one concern
-   * bundle's question, one set of changed ranges. The tracker records
-   * them so the coverage report reads the run's facts from one place
-   * instead of re-deriving them from the plan at publish time.
+   * bundle's question, one set of changed ranges.
    */
   units: Map<string, CoverageUnit>;
 };
@@ -298,6 +296,18 @@ export type CoverageReport = {
 };
 
 /**
+ * packetProducedAnswer reports whether a packet produced a usable
+ * answer for the coverage report.
+ *
+ * A reason is the runner's record that the packet produced no usable
+ * answer: a failed call, a malformed reply, or silence. Each one
+ * makes the packet's answer unusable.
+ */
+function packetProducedAnswer(result: PacketResult | undefined): boolean {
+  return !!result && !result.failed && !result.malformed && result.reason === "";
+}
+
+/**
  * unitsFromPlan builds the run's units from the plan and the packets'
  * answers.
  *
@@ -318,9 +328,7 @@ export function unitsFromPlan(
   const units: CoverageUnit[] = [];
   for (const packet of plan.packets ?? []) {
     const result = byIndex.get(packet.index);
-    // A reason is the runner's record that the packet produced no
-    // usable answer: a failed call, a malformed reply, or silence.
-    const answered = !!result && !result.failed && !result.malformed && result.reason === "";
+    const answered = packetProducedAnswer(result);
     const answer = result?.answer;
     units.push({
       index: packet.index,
@@ -340,10 +348,8 @@ export function unitsFromPlan(
 /**
  * recordUnits records the run's units on the tracker.
  *
- * The tracker is where the run's coverage facts live, so the report
- * reads them from here rather than re-deriving them from the plan at
- * publish time. The recorded set replaces the previous one: the plan's
- * units are the whole set, and a retried dispatch records them again.
+ * The recorded set replaces the previous one: the plan's units are the
+ * whole set, and a retried dispatch records them again.
  */
 export function recordUnits(
   coverage: ReadCoverage | undefined,
@@ -486,6 +492,9 @@ export function renderCoverageReport(report: CoverageReport): string[] {
     "",
     "The ranges are the changed ranges git reports. A pure deletion or a deleted file " +
       "contributes no range. This report does not claim to have read those lines.",
+    "",
+    "A unit that declares no unread range is taken to have read the scope it owned. " +
+      "The read count below rests on the packet's own declared contract.",
     "",
   ];
   if (report.units.length === 0) {

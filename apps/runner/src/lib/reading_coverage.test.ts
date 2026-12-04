@@ -168,6 +168,41 @@ test("the report names the units that ran and the question each one answered", (
   assert.match(text, /What can fail here/);
 });
 
+test("a unit with clear verdict, a concern, and no read range pins the unverified branch", () => {
+  const coverage = createReadCoverage();
+  recordUnits(
+    coverage,
+    unitsFromPlan(PLAN, [
+      result(0, {
+        answer: answer({
+          verdict: "clear",
+          rangesRead: [],
+          unverified: [{
+            kind: "missing-context",
+            question: "Does this cover the error path?",
+            path: "src/billing.ts",
+          }],
+        }),
+      }),
+    ]),
+  );
+  const unit = coverage.units.get("0")!;
+  assert.ok(unit, "the unit was recorded");
+  // Without the unverified-length branch the function would return
+  // the owned range. The branch exists because a unit that raised a
+  // concern and named no read range has read only its declared set.
+  assert.deepEqual(
+    unitReadRanges(unit),
+    [],
+    "a unit with a concern and no read range returns the declared read set",
+  );
+  assert.equal(
+    unit.verdict,
+    "clear",
+    "the verdict is clear, so the incomplete branch does not apply",
+  );
+});
+
 test("a unit that judged its scope read all of it", () => {
   const coverage = createReadCoverage();
   recordUnits(

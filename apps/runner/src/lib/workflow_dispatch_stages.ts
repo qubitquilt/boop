@@ -468,10 +468,7 @@ export async function packetDispatchSubStage(
   state.failedExperts = result.failed.map((f) => ({ name: f.name, err: f.err }));
   state.dispatchedExperts = plan.packets.map((p) => packetLensName(p.index));
   state.packetResults = result.packets;
-  // BOOP-1379: the run's units are recorded on the coverage tracker.
-  // The tracker is where the run's coverage facts live, so the report
-  // the summary publishes reads them from one place instead of
-  // re-deriving them from the plan at publish time.
+  // BOOP-1379: record the run's units on the coverage tracker.
   recordUnits(state.readCoverage, unitsFromPlan(plan, result.packets));
   deps.log("dispatch", "the packets answered", {
     packets: result.packets.length,
