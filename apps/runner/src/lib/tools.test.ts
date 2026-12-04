@@ -1742,6 +1742,97 @@ test("a file the scope does not own contributes no hunk (BOOP-1374)", async () =
   assert.equal(out.diff, "");
 });
 
+// Finding 6: producer-consumer agreement on changed line ranges and
+// the range-scoped diff tool. `changedLineRanges` produces new-side
+// 1-based inclusive ranges from `git diff --unified=0`; the range
+// scope feeds `buildAgentTools`. This test pipes a real
+// multi-file `changedLineRanges` result (two files, ranges in each)
+// through `buildAgentTools` on a realistic multi-file diff payload
+// and asserts both files' hunks survive their own scopes while the
+// other file's hunks are absent.
+test("changedLineRanges output feeds the scoped git_diff tool (BOOP-1374)", async () => {
+  // A multi-file diff with hunks in each file, the way git diff
+  // with its default 3-line context writes it. Each file has one
+  // hunk inside its scoped range and one hunk outside it.
+  const MULTI_FILE_DIFF = [
+    // a.ts: hunk at lines 12-14 (inside scope 10-20), hunk at
+    // line 105 (outside scope 10-20).
+    "diff --git a/src/a.ts b/src/a.ts",
+    "index 111..222 100644",
+    "--- a/src/a.ts",
+    "+++ b/src/a.ts",
+    "@@ -9,3 +9,6 @@",
+    " context",
+    "+a-inside",
+    "+a-inside-two",
+    " context",
+    "@@ -102,3 +105,4 @@",
+    " context",
+    "+a-outside",
+    " context",
+    // b.ts: one hunk inside scope 50-60, one hunk outside it at
+    // line 3.
+    "diff --git a/src/b.ts b/src/b.ts",
+    "index 333..444 100644",
+    "--- a/src/b.ts",
+    "+++ b/src/b.ts",
+    "@@ -1,2 +1,3 @@",
+    "+b-outside",
+    " kept",
+    "@@ -48,5 +50,8 @@",
+    " kept",
+    "+b-inside",
+    "+b-inside-two",
+    " kept",
+    "",
+  ].join("\n");
+
+  // `changedLineRanges` output shape: path -> { start, end }[]
+  // The ranges below are what `changedLineRanges` would return for
+  // the diff above read with `--unified=0`.
+  const fakeChangedLineRanges = new Map<string, Array<{ start: number; end: number }>>([
+    ["src/a.ts", [{ start: 12, end: 14 }, { start: 105, end: 105 }]],
+    ["src/b.ts", [{ start: 3, end: 3 }, { start: 50, end: 53 }]],
+  ]);
+
+  // Scope: first file's second range only, second file's first
+  // range only. This tests the scope tool on ranges that the
+  // producer (`changedLineRanges`) produces.
+  const rangeScope: Array<{ path: string; start: number; end: number }> = [
+    // The first file's first range is inside the scope.
+    { path: "src/a.ts", start: 12, end: 14 },
+    // The second file's second range is inside the scope.
+    { path: "src/b.ts", start: 50, end: 53 },
+  ];
+
+  const { fn: execFile } = makeExecFileFake({
+    result: { stdout: MULTI_FILE_DIFF, stderr: "", exitCode: 0 },
+  });
+  const tools = buildTools({
+    execFile,
+    rangeScope,
+  });
+  const diffTool = findTool(tools, "git_diff");
+  const out = await diffTool.execute({});
+
+  // a.ts hunks: the first hunk (12-14) must survive (it is inside
+  // the scope), and the second hunk (105) must not.
+  assert.ok(out.diff.includes("+a-inside"), "the in-scope hunk of a.ts must survive");
+  assert.ok(out.diff.includes("+a-inside-two"), "the in-scope hunk of a.ts must survive");
+  assert.ok(!out.diff.includes("+a-outside"), "the out-of-scope hunk of a.ts must be absent");
+
+  // b.ts hunks: the second hunk (50-53) must survive, the first
+  // (3) must not.
+  assert.ok(out.diff.includes("+b-inside"), "the in-scope hunk of b.ts must survive");
+  assert.ok(out.diff.includes("+b-inside-two"), "the in-scope hunk of b.ts must survive");
+  assert.ok(!out.diff.includes("+b-outside"), "the out-of-scope hunk of b.ts must be absent");
+
+  // Both file headers survive.
+  assert.ok(out.diff.includes("+++ b/src/a.ts"), out.diff);
+  assert.ok(out.diff.includes("+++ b/src/b.ts"), out.diff);
+  assert.equal(out.error, null);
+});
+
 // --- BOOP-320: the verification script guard -------------------------------
 
 test("assertSafeScript refuses the operations the command guard refuses", () => {

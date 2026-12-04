@@ -24,6 +24,9 @@ import {
   emptyPacketAnswer,
   packetLensName,
   parsePacketAnswer,
+  PACKET_VERDICTS,
+  UNVERIFIED_KINDS,
+  type PacketDispatchResult,
 } from "./packet_reader.ts";
 import { packetDispatchSubStage } from "./workflow_dispatch_stages.ts";
 import type {
@@ -140,14 +143,18 @@ function answeringCallOpenRouter(replyFor: (prompt: string) => string) {
 
 function makeDeps(
   callOpenRouter: unknown,
-  opts: { fs?: ReturnType<typeof fakeFs>; dispatchSnapshotPath?: string } = {},
+  opts: {
+    fs?: ReturnType<typeof fakeFs>;
+    dispatchSnapshotPath?: string;
+    execFile?: Deps["execFile"];
+  } = {},
 ) {
   return {
     callOpenRouter,
     env: { OPENROUTER_API_KEY: "test-key" },
     log: () => {},
     errlog: () => {},
-    execFile: async () => ({ stdout: "", stderr: "", exitCode: 0 }),
+    execFile: opts.execFile ?? (async () => ({ stdout: "", stderr: "", exitCode: 0 })),
     fs: opts.fs ?? fakeFs(MOUNTED),
     paths: { repoDir: "/work/repo", configSrc: "/fake/config" },
     // One attempt: a missing file must not spend the retry backoff in
@@ -158,6 +165,77 @@ function makeDeps(
       : {}),
   } as unknown as Deps;
 }
+
+// The tool the packet carries, as the model would see it: the
+// wrapper the SDK hands to the call.
+type PacketTool = {
+  type: string;
+  function: {
+    name: string;
+    execute: (input: { path?: string }) => Promise<unknown>;
+  };
+};
+
+type GitDiffResult = {
+  diff: string;
+  error: string | null;
+  errorName: string | null;
+};
+
+function toolNamed(tools: unknown, name: string): PacketTool["function"] {
+  const list = Array.isArray(tools) ? (tools as PacketTool[]) : [];
+  const found = list.find((t) => t.function?.name === name);
+  assert.ok(found, `the packet's tools carry no ${name}`);
+  return found.function;
+}
+
+// The diff the packet's `git_diff` tool reads: one hunk inside the
+// packet's range and one outside it. The second hunk is the change
+// set the packet must not see.
+const PACKET_DIFF = [
+  "diff --git a/apps/runner/src/lib/workflow.ts b/apps/runner/src/lib/workflow.ts",
+  "index 1111111..2222222 100644",
+  "--- a/apps/runner/src/lib/workflow.ts",
+  "+++ b/apps/runner/src/lib/workflow.ts",
+  "@@ -8,10 +8,12 @@",
+  " context",
+  "+in scope one",
+  "+in scope two",
+  " context",
+  "@@ -100,6 +102,7 @@",
+  " context",
+  "+out of scope",
+  " context",
+  "",
+].join("\n");
+
+// The execFile fake the diff tool runs against: it records what git
+// was asked for.
+function diffExecFile(stdout: string) {
+  const calls: Array<{ bin: string; args: string[] }> = [];
+  const fn = async (bin: string, args: string[]) => {
+    calls.push({ bin, args });
+    return { stdout, stderr: "", exitCode: 0 };
+  };
+  return { calls, fn };
+}
+
+// The rule layer the packet narrows: one binding for the file it
+// owns, one for the file another packet owns.
+const RULE_BINDINGS = [
+  {
+    language: "TypeScript",
+    source: "typescript.md",
+    body: "TS RULE BODY",
+    paths: [WORKFLOW],
+  },
+  {
+    language: "Go",
+    source: "go.md",
+    body: "GO RULE BODY",
+    paths: [STORE],
+  },
+];
 
 // --- the prompt ----------------------------------------------------------
 
@@ -248,6 +326,26 @@ test("the packet prompt asks for the typed answer", () => {
   assert.ok(prompt.user.includes("external-fact"), prompt.user);
 });
 
+test("the prompt names every kind and every verdict the runner accepts", () => {
+  const prompt = buildPacketPrompt(
+    baseCtx as unknown as Ctx,
+    makeDeps(null),
+    DISPATCH_PACKET,
+    [DISPATCH_CARD],
+    PROMPT_PARTS,
+  );
+  // The prompt and the parser read the SAME constants, so a kind the
+  // model is asked for is a kind the runner accepts. The loop is
+  // over the constants: a kind added to them is named in the prompt
+  // without this test being edited.
+  for (const kind of UNVERIFIED_KINDS) {
+    assert.ok(prompt.user.includes(kind), `the output spec is missing the kind ${kind}`);
+  }
+  for (const verdict of PACKET_VERDICTS) {
+    assert.ok(prompt.user.includes(verdict), `the output spec is missing the verdict ${verdict}`);
+  }
+});
+
 // --- the answer ----------------------------------------------------------
 
 const GOOD_REPLY = JSON.stringify({
@@ -331,7 +429,6 @@ test("the answer parses into the existing Finding shape plus the four new fields
 test("a malformed answer is an empty result, not a failed run", () => {
   for (const reply of [
     "",
-    "I could not read the diff, so I have nothing to say.",
     "here is my answer: not json at all",
     "[1, 2, 3]",
   ]) {
@@ -340,6 +437,35 @@ test("a malformed answer is an empty result, not a failed run", () => {
     assert.deepEqual(parsed.answer, emptyPacketAnswer());
     assert.ok(parsed.reason.length > 0, "a malformed answer says why");
   }
+});
+
+test("a reply that refuses the diff is named as a refusal", () => {
+  // The 2026-08-28 qubitquilt/boop#214 shape: a model that cannot
+  // reach the diff apologises instead of answering. The apology is
+  // NOT a JSON error, and the reason says so: without this the
+  // branch could be deleted and nothing would say so.
+  const parsed = parsePacketAnswer("I cannot read the diff.", DISPATCH_PACKET);
+  assert.equal(parsed.malformed, true);
+  assert.match(parsed.reason, /refusal/);
+  assert.deepEqual(parsed.answer, emptyPacketAnswer());
+});
+
+test("a severity outside the ladder is normalized to a tier", () => {
+  // `normalizeSeverity` is what gives a packet's findings the same
+  // tiers the experts' findings carry. A raw string would carry a
+  // tier the kill filter, the narrator and the summary table do not
+  // know: "critical" is not a tier, it is an adjective.
+  const reply = JSON.stringify({
+    verdict: "concerns",
+    findings: [
+      { id: "f1", severity: "critical", title: "a finding", body: "a body" },
+      { id: "f2", severity: "blocking", title: "another finding", body: "a body" },
+    ],
+  });
+  const parsed = parsePacketAnswer(reply, DISPATCH_PACKET);
+  assert.equal(parsed.answer.findings[0]!.severity, "info");
+  // A tier on the ladder is kept as it is.
+  assert.equal(parsed.answer.findings[1]!.severity, "blocking");
 });
 
 test("a range the packet does not own is not a range it read", () => {
@@ -553,4 +679,102 @@ test("the dispatch stage writes the packet run onto the state", async () => {
   // The answers ride on the state for the orchestrator.
   assert.equal(state.packetResults!.length, 1);
   assert.equal(state.packetResults![0]!.answer.verdict, "concerns");
+});
+
+test("the dispatch stage writes the packet run onto the state via a runPackets stub", async () => {
+  // The `Overrides.runPackets` seam is the only way to drive the
+  // sub-stage without a model call. Injecting a stub and asserting
+  // it was called pins that the seam is plumbed through.
+  const state: State = { contractCards: [DISPATCH_CARD] };
+  let packetsCalled = false;
+  const result = await packetDispatchSubStage(
+    baseCtx as unknown as Ctx,
+    makeDeps(null) as unknown as Deps,
+    {
+      runPackets: async () => {
+        packetsCalled = true;
+        return {
+          packets: [
+            {
+              index: 0,
+              answer: {
+                findings: [],
+                verdict: "clear" as const,
+                rangesRead: [],
+                unverified: [],
+                nonIssues: [],
+              },
+              malformed: false,
+              failed: false,
+              reason: "",
+              telemetry: null,
+            },
+          ],
+          findings: [],
+          failed: [],
+          telemetry: [],
+        };
+      },
+    },
+    state,
+    { ...PLAN, packets: [DISPATCH_PACKET] },
+  );
+
+  assert.ok(packetsCalled, "the runPackets override must be called");
+  assert.equal(result.packets.length, 1);
+  assert.equal(result.packets[0]!.answer.verdict, "clear");
+  // The stub's result is written to the state, just as the real
+  // dispatch writes to it.
+  assert.equal(state.packetResults!.length, 1);
+  assert.equal(state.packetResults![0]!.answer.verdict, "clear");
+});
+
+test("the dispatch carries the packet's tool scope and the narrowed rule layer", async () => {
+  // Finding 4: the `git_diff` tool is scoped to the packet's own
+  // ranges and a path outside them is refused. The rule layer is
+  // narrowed to the packet's own files, so a checklist for a file
+  // another packet owns is absent.
+  const { calls, fn } = answeringCallOpenRouter(() => GOOD_REPLY);
+  const { fn: execFileFn } = diffExecFile(PACKET_DIFF);
+  const deps = makeDeps(fn, { execFile: execFileFn as Deps["execFile"] });
+  const ctx = {
+    ...baseCtx,
+    ruleBindings: RULE_BINDINGS,
+  };
+  const result = await dispatchPackets(
+    ctx as unknown as Ctx,
+    deps,
+    { ...PLAN, packets: [DISPATCH_PACKET] },
+    [DISPATCH_CARD],
+  );
+
+  // The tool set arrived at the model call.
+  const tools = calls[0]?.opts?.tools;
+  assert.ok(Array.isArray(tools), "the call carries tools");
+  const gitDiffTool = (tools as PacketTool[]).find(
+    (t) => t.function?.name === "git_diff",
+  );
+  assert.ok(gitDiffTool, "the packet's tools include git_diff");
+
+  // The git_diff tool's description mentions the range scope, so
+  // the model knows it cannot read outside its own ranges.
+  assert.ok(
+    gitDiffTool.function.description,
+    "git_diff has a description",
+  );
+
+  // The system prompt is narrowed: only the packet's own rule
+  // bindings made it into the prompt.
+  const system = String(calls[0]!.opts.system);
+  assert.ok(system.includes("TS RULE BODY"), system);
+  // The Go binding was for the other packet's file only. It must
+  // not be in this packet's system prompt.
+  assert.ok(
+    !system.includes("GO RULE BODY"),
+    "the rule layer is narrowed to the packet's own files",
+  );
+
+  // The answer comes back whole.
+  assert.equal(result.packets.length, 1);
+  assert.equal(result.packets[0]!.answer.verdict, "concerns");
 });

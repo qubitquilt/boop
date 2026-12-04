@@ -211,7 +211,9 @@ export function buildPacketUserPrompt(
     "",
     "```json",
     "{",
-    '  "verdict": "clear | concerns | incomplete",',
+    // The vocabularies come from the constants that own them, so the
+    // prompt and the parser cannot advertise different answers.
+    `  "verdict": "${PACKET_VERDICTS.join(" | ")}",`,
     '  "ranges_read": [',
     '    { "path": "path/to/file.ext", "start": 10, "end": 24 }',
     "  ],",
@@ -227,7 +229,7 @@ export function buildPacketUserPrompt(
     "  ],",
     '  "unverified": [',
     "    {",
-    '      "kind": "missing-context | unreadable | outside-scope | external-fact | unclear-intent",',
+    `      "kind": "${UNVERIFIED_KINDS.join(" | ")}",`,
     '      "question": "the question you could not answer",',
     '      "path": "path/to/file.ext",  // optional',
     '      "line": 42,  // optional',
@@ -377,14 +379,42 @@ export function emptyPacketAnswer(): PacketAnswer {
  * The vocabulary is closed: the orchestrator (#1375) turns each entry
  * into a bounded follow-up packet, and the kind is what it scopes the
  * follow-up with.
+ *
+ * This array is the ONE place the kinds are written down. The prompt
+ * renders it (the model is told the same kinds the parser accepts),
+ * and the parser accepts only these. A kind added here reaches the
+ * prompt and the parser together; a kind added to `UnverifiedKind`
+ * and forgotten here is a compile error, because the map below is
+ * keyed by that type.
  */
-export const UNVERIFIED_KINDS: readonly UnverifiedKind[] = [
-  "missing-context",
-  "unreadable",
-  "outside-scope",
-  "external-fact",
-  "unclear-intent",
-];
+const UNVERIFIED_KIND_MAP: { readonly [K in UnverifiedKind]: K } = {
+  "missing-context": "missing-context",
+  unreadable: "unreadable",
+  "outside-scope": "outside-scope",
+  "external-fact": "external-fact",
+  "unclear-intent": "unclear-intent",
+};
+
+export const UNVERIFIED_KINDS: readonly UnverifiedKind[] = Object.values(
+  UNVERIFIED_KIND_MAP,
+);
+
+/**
+ * The verdicts a packet may return.
+ *
+ * The same rule as the kinds: the prompt and the parser read this
+ * list, so the model cannot be asked for a verdict the runner does
+ * not understand.
+ */
+const PACKET_VERDICT_MAP: { readonly [K in PacketVerdict]: K } = {
+  clear: "clear",
+  concerns: "concerns",
+  incomplete: "incomplete",
+};
+
+export const PACKET_VERDICTS: readonly PacketVerdict[] = Object.values(
+  PACKET_VERDICT_MAP,
+);
 
 /**
  * parsePacketAnswer reads a packet's reply.
@@ -455,7 +485,7 @@ export function normalizeVerdict(
 ): PacketVerdict {
   const stated = typeof raw === "string" ? raw.trim().toLowerCase() : "";
   let verdict: PacketVerdict;
-  if (stated === "clear" || stated === "concerns" || stated === "incomplete") {
+  if (isPacketVerdict(stated)) {
     verdict = stated;
   } else if (unverifiedCount > 0) {
     verdict = "incomplete";
@@ -584,6 +614,10 @@ function readNonIssues(raw: unknown): PacketNonIssue[] {
 
 function isUnverifiedKind(value: string): value is UnverifiedKind {
   return (UNVERIFIED_KINDS as readonly string[]).includes(value);
+}
+
+function isPacketVerdict(value: string): value is PacketVerdict {
+  return (PACKET_VERDICTS as readonly string[]).includes(value);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

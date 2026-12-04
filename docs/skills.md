@@ -489,12 +489,19 @@ the line anchor, the pre-existing gate, the scope validator, the
 narrator, the summary reconciler and the dashboard all read it — and
 adds four things around it:
 
-- a **verdict**: `clear`, `concerns`, or `incomplete`.
+- a **verdict**: `clear`, `concerns`, or `incomplete`
+  (the vocabulary is defined once in
+  [`PACKET_VERDICTS`](../apps/runner/src/lib/packet_reader.ts), and
+  the prompt renders it from that array, so a verdict added there
+  reaches the model and the parser together).
 - the **ranges read**: the packet's own ranges it says it read. A
   range it was never given is dropped.
 - the **unverified concerns**: a typed list. Each entry names a kind
   (`missing-context`, `unreadable`, `outside-scope`, `external-fact`,
-  `unclear-intent`), the question the packet could not answer, and
+  `unclear-intent` — the vocabulary is defined once in
+  [`UNVERIFIED_KINDS`](../apps/runner/src/lib/packet_reader.ts)
+  and the prompt renders from that array), the question the packet
+  could not answer, and
   what would answer it. The kind is what makes the concern routable:
   the orchestrator turns each entry into a bounded follow-up packet.
 - the **non-issues**: the checks the packet ran and deliberately did
