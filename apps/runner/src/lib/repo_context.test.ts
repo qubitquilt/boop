@@ -397,6 +397,39 @@ test("a listed skill file that cannot be read is counted as a loss", async () =>
   );
 });
 
+test("a context whose every listed skill file is unreadable still renders the loss", async () => {
+  // The standalone render: no AGENTS.md, no skill injected, and a
+  // count to report. The early-return guard must not swallow the
+  // block, and the plural wording must be the one that ships.
+  const context = await loadRepoContext(
+    fakeFs({}),
+    fakeGit([".boop/skills/a.md", ".boop/skills/b.md"]),
+    "/work/repo",
+  );
+  assert.equal(context.skills.length, 0);
+  assert.equal(context.unreadable, 2);
+  assert.equal(context.discoveryFailed, false);
+  const block = renderRepoContextBlock(context, pairFor(context));
+  assert.match(
+    block,
+    /2 repository skill files were listed but could not be read; they are not in this block/,
+  );
+});
+
+test("a path with a trailing space is not a skill file, and the listing is not trimmed", async () => {
+  // git reports a path verbatim, trailing space and all. Trimming the
+  // listing would turn it into a skill path the repository does not
+  // have: the read of that path would then succeed and the runner
+  // would inject a file the repository never shipped.
+  const context = await loadRepoContext(
+    fakeFs({ "/work/repo/packages/SKILL.md": "skill" }),
+    fakeGit(["packages/SKILL.md "]),
+    "/work/repo",
+  );
+  assert.deepEqual(context.skills, []);
+  assert.equal(context.unreadable, 0);
+});
+
 test("the bounded query selects exactly the declared repo skill globs (real git)", async () => {
   // The fake above trusts the pathspecs. This test runs the real git
   // binary, so the pathspec syntax, its case handling, and its "one
@@ -407,6 +440,10 @@ test("the bounded query selects exactly the declared repo skill globs (real git)
     "SKILL.md",
     "packages/p1/SKILL.md",
     "packages/p2/skill.md",
+    // The path git quotes in its default listing: the non-ASCII
+    // directory and the directory with a space in its name.
+    "packages/café/SKILL.md",
+    "packages/my package/SKILL.md",
     ".boop/skills/house-style.md",
     ".boop/skills/nested/deep.md",
     "packages/p1/SKILLS.md",
@@ -440,9 +477,32 @@ test("the bounded query selects exactly the declared repo skill globs (real git)
       dir,
     );
     assert.equal(context.discoveryFailed, false);
+    // The paths are compared in NFC: the filesystem may report the
+    // non-ASCII name in the decomposed form, git reports the bytes it
+    // found on disk, and both spell the same file.
     assert.deepEqual(
-      context.skills.map((s) => s.path).sort(),
-      files.filter((f) => matchGlobs(f, REPO_SKILL_GLOBS) !== null).sort(),
+      context.skills.map((s) => s.path.normalize("NFC")).sort(),
+      files
+        .filter((f) => matchGlobs(f, REPO_SKILL_GLOBS) !== null)
+        .map((f) => f.normalize("NFC"))
+        .sort(),
+    );
+    // The non-ASCII skill file was found AND read: the body reached
+    // the context, so the path survived the listing intact.
+    const cafe = context.skills.find((s) => s.path.includes("café"));
+    assert.ok(cafe, "the non-ASCII skill file was discovered");
+    assert.equal(cafe!.body.trim(), "x");
+    // The listing is unquoted. git's default listing prints the
+    // non-ASCII path as "packages/caf\303\251/SKILL.md", which the
+    // matcher cannot match, so the old query lost the file silently.
+    const raw = await execFile("git", ["ls-files", "-z"], { cwd: dir });
+    assert.ok(
+      raw.stdout.normalize("NFC").includes("packages/café/SKILL.md"),
+      "the NUL listing prints the non-ASCII path unquoted",
+    );
+    assert.ok(
+      !raw.stdout.includes("\\303"),
+      "git quotes the non-ASCII path in its default listing; -z is what keeps it raw",
     );
     // The listing the query produced holds the skill files and
     // nothing else: its size follows the skill count, not the size of

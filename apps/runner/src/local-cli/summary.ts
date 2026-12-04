@@ -6,6 +6,7 @@
 // surfaced warnings all remain visible.
 
 import { formatDuration } from "./progress.ts";
+import type { RepoContext } from "../lib/repo_context.ts";
 
 export type FinalSummaryInput = {
   ok: boolean;
@@ -40,6 +41,29 @@ export type FinalSummaryInput = {
   artifactDir: string;
   model: string;
 };
+
+/**
+ * The loss the runner's repository context carries, in the shape the
+ * final summary takes.
+ *
+ * This is the one place the runner's `RepoContext` becomes a summary
+ * field, so the field names are pinned here rather than in the script
+ * that assembles the input. `omitted` is not a loss: those files were
+ * found and dropped by a cap on purpose. `discoveryFailed` and
+ * `unreadable` are the loss: the runner either never learned what the
+ * repository ships, or knew and could not read it.
+ */
+export function repoSkillLossFromContext(
+  context: RepoContext | null | undefined,
+): {
+  repoSkillDiscoveryFailed: boolean;
+  repoSkillFilesUnreadable: number;
+} {
+  return {
+    repoSkillDiscoveryFailed: context?.discoveryFailed === true,
+    repoSkillFilesUnreadable: context?.unreadable ?? 0,
+  };
+}
 
 /**
  * The repository's own skill files did not reach the prompt.

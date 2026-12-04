@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { buildFinalSummary, hasRepoSkillLoss, resolveCoverage } from "./summary.ts";
+import { buildFinalSummary, hasRepoSkillLoss, repoSkillLossFromContext, resolveCoverage } from "./summary.ts";
 
 const base = {
   ok: true,
@@ -151,6 +151,42 @@ test("a run with no repo skill loss keeps the plain complete row set", () => {
     summary.rows.some((row) => row.label === "Repo skills"),
     false,
     "no loss, no row",
+  );
+});
+
+test("the loss is read from the repository context's own fields", () => {
+  // The mapping from the runner's repo context to the summary's two
+  // fields is the only path between the discovery result and the row
+  // that names the loss. Reading a different field (`omitted` is the
+  // trap: those files were dropped by a cap on purpose) would restore
+  // the ticket symptom silently.
+  const context = {
+    agentsMd: null,
+    skills: [],
+    omitted: 5,
+    discoveryFailed: true,
+    unreadable: 2,
+  };
+  assert.deepEqual(repoSkillLossFromContext(context), {
+    repoSkillDiscoveryFailed: true,
+    repoSkillFilesUnreadable: 2,
+  });
+  assert.deepEqual(
+    repoSkillLossFromContext({
+      ...context,
+      discoveryFailed: false,
+      unreadable: 0,
+    }),
+    {
+      repoSkillDiscoveryFailed: false,
+      repoSkillFilesUnreadable: 0,
+    },
+    "a context with nothing lost reports no loss",
+  );
+  assert.deepEqual(
+    repoSkillLossFromContext(null),
+    { repoSkillDiscoveryFailed: false, repoSkillFilesUnreadable: 0 },
+    "a run that never reached the context lost nothing it can name",
   );
 });
 
