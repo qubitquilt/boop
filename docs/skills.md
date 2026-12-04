@@ -388,18 +388,13 @@ that names a skill the catalog does not have, and a contract kind
 outside the vocabulary. The rules are hard errors: a catalog that
 breaks one stops the generator.
 
-**The taxonomy.**
-
-| Bundle            | Question kind   | Contract kinds           | Always-on | Skills                                                                                                                                                                 |
-| ----------------- | --------------- | ------------------------ | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `behavior`        | behavior        | api, behavior, data      | no        | `scenario-walk`, `regex-literals`                                                                                                                                      |
-| `boundaries`      | boundaries      | api, behavior, data, ops | no        | `cross-module-coupling`, `substitutability`, `dependency-testability`, `infra-boundaries`, `coupled-constants`                                                         |
-| `documentation`   | documentation   | docs                     | **yes**   | `doc-accuracy`                                                                                                                                                         |
-| `failure`         | failure         | api, behavior, data, ops | no        | `silent-fallbacks`, `unhandled-failures`, `error-categorization`, `error-info-hygiene`, `recovery-resilience`, `threading-cancellation`                                |
-| `interface`       | interface       | api                      | no        | `api-surface`, `factory-closure-capture`                                                                                                                               |
-| `maintainability` | maintainability | api, behavior, data      | **yes**   | `mixed-responsibilities`, `module-cohesion`, `complexity-hotspots`, `conditional-dispatch`, `naming-clarity`, `naming-consistency`, `magic-values`, `clarity-patterns` |
-| `performance`     | performance     | api, behavior, data      | no        | `performance-lens`                                                                                                                                                     |
-| `verification`    | verification    | api, behavior, data      | no        | `assertion-intent`, `test-gap-taxonomy`, `composition-tests`, `conditional-test-absence`, `coupled-invariants`                                                         |
+**The taxonomy.** The bundles live in
+[`review/_bundles.yaml`](../apps/k8s/base/runner-config/skills/boop/review/_bundles.yaml)
+— that file is where the taxonomy is written down: each bundle's
+name, question kind, contract kinds, always-on flag, and skills. The
+two generated artifacts below carry the same rows, and the drift test
+byte-checks them against the YAML, so a copy of the taxonomy here
+would only be a copy to keep in step.
 
 **The contract kinds.** The vocabulary is closed: `api` (the surface
 a consumer calls), `behavior` (what the code decides), `data` (what
@@ -409,9 +404,9 @@ runs). A bundle that names a kind outside it is rejected.
 **Always-on.** The flag makes the coverage a property of the
 catalog rather than of a ranking: an always-on bundle is mandatory
 for every contract of the kinds it applies to, so the concern it
-carries cannot be dropped. `maintainability` and `documentation` are
-the always-on bundles — the two categories the bench recorded going
-unrun.
+carries cannot be dropped. The bundles carrying it are the ones the
+YAML marks `always_on: true` — the categories the bench recorded
+going unrun.
 
 **The artifacts.** The generator writes the bundles twice, from the
 one definition:
@@ -437,12 +432,17 @@ a later ticket; this ticket gives the plan something to assign.
 **The receiver's side.** The receiver seeds two tables at boot from
 `bundle_seed.json`: `concern_bundles` (the bundle, its question
 kind, its contract kinds, and its always-on flag) and
-`concern_bundle_skills` (the membership). `ResolveConcernBundles`
-returns the bundles the runner's catalog actually has: a row left
-behind by a catalog that dropped (or renamed) a bundle never
-resolves — the same filter the runner's `resolvedMenu()` applies to
-the resolved skill names. The bundle set reaches the Job in a later
-ticket.
+`concern_bundle_skills` (the membership). The seed is parsed once at
+boot — the store takes the entries and never reads the file, so a
+seed shape change fails at boot instead of inside a request.
+`ResolveConcernBundles` returns the bundles the runner's catalog
+actually has, each carrying only the skills the catalog gives it: a
+row left behind by a catalog that dropped (or renamed) a bundle never
+resolves, and a membership row for a skill the catalog removed from a
+bundle never resolves either — the same filter the runner's
+`bundleSkills()` and `resolvedMenu()` apply. The resolved shape is a
+type of its own, separate from the row, so a column rename cannot
+break a consumer. The bundle set reaches the Job in a later ticket.
 
 ## The per-language rule layer (BOOP-305)
 
