@@ -987,10 +987,11 @@ test("a finding nobody assigned is judged with the pre-BOOP-1376 wording", async
   await defaultValidateFindings([finding({ id: "A" })], baseCtx(), deps);
   assert.equal(state.findings?.[0]?.question, undefined);
   const instructions = questions["v_0"]?.instructions ?? "";
-  assert.doesNotMatch(instructions, /answers a different question/);
-  assert.match(
+  // The promise is the pre-BOOP-1376 text, byte for byte: the full
+  // literal, not a substring, is what pins it.
+  assert.equal(
     instructions,
-    /decide whether it is real and actionable\. Challenge it/,
+    "For the finding at `findings[0]`, decide whether it is real and actionable. Challenge it — do not rubber-stamp it. Only remove what the evidence proves wrong.",
     "the wording is the one the runner used before the question arrived",
   );
 });

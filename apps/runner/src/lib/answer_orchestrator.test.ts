@@ -639,27 +639,79 @@ test("the completeness escalations share the follow-up bound", async () => {
   // The concern follow-ups come first, and the escalation fills what
   // is left: a follow-up is a whole extra review pass, so the count
   // of them is a cost decision.
+  //
+  // The concerns sit on packet 1 and the incomplete score on packet 0,
+  // so the escalation genuinely competes for the bound. Were the
+  // escalation merged ahead of the concerns, or the bound not applied,
+  // this fixture would show it.
   const unverified = Array.from({ length: 12 }, (_unused, index) => ({
     kind: "missing-context" as const,
     question: `question number ${index}`,
     path: `${STORE}.${index}`,
   }));
   const answers: PacketResult[] = [
-    packetResult(0, { answer: answer({ verdict: "incomplete", unverified }) }),
+    packetResult(0, { answer: answer({ verdict: "concerns" }) }),
+    packetResult(1, { answer: answer({ verdict: "incomplete", unverified }) }),
   ];
   const call = fakeCall(JSON.stringify({ findings: [] }));
   const result = await runAnswerOrchestrator(
     baseCtx,
-    makeDeps(call.fn, async () => completenessAnswers([0.1])),
+    makeDeps(call.fn, async () => completenessAnswers([0.1, 0.9])),
     PLAN,
     answers,
   );
+  // The four concern follow-ups fill the bound, so the escalation from
+  // packet 0 is the one the truncation drops.
   assert.equal(result.followUps.length, ORCHESTRATOR_MAX_FOLLOW_UPS);
+  assert.deepEqual(
+    result.followUps.map((f) => f.source),
+    [1, 1, 1, 1],
+  );
   // The indices are contiguous: the merged list is renumbered.
   assert.deepEqual(
     result.followUps.map((f) => f.index),
     [0, 1, 2, 3],
   );
+});
+
+test("the concern follow-ups come before the completeness escalation", async () => {
+  // The escalation from packet 0 loses its place to the concern
+  // follow-ups from packet 1, not to packet order: the concern's
+  // follow-up is scoped by what it needs, which is more precise than
+  // the escalation's scope. With room under the bound, both survive.
+  const unverified = [
+    {
+      kind: "missing-context" as const,
+      question: "does the caller handle an empty plan?",
+      path: STORE,
+    },
+    {
+      kind: "missing-context" as const,
+      question: "does the caller retry the write?",
+      path: `${STORE}.retry`,
+    },
+  ];
+  const answers: PacketResult[] = [
+    packetResult(0, { answer: answer({ verdict: "concerns" }) }),
+    packetResult(1, { answer: answer({ verdict: "incomplete", unverified }) }),
+  ];
+  const call = fakeCall(JSON.stringify({ findings: [] }));
+  const result = await runAnswerOrchestrator(
+    baseCtx,
+    makeDeps(call.fn, async () => completenessAnswers([0.1, 0.9])),
+    PLAN,
+    answers,
+  );
+  assert.equal(result.followUps.length, 3);
+  assert.deepEqual(
+    result.followUps.map((f) => f.source),
+    [1, 1, 0],
+  );
+  // The escalation reached the merge: only the bound, not the order,
+  // could have removed it.
+  const escalation = result.followUps.find((f) => f.source === 0);
+  assert.ok(escalation, "the escalation is in the merged list");
+  assert.deepEqual(escalation?.ranges, DISPATCH_PACKET.ranges);
 });
 
 // --- the coverage report --------------------------------------------------
@@ -887,6 +939,30 @@ test("the stage hands the findings to the mechanical kill filter, it does not re
   assert.equal(gate.rejected.length, 1);
   assert.equal(gate.rejected[0]?.reject_stage, "kill_filter.no_anchor");
   assert.equal(gate.findings.length, 1);
+});
+
+test("the stage logs how many packets scored incomplete", async () => {
+  // The count is the score's only record in the run log: a renamed
+  // field would leave it at zero and nothing would notice.
+  const logs: Array<{ stage: string; msg: string; extra?: Record<string, unknown> }> = [];
+  const deps = makeDeps(
+    fakeCall(JSON.stringify({ findings: [] })).fn,
+    async () => completenessAnswers([0.1, 0.9]),
+  );
+  deps.log = (stage, msg, extra) => {
+    logs.push({ stage, msg, extra });
+  };
+  const state: State = { packetResults: ANSWERS };
+  await orchestratorSubStage(baseCtx, deps, {}, state, PLAN);
+
+  const row = logs.find(
+    (l) => l.stage === "orchestrator" && l.msg === "the packets' answers were adjudicated",
+  );
+  assert.ok(row, "the orchestrator stage is logged");
+  assert.equal(row?.extra?.["completeness_incomplete"], 1);
+  // The other counts still describe the same result.
+  assert.equal(row?.extra?.["findings"], 2);
+  assert.equal(row?.extra?.["follow_ups"], 1);
 });
 
 test("the stage uses the test seam", async () => {

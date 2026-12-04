@@ -26,6 +26,7 @@ import type {
   Ctx,
   Deps,
   FollowUpPacket,
+  LensTelemetry,
   Packet,
   PacketAnswer,
   PacketResult,
@@ -200,6 +201,29 @@ test("the score reads the served answers", async () => {
   assert.equal(scores[0]?.packet, 0);
   assert.equal(scores[0]?.verdict, "incomplete");
   assert.equal(scores[0]?.score, 0.2);
+});
+
+test("a served score records one decisions:packet_completeness lens row", async () => {
+  // The row is the request's only trace in the decision cost
+  // accounting: a dropped push leaves the request unaccounted for.
+  const rows: LensTelemetry[] = [];
+  const scores = await scorePacketCompleteness(
+    baseCtx,
+    makeDeps(
+      async () => ({
+        answers: { complete_0: { type: "noul", noul: 0.2 } },
+        model: "typesafe/jev-1.13-20260917",
+        usage: { input_tokens: 10, output_tokens: 2, cost: 0.00002 },
+      }),
+      { decideLensTelemetry: rows } as Partial<Deps>,
+    ),
+    PLAN,
+    [PARTIAL_ANSWER],
+  );
+  assert.equal(scores[0]?.verdict, "incomplete");
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]!.lens, "decisions:packet_completeness");
+  assert.equal(rows[0]!.costUsd, 0.00002);
 });
 
 test("a failed request scores nothing and escalates nothing", async () => {

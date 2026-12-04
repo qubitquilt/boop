@@ -271,20 +271,32 @@ test("a finding nobody assigned is challenged with the pre-BOOP-1376 wording", a
   };
   await defaultAdversaryPass([finding()], ctx(), d);
   const instructions = questions["verdict_0"]?.instructions ?? "";
-  assert.doesNotMatch(instructions, /answers a different question/);
-  assert.match(instructions, /choose the action\. Be conservative/);
+  // The promise is the pre-BOOP-1376 text, byte for byte: the full
+  // literal, not a substring, is what pins it.
+  assert.equal(
+    instructions,
+    "For `findings[0]`, choose the action. Be conservative: only remove what the evidence proves wrong. A finding with no groundTruth must be confirmed.",
+    "the wording is the one the runner used before the question arrived",
+  );
 });
 
 test("the question alone cannot drop a finding (fail-open)", async () => {
-  // The action says "drop", but the challenge never proved the
-  // finding wrong: the ground truth is what a drop stands on.
+  // The action says "drop" and the probability clears the bar, so the
+  // ground-truth guard is the only thing left between the finding and
+  // the rejected ledger: no pack, no drop.
+  const packless = assignedFinding({ path: undefined, line: undefined });
   const result = await defaultAdversaryPass(
-    [assignedFinding()],
+    [packless],
     ctx(),
-    deps({ answers: answers(0.2, "rejected") }),
+    deps({ answers: answers(0.95, "rejected") }),
   );
   assert.equal(result.verdicts[0]?.action, "keep");
-  assert.equal(applyAdversary([assignedFinding()], result).kept.length, 1);
+  assert.match(
+    result.verdicts[0]?.reason ?? "",
+    /no ground truth/,
+    "the reason names the branch that saved it",
+  );
+  assert.equal(applyAdversary([packless], result).kept.length, 1);
 });
 
 test("a failed challenge keeps every finding", async () => {
