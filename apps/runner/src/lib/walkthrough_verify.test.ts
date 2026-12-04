@@ -10,8 +10,10 @@ import assert from "node:assert/strict";
 
 import {
   extractReferenceCandidates,
+  verifyContractCards,
   verifyWalkthroughReferences,
 } from "./walkthrough_verify.ts";
+import type { ContractCard } from "../types.ts";
 
 function fakeFs(existing: string[]) {
   const set = new Set(existing);
@@ -205,4 +207,160 @@ test("a changed file the worktree no longer has still resolves", async () => {
   assert.match(out.walkthrough, /src\/removed\.ts/);
   assert.doesNotMatch(out.walkthrough, /src\/ghost\.ts/);
   assert.deepEqual(out.invalid, ["src/ghost.ts"]);
+});
+
+// --- contract cards (BOOP-1371) ----------------------------------------
+//
+// The survey's guard is this guard over the cards. A card that names
+// a file or a symbol which is not there is rejected; the cards around
+// it survive; and a check that cannot answer keeps the card.
+
+function card(over: Partial<ContractCard> = {}): ContractCard {
+  return {
+    contract: "the review dispatch pipeline",
+    kind: "behavior",
+    files: ["src/lib/workflow.ts"],
+    callers: [],
+    workflow: "review dispatch",
+    change: "the dispatch reads the plan",
+    ranges: [],
+    ...over,
+  };
+}
+
+const REPO_FILES: Record<string, string> = {
+  "/work/repo/src/lib/workflow.ts": "export function runStages() {}\n",
+  "/work/repo/src/index.ts": "import { runStages } from './lib/workflow.ts';\n",
+};
+
+function repoFs(files: Record<string, string>) {
+  const set = new Set(Object.keys(files));
+  return {
+    stat: async (p: string) => {
+      if (!set.has(p)) {
+        const e = new Error(`ENOENT: ${p}`) as Error & { code?: string };
+        e.code = "ENOENT";
+        throw e;
+      }
+      return { mtimeMs: 0, size: 1 };
+    },
+    readFile: async (p: string) => {
+      if (!set.has(p)) {
+        const e = new Error(`ENOENT: ${p}`) as Error & { code?: string };
+        e.code = "ENOENT";
+        throw e;
+      }
+      return files[p]!;
+    },
+  };
+}
+
+test("a card whose references resolve survives the guard", async () => {
+  const out = await verifyContractCards(
+    [card({ callers: ["src/index.ts::runStages"] })],
+    "/work/repo",
+    repoFs(REPO_FILES),
+  );
+  assert.equal(out.cards.length, 1);
+  assert.deepEqual(out.rejected, []);
+});
+
+test("a card naming a missing file is rejected, and the cards around it survive", async () => {
+  const out = await verifyContractCards(
+    [
+      card({ contract: "the ghost contract", files: ["src/lib/ghost.ts"] }),
+      card({ contract: "the real contract" }),
+    ],
+    "/work/repo",
+    repoFs(REPO_FILES),
+  );
+  assert.equal(out.cards.length, 1);
+  assert.equal(out.cards[0]?.contract, "the real contract");
+  assert.equal(out.rejected.length, 1);
+  assert.equal(out.rejected[0]?.contract, "the ghost contract");
+  assert.match(out.rejected[0]!.reason, /ghost\.ts/);
+});
+
+test("a card naming a missing symbol is rejected", async () => {
+  const out = await verifyContractCards(
+    [card({ callers: ["src/index.ts::notACaller"] })],
+    "/work/repo",
+    repoFs(REPO_FILES),
+  );
+  assert.equal(out.cards.length, 0);
+  assert.match(out.rejected[0]!.reason, /notACaller/);
+});
+
+test("a caller the card does not place is kept (the check cannot answer)", async () => {
+  // A bare symbol has no file to be checked in. The guard is
+  // conservative: an unanswerable check keeps the card.
+  const out = await verifyContractCards(
+    [card({ callers: ["runStages"] })],
+    "/work/repo",
+    repoFs(REPO_FILES),
+  );
+  assert.equal(out.cards.length, 1);
+  assert.deepEqual(out.rejected, []);
+});
+
+test("a path the card names in prose is checked too", async () => {
+  const out = await verifyContractCards(
+    [card({ change: "the guard in src/lib/ghost.ts now checks the cards" })],
+    "/work/repo",
+    repoFs(REPO_FILES),
+  );
+  assert.equal(out.cards.length, 0);
+  assert.match(out.rejected[0]!.reason, /ghost\.ts/);
+});
+
+test("a removed file the worktree no longer has is still a changed file", async () => {
+  const out = await verifyContractCards(
+    [card({ files: ["src/removed.ts"] })],
+    "/work/repo",
+    repoFs({}),
+    { scopeChangedFiles: ["src/removed.ts"] },
+  );
+  assert.equal(out.cards.length, 1);
+  assert.deepEqual(out.rejected, []);
+});
+
+test("the card guard is fail-open: no checkout keeps every card", async () => {
+  const out = await verifyContractCards(
+    [card({ files: ["src/lib/ghost.ts"] })],
+    null,
+    null,
+  );
+  assert.equal(out.cards.length, 1);
+  assert.deepEqual(out.rejected, []);
+});
+
+test("the card guard is fail-open: a stat failure keeps the card", async () => {
+  const out = await verifyContractCards(
+    [card({ files: ["src/lib/workflow.ts"] })],
+    "/work/repo",
+    {
+      stat: async () => {
+        throw new Error("EACCES");
+      },
+    },
+  );
+  assert.equal(out.cards.length, 1);
+  assert.deepEqual(out.rejected, []);
+});
+
+test("the card guard rejects a traversal-shaped reference before any read", async () => {
+  let statCalls = 0;
+  const out = await verifyContractCards(
+    [card({ files: ["../secrets/key.ts"] })],
+    "/work/repo",
+    {
+      stat: async () => {
+        statCalls += 1;
+        return { mtimeMs: 0, size: 1 };
+      },
+      readFile: async () => "",
+    },
+  );
+  assert.equal(out.cards.length, 0);
+  assert.equal(statCalls, 0);
 });

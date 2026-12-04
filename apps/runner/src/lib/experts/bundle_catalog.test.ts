@@ -209,7 +209,7 @@ test("the rendered index and the rendered seed carry the same bundles", () => {
     [{ name: "silent-fallbacks", questionKind: "failure" }],
     catalog,
   );
-  const index = renderBundleIndex(bundles);
+  const index = renderBundleIndex(catalog.contractKinds, bundles);
   assert.match(index, /export const BUNDLE_INDEX: BundleIndexEntry\[\] = \[/);
   assert.match(index, /name: "failure"/);
   assert.match(index, /questionKind: "failure"/);
@@ -222,4 +222,23 @@ test("the rendered index and the rendered seed carry the same bundles", () => {
   assert.equal(seed.bundles[0]?.name, "failure");
   assert.equal(seed.bundles[0]?.question_kind, "failure");
   assert.equal(seed.bundles[0]?.always_on, false);
+});
+
+test("the rendered index carries the contract-kind vocabulary as a type", () => {
+  // The runner's code needs the closed vocabulary as a TYPE (a
+  // contract card names one kind). The index carries the catalog's
+  // own list and derives the union from it, so the type cannot drift
+  // away from the vocabulary the bundles declare.
+  const catalog = parseBundleCatalog(CATALOG);
+  const bundles = buildBundles(
+    [{ name: "silent-fallbacks", questionKind: "failure" }],
+    catalog,
+  );
+  const index = renderBundleIndex(catalog.contractKinds, bundles);
+  assert.match(index, /export const CONTRACT_KINDS = \["api", "behavior"\] as const;/);
+  assert.match(
+    index,
+    /export type ContractKind = \(typeof CONTRACT_KINDS\)\[number\];/,
+  );
+  assert.match(index, /contractKinds: ContractKind\[\];/);
 });

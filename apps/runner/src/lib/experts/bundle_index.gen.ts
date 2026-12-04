@@ -2,11 +2,15 @@
 // Source of truth: apps/k8s/base/runner-config/skills/boop/review/_bundles.yaml
 // Regenerate: cd apps/runner && bun scripts/gen-skill-index.ts
 
+export const CONTRACT_KINDS = ["api", "behavior", "data", "docs", "ops"] as const;
+
+export type ContractKind = (typeof CONTRACT_KINDS)[number];
+
 export type BundleIndexEntry = {
   name: string;
   questionKind: string;
   description: string;
-  contractKinds: string[];
+  contractKinds: ContractKind[];
   alwaysOn: boolean;
   skills: string[];
 };

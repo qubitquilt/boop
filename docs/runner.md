@@ -1154,7 +1154,8 @@ apps/runner/
 │       ├── repo_context.ts         # BOOP-306 AGENTS.md + repo skill loader, capped DATA block for every prompt
 │       ├── ci_artifact.ts          # BOOP-307 repo-relative CI artifact loader + untrusted prompt block
 │       ├── cochange.ts             # BOOP-323 bounded co-change edges mined from git history (advisory context)
-│       ├── walkthrough_verify.ts   # BOOP-327 drop walkthrough file pointers that do not resolve (fail-open)
+│       ├── walkthrough_verify.ts   # BOOP-327 drop walkthrough file pointers that do not resolve (fail-open); BOOP-1371 the same guard over contract cards
+│       ├── contract_survey.ts      # BOOP-1371 the survey: one tool-enabled call that names the contracts a change touches (cards, kinds, git-owned ranges)
 │       ├── init_mode.ts            # BOOP-14 tenant-repo onboarding init Job (clone + LFS into the PVC)
 │       ├── workflow.ts             # macro + sub-workflow executor (STAGES, REVIEW_SUB_STAGES, withRetry)
 │       ├── workflow_status.ts      # checklist row mapping + stage-completion verdict
