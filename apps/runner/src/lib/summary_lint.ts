@@ -1254,6 +1254,20 @@ function tableCell0EndOffset(line: string): number {
   return secondPipe >= 0 ? secondPipe + 1 : 0;
 }
 
+// A runner-owned section is registered in three places, and the first
+// two cannot collapse into one predicate because they encode different
+// rules:
+//
+//   1. this list (isExemptHeading), which keeps the orphan-id repair
+//      out of the section's words;
+//   2. RUNNER_OWNED_HEADINGS in github/comments.ts, which keeps the
+//      inline-only strip off the section's ranges;
+//   3. the summary stage that renders the section (the caller of
+//      appendCoverageSection in summary_reconcile.ts).
+//
+// A new section needs all three. Missing 1 rewrites the section's
+// prose, missing 2 strips its references, and missing 3 means the
+// section never reaches the reader.
 function isExemptHeading(trimmedLine: string): boolean {
   return (
     trimmedLine === `## ${PREEXISTING_HEADING}` ||
