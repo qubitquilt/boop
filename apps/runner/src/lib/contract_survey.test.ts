@@ -165,6 +165,39 @@ test("the prompt asks for one card per contract, in the closed vocabulary", () =
   assert.match(prompt, /working_directory: \/work\/repo/);
 });
 
+test("the example card's kind comes from the live vocabulary", () => {
+  // The example is a template a model copies, so its kind must be one
+  // the vocabulary carries. It is read from CONTRACT_KINDS rather than
+  // written out, and this pins that: a hardcoded kind would go stale
+  // the day the catalog drops it, and every copied card would be
+  // rejected by isContractKind.
+  const prompt = buildSurveyPrompt(
+    baseCtx as unknown as Ctx,
+    makeDeps(() => {}) as unknown as Deps,
+    SURVEY_INPUT,
+  );
+  const fenced = /```json\s*([\s\S]*?)```/.exec(prompt);
+  assert.ok(fenced, "the prompt carries one JSON example");
+  const parsed = JSON.parse(fenced[1]!) as unknown;
+  assert.ok(
+    parsed !== null && typeof parsed === "object" && !Array.isArray(parsed),
+    "the example is one JSON object",
+  );
+  const contracts = (parsed as { contracts?: unknown }).contracts;
+  assert.ok(Array.isArray(contracts) && contracts.length > 0);
+  const card = contracts[0] as unknown;
+  assert.ok(
+    card !== null && typeof card === "object" && !Array.isArray(card),
+    "the example holds one card",
+  );
+  const kind = (card as { kind?: unknown }).kind;
+  assert.ok(typeof kind === "string", "the example card names a kind");
+  assert.ok(
+    (CONTRACT_KINDS as readonly string[]).includes(kind),
+    `the example names the kind ${kind}, which the vocabulary does not carry (${CONTRACT_KINDS.join(", ")})`,
+  );
+});
+
 test("the prompt carries the tools section when the repo is reachable", () => {
   const withTools = buildSurveyPrompt(
     baseCtx as unknown as Ctx,

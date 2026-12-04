@@ -125,6 +125,11 @@ export function buildSurveyPrompt(
     : [];
   const files = input.changedFiles.slice(0, SURVEY_MAX_FILE_NAMES);
   const kinds = CONTRACT_KINDS.join(", ");
+  // The example card names its kind from the same list the instruction
+  // above quotes. A kind that leaves the catalog can never linger in
+  // the example, so a model that copies it cannot produce a card the
+  // vocabulary rejects.
+  const exampleKind = CONTRACT_KINDS[0];
   return [
     ...narrativeBlock,
     ...(ctx.repoContextBlock ? [ctx.repoContextBlock, ""] : []),
@@ -199,7 +204,7 @@ export function buildSurveyPrompt(
     '  "contracts": [',
     "    {",
     '      "contract": "the name of the contract",',
-    '      "kind": "api",',
+    '      "kind": "' + exampleKind + '",',
     '      "files": ["path/to/file.ts"],',
     '      "callers": ["path/to/caller.ts::theSymbol"],',
     '      "workflow": "the workflow it belongs to",',
