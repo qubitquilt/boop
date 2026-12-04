@@ -564,10 +564,20 @@ changes for anyone working in this repo:
   nightly at 02:30 UTC. The reviewed exceptions live in
   `.gitleaks.toml`; each one names a value that was checked and is not
   a credential, so a new entry needs the same review.
-- **`main` requires a pull request and an approving review**, from a
-  code owner, with signed commits and a linear history. The ruleset
-  and the branch protection both enforce it, and neither has a bypass
-  actor. The code owners are in `.github/CODEOWNERS`.
+- **`main` requires a pull request**, with signed commits and a linear
+  history, and no force push and no branch deletion. The ruleset and
+  the branch protection both enforce it, and neither has a bypass
+  actor, so an administrator cannot push to `main` either.
+- **No pull request needs an approving review.** GitHub forbids an
+  author from approving their own pull request, and `michaelruelas`
+  is the only human with write access here, so requiring one would
+  make every pull request he opens permanently unmergeable. The
+  protection that matters against an attacker is kept instead: the
+  pull request is required, admins are covered, a push to `main`
+  needs a signed commit, and pull request creation is limited to
+  collaborators. The code owners in `.github/CODEOWNERS` still ask
+  for the review; they do not gate the merge. Raising the count to
+  one needs a second reviewer first.
 - **Credentials do not live here.** The receiver and the runner read
   them from OpenBao through External Secrets Operator. `docs/secrets.md`
   is the inventory of what exists and where it lives, not the values.
