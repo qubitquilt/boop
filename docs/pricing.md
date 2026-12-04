@@ -118,11 +118,11 @@ one question, read over that one scope.
 
 Each tier carries a `max_packets_per_review` ceiling
 (`tier_skill_quotas`): solo 3, power_solo 5, team 8,
-enterprise 12. The receiver resolves the tenant's packet set
-before submit — the concern bundles the tier may dispatch,
-tier-eligible and allow-listed — and the Job carries the set
-and the ceiling. The ceiling bounds how many packets one
-review dispatches. Operators tune the ceiling via
+enterprise 12. The receiver can resolve the tenant's packet set —
+the concern bundles the tier may dispatch, tier-eligible and
+allow-listed — and #1378 puts that set and the ceiling on the
+Job. The ceiling bounds how many packets one review dispatches.
+Operators tune the ceiling via
 `PATCH /api/admin/tiers/<tier>`.
 
 The numbers are the ladder's, unchanged from the skill
@@ -130,6 +130,16 @@ ceilings they replace; the unit is what moved. A solo review
 that once ran three skills now runs up to three packets, each
 with the skills of one concern, drawn from the concerns the
 change actually raises.
+
+**Interim: the packet set is not on the Job yet.** The receiver
+resolves the set, but nothing calls `ResolvePacketSet` in
+production; #1378 carries it. Until then the Job carries the
+resolved skill set and this same number as its skill-panel
+ceiling, and the runner dispatches no packets: a solo review
+still caps its panel at three skills. The budget above is what
+the tier buys once the packet dispatch ships; the numbers did
+not move when the unit did, so no review runs more today than
+it did before.
 
 **The ceiling bounds the packets, not the set.** The set is
 every concern the catalog has that the tier may run, and the

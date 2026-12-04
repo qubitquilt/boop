@@ -292,31 +292,53 @@ type ResolvedSkills struct {
 	Skills []Skill `json:"skills"`
 }
 
-// ResolveSkills produces the eligible dispatch menu for one
-// tenant: enabled + tier-eligible → the tenant's
-// default_skill_set allow-list (null/empty = the whole eligible
-// set), ordered by name. The tier quota is the dispatch
-// CEILING the runner applies (`selectSkills` caps the panel
-// there) — it does NOT cap the menu. The classifier ranks the
-// full eligible set, so a confident pick is never silently
-// dropped by the dispatch filter and the per-type fallback has
-// coverage (BOOP-343 follow-up).
-func (s *Store) ResolveSkills(ctx context.Context, tenantID string) (ResolvedSkills, error) {
+// eligibleSkills is one tenant's dispatch gate: the skills it may
+// run and its tier's packet ceiling, resolved in one pass.
+//
+// ResolveSkills projects it into the Job's menu; ResolvePacketSet
+// reads the same gate for bundle membership and the ceiling. Sharing
+// the gate is deliberate, and the packet set reads the gate rather
+// than the menu, so a future change to how the menu is built (a
+// receiver-side cap, say) cannot silently shrink the packet set or
+// move the number.
+type eligibleSkills struct {
+	tenantID string
+	plan     TenantPlan
+	quota    int
+	skills   []Skill
+}
+
+// names is the gate as a membership set: a bundle may dispatch
+// exactly these skills.
+func (e eligibleSkills) names() map[string]bool {
+	out := make(map[string]bool, len(e.skills))
+	for _, sk := range e.skills {
+		out[sk.Name] = true
+	}
+	return out
+}
+
+// resolveEligibleSkills is the gate both resolvers read: enabled +
+// tier-eligible → the tenant's default_skill_set allow-list
+// (null/empty = the whole eligible set), ordered by name, plus the
+// tier's packet ceiling. Errors come back unwrapped so each caller
+// names its own operation.
+func (s *Store) resolveEligibleSkills(ctx context.Context, tenantID string) (eligibleSkills, error) {
 	tenant, err := s.GetTenant(ctx, tenantID)
 	if err != nil {
-		return ResolvedSkills{}, fmt.Errorf("store: resolve skills: %w", err)
+		return eligibleSkills{}, err
 	}
 	quota, err := s.GetTierPacketQuota(ctx, tenant.Plan)
 	if err != nil {
-		return ResolvedSkills{}, fmt.Errorf("store: resolve skills: %w", err)
+		return eligibleSkills{}, err
 	}
 	all, err := s.ListSkills(ctx)
 	if err != nil {
-		return ResolvedSkills{}, fmt.Errorf("store: resolve skills: %w", err)
+		return eligibleSkills{}, err
 	}
 	cfg, err := s.GetTenantConfig(ctx, tenantID)
 	if err != nil && err != ErrUnknownTenantConfig {
-		return ResolvedSkills{}, fmt.Errorf("store: resolve skills: %w", err)
+		return eligibleSkills{}, err
 	}
 
 	allow := map[string]bool{}
@@ -338,11 +360,33 @@ func (s *Store) ResolveSkills(ctx context.Context, tenantID string) (ResolvedSki
 		}
 		out = append(out, sk)
 	}
+	return eligibleSkills{
+		tenantID: tenantID,
+		plan:     tenant.Plan,
+		quota:    quota.MaxPacketsPerReview,
+		skills:   out,
+	}, nil
+}
+
+// ResolveSkills produces the eligible dispatch menu for one
+// tenant: enabled + tier-eligible → the tenant's
+// default_skill_set allow-list (null/empty = the whole eligible
+// set), ordered by name. The tier quota is the dispatch
+// CEILING the runner applies (`selectSkills` caps the panel
+// there) — it does NOT cap the menu. The classifier ranks the
+// full eligible set, so a confident pick is never silently
+// dropped by the dispatch filter and the per-type fallback has
+// coverage (BOOP-343 follow-up).
+func (s *Store) ResolveSkills(ctx context.Context, tenantID string) (ResolvedSkills, error) {
+	eligible, err := s.resolveEligibleSkills(ctx, tenantID)
+	if err != nil {
+		return ResolvedSkills{}, fmt.Errorf("store: resolve skills: %w", err)
+	}
 	return ResolvedSkills{
-		TenantID: tenantID,
-		Plan:     string(tenant.Plan),
-		TierMin:  string(tenant.Plan),
-		Quota:    quota.MaxPacketsPerReview,
-		Skills:   out,
+		TenantID: eligible.tenantID,
+		Plan:     string(eligible.plan),
+		TierMin:  string(eligible.plan),
+		Quota:    eligible.quota,
+		Skills:   eligible.skills,
 	}, nil
 }

@@ -28,23 +28,29 @@ import (
 
 // PacketBundle is one concern bundle as the packet set carries it:
 // what it answers, the contract kinds it applies to, whether it is
-// always-on, and the skills it dispatches.
+// always-on, and the skills it may dispatch. The runnable subset is
+// `eligible_skills`, not `skills`: ConcernBundle.Skills is the
+// bundle's full catalog membership, and a consumer holding one type
+// or the other must be able to tell the two apart by the key.
 type PacketBundle struct {
-	Name          string   `json:"name"`
-	QuestionKind  string   `json:"question_kind"`
-	Description   string   `json:"description"`
-	ContractKinds []string `json:"contract_kinds"`
-	AlwaysOn      bool     `json:"always_on"`
-	Skills        []string `json:"skills"`
+	Name           string   `json:"name"`
+	QuestionKind   string   `json:"question_kind"`
+	Description    string   `json:"description"`
+	ContractKinds  []string `json:"contract_kinds"`
+	AlwaysOn       bool     `json:"always_on"`
+	EligibleSkills []string `json:"eligible_skills"`
 }
 
 // PacketSet is the resolved packet menu for one tenant's tier.
 type PacketSet struct {
 	TenantID string `json:"tenant_id"`
 	Plan     string `json:"plan"`
-	// PacketCeiling is the tier's ladder number: how many packets
-	// one review may dispatch.
-	PacketCeiling int `json:"packet_ceiling"`
+	// Quota is the tier's ladder number: how many packets one
+	// review may dispatch. It is the same column ResolvedSkills
+	// carries as Quota, and it keeps that name on the wire: two
+	// names for one number is how the two readers start to
+	// disagree.
+	Quota int `json:"quota"`
 	// Bundles are the concern bundles the tier may dispatch, ordered
 	// by name. Their number is not bounded by the ceiling — the
 	// ceiling bounds the packets a review draws from them.
@@ -57,6 +63,13 @@ type PacketSet struct {
 }
 
 // ResolvePacketSet resolves the packet set for a tenant's tier.
+//
+// Eligibility comes from resolveEligibleSkills — the same gate
+// ResolveSkills projects (enabled, tier_min, the tenant's
+// allow-list) and the same ceiling, read once. The packet set reads
+// the gate, never the skills menu, so the two resolvers stay
+// independent and the ceiling cannot disagree with the number the
+// Job env carries.
 //
 // The bundles come from ResolveConcernBundles, so a row the runner's
 // catalog no longer has never resolves and a disabled bundle never
@@ -71,24 +84,13 @@ type PacketSet struct {
 // per-review packet budget, not a cap on the set: the plan picks the
 // packets out of the set and stops at the ceiling.
 func (s *Store) ResolvePacketSet(ctx context.Context, tenantID string) (PacketSet, error) {
-	tenant, err := s.GetTenant(ctx, tenantID)
-	if err != nil {
-		return PacketSet{}, fmt.Errorf("store: resolve packet set: %w", err)
-	}
-	quota, err := s.GetTierPacketQuota(ctx, tenant.Plan)
-	if err != nil {
-		return PacketSet{}, fmt.Errorf("store: resolve packet set: %w", err)
-	}
 	// The eligible skills are the bundle membership's gate: a
 	// bundle the tenant may not run any of is not in the set.
-	eligible, err := s.ResolveSkills(ctx, tenantID)
+	eligible, err := s.resolveEligibleSkills(ctx, tenantID)
 	if err != nil {
 		return PacketSet{}, fmt.Errorf("store: resolve packet set: %w", err)
 	}
-	runnable := make(map[string]bool, len(eligible.Skills))
-	for _, sk := range eligible.Skills {
-		runnable[sk.Name] = true
-	}
+	runnable := eligible.names()
 	bundles, err := s.ResolveConcernBundles(ctx)
 	if err != nil {
 		return PacketSet{}, fmt.Errorf("store: resolve packet set: %w", err)
@@ -107,22 +109,22 @@ func (s *Store) ResolvePacketSet(ctx context.Context, tenantID string) (PacketSe
 			continue
 		}
 		out = append(out, PacketBundle{
-			Name:          b.Name,
-			QuestionKind:  b.QuestionKind,
-			Description:   b.Description,
-			ContractKinds: b.ContractKinds,
-			AlwaysOn:      b.AlwaysOn,
-			Skills:        skills,
+			Name:           b.Name,
+			QuestionKind:   b.QuestionKind,
+			Description:    b.Description,
+			ContractKinds:  b.ContractKinds,
+			AlwaysOn:       b.AlwaysOn,
+			EligibleSkills: skills,
 		})
 		if b.AlwaysOn {
 			alwaysOn = append(alwaysOn, b.Name)
 		}
 	}
 	return PacketSet{
-		TenantID:      tenantID,
-		Plan:          string(tenant.Plan),
-		PacketCeiling: quota.MaxPacketsPerReview,
-		Bundles:       out,
-		AlwaysOn:      alwaysOn,
+		TenantID: eligible.tenantID,
+		Plan:     string(eligible.plan),
+		Quota:    eligible.quota,
+		Bundles:  out,
+		AlwaysOn: alwaysOn,
 	}, nil
 }

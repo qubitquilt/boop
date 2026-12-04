@@ -15,10 +15,13 @@ package store
 //   - the tenant's allow-list bounds the set;
 //   - the always-on bundles are named, because they spend a packet
 //     slot on every review that touches the contract kinds they
-//     cover.
+//     cover;
+//   - the ceiling and the runnable names come from one gate, the
+//     same one the skills menu reads.
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 )
 
@@ -98,8 +101,8 @@ func TestResolvePacketSet_TheLadderCountsPackets(t *testing.T) {
 		if err != nil {
 			t.Fatalf("resolve %s: %v", tc.tier, err)
 		}
-		if set.PacketCeiling != tc.ceiling {
-			t.Errorf("%s: packet ceiling = %d, want %d", tc.tier, set.PacketCeiling, tc.ceiling)
+		if set.Quota != tc.ceiling {
+			t.Errorf("%s: packet ceiling = %d, want %d", tc.tier, set.Quota, tc.ceiling)
 		}
 		if set.Plan != string(tc.tier) {
 			t.Errorf("%s: plan = %q, want %q", tc.tier, set.Plan, tc.tier)
@@ -140,8 +143,8 @@ func TestResolvePacketSet_CarriesTheCatalog(t *testing.T) {
 		if len(b.ContractKinds) != len(e.ContractKinds) {
 			t.Errorf("%s: contract kinds = %v, want %v", e.Name, b.ContractKinds, e.ContractKinds)
 		}
-		if len(b.Skills) != len(e.Skills) {
-			t.Errorf("%s: skills = %v, want %v", e.Name, b.Skills, e.Skills)
+		if len(b.EligibleSkills) != len(e.Skills) {
+			t.Errorf("%s: eligible skills = %v, want %v", e.Name, b.EligibleSkills, e.Skills)
 		}
 	}
 }
@@ -291,13 +294,13 @@ func TestResolvePacketSet_DropsADisabledSkill(t *testing.T) {
 	if !ok {
 		t.Fatalf("the bundle %s did not resolve", entries[0].Name)
 	}
-	for _, name := range b.Skills {
+	for _, name := range b.EligibleSkills {
 		if name == entries[0].Skills[0] {
 			t.Error("a disabled skill resolved into its bundle")
 		}
 	}
-	if len(b.Skills) != len(entries[0].Skills)-1 {
-		t.Errorf("skills = %v, want %d of them", b.Skills, len(entries[0].Skills)-1)
+	if len(b.EligibleSkills) != len(entries[0].Skills)-1 {
+		t.Errorf("skills = %v, want %d of them", b.EligibleSkills, len(entries[0].Skills)-1)
 	}
 }
 
@@ -336,5 +339,86 @@ func TestResolvePacketSet_UnknownTenantFails(t *testing.T) {
 	ctx := context.Background()
 	if _, err := s.ResolvePacketSet(ctx, "nobody"); err == nil {
 		t.Fatal("an unknown tenant resolved a packet set")
+	}
+}
+
+// The set and the skills menu read one gate: one number, one
+// eligible name set, so the ceiling the packet set reports cannot
+// disagree with the quota the Job env carries, and no bundle
+// dispatches a skill the menu excludes.
+func TestResolvePacketSet_AgreesWithTheSkillsResolver(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedCatalogBundles(t, s, ctx)
+	if _, err := s.UpsertTenant(ctx, Tenant{ID: "acme", DisplayName: "acme", Plan: PlanPowerSolo, StorageQuotaGB: 1}); err != nil {
+		t.Fatal(err)
+	}
+	menu, err := s.ResolveSkills(ctx, "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	set, err := s.ResolvePacketSet(ctx, "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if set.Quota != menu.Quota {
+		t.Errorf("packet quota = %d, skills quota = %d", set.Quota, menu.Quota)
+	}
+	if set.Plan != menu.Plan {
+		t.Errorf("packet plan = %q, skills plan = %q", set.Plan, menu.Plan)
+	}
+	eligible := make(map[string]bool, len(menu.Skills))
+	for _, sk := range menu.Skills {
+		eligible[sk.Name] = true
+	}
+	for _, b := range set.Bundles {
+		for _, name := range b.EligibleSkills {
+			if !eligible[name] {
+				t.Errorf("%s: %s dispatched outside the eligible menu", b.Name, name)
+			}
+		}
+	}
+}
+
+// The wire keys are the contract, not the Go field names. The
+// ceiling keeps the name the skills endpoint already ships (`quota`),
+// and a bundle's runnable subset is `eligible_skills` so a consumer
+// cannot mistake it for ConcernBundle's full membership.
+func TestPacketSet_WireKeys(t *testing.T) {
+	set := PacketSet{
+		TenantID: "acme",
+		Plan:     "solo",
+		Quota:    3,
+		Bundles: []PacketBundle{{
+			Name:           "failure",
+			EligibleSkills: []string{"bug-hunt"},
+		}},
+	}
+	raw, err := json.Marshal(set)
+	if err != nil {
+		t.Fatalf("marshal the packet set: %v", err)
+	}
+	var body map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &body); err != nil {
+		t.Fatalf("unmarshal the packet set: %v", err)
+	}
+	if _, ok := body["quota"]; !ok {
+		t.Errorf("the ceiling is not keyed `quota`: %s", raw)
+	}
+	if _, ok := body["packet_ceiling"]; ok {
+		t.Errorf("the ceiling ships a second name: %s", raw)
+	}
+	var bundles []map[string]json.RawMessage
+	if err := json.Unmarshal(body["bundles"], &bundles); err != nil {
+		t.Fatalf("unmarshal the bundles: %v", err)
+	}
+	if len(bundles) != 1 {
+		t.Fatalf("bundles = %d, want 1", len(bundles))
+	}
+	if _, ok := bundles[0]["eligible_skills"]; !ok {
+		t.Errorf("the runnable subset is not keyed `eligible_skills`: %s", raw)
+	}
+	if _, ok := bundles[0]["skills"]; ok {
+		t.Errorf("the runnable subset reuses the full-membership key: %s", raw)
 	}
 }

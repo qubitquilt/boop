@@ -11,6 +11,7 @@ import (
 	"errors"
 	"net/http"
 
+	openapi "github.com/michaelruelas/boop-receiver/internal/api"
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
 
@@ -139,6 +140,20 @@ func (h *Handler) AdminPatchSkill(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, saved)
 }
 
+// tierPacketQuotaResponse projects the store row onto the wire
+// schema. The store struct is not the response: a store field rename
+// must not ship as a silent wire change (the column rename in
+// BOOP-1370 is exactly the edit that reached three generated clients
+// through the json tags), so the shape comes from the generated type
+// and the compiler catches a drift.
+func tierPacketQuotaResponse(q store.TierPacketQuota) openapi.TierPacketQuota {
+	return openapi.TierPacketQuota{
+		Tier:                openapi.TierPacketQuotaTier(q.Tier),
+		MaxPacketsPerReview: q.MaxPacketsPerReview,
+		Description:         q.Description,
+	}
+}
+
 // AdminPatchTier serves PATCH /api/admin/tiers/{tier} — the
 // per-tier packet ceiling only (BOOP-49 D2: review caps
 // stay with the BOOP-10/BOOP-21 gates; no duplication). The
@@ -180,7 +195,7 @@ func (h *Handler) AdminPatchTier(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "audit failed", http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, http.StatusOK, q)
+	writeJSON(w, http.StatusOK, tierPacketQuotaResponse(q))
 }
 
 // TenantListSkills serves GET /api/tenants/{id}/skills — the

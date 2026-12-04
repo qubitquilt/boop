@@ -352,6 +352,10 @@ export default function SkillsSettingsPage(props: {
   // and re-check this copy. Named for what it measures (the authored
   // count reaching or passing the ceiling) rather than for the
   // ambiguous "near", which would read as "approaching but under".
+  // The warning below stays in skill units because the trigger counts
+  // authored skills and today's runner caps the skill panel at this
+  // number; it moves to packets when the Job carries the packet set
+  // (#1378).
   const lensesAtOrPastCeiling = quota > 0 && customs.length >= quota;
 
   return (
@@ -449,12 +453,11 @@ export default function SkillsSettingsPage(props: {
               </p>
               {lensesAtOrPastCeiling ? (
                 <Alert className="mb-3">
-                  <AlertTitle>Review packet limit reached</AlertTitle>
+                  <AlertTitle>Review skill limit reached</AlertTitle>
                   <AlertDescription>
-                    Your custom lenses spend the same {quota}-packet limit as
-                    the built-in concerns. Some may be skipped. Keep the
-                    custom list short or disable built-in skills you do not
-                    need.
+                    Your custom lenses share the {quota}-skill limit with the
+                    built-in skills above. Some may be skipped. Keep the custom
+                    list short or disable built-in skills you do not need.
                   </AlertDescription>
                 </Alert>
               ) : null}
