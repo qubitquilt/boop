@@ -96,6 +96,11 @@ export async function gatherSubStage(_ctx: Ctx, deps: Deps, overrides: Overrides
  * kill-filter sub-stage gates them exactly as it gates the expert
  * panel's findings: the orchestrator never drops a finding for having
  * no path:line or a short body.
+ *
+ * BOOP-1376: the orchestrator also carries the packets' completeness
+ * score. The score rides beside the adjudication call, as its own
+ * Decisions API request, and its only power is to add a follow-up
+ * packet: no finding is removed for scoring badly.
  */
 export async function orchestratorSubStage(
   ctx: Ctx,
@@ -115,6 +120,12 @@ export async function orchestratorSubStage(
     dropped: result.dropped.length,
     follow_ups: result.followUps.length,
     uncovered_contracts: result.uncoveredContracts.length,
+    // BOOP-1376: the completeness score is reported, never acted on
+    // here: a packet that scored badly earned a follow-up, and no
+    // finding was removed for it.
+    completeness_incomplete: (result.completeness ?? []).filter(
+      (c) => c.verdict === "incomplete",
+    ).length,
     degraded: result.degraded,
   });
   return result;

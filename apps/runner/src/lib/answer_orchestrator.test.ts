@@ -121,10 +121,21 @@ function fakeCall(text: string) {
   return { calls, fn };
 }
 
-function makeDeps(callOpenRouter: unknown): Deps {
+function makeDeps(callOpenRouter: unknown, decide?: unknown): Deps {
   return {
     callOpenRouter,
     env: { OPENROUTER_API_KEY: "test-key" },
+    // The completeness score (BOOP-1376) rides BESIDE the adjudication
+    // call, as its own Decisions API request. The seam answers nothing,
+    // so no packet earns a follow-up here — and no test ever reaches
+    // the network.
+    decide:
+      decide ??
+      (async () => ({
+        answers: {},
+        model: "typesafe/jev-1.13-20260917",
+        usage: { input_tokens: 0, output_tokens: 0 },
+      })),
     log: () => {},
     errlog: () => {},
     execFile: async () => ({ stdout: "", stderr: "", exitCode: 0 }),
@@ -530,6 +541,179 @@ test("the number of follow-up packets is bounded", async () => {
   assert.equal(result.followUps[0]?.question, "question number 0");
 });
 
+// --- BOOP-1376: the completeness score only escalates ---------------------
+
+/** A completeness answer that says every packet answered badly. */
+function completenessAnswers(scores: number[]) {
+  const answers: Record<string, unknown> = {};
+  scores.forEach((noul, i) => {
+    answers[`complete_${i}`] = { type: "noul", noul };
+  });
+  return {
+    answers,
+    model: "typesafe/jev-1.13-20260917",
+    usage: { input_tokens: 0, output_tokens: 0 },
+  };
+}
+
+test("the completeness score never drops a finding (BOOP-1376)", async () => {
+  // Both packets scored badly. The score's one power is to ask for
+  // another pass: every finding the packets produced still stands.
+  const call = fakeCall(JSON.stringify({ findings: [] }));
+  const result = await runAnswerOrchestrator(
+    baseCtx,
+    makeDeps(call.fn, async () => completenessAnswers([0.1, 0.1])),
+    PLAN,
+    ANSWERS,
+  );
+  assert.equal(result.findings.length, 2, "no finding is removed by the score");
+  assert.equal(result.inline.length + result.summary.length, 2);
+  assert.deepEqual(result.dropped, []);
+  // The score is reported, so a reader can see what it said.
+  assert.equal(result.completeness.length, 2);
+  assert.equal(result.completeness[0]?.verdict, "incomplete");
+});
+
+test("a badly scored packet earns one follow-up, scoped to what it did not read", async () => {
+  const call = fakeCall(JSON.stringify({ findings: [] }));
+  const result = await runAnswerOrchestrator(
+    baseCtx,
+    makeDeps(call.fn, async () => completenessAnswers([0.1, 0.9])),
+    PLAN,
+    ANSWERS,
+  );
+  // Only the packet that scored badly earns one.
+  assert.equal(result.followUps.length, 1);
+  const followUp = result.followUps[0]!;
+  assert.equal(followUp.source, 0);
+  assert.deepEqual(followUp.ranges, DISPATCH_PACKET.ranges);
+  assert.equal(followUp.bundle, "behavior");
+  // The findings are untouched by the escalation.
+  assert.equal(result.findings.length, 2);
+});
+
+test("a well scored packet earns no follow-up", async () => {
+  const call = fakeCall(JSON.stringify({ findings: [] }));
+  const result = await runAnswerOrchestrator(
+    baseCtx,
+    makeDeps(call.fn, async () => completenessAnswers([0.9, 0.9])),
+    PLAN,
+    ANSWERS,
+  );
+  assert.deepEqual(result.followUps, []);
+  assert.equal(result.findings.length, 2);
+});
+
+test("a failed completeness request keeps every finding and earns no follow-up", async () => {
+  const call = fakeCall(JSON.stringify({ findings: [] }));
+  const result = await runAnswerOrchestrator(
+    baseCtx,
+    makeDeps(call.fn, async () => {
+      throw new Error("503 upstream");
+    }),
+    PLAN,
+    ANSWERS,
+  );
+  assert.equal(result.findings.length, 2);
+  assert.deepEqual(result.followUps, []);
+  assert.equal(result.completeness[0]?.verdict, "unknown");
+});
+
+test("a missing completeness answer keeps every finding and earns no follow-up", async () => {
+  const call = fakeCall(JSON.stringify({ findings: [] }));
+  const result = await runAnswerOrchestrator(
+    baseCtx,
+    makeDeps(call.fn, async () => ({
+      answers: {},
+      model: "m",
+      usage: { input_tokens: 0, output_tokens: 0 },
+    })),
+    PLAN,
+    ANSWERS,
+  );
+  assert.equal(result.findings.length, 2);
+  assert.deepEqual(result.followUps, []);
+});
+
+test("the completeness escalations share the follow-up bound", async () => {
+  // The concern follow-ups come first, and the escalation fills what
+  // is left: a follow-up is a whole extra review pass, so the count
+  // of them is a cost decision.
+  //
+  // The concerns sit on packet 1 and the incomplete score on packet 0,
+  // so the escalation genuinely competes for the bound. Were the
+  // escalation merged ahead of the concerns, or the bound not applied,
+  // this fixture would show it.
+  const unverified = Array.from({ length: 12 }, (_unused, index) => ({
+    kind: "missing-context" as const,
+    question: `question number ${index}`,
+    path: `${STORE}.${index}`,
+  }));
+  const answers: PacketResult[] = [
+    packetResult(0, { answer: answer({ verdict: "concerns" }) }),
+    packetResult(1, { answer: answer({ verdict: "incomplete", unverified }) }),
+  ];
+  const call = fakeCall(JSON.stringify({ findings: [] }));
+  const result = await runAnswerOrchestrator(
+    baseCtx,
+    makeDeps(call.fn, async () => completenessAnswers([0.1, 0.9])),
+    PLAN,
+    answers,
+  );
+  // The four concern follow-ups fill the bound, so the escalation from
+  // packet 0 is the one the truncation drops.
+  assert.equal(result.followUps.length, ORCHESTRATOR_MAX_FOLLOW_UPS);
+  assert.deepEqual(
+    result.followUps.map((f) => f.source),
+    [1, 1, 1, 1],
+  );
+  // The indices are contiguous: the merged list is renumbered.
+  assert.deepEqual(
+    result.followUps.map((f) => f.index),
+    [0, 1, 2, 3],
+  );
+});
+
+test("the concern follow-ups come before the completeness escalation", async () => {
+  // The escalation from packet 0 loses its place to the concern
+  // follow-ups from packet 1, not to packet order: the concern's
+  // follow-up is scoped by what it needs, which is more precise than
+  // the escalation's scope. With room under the bound, both survive.
+  const unverified = [
+    {
+      kind: "missing-context" as const,
+      question: "does the caller handle an empty plan?",
+      path: STORE,
+    },
+    {
+      kind: "missing-context" as const,
+      question: "does the caller retry the write?",
+      path: `${STORE}.retry`,
+    },
+  ];
+  const answers: PacketResult[] = [
+    packetResult(0, { answer: answer({ verdict: "concerns" }) }),
+    packetResult(1, { answer: answer({ verdict: "incomplete", unverified }) }),
+  ];
+  const call = fakeCall(JSON.stringify({ findings: [] }));
+  const result = await runAnswerOrchestrator(
+    baseCtx,
+    makeDeps(call.fn, async () => completenessAnswers([0.1, 0.9])),
+    PLAN,
+    answers,
+  );
+  assert.equal(result.followUps.length, 3);
+  assert.deepEqual(
+    result.followUps.map((f) => f.source),
+    [1, 1, 0],
+  );
+  // The escalation reached the merge: only the bound, not the order,
+  // could have removed it.
+  const escalation = result.followUps.find((f) => f.source === 0);
+  assert.ok(escalation, "the escalation is in the merged list");
+  assert.deepEqual(escalation?.ranges, DISPATCH_PACKET.ranges);
+});
+
 // --- the coverage report --------------------------------------------------
 
 test("the contracts no packet answered are named", async () => {
@@ -757,6 +941,30 @@ test("the stage hands the findings to the mechanical kill filter, it does not re
   assert.equal(gate.findings.length, 1);
 });
 
+test("the stage logs how many packets scored incomplete", async () => {
+  // The count is the score's only record in the run log: a renamed
+  // field would leave it at zero and nothing would notice.
+  const logs: Array<{ stage: string; msg: string; extra?: Record<string, unknown> }> = [];
+  const deps = makeDeps(
+    fakeCall(JSON.stringify({ findings: [] })).fn,
+    async () => completenessAnswers([0.1, 0.9]),
+  );
+  deps.log = (stage, msg, extra) => {
+    logs.push({ stage, msg, extra });
+  };
+  const state: State = { packetResults: ANSWERS };
+  await orchestratorSubStage(baseCtx, deps, {}, state, PLAN);
+
+  const row = logs.find(
+    (l) => l.stage === "orchestrator" && l.msg === "the packets' answers were adjudicated",
+  );
+  assert.ok(row, "the orchestrator stage is logged");
+  assert.equal(row?.extra?.["completeness_incomplete"], 1);
+  // The other counts still describe the same result.
+  assert.equal(row?.extra?.["findings"], 2);
+  assert.equal(row?.extra?.["follow_ups"], 1);
+});
+
 test("the stage uses the test seam", async () => {
   const state: State = { packetResults: ANSWERS };
   const result = await orchestratorSubStage(
@@ -770,6 +978,7 @@ test("the stage uses the test seam", async () => {
         dropped: [],
         decisions: [],
         followUps: [],
+        completeness: [],
         uncoveredContracts: ["the session write path"],
         degraded: false,
         telemetry: null,

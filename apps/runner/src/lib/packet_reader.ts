@@ -41,6 +41,7 @@ import {
   DEFAULT_BUNDLE_QUESTION,
   SHARED_CONTRACT_MOUNT,
   bundleQuestion,
+  bundleQuestionOrDefault,
   bundleSkills,
   skillFile,
 } from "./experts/registry.ts";
@@ -54,6 +55,7 @@ import type {
   ExpertFn,
   ExpertShared,
   Finding,
+  FindingAssignment,
   LensTelemetry,
   Packet,
   PacketAnswer,
@@ -500,15 +502,45 @@ export function normalizeVerdict(
 }
 
 /**
+ * packetAssignment is the assignment every finding a packet produces
+ * carries.
+ *
+ * It names the packet, the concern bundle the packet was reviewed
+ * under, the question the packet answered, and the contracts it
+ * carried. The question is read through the registry's one owner
+ * (`bundleQuestion`), so the packet's prompt and the decision that
+ * later judges the finding (#1376) ask the same thing.
+ *
+ * A packet with no bundle falls back to the generic review question:
+ * the runner does not invent a concern.
+ */
+export function packetAssignment(packet: Packet): FindingAssignment {
+  const bundle = packet.bundles[0] ?? "";
+  return {
+    packet: packet.index,
+    bundle,
+    question: bundleQuestionOrDefault(bundle),
+    contracts: [...packet.contracts],
+  };
+}
+
+/**
  * readFindings reads the packet's findings.
  *
  * The shape is the existing `Finding` shape, unchanged: the kill
  * filter, the line anchor, the pre-existing gate, the scope
  * validator, the narrator, the summary reconciler and the dashboard
  * all read it, and a packet's findings are ordinary findings.
+ *
+ * Every finding carries the packet's assignment (BOOP-1376), so the
+ * decision that judges the finding later knows which question it was
+ * asked. The assignment is the packet's, not the model's: the packet
+ * answered one question for its contracts, and every finding it
+ * produced answers that question or does not.
  */
 function readFindings(raw: unknown, packet: Packet): Finding[] {
   if (!Array.isArray(raw)) return [];
+  const assignment = packetAssignment(packet);
   const out: Finding[] = [];
   for (let i = 0; i < raw.length; i++) {
     const entry = raw[i];
@@ -521,6 +553,7 @@ function readFindings(raw: unknown, packet: Packet): Finding[] {
       severity: normalizeSeverity(entry["severity"]),
       title,
       body: typeof entry["body"] === "string" ? entry["body"] : "",
+      assignment,
     };
     const path = readText(entry["path"]);
     if (path) finding.path = path;

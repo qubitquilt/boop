@@ -195,6 +195,22 @@ Three pieces shape the multi-expert dispatch:
   It applies when the verdict is `revised`, `rejected`, or missing.
   `BOOP_DECISION_EXTERNAL_CLAIM=0` turns the deletion gate off without
   disabling the rest of the challenge pass.
+  **BOOP-1376:** the per-finding decision state now carries the
+  **question the finding was asked** and the contracts it was asked
+  about, so a finding is judged against its assignment and not only
+  against "is it real?". The question is the concern bundle's, read
+  through the registry's one owner (`bundleQuestion`), so the packet's
+  prompt and the decision cannot ask different things. The verdict
+  question names the place the question lives in the state and says
+  that a finding answering a different question does not stand — but
+  the drop still comes from the verdict under the shared criteria, so
+  the question has no drop path of its own. The same question rides
+  into the adversary pass's action question. A finding no packet
+  produced (the expert panel, the static analysis pass, the trap
+  pass) carries no assignment and is judged with the pre-BOOP-1376
+  wording, byte for byte. The pass stays fail-forward: a failed
+  request, a missing answer and an unusable answer all keep every
+  finding.
 
 - **Adversary pass (BOOP-317)** — after meta-review, one
   independent skeptical pass (`apps/runner/src/lib/adversary.ts`)
@@ -1160,6 +1176,7 @@ apps/runner/
 │       ├── range_partition.ts      # BOOP-1373 the plan builder: every changed range to exactly one packet, coverage as set equality
 │       ├── packet_reader.ts        # BOOP-1374 the packet: its own prompt, its own ranges, a typed answer
 │       ├── answer_orchestrator.ts  # BOOP-1375 the orchestrator: one call over the plan and every answer (dedupe, inline/summary, drops with reasons, follow-ups, coverage)
+│       ├── packet_completeness.ts   # BOOP-1376 the completeness score: one Decisions request, one noul question per packet; a bad score earns one follow-up and never drops a finding
 │       ├── init_mode.ts            # BOOP-14 tenant-repo onboarding init Job (clone + LFS into the PVC)
 │       ├── workflow.ts             # macro + sub-workflow executor (STAGES, REVIEW_SUB_STAGES, withRetry)
 │       ├── workflow_status.ts      # checklist row mapping + stage-completion verdict
@@ -2170,6 +2187,10 @@ BOOP-472's `x_<i>` asks whether the finding asserts external-fact
 behavior and, if so, whether the claim is cited in-repo or marked as
 an assumption; an `uncited` answer that clears the external-claim
 threshold rejects the finding when the verdict did not confirm it.
+BOOP-1376 adds the packet's question and contract to the per-finding
+state, so `v_<i>` is asked against the assignment the finding
+answers, and `packet_completeness.ts` asks one `noul` question per
+packet about whether that packet finished its own scope.
 
 **Backstops (BOOP-93).** Four decisions already existed as strings
 recovered by regex or silent default: the narrator's confidence line,
@@ -2206,6 +2227,24 @@ decision does not clearly answer. A held-back rule is not
 promoted and is not persisted: the gate logs each held rule's
 text, truncated, into the run log, which is the only record of
 it, so a hold is reviewable evidence and not just a count.
+
+**The packet completeness score (BOOP-1376).** A packet answers one
+question about a slice of the change, and it can answer it badly: it
+can leave part of its scope unread, or raise a concern it could not
+settle. The `packet_completeness` decision asks one `noul` question
+per packet — "did this packet answer its question completely?" — over
+the packet's own answer: its question, its scope, the ranges it says
+it read, and the concerns it raised. The findings are not in the
+state, so a score cannot suppress one. The score's **only** power is
+to escalate: a packet that scores below the bar earns ONE follow-up
+packet — scoped to the ranges it did not read, or to its own scope
+when it read them all — and the follow-ups share the orchestrator's
+bound. A packet that already earned a follow-up from a typed concern
+keeps that one. It is **default on**
+(the same posture as `bundle_assignment`: the score only exists on the
+plan path, so today's dispatch is untouched) and it is
+**fail-open** — a failed request, a missing answer and an unusable
+answer all score nothing, escalate nothing, and keep every finding.
 
 **The stage verdict (BOOP-371).** A stage's completion is a verdict.
 The local gate answer is the default: the stage ran and its gate
