@@ -94,7 +94,7 @@ test("bundleSkills returns the bundle's skills, and nothing for an unknown bundl
 // A packet set as the receiver sends it: the concern bundles the
 // tenant's tier may dispatch, each with the skills it dispatches.
 function packetSet(
-  bundles: Array<{ name: string; skills: string[] }>,
+  bundles: Array<{ name: string; skills?: string[] }>,
   packetCeiling = 3,
 ): string {
   return JSON.stringify({
@@ -118,7 +118,11 @@ test("an unbound menu keeps the static catalog", () => {
     "threading-cancellation",
     "unhandled-failures",
   ]);
-  assert.equal(eligibleBundleCount(), BUNDLE_NAMES.length);
+  // Every kind the catalog knows: the whole catalog is eligible.
+  assert.equal(
+    eligibleBundleCount(["api", "behavior", "data", "docs", "ops"]),
+    BUNDLE_NAMES.length,
+  );
 });
 
 test("the bound menu narrows the bundles a contract can be assigned", () => {
@@ -129,8 +133,8 @@ test("the bound menu narrows the bundles a contract can be assigned", () => {
     ]),
   );
   assert.ok(bound, "the packet set bound");
-  assert.equal(bound.count, 2);
-  assert.equal(bound.ceiling, 3);
+  assert.equal(bound.namedBundles, 2);
+  assert.equal(bound.documentCeiling, 3);
   assert.equal(bound.plan, "solo");
   assert.deepEqual(resolvedBundleMenu(), ["documentation", "maintainability"]);
 
@@ -155,12 +159,46 @@ test("a bundle outside the bound menu cannot be dispatched", () => {
   assert.deepEqual(bundleSkills("documentation"), ["doc-accuracy"]);
 });
 
+test("a bundle dispatches the skills the receiver left in it", () => {
+  // BOOP-1378: the receiver trims each bundle to the skills the
+  // tenant may run. The packet path must dispatch that list, not the
+  // catalog's whole list — a tenant must not run a skill it may not
+  // run.
+  configureResolvedBundles(
+    packetSet([{ name: "failure", skills: ["silent-fallbacks"] }]),
+  );
+  assert.deepEqual(bundleSkills("failure"), ["silent-fallbacks"]);
+});
+
+test("a bundle the receiver named without a skill list dispatches nothing", () => {
+  // The skill list is a tenant boundary: a missing one is not read
+  // as "the whole catalog".
+  configureResolvedBundles(
+    packetSet([{ name: "failure" }]),
+  );
+  assert.deepEqual(bundleSkills("failure"), []);
+  // And a bundle with nothing to dispatch is not eligible.
+  assert.equal(eligibleBundleCount(["api"]), 0);
+});
+
 test("a bundle the runner's catalog does not have cannot be dispatched", () => {
   configureResolvedBundles(packetSet([{ name: "retired-bundle", skills: [] }]));
   assert.deepEqual(bundleSkills("retired-bundle"), []);
   assert.deepEqual(bundlesForContractKind("api"), []);
   // A menu the catalog cannot honour at all is no eligible bundle.
-  assert.equal(eligibleBundleCount(), 0);
+  assert.equal(eligibleBundleCount(["api", "behavior", "data", "docs", "ops"]), 0);
+});
+
+test("the eligible count is kind-aware", () => {
+  // A menu holding only the documentation bundle serves a docs
+  // contract and nothing else. An api contract has no bundle to be
+  // assigned, so the run takes the fallback.
+  configureResolvedBundles(
+    packetSet([{ name: "documentation", skills: ["doc-accuracy"] }]),
+  );
+  assert.equal(eligibleBundleCount(["docs"]), 1);
+  assert.equal(eligibleBundleCount(["api"]), 0);
+  assert.equal(eligibleBundleCount(["api", "docs"]), 1);
 });
 
 test("a corrupt packet set leaves the static catalog", () => {

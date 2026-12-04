@@ -343,10 +343,22 @@ func (h *Handler) resolveTenantConfigInline(ctx context.Context, tenantID string
 	// BOOP-1378: resolve the packet set (bundle set) for the tenant
 	// and carry it in the Job env. This enables the plan to use the
 	// bundle catalog instead of just the skill catalog.
-	if packetSet, err := h.store.ResolvePacketSet(ctx, tenantID); err == nil {
+	//
+	// A failed resolution degrades the run to the static bundle
+	// catalog, the way a failed skill resolution degrades to the
+	// static skill catalog. Both say so: a tenant with no packet set
+	// and a tenant whose lookup failed must be distinguishable in
+	// the log, or the fallback reads as a deliberate choice.
+	if packetSet, err := h.packetSetRead().ResolvePacketSet(ctx, tenantID); err == nil {
 		if raw, merr := json.Marshal(packetSet); merr == nil {
 			inline.PacketSetJson = string(raw)
+		} else {
+			h.logger.Warn("packet set marshal failed; runner defaults apply",
+				"tenant", tenantID, "err", merr)
 		}
+	} else {
+		h.logger.Warn("packet set resolution failed; runner defaults apply",
+			"tenant", tenantID, "err", err)
 	}
 
 	// BOOP-48: the persona bundle replaces the raw blob.
@@ -363,6 +375,19 @@ func (h *Handler) resolveTenantConfigInline(ctx context.Context, tenantID string
 			"tenant", tenantID, "err", aerr)
 	}
 	return inline
+}
+
+// packetSetRead returns the packet-set read seam: the injected
+// reader when one is wired, otherwise the concrete store. Named for
+// the pendingReviewRead sibling. Like tenantRepoRead it has no
+// not-wired arm: the only caller, resolveTenantConfigInline, runs
+// behind its nil-store entry guard, so the returned reader is always
+// callable.
+func (h *Handler) packetSetRead() packetSetReader {
+	if h.packetSetReads != nil {
+		return h.packetSetReads
+	}
+	return h.store
 }
 
 // skipStringArray returns "" when the allowlist column is the

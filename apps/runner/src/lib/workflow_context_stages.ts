@@ -999,9 +999,11 @@ export async function planSubStage(
   // plan to build. The partition would hand every contract an empty
   // primary bundle, and the packets would ask the generic question
   // instead of a concern's — a review of the change with no concern
-  // behind it. The fallback runs instead: the chunk partition and the
-  // skill dispatch, and the summary says why.
-  if (eligibleBundleCount() === 0) {
+  // behind it. The count is kind-aware: a menu that cannot serve any
+  // kind this change's contracts carry is the same dead end. The
+  // fallback runs instead: the chunk partition and the skill dispatch,
+  // and the summary says why.
+  if (eligibleBundleCount(cards.map((card) => card.kind)) === 0) {
     recordPlanFallback(
       deps,
       state,

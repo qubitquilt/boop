@@ -106,6 +106,20 @@ function normalizeQuota(v: unknown): number | null {
 // skill set, and binding them over the resolved skill set would
 // silently replace the tenant's menu with a subset of it.
 //
+// The document's per-bundle skill list is the receiver's record of
+// what the tenant may run inside that bundle: the receiver trims each
+// bundle to the skills the tenant's allow-list, the tier and the
+// enabled rows leave. The runner binds that list, so a packet
+// dispatches the bundle's runnable skills and not the catalog's whole
+// list. The list is a tenant boundary, so it narrows: a bundle the
+// document names without a skill list dispatches nothing.
+//
+// The always-on answer needs no field either. The receiver folds the
+// always-on bundles into the set it sends — a bundle whose skills are
+// all unrunnable is not in the set at all — and the runner reads the
+// catalog's own always-on flag against the bound menu, which is the
+// same answer.
+//
 // The ceiling is the per-review packet budget, not a cap on the set:
 // the plan picks the packets out of the set and stops at the ceiling.
 // The ceiling the plan applies is the Job's own BOOP_SKILL_QUOTA (the
@@ -113,22 +127,26 @@ function normalizeQuota(v: unknown): number | null {
 // `range_partition.ts`'s `resolveCeiling`. The document's copy is
 // reported, never applied: a second source for the same number is
 // how a ceiling and its copy drift apart.
+//
+// Only `bundles` is required: the binder reads the names and the
+// per-bundle skill lists, and treats every other field as the report
+// it is — the tenant, the tier, and the ceiling the plan does not
+// apply.
 
 export type ResolvedPacketSetDoc = {
-  tenant_id: string;
-  plan: string;
-  packet_ceiling: number;
-  bundles: Array<{
-    name: string;
-    skills: Array<string>;
+  tenant_id?: string;
+  plan?: string;
+  packet_ceiling?: number;
+  bundles?: Array<{
+    name?: string;
+    skills?: Array<string>;
   }>;
-  always_on: Array<string>;
 };
 
 // The bound bundle menu: the concern bundles the tenant's tier may
-// dispatch. Null when no packet set is bound — the static catalog is
-// the menu then.
-let boundBundleMenu: Set<string> | null = null;
+// dispatch, each with the skills the tenant may run inside it. Null
+// when no packet set is bound — the static catalog is the menu then.
+let boundBundleMenu: Map<string, readonly string[]> | null = null;
 
 /**
  * configureResolvedBundles binds BOOP_PACKET_SET_JSON into the
@@ -139,18 +157,24 @@ let boundBundleMenu: Set<string> | null = null;
  * cannot be dispatched; a bundle the runner's catalog does not have
  * never reaches a packet.
  *
+ * The menu also carries each bundle's runnable skills: the skills the
+ * receiver left in the bundle after the tenant's allow-list, the tier
+ * and the enabled rows were applied. A packet dispatches those, not
+ * the catalog's whole list, so the tenant's allow-list binds the plan
+ * path the way it binds the skill dispatch path.
+ *
  * It binds ONE menu. The skill menu — the tenant's resolved skill
  * set, which the fallback's dispatch reads — belongs to
  * `configureResolvedSkills` and is left alone here.
  *
- * Returns {ceiling, count, plan} on success, null when raw is absent
- * (the fallback stays armed). A corrupt document is logged by the
- * caller and ignored — the run continues on the static catalog rather
- * than failing.
+ * Returns {documentCeiling, namedBundles, plan} on success, null when
+ * raw is absent (the fallback stays armed). A corrupt document is
+ * logged by the caller and ignored — the run continues on the static
+ * catalog rather than failing.
  */
 export function configureResolvedBundles(
   raw: string | null | undefined,
-): { ceiling: number; count: number; plan: string } | null {
+): { documentCeiling: number; namedBundles: number; plan: string } | null {
   if (typeof raw !== "string" || raw.trim() === "") {
     // Unbinding (null/absent) restores the static catalog —
     // the local-review path and tests rely on the reset.
@@ -166,9 +190,9 @@ export function configureResolvedBundles(
     boundBundleMenu = null;
     return null;
   }
-  // The menu is the bundle names. The document's per-bundle skill
-  // lists are the receiver's record of what the tenant may run; the
-  // skill menu is the tenant's resolved skill set, read elsewhere.
+  // The menu is the bundle names, each with the skills the tenant may
+  // run inside it. The skill menu is the tenant's resolved skill set,
+  // read elsewhere.
   const bundles = Array.isArray(doc?.bundles) ? doc.bundles : null;
   if (!bundles) {
     // A document without a bundle list is not a packet set. The
@@ -176,17 +200,29 @@ export function configureResolvedBundles(
     boundBundleMenu = null;
     return null;
   }
-  const names = new Set<string>();
+  const menu = new Map<string, readonly string[]>();
   for (const bundle of bundles) {
     const name = typeof bundle?.name === "string" ? bundle.name.trim() : "";
-    if (name !== "") names.add(name);
+    if (name === "") continue;
+    // A bundle the document names without a skill list dispatches
+    // nothing: the list is a tenant boundary, so a missing one is not
+    // read as "the whole catalog".
+    const listed = Array.isArray(bundle?.skills) ? bundle.skills : [];
+    const runnable: string[] = [];
+    for (const skill of listed) {
+      if (typeof skill !== "string") continue;
+      const trimmed = skill.trim();
+      if (trimmed === "" || runnable.includes(trimmed)) continue;
+      runnable.push(trimmed);
+    }
+    menu.set(name, runnable);
   }
-  boundBundleMenu = names;
+  boundBundleMenu = menu;
   // The document's copy of the packet ceiling, for the boot log. The
   // plan's ceiling is the Job's BOOP_SKILL_QUOTA.
-  const ceiling = normalizeQuota(doc?.packet_ceiling) ?? 0;
+  const documentCeiling = normalizeQuota(doc?.packet_ceiling) ?? 0;
   const plan = typeof doc?.plan === "string" ? doc.plan.trim() : "";
-  return { ceiling, count: names.size, plan };
+  return { documentCeiling, namedBundles: menu.size, plan };
 }
 
 /**
@@ -199,23 +235,39 @@ export function configureResolvedBundles(
  */
 export function resolvedBundleMenu(): readonly string[] | null {
   if (boundBundleMenu === null) return null;
-  return [...boundBundleMenu].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  return [...boundBundleMenu.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
 /**
  * eligibleBundleCount is how many bundles the runner can actually
- * dispatch: the bound menu's bundles the runner's catalog has, or the
- * whole catalog when no menu is bound.
+ * dispatch for the kinds this run's contracts carry.
  *
- * Zero means a tenant whose tier buys no concern bundle at all. There
- * is nothing to assign, so the review takes the fallback path rather
- * than dispatching packets with no concern.
+ * A bundle counts when three things hold: the menu names it, the
+ * runner's catalog has it, and it applies to a kind the run's
+ * contracts actually carry. The kind is the reading that matters: a
+ * menu holding only the documentation bundle cannot serve an api
+ * contract, so a tenant whose menu cannot serve any of the change's
+ * contracts takes the fallback rather than running a plan whose
+ * packets have no assignable bundle.
+ *
+ * A bundle with no runnable skill does not count either — there is
+ * nothing to dispatch under it.
+ *
+ * Zero means a tenant whose tier buys no concern bundle this change
+ * can use. There is nothing to assign, so the review takes the
+ * fallback path rather than dispatching packets with no concern.
  */
-export function eligibleBundleCount(): number {
-  if (boundBundleMenu === null) return BUNDLE_INDEX.length;
+export function eligibleBundleCount(kinds: readonly string[]): number {
+  const menu = boundBundleMenu;
+  const names = menu === null ? BUNDLE_NAMES : [...menu.keys()];
   let count = 0;
-  for (const name of boundBundleMenu) {
-    if (BUNDLES[name]) count += 1;
+  for (const name of names) {
+    const bundle = BUNDLES[name];
+    if (!bundle) continue;
+    const applies = kinds.some((kind) => bundle.contractKinds.includes(kind));
+    if (!applies) continue;
+    if (bundleSkills(name).length === 0) continue;
+    count += 1;
   }
   return count;
 }
@@ -463,17 +515,29 @@ function appliesToContractKind(bundle: BundleIndexEntry, kind: string): boolean 
   return kinds.includes(kind);
 }
 
-// bundleSkills: the skill names in a bundle, sorted. An unknown
-// bundle yields an empty list.
+// bundleSkills: the skill names a bundle dispatches, sorted. An
+// unknown bundle yields an empty list.
 //
 // A bundle outside the bound menu yields an empty list too
 // (BOOP-1378): a bundle the runner's catalog does not have cannot be
 // dispatched, and a bundle the tenant's tier excludes cannot be
 // dispatched either.
+//
+// Inside the bound menu the list is the receiver's own: the skills
+// the tenant may run in that bundle, not the catalog's whole list.
+// The skill menu narrows it further — the tenant's resolved skill set
+// is the other half of the same boundary, and a skill outside it is
+// not dispatchable however the bundle names it. The skill menu is
+// read here and never written: it belongs to
+// `configureResolvedSkills`.
 export function bundleSkills(name: string): string[] {
   const bundle = BUNDLES[name];
-  if (!bundle || !inBundleMenu(name)) return [];
-  return [...bundle.skills].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  if (!bundle) return [];
+  const menu = boundBundleMenu;
+  const named = menu === null ? bundle.skills : (menu.get(name) ?? []);
+  return [...named]
+    .filter((s) => Boolean(SKILLS[s]) && isDispatchable(s))
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
 /**

@@ -346,6 +346,16 @@ type runReader interface {
 	GetRun(ctx context.Context, id string) (store.Run, error)
 }
 
+// packetSetReader is the read half of the packet-set resolution
+// (BOOP-1378). Same shape as pendingReviewReader: a seam in the
+// store shape, not an abstraction — *store.Store satisfies it
+// directly, production leaves the Handler field nil and reads through
+// store, and only the test that pins the degraded arm substitutes
+// anything.
+type packetSetReader interface {
+	ResolvePacketSet(ctx context.Context, tenantID string) (store.PacketSet, error)
+}
+
 // SystemDatabaseProbe reports whether the durable orchestrator's
 // system database answers (BOOP-523).
 //
@@ -414,6 +424,13 @@ type Handler struct {
 	// pendingReads; a faulting reader pins the fail-closed arms
 	// without closing the database the handler's other reads share.
 	runReads runReader
+	// packetSetReads is the read seam over the packet-set resolution
+	// (BOOP-1378). nil falls back to store, same contract as
+	// pendingReads; a faulting reader pins the degraded arm — a failed
+	// resolution leaves the run on the static bundle catalog, and the
+	// log says so — without closing the database the handler's other
+	// reads share.
+	packetSetReads packetSetReader
 	// systemDatabaseProbe is the durable orchestrator's system
 	// database probe (BOOP-523). It is nil when the orchestrator is
 	// off, which is the default, and the deep health check then
