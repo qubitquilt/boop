@@ -228,7 +228,15 @@ type ConcernBundleSeedEntry struct {
 // must not clobber an edited bundle. The skill membership is
 // additive: a skill a bundle gained appears, a skill it lost stays
 // until the row itself is edited.
+//
+// The entries are also kept: they are the catalog the resolved set
+// filters against, and the resolved set is read at request time. The
+// seed file itself is read once, at boot, by the caller — the store
+// never opens it.
 func (s *Store) SeedConcernBundles(ctx context.Context, entries []ConcernBundleSeedEntry) error {
+	s.bundleMu.Lock()
+	s.bundleCatalog = append([]ConcernBundleSeedEntry(nil), entries...)
+	s.bundleMu.Unlock()
 	for _, e := range entries {
 		if e.Name == "" {
 			continue
@@ -280,15 +288,20 @@ func (s *Store) SeedConcernBundles(ctx context.Context, entries []ConcernBundleS
 // A disabled bundle is dropped too: the flag is the operator's
 // switch.
 //
-// catalog is the parsed generated seed
-// (apps/receiver/skills/bundle_seed.json), read once at boot and
-// passed in. The store never parses the seed itself, so a seed
-// shape change fails at boot instead of inside a request.
-func (s *Store) ResolveConcernBundles(ctx context.Context, catalog []ConcernBundleSeedEntry) ([]ResolvedConcernBundle, error) {
+// catalog is the catalog the store was seeded with: the parsed
+// generated seed (apps/receiver/skills/bundle_seed.json), read once
+// at boot and handed to the store. The store never parses the seed
+// itself, so a seed shape change fails at boot instead of inside a
+// request, and the catalog the resolved set filters against is the
+// one the catalog file carries.
+func (s *Store) ResolveConcernBundles(ctx context.Context) ([]ResolvedConcernBundle, error) {
 	all, err := s.ListConcernBundles(ctx)
 	if err != nil {
 		return nil, err
 	}
+	s.bundleMu.RLock()
+	catalog := s.bundleCatalog
+	s.bundleMu.RUnlock()
 	catalogSkills := make(map[string]map[string]bool, len(catalog))
 	for _, e := range catalog {
 		if e.Name == "" {

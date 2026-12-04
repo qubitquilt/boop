@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"sync"
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -171,6 +172,21 @@ func OpenAdmin(ctx context.Context, dsn string) (*sql.DB, error) {
 type Store struct {
 	db  *sql.DB
 	dsn string
+
+	// bundleCatalog is the concern-bundle catalog the store was
+	// seeded with (BOOP-1369).
+	//
+	// The seed file is read once, at boot, and the parsed entries
+	// are handed to the store: the store never parses the file, so a
+	// seed shape change fails at boot instead of inside a request.
+	// The resolved set still has to know the catalog at request
+	// time — a row the catalog dropped must not resolve — so the
+	// store keeps what it was seeded with and reads it from here.
+	//
+	// Written once at boot, read on every resolve, so the lock is a
+	// read lock almost always.
+	bundleMu      sync.RWMutex
+	bundleCatalog []ConcernBundleSeedEntry
 }
 
 // DB exposes the underlying *sql.DB. Tests use it to run
