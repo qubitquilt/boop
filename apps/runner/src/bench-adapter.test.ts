@@ -16,16 +16,19 @@ import {
   BENCH_KEY_ENV_VARS,
   BENCH_OWNED_SEAMS,
   BenchContractError,
+  benchUsageFileName,
   buildBenchRunnerEnv,
   canonicalRepoUrl,
   makeBenchOctokit,
   parseBenchEmission,
   parseBenchInputs,
+  parseBenchUsageDir,
   parseBenchWallClockMs,
   readBenchPrJson,
   repoUrlMatchesNwo,
   runBenchAdapter,
   stageOpenRouterKey,
+  summarizeBenchUsage,
 } from "./bench-adapter.ts";
 import { run } from "./index.ts";
 import { serializeBenchFindings } from "./bench-findings.ts";
@@ -1687,6 +1690,168 @@ test("BOOP-471: a demoted pre-existing finding is labeled in the summary and sti
       0,
       "the withheld inline is a posting filter, not an anchor fold",
     );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+// --- the run's cost accounting (#1380) -----------------------------------------
+
+test("parseBenchUsageDir reads the accounting directory and treats blank as unset", () => {
+  assert.equal(parseBenchUsageDir({}), null);
+  assert.equal(parseBenchUsageDir({ BOOP_BENCH_USAGE_DIR: "" }), null);
+  assert.equal(parseBenchUsageDir({ BOOP_BENCH_USAGE_DIR: "   " }), null);
+  assert.equal(parseBenchUsageDir({ BOOP_BENCH_USAGE_DIR: "/runs/u" }), "/runs/u");
+  assert.equal(
+    parseBenchInputs(baseEnv({ BOOP_BENCH_USAGE_DIR: "/runs/u" })).usageDir,
+    "/runs/u",
+  );
+});
+
+test("benchUsageFileName names the accounting file after the findings file", () => {
+  assert.equal(
+    benchUsageFileName("/runs/findings/owner_repo_1-deadbeef.json"),
+    "/runs/findings/owner_repo_1-deadbeef.usage.json",
+  );
+});
+
+test("summarizeBenchUsage sums the run's own telemetry rows into model calls and tokens", () => {
+  const lensRow = {
+    lens: "packet-1",
+    model: "m",
+    provider: "p",
+    inputTokens: 100,
+    outputTokens: 20,
+    reasoningTokens: 0,
+    cacheReadTokens: 5,
+    cacheWriteTokens: 0,
+    costUsd: 0.01,
+    stepCount: 3,
+  };
+  const decisionRow = { ...lensRow, lens: "decisions:verdict", inputTokens: 10, outputTokens: 2, stepCount: 1 };
+  const stageRow = {
+    model: "m",
+    provider: "p",
+    inputTokens: 50,
+    outputTokens: 5,
+    totalTokens: 55,
+    reasoningTokens: 0,
+    cacheReadTokens: 1,
+    cacheWriteTokens: 0,
+    costUsd: 0.02,
+    costPromptUsd: 0,
+    costCompletionUsd: 0,
+    costUpstreamUsd: 0,
+    isByok: false,
+    serverToolCallsExecuted: 0,
+    serverToolCallsRequested: 0,
+    stepCount: 2,
+  };
+  const usage = summarizeBenchUsage(
+    {
+      lensTelemetry: [lensRow],
+      walkthroughTelemetry: stageRow,
+      review: { summary: "s", inlineComments: [], confidence: "medium", telemetry: stageRow },
+    } as never,
+    [decisionRow],
+  );
+  // 3 (lens) + 1 (decision) + 2 + 2 (the two stage rows).
+  assert.equal(usage.modelCalls, 8);
+  assert.equal(usage.promptTokens, 100 + 10 + 50 + 50);
+  assert.equal(usage.completionTokens, 20 + 2 + 5 + 5);
+  assert.equal(usage.totalTokens, usage.promptTokens + usage.completionTokens);
+  assert.equal(usage.cachedTokens, 5 + 5 + 1 + 1);
+  assert.ok(Math.abs(usage.costUsd - (0.01 + 0.01 + 0.02 + 0.02)) < 1e-9);
+  assert.deepEqual(usage.rows, { lens: 1, decision: 1, stage: 2 });
+});
+
+test("summarizeBenchUsage reports nothing for a run that made no model call", () => {
+  const usage = summarizeBenchUsage({} as never);
+  assert.equal(usage.modelCalls, 0);
+  assert.equal(usage.totalTokens, 0);
+  assert.deepEqual(usage.rows, { lens: 0, decision: 0, stage: 0 });
+});
+
+test("the adapter reports the run's cost in the findings file and in the accounting file", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "bench-usage-"));
+  try {
+    const env = await envFor(dir);
+    env.BOOP_BENCH_USAGE_DIR = join(dir, "usage");
+    const lensRow = {
+      lens: "packet-1",
+      model: "m",
+      provider: "p",
+      inputTokens: 100,
+      outputTokens: 20,
+      reasoningTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      costUsd: 0.25,
+      stepCount: 2,
+    };
+    const { runImpl, capture } = fakeRun({
+      ...stateWith([]),
+      lensTelemetry: [lensRow],
+    });
+    let ticks = 0;
+    const result = await runBenchAdapter(env, { runImpl, now: () => (ticks += 10) });
+
+    // The findings file carries the token spend: the judge reads these
+    // fields, so the run's cost is readable from the artifact the run
+    // already writes.
+    const written = JSON.parse(await readFile(env.RB_OUT ?? "", "utf8")) as {
+      usage?: Record<string, number>;
+    };
+    assert.equal(written.usage?.prompt_tokens, 100);
+    assert.equal(written.usage?.completion_tokens, 20);
+    assert.equal(written.usage?.total_tokens, 120);
+    assert.equal(written.usage?.cost_usd, 0.25);
+    assert.equal(written.usage?.time_in_ms, 10);
+    assert.deepEqual(validateBenchFindingsFile(written), []);
+
+    // The accounting file holds the model-call count, which the
+    // contract's usage block has no field for.
+    assert.ok(result.usagePath, "the accounting file was written");
+    const accounting = JSON.parse(await readFile(result.usagePath ?? "", "utf8")) as {
+      model_calls?: number;
+      total_tokens?: number;
+      pr_key?: string;
+    };
+    assert.equal(accounting.model_calls, 2);
+    assert.equal(accounting.total_tokens, 120);
+    assert.equal(accounting.pr_key, "owner_repo_1938-16a54f0f");
+
+    // The decision rows the run pushed are the adapter's own collector:
+    // a stage that pushes a row during the run must land in the
+    // accounting.
+    const decisionRows = capture.overrides?.decideLensTelemetry as
+      | Array<typeof lensRow>
+      | undefined;
+    assert.ok(Array.isArray(decisionRows), "the adapter owns the decision-row collector");
+    const pushingRun: BenchRunImpl = async (runEnv, overrides) => {
+      (overrides?.decideLensTelemetry as Array<typeof lensRow>).push({
+        ...lensRow,
+        stepCount: 1,
+      });
+      return runImpl(runEnv, overrides);
+    };
+    const second = await runBenchAdapter(env, { runImpl: pushingRun, now: () => (ticks += 10) });
+    assert.equal(second.usage.modelCalls, 3, "the decision row's call counts");
+    assert.equal(second.usage.rows.decision, 1);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("a run with no model call reports no token spend, only the wall clock", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "bench-usage-empty-"));
+  try {
+    const env = await envFor(dir);
+    const { runImpl } = fakeRun(stateWith([]));
+    let ticks = 0;
+    const result = await runBenchAdapter(env, { runImpl, now: () => (ticks += 10) });
+    assert.equal(result.usage.modelCalls, 0);
+    assert.deepEqual(result.file.usage, { time_in_ms: 10 });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

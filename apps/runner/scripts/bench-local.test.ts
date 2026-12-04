@@ -48,6 +48,7 @@ test("parseBenchArgs defaults to the test set with no flags", () => {
     set: "test",
     prIndices: [],
     out: null,
+    usageOut: null,
     model: null,
     concurrency: 1,
     force: false,
@@ -65,12 +66,13 @@ test("parseBenchArgs reads --replay and rejects an empty value", () => {
   assert.throws(() => parseBenchArgs(["node", "x", "--replay", "  "]), /--replay expects/);
 });
 
-test("parseBenchArgs reads --set, --pr (repeatable), --out, --model, --concurrency and --force", () => {
+test("parseBenchArgs reads --set, --pr (repeatable), --out, --usage-out, --model, --concurrency and --force", () => {
   const args = parseBenchArgs([
     "node", "bench-local.ts",
     "--set", "full",
     "--pr", "3", "--pr", "7",
     "--out", "/tmp/runs/a",
+    "--usage-out", "/tmp/runs/a-usage",
     "--model", "vendor/model",
     "--concurrency", "5",
     "--force",
@@ -78,6 +80,7 @@ test("parseBenchArgs reads --set, --pr (repeatable), --out, --model, --concurren
   assert.equal(args.set, "full");
   assert.deepEqual(args.prIndices, [3, 7]);
   assert.equal(args.out, "/tmp/runs/a");
+  assert.equal(args.usageOut, "/tmp/runs/a-usage");
   assert.equal(args.model, "vendor/model");
   assert.equal(args.concurrency, 5);
   assert.equal(args.force, true);

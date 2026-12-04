@@ -79,7 +79,7 @@ import {
   type BenchFindingsFile,
   type BenchPrIdentity,
 } from "./bench-findings.ts";
-import type { InlineComment, OctokitLike } from "./types.ts";
+import type { InlineComment, LensTelemetry, OctokitLike, State, Telemetry } from "./types.ts";
 
 // --- errors ------------------------------------------------------------------
 
@@ -131,6 +131,13 @@ export type BenchInputs = {
   wallClockMs: number;
   /** The resolved bench emission profile (BOOP_BENCH_EMISSION; "full" when unset). */
   emission: string;
+  /**
+   * Where the run's own cost accounting is written (BOOP_BENCH_USAGE_DIR).
+   * Null when the caller named no directory: the container path has no
+   * such directory, and a run with nowhere to write the accounting
+   * reports it in the findings file alone.
+   */
+  usageDir: string | null;
 };
 
 function requireEnv(env: NodeJS.ProcessEnv, name: string): string {
@@ -162,7 +169,8 @@ export function parseBenchEmission(env: NodeJS.ProcessEnv): string {
  * parseBenchInputs reads the contract's env. Required: RB_HEAD,
  * RB_BASE, RB_PR_NUMBER, RB_OUT, RB_NWO. Optional: RB_AGENT,
  * RB_REPO, RB_PR_JSON, RB_CONFIG_MODEL, BOOP_BENCH_WALL_CLOCK_MS,
- * BOOP_BENCH_EMISSION (the emission profile; "full" when unset).
+ * BOOP_BENCH_EMISSION (the emission profile; "full" when unset),
+ * BOOP_BENCH_USAGE_DIR (where the run's cost accounting is written).
  */
 export function parseBenchInputs(env: NodeJS.ProcessEnv): BenchInputs {
   const head = requireEnv(env, "RB_HEAD");
@@ -201,7 +209,21 @@ export function parseBenchInputs(env: NodeJS.ProcessEnv): BenchInputs {
     model: env.RB_CONFIG_MODEL || env.OPENROUTER_MODEL || null,
     wallClockMs: parseBenchWallClockMs(env),
     emission: parseBenchEmission(env),
+    usageDir: parseBenchUsageDir(env),
   };
+}
+
+/**
+ * parseBenchUsageDir reads the directory the run's cost accounting is
+ * written to. Unset means no accounting file: the container path writes
+ * one findings file and nothing else, and the loop that wants the
+ * accounting names the directory. A blank value is the same as unset —
+ * there is no directory named "".
+ */
+export function parseBenchUsageDir(env: NodeJS.ProcessEnv): string | null {
+  const raw = env.BOOP_BENCH_USAGE_DIR;
+  if (typeof raw !== "string" || raw.trim() === "") return null;
+  return raw;
 }
 
 /**
@@ -462,7 +484,116 @@ export type BenchAdapterResult = {
   keptWithAnchor: number;
   serializedFindings: number;
   wallMs: number;
+  /** The run's own cost accounting (model calls and tokens). */
+  usage: BenchRunUsage;
+  /** Where the cost accounting was written; null when no directory was named. */
+  usagePath: string | null;
 };
+
+/**
+ * BenchRunUsage is the run's cost accounting: the model calls the
+ * pipeline made and the tokens they spent, as the run's own telemetry
+ * rows record them.
+ *
+ * The baseline run (20261102-150555) recorded wall time only — the
+ * judge's `candidate_usage` reads tokens as null — so a cost comparison
+ * against it had no cost side to compare. The rows counted here are the
+ * run's own: the packet/expert lens rows, the decision rows, and the
+ * orchestrator stages' rows. A row's `stepCount` is the number of
+ * agent-loop steps — model calls — that stage made, so the sum is the
+ * run's model-call count.
+ */
+export type BenchRunUsage = {
+  modelCalls: number;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  cachedTokens: number;
+  costUsd: number;
+  /** How many rows each source contributed (the audit trail). */
+  rows: { lens: number; decision: number; stage: number };
+};
+
+/**
+ * summarizeBenchUsage sums the run's telemetry rows into one cost
+ * accounting. It reads only what the run recorded: the lens rows (the
+ * packets or the expert panel), the decision rows the adapter
+ * collected, and the orchestrator stages' rows (walkthrough, contract
+ * survey, classification, reflection, narrate).
+ *
+ * The token totals are input+output over every row, so the lens rows
+ * (which carry no separate total) and the stage rows (which do) are
+ * summed the same way.
+ */
+export function summarizeBenchUsage(
+  state: Partial<State>,
+  decisionRows: readonly LensTelemetry[] = [],
+): BenchRunUsage {
+  let modelCalls = 0;
+  let promptTokens = 0;
+  let completionTokens = 0;
+  let cachedTokens = 0;
+  let costUsd = 0;
+  let lens = 0;
+  let decisions = 0;
+  let stages = 0;
+
+  const addLensRow = (row: LensTelemetry): void => {
+    modelCalls += row.stepCount > 0 ? row.stepCount : 1;
+    promptTokens += row.inputTokens || 0;
+    completionTokens += row.outputTokens || 0;
+    cachedTokens += row.cacheReadTokens || 0;
+    costUsd += row.costUsd || 0;
+  };
+  const addStageRow = (row: Telemetry | null | undefined): void => {
+    if (!row) return;
+    modelCalls += row.stepCount > 0 ? row.stepCount : 1;
+    promptTokens += row.inputTokens || 0;
+    completionTokens += row.outputTokens || 0;
+    cachedTokens += row.cacheReadTokens || 0;
+    costUsd += row.costUsd || 0;
+  };
+
+  for (const row of state.lensTelemetry ?? []) {
+    if (!row) continue;
+    lens += 1;
+    addLensRow(row);
+  }
+  for (const row of decisionRows) {
+    if (!row) continue;
+    decisions += 1;
+    addLensRow(row);
+  }
+  addStageRow(state.walkthroughTelemetry);
+  addStageRow(state.contractSurveyTelemetry);
+  addStageRow(state.classificationTelemetry);
+  addStageRow(state.reflectionTelemetry);
+  addStageRow(state.review?.telemetry);
+  stages =
+    [state.walkthroughTelemetry, state.contractSurveyTelemetry, state.classificationTelemetry,
+     state.reflectionTelemetry, state.review?.telemetry].filter((row) => !!row).length;
+
+  return {
+    modelCalls,
+    promptTokens,
+    completionTokens,
+    totalTokens: promptTokens + completionTokens,
+    cachedTokens,
+    costUsd,
+    rows: { lens, decision: decisions, stage: stages },
+  };
+}
+
+/**
+ * benchUsageFileName is the accounting file's name for a findings
+ * file: the findings key with `.usage.json` in place of `.json`. The
+ * accounting lives beside the findings, never inside the judge-scored
+ * directory: the judge reads every `.json` under the candidate
+ * directory as a candidate file.
+ */
+export function benchUsageFileName(findingsPath: string): string {
+  return findingsPath.replace(/\.json$/, "") + ".usage.json";
+}
 
 type BenchPrJson = {
   repo?: string;
@@ -701,8 +832,17 @@ export async function runBenchAdapter(
   // timer is the only enforcement. The timer clears in the outer
   // finally, after the file is on disk.
   try {
+    // The decision rows the stages push (the Decisions API's own model
+    // calls) are collected here, so the run's cost accounting counts
+    // every model call the run made — the packet/expert rows, the
+    // decision rows, and the orchestrator stages' rows.
+    const decisionRows: LensTelemetry[] = [];
     const state: Awaited<ReturnType<typeof run>> = await runImpl(runnerEnv, {
       ...opts.runnerOverrides,
+      // BOOP-90: the per-run collector for the `decisions:*` lens rows.
+      // The adapter owns it: the accounting below reads it, and the
+      // bench run has no receiver to post it to.
+      decideLensTelemetry: decisionRows,
       // #1004: the replay runtime reaches every stage through the shared
       // deps bag. It is applied after the caller's overrides so a replay
       // cannot be half-configured.
@@ -738,6 +878,13 @@ export async function runBenchAdapter(
     }
     const inlineComments: InlineComment[] = state.review.inlineComments ?? [];
     const unanchoredInlines = state.unanchoredInlines?.length ?? state.unanchoredInlineCount ?? 0;
+
+    // The run's cost accounting, summed from the rows the run itself
+    // produced. It rides into the findings file's usage block (the
+    // judge reads those fields) and into the accounting file beside it
+    // (the model-call count has no field in the contract's usage
+    // block).
+    const usage = summarizeBenchUsage(state, decisionRows);
 
     // BOOP-465: the post-kill-filter kept pool (posted=true) and the
     // emission profile. `full` — the default, since the adapter's only
@@ -800,6 +947,20 @@ export async function runBenchAdapter(
       mergePool,
       anchorResolvesAtHead,
       timeInMs: wallMs,
+      // The token spend rides the usage block only when the run made a
+      // model call: a run with no recorded call has no token spend to
+      // report, and a block of zeros would read as "the run spent
+      // nothing" — a different claim from "the run reported nothing".
+      tokenUsage:
+        usage.modelCalls > 0
+          ? {
+              promptTokens: usage.promptTokens,
+              completionTokens: usage.completionTokens,
+              totalTokens: usage.totalTokens,
+              cachedTokens: usage.cachedTokens,
+              costUsd: usage.costUsd,
+            }
+          : undefined,
     });
     const rawFindings = pool.kept + rejectedCount;
     const violations = validateBenchFindingsFile(file);
@@ -822,6 +983,32 @@ export async function runBenchAdapter(
     await fsImpl.writeFile(tmpPath, `${JSON.stringify(file, null, 2)}\n`);
     await fsImpl.rename(tmpPath, inputs.outPath);
 
+    // The accounting file beside the findings: the model-call count has
+    // no field in the contract's usage block, and the file lives OUTSIDE
+    // the judge-scored directory (the judge reads every `.json` under
+    // the candidate directory as a candidate file, so an accounting file
+    // in there would be scored as a malformed candidate).
+    let usagePath: string | null = null;
+    if (inputs.usageDir) {
+      usagePath = path.join(inputs.usageDir, benchUsageFileName(path.basename(inputs.outPath)));
+      const usageFile = {
+        pr_key: findingsKey(inputs.nwo, inputs.prNumber, inputs.head),
+        model: inputs.model ?? null,
+        model_calls: usage.modelCalls,
+        prompt_tokens: usage.promptTokens,
+        completion_tokens: usage.completionTokens,
+        total_tokens: usage.totalTokens,
+        cached_tokens: usage.cachedTokens,
+        cost_usd: usage.costUsd,
+        time_in_ms: Math.round(wallMs),
+        rows: usage.rows,
+      };
+      const usageTmp = `${usagePath}.tmp`;
+      await fsImpl.mkdir(inputs.usageDir, { recursive: true });
+      await fsImpl.writeFile(usageTmp, `${JSON.stringify(usageFile, null, 2)}\n`);
+      await fsImpl.rename(usageTmp, usagePath);
+    }
+
     // One funnel line per pull request (BOOP-465): raw -> kept ->
     // anchored -> inlined -> serialized. The pool-side counts are
     // measured under every profile, so the github comparison run shows
@@ -836,6 +1023,17 @@ export async function runBenchAdapter(
         `${unanchoredInlines > 0 ? `, ${unanchoredInlines} unanchored (folded into the summary, no line guessed)` : ""}` +
         `${!mergePool && pool.kept > 0 ? `, pool not merged (profile ${inputs.emission})` : ""}` +
         `, wall ${(wallMs / 1000).toFixed(1)}s -> ${inputs.outPath}`,
+    );
+    // The cost line: the model calls the run made and the tokens they
+    // spent, from the run's own telemetry rows. The baseline run
+    // recorded no cost at all, so a comparison needs this line to have
+    // a cost side to compare.
+    console.log(
+      `[bench] ${inputs.nwo}#${inputs.prNumber}: usage ${usage.modelCalls} model call(s)` +
+        `, ${usage.promptTokens} prompt + ${usage.completionTokens} completion token(s)` +
+        `, ${usage.cachedTokens} cached, $${usage.costUsd.toFixed(4)}` +
+        ` (rows: ${usage.rows.lens} lens, ${usage.rows.decision} decision, ${usage.rows.stage} stage)` +
+        `${usagePath ? ` -> ${usagePath}` : ""}`,
     );
     if (replayReport) {
       console.log(
@@ -864,6 +1062,8 @@ export async function runBenchAdapter(
       keptWithAnchor: pool.keptWithAnchor,
       serializedFindings: file.findings.length,
       wallMs,
+      usage,
+      usagePath,
     };
   } finally {
     clearTimeout(deadline);

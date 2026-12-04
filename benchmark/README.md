@@ -173,6 +173,7 @@ bun run bench --set full             # all 219 pull requests
 bun run bench --pr 3                 # one 0-based entry
 bun run bench --out ~/runs/a --model vendor/model
 bun run bench --concurrency 5        # up to 5 pull requests at once
+bun run bench --usage-out ~/runs/a-usage   # the run's cost accounting
 ```
 
 Requires `OPENROUTER_API_KEY` and `git`. Per pull request the loop
@@ -185,6 +186,26 @@ findings directory. Each written file is re-validated against the
 contract and the corpus entry's identity; the loop exits non-zero
 when any pull request failed, because the judge scores only what
 landed.
+
+The **model id** is the provider's model id, not a provider-qualified
+one: `--model openrouter/free` runs OpenRouter's free router, and
+`--model anthropic/claude-sonnet-5` runs one OpenRouter model. The
+runner names the provider itself (`openrouter/`), so a
+provider-qualified id (`openrouter/openrouter/free`) is sent as a model
+id that does not exist and every call fails with "model unavailable".
+
+`--usage-out <dir>` names where the run's **cost accounting** is
+written: one file per pull request (`<nwo>_<pr>-<head8>.usage.json`)
+holding the model calls the run made, the tokens they spent and the
+cost. The default is `<out>-usage`, a sibling of the findings
+directory — never a subdirectory of it, because the judge reads every
+`.json` under the candidate directory as a candidate file. The token
+numbers also ride in the findings file's own `usage` block (the judge
+reads those fields), so the judge's `results.json` carries the run's
+cost even when no accounting directory was named. The baseline run
+(20261102-150555) recorded wall time only, so its cost columns read
+"not recorded" — a run that records nothing is not a run that spent
+nothing.
 
 `--concurrency <n>` runs up to `n` pull requests at once (default 1).
 Each review is its own process — the container path's
@@ -215,6 +236,124 @@ surfaces as "matcher returned invalid JSON response"
 (`REVIEW_BENCH_JUDGE_TIMEOUT_MS` raises its per-call budget). The
 leaderboard's judge is Claude Sonnet 5 — record the judge provider
 and model with every result, since the model changes the scores.
+
+## The comparison run (#1380)
+
+The coverage claim is a claim about a corpus, so it is measured on one:
+the 25-pull-request test set, re-run through the plan pipeline and
+compared against the recorded baseline in
+[`docs/bench-eval-20261102-150555/`](../docs/bench-eval-20261102-150555/GOLDEN-MISS-ANALYSIS.md).
+The metrics are the **coverage-miss class** (b), the **matching-miss
+class** (c), the **grounded recall**, the **model calls per review** and
+the **tokens per review**.
+
+The analysis is not reimplemented. The baseline's own scripts —
+`analysis/classify.py`, `analysis/make_tables.py`,
+`analysis/fetch_changed_files.py` — do the classification and the
+tables, and `analysis/evidence_guard.py` checks the inputs; a run under
+comparison is analyzed by passing **that run's own** `--run-dir`,
+`--analysis-dir` and `--fingerprint-file`. The tooling in
+[`benchmark/analysis/`](./analysis) drives them:
+
+```sh
+# 1. the run (the plan pipeline), into a fresh directory
+cd apps/runner
+bun run bench --set test --concurrency 5 \
+  --out "$RUN/findings" --usage-out "$RUN/usage" \
+  --model openrouter/free
+#    BOOP_BENCH_EMISSION=github pins the baseline's emission profile (see
+#    above); unset means "full", which is NOT comparable with the
+#    recorded baseline.
+
+# 2. the judge, in a ReviewBench checkout
+cd "$REVIEWBENCH"
+npm ci                                  # once
+PI_CODING_AGENT_DIR=$PWD/.judge npm run judge -- \
+  --candidate "$RUN/findings" --provider openrouter --model openrouter/free \
+  --output "$RUN/scoring/results.json" --repo-dir ./.reviewbench-repos \
+  --concurrency 1
+#    --provider/--model name the judge's model: the provider's model id,
+#    the way --model does for the reviewer ("openrouter/free", not
+#    "openrouter/openrouter/free"). A model the bundled registry does
+#    not know needs the models.json overlay the baseline used
+#    (docs/bench-eval-20261102-150555/judge-config/models.json): set
+#    PI_CODING_AGENT_DIR to a directory holding that file. The overlay
+#    names the key by ENV VAR, never by value.
+
+# 3. the changed-file sets, the fingerprint, the classification, the
+#    tables, and the comparison
+cd "$BOOP"
+python3 benchmark/analysis/compare_runs.py \
+  --run-dir "$RUN" \
+  --golden-dir "$REVIEWBENCH/golden" --corpus-dir "$REVIEWBENCH/corpus" \
+  --scratch /tmp/boop-bench-scratch \
+  --baseline-rerun-dir "$OLD_ARM" \
+  --out "$RUN/comparison.md" --json-out "$RUN/comparison.json"
+```
+
+**One judge, two arms.** The judge is the measuring instrument: two
+arms judged by different models are not a comparison. The recorded
+baseline was judged with `openrouter/anthropic/claude-sonnet-5`, so an
+A/B against it re-judges the **old arm's own findings files** (the
+25 files in `docs/bench-eval-20261102-150555/findings/`) with the same
+judge the new arm used, and compares the two under that one judge. The
+comparison prints both sets of numbers, labelled: the A/B (old arm vs
+new arm, one judge) and the recorded baseline's own numbers (under
+Claude Sonnet 5). They are never mixed.
+
+**The emission profile is pinned.** The recorded baseline ran before
+BOOP-465, so its shape is today's `github` profile: the narrator's
+3-8 cap and the inline-only file. A comparison against it sets
+`BOOP_BENCH_EMISSION=github` explicitly. Unset means `full` (every kept
+finding, the pool merged in), which is the pipeline's own default and
+**not** comparable with the recorded baseline — under `full` the plan's
+extra coverage reaches the judge, under `github` it is bounded by the
+narrator's cap. Measure both if the question is what the plan covers
+rather than what the old panel covered.
+
+**The cost metrics.** The baseline's run recorded wall time only, so
+its token and model-call columns read "not recorded" — with the artifact
+and the key that proves it. The wall-clock column is the one cost
+number both runs carry. The new run's model-call count and tokens come
+from the cost accounting the adapter writes; they are the first run's
+cost numbers that exist at all, and the old arm's cannot be recovered:
+the panel the baseline ran is gone from the code, so its cost can only
+be read from what the baseline recorded (wall time, nothing else).
+
+**The artifact layout** a comparison run produces:
+
+```
+<run-dir>/
+  findings/<nwo>_<pr>-<head8>.json    the emitted findings (judge-scored)
+  usage/<nwo>_<pr>-<head8>.usage.json  the run's cost accounting
+  scoring/results.json                the judge's output
+  scoring/results.details.json        the judge's per-finding detail
+  analysis/changed_files.json         the changed-file sets (git)
+  analysis/run-fingerprint.json       the run's own integrity fingerprint
+  analysis/coverage-map.json          the baseline's classify.py output
+  analysis/miss-classification.json   the baseline's classify.py output
+  analysis/tables.md                  the baseline's make_tables.py output
+  comparison.md                       the comparison
+```
+
+**The arms' pull-request sets decide what is comparable.** The
+comparison prints the metric table over the pull requests the arms
+share, and says so when the sets differ; a corpus-wide total over
+different pull-request sets is not a comparison, so none is printed.
+
+**The baseline's own analysis still reproduces.**
+`benchmark/analysis/verify_baseline_reproduction.py` proves it:
+`classify.py` rewrites `miss-classification.json` and
+`coverage-map.json` byte for byte (sha256), and `make_tables.py`
+renders the tables the committed `GOLDEN-MISS-ANALYSIS.md` carries, cell
+for cell. The reproduction runs in a temporary directory; the baseline's
+own files are read only.
+
+```sh
+python3 benchmark/analysis/verify_baseline_reproduction.py \
+  --golden-dir "$REVIEWBENCH/golden"
+python3 benchmark/analysis/test_compare_runs.py   # the tooling's own tests
+```
 
 ## The container image
 

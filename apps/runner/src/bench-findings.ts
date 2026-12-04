@@ -75,13 +75,31 @@ export type BenchPrWire = {
   head: string;
 };
 
+/**
+ * BenchUsage is the findings file's usage block: the numbers the judge
+ * reads (docs/JUDGING_INPUT.md). The contract names six fields, and the
+ * judge's own validator accepts exactly those six; every one of them is
+ * optional and non-negative. The adapter reports the run's wall clock and
+ * the run's token spend, so a bench run's cost is readable from the
+ * artifact the run already writes — the baseline run recorded wall time
+ * only, and its cost column read "not recorded" forever.
+ */
+export type BenchUsage = {
+  time_in_ms?: number;
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  total_tokens?: number;
+  cached_tokens?: number;
+  cost_usd?: number;
+};
+
 /** The whole findings file, as it lands at $RB_OUT. */
 export type BenchFindingsFile = {
   pr: BenchPrWire;
   agent: string;
   findings: BenchFinding[];
   /** Optional, non-negative. The adapter reports the run's wall clock. */
-  usage?: { time_in_ms: number };
+  usage?: BenchUsage;
 };
 
 // --- serialization ---------------------------------------------------------
@@ -139,6 +157,20 @@ export type BenchSerializeInput = {
   anchorResolvesAtHead?: (path: string, line: number) => boolean;
   /** Wall clock of the adapter run, when the caller measured one. */
   timeInMs?: number;
+  /**
+   * The run's token spend, when the caller measured one. Every field is
+   * optional: a field the caller did not measure is left out of the
+   * usage block rather than written as zero — a zero reads as "the run
+   * spent nothing", which is a different claim from "the run did not
+   * report it".
+   */
+  tokenUsage?: {
+    promptTokens?: number;
+    completionTokens?: number;
+    totalTokens?: number;
+    cachedTokens?: number;
+    costUsd?: number;
+  };
 };
 
 /**
@@ -278,6 +310,27 @@ export function serializeBenchFindings(
   };
   if (typeof input.timeInMs === "number" && Number.isFinite(input.timeInMs) && input.timeInMs >= 0) {
     file.usage = { time_in_ms: Math.round(input.timeInMs) };
+  }
+  // The token spend, when the caller measured one. A field that is
+  // missing, not a number, or negative is left out: the usage block
+  // reports what the run knows, never a zero standing in for an
+  // unmeasured field.
+  const tokenUsage = input.tokenUsage;
+  if (tokenUsage) {
+    const usage = file.usage ?? {};
+    const fields: Array<[keyof BenchUsage, number | undefined]> = [
+      ["prompt_tokens", tokenUsage.promptTokens],
+      ["completion_tokens", tokenUsage.completionTokens],
+      ["total_tokens", tokenUsage.totalTokens],
+      ["cached_tokens", tokenUsage.cachedTokens],
+      ["cost_usd", tokenUsage.costUsd],
+    ];
+    for (const [key, value] of fields) {
+      if (typeof value === "number" && Number.isFinite(value) && value >= 0) {
+        usage[key] = value;
+      }
+    }
+    if (Object.keys(usage).length > 0) file.usage = usage;
   }
   return { file, skipped, pool };
 }

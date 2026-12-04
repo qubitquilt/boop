@@ -124,6 +124,50 @@ test("usage.time_in_ms is included only when a finite non-negative number is giv
   assert.deepEqual(serialize([inline({})], 1234.6).usage, { time_in_ms: 1235 });
 });
 
+test("the token spend joins the usage block; an unmeasured field is left out, not zeroed", () => {
+  const withTokens = serializeBenchFindings({
+    identity,
+    agent: AGENT,
+    inlineComments: [inline({})],
+    timeInMs: 1000,
+    tokenUsage: {
+      promptTokens: 120,
+      completionTokens: 30,
+      totalTokens: 150,
+      cachedTokens: 10,
+      costUsd: 0.02,
+    },
+  });
+  assert.deepEqual(withTokens.file.usage, {
+    time_in_ms: 1000,
+    prompt_tokens: 120,
+    completion_tokens: 30,
+    total_tokens: 150,
+    cached_tokens: 10,
+    cost_usd: 0.02,
+  });
+  assert.deepEqual(validateBenchFindingsFile(withTokens.file), []);
+
+  // A field the caller did not measure is absent, never a zero: a zero
+  // reads as "the run spent nothing".
+  const partial = serializeBenchFindings({
+    identity,
+    agent: AGENT,
+    inlineComments: [inline({})],
+    tokenUsage: { promptTokens: 120, costUsd: undefined },
+  });
+  assert.deepEqual(partial.file.usage, { prompt_tokens: 120 });
+
+  // A negative or non-finite value is not reported.
+  const bogus = serializeBenchFindings({
+    identity,
+    agent: AGENT,
+    inlineComments: [inline({})],
+    tokenUsage: { promptTokens: -1, completionTokens: Number.NaN },
+  });
+  assert.equal(bogus.file.usage, undefined);
+});
+
 // --- the kept-finding pool (BOOP-465) ----------------------------------------
 
 function kept(overrides: Partial<Finding>): Finding {
