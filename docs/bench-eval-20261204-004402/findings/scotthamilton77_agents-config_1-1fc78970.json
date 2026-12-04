@@ -1,0 +1,26 @@
+{
+  "pr": {
+    "repo": "https://github.com/scotthamilton77/agents-config",
+    "pr_number": 1,
+    "base": "3776d9195827d79efec978fb900573f3a5a53339",
+    "head": "1fc789709ae044579908fed58c8c14638d0db095"
+  },
+  "agent": "boop",
+  "findings": [
+    {
+      "file": "scripts/install.sh",
+      "start_line": 4,
+      "end_line": 7,
+      "message": "This check prevents the script from running on macOS systems that default to Bash 3.2.57, even if a newer Bash version is installed. The script uses `#!/usr/bin/env bash` which executes in the system's default shell, not necessarily the newer Bash installed via Homebrew. Checking for Bash 4+ in a way that works with the system's default shell would help users avoid this issue.",
+      "producer": "boop"
+    }
+  ],
+  "usage": {
+    "time_in_ms": 211014,
+    "prompt_tokens": 2205821,
+    "completion_tokens": 10237,
+    "total_tokens": 2216058,
+    "cached_tokens": 7872,
+    "cost_usd": 0.32857422180000007
+  }
+}

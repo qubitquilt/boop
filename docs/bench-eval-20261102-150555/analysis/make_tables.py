@@ -261,14 +261,17 @@ def category_rollup_five(records: dict) -> str:
     return header + "\n" + "\n".join(rows)
 
 
-def missed_category_all25(records: dict, golden_tp_count: int) -> str:
+def missed_category_all25(records: dict, golden_tp_count: int, pr_count: int) -> str:
     missed_by_category: Counter = Counter()
     for pr_records in records.values():
         for record in pr_records:
             if record["tp_fp"] == "tp" and record["class"] in ("a", "b", "c", "d"):
                 missed_by_category[record["category"]] += 1
+    # The pull-request count is the run's own, so a run over a different
+    # number of pull requests does not claim a corpus of 25.
+    prs = "PR" if pr_count == 1 else "PRs"
     header = (
-        "| Category | Missed golden TPs, all 25 PRs (a+b+c+d) |"
+        f"| Category | Missed golden TPs, all {pr_count} {prs} (a+b+c+d) |"
         "\n| --- | ---: |"
     )
     rows = [
@@ -463,7 +466,42 @@ def render_tables(evidence: RenderableEvidence) -> str:
     out.append(category_rollup_five(classification_records) + "\n")
     out.append("## Missed golden TPs by category, all 25 PRs\n")
     out.append(
-        missed_category_all25(classification_records, evidence.golden_tp_count)
+        missed_category_all25(
+            classification_records, evidence.golden_tp_count, evidence.pr_count
+        )
+        + "\n"
+    )
+    return "\n".join(out)
+
+
+def render_corpus_tables(evidence: RenderableEvidence) -> str:
+    """The corpus-wide tables only: the coverage map and the missed-by-category
+    rollup. No per-PR table, so no SAME_ISSUE_CALLS lookup runs — the
+    per-row same-issue judgments are HUMAN calls about a specific run's
+    rows, and a run that has not had them written down must not be
+    rendered as if it had.
+
+    The `full` scope above is unchanged: it is the baseline's own output,
+    spliced into GOLDEN-MISS-ANALYSIS.md verbatim.
+    """
+    out: list[str] = []
+    out.append("## Coverage map\n")
+    out.append(
+        coverage_map(
+            evidence.coverage_rows,
+            evidence.changed_files_snapshot.data,
+            evidence.micro_recall,
+            evidence.pr_count,
+        )
+        + "\n"
+    )
+    out.append("## Missed golden TPs by category\n")
+    out.append(
+        missed_category_all25(
+            evidence.classification_records,
+            evidence.golden_tp_count,
+            evidence.pr_count,
+        )
         + "\n"
     )
     return "\n".join(out)
@@ -489,6 +527,16 @@ def main() -> None:
         "the fingerprint of run 20261102-150555; pass another run's "
         "fingerprint file to render that run instead)",
     )
+    parser.add_argument(
+        "--scope",
+        choices=("full", "corpus"),
+        default="full",
+        help="which tables to render: 'full' (default) is this baseline's "
+        "own output — the per-PR classified tables plus the corpus-wide "
+        "ones; 'corpus' renders the corpus-wide tables only, for a run "
+        "whose per-PR same-issue judgments have not been written down "
+        "(the per-PR tables need a human call per class-c row)",
+    )
     args = parser.parse_args()
 
     evidence = load_validated_evidence(
@@ -496,6 +544,9 @@ def main() -> None:
         Path(args.analysis_dir),
         Path(args.fingerprint_file),
     )
+    if args.scope == "corpus":
+        print(render_corpus_tables(evidence))
+        return
     print(render_tables(evidence))
 
 

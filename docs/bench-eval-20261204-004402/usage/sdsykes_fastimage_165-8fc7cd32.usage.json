@@ -1,0 +1,16 @@
+{
+  "pr_key": "sdsykes_fastimage_165-8fc7cd32",
+  "model": "qwen/qwen3-coder-30b-a3b-instruct",
+  "model_calls": 152,
+  "prompt_tokens": 842600,
+  "completion_tokens": 12759,
+  "total_tokens": 855359,
+  "cached_tokens": 1361824,
+  "cost_usd": 0.1962309144,
+  "time_in_ms": 330204,
+  "rows": {
+    "lens": 9,
+    "decision": 6,
+    "stage": 3
+  }
+}

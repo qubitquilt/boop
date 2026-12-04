@@ -1,0 +1,16 @@
+{
+  "pr_key": "vanyastaff_nebula_224-d5ba86dd",
+  "model": "qwen/qwen3-coder-30b-a3b-instruct",
+  "model_calls": 202,
+  "prompt_tokens": 1738876,
+  "completion_tokens": 14833,
+  "total_tokens": 1753709,
+  "cached_tokens": 856384,
+  "cost_usd": 0.3046025426999999,
+  "time_in_ms": 402695,
+  "rows": {
+    "lens": 10,
+    "decision": 5,
+    "stage": 3
+  }
+}

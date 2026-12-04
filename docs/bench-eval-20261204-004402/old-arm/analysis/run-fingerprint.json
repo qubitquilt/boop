@@ -1,0 +1,16 @@
+{
+  "run": "old-arm",
+  "comment": "Evidence-integrity fingerprint for run old-arm, built by benchmark/analysis/build_fingerprint.py. Every aggregate value below is QUOTED from that run's scoring/results.json (never re-derived), and changed_files_sha256 pins the exact changed_files.json this analysis derives from.",
+  "aggregates": {
+    "pr_count": 25,
+    "candidate_count": 75,
+    "matched_count": 51,
+    "matched_tp_count": 44,
+    "novel_tp_count": 21,
+    "novel_fp_count": 3,
+    "golden_tp_count": 352,
+    "golden_covered_count": 52
+  },
+  "micro_grounded_recall": 0.14772727272727273,
+  "changed_files_sha256": "e572fabe0988789ff9863351ad7d669cd627bbf683438d0dcacca557a3a9415e"
+}

@@ -1,0 +1,49 @@
+{
+  "pr": {
+    "repo": "https://github.com/DisciplinedSoftware/Codebase-Conversion",
+    "pr_number": 1,
+    "base": "ed10728c91f7858a0bd95a97c754f4bd6c0487ec",
+    "head": "4b46d68c215dd2448a62f751e81218a0da789165"
+  },
+  "agent": "boop",
+  "findings": [
+    {
+      "file": "fortran_to_rust/benchmarker.py",
+      "start_line": 185,
+      "end_line": 185,
+      "message": "The timed loop never calls the converted routine. This measures an empty loop against real Fortran work and reports a misleading speedup. Call the Rust function here, or report the Rust benchmark as unavailable until its signature is callable.",
+      "producer": "boop"
+    },
+    {
+      "file": "fortran_to_rust/fetcher.py",
+      "start_line": 85,
+      "end_line": 85,
+      "message": "A symlink member can point outside the output directory. A later member beneath that link can pass the name check and write outside the directory during extraction. Reject links or use an extraction method that validates resolved destinations as it extracts.",
+      "producer": "boop"
+    },
+    {
+      "file": "fortran_to_rust/strategies/hybrid.py",
+      "start_line": 100,
+      "end_line": 100,
+      "message": "When neither `f2c` nor an LLM is available, the direct fallback emits a TODO stub but still marks the conversion successful. Can the result distinguish a generated stub from a completed conversion so the CLI and report do not show a false success?",
+      "producer": "boop"
+    },
+    {
+      "file": "fortran_to_rust/test_harness.py",
+      "start_line": 765,
+      "end_line": 765,
+      "message": "If the Fortran reference runs but the Rust binary is unavailable, this marks the accuracy check as passed. It makes no numerical comparisons in that case. Return a skipped or unavailable result instead of a passing result in that case.",
+      "producer": "boop"
+    },
+    {
+      "file": "fortran_to_rust/test_harness.py",
+      "start_line": 471,
+      "end_line": 471,
+      "message": "For functions with array arguments, the Fortran driver prints array values before the return value. The Rust driver prints the return value first. Since the harness compares these streams by position, their values can be mismatched. Make both drivers use the same output order.",
+      "producer": "boop"
+    }
+  ],
+  "usage": {
+    "time_in_ms": 329202
+  }
+}

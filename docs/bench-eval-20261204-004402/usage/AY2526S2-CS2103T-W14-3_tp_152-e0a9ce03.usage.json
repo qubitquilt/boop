@@ -1,0 +1,16 @@
+{
+  "pr_key": "AY2526S2-CS2103T-W14-3_tp_152-e0a9ce03",
+  "model": "qwen/qwen3-coder-30b-a3b-instruct",
+  "model_calls": 112,
+  "prompt_tokens": 1097001,
+  "completion_tokens": 13614,
+  "total_tokens": 1110615,
+  "cached_tokens": 658080,
+  "cost_usd": 0.19833205560000006,
+  "time_in_ms": 263596,
+  "rows": {
+    "lens": 10,
+    "decision": 5,
+    "stage": 3
+  }
+}

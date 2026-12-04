@@ -1,0 +1,3433 @@
+{
+  "source": "the run log's completion records \u2014 one line per model call",
+  "pull_requests": [
+    {
+      "pr": "AA-Factory/aafactory-prototype#17",
+      "pr_key": "AA-Factory_aafactory-prototype_17-a1978cb7",
+      "model_calls": 231,
+      "model_call_count": 17,
+      "prompt_tokens": 559783,
+      "completion_tokens": 17643,
+      "total_tokens": 577426,
+      "cost_usd": 0.1617228855,
+      "completions": [
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 2,
+          "input_tokens": 4111,
+          "output_tokens": 269,
+          "duration_ms": 7813,
+          "cost_usd": 0.0007702695
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 26,
+          "input_tokens": 26645,
+          "output_tokens": 942,
+          "duration_ms": 49094,
+          "cost_usd": 0.013730062500000003
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 1881,
+          "output_tokens": 12,
+          "duration_ms": 1231,
+          "cost_usd": 0.0001802493
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 6,
+          "input_tokens": 23391,
+          "output_tokens": 773,
+          "duration_ms": 22325,
+          "cost_usd": 0.0039327254999999995
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 22,
+          "input_tokens": 125962,
+          "output_tokens": 1216,
+          "duration_ms": 29287,
+          "cost_usd": 0.019427661
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 12,
+          "input_tokens": 69159,
+          "output_tokens": 1691,
+          "duration_ms": 30361,
+          "cost_usd": 0.0112745655
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 11,
+          "input_tokens": 6427,
+          "output_tokens": 1171,
+          "duration_ms": 54614,
+          "cost_usd": 0.0043292402999999995
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 26,
+          "input_tokens": 15176,
+          "output_tokens": 919,
+          "duration_ms": 64508,
+          "cost_usd": 0.0112213332
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 8,
+          "input_tokens": 32206,
+          "output_tokens": 435,
+          "duration_ms": 13501,
+          "cost_usd": 0.005040981000000001
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 26,
+          "input_tokens": 22662,
+          "output_tokens": 1083,
+          "duration_ms": 85503,
+          "cost_usd": 0.014812597799999999
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 25,
+          "input_tokens": 9854,
+          "output_tokens": 2431,
+          "duration_ms": 138632,
+          "cost_usd": 0.013544685
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 7,
+          "input_tokens": 26989,
+          "output_tokens": 691,
+          "duration_ms": 7951,
+          "cost_usd": 0.0044183205
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 18,
+          "input_tokens": 91165,
+          "output_tokens": 1055,
+          "duration_ms": 22849,
+          "cost_usd": 0.0141646725
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 13,
+          "input_tokens": 53123,
+          "output_tokens": 1946,
+          "duration_ms": 30386,
+          "cost_usd": 0.009044689500000001
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 26,
+          "input_tokens": 43113,
+          "output_tokens": 1031,
+          "duration_ms": 104266,
+          "cost_usd": 0.034098164099999995
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 4073,
+          "output_tokens": 988,
+          "duration_ms": 2669,
+          "cost_usd": 0.0011917125
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 3846,
+          "output_tokens": 990,
+          "duration_ms": 39828,
+          "cost_usd": 0.0005409558
+        }
+      ]
+    },
+    {
+      "pr": "AY2526S2-CS2103T-W14-3/tp#152",
+      "pr_key": "AY2526S2-CS2103T-W14-3_tp_152-e0a9ce03",
+      "model_calls": 140,
+      "model_call_count": 20,
+      "prompt_tokens": 1411552,
+      "completion_tokens": 18342,
+      "total_tokens": 1429894,
+      "cost_usd": 0.2522443176,
+      "completions": [
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 2,
+          "input_tokens": 13989,
+          "output_tokens": 298,
+          "duration_ms": 3943,
+          "cost_usd": 0.0022543785
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 2,
+          "input_tokens": 14033,
+          "output_tokens": 1287,
+          "duration_ms": 9335,
+          "cost_usd": 0.0028483785
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 3,
+          "input_tokens": 15746,
+          "output_tokens": 437,
+          "duration_ms": 20856,
+          "cost_usd": 0.0023699214
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 2749,
+          "output_tokens": 13,
+          "duration_ms": 515,
+          "cost_usd": 0.0004159485
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 2832,
+          "output_tokens": 13,
+          "duration_ms": 556,
+          "cost_usd": 0.000428274
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 4,
+          "input_tokens": 31896,
+          "output_tokens": 668,
+          "duration_ms": 28682,
+          "cost_usd": 0.0039431304
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 2,
+          "input_tokens": 16201,
+          "output_tokens": 26,
+          "duration_ms": 2703,
+          "cost_usd": 0.0024212925
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 21,
+          "input_tokens": 421245,
+          "output_tokens": 1000,
+          "duration_ms": 39446,
+          "cost_usd": 0.061558546500000005
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 10,
+          "input_tokens": 153834,
+          "output_tokens": 1050,
+          "duration_ms": 23257,
+          "cost_usd": 0.023468048999999998
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 15,
+          "input_tokens": 245864,
+          "output_tokens": 1088,
+          "duration_ms": 37956,
+          "cost_usd": 0.037157076
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 8,
+          "input_tokens": 18939,
+          "output_tokens": 836,
+          "duration_ms": 31370,
+          "cost_usd": 0.0034291719
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 19,
+          "input_tokens": 48339,
+          "output_tokens": 1195,
+          "duration_ms": 52817,
+          "cost_usd": 0.0226425771
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 2,
+          "input_tokens": 11507,
+          "output_tokens": 20,
+          "duration_ms": 3825,
+          "cost_usd": 0.0010801791
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 12,
+          "input_tokens": 197536,
+          "output_tokens": 918,
+          "duration_ms": 20123,
+          "cost_usd": 0.029879388
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 26,
+          "input_tokens": 54815,
+          "output_tokens": 1136,
+          "duration_ms": 65742,
+          "cost_usd": 0.029711335500000005
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 8,
+          "input_tokens": 134785,
+          "output_tokens": 1917,
+          "duration_ms": 16597,
+          "cost_usd": 0.0211542705
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 16600,
+          "output_tokens": 2705,
+          "duration_ms": 13212,
+          "cost_usd": 0.00407187
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 4505,
+          "output_tokens": 1095,
+          "duration_ms": 2785,
+          "cost_usd": 0.0013194225
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 4113,
+          "output_tokens": 1374,
+          "duration_ms": 6093,
+          "cost_usd": 0.0014269365
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 2024,
+          "output_tokens": 1266,
+          "duration_ms": 38867,
+          "cost_usd": 0.0006641712
+        }
+      ]
+    },
+    {
+      "pr": "DisciplinedSoftware/Codebase-Conversion#1",
+      "pr_key": "DisciplinedSoftware_Codebase-Conversion_1-4b46d68c",
+      "model_calls": 216,
+      "model_call_count": 16,
+      "prompt_tokens": 1799275,
+      "completion_tokens": 19071,
+      "total_tokens": 1818346,
+      "cost_usd": 0.46914326910000004,
+      "completions": [
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 22,
+          "input_tokens": 559797,
+          "output_tokens": 1063,
+          "duration_ms": 44198,
+          "cost_usd": 0.0837612765
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 26,
+          "input_tokens": 203632,
+          "output_tokens": 1142,
+          "duration_ms": 111079,
+          "cost_usd": 0.07474032720000001
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 22,
+          "input_tokens": 227552,
+          "output_tokens": 1235,
+          "duration_ms": 28936,
+          "cost_usd": 0.034525061999999995
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 993,
+          "output_tokens": 12,
+          "duration_ms": 959,
+          "cost_usd": 0.0001785861
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 7,
+          "input_tokens": 106625,
+          "output_tokens": 1082,
+          "duration_ms": 34734,
+          "cost_usd": 0.0164765205
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 7,
+          "input_tokens": 101020,
+          "output_tokens": 839,
+          "duration_ms": 33138,
+          "cost_usd": 0.015499836
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 24,
+          "input_tokens": 30939,
+          "output_tokens": 1416,
+          "duration_ms": 80465,
+          "cost_usd": 0.0323832663
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 7,
+          "input_tokens": 79580,
+          "output_tokens": 1452,
+          "duration_ms": 40963,
+          "cost_usd": 0.012680117999999999
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 26,
+          "input_tokens": 76032,
+          "output_tokens": 819,
+          "duration_ms": 86039,
+          "cost_usd": 0.037028098800000006
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 4,
+          "input_tokens": 14132,
+          "output_tokens": 472,
+          "duration_ms": 35472,
+          "cost_usd": 0.0031858596000000003
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 4,
+          "input_tokens": 34023,
+          "output_tokens": 1382,
+          "duration_ms": 93850,
+          "cost_usd": 0.0063090027
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 25,
+          "input_tokens": 31115,
+          "output_tokens": 829,
+          "duration_ms": 70223,
+          "cost_usd": 0.029560538699999996
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 2379,
+          "output_tokens": 13,
+          "duration_ms": 667,
+          "cost_usd": 0.0003610035
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 6,
+          "input_tokens": 19908,
+          "output_tokens": 400,
+          "duration_ms": 4624,
+          "cost_usd": 0.003193938
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 11,
+          "input_tokens": 245079,
+          "output_tokens": 2378,
+          "duration_ms": 39711,
+          "cost_usd": 0.0378067635
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 23,
+          "input_tokens": 66469,
+          "output_tokens": 4537,
+          "duration_ms": 190024,
+          "cost_usd": 0.0814530717
+        }
+      ]
+    },
+    {
+      "pr": "Marvell-Consulting/statswales-frontend#626",
+      "pr_key": "Marvell-Consulting_statswales-frontend_626-30ba27a5",
+      "model_calls": 27,
+      "model_call_count": 5,
+      "prompt_tokens": 230374,
+      "completion_tokens": 2764,
+      "total_tokens": 233138,
+      "cost_usd": 0.034276987800000006,
+      "completions": [
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 2,
+          "input_tokens": 2763,
+          "output_tokens": 284,
+          "duration_ms": 11590,
+          "cost_usd": 0.0003544695
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 5,
+          "input_tokens": 14976,
+          "output_tokens": 406,
+          "duration_ms": 28504,
+          "cost_usd": 0.0025362216
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 2,
+          "input_tokens": 17832,
+          "output_tokens": 783,
+          "duration_ms": 24354,
+          "cost_usd": 0.0015725556
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 17,
+          "input_tokens": 194619,
+          "output_tokens": 1198,
+          "duration_ms": 36098,
+          "cost_usd": 0.029600019900000003
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 184,
+          "output_tokens": 93,
+          "duration_ms": 3789,
+          "cost_usd": 0.0002137212
+        }
+      ]
+    },
+    {
+      "pr": "NCATSTranslator/translator-ingests#336",
+      "pr_key": "NCATSTranslator_translator-ingests_336-efb31e9c",
+      "model_calls": 220,
+      "model_call_count": 14,
+      "prompt_tokens": 1458104,
+      "completion_tokens": 20132,
+      "total_tokens": 1478236,
+      "cost_usd": 0.3084563592000001,
+      "completions": [
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 9,
+          "input_tokens": 33928,
+          "output_tokens": 485,
+          "duration_ms": 11405,
+          "cost_usd": 0.0052328628
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 5,
+          "input_tokens": 12595,
+          "output_tokens": 474,
+          "duration_ms": 16509,
+          "cost_usd": 0.0022061655
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 16,
+          "input_tokens": 191869,
+          "output_tokens": 1599,
+          "duration_ms": 22462,
+          "cost_usd": 0.029442352500000005
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 6,
+          "input_tokens": 41229,
+          "output_tokens": 869,
+          "duration_ms": 9564,
+          "cost_usd": 0.0066386925000000005
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 15,
+          "input_tokens": 37549,
+          "output_tokens": 1019,
+          "duration_ms": 50562,
+          "cost_usd": 0.013850644499999998
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 40,
+          "input_tokens": 757046,
+          "output_tokens": 2686,
+          "duration_ms": 57555,
+          "cost_usd": 0.11265924780000003
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 26,
+          "input_tokens": 62927,
+          "output_tokens": 1154,
+          "duration_ms": 85250,
+          "cost_usd": 0.0263200707
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 6,
+          "input_tokens": 54298,
+          "output_tokens": 912,
+          "duration_ms": 12177,
+          "cost_usd": 0.008604981000000001
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 21,
+          "input_tokens": 54199,
+          "output_tokens": 1167,
+          "duration_ms": 69374,
+          "cost_usd": 0.028612791900000004
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 13,
+          "input_tokens": 17232,
+          "output_tokens": 540,
+          "duration_ms": 37346,
+          "cost_usd": 0.004519468799999999
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 26,
+          "input_tokens": 81625,
+          "output_tokens": 1082,
+          "duration_ms": 75916,
+          "cost_usd": 0.025336149300000003
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 26,
+          "input_tokens": 44137,
+          "output_tokens": 1522,
+          "duration_ms": 77518,
+          "cost_usd": 0.021004067700000004
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 10,
+          "input_tokens": 64090,
+          "output_tokens": 4890,
+          "duration_ms": 126168,
+          "cost_usd": 0.022200532199999998
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 5380,
+          "output_tokens": 1733,
+          "duration_ms": 5244,
+          "cost_usd": 0.001828332
+        }
+      ]
+    },
+    {
+      "pr": "PaulStSmith/figlet-comment-generator#32",
+      "pr_key": "PaulStSmith_figlet-comment-generator_32-1d0b6642",
+      "model_calls": 230,
+      "model_call_count": 19,
+      "prompt_tokens": 4103324,
+      "completion_tokens": 20728,
+      "total_tokens": 4124052,
+      "cost_usd": 0.6480871452,
+      "completions": [
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 2,
+          "input_tokens": 15559,
+          "output_tokens": 554,
+          "duration_ms": 5606,
+          "cost_usd": 0.0026395875000000003
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 2,
+          "input_tokens": 15603,
+          "output_tokens": 687,
+          "duration_ms": 10019,
+          "cost_usd": 0.0027251235
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 14,
+          "input_tokens": 94553,
+          "output_tokens": 725,
+          "duration_ms": 17220,
+          "cost_usd": 0.0144717705
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 3,
+          "input_tokens": 56942,
+          "output_tokens": 305,
+          "duration_ms": 8816,
+          "cost_usd": 0.008637057
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 2,
+          "input_tokens": 14273,
+          "output_tokens": 535,
+          "duration_ms": 26397,
+          "cost_usd": 0.0013702689
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 4,
+          "input_tokens": 22852,
+          "output_tokens": 705,
+          "duration_ms": 13877,
+          "cost_usd": 0.003812292
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 2,
+          "input_tokens": 17735,
+          "output_tokens": 26,
+          "duration_ms": 3014,
+          "cost_usd": 0.0026490915000000003
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 17,
+          "input_tokens": 106680,
+          "output_tokens": 901,
+          "duration_ms": 22273,
+          "cost_usd": 0.016377174
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 18,
+          "input_tokens": 219351,
+          "output_tokens": 533,
+          "duration_ms": 32124,
+          "cost_usd": 0.0328902255
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 17,
+          "input_tokens": 346456,
+          "output_tokens": 868,
+          "duration_ms": 28487,
+          "cost_usd": 0.051964308
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 30,
+          "input_tokens": 833128,
+          "output_tokens": 1935,
+          "duration_ms": 77444,
+          "cost_usd": 0.12240704520000001
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 15,
+          "input_tokens": 95356,
+          "output_tokens": 582,
+          "duration_ms": 16064,
+          "cost_usd": 0.014506074
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 17,
+          "input_tokens": 469181,
+          "output_tokens": 1641,
+          "duration_ms": 53482,
+          "cost_usd": 0.07064813250000002
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 53,
+          "input_tokens": 1589622,
+          "output_tokens": 3720,
+          "duration_ms": 126295,
+          "cost_usd": 0.23826854699999997
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 26,
+          "input_tokens": 54585,
+          "output_tokens": 967,
+          "duration_ms": 62881,
+          "cost_usd": 0.0391709241
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 5,
+          "input_tokens": 144597,
+          "output_tokens": 3105,
+          "duration_ms": 47408,
+          "cost_usd": 0.023317024500000002
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 1554,
+          "output_tokens": 1011,
+          "duration_ms": 27899,
+          "cost_usd": 0.0005609142
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 1422,
+          "output_tokens": 1012,
+          "duration_ms": 25414,
+          "cost_usd": 0.0005520438
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 3875,
+          "output_tokens": 916,
+          "duration_ms": 4905,
+          "cost_usd": 0.0011195415
+        }
+      ]
+    },
+    {
+      "pr": "PierreJanineh/TechDebtMCP#135",
+      "pr_key": "PierreJanineh_TechDebtMCP_135-16a54f0f",
+      "model_calls": 136,
+      "model_call_count": 19,
+      "prompt_tokens": 1936287,
+      "completion_tokens": 16779,
+      "total_tokens": 1953066,
+      "cost_usd": 0.29300290470000007,
+      "completions": [
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 2,
+          "input_tokens": 8158,
+          "output_tokens": 326,
+          "duration_ms": 11235,
+          "cost_usd": 0.0007555086
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 2,
+          "input_tokens": 6954,
+          "output_tokens": 408,
+          "duration_ms": 14846,
+          "cost_usd": 0.0007812882000000001
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 3,
+          "input_tokens": 14771,
+          "output_tokens": 457,
+          "duration_ms": 15936,
+          "cost_usd": 0.0020063043
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 8,
+          "input_tokens": 116878,
+          "output_tokens": 1367,
+          "duration_ms": 18027,
+          "cost_usd": 0.018168381
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 8,
+          "input_tokens": 60003,
+          "output_tokens": 1623,
+          "duration_ms": 27879,
+          "cost_usd": 0.0098745075
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 12,
+          "input_tokens": 193189,
+          "output_tokens": 781,
+          "duration_ms": 31087,
+          "cost_usd": 0.029152480499999998
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 4,
+          "input_tokens": 43148,
+          "output_tokens": 274,
+          "duration_ms": 16550,
+          "cost_usd": 0.0065702339999999994
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 3,
+          "input_tokens": 25546,
+          "output_tokens": 477,
+          "duration_ms": 26172,
+          "cost_usd": 0.003317391
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 20,
+          "input_tokens": 387134,
+          "output_tokens": 2061,
+          "duration_ms": 97903,
+          "cost_usd": 0.058713632999999994
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 17,
+          "input_tokens": 177981,
+          "output_tokens": 458,
+          "duration_ms": 36276,
+          "cost_usd": 0.026702230499999997
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 9,
+          "input_tokens": 119077,
+          "output_tokens": 437,
+          "duration_ms": 23580,
+          "cost_usd": 0.0179425125
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 20,
+          "input_tokens": 415512,
+          "output_tokens": 893,
+          "duration_ms": 60431,
+          "cost_usd": 0.0612210852
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 2,
+          "input_tokens": 16869,
+          "output_tokens": 166,
+          "duration_ms": 5217,
+          "cost_usd": 0.0026036505
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 6,
+          "input_tokens": 70700,
+          "output_tokens": 280,
+          "duration_ms": 10789,
+          "cost_usd": 0.010665270000000001
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 3,
+          "input_tokens": 37808,
+          "output_tokens": 753,
+          "duration_ms": 20627,
+          "cost_usd": 0.0054957276
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 14,
+          "input_tokens": 219043,
+          "output_tokens": 2012,
+          "duration_ms": 58492,
+          "cost_usd": 0.033723013499999996
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 15996,
+          "output_tokens": 2507,
+          "duration_ms": 11358,
+          "cost_usd": 0.003864564
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 3840,
+          "output_tokens": 814,
+          "duration_ms": 24816,
+          "cost_usd": 0.0004917528
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 3680,
+          "output_tokens": 685,
+          "duration_ms": 4531,
+          "cost_usd": 0.00095337
+        }
+      ]
+    },
+    {
+      "pr": "allan-mobley-jr/gimmes#468",
+      "pr_key": "allan-mobley-jr_gimmes_468-e1477f8b",
+      "model_calls": 266,
+      "model_call_count": 18,
+      "prompt_tokens": 3054407,
+      "completion_tokens": 24119,
+      "total_tokens": 3078526,
+      "cost_usd": 0.5815867959000001,
+      "completions": [
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 2,
+          "input_tokens": 6916,
+          "output_tokens": 339,
+          "duration_ms": 2832,
+          "cost_usd": 0.001228392
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 2,
+          "input_tokens": 5642,
+          "output_tokens": 147,
+          "duration_ms": 7003,
+          "cost_usd": 0.0005160078
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 12,
+          "input_tokens": 27019,
+          "output_tokens": 576,
+          "duration_ms": 32542,
+          "cost_usd": 0.009208237499999999
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 9,
+          "input_tokens": 23045,
+          "output_tokens": 910,
+          "duration_ms": 35799,
+          "cost_usd": 0.0071936865
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 26,
+          "input_tokens": 45270,
+          "output_tokens": 948,
+          "duration_ms": 64249,
+          "cost_usd": 0.02250018539999999
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 2,
+          "input_tokens": 9460,
+          "output_tokens": 427,
+          "duration_ms": 3136,
+          "cost_usd": 0.0016584479999999999
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 29,
+          "input_tokens": 1183716,
+          "output_tokens": 1676,
+          "duration_ms": 63506,
+          "cost_usd": 0.17677737000000002
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 23,
+          "input_tokens": 187240,
+          "output_tokens": 1176,
+          "duration_ms": 30664,
+          "cost_usd": 0.028503683999999994
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 9,
+          "input_tokens": 17341,
+          "output_tokens": 696,
+          "duration_ms": 28357,
+          "cost_usd": 0.0052178049
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 19,
+          "input_tokens": 300156,
+          "output_tokens": 2000,
+          "duration_ms": 34605,
+          "cost_usd": 0.045761166000000006
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 15,
+          "input_tokens": 135128,
+          "output_tokens": 1018,
+          "duration_ms": 20137,
+          "cost_usd": 0.0206712
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 12,
+          "input_tokens": 28416,
+          "output_tokens": 2968,
+          "duration_ms": 116257,
+          "cost_usd": 0.010467072000000001
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 825,
+          "output_tokens": 12,
+          "duration_ms": 1206,
+          "cost_usd": 0.0001691613
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 21,
+          "input_tokens": 404543,
+          "output_tokens": 941,
+          "duration_ms": 25083,
+          "cost_usd": 0.06063358950000001
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 26,
+          "input_tokens": 169344,
+          "output_tokens": 893,
+          "duration_ms": 85861,
+          "cost_usd": 0.07566368039999999
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 31,
+          "input_tokens": 404514,
+          "output_tokens": 4492,
+          "duration_ms": 48596,
+          "cost_usd": 0.06273857699999999
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 26,
+          "input_tokens": 100540,
+          "output_tokens": 2527,
+          "duration_ms": 94889,
+          "cost_usd": 0.050483109600000006
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 5292,
+          "output_tokens": 2373,
+          "duration_ms": 6379,
+          "cost_usd": 0.002195424
+        }
+      ]
+    },
+    {
+      "pr": "ardevd/jadx-collaboration#3",
+      "pr_key": "ardevd_jadx-collaboration_3-853179dc",
+      "model_calls": 140,
+      "model_call_count": 20,
+      "prompt_tokens": 1079817,
+      "completion_tokens": 24609,
+      "total_tokens": 1104426,
+      "cost_usd": 0.20234082329999997,
+      "completions": [
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 2,
+          "input_tokens": 5665,
+          "output_tokens": 356,
+          "duration_ms": 3976,
+          "cost_usd": 0.0010527165
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 2,
+          "input_tokens": 5709,
+          "output_tokens": 616,
+          "duration_ms": 10390,
+          "cost_usd": 0.0012136905
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 6,
+          "input_tokens": 58316,
+          "output_tokens": 826,
+          "duration_ms": 11890,
+          "cost_usd": 0.00915057
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 4,
+          "input_tokens": 16584,
+          "output_tokens": 816,
+          "duration_ms": 28432,
+          "cost_usd": 0.0025951463999999997
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 10,
+          "input_tokens": 19407,
+          "output_tokens": 316,
+          "duration_ms": 16689,
+          "cost_usd": 0.0050937579
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 9,
+          "input_tokens": 37796,
+          "output_tokens": 1945,
+          "duration_ms": 59700,
+          "cost_usd": 0.0107514792
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 2,
+          "input_tokens": 16246,
+          "output_tokens": 678,
+          "duration_ms": 17959,
+          "cost_usd": 0.0014069286
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 3,
+          "input_tokens": 19946,
+          "output_tokens": 587,
+          "duration_ms": 9189,
+          "cost_usd": 0.0033106589999999997
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 26,
+          "input_tokens": 61618,
+          "output_tokens": 1128,
+          "duration_ms": 61355,
+          "cost_usd": 0.030737183399999993
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 9,
+          "input_tokens": 134910,
+          "output_tokens": 1165,
+          "duration_ms": 19829,
+          "cost_usd": 0.020726144999999998
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 11,
+          "input_tokens": 134754,
+          "output_tokens": 1028,
+          "duration_ms": 17416,
+          "cost_usd": 0.020621601
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 7,
+          "input_tokens": 24916,
+          "output_tokens": 718,
+          "duration_ms": 27872,
+          "cost_usd": 0.0051412283999999996
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 5,
+          "input_tokens": 41506,
+          "output_tokens": 797,
+          "duration_ms": 9041,
+          "cost_usd": 0.006637059000000001
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 11,
+          "input_tokens": 118742,
+          "output_tokens": 1089,
+          "duration_ms": 19122,
+          "cost_usd": 0.018280053
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 17,
+          "input_tokens": 198433,
+          "output_tokens": 1218,
+          "duration_ms": 22776,
+          "cost_usd": 0.0301907925
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 8,
+          "input_tokens": 27385,
+          "output_tokens": 858,
+          "duration_ms": 40064,
+          "cost_usd": 0.0057680469000000005
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 5,
+          "input_tokens": 140431,
+          "output_tokens": 4679,
+          "duration_ms": 64764,
+          "cost_usd": 0.0236333295
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 6348,
+          "output_tokens": 2732,
+          "duration_ms": 11223,
+          "cost_usd": 0.002565486
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 6387,
+          "output_tokens": 1531,
+          "duration_ms": 8090,
+          "cost_usd": 0.0018578835
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 4718,
+          "output_tokens": 1526,
+          "duration_ms": 3061,
+          "cost_usd": 0.001607067
+        }
+      ]
+    },
+    {
+      "pr": "brexhq/CrabTrap#15",
+      "pr_key": "brexhq_CrabTrap_15-5ef0884c",
+      "model_calls": 157,
+      "model_call_count": 19,
+      "prompt_tokens": 3270143,
+      "completion_tokens": 20033,
+      "total_tokens": 3290176,
+      "cost_usd": 0.5755839111,
+      "completions": [
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 2,
+          "input_tokens": 10836,
+          "output_tokens": 319,
+          "duration_ms": 11010,
+          "cost_usd": 0.0017986319999999999
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 8,
+          "input_tokens": 41875,
+          "output_tokens": 705,
+          "duration_ms": 44205,
+          "cost_usd": 0.0127882755
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 3,
+          "input_tokens": 43368,
+          "output_tokens": 194,
+          "duration_ms": 12024,
+          "cost_usd": 0.006555384
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 6,
+          "input_tokens": 159661,
+          "output_tokens": 787,
+          "duration_ms": 19939,
+          "cost_usd": 0.024177136499999998
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 11,
+          "input_tokens": 230849,
+          "output_tokens": 1444,
+          "duration_ms": 61748,
+          "cost_usd": 0.0351388125
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 9,
+          "input_tokens": 48254,
+          "output_tokens": 1291,
+          "duration_ms": 70740,
+          "cost_usd": 0.025498657800000005
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 25,
+          "input_tokens": 63198,
+          "output_tokens": 1533,
+          "duration_ms": 109202,
+          "cost_usd": 0.0696760218
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 7,
+          "input_tokens": 88646,
+          "output_tokens": 697,
+          "duration_ms": 39245,
+          "cost_usd": 0.0100401642
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 30,
+          "input_tokens": 1036803,
+          "output_tokens": 1241,
+          "duration_ms": 92636,
+          "cost_usd": 0.15470239949999998
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 8,
+          "input_tokens": 119387,
+          "output_tokens": 181,
+          "duration_ms": 7276,
+          "cost_usd": 0.0178364835
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 12,
+          "input_tokens": 291155,
+          "output_tokens": 1144,
+          "duration_ms": 56827,
+          "cost_usd": 0.0439160535
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 3,
+          "input_tokens": 39894,
+          "output_tokens": 522,
+          "duration_ms": 8919,
+          "cost_usd": 0.006234327
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 3219,
+          "output_tokens": 13,
+          "duration_ms": 514,
+          "cost_usd": 0.0004857435
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 2,
+          "input_tokens": 9592,
+          "output_tokens": 1324,
+          "duration_ms": 31357,
+          "cost_usd": 0.0012490632
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 15,
+          "input_tokens": 424014,
+          "output_tokens": 2264,
+          "duration_ms": 38818,
+          "cost_usd": 0.06431089499999999
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 12,
+          "input_tokens": 652780,
+          "output_tokens": 3331,
+          "duration_ms": 96127,
+          "cost_usd": 0.098916444
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 1539,
+          "output_tokens": 1179,
+          "duration_ms": 37157,
+          "cost_usd": 0.0006064443
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 3812,
+          "output_tokens": 978,
+          "duration_ms": 2420,
+          "cost_usd": 0.001147014
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 1261,
+          "output_tokens": 886,
+          "duration_ms": 22543,
+          "cost_usd": 0.0005059593
+        }
+      ]
+    },
+    {
+      "pr": "brianc/node-postgres#3650",
+      "pr_key": "brianc_node-postgres_3650-b922f0dd",
+      "model_calls": 100,
+      "model_call_count": 16,
+      "prompt_tokens": 795913,
+      "completion_tokens": 14471,
+      "total_tokens": 810384,
+      "cost_usd": 0.17253342810000002,
+      "completions": [
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 2,
+          "input_tokens": 7029,
+          "output_tokens": 320,
+          "duration_ms": 18620,
+          "cost_usd": 0.0007155225
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 2,
+          "input_tokens": 9191,
+          "output_tokens": 403,
+          "duration_ms": 3638,
+          "cost_usd": 0.0016042455
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 2,
+          "input_tokens": 7199,
+          "output_tokens": 301,
+          "duration_ms": 16790,
+          "cost_usd": 0.0008550927
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 957,
+          "output_tokens": 8,
+          "duration_ms": 1213,
+          "cost_usd": 0.0001749825
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 2627,
+          "output_tokens": 13,
+          "duration_ms": 451,
+          "cost_usd": 0.0003978315
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 2530,
+          "output_tokens": 13,
+          "duration_ms": 681,
+          "cost_usd": 0.000383427
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 7,
+          "input_tokens": 64620,
+          "output_tokens": 824,
+          "duration_ms": 21784,
+          "cost_usd": 0.010085526
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 7,
+          "input_tokens": 89132,
+          "output_tokens": 1276,
+          "duration_ms": 29814,
+          "cost_usd": 0.013994046000000001
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 19,
+          "input_tokens": 439854,
+          "output_tokens": 1092,
+          "duration_ms": 34229,
+          "cost_usd": 0.065966967
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 26,
+          "input_tokens": 55948,
+          "output_tokens": 846,
+          "duration_ms": 95445,
+          "cost_usd": 0.0324526356
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 4,
+          "input_tokens": 11154,
+          "output_tokens": 600,
+          "duration_ms": 45788,
+          "cost_usd": 0.0025071354
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 9,
+          "input_tokens": 20181,
+          "output_tokens": 1301,
+          "duration_ms": 77650,
+          "cost_usd": 0.0108624285
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 11,
+          "input_tokens": 42370,
+          "output_tokens": 2133,
+          "duration_ms": 96370,
+          "cost_usd": 0.0154360206
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 6,
+          "input_tokens": 34651,
+          "output_tokens": 3246,
+          "duration_ms": 108245,
+          "cost_usd": 0.0145953423
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 4333,
+          "output_tokens": 1023,
+          "duration_ms": 3175,
+          "cost_usd": 0.0012511125
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 4137,
+          "output_tokens": 1072,
+          "duration_ms": 4672,
+          "cost_usd": 0.0012511125
+        }
+      ]
+    },
+    {
+      "pr": "cmik/apilix#12",
+      "pr_key": "cmik_apilix_12-0c34439a",
+      "model_calls": 220,
+      "model_call_count": 15,
+      "prompt_tokens": 2667284,
+      "completion_tokens": 22523,
+      "total_tokens": 2689807,
+      "cost_usd": 0.4871072448,
+      "completions": [
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 23,
+          "input_tokens": 627053,
+          "output_tokens": 934,
+          "duration_ms": 53192,
+          "cost_usd": 0.0912497553
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 27,
+          "input_tokens": 524906,
+          "output_tokens": 3894,
+          "duration_ms": 197028,
+          "cost_usd": 0.08026157699999999
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 13,
+          "input_tokens": 208651,
+          "output_tokens": 831,
+          "duration_ms": 24261,
+          "cost_usd": 0.03147828749999999
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 3,
+          "input_tokens": 60681,
+          "output_tokens": 719,
+          "duration_ms": 28852,
+          "cost_usd": 0.0094382145
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 28,
+          "input_tokens": 559190,
+          "output_tokens": 1654,
+          "duration_ms": 66831,
+          "cost_usd": 0.08402219100000001
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 4,
+          "input_tokens": 49057,
+          "output_tokens": 727,
+          "duration_ms": 15631,
+          "cost_usd": 0.0077168025
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 20,
+          "input_tokens": 269937,
+          "output_tokens": 848,
+          "duration_ms": 30669,
+          "cost_usd": 0.04058935650000001
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 2,
+          "input_tokens": 22202,
+          "output_tokens": 440,
+          "duration_ms": 5049,
+          "cost_usd": 0.003558357
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 19,
+          "input_tokens": 29676,
+          "output_tokens": 950,
+          "duration_ms": 82362,
+          "cost_usd": 0.019071637200000005
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 22,
+          "input_tokens": 30936,
+          "output_tokens": 1890,
+          "duration_ms": 120235,
+          "cost_usd": 0.0336919968
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 26,
+          "input_tokens": 45798,
+          "output_tokens": 996,
+          "duration_ms": 64709,
+          "cost_usd": 0.0203590926
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 26,
+          "input_tokens": 74977,
+          "output_tokens": 730,
+          "duration_ms": 57729,
+          "cost_usd": 0.0373738365
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 5,
+          "input_tokens": 158905,
+          "output_tokens": 6202,
+          "duration_ms": 145016,
+          "cost_usd": 0.0272813805
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 3917,
+          "output_tokens": 854,
+          "duration_ms": 23404,
+          "cost_usd": 0.0005081769
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 1398,
+          "output_tokens": 854,
+          "duration_ms": 23220,
+          "cost_usd": 0.000506583
+        }
+      ]
+    },
+    {
+      "pr": "gagneurlab/PROTRIDER#10",
+      "pr_key": "gagneurlab_PROTRIDER_10-b462b109",
+      "model_calls": 221,
+      "model_call_count": 16,
+      "prompt_tokens": 1637205,
+      "completion_tokens": 16078,
+      "total_tokens": 1653283,
+      "cost_usd": 0.3168054945,
+      "completions": [
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 2497,
+          "output_tokens": 13,
+          "duration_ms": 602,
+          "cost_usd": 0.0003785265
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 5,
+          "input_tokens": 24991,
+          "output_tokens": 796,
+          "duration_ms": 8258,
+          "cost_usd": 0.0041839875
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 26,
+          "input_tokens": 217336,
+          "output_tokens": 785,
+          "duration_ms": 69080,
+          "cost_usd": 0.037370322
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 25,
+          "input_tokens": 63768,
+          "output_tokens": 860,
+          "duration_ms": 78433,
+          "cost_usd": 0.0195111576
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 26,
+          "input_tokens": 90755,
+          "output_tokens": 1028,
+          "duration_ms": 105914,
+          "cost_usd": 0.0328819095
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 29,
+          "input_tokens": 486348,
+          "output_tokens": 1334,
+          "duration_ms": 52866,
+          "cost_usd": 0.07304398200000002
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 26,
+          "input_tokens": 101956,
+          "output_tokens": 872,
+          "duration_ms": 97095,
+          "cost_usd": 0.0313173036
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 17,
+          "input_tokens": 262589,
+          "output_tokens": 473,
+          "duration_ms": 17829,
+          "cost_usd": 0.03927542850000001
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 13,
+          "input_tokens": 61686,
+          "output_tokens": 484,
+          "duration_ms": 10335,
+          "cost_usd": 0.009447867
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 26,
+          "input_tokens": 76286,
+          "output_tokens": 852,
+          "duration_ms": 92510,
+          "cost_usd": 0.0284172966
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 11,
+          "input_tokens": 90604,
+          "output_tokens": 1332,
+          "duration_ms": 18509,
+          "cost_usd": 0.013335102
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 9,
+          "input_tokens": 33539,
+          "output_tokens": 1289,
+          "duration_ms": 36963,
+          "cost_usd": 0.0066577202999999995
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 4,
+          "input_tokens": 119749,
+          "output_tokens": 2139,
+          "duration_ms": 19400,
+          "cost_usd": 0.0190532925
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 1871,
+          "output_tokens": 1194,
+          "duration_ms": 26576,
+          "cost_usd": 0.0006336099
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 1506,
+          "output_tokens": 1321,
+          "duration_ms": 28158,
+          "cost_usd": 0.0006435198
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 1724,
+          "output_tokens": 1306,
+          "duration_ms": 29722,
+          "cost_usd": 0.0006544692
+        }
+      ]
+    },
+    {
+      "pr": "k1LoW/gh-copilot-review#9",
+      "pr_key": "k1LoW_gh-copilot-review_9-f9828193",
+      "model_calls": 130,
+      "model_call_count": 19,
+      "prompt_tokens": 921602,
+      "completion_tokens": 14870,
+      "total_tokens": 936472,
+      "cost_usd": 0.14686339140000002,
+      "completions": [
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 2,
+          "input_tokens": 1689,
+          "output_tokens": 254,
+          "duration_ms": 9177,
+          "cost_usd": 0.0003227301
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 5,
+          "input_tokens": 18802,
+          "output_tokens": 186,
+          "duration_ms": 5256,
+          "cost_usd": 0.002902581
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 1847,
+          "output_tokens": 6,
+          "duration_ms": 3894,
+          "cost_usd": 0.0001762299
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 3,
+          "input_tokens": 17407,
+          "output_tokens": 531,
+          "duration_ms": 8534,
+          "cost_usd": 0.0029003535
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 1019,
+          "output_tokens": 12,
+          "duration_ms": 926,
+          "cost_usd": 0.0001870407
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 7,
+          "input_tokens": 39401,
+          "output_tokens": 387,
+          "duration_ms": 5806,
+          "cost_usd": 0.0060809265
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 4,
+          "input_tokens": 26753,
+          "output_tokens": 374,
+          "duration_ms": 10282,
+          "cost_usd": 0.0041949765
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 5,
+          "input_tokens": 6210,
+          "output_tokens": 1104,
+          "duration_ms": 30283,
+          "cost_usd": 0.0020846826000000002
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 2554,
+          "output_tokens": 7,
+          "duration_ms": 737,
+          "cost_usd": 0.000383427
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 15,
+          "input_tokens": 122289,
+          "output_tokens": 998,
+          "duration_ms": 19189,
+          "cost_usd": 0.0187527285
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 10,
+          "input_tokens": 47577,
+          "output_tokens": 585,
+          "duration_ms": 10425,
+          "cost_usd": 0.007412674499999999
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 40,
+          "input_tokens": 432548,
+          "output_tokens": 1205,
+          "duration_ms": 45974,
+          "cost_usd": 0.064949148
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 5,
+          "input_tokens": 10441,
+          "output_tokens": 356,
+          "duration_ms": 11982,
+          "cost_usd": 0.0017536365
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 8,
+          "input_tokens": 49864,
+          "output_tokens": 1370,
+          "duration_ms": 20465,
+          "cost_usd": 0.008218584000000001
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 14,
+          "input_tokens": 95053,
+          "output_tokens": 2148,
+          "duration_ms": 30134,
+          "cost_usd": 0.0153912825
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 6,
+          "input_tokens": 40390,
+          "output_tokens": 1863,
+          "duration_ms": 58761,
+          "cost_usd": 0.008637690600000001
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 1909,
+          "output_tokens": 1287,
+          "duration_ms": 30928,
+          "cost_usd": 0.0006620229
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 1604,
+          "output_tokens": 1158,
+          "duration_ms": 36249,
+          "cost_usd": 0.0006051276
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 4245,
+          "output_tokens": 1039,
+          "duration_ms": 19439,
+          "cost_usd": 0.0012475485
+        }
+      ]
+    },
+    {
+      "pr": "konturio/disaster-ninja-fe#1230",
+      "pr_key": "konturio_disaster-ninja-fe_1230-d169e9da",
+      "model_calls": 17,
+      "model_call_count": 5,
+      "prompt_tokens": 45722,
+      "completion_tokens": 1721,
+      "total_tokens": 47443,
+      "cost_usd": 0.011442835799999999,
+      "completions": [
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 2,
+          "input_tokens": 7282,
+          "output_tokens": 242,
+          "duration_ms": 3536,
+          "cost_usd": 0.001225125
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 2,
+          "input_tokens": 7326,
+          "output_tokens": 200,
+          "duration_ms": 3133,
+          "cost_usd": 0.001206711
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 2,
+          "input_tokens": 14406,
+          "output_tokens": 614,
+          "duration_ms": 7011,
+          "cost_usd": 0.002504007
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 10,
+          "input_tokens": 13996,
+          "output_tokens": 572,
+          "duration_ms": 68895,
+          "cost_usd": 0.0062932716
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 2712,
+          "output_tokens": 93,
+          "duration_ms": 3913,
+          "cost_usd": 0.0002137212
+        }
+      ]
+    },
+    {
+      "pr": "mheuss/chronicle#14",
+      "pr_key": "mheuss_chronicle_14-04ac4c02",
+      "model_calls": 170,
+      "model_call_count": 15,
+      "prompt_tokens": 2039568,
+      "completion_tokens": 18156,
+      "total_tokens": 2057724,
+      "cost_usd": 0.3952841903999999,
+      "completions": [
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 14,
+          "input_tokens": 182761,
+          "output_tokens": 735,
+          "duration_ms": 17221,
+          "cost_usd": 0.027576598499999997
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 12,
+          "input_tokens": 237851,
+          "output_tokens": 1120,
+          "duration_ms": 16863,
+          "cost_usd": 0.0359861535
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 4,
+          "input_tokens": 65823,
+          "output_tokens": 1105,
+          "duration_ms": 15022,
+          "cost_usd": 0.0104310855
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 11,
+          "input_tokens": 63015,
+          "output_tokens": 952,
+          "duration_ms": 50099,
+          "cost_usd": 0.0194643603
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 27,
+          "input_tokens": 1034688,
+          "output_tokens": 1868,
+          "duration_ms": 63438,
+          "cost_usd": 0.15043018319999996
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 2751,
+          "output_tokens": 7,
+          "duration_ms": 297,
+          "cost_usd": 0.0004126815
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 3,
+          "input_tokens": 48523,
+          "output_tokens": 937,
+          "duration_ms": 17151,
+          "cost_usd": 0.0077622435
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 19,
+          "input_tokens": 53506,
+          "output_tokens": 1637,
+          "duration_ms": 87277,
+          "cost_usd": 0.016904071799999996
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 26,
+          "input_tokens": 143915,
+          "output_tokens": 890,
+          "duration_ms": 87624,
+          "cost_usd": 0.0510593391
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 22,
+          "input_tokens": 87079,
+          "output_tokens": 772,
+          "duration_ms": 70340,
+          "cost_usd": 0.0374435523
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 26,
+          "input_tokens": 79062,
+          "output_tokens": 1041,
+          "duration_ms": 80838,
+          "cost_usd": 0.031212304200000002
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 2,
+          "input_tokens": 15816,
+          "output_tokens": 1120,
+          "duration_ms": 11720,
+          "cost_usd": 0.003013956
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 17554,
+          "output_tokens": 2525,
+          "duration_ms": 63106,
+          "cost_usd": 0.0019585566
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 4668,
+          "output_tokens": 1754,
+          "duration_ms": 38903,
+          "cost_usd": 0.0008097012
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 2556,
+          "output_tokens": 1693,
+          "duration_ms": 37581,
+          "cost_usd": 0.0008194032
+        }
+      ]
+    },
+    {
+      "pr": "renedierking/LANdalf#88",
+      "pr_key": "renedierking_LANdalf_88-bc1698f4",
+      "model_calls": 113,
+      "model_call_count": 19,
+      "prompt_tokens": 590833,
+      "completion_tokens": 11096,
+      "total_tokens": 601929,
+      "cost_usd": 0.10383570450000001,
+      "completions": [
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 2,
+          "input_tokens": 6224,
+          "output_tokens": 308,
+          "duration_ms": 6208,
+          "cost_usd": 0.001107216
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 4,
+          "input_tokens": 17205,
+          "output_tokens": 248,
+          "duration_ms": 2398,
+          "cost_usd": 0.0027022545
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 2673,
+          "output_tokens": 13,
+          "duration_ms": 393,
+          "cost_usd": 0.0004046625
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 4,
+          "input_tokens": 7428,
+          "output_tokens": 225,
+          "duration_ms": 9316,
+          "cost_usd": 0.0010317384
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 4,
+          "input_tokens": 5158,
+          "output_tokens": 454,
+          "duration_ms": 15289,
+          "cost_usd": 0.0010909206
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 5,
+          "input_tokens": 19889,
+          "output_tokens": 576,
+          "duration_ms": 6079,
+          "cost_usd": 0.0032956605000000003
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 2715,
+          "output_tokens": 13,
+          "duration_ms": 409,
+          "cost_usd": 0.0004108995
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 4,
+          "input_tokens": 16741,
+          "output_tokens": 80,
+          "duration_ms": 3191,
+          "cost_usd": 0.0025335585
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 16,
+          "input_tokens": 125578,
+          "output_tokens": 738,
+          "duration_ms": 14427,
+          "cost_usd": 0.019086705000000002
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 4,
+          "input_tokens": 18049,
+          "output_tokens": 527,
+          "duration_ms": 19231,
+          "cost_usd": 0.0019446273
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 8,
+          "input_tokens": 18685,
+          "output_tokens": 950,
+          "duration_ms": 35448,
+          "cost_usd": 0.004017528899999999
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 2,
+          "input_tokens": 5648,
+          "output_tokens": 332,
+          "duration_ms": 2098,
+          "cost_usd": 0.0010359359999999999
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 22,
+          "input_tokens": 246874,
+          "output_tokens": 939,
+          "duration_ms": 24305,
+          "cost_usd": 0.037218554999999987
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 26,
+          "input_tokens": 38196,
+          "output_tokens": 825,
+          "duration_ms": 85146,
+          "cost_usd": 0.017815644
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 3,
+          "input_tokens": 8510,
+          "output_tokens": 1052,
+          "duration_ms": 11609,
+          "cost_usd": 0.0018966222000000002
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 4,
+          "input_tokens": 40303,
+          "output_tokens": 1568,
+          "duration_ms": 71776,
+          "cost_usd": 0.0058222395000000005
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 3733,
+          "output_tokens": 776,
+          "duration_ms": 24535,
+          "cost_usd": 0.0004738041
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 3643,
+          "output_tokens": 777,
+          "duration_ms": 8899,
+          "cost_usd": 0.0010025235
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 3581,
+          "output_tokens": 695,
+          "duration_ms": 9319,
+          "cost_usd": 0.0009446085
+        }
+      ]
+    },
+    {
+      "pr": "scotthamilton77/agents-config#1",
+      "pr_key": "scotthamilton77_agents-config_1-1fc78970",
+      "model_calls": 132,
+      "model_call_count": 10,
+      "prompt_tokens": 2416625,
+      "completion_tokens": 11819,
+      "total_tokens": 2428444,
+      "cost_usd": 0.36201435930000003,
+      "completions": [
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 2,
+          "input_tokens": 18967,
+          "output_tokens": 342,
+          "duration_ms": 11872,
+          "cost_usd": 0.0018616059
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 2,
+          "input_tokens": 25797,
+          "output_tokens": 798,
+          "duration_ms": 10118,
+          "cost_usd": 0.0043048665
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 4404,
+          "output_tokens": 786,
+          "duration_ms": 2394,
+          "cost_usd": 0.001120878
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 49,
+          "input_tokens": 542500,
+          "output_tokens": 1778,
+          "duration_ms": 47712,
+          "cost_usd": 0.08045322120000001
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 37,
+          "input_tokens": 750986,
+          "output_tokens": 4376,
+          "duration_ms": 111343,
+          "cost_usd": 0.1125681282
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 11,
+          "input_tokens": 208161,
+          "output_tokens": 546,
+          "duration_ms": 16015,
+          "cost_usd": 0.0312362325
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 27,
+          "input_tokens": 855852,
+          "output_tokens": 1455,
+          "duration_ms": 44261,
+          "cost_usd": 0.12795829200000003
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 3351,
+          "output_tokens": 596,
+          "duration_ms": 10632,
+          "cost_usd": 0.0008516475
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 3312,
+          "output_tokens": 579,
+          "duration_ms": 1878,
+          "cost_usd": 0.000835758
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 3295,
+          "output_tokens": 563,
+          "duration_ms": 2455,
+          "cost_usd": 0.0008237295
+        }
+      ]
+    },
+    {
+      "pr": "scottlz0310/Mcp-Docker#29",
+      "pr_key": "scottlz0310_Mcp-Docker_29-e7705d26",
+      "model_calls": 98,
+      "model_call_count": 18,
+      "prompt_tokens": 915971,
+      "completion_tokens": 13802,
+      "total_tokens": 929773,
+      "cost_usd": 0.1664094663,
+      "completions": [
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 2,
+          "input_tokens": 10638,
+          "output_tokens": 502,
+          "duration_ms": 16214,
+          "cost_usd": 0.0009606365999999999
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 2,
+          "input_tokens": 11954,
+          "output_tokens": 572,
+          "duration_ms": 3436,
+          "cost_usd": 0.002114937
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 2655,
+          "output_tokens": 13,
+          "duration_ms": 614,
+          "cost_usd": 0.0004019895
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 10,
+          "input_tokens": 150834,
+          "output_tokens": 756,
+          "duration_ms": 11093,
+          "cost_usd": 0.022847913000000004
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 2,
+          "input_tokens": 14512,
+          "output_tokens": 22,
+          "duration_ms": 980,
+          "cost_usd": 0.0021681
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 3,
+          "input_tokens": 35850,
+          "output_tokens": 766,
+          "duration_ms": 12427,
+          "cost_usd": 0.005778729
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 10,
+          "input_tokens": 106411,
+          "output_tokens": 555,
+          "duration_ms": 10836,
+          "cost_usd": 0.016131703500000004
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 3,
+          "input_tokens": 28783,
+          "output_tokens": 765,
+          "duration_ms": 24121,
+          "cost_usd": 0.0025526654999999997
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 3,
+          "input_tokens": 46537,
+          "output_tokens": 875,
+          "duration_ms": 12303,
+          "cost_usd": 0.007430494500000001
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 4,
+          "input_tokens": 28761,
+          "output_tokens": 917,
+          "duration_ms": 30788,
+          "cost_usd": 0.0034160049
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 15,
+          "input_tokens": 206941,
+          "output_tokens": 850,
+          "duration_ms": 18458,
+          "cost_usd": 0.0312356385
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 26,
+          "input_tokens": 97403,
+          "output_tokens": 887,
+          "duration_ms": 60236,
+          "cost_usd": 0.042038419499999986
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 2,
+          "input_tokens": 13922,
+          "output_tokens": 26,
+          "duration_ms": 1636,
+          "cost_usd": 0.002082861
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 2,
+          "input_tokens": 13838,
+          "output_tokens": 22,
+          "duration_ms": 1645,
+          "cost_usd": 0.002068011
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 7,
+          "input_tokens": 46828,
+          "output_tokens": 792,
+          "duration_ms": 36311,
+          "cost_usd": 0.0096318684
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 4,
+          "input_tokens": 88594,
+          "output_tokens": 1413,
+          "duration_ms": 97286,
+          "cost_usd": 0.0114232734
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 5972,
+          "output_tokens": 2107,
+          "duration_ms": 6725,
+          "cost_usd": 0.0021384
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 5538,
+          "output_tokens": 1962,
+          "duration_ms": 6541,
+          "cost_usd": 0.001987821
+        }
+      ]
+    },
+    {
+      "pr": "sdsykes/fastimage#165",
+      "pr_key": "sdsykes_fastimage_165-8fc7cd32",
+      "model_calls": 149,
+      "model_call_count": 15,
+      "prompt_tokens": 825114,
+      "completion_tokens": 12004,
+      "total_tokens": 837118,
+      "cost_usd": 0.19664177940000002,
+      "completions": [
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 2,
+          "input_tokens": 11400,
+          "output_tokens": 395,
+          "duration_ms": 3096,
+          "cost_usd": 0.00192753
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 2,
+          "input_tokens": 11392,
+          "output_tokens": 869,
+          "duration_ms": 3230,
+          "cost_usd": 0.002207898
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 2039,
+          "output_tokens": 12,
+          "duration_ms": 937,
+          "cost_usd": 0.0001911987
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 2,
+          "input_tokens": 13874,
+          "output_tokens": 22,
+          "duration_ms": 1155,
+          "cost_usd": 0.002073357
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 8,
+          "input_tokens": 118453,
+          "output_tokens": 442,
+          "duration_ms": 7313,
+          "cost_usd": 0.0178528185
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 7,
+          "input_tokens": 19961,
+          "output_tokens": 1076,
+          "duration_ms": 36588,
+          "cost_usd": 0.0053672157000000005
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 26,
+          "input_tokens": 99651,
+          "output_tokens": 912,
+          "duration_ms": 83915,
+          "cost_usd": 0.030385763100000004
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 19,
+          "input_tokens": 326975,
+          "output_tokens": 814,
+          "duration_ms": 34162,
+          "cost_usd": 0.0490393035
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 26,
+          "input_tokens": 70789,
+          "output_tokens": 1290,
+          "duration_ms": 145861,
+          "cost_usd": 0.025004340899999995
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 26,
+          "input_tokens": 59654,
+          "output_tokens": 830,
+          "duration_ms": 125121,
+          "cost_usd": 0.028407317400000007
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 26,
+          "input_tokens": 68919,
+          "output_tokens": 766,
+          "duration_ms": 132715,
+          "cost_usd": 0.028879973099999998
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 1342,
+          "output_tokens": 473,
+          "duration_ms": 2651,
+          "cost_usd": 0.000480249
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 15929,
+          "output_tokens": 2591,
+          "duration_ms": 16997,
+          "cost_usd": 0.0039045105
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 1140,
+          "output_tokens": 756,
+          "duration_ms": 23510,
+          "cost_usd": 0.000461538
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 3596,
+          "output_tokens": 756,
+          "duration_ms": 24097,
+          "cost_usd": 0.000458766
+        }
+      ]
+    },
+    {
+      "pr": "simnaut/emdash#2",
+      "pr_key": "simnaut_emdash_2-41d75006",
+      "model_calls": 471,
+      "model_call_count": 16,
+      "prompt_tokens": 5919023,
+      "completion_tokens": 21580,
+      "total_tokens": 5940603,
+      "cost_usd": 1.0072835883,
+      "completions": [
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 3,
+          "input_tokens": 10346,
+          "output_tokens": 477,
+          "duration_ms": 18755,
+          "cost_usd": 0.001687455
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 13,
+          "input_tokens": 12690,
+          "output_tokens": 1732,
+          "duration_ms": 60217,
+          "cost_usd": 0.012828954600000001
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 7,
+          "input_tokens": 66779,
+          "output_tokens": 398,
+          "duration_ms": 10256,
+          "cost_usd": 0.0101530935
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 26,
+          "input_tokens": 663928,
+          "output_tokens": 1005,
+          "duration_ms": 86480,
+          "cost_usd": 0.10485379079999997
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 18,
+          "input_tokens": 53897,
+          "output_tokens": 1260,
+          "duration_ms": 84229,
+          "cost_usd": 0.0342592173
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 127,
+          "input_tokens": 1313520,
+          "output_tokens": 3501,
+          "duration_ms": 155998,
+          "cost_usd": 0.19713731399999987
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 26,
+          "input_tokens": 41478,
+          "output_tokens": 1155,
+          "duration_ms": 91705,
+          "cost_usd": 0.0213833466
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 18,
+          "input_tokens": 335920,
+          "output_tokens": 968,
+          "duration_ms": 62526,
+          "cost_usd": 0.050459112
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 26,
+          "input_tokens": 128508,
+          "output_tokens": 951,
+          "duration_ms": 84265,
+          "cost_usd": 0.0442982232
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 141,
+          "input_tokens": 2735049,
+          "output_tokens": 4552,
+          "duration_ms": 172083,
+          "cost_usd": 0.40700189970000006
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 18,
+          "input_tokens": 38247,
+          "output_tokens": 1176,
+          "duration_ms": 96965,
+          "cost_usd": 0.027494289900000003
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 26,
+          "input_tokens": 40642,
+          "output_tokens": 1130,
+          "duration_ms": 92951,
+          "cost_usd": 0.0233431506
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 5650,
+          "output_tokens": 12,
+          "duration_ms": 2574,
+          "cost_usd": 0.000441441
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 19,
+          "input_tokens": 467673,
+          "output_tokens": 1616,
+          "duration_ms": 42034,
+          "cost_usd": 0.0704093445
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 3706,
+          "output_tokens": 891,
+          "duration_ms": 12651,
+          "cost_usd": 0.001079595
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 990,
+          "output_tokens": 756,
+          "duration_ms": 16634,
+          "cost_usd": 0.0004533606
+        }
+      ]
+    },
+    {
+      "pr": "superhighfives/pika#200",
+      "pr_key": "superhighfives_pika_200-b227aff0",
+      "model_calls": 204,
+      "model_call_count": 18,
+      "prompt_tokens": 2158287,
+      "completion_tokens": 20235,
+      "total_tokens": 2178522,
+      "cost_usd": 0.4475087991,
+      "completions": [
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 2,
+          "input_tokens": 16327,
+          "output_tokens": 358,
+          "duration_ms": 3913,
+          "cost_usd": 0.0026372114999999997
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 26,
+          "input_tokens": 131365,
+          "output_tokens": 921,
+          "duration_ms": 73826,
+          "cost_usd": 0.059720591700000006
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 2,
+          "input_tokens": 18667,
+          "output_tokens": 741,
+          "duration_ms": 5239,
+          "cost_usd": 0.0032122035
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 4,
+          "input_tokens": 81897,
+          "output_tokens": 745,
+          "duration_ms": 9260,
+          "cost_usd": 0.012604234499999999
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 2,
+          "input_tokens": 18565,
+          "output_tokens": 838,
+          "duration_ms": 5318,
+          "cost_usd": 0.0032546745
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 27,
+          "input_tokens": 483053,
+          "output_tokens": 1463,
+          "duration_ms": 32905,
+          "cost_usd": 0.0726023925
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 3,
+          "input_tokens": 44423,
+          "output_tokens": 474,
+          "duration_ms": 8983,
+          "cost_usd": 0.006878371499999999
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 26,
+          "input_tokens": 107255,
+          "output_tokens": 903,
+          "duration_ms": 66130,
+          "cost_usd": 0.05372267669999999
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 3,
+          "input_tokens": 50222,
+          "output_tokens": 634,
+          "duration_ms": 5716,
+          "cost_usd": 0.007834563
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 19,
+          "input_tokens": 187315,
+          "output_tokens": 1239,
+          "duration_ms": 21663,
+          "cost_usd": 0.028552243499999998
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 25,
+          "input_tokens": 91550,
+          "output_tokens": 1170,
+          "duration_ms": 75108,
+          "cost_usd": 0.0559016766
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 34,
+          "input_tokens": 253598,
+          "output_tokens": 1326,
+          "duration_ms": 24401,
+          "cost_usd": 0.038446947
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 21,
+          "input_tokens": 497430,
+          "output_tokens": 1693,
+          "duration_ms": 31133,
+          "cost_usd": 0.07487399700000001
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 6,
+          "input_tokens": 146844,
+          "output_tokens": 1244,
+          "duration_ms": 29637,
+          "cost_usd": 0.019399762799999998
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 17894,
+          "output_tokens": 2918,
+          "duration_ms": 16935,
+          "cost_usd": 0.004390551
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 4956,
+          "output_tokens": 1292,
+          "duration_ms": 6477,
+          "cost_usd": 0.001503414
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 2265,
+          "output_tokens": 1265,
+          "duration_ms": 28317,
+          "cost_usd": 0.0006805953
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 4661,
+          "output_tokens": 1011,
+          "duration_ms": 2413,
+          "cost_usd": 0.0012926925
+        }
+      ]
+    },
+    {
+      "pr": "superyyrrzz/ForgeMap#106",
+      "pr_key": "superyyrrzz_ForgeMap_106-2f3977ed",
+      "model_calls": 33,
+      "model_call_count": 6,
+      "prompt_tokens": 145696,
+      "completion_tokens": 1741,
+      "total_tokens": 147437,
+      "cost_usd": 0.03462382439999999,
+      "completions": [
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 2,
+          "input_tokens": 9684,
+          "output_tokens": 210,
+          "duration_ms": 3710,
+          "cost_usd": 0.001562814
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 2,
+          "input_tokens": 8410,
+          "output_tokens": 164,
+          "duration_ms": 7814,
+          "cost_usd": 0.0007125426
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 1665,
+          "output_tokens": 149,
+          "duration_ms": 3629,
+          "cost_usd": 0.0002032569
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 26,
+          "input_tokens": 122086,
+          "output_tokens": 1111,
+          "duration_ms": 60669,
+          "cost_usd": 0.03150977939999999
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 1139,
+          "output_tokens": 13,
+          "duration_ms": 514,
+          "cost_usd": 0.0001768635
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 2712,
+          "output_tokens": 94,
+          "duration_ms": 891,
+          "cost_usd": 0.000458568
+        }
+      ]
+    },
+    {
+      "pr": "vanyastaff/nebula#224",
+      "pr_key": "vanyastaff_nebula_224-d5ba86dd",
+      "model_calls": 254,
+      "model_call_count": 19,
+      "prompt_tokens": 2443196,
+      "completion_tokens": 23874,
+      "total_tokens": 2467070,
+      "cost_usd": 0.42431332679999995,
+      "completions": [
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 4,
+          "input_tokens": 4966,
+          "output_tokens": 632,
+          "duration_ms": 23401,
+          "cost_usd": 0.0009428958
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 28,
+          "input_tokens": 403520,
+          "output_tokens": 3292,
+          "duration_ms": 48171,
+          "cost_usd": 0.061878168000000004
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 4,
+          "input_tokens": 40026,
+          "output_tokens": 870,
+          "duration_ms": 9450,
+          "cost_usd": 0.0064606410000000005
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 2658,
+          "output_tokens": 13,
+          "duration_ms": 357,
+          "cost_usd": 0.000402435
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 32,
+          "input_tokens": 475893,
+          "output_tokens": 1813,
+          "duration_ms": 44179,
+          "cost_usd": 0.0717470325
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 26,
+          "input_tokens": 60809,
+          "output_tokens": 828,
+          "duration_ms": 57938,
+          "cost_usd": 0.021718689299999996
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 2700,
+          "output_tokens": 13,
+          "duration_ms": 462,
+          "cost_usd": 0.000408672
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 18,
+          "input_tokens": 240741,
+          "output_tokens": 1037,
+          "duration_ms": 18886,
+          "cost_usd": 0.036366016499999994
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 26,
+          "input_tokens": 45324,
+          "output_tokens": 908,
+          "duration_ms": 53488,
+          "cost_usd": 0.014329854
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 7,
+          "input_tokens": 103605,
+          "output_tokens": 1202,
+          "duration_ms": 20115,
+          "cost_usd": 0.0159021225
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 23,
+          "input_tokens": 27302,
+          "output_tokens": 888,
+          "duration_ms": 51180,
+          "cost_usd": 0.018200259
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 11,
+          "input_tokens": 62901,
+          "output_tokens": 1359,
+          "duration_ms": 53342,
+          "cost_usd": 0.0193386501
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 24,
+          "input_tokens": 352705,
+          "output_tokens": 1219,
+          "duration_ms": 29037,
+          "cost_usd": 0.05310077850000001
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 27,
+          "input_tokens": 405952,
+          "output_tokens": 1096,
+          "duration_ms": 33566,
+          "cost_usd": 0.060934896
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 14,
+          "input_tokens": 50724,
+          "output_tokens": 1936,
+          "duration_ms": 65453,
+          "cost_usd": 0.015645445199999997
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 5,
+          "input_tokens": 152773,
+          "output_tokens": 2281,
+          "duration_ms": 19824,
+          "cost_usd": 0.0240417045
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 4349,
+          "output_tokens": 1261,
+          "duration_ms": 2880,
+          "cost_usd": 0.0013948605
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 4192,
+          "output_tokens": 1620,
+          "duration_ms": 40473,
+          "cost_usd": 0.0007395696
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 2056,
+          "output_tokens": 1606,
+          "duration_ms": 40775,
+          "cost_usd": 0.0007606368
+        }
+      ]
+    },
+    {
+      "pr": "wirechat/wirechat#183",
+      "pr_key": "wirechat_wirechat_183-6e3156e7",
+      "model_calls": 261,
+      "model_call_count": 16,
+      "prompt_tokens": 5565036,
+      "completion_tokens": 17419,
+      "total_tokens": 5582455,
+      "cost_usd": 0.9356164488,
+      "completions": [
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 15,
+          "input_tokens": 173448,
+          "output_tokens": 777,
+          "duration_ms": 13715,
+          "cost_usd": 0.026218566
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 26,
+          "input_tokens": 72933,
+          "output_tokens": 899,
+          "duration_ms": 57367,
+          "cost_usd": 0.0292779333
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 4846,
+          "output_tokens": 13,
+          "duration_ms": 439,
+          "cost_usd": 0.000727353
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 4172,
+          "output_tokens": 12,
+          "duration_ms": 11597,
+          "cost_usd": 0.0003390156
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 5,
+          "input_tokens": 74776,
+          "output_tokens": 959,
+          "duration_ms": 8930,
+          "cost_usd": 0.011673882
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 28,
+          "input_tokens": 698187,
+          "output_tokens": 1640,
+          "duration_ms": 50899,
+          "cost_usd": 0.1046549295
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 38,
+          "input_tokens": 1491454,
+          "output_tokens": 3058,
+          "duration_ms": 84141,
+          "cost_usd": 0.22329737100000002
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 26,
+          "input_tokens": 201855,
+          "output_tokens": 950,
+          "duration_ms": 114660,
+          "cost_usd": 0.0688937139
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 37,
+          "input_tokens": 1781016,
+          "output_tokens": 1652,
+          "duration_ms": 106440,
+          "cost_usd": 0.26546216399999994
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 26,
+          "input_tokens": 261596,
+          "output_tokens": 1920,
+          "duration_ms": 169518,
+          "cost_usd": 0.0841753836
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 3326,
+          "output_tokens": 12,
+          "duration_ms": 1122,
+          "cost_usd": 0.0003424806
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 11,
+          "input_tokens": 287187,
+          "output_tokens": 1033,
+          "duration_ms": 28645,
+          "cost_usd": 0.043260871500000006
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 34,
+          "input_tokens": 422146,
+          "output_tokens": 1343,
+          "duration_ms": 62110,
+          "cost_usd": 0.06348642299999999
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 7,
+          "input_tokens": 37843,
+          "output_tokens": 1292,
+          "duration_ms": 41083,
+          "cost_usd": 0.006409071899999999
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 4,
+          "input_tokens": 49595,
+          "output_tokens": 1622,
+          "duration_ms": 48854,
+          "cost_usd": 0.007113159900000001
+        },
+        {
+          "model": "qwen/qwen3-coder-30b-a3b-instruct",
+          "step_count": 1,
+          "input_tokens": 656,
+          "output_tokens": 237,
+          "duration_ms": 5405,
+          "cost_usd": 0.00028413
+        }
+      ]
+    }
+  ],
+  "totals": {
+    "pull_request_count": 25,
+    "model_calls": 4336,
+    "prompt_tokens": 47990141,
+    "completion_tokens": 405609,
+    "total_tokens": 48395750,
+    "cost_usd": 8.7347292813
+  }
+}

@@ -452,6 +452,10 @@ export const NON_PROMPT_ENV: readonly NonPromptEnv[] = [
       "BOOP_WORKFLOW_DEFINITION_PATH",
       "BOOP_WORKFLOW_DIGEST",
       "BOOP_BENCH_KEY_PATH",
+      // BOOP-1380: where the bench run writes its cost accounting. A
+      // directory name, like the other bench plumbing: it cannot change
+      // a review prompt.
+      "BOOP_BENCH_USAGE_DIR",
       // The retired App-identity names: nothing reads them for
       // behaviour; the bench adapter scrubs them from the env it
       // hands the child runner, so they must stay classified.
