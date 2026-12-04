@@ -1,6 +1,14 @@
 package webhook
 
-import "testing"
+import (
+	"context"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes/fake"
+)
 
 func TestVerifySignature(t *testing.T) {
 	const secret = "It's a Secret to Everybody"
@@ -35,6 +43,43 @@ func TestIsReviewableAction(t *testing.T) {
 		if isReviewableAction(a) {
 			t.Errorf("expected %q to NOT be reviewable", a)
 		}
+	}
+}
+
+func TestSynchronizeDeliveryIsAckedIgnored(t *testing.T) {
+	// The predicate test (TestIsReviewableAction) guards the
+	// isReviewableAction gate, but the original bug was that
+	// synchronize never reached that gate — it was captured by its
+	// own branch above it. This test proves the delivery-level
+	// behaviour: a synchronize is acked ignored and creates no Job.
+	owner := "qubitquilt"
+	repo := "boop"
+	number := 1402
+	sha := "fe1a600d000000000000000000000000000000aa"
+
+	_, mgr := newRecordingHandlerForTest(t, recordingOpts{
+		prOwner: owner, prRepo: repo, prNumber: number,
+		prHeadSHA: sha, prBaseRef: "main",
+	})
+	kube := fake.NewSimpleClientset()
+	h := newHandlerWithKubeAndGH(t, kube, mgr)
+
+	body := pullRequestBody(t, owner, repo, number, sha, "main", "synchronize", nil)
+	w := httptest.NewRecorder()
+	h.handlePullRequest(context.Background(), w, "delivery-1402", 12345, "", []byte(body))
+
+	if w.Code != 202 {
+		t.Fatalf("status = %d, want 202; body = %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), `"status":"ignored"`) {
+		t.Errorf("synchronize delivery was not acked ignored: %s", w.Body.String())
+	}
+	jobs, err := kube.BatchV1().Jobs("dev-tools").List(context.Background(), metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("list jobs: %v", err)
+	}
+	if len(jobs.Items) != 0 {
+		t.Errorf("synchronize delivery created %d Jobs, want 0", len(jobs.Items))
 	}
 }
 

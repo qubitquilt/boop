@@ -334,9 +334,10 @@ webhook path and `/api/reviews` are unaffected.
 
 `pr_pending_reviews` holds one row per PR: the newest head SHA that
 arrived while a review was in flight. A plain `synchronize` with no
-active Job submits a normal review; with an active Job it records the
-new head and acks `accepted` (`coalesced`) instead of starting a second
-Job. The runner's terminal status can add the same signal through
+active Job is acked `ignored` — a push does not start a review, and the
+author uses `@BoopPr review` to trigger one. With an active Job the push
+records the new head and acks `accepted` (`coalesced`) instead of being
+dropped. The runner's terminal status can add the same signal through
 `latest_head_sha`, so a missed webhook or a push after the receiver's
 active check is still covered; the signal writes only over an absent
 row or one still holding the run's own checkout SHA, so it cannot move
