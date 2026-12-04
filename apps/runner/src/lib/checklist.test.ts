@@ -49,7 +49,7 @@ test("the checklist rows are the pipeline, in stage order", () => {
     [
       "prepare",
       "context",
-      "classify",
+      "plan",
       "lenses",
       "prior",
       "verify",
@@ -66,7 +66,7 @@ test("renderChecklist: state variants render distinctly (no emoji)", () => {
   const rows = allPending().map((r) => {
     if (r.id === "prepare") return { ...r, state: "done" as const, detail: "commit abc1234" };
     if (r.id === "context") return { ...r, state: "done" as const, detail: "reviewing 7 of 11 changed files" };
-    if (r.id === "classify") return { ...r, state: "in_progress" as const };
+    if (r.id === "plan") return { ...r, state: "in_progress" as const };
     if (r.id === "lenses") return { ...r, state: "done" as const, detail: "assertion-intent" };
     if (r.id === "prior") return { ...r, state: "done" as const, detail: "none (first review)" };
     if (r.id === "verify") return { ...r, state: "skipped" as const, detail: "no findings to verify" };
@@ -75,7 +75,7 @@ test("renderChecklist: state variants render distinctly (no emoji)", () => {
   const out = renderChecklist(rows);
   assert.match(out, /- \[x\] Prepare the repository — commit abc1234/);
   assert.match(out, /- \[x\] Read the diff and context — reviewing 7 of 11 changed files/);
-  assert.match(out, /- \[ \] Classify the change — running/);
+  assert.match(out, /- \[ \] Plan the review — running/);
   assert.match(out, /- \[x\] Run review lenses — assertion-intent/);
   assert.match(out, /- \[x\] Check prior findings — none \(first review\)/);
   assert.match(
@@ -90,7 +90,7 @@ test("parseChecklist: round-trips a rendered section", () => {
   const rows = allPending().map((r) =>
     r.id === "prepare"
       ? { ...r, state: "done" as const }
-      : r.id === "classify"
+      : r.id === "plan"
         ? { ...r, state: "in_progress" as const }
         : r,
   );
@@ -99,7 +99,7 @@ test("parseChecklist: round-trips a rendered section", () => {
   assert.ok(parsed);
   assert.equal(parsed.length, CHECKLIST_ROWS.length);
   assert.equal(rowById(parsed, "prepare").state, "done");
-  assert.equal(rowById(parsed, "classify").state, "in_progress");
+  assert.equal(rowById(parsed, "plan").state, "in_progress");
   assert.equal(rowById(parsed, "summary").state, "pending");
 });
 
@@ -209,15 +209,15 @@ test("failureSweep: closes out only pending and in-progress rows", () => {
   const rows = allPending().map((r) => {
     if (r.id === "prepare") return { ...r, state: "done" as const, detail: undefined };
     if (r.id === "prior") return { ...r, state: "done" as const, detail: "none (first review)" };
-    if (r.id === "classify") return { ...r, state: "in_progress" as const };
+    if (r.id === "plan") return { ...r, state: "in_progress" as const };
     return r;
   });
   const sweep = failureSweep(rows);
   // Terminal rows get no update — done rows keep state + detail.
-  // classify is in_progress in this fixture, so it is swept too.
+  // plan is in_progress in this fixture, so it is swept too.
   assert.equal(
     Object.keys(sweep).sort().join(","),
-    "classify,context,fix,inlines,lenses,retire,summary,verify,write",
+    "context,fix,inlines,lenses,plan,retire,summary,verify,write",
   );
   assert.deepEqual(sweep.summary, { state: "skipped", detail: "run failed" });
   // null current → sweep every row (fresh comment, nothing done).

@@ -235,7 +235,7 @@ test("the graph block survives dispatch into the expert prompts (O1)", async () 
 
   // Dispatch, with an expert override that records the ctx it saw.
   const expertCtxs = [];
-  await REVIEW_SUB_STAGES.find((s) => s.id === "dispatch").run(
+  await REVIEW_SUB_STAGES.find((s) => s.id === "packet-dispatch").run(
     ctx,
     deps,
     {

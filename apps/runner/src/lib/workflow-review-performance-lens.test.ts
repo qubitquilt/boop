@@ -2,22 +2,25 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { REVIEW_SUB_STAGES, runSubWorkflow } from "./workflow.ts";
-import { SKILL_NAMES } from "./experts/registry.ts";
 import { parseReviewOutput } from "./openrouter.ts";
 import { recordingDeps, fakeCtx } from "./workflow_test_helpers.ts";
 
-// BOOP-469: the performance lens reaches the dispatch panel for the PR
-// types the pools name, and a seeded cost defect — a per-item query
-// inside a loop over the query's own result, the N+1 shape — survives
-// the real pipeline into the review.
+// BOOP-469: the performance concern reaches the review, and a seeded
+// cost defect — a per-item query inside a loop over the query's own
+// result, the N+1 shape — survives the real pipeline into the review.
+//
+// The concern reaches the review through the performance bundle
+// (BOOP-1369): the assignment picks the bundle per contract, the plan
+// gives the contract's ranges to that bundle's packet, and the
+// packet's lens reads them. The PR-type pools that used to carry the
+// lens are the legacy mechanism; the bundle is the one the plan uses.
 //
 // Only model calls are scripted, the same seam every workflow test
-// uses: the classifier answer, every expert's reply (only
-// performance-lens returns the cost finding), the validator's verdicts,
-// and the narrator's draft. Everything between them — the real
-// pickExperts pool lookup, runExperts dispatch, gather, kill-filter,
-// the meta-review loop, the narrator's input preparation, anchoring and
-// reconciliation — runs for real.
+// uses: the survey's cards, the assignment's bundle, the packet's
+// answer, the validator's verdicts, and the narrator's draft.
+// Everything between them — the plan's partition, the packet dispatch,
+// gather, kill-filter, the meta-review loop, the narrator's input
+// preparation, anchoring and reconciliation — runs for real.
 //
 // The narrator draft is scripted text, so the posted-summary assertions
 // check that the draft survives the real anchoring pass (the snippet
@@ -72,7 +75,7 @@ const NARRATOR_BLOCK = [
 
 const COST_FINDING = {
   id: "B-1",
-  expert: "performance-lens",
+  expert: "performance",
   severity: "blocking" as const,
   title: "Per-item query inside a loop over the invoice list (N+1)",
   body:
@@ -84,40 +87,81 @@ const COST_FINDING = {
   line: COST_DEFECT_LINE,
 };
 
-// Every expert gets a scripted reply; only performance-lens returns a
-// finding, so the panel's other members stay silent.
-function scriptExpertReplies(): Record<string, () => Promise<{ findings: unknown[] }>> {
-  const replies = Object.fromEntries(
-    SKILL_NAMES.map((name) => [name, async () => ({ findings: [] })]),
-  );
-  replies["performance-lens"] = async () => ({ findings: [COST_FINDING] });
-  return replies;
-}
+// The contract the survey names, and the concern bundle the
+// assignment picks for it.
+const CARD = {
+  contract: "invoiceSummaries",
+  kind: "behavior" as const,
+  files: ["src/billing.ts"],
+  callers: [],
+  workflow: "billing",
+  change: "the summary is built per invoice",
+  ranges: [{ path: "src/billing.ts", start: 1, end: 11 }],
+};
 
-// reviewFixture runs the whole review sub-workflow for one PR type and
-// validator verdict. It returns the final state plus the finding list
-// the real prepareNarrateReview handed to the narrator draft.
+// reviewFixture runs the whole review sub-workflow for one validator
+// verdict. It returns the final state plus the finding list the real
+// prepareNarrateReview handed to the narrator draft.
 async function reviewFixture(
-  prType: string,
   verdict: "confirmed" | "rejected",
 ): Promise<{
   state: Record<string, unknown>;
   narrated: Array<{ path?: string; line?: number }>;
 }> {
   const deps = recordingDeps({
-    execFile: async (cmd: string, args: string[]) =>
-      cmd === "git" && args[0] === "diff"
-        ? { stdout: N_PLUS_ONE_DIFF }
-        : { stdout: "" },
+    execFile: async (cmd: string, args: string[]) => {
+      if (cmd !== "git") return { stdout: "", exitCode: 0 };
+      if (args.includes("--name-only")) {
+        return { stdout: "src/billing.ts\n", exitCode: 0 };
+      }
+      if (args.includes("--unified=0")) return { stdout: N_PLUS_ONE_DIFF, exitCode: 0 };
+      return { stdout: N_PLUS_ONE_DIFF, exitCode: 0 };
+    },
     fs: {
       readFile: async () =>
         'import { db } from "./db";\n\nexport async function invoiceSummaries(orgId: string) {\n',
     },
-    expertOverrides: scriptExpertReplies(),
   });
   const narrated: Array<{ path?: string; line?: number }> = [];
   const overrides = {
-    classify: async () => ({ type: prType, confidence: "high" }),
+    runContractSurvey: async () => ({
+      cards: [CARD],
+      telemetry: null,
+      rejected: [],
+    }),
+    runBundleAssignment: async () => ({
+      assignments: [
+        {
+          contract: CARD.contract,
+          kind: CARD.kind,
+          bundles: ["performance"],
+          selected: "performance",
+          degraded: false,
+        },
+      ],
+      degraded: false,
+    }),
+    runPackets: async () => ({
+      packets: [
+        {
+          index: 0,
+          answer: {
+            findings: [COST_FINDING],
+            verdict: "concerns" as const,
+            rangesRead: [{ path: "src/billing.ts", start: 1, end: 11 }],
+            unverified: [],
+            nonIssues: [],
+          },
+          malformed: false,
+          failed: false,
+          reason: "",
+          telemetry: null,
+        },
+      ],
+      findings: [COST_FINDING],
+      failed: [],
+      telemetry: [],
+    }),
     validateFindings: async () => [
       {
         id: COST_FINDING.id,
@@ -133,7 +177,7 @@ async function reviewFixture(
   const state: Record<string, unknown> = { providerApiKey: "fake" };
   await runSubWorkflow(
     REVIEW_SUB_STAGES,
-    { ...fakeCtx },
+    { ...fakeCtx, paths: { repoDir: "/work/repo" } },
     deps,
     overrides as never,
     state as never,
@@ -141,64 +185,61 @@ async function reviewFixture(
   return { state, narrated };
 }
 
-for (const prType of ["feature", "refactor", "infra"]) {
-  test(`BOOP-469: a ${prType} PR dispatches performance-lens and the N+1 finding reaches the review`, async () => {
-    const { state, narrated } = await reviewFixture(prType, "confirmed");
+test("BOOP-469: the performance bundle's packet reviews the cost defect and it reaches the review", async () => {
+  const { state, narrated } = await reviewFixture("confirmed");
 
-    // Reachability: the real per-type fallback panel carries the lens.
-    const panel = state.dispatchedExperts as string[];
-    assert.ok(
-      panel.includes("performance-lens"),
-      `${prType} panel must include performance-lens; got [${panel.join(", ")}]`,
-    );
+  // Reachability: the performance concern is the packet's bundle, so
+  // the performance lens is the one that reads the range.
+  const plan = state.plan as { packets: Array<{ bundles: string[] }> };
+  assert.ok(plan, "the review produced a plan");
+  assert.deepEqual(plan.packets[0]!.bundles, ["performance"]);
 
-    // The cost defect survives the real gather, kill-filter and
-    // meta-review anchored to the per-item query.
-    const findings = state.findings as Array<{ path?: string; line?: number }>;
-    assert.ok(
-      findings.some(
-        (f) => f.path === "src/billing.ts" && f.line === COST_DEFECT_LINE,
-      ),
-      `the cost finding must survive verification at ${COST_DEFECT_LOCATION}; got ${JSON.stringify(findings)}`,
-    );
+  // The cost defect survives the real gather, kill-filter and
+  // meta-review anchored to the per-item query.
+  const findings = state.findings as Array<{ path?: string; line?: number }>;
+  assert.ok(
+    findings.some(
+      (f) => f.path === "src/billing.ts" && f.line === COST_DEFECT_LINE,
+    ),
+    `the cost finding must survive verification at ${COST_DEFECT_LOCATION}; got ${JSON.stringify(findings)}`,
+  );
 
-    // The real narrator preparation routed it into the draft input.
-    assert.ok(
-      narrated.some(
-        (f) => f.path === "src/billing.ts" && f.line === COST_DEFECT_LINE,
-      ),
-      `the narrator must receive the cost finding; got ${JSON.stringify(narrated)}`,
-    );
+  // The real narrator preparation routed it into the draft input.
+  assert.ok(
+    narrated.some(
+      (f) => f.path === "src/billing.ts" && f.line === COST_DEFECT_LINE,
+    ),
+    `the narrator must receive the cost finding; got ${JSON.stringify(narrated)}`,
+  );
 
-    // The posted review carries it. The anchoring assertion is
-    // pipeline output: a snippet the real resolver could not place
-    // would fold and raise unanchoredInlineCount.
-    const review = state.review as {
-      summary: string;
-      inlineComments: Array<{ path: string; line: number }>;
-    };
-    assert.ok(review, "state.review must be set by the narrate stage");
-    assert.match(
-      review.summary,
-      new RegExp(`${COST_DEFECT_LOCATION.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`),
-      "the N+1 row must post",
-    );
-    assert.equal(state.unanchoredInlineCount, 0, "the draft snippet must resolve");
-    assert.ok(
-      review.inlineComments.some(
-        (c) => c.path === "src/billing.ts" && c.line === COST_DEFECT_LINE,
-      ),
-      "the N+1 inline comment must anchor at the per-item query",
-    );
-  });
-}
+  // The posted review carries it. The anchoring assertion is
+  // pipeline output: a snippet the real resolver could not place
+  // would fold and raise unanchoredInlineCount.
+  const review = state.review as {
+    summary: string;
+    inlineComments: Array<{ path: string; line: number }>;
+  };
+  assert.ok(review, "state.review must be set by the narrate stage");
+  assert.match(
+    review.summary,
+    new RegExp(`${COST_DEFECT_LOCATION.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`),
+    "the N+1 row must post",
+  );
+  assert.equal(state.unanchoredInlineCount, 0, "the draft snippet must resolve");
+  assert.ok(
+    review.inlineComments.some(
+      (c) => c.path === "src/billing.ts" && c.line === COST_DEFECT_LINE,
+    ),
+    "the N+1 inline comment must anchor at the per-item query",
+  );
+});
 
 test("BOOP-469: a rejected verdict drops the N+1 finding before narration", async () => {
   // The confirmed pass above proves the finding survives a keep
   // verdict. This case proves the verdict is actually applied: the
   // real meta-review loop moves a rejected finding to the rejected
   // ledger, so it never reaches the narrator.
-  const { state, narrated } = await reviewFixture("feature", "rejected");
+  const { state, narrated } = await reviewFixture("rejected");
   const findings = state.findings as Array<{ id?: string }>;
   assert.equal(
     findings.some((f) => f.id === COST_FINDING.id),

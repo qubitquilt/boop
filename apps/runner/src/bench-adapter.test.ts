@@ -1337,14 +1337,6 @@ function benchIntegrationOverrides(keyPath: string) {
       telemetry: null,
     }),
     // Capture the env the pipeline is configured with, mid-run.
-    classify: async (_ctx: unknown, deps: { env: Record<string, string | undefined> }) => {
-      captured.depsEnv = deps.env;
-      return {
-        type: "bug-fix",
-        confidence: "high",
-        ranked: ["regression-hunter", "test-quality", "api-design"],
-      };
-    },
     expertOverrides: {
       "regression-hunter": async () => ({ findings: STUB_FINDINGS, telemetry: null }),
       "test-quality": async () => ({ findings: [], telemetry: null }),
@@ -1353,6 +1345,16 @@ function benchIntegrationOverrides(keyPath: string) {
     runNarrator: async (_apiKey: unknown, _ctx: unknown, deps: { postStatus: (s: string) => Promise<void> }) => {
       await deps.postStatus("review");
       return STUB_REVIEW;
+    },
+    // Capture the env the pipeline is configured with, mid-run. The
+    // survey is the stage that reads the change now, so it is where
+    // the mid-run env is observed.
+    runContractSurvey: async (
+      _ctx: unknown,
+      deps: { env: Record<string, string | undefined> },
+    ) => {
+      captured.depsEnv = { ...deps.env };
+      return { cards: [], telemetry: null, rejected: [] };
     },
     cleanupPriorReview: async () => ({ resolved: 0, minimized: 0, errors: 0 }),
   };
@@ -1528,11 +1530,6 @@ test("BOOP-471: a demoted pre-existing finding is labeled in the summary and sti
       generateWalkthrough: async () => ({
         walkthrough: "(bench 471 walkthrough)",
         telemetry: null,
-      }),
-      classify: async () => ({
-        type: "bug-fix",
-        confidence: "high",
-        ranked: ["silent-fallbacks", "scenario-walk", "test-gap-taxonomy"],
       }),
       expertOverrides: {
         // The dispatcher's fallback pool is what a bench run without a

@@ -82,7 +82,7 @@ test("the bundled definition is the exact bytes of workflows/pr-review.yaml", ()
   assert.equal(PARITY_DEFINITION_YAML, parityBytes());
 });
 
-test("the definition lists the 32 sub-stages in the compiled order", async () => {
+test("the definition lists the 35 sub-stages in the compiled order", async () => {
   const loaded = await loadWorkflowDefinition();
   assert.equal(loaded.ok, true);
   if (!loaded.ok) return;
@@ -90,7 +90,7 @@ test("the definition lists the 32 sub-stages in the compiled order", async () =>
     loaded.definition.stages.map((stage) => stage.id),
     REVIEW_SUB_STAGES.map((stage) => stage.id),
   );
-  assert.equal(loaded.definition.stages.length, 32);
+  assert.equal(loaded.definition.stages.length, 35);
   assert.equal(loaded.source, "bundled");
   // The compiled retryable flag and the definition budget agree.
   loaded.definition.stages.forEach((stage, index) => {

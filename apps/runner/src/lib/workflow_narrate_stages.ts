@@ -48,26 +48,6 @@ import type {
 } from "../types.ts";
 import { writeNarrateMergeSignal } from "./summary_format.ts";
 
-function applyDegradedReviewPresentation(state: State, ctx: Ctx): void {
-  if (!state.classifierDegraded || !state.review) return;
-  if (state.review.summary) {
-    const panel = (state.lensTelemetry || [])
-      .map((l) => l.lens)
-      .filter(Boolean);
-    const tier = ctx.skillsTier ? ` (${ctx.skillsTier})` : "";
-    const note =
-      `\n\n---\n\n> Classification was unavailable for this run.` +
-      ` The review used the tier default skill set${tier}` +
-      ` (${panel.join(", ") || "none dispatched"}) instead of a PR-type tailored panel.`;
-    state.review = {
-      ...state.review,
-      summary: `${state.review.summary}${note}`,
-    };
-  }
-  // The degraded routing reaches the badge through deriveReviewCoverage
-  // at the summary stage, which reads classifierDegraded directly.
-}
-
 // reapplyAddressedSignal is the narrate-stage half of BOOP-318:
 // meta-review and the adversary pass run after the prior-findings
 // stage and can merge or re-raise a finding, so the cap is applied
@@ -240,17 +220,15 @@ async function prepareNarrateReview(
   const narrateDeps = withStreamSink(depsForNarrate, "narrate");
   const coverageGaps = [...walkthroughCoverageGaps(ctx, narrateDeps)];
   addReadingCoverageGap(deps, state, coverageGaps);
-  // Degraded classifier → tell the author the panel was the
-  // fallback light pool. Without this, a review that ran
-  // design-pattern + readability instead of the deep lens
-  // reads as a full-coverage approval (the 2026-09-08 local
-  // run: classify aborted, the panel collapsed, and the
-  // summary still posted confidence "high").
+  // Degraded routing → tell the author the panel was the fallback
+  // one. Without this, a review that ran design-pattern +
+  // readability instead of a plan over the change's contracts reads
+  // as a full-coverage approval.
   if (state.classifierDegraded) {
     const panel = (state.lensTelemetry || []).map((l) => l.lens).filter(Boolean).join(", ");
     coverageGaps.push(
-      `classifier failed; the review ran the fallback expert panel` +
-        ` (${panel || "none dispatched"}) — deeper lenses did not run`,
+      `the review plan could not be produced; the review ran the fallback expert panel` +
+        ` (${panel || "none dispatched"}) — the contracts were not reviewed`,
     );
   }
   // Mirror the computed gaps on state so the artifact writer
@@ -832,7 +810,6 @@ export async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides
   const partition = partitionUnanchored(ctx, state, anchoredReview, reconciliation);
   await applyUnanchoredFolding(deps, state, anchoredReview, partition);
   await renderOverflowAndRecord(deps, state, partition, reconciliation);
-  applyDegradedReviewPresentation(state, ctx);
   // Write the derived confidence for the checklist's write row (set at
   // ste-lint). The summary stage re-derives the posted value from the
   // final state and is authoritative; this write is the checklist's

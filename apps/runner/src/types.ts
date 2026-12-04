@@ -1269,6 +1269,20 @@ export type State = {
   // bounded follow-up packets, and the contracts no packet answered.
   orchestrator?: OrchestratorResult;
 
+  // BOOP-1373: the plan the partition built. Populated by the plan
+  // sub-stage when the partition produced a usable plan; absent when
+  // it did not, and the dispatch stage falls back to the chunk
+  // partition and the skill dispatch. The packet dispatch and the
+  // orchestrator read it: a packet is scoped to the plan, and the
+  // orchestrator adjudicates the plan's packets.
+  plan?: Plan;
+
+  // BOOP-1377: why the plan could not be produced, when it could not.
+  // The fail-open record: the dispatch stage reads it, runs the
+  // fallback, and the summary states that the fallback ran. Absent
+  // when the plan was produced.
+  planFallback?: import("./lib/plan_fallback.ts").PlanFallback;
+
   // PR grounding narrative (BOOP-PR-META). Populated by the
   // pr-narrative sub-stage: the narrative text plus the head
   // SHA it was authored/amended against. When authoredAgainstSha
@@ -1423,11 +1437,16 @@ export type State = {
     demoted: number;
     reason?: string;
   };
-  // True when the classifier fell back (LLM failure, empty
-  // reply, unknown type). Set by the classify sub-stage; the
-  // narrate sub-stage reads it to add a coverage gap, and the
-  // summary stage reads it to mark coverage partial, so a
-  // degraded-coverage review never reads as a confident approval.
+  // True when the review's routing was guessed rather than planned.
+  //
+  // BOOP-1377: the PR-type classifier left the review path with
+  // the classify stage, so the flag now means one thing: the plan
+  // could not be produced and the fallback panel ran. The narrate
+  // sub-stage reads it to add a coverage gap, and the summary stage
+  // reads it to mark coverage partial, so a fallback review never
+  // reads as a confident approval. The name is the historical one:
+  // the retro agent's rubric reads it as "the routing was guessed",
+  // which is exactly what the fallback means.
   classifierDegraded?: boolean;
   lensTelemetry?: LensTelemetry[];
   // Failed experts from the dispatch stage. Populated by
@@ -1759,7 +1778,6 @@ export type RunBudget = {
 export type Overrides = {
   makeOctokit?: (token: string) => OctokitLike;
   runNarrator?: RunNarratorFn;
-  classify?: (ctx: Ctx, deps: Deps) => Promise<Classification>;
   narrate?: (
     findings: Finding[],
     ctx: Ctx,

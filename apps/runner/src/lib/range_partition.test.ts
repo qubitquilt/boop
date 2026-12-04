@@ -504,7 +504,9 @@ test("the stage with no scope produces no plan", async () => {
     {},
     {},
   );
-  assert.equal(result, null);
+  assert.equal(result.ok, false);
+  assert.equal(result.plan, null);
+  assert.match(result.reason, /scope/);
   assert.ok(logs.some((l) => l.includes("no review scope")));
 });
 
@@ -515,7 +517,9 @@ test("the stage with no contract cards produces no plan", async () => {
     scope: { range: "base...head", changedFiles: ["src/a.ts"], crossChecked: false },
   } as unknown as Ctx;
   const result = await rangePartitionSubStage(ctx, deps, {}, {});
-  assert.equal(result, null);
+  assert.equal(result.ok, false);
+  assert.equal(result.plan, null);
+  assert.match(result.reason, /contract card/);
   assert.ok(logs.some((l) => l.includes("no contract cards")));
 });
 

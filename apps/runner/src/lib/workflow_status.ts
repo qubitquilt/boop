@@ -93,6 +93,28 @@ function describeDispatch(
     : `${findings} findings`;
 }
 
+/**
+ * describePlan names the coverage the plan produced.
+ *
+ * The plan's coverage is the set equality over the changed ranges, so
+ * the outcome states the two counts and the verdict: every changed
+ * range in exactly one packet, or the reason the plan was not usable.
+ * The stage's outcome criterion asks about that coverage, and this
+ * line is what the criterion is judged against.
+ */
+function describePlan(state: State): string {
+  const plan = state.plan;
+  if (!plan) {
+    const reason = state.planFallback?.reason || "the plan could not be produced";
+    return `no plan was produced (${reason}); the review fell back to the chunk partition and the skill dispatch`;
+  }
+  return (
+    `the plan gave ${plan.coverage.assignedRanges} of ${plan.coverage.changedRanges} ` +
+    `changed range${plan.coverage.changedRanges === 1 ? "" : "s"} to ` +
+    `${plan.packets.length} packet${plan.packets.length === 1 ? "" : "s"}`
+  );
+}
+
 function describeSelect(state: State): string {
   if (!state.selection) return "no file selection was recorded";
   const reviewed = state.selection.reviewedPaths?.length ?? 0;
@@ -127,7 +149,8 @@ function describeReflection(state: State): string {
 // with no describer ran but keeps nothing the decision can inspect.
 const STAGE_OUTCOMES: Record<string, StageOutcomeDescriber> = {
   narrate: describeNarrate,
-  dispatch: describeDispatch,
+  "packet-dispatch": describeDispatch,
+  plan: describePlan,
   gather: (state) => `${findingsCount(state)} findings after de-duplication`,
   "kill-filter": (state) =>
     `${findingsCount(state)} findings kept, ${state.rejectedFindings?.length ?? 0} rejected`,
@@ -183,9 +206,9 @@ export function checklistStartUpdatesForStage(
     case "scope":
     case "select":
       return { context: { state: "in_progress", ...selectionDetail(state) } };
-    case "classify":
-      return { classify: { state: "in_progress" } };
-    case "dispatch":
+    case "survey":
+      return { plan: { state: "in_progress" } };
+    case "packet-dispatch":
       return { lenses: { state: "in_progress" } };
     case "gather":
       return { verify: { state: "in_progress" } };
@@ -220,12 +243,33 @@ function findingCounts(state: State): string {
   return `${kept} finding${kept === 1 ? "" : "s"} kept, ${rejected} rejected`;
 }
 
-function classifyChecklistUpdate(state: State): ChecklistUpdates {
-  const c = state.classification;
+/**
+ * planChecklistUpdate is the plan row's completion.
+ *
+ * The row states the coverage the plan produced, because that is the
+ * review's claim: every changed range in exactly one packet. A run
+ * that fell back says so, with the reason, so the row never reads as
+ * a planned review that was not one.
+ */
+function planChecklistUpdate(state: State): ChecklistUpdates {
+  const plan = state.plan;
+  if (!plan) {
+    const reason = state.planFallback?.reason;
+    return {
+      plan: {
+        state: "done",
+        detail: reason
+          ? `no plan (${reason}); the fallback ran`
+          : "no plan; the fallback ran",
+      },
+    };
+  }
   return {
-    classify: {
+    plan: {
       state: "done",
-      ...(c ? { detail: `${c.type} (${c.confidence} confidence)` } : {}),
+      detail:
+        `${plan.packets.length} packet${plan.packets.length === 1 ? "" : "s"} cover ` +
+        `${plan.coverage.assignedRanges} of ${plan.coverage.changedRanges} changed ranges`,
     },
   };
 }
@@ -390,9 +434,9 @@ export function checklistUpdatesForStage(
       return {
         context: { state: "done", ...selectionDetail(state) },
       };
-    case "classify":
-      return classifyChecklistUpdate(state);
-    case "dispatch":
+    case "plan":
+      return planChecklistUpdate(state);
+    case "packet-dispatch":
       return dispatchChecklistUpdate(state);
     case "kill-filter":
     case "meta-review":

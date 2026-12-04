@@ -36,7 +36,7 @@ test("an oversized change set is reviewed in chunks (BOOP-300)", async () => {
   };
   const scopes: string[][] = [];
   const chunkCtxs: Array<Record<string, unknown> | null> = [];
-  await REVIEW_SUB_STAGES.find((s) => s.id === "dispatch")!.run(
+  await REVIEW_SUB_STAGES.find((s) => s.id === "packet-dispatch")!.run(
     ctx,
     deps as never,
     {
@@ -78,7 +78,7 @@ test("a change set that fits one chunk is not chunked (BOOP-300)", async () => {
   const deps = recordingDeps({ env: { BOOP_CHUNK_MAX_FILES: "20" } });
   const state: any = { selection: chunkSelection(["a.ts", "b.ts"]) };
   let calls = 0;
-  await REVIEW_SUB_STAGES.find((s) => s.id === "dispatch")!.run(
+  await REVIEW_SUB_STAGES.find((s) => s.id === "packet-dispatch")!.run(
     ctx,
     deps as never,
     {
@@ -104,7 +104,7 @@ test("the chunking flag off leaves the dispatch untouched (BOOP-300)", async () 
   const deps = recordingDeps({ env: { BOOP_CHUNK_MAX_FILES: "1" } });
   const state: any = { selection: chunkSelection(["a.ts", "b.ts", "c.ts"]) };
   let calls = 0;
-  await REVIEW_SUB_STAGES.find((s) => s.id === "dispatch")!.run(
+  await REVIEW_SUB_STAGES.find((s) => s.id === "packet-dispatch")!.run(
     ctx,
     deps as never,
     {
@@ -129,7 +129,7 @@ test("a chunk that fails is reported, not silently dropped (BOOP-300)", async ()
   };
   const deps = recordingDeps({ env: { BOOP_CHUNK_MAX_FILES: "2" } });
   const state: any = { selection: chunkSelection(["a.ts", "b.ts", "c.ts", "d.ts"]) };
-  await REVIEW_SUB_STAGES.find((s) => s.id === "dispatch")!.run(
+  await REVIEW_SUB_STAGES.find((s) => s.id === "packet-dispatch")!.run(
     ctx,
     deps as never,
     {
@@ -338,7 +338,7 @@ test("each chunk gets its own dispatch snapshot (BOOP-300)", async () => {
   deps.dispatchSnapshotPath = "/work/expert-progress.json";
   const state: any = { selection: chunkSelection(["a.ts", "b.ts", "c.ts", "d.ts"]) };
   const snapshotPaths: string[] = [];
-  await REVIEW_SUB_STAGES.find((s) => s.id === "dispatch")!.run(
+  await REVIEW_SUB_STAGES.find((s) => s.id === "packet-dispatch")!.run(
     ctx,
     deps as never,
     {
@@ -369,7 +369,7 @@ test("every chunk failing reads as a failed review, not a clean one (BOOP-300)",
   // A panel of more than one expert: the failure records every
   // expert of the chunk, not just the first.
   const panel = ["correctness", "api-design", "readability"];
-  await REVIEW_SUB_STAGES.find((s) => s.id === "dispatch")!.run(
+  await REVIEW_SUB_STAGES.find((s) => s.id === "packet-dispatch")!.run(
     ctx,
     deps as never,
     {
@@ -452,7 +452,7 @@ test("the chunk time budget does not skip the first chunk (BOOP-300)", async () 
   const deps = recordingDeps({ env: { BOOP_CHUNK_MAX_FILES: "2" } });
   const state: any = { selection: chunkSelection(["a.ts", "b.ts", "c.ts", "d.ts"]) };
   let calls = 0;
-  await REVIEW_SUB_STAGES.find((s) => s.id === "dispatch")!.run(
+  await REVIEW_SUB_STAGES.find((s) => s.id === "packet-dispatch")!.run(
     ctx,
     deps as never,
     {
@@ -480,7 +480,7 @@ test("the time budget stops the dispatch and reports the rest (BOOP-300)", async
   const deps = recordingDeps({ env: { BOOP_CHUNK_MAX_FILES: "2", BOOP_CHUNK_TIME_BUDGET_MS: "1" } });
   const state: any = { selection: chunkSelection(["a.ts", "b.ts", "c.ts", "d.ts"]) };
   let calls = 0;
-  await REVIEW_SUB_STAGES.find((s) => s.id === "dispatch")!.run(
+  await REVIEW_SUB_STAGES.find((s) => s.id === "packet-dispatch")!.run(
     ctx,
     deps as never,
     {
@@ -511,7 +511,7 @@ test("two chunks with the same finding id keep both findings (BOOP-300)", async 
   };
   const deps = recordingDeps({ env: { BOOP_CHUNK_MAX_FILES: "2" } });
   const state: any = { selection: chunkSelection(["a.ts", "b.ts", "c.ts", "d.ts"]) };
-  await REVIEW_SUB_STAGES.find((s) => s.id === "dispatch")!.run(
+  await REVIEW_SUB_STAGES.find((s) => s.id === "packet-dispatch")!.run(
     ctx,
     deps as never,
     {
@@ -558,7 +558,7 @@ test("a change set that should have been chunked says so (BOOP-300)", async () =
     selectionDegradedReason: "git could not diff any candidate range",
   };
   let calls = 0;
-  await REVIEW_SUB_STAGES.find((s) => s.id === "dispatch")!.run(
+  await REVIEW_SUB_STAGES.find((s) => s.id === "packet-dispatch")!.run(
     ctx,
     deps as never,
     {
@@ -609,7 +609,7 @@ test("an unmeasured change set that skipped the chunking says so (BOOP-300)", as
   };
   const deps = recordingDeps();
   const state: any = { selectionDegradedReason: "git could not diff any candidate range" };
-  await REVIEW_SUB_STAGES.find((s) => s.id === "dispatch")!.run(
+  await REVIEW_SUB_STAGES.find((s) => s.id === "packet-dispatch")!.run(
     ctx,
     deps as never,
     {
@@ -638,7 +638,7 @@ test("a small change set that skipped the chunking says nothing (BOOP-300)", asy
     runStatsDraft: { diffFiles: 2, diffInsertions: 30, diffDeletions: 10 },
     selectionDegradedReason: "git could not diff any candidate range",
   };
-  await REVIEW_SUB_STAGES.find((s) => s.id === "dispatch")!.run(
+  await REVIEW_SUB_STAGES.find((s) => s.id === "packet-dispatch")!.run(
     ctx,
     deps as never,
     {

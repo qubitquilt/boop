@@ -933,7 +933,7 @@ test("run: happy path advances the checklist and posts the review", async () => 
   for (const row of [
     "Prepare the repository",
     "Read the diff and context",
-    "Classify the change",
+    "Plan the review",
     "Run review lenses",
     "Check prior findings",
     "Verify findings",
@@ -3632,7 +3632,7 @@ test("run: an unmet workflow goal halts the production path", async () => {
   });
   // Every defined stage passes its criterion; only the workflow goal
   // is unmet. The bundled parity definition is in play (no bytes, no
-  // digest), so all 32 stages still run before the goal is judged.
+  // digest), so all 35 stages still run before the goal is judged.
   const decide = async (req: { state: unknown }) => {
     const stage = (req.state as { stage?: string }).stage;
     return {
@@ -3667,8 +3667,8 @@ test("run: an unmet workflow goal halts the production path", async () => {
     /workflow_halt code=workflow_goal_unmet dimension=ticket-completion met=0 total=1/,
     "the failed status carries the machine-readable halt",
   );
-  // The goal is judged only after all 32 defined sub-stages passed;
+  // The goal is judged only after all 35 defined sub-stages passed;
   // a sub-stage count of one would still satisfy a timing-only check.
-  assert.equal(state.sub?.sniff?.length, 32);
+  assert.equal(state.sub?.sniff?.length, 35);
   assert.ok(state.stageTiming && state.stageTiming.length > 0);
 });

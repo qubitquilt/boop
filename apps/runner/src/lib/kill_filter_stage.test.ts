@@ -251,7 +251,6 @@ test("an escalated finding reaches the narrator with its decided tier and note",
   });
   const overrides = {
     generateWalkthrough: async () => ({ walkthrough: WALKTHROUGH, telemetry: null }),
-    classify: async () => ({ type: "bug-fix", confidence: "high" }),
     pickExperts: () => ["scenario-walk"],
     runExperts: async () => ({ findings: [FLAGGED], lensTelemetry: [], failed: [] }),
     gather: (findings: Finding[]) => findings,
