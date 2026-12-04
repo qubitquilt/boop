@@ -882,22 +882,33 @@ export async function rangePartitionSubStage(
   state: State,
 ): Promise<PlanResult | null> {
   const repoDir = repoDirFor(ctx, deps);
-  if (!repoDir || !ctx.scope) {
+  if (!repoDir) {
+    deps.log("range-partition", "no repo directory; the partition produced no plan", {});
+    return null;
+  }
+
+  // Resolve the scope the way every other consumer does: through the
+  // same memoized resolver, so a run whose scope never landed in the
+  // context does not skip the partition while the resolver could still
+  // supply one.
+  const scope = await scopeForRun(ctx, scopeDepsFrom(deps, ctx));
+  if (!scope) {
     deps.log("range-partition", "no review scope; the partition produced no plan", {});
     return null;
   }
 
   // The changed line ranges are the runner's, read from git over the
   // scope the run established.
-  let ranges: Map<string, ChangedLineRange[]>;
-  try {
-    ranges = await changedLineRanges(deps.execFile, repoDir, ctx.scope.range);
-  } catch (err) {
-    deps.errlog("range-partition", "the changed ranges could not be read", {
-      err: String(err instanceof Error ? err.message : err),
-    });
-    return null;
-  }
+  const ranges = await changedLineRanges(
+    deps.execFile,
+    repoDir,
+    scope.range,
+    (err: unknown) => {
+      deps.errlog("range-partition", "the changed ranges could not be read", {
+        err: String(err instanceof Error ? err.message : err),
+      });
+    },
+  );
   if (ranges.size === 0) {
     deps.log("range-partition", "no changed ranges; the partition produced no plan", {});
     return null;

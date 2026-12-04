@@ -130,6 +130,12 @@ export function partitionRanges(
     else cardIndicesByBundle.set(bundle, [index]);
   });
 
+  // Track which card indices have no primary bundle (empty-string
+  // sentinel). Cards that own ranges but whose bundle resolves to
+  // nothing leave those ranges assigned to no packet — a different
+  // failure from a range whose path has no card owner.
+  const emptyBundleCards = new Set<number>();
+
   // Build the packets: one per bundle group that has at least one
   // assigned range. The packet's contracts are the group's cards in
   // survey order; its ranges are the union of the ranges assigned
@@ -141,7 +147,10 @@ export function partitionRanges(
     // gets the empty-string sentinel. No packet is built for it:
     // a packet whose only bundle resolves no skills would review
     // nothing and raise no error — a silent hole in coverage.
-    if (bundle === "") continue;
+    if (bundle === "") {
+      for (const ci of indices) emptyBundleCards.add(ci);
+      continue;
+    }
     const packetRanges: PacketRange[] = [];
     const contracts: string[] = [];
     let hasRanges = false;
@@ -214,10 +223,30 @@ export function partitionRanges(
   };
 
   if (!complete) {
+    // Distinguish the two causes an unassigned range can have:
+    //   1. No card owns the path (ownership failure).
+    //   2. The owning card resolved no concern bundle (bundle failure).
+    //   A card can own ranges and resolve no bundle when its kind has
+    //   no always-on bundle and the model named nothing (a degraded
+    //   ops contract, for example).
+    let emptyBundleUnassigned = 0;
+    if (emptyBundleCards.size > 0) {
+      for (const [ci, cardRanges] of rangesByCard) {
+        if (!emptyBundleCards.has(ci)) continue;
+        for (const r of cardRanges) {
+          if (!assignedKeys.has(rangeKey(r.path, r.start, r.end))) {
+            emptyBundleUnassigned++;
+          }
+        }
+      }
+    }
+
     const reason =
       doubleAssigned > 0
         ? `the plan assigned ${doubleAssigned} changed range(s) to more than one packet`
-        : `the plan left ${unassigned} changed range(s) unassigned`;
+        : emptyBundleUnassigned > 0
+          ? `the plan has ${emptyBundleUnassigned} changed range(s) whose contract(s) resolved no concern bundle`
+          : `the plan left ${unassigned} changed range(s) unassigned`;
     return {
       ok: false,
       plan,
@@ -238,7 +267,7 @@ export function partitionRanges(
  * readCeiling reads the packet ceiling. An absent or unusable value
  * returns null; the caller treats it as "no ceiling to enforce".
  */
-export function readCeiling(raw: string | undefined): number | null {
+export function readCeiling(raw: string | null | undefined): number | null {
   if (typeof raw !== "string" || raw.trim() === "") return null;
   const parsed = Number(raw);
   if (!Number.isFinite(parsed) || parsed <= 0) return null;
@@ -272,7 +301,7 @@ export function resolveCeiling(
   jobCeiling: string | null | undefined,
   tier: string | null | undefined,
 ): number | null {
-  const fromJob = readCeiling(jobCeiling ?? undefined);
+  const fromJob = readCeiling(jobCeiling);
   if (fromJob !== null) return fromJob;
   if (typeof tier === "string" && tier.trim() !== "") {
     const fromLadder = PACKET_CEILING[tier.trim()];
