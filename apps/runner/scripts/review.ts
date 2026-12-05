@@ -119,7 +119,9 @@ import {
 import { runDoctor } from "../src/local-cli/doctor.ts";
 import { stageSkillCatalog } from "../src/local-cli/skill-assets.ts";
 import { summarizeUsage } from "../src/local-cli/usage.ts";
-import { resolveRunCoverage } from "../src/local-cli/summary.ts";
+import { resolveRunCoverage, type FinalSummaryInput } from "../src/local-cli/summary.ts";
+import type { RepoContext } from "../src/lib/repo_context.ts";
+import type { ProgressWarning } from "../src/local-cli/progress.ts";
 import {
   LocalReviewPresenter,
   selectPresenterMode,
@@ -439,6 +441,78 @@ Examples:
 // The shape is the palette's own override shape, so a new setting
 // cannot silently no-op here.
 type LocalRunOverrides = Partial<RerunOverrides>;
+
+/**
+ * The final summary input, assembled from the run's own numbers.
+ *
+ * Exported so a test can run the real assembly. The repository
+ * context's loss reaches the coverage claim and the summary rows
+ * through this function, so that leg is executed by the test rather
+ * than re-implemented in it (PR #1408 review, F2). The values are
+ * the run's own: the coverage claim the summary stage reported, the
+ * counts the run gathered, and the repo context the runner read.
+ */
+export function buildFinalSummaryInput(params: {
+  ok: boolean;
+  confidence: string | null;
+  verdict: string | null;
+  runCoverage: string | null;
+  openBlocking: number;
+  findingsKept: number;
+  findingsRejected: number;
+  inlineCount: number;
+  failedExperts: number;
+  coverageGaps: number;
+  unanchoredFindings: number;
+  classifierDegraded: boolean;
+  warnings: ProgressWarning[];
+  durationMs: number;
+  costUsd: number;
+  inputTokens: number;
+  outputTokens: number;
+  artifactDir: string;
+  model: string;
+  repoContext: RepoContext | null | undefined;
+}): FinalSummaryInput {
+  // The local evidence wins over the run's own coverage claim: a gap,
+  // a failed expert, an unanchored finding, or a lost repo skill file
+  // means the review covered less than "complete", whatever the
+  // summary stage reported.
+  const { coverage, repoSkillLoss } = resolveRunCoverage({
+    gaps: params.coverageGaps,
+    failedExperts: params.failedExperts,
+    unanchored: params.unanchoredFindings,
+    classifierDegraded: params.classifierDegraded,
+    runCoverage: params.runCoverage,
+    repoContext: params.repoContext,
+  });
+  return {
+    ok: params.ok,
+    confidence: params.confidence,
+    verdict: params.verdict,
+    coverage,
+    openBlocking: params.openBlocking,
+    findingsKept: params.findingsKept,
+    findingsRejected: params.findingsRejected,
+    inlineCount: params.inlineCount,
+    failedExperts: params.failedExperts,
+    coverageGaps: params.coverageGaps,
+    unanchoredFindings: params.unanchoredFindings,
+    repoSkillDiscoveryFailed: repoSkillLoss.repoSkillDiscoveryFailed,
+    repoSkillFilesUnreadable: repoSkillLoss.repoSkillFilesUnreadable,
+    warningCount: params.warnings.length,
+    warningMessages: params.warnings.map(
+      (warning) =>
+        `${warning.stage}: ${warning.message}${warning.detail ? ` — ${warning.detail}` : ""}`,
+    ),
+    durationMs: params.durationMs,
+    costUsd: params.costUsd,
+    inputTokens: params.inputTokens,
+    outputTokens: params.outputTokens,
+    artifactDir: params.artifactDir,
+    model: params.model,
+  };
+}
 
 async function main(overrides: LocalRunOverrides = {}) {
   const args = applyOverrides(parseArgs(commandLineArgs()), overrides);
@@ -1491,29 +1565,15 @@ async function main(overrides: LocalRunOverrides = {}) {
   // monorepo's 51 SKILL.md files, so the loss has to be visible in
   // the final summary, not only in run.jsonl (#1405).
   //
-  // `resolveRunCoverage` owns the whole leg from the runner's repo
-  // context to the coverage claim and the loss, so a test can run a
-  // real context through it. Reading another field here (say
-  // `omitted`, the files dropped by a cap on purpose) would restore
-  // the ticket symptom silently.
-  const { coverage, repoSkillLoss } = resolveRunCoverage({
-    gaps: gaps.length,
-    failedExperts: expertFailures.length,
-    unanchored,
-    classifierDegraded: degradedClassification,
-    runCoverage: out.state.coverage,
-    repoContext: finalState?.repoContext,
-  });
-  const finalSummaryInput = {
+  // The assembly owns the leg from the runner's repo context to the
+  // coverage claim and the loss, so a test runs the real thing
+  // (scripts/review-repo-context.test.ts).
+  const finalSummaryInput = buildFinalSummaryInput({
     ok: !parseFailed && !runThrew,
     confidence: review?.confidence || null,
     verdict:
       out.state.verdict || (parseFailed || runThrew ? "failed" : "complete"),
-    // The local evidence wins over the run's own coverage claim: a
-    // gap, a failed expert, an unanchored finding, or a lost repo
-    // skill file means the review covered less than "complete",
-    // whatever the summary stage reported.
-    coverage,
+    runCoverage: out.state.coverage,
     openBlocking: out.state.openBlocking,
     findingsKept: findingsPosted.length,
     findingsRejected: rejectedFindings.length,
@@ -1521,13 +1581,8 @@ async function main(overrides: LocalRunOverrides = {}) {
     failedExperts: expertFailures.length,
     coverageGaps: gaps.length,
     unanchoredFindings: unanchored,
-    repoSkillDiscoveryFailed: repoSkillLoss.repoSkillDiscoveryFailed,
-    repoSkillFilesUnreadable: repoSkillLoss.repoSkillFilesUnreadable,
-    warningCount: out.state.warnings.length,
-    warningMessages: out.state.warnings.map(
-      (warning) =>
-        `${warning.stage}: ${warning.message}${warning.detail ? ` — ${warning.detail}` : ""}`,
-    ),
+    classifierDegraded: degradedClassification,
+    warnings: out.state.warnings,
     durationMs:
       new Date(finishedAt).getTime() - new Date(startedAt).getTime(),
     costUsd: usage.costUsd,
@@ -1535,7 +1590,8 @@ async function main(overrides: LocalRunOverrides = {}) {
     outputTokens: usage.outputTokens,
     artifactDir: outDir,
     model: env.OPENROUTER_MODEL || "openrouter/auto",
-  };
+    repoContext: finalState?.repoContext,
+  });
   if (parseFailed || runThrew) {
     // Record the failed row BEFORE exiting. Pre-fix, the exit
     // fired before postRunBookkeeping, so a parse-failed run
