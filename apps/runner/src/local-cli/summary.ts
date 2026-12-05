@@ -43,6 +43,15 @@ export type FinalSummaryInput = {
 };
 
 /**
+ * The repository's own skill loss, in the shape the final summary
+ * takes.
+ */
+export type RepoSkillLoss = {
+  repoSkillDiscoveryFailed: boolean;
+  repoSkillFilesUnreadable: number;
+};
+
+/**
  * The loss the runner's repository context carries, in the shape the
  * final summary takes.
  *
@@ -55,10 +64,7 @@ export type FinalSummaryInput = {
  */
 export function repoSkillLossFromContext(
   context: RepoContext | null | undefined,
-): {
-  repoSkillDiscoveryFailed: boolean;
-  repoSkillFilesUnreadable: number;
-} {
+): RepoSkillLoss {
   return {
     repoSkillDiscoveryFailed: context?.discoveryFailed === true,
     repoSkillFilesUnreadable: context?.unreadable ?? 0,
@@ -111,6 +117,36 @@ export function resolveCoverage(input: {
     return "degraded";
   }
   return input.runCoverage || "complete";
+}
+
+/**
+ * The coverage the local summary claims, and the repository skill loss
+ * behind it, read from the runner's own state.
+ *
+ * One function for the whole leg, so a test can run a real repository
+ * context through it: the context to loss mapping, and the loss to
+ * the coverage claim, are both executed rather than re-implemented in
+ * the test. The caller (the local review script) only has to hand
+ * over the runner's context.
+ */
+export function resolveRunCoverage(input: {
+  gaps: number;
+  failedExperts: number;
+  unanchored: number;
+  classifierDegraded: boolean;
+  runCoverage: string | null;
+  repoContext: RepoContext | null | undefined;
+}): { coverage: string; repoSkillLoss: RepoSkillLoss } {
+  const repoSkillLoss = repoSkillLossFromContext(input.repoContext);
+  const coverage = resolveCoverage({
+    gaps: input.gaps,
+    failedExperts: input.failedExperts,
+    unanchored: input.unanchored,
+    classifierDegraded: input.classifierDegraded,
+    runCoverage: input.runCoverage,
+    repoSkillsLost: hasRepoSkillLoss(repoSkillLoss),
+  });
+  return { coverage, repoSkillLoss };
 }
 
 export type FinalSummary = {

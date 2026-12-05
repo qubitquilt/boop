@@ -1,14 +1,16 @@
 // The repository context's loss must reach the local final summary.
 //
 // review.ts assembles the summary input inside main(), so nothing
-// compile-time pins which fields it reads. A wrong field (`omitted` is
-// the trap: those files were found and dropped by a cap on purpose)
-// would make a lost repo skill file print "Coverage: complete" again,
-// the symptom #1405 was filed for, while every test stayed green.
+// compile-time pins which context it hands over: a wrong field (say
+// `omitted`, the files dropped by a cap on purpose) would make a
+// lost repo skill file print "Coverage: complete" again, the symptom
+// #1405 was filed for, while every test stayed green.
 //
-// The mapping from the repo context to the two summary fields is
-// pinned by src/local-cli/summary.test.ts. This pins the wiring that
-// feeds it.
+// The leg itself — the context to loss mapping, and the loss to the
+// coverage claim — is executed by src/local-cli/summary.test.ts
+// against a real context. What is left here is the call site: which
+// context review.ts hands over, and that its result reaches the
+// summary input.
 
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -21,8 +23,13 @@ test("review.ts carries the repository context's loss into the final summary", (
   const review = readFileSync(path.join(here, "review.ts"), "utf8");
   assert.match(
     review,
-    /repoSkillLossFromContext\(\s*finalState\?\.repoContext\s*\)/,
-    "the loss must be read from the runner's repo context through the shared mapping",
+    /resolveRunCoverage\(\{/,
+    "the coverage and the loss must come from the shared resolver",
+  );
+  assert.match(
+    review,
+    /repoContext:\s*finalState\?\.repoContext,/,
+    "the resolver must receive the runner's repo context",
   );
   assert.match(
     review,
@@ -34,9 +41,9 @@ test("review.ts carries the repository context's loss into the final summary", (
     /repoSkillFilesUnreadable:\s*repoSkillLoss\.repoSkillFilesUnreadable,/,
     "the unreadable file count must reach the final summary input",
   );
-  assert.match(
+  assert.doesNotMatch(
     review,
-    /repoSkillsLost:\s*hasRepoSkillLoss\(repoSkillLoss\),/,
-    "the loss must reach the coverage resolution, or the coverage still reads complete",
+    /repoContext\?\.(omitted|skills|agentsMd)\b/,
+    "the loss is the discovery failure and the unreadable count; no other field carries it",
   );
 });

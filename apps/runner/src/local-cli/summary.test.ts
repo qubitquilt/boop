@@ -7,6 +7,7 @@ import {
   hasRepoSkillLoss,
   repoSkillLossFromContext,
   resolveCoverage,
+  resolveRunCoverage,
 } from "./summary.ts";
 
 const base = {
@@ -198,10 +199,10 @@ test("the loss is read from the repository context's own fields", () => {
 
 test("a lost skill file reaches the summary through the real context", async () => {
   // The composition, executed: a repository whose discovery failed
-  // travels from loadRepoContext through the mapping into the final
-  // summary. The ticket's symptom was a run that lost every repo
-  // skill file and still printed "Coverage: complete", so this is the
-  // assertion that closes it end to end.
+  // travels from loadRepoContext through resolveRunCoverage into the
+  // final summary. The ticket's symptom was a run that lost every
+  // repo skill file and still printed "Coverage: complete", so this
+  // is the assertion that closes it end to end.
   const context = await loadRepoContext(
     {
       readFile: async (p: string) => {
@@ -215,19 +216,23 @@ test("a lost skill file reaches the summary through the real context", async () 
   );
   assert.equal(context.discoveryFailed, true);
 
-  const loss = repoSkillLossFromContext(context);
+  const { coverage, repoSkillLoss } = resolveRunCoverage({
+    gaps: 0,
+    failedExperts: 0,
+    unanchored: 0,
+    classifierDegraded: false,
+    runCoverage: "complete",
+    repoContext: context,
+  });
+  // The coverage claim degrades on its own: the run reported
+  // "complete", and the lost skill file overrode it.
+  assert.equal(coverage, "degraded");
+
   const summary = buildFinalSummary({
     ...base,
-    coverage: resolveCoverage({
-      gaps: 0,
-      failedExperts: 0,
-      unanchored: 0,
-      classifierDegraded: false,
-      runCoverage: "complete",
-      repoSkillsLost: hasRepoSkillLoss(loss),
-    }),
-    repoSkillDiscoveryFailed: loss.repoSkillDiscoveryFailed,
-    repoSkillFilesUnreadable: loss.repoSkillFilesUnreadable,
+    coverage,
+    repoSkillDiscoveryFailed: repoSkillLoss.repoSkillDiscoveryFailed,
+    repoSkillFilesUnreadable: repoSkillLoss.repoSkillFilesUnreadable,
   });
   assert.equal(summary.status, "degraded");
   assert.ok(
@@ -239,6 +244,51 @@ test("a lost skill file reaches the summary through the real context", async () 
     summary.rows.some(
       (row) =>
         row.label === "Repo skills" && row.value === "discovery failed · 0 loaded",
+    ),
+  );
+});
+
+test("a skill file the runner could not read reaches the summary too", async () => {
+  // The other channel: the discovery worked, and a listed file could
+  // not be read. The run knows a skill file is missing from the
+  // prompt, so the coverage degrades and the row names the count.
+  const context = await loadRepoContext(
+    {
+      readFile: async (p: string) => {
+        throw Object.assign(new Error(`ENOENT: ${p}`), { code: "ENOENT" });
+      },
+    },
+    async () => ({
+      stdout: ".boop/skills/house-style.md\0",
+      stderr: "",
+      exitCode: 0,
+    }),
+    "/work/repo",
+  );
+  assert.equal(context.discoveryFailed, false);
+  assert.equal(context.unreadable, 1);
+
+  const { coverage, repoSkillLoss } = resolveRunCoverage({
+    gaps: 0,
+    failedExperts: 0,
+    unanchored: 0,
+    classifierDegraded: false,
+    runCoverage: "complete",
+    repoContext: context,
+  });
+  assert.equal(coverage, "degraded");
+
+  const summary = buildFinalSummary({
+    ...base,
+    coverage,
+    repoSkillDiscoveryFailed: repoSkillLoss.repoSkillDiscoveryFailed,
+    repoSkillFilesUnreadable: repoSkillLoss.repoSkillFilesUnreadable,
+  });
+  assert.equal(summary.status, "degraded");
+  assert.ok(
+    summary.rows.some(
+      (row) =>
+        row.label === "Repo skills" && row.value === "1 file(s) unreadable",
     ),
   );
 });

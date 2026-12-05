@@ -119,11 +119,7 @@ import {
 import { runDoctor } from "../src/local-cli/doctor.ts";
 import { stageSkillCatalog } from "../src/local-cli/skill-assets.ts";
 import { summarizeUsage } from "../src/local-cli/usage.ts";
-import {
-  hasRepoSkillLoss,
-  repoSkillLossFromContext,
-  resolveCoverage,
-} from "../src/local-cli/summary.ts";
+import { resolveRunCoverage } from "../src/local-cli/summary.ts";
 import {
   LocalReviewPresenter,
   selectPresenterMode,
@@ -1495,12 +1491,19 @@ async function main(overrides: LocalRunOverrides = {}) {
   // monorepo's 51 SKILL.md files, so the loss has to be visible in
   // the final summary, not only in run.jsonl (#1405).
   //
-  // The mapping from the runner's repo context to these two fields
-  // lives in `repoSkillLossFromContext`, which is pinned by
-  // `src/local-cli/summary.test.ts`. Reading another field here (say
+  // `resolveRunCoverage` owns the whole leg from the runner's repo
+  // context to the coverage claim and the loss, so a test can run a
+  // real context through it. Reading another field here (say
   // `omitted`, the files dropped by a cap on purpose) would restore
   // the ticket symptom silently.
-  const repoSkillLoss = repoSkillLossFromContext(finalState?.repoContext);
+  const { coverage, repoSkillLoss } = resolveRunCoverage({
+    gaps: gaps.length,
+    failedExperts: expertFailures.length,
+    unanchored,
+    classifierDegraded: degradedClassification,
+    runCoverage: out.state.coverage,
+    repoContext: finalState?.repoContext,
+  });
   const finalSummaryInput = {
     ok: !parseFailed && !runThrew,
     confidence: review?.confidence || null,
@@ -1510,14 +1513,7 @@ async function main(overrides: LocalRunOverrides = {}) {
     // gap, a failed expert, an unanchored finding, or a lost repo
     // skill file means the review covered less than "complete",
     // whatever the summary stage reported.
-    coverage: resolveCoverage({
-      gaps: gaps.length,
-      failedExperts: expertFailures.length,
-      unanchored,
-      classifierDegraded: degradedClassification,
-      runCoverage: out.state.coverage,
-      repoSkillsLost: hasRepoSkillLoss(repoSkillLoss),
-    }),
+    coverage,
     openBlocking: out.state.openBlocking,
     findingsKept: findingsPosted.length,
     findingsRejected: rejectedFindings.length,
