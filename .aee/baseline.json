@@ -1,0 +1,30 @@
+{
+  "schema": "aee-baseline/v1",
+  "repo": "boop",
+  "inputDigest": "sha256:a6d46d5acd88c71906559b6040265d2c",
+  "score": 87,
+  "level": 3,
+  "blockers": [],
+  "pillars": [
+    {
+      "id": "orientation",
+      "score": 75
+    },
+    {
+      "id": "accuracy",
+      "score": 82
+    },
+    {
+      "id": "actionability",
+      "score": 100
+    },
+    {
+      "id": "coverage",
+      "score": 100
+    },
+    {
+      "id": "comprehension",
+      "score": null
+    }
+  ]
+}
