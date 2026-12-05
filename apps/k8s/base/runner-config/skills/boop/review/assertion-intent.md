@@ -3,6 +3,7 @@ name: assertion-intent
 description: Reads every test assertion against its name and intent — the canonical move is "this test would still pass if the fix were reverted".
 effort: 2
 bucket: correctness
+question_kind: verification
 version: "1.0"
 ---
 

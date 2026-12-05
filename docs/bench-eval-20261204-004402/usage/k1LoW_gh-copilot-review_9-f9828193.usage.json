@@ -1,0 +1,16 @@
+{
+  "pr_key": "k1LoW_gh-copilot-review_9-f9828193",
+  "model": "qwen/qwen3-coder-30b-a3b-instruct",
+  "model_calls": 102,
+  "prompt_tokens": 745915,
+  "completion_tokens": 9282,
+  "total_tokens": 755197,
+  "cached_tokens": 37152,
+  "cost_usd": 0.11235996329999999,
+  "time_in_ms": 269911,
+  "rows": {
+    "lens": 10,
+    "decision": 4,
+    "stage": 3
+  }
+}

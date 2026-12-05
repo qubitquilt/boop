@@ -962,6 +962,12 @@ func inlineConfigEnvVars(v templateVars) []corev1.EnvVar {
 	// carries the dispatch menu (the classifier ranks, the
 	// ceiling is stamped by the receiver); the quota +
 	// tier are the operator-visible knobs.
+	//
+	// BOOP-1370: the quota is the tier's packet ceiling. The
+	// number did not change (3/5/8/12), so the runner's
+	// dispatch caps the skill panel with the same value it
+	// capped it with before. The Job carries the packet set
+	// itself in #1378.
 	if v.SkillsJSON != "" {
 		out = append(out, corev1.EnvVar{Name: "BOOP_SKILLS_JSON", Value: v.SkillsJSON})
 	}
@@ -970,6 +976,12 @@ func inlineConfigEnvVars(v templateVars) []corev1.EnvVar {
 	}
 	if v.SkillsTier != "" {
 		out = append(out, corev1.EnvVar{Name: "BOOP_SKILLS_TIER_MIN", Value: v.SkillsTier})
+	}
+	// BOOP-1378: the resolved bundle set (packet set), capped by
+	// the tier's packet ceiling. The Job carries this so the
+	// runner can use the bundle catalog as its menu.
+	if v.PacketSetJson != "" {
+		out = append(out, corev1.EnvVar{Name: "BOOP_PACKET_SET_JSON", Value: v.PacketSetJson})
 	}
 	if v.ModelsConfig != "" {
 		out = append(out, corev1.EnvVar{Name: "BOOP_MODELS_JSON", Value: v.ModelsConfig})

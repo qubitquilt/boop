@@ -11,6 +11,7 @@ import (
 	"errors"
 	"net/http"
 
+	openapi "github.com/michaelruelas/boop-receiver/internal/api"
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
 
@@ -139,27 +140,42 @@ func (h *Handler) AdminPatchSkill(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, saved)
 }
 
+// tierPacketQuotaResponse projects the store row onto the wire
+// schema. The store struct is not the response: a store field rename
+// must not ship as a silent wire change (the column rename in
+// BOOP-1370 is exactly the edit that reached three generated clients
+// through the json tags), so the shape comes from the generated type
+// and the compiler catches a drift.
+func tierPacketQuotaResponse(q store.TierPacketQuota) openapi.TierPacketQuota {
+	return openapi.TierPacketQuota{
+		Tier:                openapi.TierPacketQuotaTier(q.Tier),
+		MaxPacketsPerReview: q.MaxPacketsPerReview,
+		Description:         q.Description,
+	}
+}
+
 // AdminPatchTier serves PATCH /api/admin/tiers/{tier} — the
-// per-tier skills ceiling only (BOOP-49 D2: review caps
-// stay with the BOOP-10/BOOP-21 gates; no duplication).
+// per-tier packet ceiling only (BOOP-49 D2: review caps
+// stay with the BOOP-10/BOOP-21 gates; no duplication). The
+// ceiling counts packets (BOOP-1370), not skills.
 func (h *Handler) AdminPatchTier(w http.ResponseWriter, r *http.Request) {
 	if h.store == nil {
 		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
 		return
 	}
 	var req struct {
-		MaxSkillsPerReview *int `json:"max_skills_per_review"`
+		MaxPacketsPerReview *int `json:"max_packets_per_review"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "invalid body", http.StatusBadRequest)
 		return
 	}
-	if req.MaxSkillsPerReview == nil || *req.MaxSkillsPerReview < 1 || *req.MaxSkillsPerReview > 100 {
-		http.Error(w, "max_skills_per_review must be 1..100", http.StatusBadRequest)
+	if req.MaxPacketsPerReview == nil || *req.MaxPacketsPerReview < 1 || *req.MaxPacketsPerReview > 100 {
+		http.Error(w, "max_packets_per_review must be 1..100", http.StatusBadRequest)
 		return
 	}
 	tier := store.TenantPlan(r.PathValue("tier"))
-	q, err := h.store.UpdateTierSkillQuota(r.Context(), tier, *req.MaxSkillsPerReview)
+	q, err := h.store.UpdateTierPacketQuota(r.Context(), tier, *req.MaxPacketsPerReview)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			http.Error(w, "unknown tier", http.StatusNotFound)
@@ -173,13 +189,13 @@ func (h *Handler) AdminPatchTier(w http.ResponseWriter, r *http.Request) {
 		Action:   "tier." + string(tier) + ".update",
 		Actor:    adminActorFrom(r),
 		TargetID: string(tier),
-		Details:  auditDetailsJSON(map[string]any{"max_skills_per_review": *req.MaxSkillsPerReview}),
+		Details:  auditDetailsJSON(map[string]any{"max_packets_per_review": *req.MaxPacketsPerReview}),
 	}); aerr != nil {
 		h.logger.Warn("patch tier audit", "tier", tier, "err", aerr)
 		http.Error(w, "audit failed", http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, http.StatusOK, q)
+	writeJSON(w, http.StatusOK, tierPacketQuotaResponse(q))
 }
 
 // TenantListSkills serves GET /api/tenants/{id}/skills — the

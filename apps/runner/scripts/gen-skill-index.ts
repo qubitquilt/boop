@@ -15,6 +15,12 @@
 //   3. `apps/receiver/internal/webhook/skillvolumes_gen.go` —
 //      the ConfigMap KeyToPath items the Job template mounts
 //      into the runner's skill directory.
+//   4. `src/lib/experts/bundle_index.gen.ts` — the concern
+//      bundles (BOOP-1369): the named groups of skills that
+//      answer one question kind, read from
+//      `review/_bundles.yaml`.
+//   5. `apps/receiver/skills/bundle_seed.json` — the receiver's
+//      bundle seed, from the same bundle definitions.
 //
 // Run after adding or editing a skill:
 //   cd apps/runner && bun scripts/gen-skill-index.ts
@@ -23,7 +29,9 @@
 // _contract.md), not skills — they are excluded from the
 // skill index but still land in the ConfigMap (the runner
 // prepends the contract to every dispatched skill's system
-// prompt).
+// prompt). `_bundles.yaml` is the catalog's bundle
+// definitions: it is not a skill and does not land in the
+// ConfigMap.
 //
 // A test re-parses every .md file's frontmatter and fails CI if
 // the generated index drifts from the directory.
@@ -31,6 +39,12 @@
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, basename } from "node:path";
 import { PR_TYPE_DEFAULT_POOLS } from "../src/lib/experts/pr_type_pools.ts";
+import {
+  buildBundles,
+  parseBundleCatalog,
+  renderBundleIndex,
+  renderBundleSeed,
+} from "../src/lib/experts/bundle_catalog.ts";
 
 const REPO_ROOT = join(import.meta.dirname, "..", "..", "..");
 const SKILL_DIR = join(
@@ -82,6 +96,27 @@ const PR_TYPE_SEED_OUT = join(
   "pr_type_experts",
   "pr_type_experts_seed.json",
 );
+// BOOP-1369: the concern bundles. The catalog's bundle
+// definitions live beside the skill bodies
+// (review/_bundles.yaml); this script emits the runner's bundle
+// index and the receiver's bundle seed from them.
+const BUNDLES_IN = join(SKILL_DIR, "_bundles.yaml");
+const BUNDLE_INDEX_OUT = join(
+  REPO_ROOT,
+  "apps",
+  "runner",
+  "src",
+  "lib",
+  "experts",
+  "bundle_index.gen.ts",
+);
+const BUNDLE_SEED_OUT = join(
+  REPO_ROOT,
+  "apps",
+  "receiver",
+  "skills",
+  "bundle_seed.json",
+);
 
 type SkillIndexEntry = {
   name: string;
@@ -89,6 +124,7 @@ type SkillIndexEntry = {
   effort: number;
   bucket: string;
   file: string;
+  questionKind: string;
 };
 
 function parseFrontmatter(raw: string): Record<string, string> {
@@ -132,12 +168,20 @@ for (const file of files) {
   if (bucket !== "correctness" && bucket !== "pattern") {
     throw new Error(`${file}: bucket must be "correctness" or "pattern"`);
   }
+  // BOOP-1369: every skill answers one question kind. The kind
+  // lives in the skill's own frontmatter, and the bundle check
+  // compares it against the bundle that claims the skill — a
+  // bundle cannot mix kinds.
+  if (!fm.question_kind) {
+    throw new Error(`${file}: missing question_kind in frontmatter`);
+  }
   index.push({
     name,
     description: fm.description,
     effort,
     bucket,
     file,
+    questionKind: fm.question_kind,
   });
 }
 
@@ -145,6 +189,27 @@ const names = index.map((s) => s.name);
 if (new Set(names).size !== names.length) {
   throw new Error("duplicate skill names in frontmatter");
 }
+
+// --- BOOP-1369: the concern bundles ------------------------
+
+// The catalog's bundle definitions live beside the skill bodies
+// (review/_bundles.yaml). The build checks them against the skill
+// catalog — a bundle that mixes question kinds, a skill that
+// belongs to no bundle or to two, a bundle that names a skill the
+// catalog does not have, a contract kind outside the vocabulary:
+// each is a hard error, and the generator stops there.
+//
+// The check runs before anything is written, so a catalog that
+// breaks a rule leaves the committed artifacts untouched.
+//
+// The two artifacts carry the same definitions: the runner's
+// bundle index (read at import time) and the receiver's bundle
+// seed (seeded into the bundle tables at boot).
+const bundleCatalog = parseBundleCatalog(readFileSync(BUNDLES_IN, "utf8"));
+const bundles = buildBundles(
+  index.map((s) => ({ name: s.name, questionKind: s.questionKind })),
+  bundleCatalog,
+);
 
 // Shared fragments ("_*.md") ride along in the ConfigMap but are
 // not skills.
@@ -287,6 +352,21 @@ writeFileSync(
 );
 console.log(
   `wrote pr_type_experts_seed.json (${prTypeSeed.pr_type_experts.length} pr types)`,
+);
+
+// --- BOOP-1369: the concern bundles ------------------------
+
+// The bundle definitions were checked against the skill catalog
+// above; this writes the two artifacts they produce. The index
+// carries the contract-kind vocabulary with them, so the runner's
+// code has the closed set as a type and not as a second copy of it.
+writeFileSync(
+  BUNDLE_INDEX_OUT,
+  renderBundleIndex(bundleCatalog.contractKinds, bundles),
+);
+writeFileSync(BUNDLE_SEED_OUT, renderBundleSeed(bundles));
+console.log(
+  `wrote bundle_index.gen.ts and bundle_seed.json (${bundles.length} bundles: ${bundles.filter((b) => b.alwaysOn).length} always-on)`,
 );
 
 console.log(

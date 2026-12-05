@@ -18,6 +18,7 @@ boop/                                  (orchestrator)
 │   └── ste-polisher.md                dedicated agent: rewrites STE drift in the narrator's draft
 ├── review/                            the skill catalog (30 skills, one file each)
 │   ├── _contract.md                   shared contract every skill's system prompt inherits
+│   ├── _bundles.yaml                  the concern bundles (BOOP-1369)
 │   ├── silent-fallbacks.md            correctness
 │   ├── scenario-walk.md               correctness
 │   ├── unhandled-failures.md          correctness
@@ -34,12 +35,13 @@ boop/                                  (orchestrator)
 
 Each review-skill file carries YAML frontmatter metadata: `name`,
 `description` (one line — this is what the classifier ranks from),
-`effort` (1–3, prompt-emphasis depth), and `bucket`
+`effort` (1–3, prompt-emphasis depth), `bucket`
 (`correctness` or `pattern`, drives the status-comment checklist
-rows). The shared contract (`_contract.md`) carries the tier
-definitions, voice rules, and non-issue requirements every skill
-inherits; the runner prepends it to each dispatched skill's system
-prompt.
+rows), and `question_kind` (the kind of question the skill answers —
+see [The concern bundles](#the-concern-bundles-boop-1369)). The
+shared contract (`_contract.md`) carries the tier definitions,
+voice rules, and non-issue requirements every skill inherits; the
+runner prepends it to each dispatched skill's system prompt.
 
 The orchestrator drives the multi-skill pipeline
 ([runner.md](./runner.md#prompt-construction-buildboopprompt)):
@@ -285,8 +287,9 @@ registered at boot via `deps.expertOverrides` (tenant intent beats a
 same-named catalog entry).
 
 **Authored lenses share the dispatch ceiling (BOOP-341).** The panel
-is capped at `dispatchCeiling()` — the tenant's tier quota — as one
-number, catalog and authored lenses together, and the cap is applied
+is capped at `dispatchCeiling()` — the tenant's tier quota, which is the
+tier's packet ceiling (BOOP-1370) — as one number, catalog and authored
+lenses together, and the cap is applied
 after the complexity decision sets the ceiling. Lenses dispatch last,
 in the order they are listed, so an authored lens can be crowded out
 by the catalog panel; the dropped names appear on a `panel capped at
@@ -353,6 +356,240 @@ design-pattern → `conditional-dispatch` + `cross-module-coupling` +
   `conditional-test-absence`; deep → `scenario-walk` +
   `coupled-invariants` + `coupled-constants` + `silent-fallbacks` +
   `regex-literals`.
+
+## The concern bundles (BOOP-1369)
+
+Thirty narrow skills, each one lens, each tagged `correctness` or
+`pattern`. Nothing grouped them by concern, so a run dispatched one
+skill per agent and a whole category could go unrun: the dispatch
+pools decided which categories ran, and a category that lost the
+ranking never ran at all. The bench recorded the hole directly
+([GOLDEN-MISS-ANALYSIS.md](./bench-eval-20261102-150555/GOLDEN-MISS-ANALYSIS.md)):
+in the five zero-recall pull requests, the documentation and
+maintainability golden findings were missed with no candidate ever
+carrying that category.
+
+A **concern bundle** is a named group of skills that answer the same
+question kind. The catalog defines the bundles in
+[`review/_bundles.yaml`](../apps/k8s/base/runner-config/skills/boop/review/_bundles.yaml),
+beside the skill bodies they group. Each bundle declares:
+
+| Field            | Meaning                                                                            |
+| ---------------- | ---------------------------------------------------------------------------------- |
+| `question_kind`  | The kind of question the bundle's skills answer.                                   |
+| `contract_kinds` | The kinds of contract the bundle applies to.                                       |
+| `always_on`      | `true` when the bundle is mandatory for every contract of the kinds it applies to. |
+| `skills`         | The catalog skills in the bundle.                                                  |
+
+**One kind per bundle.** Every skill's own frontmatter carries the
+`question_kind` it answers, and the generator rejects a bundle whose
+skills do not all answer the bundle's kind. It also rejects a skill
+that belongs to no bundle, a skill that belongs to two, a bundle
+that names a skill the catalog does not have, a contract kind
+outside the vocabulary, and a bundle that takes the name the
+assignment reserves for its not-applicable option. The rules are hard
+errors: a catalog that breaks one stops the generator.
+
+**The taxonomy.** The bundles live in
+[`review/_bundles.yaml`](../apps/k8s/base/runner-config/skills/boop/review/_bundles.yaml)
+— that file is where the taxonomy is written down: each bundle's
+name, question kind, contract kinds, always-on flag, and skills. The
+two generated artifacts below carry the same rows, and the drift test
+byte-checks them against the YAML, so a copy of the taxonomy here
+would only be a copy to keep in step.
+
+**The contract kinds.** The vocabulary is closed: `api` (the surface
+a consumer calls), `behavior` (what the code decides), `data` (what
+is stored or exchanged), `docs` (what is written), and `ops` (how it
+runs). A bundle that names a kind outside it is rejected.
+
+**Always-on.** The flag makes the coverage a property of the
+catalog rather than of a ranking: an always-on bundle is mandatory
+for every contract of the kinds it applies to, so the concern it
+carries cannot be dropped. The bundles carrying it are the ones the
+YAML marks `always_on: true` — the categories the bench recorded
+going unrun.
+
+**The artifacts.** The generator writes the bundles twice, from the
+one definition:
+
+| Artifact                                          | Side     | What it is                                            |
+| ------------------------------------------------- | -------- | ----------------------------------------------------- |
+| `apps/runner/src/lib/experts/bundle_index.gen.ts` | runner   | The import-time catalog, beside `skill_index.gen.ts`. |
+| `apps/receiver/skills/bundle_seed.json`           | receiver | The seed the receiver seeds its bundle tables from.   |
+
+`cd apps/runner && bun scripts/gen-skill-index.ts` writes both.
+The drift test byte-checks them against `review/_bundles.yaml`, so
+a bundle edit without a regeneration fails CI.
+
+**What the runner reads.**
+[`registry.ts`](../apps/runner/src/lib/experts/registry.ts) exposes
+the catalog: `BUNDLES`, `BUNDLE_NAMES`,
+`bundlesForContractKind(kind)`, `alwaysOnBundlesForContractKind(kind)`,
+`bundleSkills(name)`, and `bundleQuestion(name)` — the question a
+bundle answers, read by the packet's prompt and by the orchestrator's
+judgment alike, so the two cannot ask different things. The dispatch
+itself is unchanged — the classifier still ranks the flat menu and the
+tier ceiling still caps the panel.
+
+**The assignment (BOOP-1372).**
+[`bundle_assignment.ts`](../apps/runner/src/lib/bundle_assignment.ts)
+is the plan's assignment step: one Decisions API request carrying one
+choice question per contract the survey named, asked against the
+bundles that apply to that contract's kind, plus a not-applicable
+option. The always-on bundle for the contract's kind is added on top
+of the answer, so the model cannot drop a category the catalog marked
+mandatory; a contract whose answer named that same bundle carries it
+once. The step is **fail-open**: a failed request, a missing answer,
+an answer of the wrong type, and an answer naming an unknown bundle
+all leave every contract with its always-on bundle, and the run
+continues. Like the survey it consumes, it is not on the review's
+path yet — the cutover is a later ticket.
+
+**The partition (BOOP-1373).**
+[`range_partition.ts`](../apps/runner/src/lib/range_partition.ts) is
+the plan builder: a mechanical stage that gives every changed range to
+exactly one packet, groups the contracts by their primary concern
+bundle, and computes the coverage as **set equality** over the
+ranges. The ranges are the runner's, read from git over the scope the
+run established — the survey's cards say which files a contract lives
+in, and the runner says which lines changed.
+
+Three rules shape the result:
+
+- Every changed range belongs to exactly one packet. A range is
+  assigned to the first contract card that owns its path, so the same
+  range is never reviewed twice and never dropped.
+- Contracts sharing a primary bundle share a packet. The packet's
+  `bundles` is that concern; its `contracts` are the cards in survey
+  order; its `ranges` are the union of the ranges its contracts own.
+- The stage is **fail-open by plan**. A range no card owns, or a card
+  that owns ranges but resolves no concern bundle, rejects the plan
+  (`PlanResult.ok` is false) rather than dispatching a partial review.
+  Both failure cases are distinguished in the plan's reason. The packet
+  ceiling is reported the same way: a plan needing more packets than
+  the tier buys says so instead of silently dropping packets.
+
+The ceiling comes from the tier. The Job's own value wins — the
+tenant's quota row is editable — and the tier ladder (solo 3,
+power_solo 5, team 8, enterprise 12) is the fallback for a run that
+carries none. Like the survey and the assignment it consumes, the
+partition is not on the review's path yet — the cutover is a later
+ticket.
+
+**The packet reader (BOOP-1374).**
+[`packet_reader.ts`](../apps/runner/src/lib/packet_reader.ts) is the
+packet: the prompt one packet carries, the model call it makes, and
+the answer it parses. The prompt carries the shared review contract,
+the bundle's skill bodies, the per-language rule layer, the contract
+cards, the packet's own question, and **only its own ranges**. The
+`git_diff` tool is scoped to those ranges too, so a packet cannot
+read the rest of the change set.
+
+The answer keeps the `Finding` shape **unchanged** — the kill filter,
+the line anchor, the pre-existing gate, the scope validator, the
+narrator, the summary reconciler and the dashboard all read it — and
+adds four things around it:
+
+- a **verdict**: `clear`, `concerns`, or `incomplete`
+  (the vocabulary is defined once in
+  [`PACKET_VERDICTS`](../apps/runner/src/lib/packet_reader.ts), and
+  the prompt renders it from that array, so a verdict added there
+  reaches the model and the parser together).
+- the **ranges read**: the packet's own ranges it says it read. A
+  range it was never given is dropped.
+- the **unverified concerns**: a typed list. Each entry names a kind
+  (`missing-context`, `unreadable`, `outside-scope`, `external-fact`,
+  `unclear-intent` — the vocabulary is defined once in
+  [`UNVERIFIED_KINDS`](../apps/runner/src/lib/packet_reader.ts)
+  and the prompt renders from that array), the question the packet
+  could not answer, and
+  what would answer it. The kind is what makes the concern routable:
+  the orchestrator turns each entry into a bounded follow-up packet.
+- the **non-issues**: the checks the packet ran and deliberately did
+  not flag.
+
+Two rules shape the dispatch. The packets go through the **existing
+expert pool** unchanged — the bounded concurrency, the crash-resume
+snapshot, the budget-aware per-call ceiling and the telemetry all
+carry over, and there is no second pool. And a **malformed answer is
+an empty result, not a failed run**: a packet that cannot be parsed
+leaves one missing contribution and an explicit reason, and the other
+packets' answers stand.
+
+Like the survey, the assignment and the partition it consumes, the
+packet reader is not on the review's path yet — the cutover is a later
+ticket.
+
+**The answer orchestrator (BOOP-1375).**
+[`answer_orchestrator.ts`](../apps/runner/src/lib/answer_orchestrator.ts)
+is the reader of the answers: **one call** that takes the plan and every
+packet's answer and returns the review's decisions. It de-duplicates the
+findings two packets reported about the same contract, ranks them,
+decides which become line-specific comments and which stay in the
+summary, records the reason for every drop, turns each unverified
+concern into a bounded follow-up packet, and names the contract no
+packet answered.
+
+The result carries six things: the deduped findings, the inline set,
+the summary set, the dropped set (each drop with a reason), the
+follow-up packets, and the uncovered contracts. Beside them rides one
+decision per finding, carrying the **question** the finding was judged
+against — the concern bundle's question, read from the catalog through
+the registry's one owner (`bundleQuestion`). That is the question the
+decision API asks a finding in a later ticket.
+
+The asymmetry the repo already states governs here: keeping a wrong
+comment costs the author a few seconds, dropping a right one destroys a
+finding silently. So:
+
+- A finding the orchestrator could not judge is **kept**. An answer
+  that named no finding, a verdict outside the vocabulary, and a
+  rejection that carried no reason all leave the finding in the summary
+  with a recorded reason.
+- Every drop carries a **reason**. A drop without one is not a drop.
+- The **verdict vocabulary is the validator's**, unchanged: `confirmed`,
+  `rejected`, `revised`, read from their one owner
+  (`validate.ts`'s `VERDICT_CRITERIA`). The orchestrator does not
+  invent a parallel vocabulary — a rejection means the same thing
+  wherever it happens. The placement (inline or summary) is the
+  review's own, not a verdict.
+- The adjudication reads the **ground truth** (`evidence.ts`): the code
+  at the claimed line, its imports, the identifier mentions, the
+  dependents. The shared criteria judge a finding against "the diff or
+  ground truth", so a rejection has something to stand on. The pack is
+  bounded by its own budget, and a finding with no pack is judged on
+  its claim alone — where uncertainty is not a rejection.
+- The **mechanical kill filter still runs**. The orchestrator feeds it;
+  it does not replace it. Nothing here drops a finding for having no
+  path:line or a short body — that gate is `kill_filter.ts`'s.
+- The stage is **fail-open**. A failed call, a malformed answer, and a
+  missing answer all still yield a usable review: the findings you
+  have, the follow-ups, and the coverage report.
+
+Two packets that touched the same contract can raise the same unverified
+concern, so each concern becomes **at most one** follow-up packet (the
+repeat rides on it as `merged`), and the number of follow-ups is
+capped — a follow-up is a whole extra review pass.
+
+Like the survey, the assignment, the partition and the packet reader it
+consumes, the orchestrator is not on the review's path yet — the cutover
+is a later ticket.
+
+**The receiver's side.** The receiver seeds two tables at boot from
+`bundle_seed.json`: `concern_bundles` (the bundle, its question
+kind, its contract kinds, and its always-on flag) and
+`concern_bundle_skills` (the membership). The seed is parsed once at
+boot — the store takes the entries and never reads the file, so a
+seed shape change fails at boot instead of inside a request.
+`ResolveConcernBundles` returns the bundles the runner's catalog
+actually has, each carrying only the skills the catalog gives it: a
+row left behind by a catalog that dropped (or renamed) a bundle never
+resolves, and a membership row for a skill the catalog removed from a
+bundle never resolves either — the same filter the runner's
+`bundleSkills()` and `resolvedMenu()` apply. The resolved shape is a
+type of its own, separate from the row, so a column rename cannot
+break a consumer. The bundle set reaches the Job in a later ticket.
 
 ## The per-language rule layer (BOOP-305)
 
@@ -476,28 +713,36 @@ To add a new skill:
 
 1. Drop the file in
    `apps/k8s/base/runner-config/skills/boop/review/<name>.md` with
-   YAML frontmatter (`name`, `description`, `effort`, `bucket`) and
-   the checklist body. The shared contract in `review/_contract.md`
-   is prepended automatically; do not duplicate the tier table.
-2. Regenerate the catalogs:
+   YAML frontmatter (`name`, `description`, `effort`, `bucket`,
+   `question_kind`) and the checklist body. The shared contract in
+   `review/_contract.md` is prepended automatically; do not duplicate
+   the tier table. `question_kind` is the kind of question the skill
+   answers — it is what the bundle check reads.
+2. Add the skill to a bundle in `review/_bundles.yaml`, under the
+   bundle whose `question_kind` matches the skill's. Every skill
+   belongs to exactly one bundle, and the generator rejects a catalog
+   that breaks either rule.
+3. Regenerate the catalogs:
    ```sh
    cd apps/runner && bun scripts/gen-skill-index.ts
    ```
    This rewrites `src/lib/experts/skill_index.gen.ts`, the
    kustomization `files` block, the receiver's `skillvolumes_gen.go`,
-   and the receiver's `skill_seed.json` + `pr_type_experts_seed.json`
-   in one pass. A test fails CI if the index drifts from the directory.
-3. Add the skill's name to `review/_catalog-pin.json` by hand, in
+   the receiver's `skill_seed.json` + `pr_type_experts_seed.json`,
+   and the bundle artifacts (`bundle_index.gen.ts` +
+   `bundle_seed.json`) in one pass. A test fails CI if the index
+   drifts from the directory.
+4. Add the skill's name to `review/_catalog-pin.json` by hand, in
    sorted order. The generator does not write this file — it is the one
    deliberate manual edit point for catalog names, read by
    `TestTenantSkillsCatalog` (Go) and the runner preflight test
    (`apps/runner/scripts/status.test.ts`). A skill missing from the pin
    fails both suites.
-4. Commit + push. ArgoCD syncs the ConfigMap; the next PR review
+5. Commit + push. ArgoCD syncs the ConfigMap; the next PR review
    uses the new skill. The classifier picks it up from the menu
    automatically — no dispatcher change needed.
 
-If you only edited an existing skill's body, steps 2-3 are skipped; the
+If you only edited an existing skill's body, steps 3-4 are skipped; the
 file contents are repacked into the ConfigMap on the next sync.
 
 To add a new resource (e.g. a new curated phrasing pool):

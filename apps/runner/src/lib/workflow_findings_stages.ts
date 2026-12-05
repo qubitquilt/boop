@@ -21,6 +21,7 @@ import {
   type PriorFindingInput,
 } from "./prior_findings.ts";
 import { detectTestGapClusters, killFilter } from "./kill_filter.ts";
+import { runAnswerOrchestrator } from "./answer_orchestrator.ts";
 import { gatePreExistingFindings, reportIdlessFindings } from "./preexisting.ts";
 import { readRepoFileText } from "./line_anchor.ts";
 import { assertSafeRef, assertSafeSha } from "./security.ts";
@@ -55,7 +56,9 @@ import type {
   Finding,
   FindingVerdict,
   LensTelemetry,
+  OrchestratorResult,
   Overrides,
+  Plan,
   State,
 } from "../types.ts";
 
@@ -72,6 +75,81 @@ export async function gatherSubStage(_ctx: Ctx, deps: Deps, overrides: Overrides
   deps.log("gather", "de-duplicated findings", {
     count: (state.findings || []).length,
   });
+}
+
+/**
+ * orchestratorSubStage adjudicates the packets' answers (BOOP-1375).
+ *
+ * The packets answer; this stage reads the answers. One call takes the
+ * plan and every packet's answer and returns the review's decisions:
+ * the deduped findings, the inline set, the summary set, the dropped
+ * set (each drop with a reason), the bounded follow-up packets, and the
+ * contracts no packet answered.
+ *
+ * The orchestrator FEEDS the mechanical kill filter; it does not replace
+ * it. The findings it kept become the pipeline's findings, and the
+ * kill-filter sub-stage gates them exactly as it gates the expert
+ * panel's findings: the orchestrator never drops a finding for having
+ * no path:line or a short body.
+ *
+ * BOOP-1376: the orchestrator also carries the packets' completeness
+ * score. The score rides beside the adjudication call, as its own
+ * Decisions API request, and its only power is to add a follow-up
+ * packet: no finding is removed for scoring badly.
+ */
+export async function orchestratorSubStage(
+  ctx: Ctx,
+  deps: Deps,
+  overrides: Overrides,
+  state: State,
+  plan: Plan,
+): Promise<OrchestratorResult> {
+  const run = overrides.runAnswerOrchestrator || runAnswerOrchestrator;
+  const result = await run(ctx, deps, plan, state.packetResults || []);
+  state.orchestrator = result;
+  state.findings = result.findings;
+  deps.log("orchestrator", "the packets' answers were adjudicated", {
+    findings: result.findings.length,
+    inline: result.inline.length,
+    summary: result.summary.length,
+    dropped: result.dropped.length,
+    follow_ups: result.followUps.length,
+    uncovered_contracts: result.uncoveredContracts.length,
+    // BOOP-1376: the completeness score is reported, never acted on
+    // here: a packet that scored badly earned a follow-up, and no
+    // finding was removed for it.
+    completeness_incomplete: (result.completeness ?? []).filter(
+      (c) => c.verdict === "incomplete",
+    ).length,
+    degraded: result.degraded,
+  });
+  return result;
+}
+
+/**
+ * reviewOrchestratorSubStage is the review's orchestrator stage
+ * (BOOP-1377).
+ *
+ * With a plan, it adjudicates the packets' answers. Without one, the
+ * fail-open path ran: the skill dispatch's findings are already the
+ * review's, and the mechanical kill filter and the challenge pass are
+ * what judge them. There is nothing for the orchestrator to
+ * adjudicate, and it says so rather than pretending to.
+ */
+export async function reviewOrchestratorSubStage(
+  ctx: Ctx,
+  deps: Deps,
+  overrides: Overrides,
+  state: State,
+): Promise<void> {
+  const plan = state.plan;
+  if (!plan) {
+    deps.log("orchestrator", "the fallback dispatch ran; there are no packet answers to adjudicate", {
+      reason: state.planFallback?.reason ?? null,
+    });
+    return;
+  }
+  await orchestratorSubStage(ctx, deps, overrides, state, plan);
 }
 
 

@@ -599,6 +599,70 @@ export function inlineRenderedCanonicalIds(
 const SYNTH_TABLE_HEADER = "| ID | Tier | File : Line | Summary |";
 const SYNTH_TABLE_SEPARATOR = "|----|------|--------------|---------|";
 
+// --- the Review coverage section (BOOP-1379) -----------------------------
+//
+// The review publishes the coverage it claims: the units that ran, the
+// question each one answered, the ranges no unit read, and every
+// concern no unit could settle. The section is runner-owned — every
+// line is a fact the run computed, never a narrator claim — so it is
+// placed the way the other runner-owned sections are placed. Two gates
+// leave it alone: the inline-only placement check (github/comments.ts
+// reads this heading, so the writer and the exemption share one
+// spelling) and the summary lint (summary_lint.ts does the same).
+
+/**
+ * COVERAGE_HEADING is the coverage section's heading.
+ */
+export const COVERAGE_HEADING = "Review coverage";
+
+/**
+ * hasCoverageSection reports whether a summary already carries the
+ * coverage section.
+ */
+export function hasCoverageSection(summary: string): boolean {
+  const heading = `## ${COVERAGE_HEADING}`;
+  return (summary || "").split("\n").some((line) => line.trim() === heading);
+}
+
+/**
+ * beforeFirstHeading is the insertion point for a section the summary
+ * has no heading for yet: before ## Non-Issues, or before ## What this
+ * PR does well, or at the body's end. Both placement sites share this
+ * so the two rules cannot drift apart.
+ */
+function beforeFirstHeading(out: string[]): number {
+  const nonIssuesAt = out.findIndex((l) => /^##\s+Non-?Issues/i.test(l.trim()));
+  const doesWellAt = out.findIndex((l) =>
+    /^##\s+What this PR does well/i.test(l.trim()),
+  );
+  return nonIssuesAt >= 0 ? nonIssuesAt : doesWellAt >= 0 ? doesWellAt : out.length;
+}
+
+/**
+ * appendCoverageSection places the coverage section in a summary.
+ *
+ * The section is placed once: a summary that already carries the
+ * heading is returned unchanged, so a retried summary stage cannot
+ * stack two coverage sections.
+ *
+ * The contract slot is "before ## Non-Issues": the coverage report
+ * qualifies the findings, so it sits beside them. Without a
+ * Non-Issues heading it sits before "What this PR does well"; with
+ * neither, at the body's end.
+ */
+export function appendCoverageSection(
+  summary: string,
+  lines: readonly string[],
+): string {
+  if (!summary || lines.length === 0) return summary || "";
+  if (hasCoverageSection(summary)) return summary;
+  const out = summary.split("\n");
+  const at = beforeFirstHeading(out);
+  const needsBlank = at > 0 && (out[at - 1] ?? "").trim() !== "";
+  out.splice(at, 0, ...(needsBlank ? [""] : []), `## ${COVERAGE_HEADING}`, "", ...lines);
+  return out.join("\n");
+}
+
 // --- the Adjacent observations section (BOOP-361, ADR-RETRO-C-03) --------
 
 // AdjacentEntry is one finding the reconciler moved out of the Findings
@@ -942,11 +1006,7 @@ function placeAlsoFlaggedSection(
     out.splice(end, 0, "", ...alsoFlaggedRows(entries), ...alsoFlaggedPointer(hiddenCount));
     return;
   }
-  const nonIssuesAt = out.findIndex((l) => /^##\s+Non-?Issues/i.test(l.trim()));
-  const doesWellAt = out.findIndex((l) =>
-    /^##\s+What this PR does well/i.test(l.trim()),
-  );
-  const at = nonIssuesAt >= 0 ? nonIssuesAt : doesWellAt >= 0 ? doesWellAt : out.length;
+  const at = beforeFirstHeading(out);
   // One blank line before the heading; skip it when the line above the
   // insert point is already blank so two blanks never stack.
   const needsBlank = at > 0 && (out[at - 1] ?? "").trim() !== "";

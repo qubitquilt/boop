@@ -633,7 +633,6 @@ export async function runNarrateFixture(
     fs: { readFile: async () => "const a = 1;\nconst b = 2;\nconst c = 3;\n" },
   });
   const overrides = {
-    classify: async () => ({ type: "feature", confidence: "high" }),
     pickExperts: () => ["stub-expert"],
     runExperts: async () => findings,
     gather: (f: unknown[]) => f,
@@ -752,6 +751,121 @@ export async function runNarrateStage(
     state as never,
   );
   return state;
+}
+
+// --- BOOP-1377: the contract-centered review's plan path ---------------
+//
+// The plan path's fixture: a git seam that answers the scope's file
+// list and the plan's range read, the contract the survey names, the
+// concern bundle the assignment picks, and the overrides that take a
+// review through the survey, the assignment, the plan and the packets.
+//
+// The diff is the one hunk every fixture shares. Its header is what
+// the plan's range reader parses, and the file header is what names
+// the path.
+
+export const PLAN_DIFF = [
+  "diff --git a/src/billing.ts b/src/billing.ts",
+  "--- a/src/billing.ts",
+  "+++ b/src/billing.ts",
+  "@@ -1,1 +1,5 @@",
+  "+const summaries = [];",
+  "+for (const invoice of invoices) {",
+  "+  const items = await db.invoiceItem.findMany({});",
+  "+}",
+  "+return summaries;",
+  "",
+].join("\n");
+
+/** The contract the survey names. */
+export const PLAN_CARD = {
+  contract: "invoiceSummaries",
+  kind: "behavior" as const,
+  files: ["src/billing.ts"],
+  callers: [],
+  workflow: "billing",
+  change: "the summary is built per invoice",
+  ranges: [{ path: "src/billing.ts", start: 1, end: 5 }],
+};
+
+/** The concern bundle the assignment picks for the contract. */
+export const PLAN_ASSIGNMENT = {
+  contract: PLAN_CARD.contract,
+  kind: PLAN_CARD.kind,
+  bundles: ["performance"],
+  selected: "performance",
+  degraded: false,
+};
+
+/**
+ * The deps the plan path needs: a git seam that answers the scope's
+ * file list and the plan's range read.
+ */
+export function planPathDeps(overrides: Record<string, unknown> = {}) {
+  return recordingDeps({
+    execFile: async (cmd: string, args: string[]) => {
+      if (cmd !== "git") return { stdout: "", exitCode: 0 };
+      if (args.includes("--name-only")) {
+        return { stdout: "src/billing.ts\n", exitCode: 0 };
+      }
+      if (args.includes("--unified=0")) return { stdout: PLAN_DIFF, exitCode: 0 };
+      return { stdout: "", exitCode: 0 };
+    },
+    ...overrides,
+  });
+}
+
+/** The context the scope stage resolves for the plan path. */
+export function planPathCtx(overrides: Record<string, unknown> = {}): Ctx {
+  return {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    ...overrides,
+  } as unknown as Ctx;
+}
+
+/**
+ * The overrides that take a review through the plan path: the survey
+ * names the contract, the assignment picks the bundle, and the packets
+ * answer with the findings the caller supplies.
+ */
+export function planPathOverrides(
+  findings: unknown[] = [],
+  overrides: Record<string, unknown> = {},
+) {
+  return {
+    runContractSurvey: async () => ({
+      cards: [PLAN_CARD],
+      telemetry: null,
+      rejected: [],
+    }),
+    runBundleAssignment: async () => ({
+      assignments: [PLAN_ASSIGNMENT],
+      degraded: false,
+    }),
+    runPackets: async () => ({
+      packets: [
+        {
+          index: 0,
+          answer: {
+            findings,
+            verdict: findings.length > 0 ? ("concerns" as const) : ("clear" as const),
+            rangesRead: [{ path: "src/billing.ts", start: 1, end: 5 }],
+            unverified: [],
+            nonIssues: [],
+          },
+          malformed: false,
+          failed: false,
+          reason: "",
+          telemetry: null,
+        },
+      ],
+      findings,
+      failed: [],
+      telemetry: [],
+    }),
+    ...overrides,
+  };
 }
 
 // --- BOOP-300: chunked dispatch ---------------------------------------

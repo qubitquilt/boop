@@ -71,6 +71,17 @@ export type DecisionName =
   | "summary_attribution"
   // BOOP-371 — the stage-completion verdict. Default-off.
   | "stage_verdict"
+  // BOOP-1372 — the concern-bundle assignment. The plan asks the
+  // Decisions API which concern bundle each contract the survey
+  // named is reviewed under. The always-on bundle for the
+  // contract's kind is added on top of the answer, so the answer
+  // cannot drop a category the catalog marked mandatory.
+  | "bundle_assignment"
+  // BOOP-1376 — the packet completeness score. The plan asks the
+  // Decisions API whether each packet answered its question
+  // completely. A bad score earns one follow-up packet; it can never
+  // drop a finding.
+  | "packet_completeness"
   // BOOP-484 — the project-rule escalation severity and the
   // mined-rule promotion gate. Both default-off.
   | "rule_escalate"
@@ -179,6 +190,35 @@ export const DECISION_POLICY: Record<DecisionName, DecisionPolicy> = {
   // off, no request is issued and every stage keeps the verdict its
   // gate gave it.
   stage_verdict: { enabled: false, minConfidence: 0.5 },
+
+  // BOOP-1372: the concern-bundle assignment. It is on by default
+  // because it is a like-for-like sibling of `pr_type`: the same
+  // client, the same choice-question shape, the same fail-open
+  // posture (a failed request leaves every contract with its
+  // always-on bundle and the run continues). The plan carries no
+  // feature flag by decision — the epic's fail-open path is the
+  // dispatch that runs today — so the switch here is the ordinary
+  // per-decision knob, not a gate on the plan.
+  //
+  // The bar is `pr_type`'s: the answer is a routing decision, and a
+  // low-confidence one contributes no bundle while the always-on
+  // bundle still stands. Raising it on the recorded
+  // `decisions:bundle_assignment` rows, not on a hunch.
+  bundle_assignment: { enabled: true, minConfidence: 0.5 },
+
+  // BOOP-1376: the packet completeness score. It is on by default
+  // for the same reason `bundle_assignment` is: the score only exists
+  // on the plan path, so today's dispatch (no packets) is untouched,
+  // and the switch here is the ordinary per-decision knob rather than
+  // a gate on the plan.
+  //
+  // The bar is `bundle_assignment`'s. The polarity is inverted: the
+  // answer is the probability that the packet WAS complete, so a
+  // score below the bar is the one that escalates. The score's only
+  // power is to ask for one more pass, so the bar is the neutral one
+  // rather than a high one — a score the runner cannot read escalates
+  // nothing at all, and a low bar costs a follow-up, never a finding.
+  packet_completeness: { enabled: true, minConfidence: 0.5 },
 
   // BOOP-484: both gate something the pipeline did not ask before,
   // so both ship dark, and both sit at a high bar. A wrong

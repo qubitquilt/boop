@@ -1,0 +1,28 @@
+{
+  "pr": {
+    "repo": "https://github.com/brianc/node-postgres",
+    "pr_number": 3650,
+    "base": "c6028a875f953eff9e8e403622b0aac127d1b4a6",
+    "head": "b922f0ddfa3914cc7b05387cd12fc606bc658dc4"
+  },
+  "agent": "boop",
+  "findings": [
+    {
+      "file": "packages/pg/lib/client.js",
+      "start_line": 728,
+      "end_line": 728,
+      "message": "When `query_timeout` expires, the timeout handler calls the saved callback directly, so subscribers receive no traced error or completion event. Could the timeout path complete through this traced callback?",
+      "producer": "boop"
+    },
+    {
+      "file": "packages/pg-pool/index.js",
+      "start_line": 422,
+      "end_line": 422,
+      "message": "A subscriber that throws here can stop `_release` before it returns or removes the client, leaving the pool short a client. Could diagnostic subscriber errors be prevented from interrupting pool cleanup?",
+      "producer": "boop"
+    }
+  ],
+  "usage": {
+    "time_in_ms": 269073
+  }
+}

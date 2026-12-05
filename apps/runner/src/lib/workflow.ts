@@ -82,9 +82,10 @@ import {
 } from "./workflow_macro_stages.ts";
 import {
   apiKeyGate,
+  assignmentSubStage,
   checkpointSubStage,
   ciArtifactSubStage,
-  classifySubStage,
+  planSubStage,
   structuralContextSubStage,
   learningsSubStage,
   obligationsSubStage,
@@ -93,9 +94,10 @@ import {
   rulesSubStage,
   scopeSubStage,
   selectSubStage,
+  surveySubStage,
   walkthroughSubStage,
 } from "./workflow_context_stages.ts";
-import { dispatchSubStage } from "./workflow_dispatch_stages.ts";
+import { reviewDispatchSubStage } from "./workflow_dispatch_stages.ts";
 import {
   adversarySubStage,
   adversaryTrapsSubStage,
@@ -105,6 +107,7 @@ import {
   preExistingGateSubStage,
   priorAdjudicationsSubStage,
   priorFindingsSubStage,
+  reviewOrchestratorSubStage,
 } from "./workflow_findings_stages.ts";
 import { narrateSubStage } from "./workflow_narrate_stages.ts";
 import {
@@ -320,9 +323,12 @@ type SubStageId =
   | "learnings"
   | "mined-rules"
   | "risk-areas"
-  | "classify"
   | "prior-adjudications"
-  | "dispatch"
+  | "survey"
+  | "assignment"
+  | "plan"
+  | "packet-dispatch"
+  | "orchestrator"
   | "gather"
   | "obligations"
   | "static-analysis"
@@ -373,9 +379,9 @@ export const STAGES: readonly Stage<MacroStageId>[] = [
     id: "sniff",
     statusStage: "review",
     description:
-      "Run the review sub-workflow. Today a single sub-stage (sniff-legacy) that calls the existing runNarrator; QUB-94 through QUB-96 expand it into classify / dispatch / gather / meta-review / narrate.",
+      "Run the review sub-workflow. The review is a plan: the survey names the contracts the change touches, the assignment picks a concern bundle per contract, the plan gives every changed range to exactly one packet, the packets answer their own questions, and the orchestrator adjudicates the answers. A plan that cannot be produced falls back to the chunk partition and the skill dispatch.",
     input: "ctx, state.providerApiKey, /work/repo",
-    output: "state.review (and state.findings, state.classification as the sub-stages land)",
+    output: "state.review (and state.findings, state.plan as the sub-stages land)",
     idempotent: false,
     retryable: true,
     failureMode: "closed",
@@ -603,23 +609,10 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     run: riskAreasSubStage,
   },
   {
-    id: "classify",
-    statusStage: null,
-    description:
-      "Identify the PR type (bug fix, feature, refactor, docs, test-only, infra) to drive the expert selection in dispatch.",
-    input: "ctx, state.providerApiKey, /work/repo",
-    output: "state.classification = { type, confidence }",
-    idempotent: false,
-    retryable: true,
-    failureMode: "forward",
-    gate: apiKeyGate,
-    run: classifySubStage,
-  },
-  {
     id: "prior-adjudications",
     statusStage: null,
     description:
-      "BOOP-68: classify the prior run's findings (fixed / still-open / not-verifiable) BEFORE the experts run — seeded from the local run index on a first review with a meta dir, fetched from the receiver's prior-findings endpoint on a re-review. The narrate stage's triage block reads the same state fields, so classifying once here feeds both consumers and the classification runs exactly once per run. The expert-facing block (priorAdjudicationsBlock) carries the prior run's original verdict text plus verified non-issue rows (kind: \"non-issue\") as \"already verified\"; the defect rows keep the narrator's triage and the classification POST unchanged. Fail-open: a failed lookup degrades to no prior context, never a failed review.",
+      "BOOP-68: classify the prior run's findings (fixed / still-open / not-verifiable) BEFORE the review runs — seeded from the local run index on a first review with a meta dir, fetched from the receiver's prior-findings endpoint on a re-review. The narrate stage's triage block reads the same state fields, so classifying once here feeds both consumers and the classification runs exactly once per run. The expert-facing block (priorAdjudicationsBlock) carries the prior run's original verdict text plus verified non-issue rows (kind: \"non-issue\") as \"already verified\"; the defect rows keep the narrator's triage and the classification POST unchanged. The fallback's expert panel reads the block (a packet reads its own scope, not the prior run's ledger). Fail-open: a failed lookup degrades to no prior context, never a failed review.",
     input:
       "ctx (reviewNumber, reviewId, prMetaDir, prHeadSha, dashboard URL/token)",
     output:
@@ -631,17 +624,72 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     run: priorAdjudicationsSubStage,
   },
   {
-    id: "dispatch",
+    id: "survey",
     statusStage: null,
     description:
-      "Pick the experts for this PR type and run them in parallel. Each expert is an independent OpenRouter SDK call with the lens file as system prompt and the walkthrough + diff as user message. The expert prompt reads the prior adjudications (ctx.priorAdjudicationsBlock, classified by the prior-adjudications stage) so a re-review cites settled ground instead of re-deriving it. A single expert failure rejects the whole dispatch; the workflow retry machinery re-attempts.",
-    input: "state.walkthrough, state.classification",
-    output: "state.findings = [Finding, ...]",
+      "BOOP-1371: the contract survey. One tool-enabled model call reads the diff and names the contracts the change touches: the contract, its kind, the files it lives in, its callers, the workflow it belongs to, and one line on what changed. The changed line ranges are the runner's, read from git, so a model cannot put a hallucinated line number in every packet's scope, and a card naming a file or symbol that is not in the clone is rejected before the review sees it. Fail-open: a survey that cannot be made leaves no cards, and the caller falls back.",
+    input:
+      "ctx, deps.execFile, repoDirFor(ctx, deps), state.providerApiKey, the run's review scope",
+    output: "state.contractCards, state.contractSurveyTelemetry",
+    idempotent: false,
+    retryable: true,
+    failureMode: "forward",
+    gate: apiKeyGate,
+    run: surveySubStage,
+  },
+  {
+    id: "assignment",
+    statusStage: null,
+    description:
+      "BOOP-1372: the concern-bundle assignment. One Decisions request carries one choice question per contract, over the bundles the catalog declares for that contract's kind. The always-on bundle for the kind is added on top of the model's answer, so the category the catalog marked mandatory cannot go unrun because the model was silent. Fail-open: a failed request, a missing answer, and an answer naming a bundle outside the catalog all leave every contract with its always-on bundle.",
+    input: "state.contractCards, ctx.decisionModel, deps.env",
+    output: "state.contractAssignments",
     idempotent: false,
     retryable: true,
     failureMode: "forward",
     gate: openGate,
-    run: dispatchSubStage,
+    run: assignmentSubStage,
+  },
+  {
+    id: "plan",
+    statusStage: null,
+    description:
+      "BOOP-1373: the plan. A mechanical stage that gives every changed range to exactly one packet and groups the contracts by their concern bundle, so the coverage is set equality over the ranges rather than a judgment. A range no card owns, and a plan that needs more packets than the tier's ceiling buys, both reject the plan rather than dispatch a partial review. Fail-open: the run falls back to the chunk partition and the skill dispatch, and the summary says the fallback ran.",
+    input:
+      "ctx (scope, skill quota, tier), repoDirFor(ctx, deps), state.contractCards, state.contractAssignments",
+    output: "state.plan (and state.planFallback when there is no plan)",
+    idempotent: true,
+    retryable: false,
+    failureMode: "forward",
+    gate: openGate,
+    run: planSubStage,
+  },
+  {
+    id: "packet-dispatch",
+    statusStage: null,
+    description:
+      "BOOP-1374: the packet dispatch. Each packet reads its own changed ranges and answers its own concern bundle's question, with the diff tool scoped to those ranges so a packet cannot read the rest of the change set. The dispatch reuses the expert pool unchanged: the bounded pool, the crash-resume snapshot, the budget-aware per-call ceiling and the telemetry all carry over, and there is no second pool. A packet that cannot be parsed leaves one less contribution and an explicit reason. Without a plan this stage runs the fail-open path instead: the chunk partition and today's skill dispatch.",
+    input: "state.plan, state.contractCards, ctx (walkthrough, rule bindings)",
+    output:
+      "state.findings, state.lensTelemetry, state.failedExperts, state.packetResults",
+    idempotent: false,
+    retryable: true,
+    failureMode: "forward",
+    gate: openGate,
+    run: reviewDispatchSubStage,
+  },
+  {
+    id: "orchestrator",
+    statusStage: null,
+    description:
+      "BOOP-1375: the answer orchestrator. One call takes the plan and every packet's answer and returns the review's decisions: the deduped findings, the inline set, the summary set, the dropped set (each drop with a reason), the bounded follow-up packets, and the contracts no packet answered. The asymmetry governs: a finding the orchestrator could not judge is kept, and every drop carries a reason. The mechanical kill filter still runs afterwards and gates the findings exactly as it gates the expert panel's.",
+    input: "state.plan, state.packetResults",
+    output: "state.orchestrator, state.findings",
+    idempotent: false,
+    retryable: true,
+    failureMode: "forward",
+    gate: openGate,
+    run: reviewOrchestratorSubStage,
   },
   {
     id: "gather",
@@ -780,7 +828,7 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     id: "narrate",
     statusStage: null,
     description:
-      "Produce the cohesive summary + inline-comment set from the (possibly re-reviewed) findings. The output shape is identical to the single-LLM-call path so the downstream summary + inlines stages are unaffected. BOOP-361: the reconciliation pass receives the scope's changed-file set (ctx.scope.changedFiles) and moves any finding whose path sits outside it out of the Findings table into the tier-less Adjacent observations section, so tiering never outranks relevance.",
+      "Produce the cohesive summary + inline-comment set from the (possibly re-reviewed) findings. The output shape is identical to the single-LLM-call path so the downstream summary + inlines stages are unaffected. BOOP-361: the reconciliation pass receives the scope's changed-file set (ctx.scope.changedFiles) and moves any finding whose path sits outside it out of the Findings table into the tier-less Adjacent observations section, so tiering never outranks relevance. BOOP-1379: the stage also computes the run's coverage report once (the units that ran, the changed ranges no unit read, the concerns no unit could settle) and rides it on the prompt as a coverage gap; the summary stage publishes it as the runner-owned Review coverage section.",
     input: "state.findings, ctx, /work/repo",
     output: "state.review = { summary, inlineComments, confidence, telemetry }",
     idempotent: false,

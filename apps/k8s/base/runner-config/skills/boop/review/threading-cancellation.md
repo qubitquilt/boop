@@ -3,6 +3,7 @@ name: threading-cancellation
 description: Audits async/threading-shaped APIs for unbounded waits, blocking shutdown, missing cancellation, thread leaks, and races on shared state.
 effort: 3
 bucket: correctness
+question_kind: failure
 version: "1.0"
 ---
 

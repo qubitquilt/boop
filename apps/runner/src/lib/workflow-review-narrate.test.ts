@@ -64,7 +64,6 @@ test("QUB-130: narrate uses placeholder when findings is empty and no override i
     { ...fakeCtx },
     deps,
     {
-      classify: async () => ({ type: "feature", confidence: "high" }),
     },
     state,
   );
@@ -74,7 +73,9 @@ test("QUB-130: narrate uses placeholder when findings is empty and no override i
   // gate (heading + ≥ 200 bytes + no refusal patterns).
   assert.match(state.review.summary, /## TL;DR/);
   assert.match(state.review.summary, /## Findings/);
-  assert.equal(state.review.confidence, "high");
+  // The run took the fallback path here (the survey is not stubbed),
+  // so the routing was guessed and the confidence is capped.
+  assert.equal(state.review.confidence, "medium");
   assert.equal(state.review.inlineComments.length, 0);
   // The placeholder telemetry stamps stepCount: 0 so the
   // dashboard can distinguish a placeholder review from a
@@ -113,7 +114,6 @@ test("QUB-130: narrate uses placeholder even when walkthrough is real but findin
     { ...fakeCtx },
     deps,
     {
-      classify: async () => ({ type: "bug-fix", confidence: "high" }),
       // Override generateWalkthrough so the walkthrough
       // sub-stage does not overwrite state.walkthrough with
       // the real-LLM placeholder. The workflow reads
@@ -142,7 +142,11 @@ test("QUB-130: narrate uses placeholder even when walkthrough is real but findin
 
 // --- BOOP-342: degraded routing is visible, empty dispatch is not a pass ---
 
-test("BOOP-342: a degraded classification adds a visible footer to the summary", async () => {
+test("BOOP-342: a fallback review states that the routing was guessed", async () => {
+  // The plan could not be produced, so the review ran the tier
+  // default panel. The run must say so: the posted summary carries
+  // the fallback note, and the derived signal is "medium" rather than
+  // the placeholder's "high".
   const deps = recordingDeps();
   const state = {
     passed: [],
@@ -157,18 +161,14 @@ test("BOOP-342: a degraded classification adds a visible footer to the summary",
     { ...fakeCtx },
     deps,
     {
-      classify: async () => ({ type: "unknown", confidence: "low", degraded: true }),
-      // Stub the experts: the point here is the footer, not a
+      // Stub the experts: the point here is the fallback, not a
       // real LLM dispatch.
       runExperts: async () => ({ findings: [], lensTelemetry: [], failed: [] }),
     },
     state,
   );
-  assert.match(
-    state.review.summary,
-    /Classification was unavailable for this run/,
-    "the posted summary must state that routing was unavailable",
-  );
+  assert.ok(state.planFallback, "the run recorded the fallback");
+  assert.equal(state.classifierDegraded, true, "the routing was guessed");
   // A degraded routing is partial coverage, so the derived signal is
   // "medium" rather than the placeholder's "high".
   assert.equal(state.review.confidence, "medium");
@@ -189,7 +189,6 @@ test("BOOP-342: an empty dispatch posts the partial-failure narrative, not a cle
     { ...fakeCtx },
     deps,
     {
-      classify: async () => ({ type: "feature", confidence: "high" }),
       // No skill can be dispatched.
       pickExperts: () => [],
     },
@@ -232,7 +231,6 @@ test("QUB-130: overrides.runNarrator wins over the placeholder when findings is 
     { ...fakeCtx },
     deps,
     {
-      classify: async () => ({ type: "feature", confidence: "high" }),
       runNarrator: async () => {
         skillCalled = true;
         return fakeReview();
@@ -262,7 +260,6 @@ test("QUB-130: overrides.narrate wins over the placeholder when findings is empt
     { ...fakeCtx },
     deps,
     {
-      classify: async () => ({ type: "feature", confidence: "high" }),
       narrate: async () => ({
         summary: "## TL;DR\nnarrate override",
         inlineComments: [],
@@ -307,7 +304,6 @@ test("QUB-130: when findings is non-empty, the LLM is called (no placeholder)", 
     { ...fakeCtx },
     deps,
     {
-      classify: async () => ({ type: "feature", confidence: "high" }),
       // The narrate sub-stage reads runNarrator off
       // overrides, not off deps. The recordingDeps-level
       // override is the no-op for the sub-stage's read path.
@@ -390,7 +386,6 @@ test("Q3 2026: narrate synthesises a partial-failure review when defaultRunNarra
     ctx,
     deps,
     {
-      classify: async () => ({ type: "feature", confidence: "high" }),
       pickExperts: () => ["error-handling"],
       runExperts: async () => ({ findings, lensTelemetry: [], failed: [] }),
       // NO runNarrator override. NO narrate override.
@@ -472,7 +467,6 @@ test("Q3 2026: narrate's partial-failure synthesis projects findings with path:l
     ctx,
     deps,
     {
-      classify: async () => ({ type: "feature", confidence: "high" }),
       pickExperts: () => ["error-handling"],
       runExperts: async () => ({ findings, lensTelemetry: [], failed: [] }),
     },
@@ -510,7 +504,6 @@ test("Q3 2026: narrate's existing override path is unchanged when runNarrator is
     { ...fakeCtx },
     deps,
     {
-      classify: async () => ({ type: "feature", confidence: "high" }),
       pickExperts: () => ["x"],
       runExperts: async () => ({ findings: [], lensTelemetry: [], failed: [] }),
       runNarrator: async () => ({
@@ -564,7 +557,6 @@ test("ste-lint-mechanical sub-stage records the lint report + drift count", asyn
     },
   };
   await runSubWorkflow(REVIEW_SUB_STAGES, ctx, deps, {
-    classify: async () => ({ type: "unknown", confidence: "low" }),
     narrate: async () => state.review,
   }, state);
   // Both new sub-stages passed in order.
@@ -600,7 +592,6 @@ test("ste-lint-polisher sub-stage uses overrides.runSteLint when provided", asyn
     },
   };
   await runSubWorkflow(REVIEW_SUB_STAGES, ctx, deps, {
-    classify: async () => ({ type: "unknown", confidence: "low" }),
     narrate: async () => state.review,
     runSteLint: async (review) => {
       runSteLintCalled = true;
@@ -648,7 +639,6 @@ test("ste-lint-polisher sub-stage passes silently when ctx.steLintEnabled is fal
     },
   };
   await runSubWorkflow(REVIEW_SUB_STAGES, ctx, deps, {
-    classify: async () => ({ type: "unknown", confidence: "low" }),
     narrate: async () => state.review,
     runSteLint: async (review) => {
       runSteLintCalled = true;
@@ -697,7 +687,6 @@ test("ste-lint-mechanical sub-stage records zero drift on a clean review", async
     },
   };
   await runSubWorkflow(REVIEW_SUB_STAGES, ctx, deps, {
-    classify: async () => ({ type: "unknown", confidence: "low" }),
     narrate: async () => state.review,
   }, state);
   assert.equal(state.steDriftCount, 0, "clean review must produce zero drift");

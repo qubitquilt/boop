@@ -1,0 +1,16 @@
+{
+  "run": "bench-eval-20261204-004402",
+  "comment": "Evidence-integrity fingerprint for run bench-eval-20261204-004402, built by benchmark/analysis/build_fingerprint.py. Every aggregate value below is QUOTED from that run's scoring/results.json (never re-derived), and changed_files_sha256 pins the exact changed_files.json this analysis derives from.",
+  "aggregates": {
+    "pr_count": 25,
+    "candidate_count": 135,
+    "matched_count": 32,
+    "matched_tp_count": 22,
+    "novel_tp_count": 67,
+    "novel_fp_count": 36,
+    "golden_tp_count": 352,
+    "golden_covered_count": 37
+  },
+  "micro_grounded_recall": 0.10511363636363637,
+  "changed_files_sha256": "e572fabe0988789ff9863351ad7d669cd627bbf683438d0dcacca557a3a9415e"
+}

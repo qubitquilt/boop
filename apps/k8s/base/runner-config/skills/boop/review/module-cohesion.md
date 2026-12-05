@@ -3,6 +3,7 @@ name: module-cohesion
 description: Checks that the functions in a changed file or class relate to one purpose, and watches for growing grab-bag modules.
 effort: 1
 bucket: pattern
+question_kind: maintainability
 version: "1.0"
 ---
 

@@ -286,6 +286,31 @@ render unlinked. The body never carries the in-cluster dashboard URL.
 The body is trimmed to 65 KB (GitHub's hard cap on issue comments) by
 appending `…(truncated)` if needed.
 
+### The Review coverage section
+
+The runner adds one runner-owned section to the summary body: the
+coverage the review claims (BOOP-1379). It is not model output — every
+line is a fact the run computed — and it lands between the findings and
+the Non-Issues block.
+
+It names four things:
+
+- the units that ran, and the question each one answered;
+- the changed ranges no unit read;
+- every concern no unit could settle;
+- whether the plan fell back. A review whose plan fell back says so
+  here, so the report never implies the plan covered the change.
+
+The changed ranges are the ones git reports: a pure deletion or a
+deleted file contributes no range, so those lines are in nobody's
+scope. The section says so rather than letting the reader assume a
+coverage the plan cannot prove.
+
+The section is exempt from the inline-only placement check and from
+the summary lint, like the `Also flagged (not inlined)` section: its
+ranges are scope statements, not references to a finding's anchor, and
+its wording is the runner's, not the narrator's.
+
 ## Inline comments
 
 Posted by the runner. Each line of the model's `INLINE COMMENTS` block

@@ -52,20 +52,23 @@ import {
   seedLearningsFile,
   truncateAtLineBoundary,
 } from "./learnings.ts";
-import {
-  capDepth,
-  isRiskyPath,
-  selectReviewDepth,
-} from "./review_depth.ts";
-import { defaultClassify } from "./classify.ts";
 import { untrustedDelimiters } from "./prompt_parts.ts";
 import { withStreamSink } from "./streams.ts";
+import { changedLineRanges } from "./git.ts";
+import {
+  runContractSurvey as defaultRunContractSurvey,
+} from "./contract_survey.ts";
+import {
+  alwaysOnAssignment,
+  runBundleAssignment as defaultRunBundleAssignment,
+  type AssignmentResult,
+} from "./bundle_assignment.ts";
+import { eligibleBundleCount } from "./experts/registry.ts";
 import {
   FLAG_CODE_GRAPH,
   FLAG_LANGUAGE_RULES,
   FLAG_LEARNINGS,
   FLAG_OBLIGATIONS,
-  FLAG_REVIEW_DEPTH,
   isEnabled,
 } from "./flags.ts";
 import type {
@@ -73,8 +76,11 @@ import type {
   Deps,
   GateResult,
   Overrides,
+  PlanResult,
   State,
 } from "../types.ts";
+import { partitionRanges, resolveCeiling } from "./range_partition.ts";
+import type { ChangedLineRange } from "./git.ts";
 
 const TAG_CI_ARTIFACT = "ci-artifact";
 const TAG_PR_NARRATIVE = "pr-narrative";
@@ -635,8 +641,6 @@ export async function prNarrativeSubStage(ctx: Ctx, deps: Deps, _overrides: Over
   await authorOrAmendLocalNarrative(ctx, deps, state, metaDir, prior);
 }
 
-
-
 /**
  * attachSharedUntrustedBlocks renders the walkthrough stage's three
  * untrusted blocks against ONE delimiter pair and attaches them to
@@ -725,6 +729,326 @@ export async function walkthroughSubStage(ctx: Ctx, deps: Deps, overrides: Overr
     chars: (walkthrough || "").length,
     isPlaceholder: startsWithPlaceholderSentinel(walkthrough),
     changedPaths: changedPaths.length,
+  });
+}
+
+// --- contract survey sub-stage (BOOP-1371) ---------------------------
+//
+// A packet is scoped to a contract, so something has to name the
+// contracts a change touches. This stage is that something: one
+// tool-enabled model call that reads the diff and returns contract
+// cards.
+//
+// The stage is NOT on the review's path yet. It is not in the
+// compiled stage table (workflow.ts) and not in the workflow
+// definition (workflows/pr-review.yaml), because the table is the
+// executor registry: a stage in it runs on every review, and this
+// stage costs a model call. The cutover (#1377) puts it there.
+//
+// Until then the stage is here, beside the other sub-stage bodies, so
+// it exists and is testable: its own test drives it directly.
+//
+// Fail-open by contract. A survey that cannot be made, a reply that
+// cannot be parsed, and a card whose references do not resolve all
+// leave the caller with no cards. The caller falls back; the run does
+// not fail.
+
+export async function surveySubStage(
+  ctx: Ctx,
+  deps: Deps,
+  overrides: Overrides,
+  state: State,
+): Promise<void> {
+  const repoDir = repoDirFor(ctx, deps);
+  // The same scope every other consumer reads, resolved through the
+  // same memoized resolver: a stage that derived a range of its own
+  // would survey a different diff than the review.
+  const scope = await scopeForRun(ctx, scopeDepsFrom(deps, ctx));
+  if (!repoDir || !scope) {
+    deps.log("survey", "no review scope; the survey produced no cards", {});
+    state.contractCards = [];
+    state.contractSurveyTelemetry = null;
+    return;
+  }
+  // The changed line ranges are the runner's answer to "which lines
+  // changed", read from git over the scope's range.
+  const ranges = await changedLineRanges(deps.execFile, repoDir, scope.range);
+  // Fail-soft: changedLineRanges returns an empty map on any git
+  // failure, which looks like a diff with no hunks. Log a note when
+  // the map is empty so an operator can tell the two apart: if the
+  // scope lists changed files but ranges are empty, git likely failed
+  // (and the survey's cards will own no ranges).
+  if (ranges.size === 0) {
+    const hasChangedFiles = scope.changedFiles.length > 0;
+    deps.log("survey", "changed line ranges returned empty", {
+      hasChangedFiles,
+      range: scope.range,
+      ...(hasChangedFiles
+        ? { note: "git diff likely failed; cards will own no ranges" }
+        : {}),
+    });
+  }
+  const gen = overrides.runContractSurvey || defaultRunContractSurvey;
+  let result;
+  try {
+    result = await gen(ctx, deps, {
+      changedFiles: scope.changedFiles,
+      ranges,
+    });
+  } catch (err) {
+    // Fail-open: the survey is an enhancement, never a gate. The
+    // reason is logged so an operator can tell an empty survey from
+    // a survey that never ran.
+    deps.errlog("survey", "the survey failed; no cards", {
+      err: String(err instanceof Error ? err.message : err),
+    });
+    state.contractCards = [];
+    state.contractSurveyTelemetry = null;
+    return;
+  }
+  state.contractCards = result.cards;
+  state.contractSurveyTelemetry = result.telemetry;
+  deps.log("survey", "the survey named the contracts the change touches", {
+    cards: result.cards.length,
+    rejected: result.rejected.length,
+    ranges: ranges.size,
+  });
+}
+
+// --- bundle assignment sub-stage (BOOP-1372) ---------------------------
+//
+// The survey names the contracts; something has to decide which
+// concern each contract is reviewed under. This stage is that
+// something: one Decisions request carrying one choice question per
+// contract, over the bundle catalog.
+//
+// Like the survey, the stage is NOT on the review's path yet. It is
+// in neither the compiled stage table (workflow.ts) nor the workflow
+// definition (workflows/pr-review.yaml): a stage in that table runs
+// on every review, and this one costs a decision call. The cutover
+// (#1377) puts it there.
+//
+// Fail-open by contract, like the survey: a request that fails, an
+// answer that is missing, and an answer that names an unknown bundle
+// all leave the caller with a usable assignment. Every contract
+// keeps the always-on bundle its kind carries, so the category the
+// catalog marked mandatory cannot go unrun because the model was
+// silent.
+
+export async function assignmentSubStage(
+  ctx: Ctx,
+  deps: Deps,
+  overrides: Overrides,
+  state: State,
+): Promise<void> {
+  const cards = state.contractCards ?? [];
+  if (cards.length === 0) {
+    deps.log("assign", "no contract cards; there is nothing to assign", {});
+    state.contractAssignments = [];
+    return;
+  }
+  const gen = overrides.runBundleAssignment || defaultRunBundleAssignment;
+  let result: AssignmentResult;
+  try {
+    result = await gen(ctx, deps, cards);
+  } catch (err) {
+    // Fail-open: the assignment is an enhancement, never a gate. The
+    // always-on bundles stand alone.
+    deps.errlog("assign", "the assignment failed; the always-on bundles stand alone", {
+      err: String(err instanceof Error ? err.message : err),
+    });
+    state.contractAssignments = alwaysOnAssignment(cards);
+    return;
+  }
+  state.contractAssignments = result.assignments;
+  deps.log("assign", "the plan assigned a concern bundle to every contract", {
+    contracts: result.assignments.length,
+    degraded: result.degraded,
+  });
+}
+
+export async function rangePartitionSubStage(
+  ctx: Ctx,
+  deps: Deps,
+  overrides: Overrides,
+  state: State,
+): Promise<PlanResult> {
+  const repoDir = repoDirFor(ctx, deps);
+  if (!repoDir) {
+    deps.log("range-partition", "no repo directory; the partition produced no plan", {});
+    return {
+      ok: false,
+      plan: null,
+      reason: "the repository directory could not be resolved",
+    };
+  }
+
+  // Resolve the scope the way every other consumer does: through the
+  // same memoized resolver, so a run whose scope never landed in the
+  // context does not skip the partition while the resolver could still
+  // supply one.
+  const scope = await scopeForRun(ctx, scopeDepsFrom(deps, ctx));
+  if (!scope) {
+    deps.log("range-partition", "no review scope; the partition produced no plan", {});
+    return {
+      ok: false,
+      plan: null,
+      reason: "the review scope was not resolved",
+    };
+  }
+
+  // The changed line ranges are the runner's, read from git over the
+  // scope the run established.
+  const ranges = await changedLineRanges(
+    deps.execFile,
+    repoDir,
+    scope.range,
+    (err: unknown) => {
+      deps.errlog("range-partition", "the changed ranges could not be read", {
+        err: String(err instanceof Error ? err.message : err),
+      });
+    },
+  );
+  if (ranges.size === 0) {
+    deps.log("range-partition", "no changed ranges; the partition produced no plan", {});
+    return {
+      ok: false,
+      plan: null,
+      reason: "the change set carries no changed range",
+    };
+  }
+
+  const cards = state.contractCards ?? [];
+  if (cards.length === 0) {
+    deps.log("range-partition", "no contract cards; the partition produced no plan", {});
+    return {
+      ok: false,
+      plan: null,
+      reason: "the survey named no contract card",
+    };
+  }
+  const assignments = state.contractAssignments ?? [];
+
+  // The tier's packet ceiling. The Job's own value wins (the
+  // tenant's quota row is editable); the tier ladder is the
+  // fallback. A run with neither has no ceiling, and the partition
+  // rejects only on unassigned ranges. Null is passed through, not
+  // Infinity: `Plan.ceiling` reports "none given" as null, the same
+  // value a serialized plan carries.
+  const packetCeiling = resolveCeiling(ctx.skillQuota, ctx.skillsTier);
+
+  const result = partitionRanges({ ranges, cards, assignments }, packetCeiling);
+
+  deps.log("range-partition", "range partition complete", {
+    packets: result.plan?.packets.length ?? 0,
+    ok: result.ok,
+    reason: result.reason,
+  });
+  return result;
+}
+
+/**
+ * planSubStage builds the review's plan (BOOP-1377).
+ *
+ * The plan is the partition of the changed ranges into packets: every
+ * changed range belongs to exactly one packet, and the packets carry
+ * the contracts the survey named under the concern bundles the
+ * assignment chose.
+ *
+ * The stage is fail-open by plan, and it says which way it fell. A
+ * survey that named no contract, an assignment that could not be
+ * made, a tenant with no eligible concern bundle, and a partition
+ * that rejected the plan are four different facts, and each one is
+ * recorded so the dispatch stage can fall back and the summary can say
+ * why. The run is never blocked by the plan.
+ *
+ * The plan is the plan and nothing else. The review depth (BOOP-329)
+ * is not chosen here: the depth is a budget on the fallback's skill
+ * panel, and the dispatch stage that applies that budget is where
+ * the tier is picked.
+ */
+export async function planSubStage(
+  ctx: Ctx,
+  deps: Deps,
+  overrides: Overrides,
+  state: State,
+): Promise<void> {
+  const cards = state.contractCards;
+  if (!cards || cards.length === 0) {
+    recordPlanFallback(
+      deps,
+      state,
+      "survey",
+      cards
+        ? "the survey named no contract card"
+        : "the survey did not run, so no contract was named",
+    );
+    return;
+  }
+  const assignments = state.contractAssignments ?? [];
+  if (assignments.length === 0) {
+    recordPlanFallback(
+      deps,
+      state,
+      "assignment",
+      "the concern bundle assignment could not be made",
+    );
+    return;
+  }
+  // BOOP-1378: a tenant whose tier buys no concern bundle has no
+  // plan to build. The partition would hand every contract an empty
+  // primary bundle, and the packets would ask the generic question
+  // instead of a concern's — a review of the change with no concern
+  // behind it. The count is kind-aware: a menu that cannot serve any
+  // kind this change's contracts carry is the same dead end. The
+  // fallback runs instead: the chunk partition and the skill dispatch,
+  // and the summary says why.
+  if (eligibleBundleCount(cards.map((card) => card.kind)) === 0) {
+    recordPlanFallback(
+      deps,
+      state,
+      "assignment",
+      "the tenant has no eligible concern bundle",
+    );
+    return;
+  }
+  const result = await rangePartitionSubStage(ctx, deps, overrides, state);
+  if (!result.ok || !result.plan) {
+    recordPlanFallback(
+      deps,
+      state,
+      "plan",
+      result.reason || "the partition produced no plan",
+    );
+    return;
+  }
+  state.plan = result.plan;
+  deps.log("plan", "every changed range belongs to exactly one packet", {
+    packets: result.plan.packets.length,
+    changed_ranges: result.plan.coverage.changedRanges,
+    assigned_ranges: result.plan.coverage.assignedRanges,
+    complete: result.plan.coverage.complete,
+  });
+}
+
+/**
+ * recordPlanFallback writes the fail-open record.
+ *
+ * The reason is the whole record: the summary states it, so a reader
+ * learns which step degraded the review rather than only that it
+ * did.
+ */
+function recordPlanFallback(
+  deps: Deps,
+  state: State,
+  stage: "survey" | "assignment" | "plan",
+  reason: string,
+): void {
+  state.plan = undefined;
+  state.planFallback = { stage, reason };
+  deps.log("plan", "no plan; the review falls back to the chunk partition", {
+    stage,
+    reason,
   });
 }
 
@@ -929,160 +1253,6 @@ export async function learningsSubStage(
     bytes: Buffer.byteLength(body),
     revision: doc?.revision ?? 0,
     blockBytes: Buffer.byteLength(block),
-  });
-}
-
-/**
- * selectReviewDepthForRun picks the depth tier the run is reviewed
- * at (BOOP-329).
- *
- * The signals are the size of the change set and whether it
- * touches a risky path. The tier the plan buys caps the choice:
- * a plan that buys Base never runs an Apex review.
- *
- * Fail-soft: with the flag off, or with nothing to measure, the
- * run carries no tier and the dispatch panel is unchanged.
- */
-function selectReviewDepthForRun(ctx: Ctx, deps: Deps, state: State): void {
-  if (!isEnabled(ctx.featureFlags ?? {}, FLAG_REVIEW_DEPTH)) return;
-  const draft = state.runStatsDraft ?? {};
-  // The risk floor reads every changed file, not only the ones the
-  // selector kept: a migration or a key file is often excluded
-  // from the review, and it is exactly the file that must raise
-  // the floor.
-  const changedPaths = (state.selection?.decisions ?? []).map((d) => d.path);
-  // The raw figures, not a coalesced zero: a measurement that was
-  // never taken must not read as a small change set.
-  const files = draft.diffFiles;
-  const insertions = draft.diffInsertions;
-  const deletions = draft.diffDeletions;
-  // A tier is a decision about a change set somebody measured. A
-  // half-measured change set has no size to act on, and an
-  // unmeasured diff is not a small diff: it would be pinned at the
-  // shallowest tier and its panel cut to two lenses.
-  if (files === undefined || insertions === undefined || deletions === undefined) {
-    deps.log("classify", "review depth not selected: the change set was not measured", {
-      files: files ?? null,
-      changed_lines:
-        insertions === undefined || deletions === undefined
-          ? null
-          : insertions + deletions,
-      paths: changedPaths.length,
-    });
-    return;
-  }
-  const changedLines = insertions + deletions;
-  if (files === 0 && changedLines === 0) {
-    deps.log("classify", "review depth not selected: the diff is empty", {
-      files,
-      changed_lines: changedLines,
-      paths: changedPaths.length,
-    });
-    return;
-  }
-  // The changed paths are a separate matter. When the selector
-  // soft-failed, the size is still measured — the diff shape came
-  // from the fetch stage — so the tier is chosen from the size.
-  // The risk floor cannot be evaluated without the paths, and a
-  // floor that might have raised the tier must not quietly narrow
-  // the panel: the tier is recorded, but the panel budget is not
-  // applied. The reason says so.
-  const pathsKnown = changedPaths.length > 0;
-  const riskyPath = pathsKnown ? changedPaths.find((p) => isRiskyPath(p)) : undefined;
-  const choice = selectReviewDepth({ files, changedLines, risky: Boolean(riskyPath) });
-  const depth = capDepth(choice.depth, ctx.reviewMaxDepth);
-  const sizeReason = pathsKnown
-    ? choice.reason
-    : `${choice.reason}; the changed paths are unknown, so the risk floor did not apply`;
-  const reason =
-    depth === choice.depth
-      ? sizeReason
-      : `${sizeReason}; capped at ${depth} by the tenant's plan`;
-  state.reviewDepth = { depth, reason, panelNarrowed: pathsKnown };
-  state.runStatsDraft = { ...(state.runStatsDraft ?? {}), reviewDepth: depth };
-  deps.log("classify", "review depth selected", {
-    depth,
-    files,
-    changed_lines: changedLines,
-    risky_path: riskyPath ?? null,
-    paths_known: pathsKnown,
-    reason,
-  });
-}
-
-
-
-export async function classifySubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
-  // BOOP-329: the depth tier for this run. It is chosen here,
-  // before the classification, because the signals are the size
-  // of the change set and the paths it touches — not the PR
-  // type. It sits above the narrative short-circuit so both
-  // paths carry a tier.
-  selectReviewDepthForRun(ctx, deps, state);
-  // BOOP-PR-META short-circuit: when the narrative is fresh
-  // (authored against the current head SHA) and already carries
-  // a classification, reuse it. Classification is a routing
-  // decision that only changes when the code does; re-running it
-  // per re-review would burn an LLM call and risk flipping the
-  // expert panel between reviews of identical code. "Classify
-  // only once" per head SHA.
-  const narrative = state.prNarrative;
-  // BOOP-456: the short-circuit key is a USABLE carried
-  // classification, not a truthy one. A string-typed (or
-  // field-missing) carried value must not be trusted as the
-  // routing decision — it falls through to the fresh classify
-  // below, which sets state.classification and the degraded
-  // flag from its own honest result.
-  const carried = usableClassification(narrative?.classification);
-  if (narrative && carried && narrative.authoredAgainstSha === ctx.prHeadSha) {
-    state.classification = carried;
-    state.classifierDegraded =
-      carried.degraded === true ||
-      carried.type === "unknown" ||
-      carried.confidence === "low";
-    deps.log("classify", "reused classification from narrative", {
-      type: carried.type,
-      confidence: carried.confidence,
-      degraded: state.classifierDegraded,
-    });
-    return;
-  }
-  const classifyFn = overrides.classify || defaultClassify;
-  // BOOP-65: classify's SDK call streams to streams/<runId>/classify/.
-  const classification = await classifyFn(ctx, withStreamSink(deps, "classify"));
-  state.classification = classification;
-  // Persist the classification into the narrative's frontmatter
-  // when the narrative predates it (authored earlier this run,
-  // a legacy narrative, or BOOP-456: a carried value that was
-  // unusable and has just been replaced). Next review at this
-  // head short-circuits off the stored value.
-  if (narrative && !carried && ctx.prMetaDir) {
-    narrative.classification = classification;
-    try {
-      await writeNarrative(ctx.prMetaDir, narrative);
-    } catch (err) {
-      deps.log("classify", "narrative classification write-back failed (non-fatal)", {
-        err: String(err instanceof Error ? err.message : err),
-      });
-    }
-  }
-  // Degraded-coverage flag: a low-confidence classification
-  // means the dispatch ran the light fallback panel (the
-  // unknown-type default pool — the two cheapest lenses).
-  // The narrate sub-stage reads this to add a coverage gap, and the
-  // merge signal reads it as partial coverage, so a review that
-  // never saw the deep lens never reads as a confident approval
-  // (extension of the QUB-1 contract from failed experts to a
-  // failed classifier).
-  state.classifierDegraded =
-    classification.degraded === true ||
-    classification.type === "unknown" ||
-    classification.confidence === "low";
-  deps.log("classify", "classified PR", {
-    type: classification.type,
-    confidence: classification.confidence,
-    ranked: classification.ranked ?? null,
-    degraded: state.classifierDegraded,
   });
 }
 

@@ -98,6 +98,7 @@ export type BenchArgs = {
   set: keyof typeof CORPUS_FILES;
   prIndices: number[];
   out: string | null;
+  usageOut: string | null;
   model: string | null;
   concurrency: number;
   force: boolean;
@@ -110,6 +111,7 @@ export function parseBenchArgs(argv: string[]): BenchArgs {
     set: "test",
     prIndices: [],
     out: null,
+    usageOut: null,
     model: null,
     concurrency: 1,
     force: false,
@@ -124,6 +126,8 @@ export function parseBenchArgs(argv: string[]): BenchArgs {
       args.force = true;
     } else if (a === "--out") {
       args.out = argv[++i] || null;
+    } else if (a === "--usage-out") {
+      args.usageOut = argv[++i] || null;
     } else if (a === "--model") {
       args.model = argv[++i] || null;
     } else if (a === "--replay") {
@@ -204,6 +208,15 @@ export type BenchLoopPaths = {
   workDir: string;
   skillsMount: string;
   outDir: string;
+  /**
+   * Where the run's cost accounting is written: one file per pull
+   * request, named after the findings file it belongs to. It is a
+   * SIBLING of the findings directory, never a subdirectory of it: the
+   * judge reads every `.json` under the candidate directory as a
+   * candidate file, so an accounting file inside it would be scored as
+   * a malformed candidate.
+   */
+  usageDir: string;
 };
 
 /** The loop's directory layout under $BOOP_HOME (or an explicit --out). */
@@ -214,16 +227,18 @@ export function benchLoopPaths(
   home: string = boopHome(env),
 ): BenchLoopPaths {
   const bench = path.join(home, "bench");
+  const outDir = out
+    ? out.startsWith("~/")
+      ? path.join(home, out.slice(2))
+      : out
+    : path.join(bench, "findings", runStamp);
   return {
     corpusDir: path.join(bench, "corpus"),
     reposDir: path.join(bench, "repos"),
     workDir: path.join(bench, "work"),
     skillsMount: path.join(bench, "skills-mnt"),
-    outDir: out
-      ? out.startsWith("~/")
-        ? path.join(home, out.slice(2))
-        : out
-      : path.join(bench, "findings", runStamp),
+    outDir,
+    usageDir: `${outDir}-usage`,
   };
 }
 
@@ -241,6 +256,7 @@ export function buildBenchEnvForEntry(args: {
   skillsMount: string;
   model: string | null;
   baseEnv: NodeJS.ProcessEnv;
+  usageDir?: string | null;
 }): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...args.baseEnv };
   env.RB_NWO = args.entry.nwo;
@@ -252,6 +268,9 @@ export function buildBenchEnvForEntry(args: {
   env.RB_REPO = args.worktreeDir;
   env.RB_PR_JSON = args.prJsonPath;
   env.BOOP_CONFIG_SRC = args.skillsMount;
+  // The run's cost accounting: the model calls and the tokens, one
+  // file per pull request beside the findings directory.
+  if (args.usageDir) env.BOOP_BENCH_USAGE_DIR = args.usageDir;
   // The adapter's default key path is one fixed file in the OS temp
   // dir; concurrent runs staging the same file would race a 0400
   // rewrite against a reader. One file per pull request removes the
@@ -494,7 +513,7 @@ export async function spawnAdapter(
 
 export type BenchRunPaths = Pick<
   BenchLoopPaths,
-  "reposDir" | "workDir" | "outDir" | "skillsMount"
+  "reposDir" | "workDir" | "outDir" | "skillsMount" | "usageDir"
 >;
 
 /** The store-mutating git steps, injectable so the composition is testable. */
@@ -617,6 +636,7 @@ export async function runBenchEntries(options: BenchRunOptions): Promise<BenchRu
         skillsMount: paths.skillsMount,
         model: options.model,
         baseEnv: options.baseEnv,
+        usageDir: paths.usageDir,
       });
       let adapterScript = options.adapterScriptPath;
       if (options.replayDir) {
@@ -678,6 +698,12 @@ Options:
   --pr <index>       run one 0-based entry of the set (repeatable)
   --out <dir>        findings directory (default:
                      $BOOP_HOME/bench/findings/<run stamp> — fresh per run)
+  --usage-out <dir>  the run's cost accounting: one file per pull
+                     request (model calls, tokens, cost). Default:
+                     <out>-usage, a sibling of the findings directory —
+                     never inside it, because the judge reads every
+                     .json under the candidate directory as a candidate
+                     file
   --model <id>       OpenRouter model for this run (becomes RB_CONFIG_MODEL)
   --concurrency <n>  run up to <n> pull requests at once (default: 1). Each
                      runs in its own process; git against a repository's
@@ -727,6 +753,7 @@ async function main() {
   const now = new Date();
   const runStamp = formatUtcRunStamp(now);
   const paths = benchLoopPaths(process.env, args.out, runStamp);
+  if (args.usageOut) paths.usageDir = args.usageOut;
   const corpusHead = await ensureCorpus(paths.corpusDir);
   const corpusFile = path.join(paths.corpusDir, CORPUS_FILES[args.set]);
   const entries = dedupeEntries(
@@ -745,6 +772,7 @@ async function main() {
   console.log(`[bench] emission: ${process.env.BOOP_BENCH_EMISSION || "full (adapter default)"}`);
   console.log(`[bench] workers:  ${args.concurrency}`);
   console.log(`[bench] findings: ${paths.outDir}`);
+  console.log(`[bench] usage:    ${paths.usageDir}`);
   console.log("");
 
   // One staged skill mount for the whole run; the adapter points
@@ -756,6 +784,7 @@ async function main() {
   await fs.mkdir(paths.reposDir, { recursive: true });
   await fs.mkdir(paths.workDir, { recursive: true });
   await fs.mkdir(paths.outDir, { recursive: true });
+  await fs.mkdir(paths.usageDir, { recursive: true });
 
   const startedAll = Date.now();
   const summary = await runBenchEntries({

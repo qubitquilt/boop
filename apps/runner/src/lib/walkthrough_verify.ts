@@ -18,9 +18,15 @@
 //      are checked: backticked tokens with a path separator or a known
 //      source extension, plus bare `dir/file.ext` tokens. A function
 //      name, an identifier, or prose never reaches the checker.
+//
+// The survey's guard (BOOP-1371) is this guard applied to contract
+// cards instead of to a walkthrough: every path and symbol a card
+// names has to resolve in the checkout, because a card that names
+// code which is not there would send a packet after it. Both rules
+// above hold there too.
 
 import path from "node:path";
-import type { FsLike } from "../types.ts";
+import type { ContractCard, FsLike } from "../types.ts";
 
 /** Extensions the walkthrough is expected to cite. */
 const REFERENCE_EXTENSIONS = [
@@ -86,6 +92,7 @@ async function pathState(
   repoDir: string,
   rel: string,
   log?: (stage: string, msg: string, extra?: Record<string, unknown>) => void,
+  stage = "walkthrough",
 ): Promise<PathState> {
   // Resolve the root first: a relative BOOP_REPO_DIR would otherwise
   // compare a relative prefix with an absolute target and reject every
@@ -108,7 +115,7 @@ async function pathState(
     // A permission error, EMFILE, or an unexpected stat failure does
     // not prove the file is absent. Keep the pointer (fail-open) and
     // record why the check could not answer.
-    log?.("walkthrough", "walkthrough reference check failed open", {
+    log?.(stage, "reference check failed open", {
       path: rel,
       err: String(err instanceof Error ? err.message : err).slice(0, 200),
     });
@@ -121,6 +128,37 @@ export type VerifiedWalkthrough = {
   /** Paths the walkthrough cited that do not resolve. */
   invalid: string[];
 };
+
+/**
+ * The pre-built path-lookup index for a changed-file set.
+ *
+ * Build once with {@link buildChangedPathIndex} and reuse across
+ * every card in a survey pass: the changed-file list can run to
+ * thousands of entries, and scanning it once per file (per card)
+ * turns a cheap function into an O(n^2) bottleneck.
+ */
+export type ChangedPathIndex = {
+  /** The exact-match set: `changedFiles.includes` without scanning. */
+  exact: Set<string>;
+  /** The basename map: a bare filename to the full paths that carry it. */
+  basenames: Map<string, string[]>;
+};
+
+/**
+ * buildChangedPathIndex builds the path-lookup indexes once.
+ *
+ * Every card in a survey pass reads the same changed-file list.
+ * Scanning it separately for each card would be O(cards × files).
+ * Build the indexes once here and look up.
+ */
+export function buildChangedPathIndex(
+  changedPaths: readonly string[] | undefined,
+): ChangedPathIndex {
+  return {
+    exact: changedExactIndex(changedPaths),
+    basenames: changedBasenameIndex(changedPaths),
+  };
+}
 
 /**
  * changedBasenameIndex maps a bare filename to the repo-relative
@@ -139,7 +177,7 @@ export type VerifiedWalkthrough = {
  * several changed files share stays unresolved — the reference is
  * genuinely ambiguous, and the checker's usual verdict applies.
  */
-function changedBasenameIndex(changedPaths: readonly string[] | undefined): Map<string, string[]> {
+export function changedBasenameIndex(changedPaths: readonly string[] | undefined): Map<string, string[]> {
   const index = new Map<string, string[]>();
   if (!changedPaths || changedPaths.length === 0) return index;
   for (const p of changedPaths) {
@@ -227,5 +265,232 @@ export async function verifyWalkthroughReferences(
       err: String(err instanceof Error ? err.message : err).slice(0, 200),
     });
     return original;
+  }
+}
+
+// --- contract cards (BOOP-1371) ----------------------------------------
+//
+// The survey's guard is this guard, applied to the cards instead of
+// to a walkthrough. A card names the files a contract lives in, the
+// callers that depend on it, and a line about what changed; every
+// path and symbol in those has to resolve in the checkout, because a
+// card that names code which is not there would send a packet after
+// it.
+//
+// The two properties of the guard above hold here too:
+//
+//   1. Fail-open. A check that cannot answer (no fs seam, an
+//      unreadable file, a permission error) keeps the card. An
+//      unanswerable check is not a failed one.
+//   2. Conservative. Only path-shaped tokens are checked, and a
+//      symbol is checked only where the card says it lives. An
+//      identifier cannot be verified without knowing the language's
+//      scoping rules, so a symbol the card does not place is kept.
+//
+// A card that names a reference which is DEFINITELY missing is
+// rejected. One bad card does not erase the cards around it: the
+// rejected card is dropped, the rest survive, and an empty set is the
+// caller's cue to fall back.
+
+/** One rejected card and why it did not survive. */
+export type RejectedContractCard = {
+  contract: string;
+  reason: string;
+};
+
+export type VerifiedContractCards = {
+  /** The cards whose references resolve. */
+  cards: Omit<ContractCard, "ranges">[];
+  /** The cards that were dropped, with the reason. */
+  rejected: RejectedContractCard[];
+};
+
+// CALLER_SEPARATOR splits a caller into the file the call site lives
+// in and the symbol that makes it: `src/lib/x.ts::doThing`.
+const CALLER_SEPARATOR = "::";
+
+// normalizeRelPath drops the `./` prefix a model sometimes writes.
+function normalizeRelPath(raw: string): string {
+  return raw.trim().replace(/^\.\//, "");
+}
+
+/**
+ * splitCaller reads a caller entry.
+ *
+ * A caller with no `path::` prefix is a bare symbol: the guard
+ * cannot place it, so it is kept unverified (see the conservative
+ * rule above).
+ */
+function splitCaller(caller: string): { path: string | null; symbol: string } {
+  const at = caller.lastIndexOf(CALLER_SEPARATOR);
+  if (at <= 0) return { path: null, symbol: caller.trim() };
+  return {
+    path: normalizeRelPath(caller.slice(0, at)),
+    symbol: caller.slice(at + CALLER_SEPARATOR.length).trim(),
+  };
+}
+
+/**
+ * symbolNeedle is the text a symbol is searched for.
+ *
+ * The last segment of a qualified name, without the call
+ * punctuation: `doThing()` and `client.doThing()` both look for
+ * `doThing`. The receiver is dropped on purpose — the file says
+ * `client.doThing()`, `svc.doThing()`, or `doThing()`, and the
+ * receiver is the one part that varies.
+ */
+function symbolNeedle(symbol: string): string {
+  const cleaned = symbol.replace(/[()]/g, "").trim();
+  const last = cleaned.split(".").pop() ?? cleaned;
+  return last.trim();
+}
+
+/**
+ * symbolState answers whether a symbol is in the file the card names.
+ *
+ * "unknown" covers every case the check cannot decide: an unreadable
+ * file, a permission error, a symbol with no searchable text. The
+ * caller keeps the card in that case.
+ */
+async function symbolState(
+  fs: Pick<FsLike, "readFile"> & Partial<Pick<FsLike, "stat">>,
+  repoDir: string,
+  rel: string,
+  symbol: string,
+  log?: (stage: string, msg: string, extra?: Record<string, unknown>) => void,
+): Promise<PathState> {
+  const needle = symbolNeedle(symbol);
+  if (!needle) return "unknown";
+  const rootDir = path.resolve(repoDir);
+  const abs = path.resolve(rootDir, rel);
+  const root = rootDir.endsWith(path.sep) ? rootDir : rootDir + path.sep;
+  if (abs !== rootDir && !abs.startsWith(root)) return "missing";
+  let content: string;
+  try {
+    const raw = await fs.readFile(abs, "utf8");
+    content = typeof raw === "string" ? raw : String(raw);
+  } catch (err) {
+    const code = (err as { code?: string })?.code;
+    if (code === "ENOENT" || code === "ENOTDIR") return "missing";
+    log?.("survey", "contract symbol check failed open", {
+      path: rel,
+      symbol,
+      err: String(err instanceof Error ? err.message : err).slice(0, 200),
+    });
+    return "unknown";
+  }
+  return content.includes(needle) ? "present" : "missing";
+}
+
+type CardVerdict = { ok: true } | { ok: false; reason: string };
+
+/**
+ * verifyOneCard checks one card's references.
+ *
+ * The paths come first: a card that names a file which is not there
+ * is rejected before its symbols are read. Then the symbols, each
+ * checked in the file the card placed it in.
+ */
+async function verifyOneCard(
+  card: Omit<ContractCard, "ranges">,
+  repoDir: string,
+  fs: Pick<FsLike, "readFile"> & Partial<Pick<FsLike, "stat">>,
+  opts: {
+    changedExact: Set<string>;
+    changedBasenames: Map<string, string[]>;
+    log?: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
+  },
+): Promise<CardVerdict> {
+  const refs: string[] = [];
+  for (const file of card.files) refs.push(normalizeRelPath(file));
+  for (const caller of card.callers) {
+    const { path: callerPath } = splitCaller(caller);
+    if (callerPath) refs.push(callerPath);
+  }
+  // The free-text fields go through the guard's own extractor, so
+  // only path-shaped tokens in them are checked.
+  for (const text of [card.contract, card.change, card.workflow]) {
+    for (const candidate of extractReferenceCandidates(text)) refs.push(candidate);
+  }
+  // One reference named twice is one reference to check.
+  for (const rel of new Set(refs)) {
+    if (!rel) continue;
+    // A reference that names a changed file exactly is that file.
+    if (opts.changedExact.has(rel)) continue;
+    // A bare filename that exactly one changed file carries is that
+    // file, abbreviated.
+    if (!rel.includes("/") && opts.changedBasenames.get(rel)?.length === 1) continue;
+    if ((await pathState(fs, repoDir, rel, opts.log, "survey")) === "missing") {
+      return { ok: false, reason: `names ${rel}, which does not exist in the checkout` };
+    }
+  }
+  for (const caller of card.callers) {
+    const { path: callerPath, symbol } = splitCaller(caller);
+    if (!callerPath || !symbol) continue;
+    const rel = normalizeRelPath(callerPath);
+    // A deleted file has no content to read; the path check above
+    // already accepted it because it is a changed file.
+    if (opts.changedExact.has(rel)) continue;
+    if ((await symbolState(fs, repoDir, rel, symbol, opts.log)) === "missing") {
+      return { ok: false, reason: `names ${symbol}, which is not in ${rel}` };
+    }
+  }
+  return { ok: true };
+}
+
+/**
+ * verifyContractCards drops every card that names a reference which
+ * does not exist in the checkout.
+ *
+ * It never throws: on an unexpected error every card is kept (the
+ * fail-open rule above). `opts.scopeChangedFiles` is the changed-file
+ * set of the review scope — the same set the survey reads, distinct
+ * from the selection-filtered `ctx.changedPaths` the walkthrough's
+ * guard uses. A card that names a file in the scope that the selection
+ * later discards survives here; the walkthrough's own guard catches it
+ * when the packet gets there.
+ */
+export async function verifyContractCards(
+  cards: readonly Omit<ContractCard, "ranges">[],
+  repoDir: string | null | undefined,
+  fs: (Pick<FsLike, "readFile"> & Partial<Pick<FsLike, "stat">>) | null | undefined,
+  opts?: {
+    log?: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
+    /** The changed-file set of the review scope (not the selection). */
+    scopeChangedFiles?: readonly string[];
+  },
+): Promise<VerifiedContractCards> {
+  if (!cards || cards.length === 0) return { cards: [], rejected: [] };
+  // No checkout to check against: the guard cannot answer, and an
+  // unanswerable check keeps the cards.
+  if (!repoDir || !fs) return { cards: [...cards], rejected: [] };
+  const { log, scopeChangedFiles } = opts ?? {};
+  const changedExact = changedExactIndex(scopeChangedFiles);
+  const changedBasenames = changedBasenameIndex(scopeChangedFiles);
+  const kept: Omit<ContractCard, "ranges">[] = [];
+  const rejected: RejectedContractCard[] = [];
+  try {
+    for (const card of cards) {
+      const verdict = await verifyOneCard(card, repoDir, fs, {
+        changedExact,
+        changedBasenames,
+        log,
+      });
+      if (verdict.ok) {
+        kept.push(card);
+        continue;
+      }
+      rejected.push({ contract: card.contract, reason: verdict.reason });
+      log?.("survey", "rejected a contract card", {
+        contract: card.contract,
+        reason: verdict.reason,
+      });
+    }
+    return { cards: kept, rejected };
+  } catch (err) {
+    log?.("survey", "contract card verification failed open", {
+      err: String(err instanceof Error ? err.message : err).slice(0, 200),
+    });
+    return { cards: [...cards], rejected: [] };
   }
 }

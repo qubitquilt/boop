@@ -3,6 +3,7 @@ name: api-surface
 description: Reviews the naming, shape, and surface-area choices of new or changed APIs from the consumer's point of view.
 effort: 2
 bucket: pattern
+question_kind: interface
 version: "1.0"
 ---
 

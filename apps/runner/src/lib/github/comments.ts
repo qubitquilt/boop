@@ -29,7 +29,7 @@ import { statusCommentKey, withCommentWrite } from "./comment_queue.ts";
 import { confidenceBadge, inlineTierBadge, verdictBadge, type ReviewVerdict } from "../badges.ts";
 import { stripEmojiFromProse } from "../summary_format.ts";
 import { lintSummary, mergeLintReports, type SummaryLintReport } from "../summary_lint.ts";
-import { ALSO_FLAGGED_HEADING, parseNarratorTag } from "../summary_reconcile.ts";
+import { ALSO_FLAGGED_HEADING, COVERAGE_HEADING, parseNarratorTag } from "../summary_reconcile.ts";
 import {
   applyChecklistToBody,
   failureSweep,
@@ -833,24 +833,32 @@ function dropEmptyLocations(text: string): string {
 // the two paths strip identically by construction.
 const EMPTY_INLINE_KEYS: ReadonlySet<string> = new Set();
 
-// alsoFlaggedLineIndexes returns the line indexes inside the
-// "Also flagged (not inlined)" section (BOOP-82). That section is
-// runner-owned: every row is a canonical finding the review posted
-// with neither an inline comment nor a Findings-table row, and its
-// Location cell is the finding's real anchor. The inline-only rule
-// exists to stop NARRATOR prose from introducing a path:line nothing
-// posts at; it must not strip the section the runner wrote to fix
-// exactly that gap. The section runs from its heading to the next
-// `##` heading (or the body's end); the heading constant is imported
-// from summary_reconcile.ts so the writer, the exemption, and the
-// presented-form rewrite share one spelling.
-function alsoFlaggedLineIndexes(body: string): Set<number> {
+// RUNNER_OWNED_HEADINGS are the sections the runner wrote, so the
+// inline-only rule does not strip their references.
+const RUNNER_OWNED_HEADINGS: readonly string[] = [ALSO_FLAGGED_HEADING, COVERAGE_HEADING];
+
+// The "Also flagged (not inlined)" section (BOOP-82) is runner-owned:
+// every row is a canonical finding the review posted with neither an
+// inline comment nor a Findings-table row, and its Location cell is
+// the finding's real anchor. The "Review coverage" section (BOOP-1379)
+// is runner-owned the same way: every line is a fact the run computed
+// (the units that ran, the changed ranges no unit read, the concerns no
+// unit could settle), and its ranges are scope statements rather than
+// claims about a finding's anchor.
+//
+// The inline-only rule exists to stop NARRATOR prose from introducing a
+// path:line nothing posts at; it must not strip the sections the runner
+// wrote to fix exactly that gap. Each section runs from its heading to
+// the next `##` heading (or the body's end); the heading constants are
+// imported from summary_reconcile.ts so the writer, the exemption, and
+// the presented-form rewrite share one spelling.
+function runnerOwnedLineIndexes(body: string): Set<number> {
   const exempt = new Set<number>();
   const lines = body.split("\n");
   let inSection = false;
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i] ?? "";
-    if (line.trim() === `## ${ALSO_FLAGGED_HEADING}`) {
+    if (RUNNER_OWNED_HEADINGS.some((heading) => line.trim() === `## ${heading}`)) {
       inSection = true;
       continue;
     }
@@ -870,7 +878,7 @@ export function dropUnreferencedPathLineRefs(
   body: string,
   inlineKeys: ReadonlySet<string>,
 ): string {
-  const exempt = alsoFlaggedLineIndexes(body);
+  const exempt = runnerOwnedLineIndexes(body);
   if (!inlineKeys || inlineKeys.size === 0) {
     // No inline keys = nothing the summary can reference: every
     // reference is unreferenced. Same strip mechanism as the keyed

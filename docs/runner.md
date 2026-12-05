@@ -26,16 +26,68 @@ See also: [README](../apps/runner/README.md), [architecture](./architecture.md),
 
 ## Review pipeline (sub-workflow)
 
-The `sniff` macro-stage walks this 32-sub-stage workflow
+The `sniff` macro-stage walks this 35-sub-stage workflow
 (`REVIEW_SUB_STAGES` in `lib/workflow.ts`):
 
 checkpoint → scope → select → repo-context → ci-artifact → rules →
 pr-narrative → walkthrough → code-graph → learnings → mined-rules →
-risk-areas → classify → prior-adjudications → dispatch → gather →
-obligations → static-analysis → kill-filter → pre-existing-gate →
-prior-findings → relevance-provenance → meta-review → adversary →
-adversary-traps → narrate → ste-lint-mechanical → ste-lint-polisher →
-reflection → mined-rules-miner → record-provenance → record-risk-areas.
+risk-areas → prior-adjudications → survey → assignment → plan →
+packet-dispatch → orchestrator → gather → obligations → static-analysis
+→ kill-filter → pre-existing-gate → prior-findings →
+relevance-provenance → meta-review → adversary → adversary-traps →
+narrate → ste-lint-mechanical → ste-lint-polisher → reflection →
+mined-rules-miner → record-provenance → record-risk-areas.
+
+The review is a plan (BOOP-1371 through BOOP-1377). The **survey**
+names the contracts the change touches, the **assignment** picks a
+concern bundle per contract, the **plan** gives every changed range to
+exactly one packet, the **packet-dispatch** runs the packets, and the
+**orchestrator** adjudicates their answers. Coverage stops being an
+accident of the panel: it is set equality over the changed ranges.
+
+The fail-open path stays, and it is not a second pipeline. A survey
+that names no contract, an assignment that cannot be made, and a plan
+that leaves a changed range unassigned all fall back to the chunk
+partition and the skill dispatch — the path the review took before the
+plan existed — and the posted summary carries a
+`**Review plan fallback:**` block that says the fallback ran. The run
+is never blocked by the plan.
+
+**The bundle menu (BOOP-1378).** The runner's bundle menu is the
+receiver's resolved bundle set. The Job carries it in
+`BOOP_PACKET_SET_JSON`: the concern bundles the tenant's tier may
+dispatch, and the tier's packet ceiling. `registry.ts` binds it at
+boot, and the three bundle readers answer from it —
+`bundlesForContractKind` and `alwaysOnBundlesForContractKind` (what a
+contract may be assigned) and `bundleSkills` (what a packet
+dispatches). A bundle the resolved set does not include cannot be
+assigned to a contract, and a bundle the runner's catalog does not
+have cannot be dispatched.
+
+The menu is the BUNDLE menu. The tenant's resolved skill set
+(`BOOP_SKILLS_JSON`) is the SKILL menu, and the fallback's dispatch
+ranks that one. The two have separate owners: binding the bundle set
+never touches the skill menu, so the fallback's panel is still the
+tenant's own skill set.
+
+**No eligible concern bundle.** A tenant whose tier buys no concern
+bundle has no plan to build: the partition would hand every contract
+an empty primary bundle, and the packets would ask the generic
+question instead of a concern's. The plan stage records the fail-open
+record (`the tenant has no eligible concern bundle`), the review takes
+the chunk partition and the skill dispatch, and the summary says the
+fallback ran. The plan stage names `"assignment"` as the step that
+could not produce a plan: with no eligible bundle there is nothing to
+assign, whatever the partition would have built.
+
+**The published coverage (BOOP-1379).** The review publishes the
+coverage it claims. The **Review coverage** section names the units
+that ran, the question each one answered, the changed ranges no unit
+read, and every concern no unit could settle. A review whose plan
+fell back says so in the same section, so the report never implies the
+plan covered the change. The report is computed once per run, rides the
+narrate prompt as a coverage gap, never blocks a post, and cannot fire
+twice. See [Published coverage (BOOP-1379)](#published-coverage-boop-1379).
 
 `checkpoint` (BOOP-301) is the fail-closed re-review scope gate.
 It narrows the diff to `previousHead...head` only when the prior
@@ -112,13 +164,12 @@ confirmation dialog), not a bug: the webhook's delivery dedupe
 is untouched, and the on-demand endpoint is the only path that
 can trigger it.
 
-Three pieces shape the multi-expert dispatch:
+The plan is the review. Three pieces shape the **fallback's skill
+dispatch** — the path a review takes when the plan cannot be produced
+(BOOP-1377):
 
-- **Skill catalog + ranked selection** — the classifier (one
-  cheap LLM call) emits both a PR type and a ranked list of
-  skills, e.g. `{"type": "bug-fix", "ranked": ["silent-fallbacks",
-"scenario-walk", "test-gap-taxonomy"]}`. The menu it ranks from
-  is the tenant's **resolved tier menu** when one is bound
+- **Skill catalog + panel selection** — the panel comes from the
+  tenant's **resolved tier menu** when one is bound
   (`BOOP_SKILLS_JSON`), else the full catalog of ~30 narrow skills
   (one markdown file each under `skills/boop/review/`, frontmatter
   metadata: name, description, effort, bucket). The dispatcher runs
@@ -131,18 +182,15 @@ Three pieces shape the multi-expert dispatch:
   that cannot be started inside that budget is recorded as not
   dispatched — the coverage gap names it. Effort (1–3) is prompt
   emphasis in the per-skill brief, never a token or wall-clock cap.
-  On any
-  classifier failure the run falls back to the resolved menu
-  itself — the per-type pool (`pr_type_experts`) orders it first
-  when the type is known, then the rest follow in catalog order —
-  so a tiered tenant always dispatches a non-empty panel
-  (BOOP-343). An empty dispatch is not a clean pass: the dispatch
-  stage records a synthetic failure so the narrator posts the
-  partial-failure narrative at confidence `low` (BOOP-342). A
-  degraded classification is surfaced to the author: the narrate
-  stage adds a coverage gap, appends a visible footer naming the
-  tier default skill set, and records partial coverage, so the merge
-  signal is at most `medium` (see "The merge signal" below).
+  The panel is the resolved menu in catalog order, so a tiered tenant
+  always dispatches a non-empty panel (BOOP-343). An empty dispatch
+  is not a clean pass: the dispatch stage records a synthetic failure
+  so the narrator posts the partial-failure narrative at confidence
+  `low` (BOOP-342). A fallback run is surfaced to the author: the
+  narrate stage adds a coverage gap, the summary stage appends a
+  `**Review plan fallback:**` block naming the reason, and the
+  coverage is recorded as partial, so the merge signal is at most
+  `medium` (see "The merge signal" below).
 
 - **Per-skill brief** — each dispatched skill gets a
   deterministic, facet-specific handoff (zero extra LLM
@@ -195,6 +243,22 @@ Three pieces shape the multi-expert dispatch:
   It applies when the verdict is `revised`, `rejected`, or missing.
   `BOOP_DECISION_EXTERNAL_CLAIM=0` turns the deletion gate off without
   disabling the rest of the challenge pass.
+  **BOOP-1376:** the per-finding decision state now carries the
+  **question the finding was asked** and the contracts it was asked
+  about, so a finding is judged against its assignment and not only
+  against "is it real?". The question is the concern bundle's, read
+  through the registry's one owner (`bundleQuestion`), so the packet's
+  prompt and the decision cannot ask different things. The verdict
+  question names the place the question lives in the state and says
+  that a finding answering a different question does not stand — but
+  the drop still comes from the verdict under the shared criteria, so
+  the question has no drop path of its own. The same question rides
+  into the adversary pass's action question. A finding no packet
+  produced (the expert panel, the static analysis pass, the trap
+  pass) carries no assignment and is judged with the pre-BOOP-1376
+  wording, byte for byte. The pass stays fail-forward: a failed
+  request, a missing answer and an unusable answer all keep every
+  finding.
 
 - **Adversary pass (BOOP-317)** — after meta-review, one
   independent skeptical pass (`apps/runner/src/lib/adversary.ts`)
@@ -263,13 +327,14 @@ Three pieces shape the multi-expert dispatch:
   now seeds from the per-PR run index when it exists:
   `$BOOP_HOME/reviews/<org>-<repo>/<pr#>/meta/runs.jsonl` names
   the previous runs; the newest prior run with a readable
-  `output/findings.json` ledger feeds the same classifier (one
+  `output/findings.json` ledger feeds the same prior-findings
+  classifier (one
   ledger — not the union of all of them, which would resurrect
   findings the newest review dropped — and rows at the current
   head SHA are skipped, so re-running an unchanged commit does
   not seed from itself). The
   index also supplies `PR_PREVIOUS_HEAD_SHA`, which turns the
-  classifier's diff check from "skipped" into a real
+  prior-findings diff check from "skipped" into a real
   fixed/still-open call — derived through the same readable-ledger
   walk the reader applies (`pickPreviousHeadSha`), so the previous
   head and the seeded findings always name the same run (a corrupt
@@ -354,7 +419,7 @@ whose scope was 8,900 of 10,145 files, and six of the eight kept
 findings landed on files the PR never touched. The selector
 (`lib/selection_collect.ts`) now takes the scope as its input and
 keeps its one job — deciding _which_ of those files get reviewed. The
-classifier, the validator, the code-graph stage, and the summary
+plan, the validator, the code-graph stage, and the summary
 artifact read the same set.
 
 The range is the three-dot form, `base...head` (or
@@ -375,8 +440,8 @@ Two shapes of failure are handled on the way:
 - **A shallow clone.** The clone fetches per-ref at depth 200, so the
   merge base can be out of reach. The resolver deepens _both_ refs
   (`git fetch --depth 500 origin <base> <head>`) once and retries the
-  diff. The recovery moved here from the classifier so the scope owns
-  the one mechanism that makes its range resolvable.
+  diff. The recovery moved here from the PR classifier so the scope
+  owns the one mechanism that makes its range resolvable.
 - **A clone whose base is wrong.** The resolver cross-checks the
   clone's file list against the PR's
   (`GET /repos/{o}/{r}/pulls/{n}/files`, paginated). A path the clone
@@ -393,9 +458,9 @@ Two shapes of failure are handled on the way:
 
 The sub-stage is the only place that **refuses**. A pod that resumes
 past it resolves the scope through the same memoized resolver
-(`scopeForRun`), so the selection, the classifier, the validator, the
-code-graph stage, and the risk-areas stage are never working about a
-different scope than the rest of the run. No stage derives a range or
+(`scopeForRun`), so the selection, the survey, the plan, the
+validator, the code-graph stage, and the risk-areas stage are never
+working about a different scope than the rest of the run. No stage derives a range or
 a file list of its own: the scope's list is the only one.
 
 The diff shape the `fetch` stage measured describes the PR's _full_
@@ -477,6 +542,12 @@ The feature is behind the `chunking` feature flag; with the flag off
 the dispatch reviews the whole change set in one pass, exactly as
 before.
 
+This is the **fallback's** partition (BOOP-1377). The planned path
+does not chunk: the plan gives every changed range to exactly one
+packet, and the packet reads only its own ranges. The chunk
+partition is what a review falls back to when the plan cannot be
+produced.
+
 Two modules own it, and both are pure:
 
 - `lib/chunking.ts` — the planner. `planChunks(files, options)` packs
@@ -494,9 +565,12 @@ Two modules own it, and both are pure:
   with its paths in `failedChunkPaths` — a failed chunk is reported,
   never dropped.
 
-The dispatch stage is where the two meet. It reads the per-file diff
-sizes the selection stage measured, plans the chunks, and — when the
-plan is more than one chunk — runs the expert panel once per chunk.
+The fallback dispatch stage is where the two meet. It reads the
+per-file diff sizes the selection stage measured, plans the chunks,
+and — when the plan is more than one chunk — runs the expert panel
+once per chunk. This is the path a review takes when the review plan
+could not be produced; the planned path never chunks, because every
+changed range belongs to exactly one packet.
 
 A **degraded selection** (the collector failed) skips the chunking:
 without the per-file sizes there is nothing to pack, and without the
@@ -576,7 +650,8 @@ its closing token are recorded, never posted.
 
 - `lib/summary_format.ts` owns the signal. `deriveReviewCoverage(state)`
   reads what the run recorded (`narrateFailed`, `chunkCoverage`,
-  `failedExperts`, `classifierDegraded`, `selectionDegradedReason`) and
+  `failedExperts`, `classifierDegraded` — the routing was guessed
+  rather than planned — and `selectionDegradedReason`) and
   returns `complete`, `partial`, or `failed`. `signalBlockers(state)`
   returns the ids the pre-existing gate demoted and the carried
   blockers that are not the same concern as a demoted finding (same
@@ -768,11 +843,13 @@ depth budget narrows it further.
   depth the same way, and the rerun path resolves the tenant's plan
   so a rerun carries the same cap as the review it repeats.
 
-The tier is chosen in the classify sub-stage — before the
-classification, because the signals are the size of the change set
-and the paths it touches, not the PR type — and it is reported with
-the run's stats (`review_depth`), so the tier is a fact about the
-run rather than a value that vanished with the process.
+The tier is chosen in the fallback's skill dispatch — because the depth
+is a budget on the panel, and the panel is where the budget is spent.
+The planned path does not read the depth: a plan's packets are bounded
+by the tier's packet ceiling (BOOP-1370), and the depth budget is a
+fallback-only measure. The depth is reported with the run's stats
+(`review_depth`), so the tier is a fact about the run rather than a
+value that vanished with the process.
 
 The tier's expert budget is 3 lenses for `base`, 6 for `plus` and 10
 for `apex`.
@@ -794,6 +871,53 @@ list once, asking the TL;DR to name the gap rather than imply full
 coverage. It never blocks a post, and it cannot fire twice in a run.
 `lib/reading_coverage.ts` holds the pure tracker and renderer; the
 tool instrumentation lives in `lib/tools.ts`.
+
+### Published coverage (BOOP-1379)
+
+The reading tracker tracks paths. The review's coverage is a claim
+about ranges and units, so the tracker grew a second notion on top of
+the first: the plan's packets are recorded as **units**, each with the
+concern bundle it answered, the changed ranges it owned, the ranges it
+read, and the concerns it could not settle. `lib/reading_coverage.ts`
+owns both notions.
+
+The **coverage report** is computed once per run, at narrate time. It
+names four facts:
+
+- the units that ran, and the question each one answered (read from
+  the registry's one owner, so the report and the packet's prompt ask
+  the same thing);
+- the changed ranges no unit read;
+- every concern no unit could settle;
+- whether the plan fell back.
+
+A unit's read set follows the packet's own contract. `ranges_read`
+lists the ranges the packet actually read, and a verdict of `clear` or
+`concerns` means the scope was reviewed — so a unit that judged its
+scope and raised no concern about it read the scope it owned. A unit
+that answered `incomplete`, or that raised an unverified concern, has
+read only what it declared: the gap is the point.
+
+The report rides the narrate prompt as a coverage gap, so the TL;DR
+leads with what the review could not cover. It never blocks a post, and
+it cannot fire twice: the report is computed once and kept on the
+state, and the summary stage's section is appended once.
+
+The **Review coverage** section is runner-owned: every line is a fact
+the run computed, never a narrator claim. `lib/summary_reconcile.ts`
+owns the section (heading, placement, the once-only append) the way it
+owns the other runner-owned sections. Two gates leave it alone, for the
+same reason they leave **Also flagged (not inlined)** alone: the
+inline-only placement check does not strip its ranges (they are scope
+statements, not references to a finding's anchor), and the summary lint
+does not rewrite its words (a concern's question is the packet's own
+prose, and the orphan-id repair is for narrator text).
+
+**What the report does not claim.** The changed ranges are the ones git
+reports: `git diff --unified=0` gives no range for a pure deletion or a
+deleted file, so those lines are in nobody's scope while the plan's own
+coverage reads "complete". The report says so in the summary rather
+than letting the reader assume a coverage the plan cannot prove.
 
 ### Repository context (BOOP-306)
 
@@ -1146,7 +1270,7 @@ apps/runner/
 │       ├── selection.ts            # BOOP-297 pure file selector + glob matcher + renderers (scope block, coverage footer, preview table)
 │       ├── selection_rules.ts      # BOOP-297 built-in gate lists (defaults, secrets, extensions) + .boop/review.yaml loader
 │       ├── selection_collect.ts    # BOOP-297 git collector + runSelection (the entry point the stage and --preview share)
-│       ├── reading_coverage.ts     # BOOP-308 per-run read tracker + one-time coverage nudge (generated files exempt)
+│       ├── reading_coverage.ts     # BOOP-308 per-run read tracker + one-time coverage nudge (generated files exempt); BOOP-1379 the units and the published coverage report
 │       ├── chunking.ts             # BOOP-300 pure chunk planner (file/line budgets) + the chunk scope + coverage renderers
 │       ├── chunk_merge.ts          # BOOP-300 pure conservative merge reducer (union, worst-wins, failed chunks reported)
 │       ├── model_routing.ts        # BOOP-309 pure diff-size router (the size bands, the band match, the routing lens row)
@@ -1154,7 +1278,13 @@ apps/runner/
 │       ├── repo_context.ts         # BOOP-306 AGENTS.md + repo skill loader, capped DATA block for every prompt
 │       ├── ci_artifact.ts          # BOOP-307 repo-relative CI artifact loader + untrusted prompt block
 │       ├── cochange.ts             # BOOP-323 bounded co-change edges mined from git history (advisory context)
-│       ├── walkthrough_verify.ts   # BOOP-327 drop walkthrough file pointers that do not resolve (fail-open)
+│       ├── walkthrough_verify.ts   # BOOP-327 drop walkthrough file pointers that do not resolve (fail-open); BOOP-1371 the same guard over contract cards
+│       ├── contract_survey.ts      # BOOP-1371 the survey: one tool-enabled call that names the contracts a change touches (cards, kinds, git-owned ranges)
+│       ├── bundle_assignment.ts    # BOOP-1372 the assignment: one Decisions request, one choice question per contract, over the bundle catalog
+│       ├── range_partition.ts      # BOOP-1373 the plan builder: every changed range to exactly one packet, coverage as set equality
+│       ├── packet_reader.ts        # BOOP-1374 the packet: its own prompt, its own ranges, a typed answer
+│       ├── answer_orchestrator.ts  # BOOP-1375 the orchestrator: one call over the plan and every answer (dedupe, inline/summary, drops with reasons, follow-ups, coverage)
+│       ├── packet_completeness.ts   # BOOP-1376 the completeness score: one Decisions request, one noul question per packet; a bad score earns one follow-up and never drops a finding
 │       ├── init_mode.ts            # BOOP-14 tenant-repo onboarding init Job (clone + LFS into the PVC)
 │       ├── workflow.ts             # macro + sub-workflow executor (STAGES, REVIEW_SUB_STAGES, withRetry)
 │       ├── workflow_status.ts      # checklist row mapping + stage-completion verdict
@@ -1167,7 +1297,13 @@ apps/runner/
 │       ├── mined_rules_prompt.ts   # BOOP-324 the miner's prompt (pure — no agent SDK)
 │       ├── relevance_provenance.ts # BOOP-325 the semantic finding key, the provenance reader/writer, the verdict map
 │       ├── risk_areas.ts           # BOOP-326 the risk-area reader/writer, the line-overlap rule, the cap (the changed-range collector lives in git.ts)
-│       ├── classify.ts             # PR classifier (QUB-94 sub-workflow): type + skill ranking via the Decisions API
+│       ├── classify.ts             # the PR classifier, retired from the review path (BOOP-1377)
+│       ├── contract_survey.ts      # BOOP-1371: the contract survey
+│       ├── bundle_assignment.ts    # BOOP-1372: the concern bundle per contract
+│       ├── range_partition.ts      # BOOP-1373: the plan (one packet per changed range)
+│       ├── packet_reader.ts        # BOOP-1374: the packets read their own scope
+│       ├── answer_orchestrator.ts  # BOOP-1375: the orchestrator adjudicates the answers
+│       ├── plan_fallback.ts        # BOOP-1377: the fail-open record and the summary's note
 │       ├── decisions/              # BOOP-90 Decisions API (Jev) client
 │       │   ├── types.ts            #   request/response shapes discriminated on the question `type`
 │       │   ├── client.ts           #   callDecisions: fetch + retry + circuit breaker + lens row
@@ -1176,8 +1312,10 @@ apps/runner/
 │       │   └── new.ts              # New decisions, all default-off (BOOP-94; BOOP-484 adds entries 9 and 10)
 │       ├── experts.ts              # expert dispatch (bounded pool, partial-failure tolerant) + dispatch snapshot
 │       ├── experts/
-│       │   ├── registry.ts         # SKILLS catalog registry
-│       │   └── skill_index.gen.ts  # generated index (name, description, effort, bucket)
+│       │   ├── registry.ts         # SKILLS catalog registry + the BOOP-1369 bundle catalog readers + the BOOP-1378 bound bundle menu
+│       │   ├── skill_index.gen.ts  # generated index (name, description, effort, bucket)
+│       │   ├── bundle_index.gen.ts # generated concern-bundle index (name, question kind, contract kinds, always-on, skills)
+│       │   └── bundle_catalog.ts   # BOOP-1369 the bundle model: parse the catalog's bundle file, check it, render the artifacts
 │       ├── pr_narrative.ts         # BOOP-PR-META PR grounding narrative (local mode)
 │       ├── kill_filter.ts          # mechanical pre-narrate gate (orphan / underweight / duplicate findings)
 │       ├── preexisting.ts          # BOOP-471 the mechanical pre-existing gate (content match at base, stamp in place, fail-soft) + the stamp predicate and its id-invariant logs
@@ -1189,16 +1327,24 @@ apps/runner/
 │       ├── validate.ts             # findings validator: mechanical + LLM challenge, per-finding verdicts
 │       ├── adversary.ts            # BOOP-317 independent skeptical pass (drop/downgrade, fail-open)
 │       ├── adversary_traps.ts      # BOOP-380 the pass's additive half: bounded hidden-trap generation, dedupe, fail-open
-│       ├── summary_reconcile.ts    # summary Findings-table reconciler
+│       ├── summary_reconcile.ts    # summary Findings-table reconciler + the runner-owned sections (Adjacent, Non-Issues, Also flagged, Review coverage)
 │       ├── summary_lint.ts         # BOOP-83 pre-post summary lint (empty husks, orphan ids, broken tables)
 │       ├── agents_config.ts        # per-stage model/temperature (agents.yaml + BOOP_AGENT_* + BOOP_MODELS_JSON)
 │       ├── persona_inline.ts       # persona rendering for the narrator prompt
 │       ├── checklist.ts            # status-comment checklist rows (monotonic merge)
 │       ├── dashboard.ts            # postTelemetry, postStage, postFindings, startHeartbeat — data-layer hooks
 │       │                           # BOOP-49: BOOP_SKILLS_JSON (the receiver-resolved dispatch menu),
-│       │                           # BOOP_SKILL_QUOTA (tier ceiling), BOOP_SKILLS_TIER_MIN (plan).
+│       │                           # BOOP_SKILL_QUOTA (the tier's packet ceiling, BOOP-1370 — the number
+│       │                           # today's dispatch still caps the skill panel with),
+│       │                           # BOOP_SKILLS_TIER_MIN (plan).
 │       │                           # registry.ts binds them at boot; selectSkills caps + filters
 │       │                           # against them. Absent env = the static catalog (pre-292 shape).
+│       │                           # BOOP-1378: BOOP_PACKET_SET_JSON (the receiver-resolved bundle
+│       │                           # set) binds the BUNDLE menu: the concern bundles the plan may
+│       │                           # assign and a packet may dispatch under. It is a different menu
+│       │                           # from BOOP_SKILLS_JSON and a different owner; binding it
+│       │                           # leaves the resolved skill menu alone. Absent env = the static
+│       │                           # bundle catalog.
 │       │                           # BOOP-49: BOOP_PR_TYPE_EXPERTS_JSON binds the per-type fallback
 │       │                           # pools from the receiver's pr_type_experts table; absent env
 │       │                           # = the static PR_TYPE_DEFAULT_POOLS map. BOOP-343: the fallback
@@ -1308,9 +1454,9 @@ Required env vars (provided by the Job template, see [receiver.md](./receiver.md
 | `BOOP_PERSONA_JSON`                                                                                                                       | Job template (BOOP-30)                           | Tenant persona document (`{name, voice, signature, vocabulary, sample_lines}`). When set, it replaces the mounted persona.md in the narrator's persona block.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `BOOP_MODELS_JSON`                                                                                                                        | Job template                                     | Per-tenant stage model/temperature tuning (`[{stage, model?, temperature?}]`), merged over agents.yaml per (stage, field).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `BOOP_FEATURE_FLAGS_JSON`                                                                                                                 | Job template (BOOP-44 D1)                        | The RESOLVED feature-flag set for this run — a `{[flag_key]: true}` map the receiver computed at submit time from the tenant's enabled `feature_flags` rows, the run's repo override, and the run's bucketed user hash. Read via `src/lib/flags.ts` (`parseFeatureFlags` / `isEnabled`); absent or malformed = empty set (a broken stamp never fails a review). Flags gate optional runner behavior only — with the single BOOP-565 exception: the receiver routes `auto_fix` (the run executes as `review-autofix`); no other flag routes.                                                                                                                             |
-| `BOOP_DEFAULT_SKILL_SET_JSON`                                                                                                             | Job template                                     | The tenant's default skill set — replaces the classifier's pick as the dispatch panel.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `BOOP_DEFAULT_SKILL_SET_JSON`                                                                                                             | Job template                                     | The tenant's default skill set — the panel the fallback dispatch runs instead of a planned one.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `BOOP_CUSTOM_SKILLS_JSON`                                                                                                                 | Job template                                     | Tenant-authored review lenses (`[{name, prompt, model?, temperature?}]`, BOOP-341); registered into the dispatch pool at boot. `prompt` is required. The lens's own `model` / `temperature` win over `agents.yaml` and the tenant `models` doc, which stay the fallback. Authored lenses count against the tier dispatch quota alongside the catalog panel, so the panel is capped as one number.                                                                                                                                                                                                                                                                       |
-| `BOOP_PR_TYPE_EXPERTS_JSON`                                                                                                               | Job template (BOOP-49)                           | The receiver's `pr_type_experts` map (`{"<pr-type>": ["skill", ...]}`). When the classifier returns no ranked list, `pickExperts` ranks the resolved menu by this map (BOOP-343, per-type names first, then catalog order); the runner's static `PR_TYPE_DEFAULT_POOLS` orders it the same way when the env is absent.                                                                                                                                                                                                                                                                                                                                                  |
+| `BOOP_PR_TYPE_EXPERTS_JSON`                                                                                                               | Job template (BOOP-49)                           | The receiver's `pr_type_experts` map (`{"<pr-type>": ["skill", ...]}`). The per-type pool the PR classifier used to rank the resolved menu by (BOOP-343); the plan's concern bundles rank the review's packets now (BOOP-1372), and the fallback's panel follows the resolved menu in catalog order.                                                                                                                                                                                                                                                                                                                                                                    |
 | `OPENROUTER_API_KEY`                                                                                                                      | set by the runner at handshake, never by the Job | The OpenRouter credential, read from a mounted file; `OPENCODE_API_KEY` (optional) supplies the opencode provider. The receiver ships only `BOOP_OPENROUTER_API_KEY_PATH` — a pointer to either the platform `boop-secrets` mount or the tenant's own BYOK Secret (BOOP-293) — and `handshakeStage` reads that path into `deps.env.OPENROUTER_API_KEY`. No API key value ever rides the Job spec.                                                                                                                                                                                                                                                                       |
 | `BOOP_LLM_PROVIDER`                                                                                                                       | Job template                                     | `openrouter` (default), `opencode`, or `custom` when no tenant profile is mounted. Selects the provider for the embedded host.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `BOOP_PROVIDER_CONFIG_PATH` / `BOOP_PROVIDER_KEY_PATH`                                                                                    | Job template (tenant profile)                    | Mounted provider profile JSON and key file. When set they override `BOOP_LLM_PROVIDER`, `OPENROUTER_MODEL`, and the provider key env; `BOOP_PROVIDER_KEY_PATH` is empty for a keyless custom endpoint.                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
@@ -1327,7 +1473,7 @@ Required env vars (provided by the Job template, see [receiver.md](./receiver.md
 | `BOOP_VALIDATE_ENABLED`                                                                                                                   | Job template                                     | `1` (default) to run the findings validator (challenge pass) before narration. `0` skips the validator LLM call; the meta-review collapses to the pre-loop single re-pass.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `BOOP_CHECKPOINT_ENABLED`                                                                                                                 | Job template                                     | `1` (default) to run the fail-closed re-review checkpoint gate. `0` or `false` forces a full review and leaves `ctx.checkpointAllowsNarrowing` false. The kill switch for a bad gate.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `BOOP_ADVERSARY_ENABLED`                                                                                                                  | Job template                                     | `1` (default) to run the independent adversary pass after meta-review. `0` or `false` skips it and every finding stands. `BOOP_DECISION_ADVERSARY=0` and `BOOP_DECISIONS_ENABLED=0` also skip it. Fail-open either way. The same switches gate the adversary trap pass (BOOP-380), which shares this one — there is no separate trap switch.                                                                                                                                                                                                                                                                                                                            |
-| `BOOP_DECISIONS_ENABLED`                                                                                                                  | Job template                                     | `1` (default) to use the OpenRouter Decisions API (Jev) for the narrow, closed questions in the pipeline; `0` disables the module. With `0` the classifier returns its `unknown` fallback and the validator fail-forwards to `confirmed` — a loud routing fallback, not a silent one. The backstops in `lib/decisions/backstops.ts` keep today's exact behaviour. See [Decisions API](#decisions-api-jev).                                                                                                                                                                                                                                                              |
+| `BOOP_DECISIONS_ENABLED`                                                                                                                  | Job template                                     | `1` (default) to use the OpenRouter Decisions API (Jev) for the narrow, closed questions in the pipeline; `0` disables the module. With `0` the bundle assignment keeps every contract's always-on bundle and the validator fail-forwards to `confirmed` — a loud routing fallback, not a silent one. The backstops in `lib/decisions/backstops.ts` keep today's exact behaviour. See [Decisions API](#decisions-api-jev).                                                                                                                                                                                                                                              |
 | `BOOP_DECISION_MODEL`                                                                                                                     | Job template                                     | Model id for the Decisions API. Default `typesafe/jev-1.13`; a response records the dated snapshot it actually served (`typesafe/jev-1.13-20260917`) on the `decisions:<name>` lens row. This pin beats a per-decision `model` in `lib/decisions/policy.ts` (BOOP-483).                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `BOOP_DECISION_MIN_CONFIDENCE`                                                                                                            | Job template                                     | Global threshold override (0–1) applied to every decision. Individual decisions default to their own value in `lib/decisions/policy.ts`. An answer below its threshold means "no usable signal" and the caller takes its fallback — for `noul`, the threshold is compared against the noul value itself (a noul answer carries no separate confidence field).                                                                                                                                                                                                                                                                                                           |
 | `BOOP_DECISION_<NAME>`                                                                                                                    | Job template                                     | Per-decision switch: `1` or `0` overrides the table default. Names are upper-cased (`BOOP_DECISION_BOT_BUMP`). The `BOOP_DECISIONS_ENABLED=0` brake wins over every one of them.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
@@ -1530,7 +1676,7 @@ does and does not prove.
 
 `run()` walks seven macro stages (`STAGES` in `lib/workflow.ts`):
 `handshake → fetch → sniff → summary → inlines → fix → cleanup`. The
-`sniff` stage walks the 31-sub-stage review sub-workflow listed
+`sniff` stage walks the 35-sub-stage review sub-workflow listed
 under [Review pipeline](#review-pipeline-sub-workflow). The `fix`
 stage is the auto-fix pass (BOOP-157): gated on the `auto_fix`
 feature flag, skipped with one log line when the flag is off.
@@ -1549,8 +1695,9 @@ feature flag, skipped with one log line when the flag is off.
                                                      ← status: clone
 4.  sniff — checkpoint → scope → select → repo-context → ci-artifact →
     rules → pr-narrative → walkthrough → code-graph → learnings →
-    mined-rules → risk-areas → classify → prior-adjudications →
-    dispatch → gather → obligations → static-analysis → kill-filter →
+    mined-rules → risk-areas → prior-adjudications → survey →
+    assignment → plan → packet-dispatch → orchestrator → gather →
+    obligations → static-analysis → kill-filter →
     prior-findings → relevance-provenance → meta-review → adversary →
     adversary-traps → narrate → ste-lint-mechanical →
     ste-lint-polisher → reflection → mined-rules-miner →
@@ -1558,7 +1705,8 @@ feature flag, skipped with one log line when the flag is off.
                                                      ← status: review
 5.  summary — post the summary comment (confidence + verdict badges,
     findings table (joined ID+tier badges), collapsed Non-Issues,
-    boop-head-sha / boop-review-id dedup markers, artifacts block)
+    the Review coverage section, boop-head-sha / boop-review-id dedup
+    markers, artifacts block)
 6.  inlines — post line-pinned review comments (boop-inline dedup)
 7.  fix — auto_fix flag only: fixer loop + one commit + fix summary
     (BOOP-157/BOOP-160/BOOP-161); silence when nothing is fixable
@@ -1868,7 +2016,7 @@ against `refs/heads/` first. `git clone` creates a local branch only for
 the remote's default branch, and both fetch paths write the base into the
 remote-tracking namespace alone, so for a PR based on any other branch
 (every stacked PR) the bare name did not resolve: `git diff` failed with
-`ambiguous argument`, the file selector read no diff, the classifier got
+`ambiguous argument`, the file selector read no diff, the survey got
 no file list and fell back to the tier-default panel, and the checkpoint
 could not compute a merge base, so no re-review ever narrowed. The last
 command points a local ref at the fetched base commit, which fixes all of
@@ -2149,7 +2297,10 @@ Two shapes in the API docs are load-bearing and easy to get wrong:
 
 **Where it is used.** `classify.ts` (BOOP-91) asks `pr_type` over
 the seven `PR_TYPES` and `skills` over the 30 registry names, and
-takes the top three by returned probability. `validate.ts`
+takes the top three by returned probability. `bundle_assignment.ts`
+(BOOP-1372) asks one choice question per contract the survey named,
+over the concern bundles that apply to that contract's kind, plus a
+not-applicable option. `validate.ts`
 (BOOP-92) asks `v_<i>` / `s_<i>` / `e_<i>` / `x_<i>` per finding;
 the evidence question `e_<i>` — "is there enough evidence to judge
 this?" — is the point. The old prompt had no way to say "no signal",
@@ -2158,6 +2309,10 @@ BOOP-472's `x_<i>` asks whether the finding asserts external-fact
 behavior and, if so, whether the claim is cited in-repo or marked as
 an assumption; an `uncited` answer that clears the external-claim
 threshold rejects the finding when the verdict did not confirm it.
+BOOP-1376 adds the packet's question and contract to the per-finding
+state, so `v_<i>` is asked against the assignment the finding
+answers, and `packet_completeness.ts` asks one `noul` question per
+packet about whether that packet finished its own scope.
 
 **Backstops (BOOP-93).** Four decisions already existed as strings
 recovered by regex or silent default: the narrator's confidence line,
@@ -2194,6 +2349,24 @@ decision does not clearly answer. A held-back rule is not
 promoted and is not persisted: the gate logs each held rule's
 text, truncated, into the run log, which is the only record of
 it, so a hold is reviewable evidence and not just a count.
+
+**The packet completeness score (BOOP-1376).** A packet answers one
+question about a slice of the change, and it can answer it badly: it
+can leave part of its scope unread, or raise a concern it could not
+settle. The `packet_completeness` decision asks one `noul` question
+per packet — "did this packet answer its question completely?" — over
+the packet's own answer: its question, its scope, the ranges it says
+it read, and the concerns it raised. The findings are not in the
+state, so a score cannot suppress one. The score's **only** power is
+to escalate: a packet that scores below the bar earns ONE follow-up
+packet — scoped to the ranges it did not read, or to its own scope
+when it read them all — and the follow-ups share the orchestrator's
+bound. A packet that already earned a follow-up from a typed concern
+keeps that one. It is **default on**
+(the same posture as `bundle_assignment`: the score only exists on the
+plan path, so today's dispatch is untouched) and it is
+**fail-open** — a failed request, a missing answer and an unusable
+answer all score nothing, escalate nothing, and keep every finding.
 
 **The stage verdict (BOOP-371).** A stage's completion is a verdict.
 The local gate answer is the default: the stage ran and its gate
@@ -2437,7 +2610,7 @@ the halt; it does not decide what the receiver does next.
 
 ## Prompt construction (`buildBoopPrompt`)
 
-The runner uses the 31-sub-stage pipeline listed under
+The runner uses the 35-sub-stage pipeline listed under
 [Review pipeline](#review-pipeline-sub-workflow). Seven LLM prompt
 templates are in play (an eighth one-shot meta-review fallback runs
 only when `BOOP_VALIDATE_ENABLED=0`):
@@ -2464,9 +2637,14 @@ only when `BOOP_VALIDATE_ENABLED=0`):
    contract in `review/_contract.md`). The user
    message is the walkthrough + the diff + the PR context.
    The expert returns JSON: `{ findings: Finding[] }`.
-3. **Classifier** — `lib/classify.ts`. One cheap call emits the
-   PR type + ranked skill list; fail-forward to the PR-type
-   default panel on failure.
+3. **Contract survey** — `lib/contract_survey.ts`. One
+   tool-enabled call reads the diff and names the contracts the
+   change touches; the changed line ranges are the runner's, read
+   from git, so a model cannot put a hallucinated line number in a
+   packet's scope. The concern bundle per contract comes from
+   `lib/bundle_assignment.ts` (one Decisions request, one choice
+   question per contract), and the packets' answers from
+   `lib/packet_reader.ts`.
 4. **Validator** — `lib/validate.ts:buildValidatePrompt`. The
    challenge pass over the surviving findings (BOOP-66 grounds
    it in the experts' stream digests).
@@ -2812,9 +2990,12 @@ unreferenced `path:line` mentions against the computed inline key
 set. BOOP-82: the runner-owned **Also flagged (not inlined)** section
 is exempt — every row there is a canonical finding with deliberately
 no inline comment, and its Location cell is the finding's real anchor.
-The exemption runs from that section's heading (one shared spelling,
-exported from `summary_reconcile.ts`) to the next `##` heading, and
-never touches narrator prose. The posted body carries confidence +
+BOOP-1379: the runner-owned **Review coverage** section is exempt the
+same way — its ranges are scope statements about what the review read,
+not references to a finding's anchor. The exemption runs from those
+sections' headings (one shared spelling, exported from
+`summary_reconcile.ts`) to the next `##` heading, and never touches
+narrator prose. The posted body carries confidence +
 verdict badge images and
 the `<!-- boop-head-sha: … -->` + `<!-- boop-review-id: … -->`
 markers; `findExistingSummaryCommentID` matches those to update (not
@@ -2842,7 +3023,7 @@ filter, the validator, and the narrator, and they reach the table
 rows and inline comments the author actually reads.
 
 The pass is **mechanical** in the ADR-RETRO-C-02 sense: no LLM call, no
-skill catalog, no classifier. Tool detection is one
+skill catalog, no survey. Tool detection is one
 `npx --no-install <tool> --version` probe per tool — the invocation
 shape itself, so presence here means the run will find the tool too;
 `--no-install` keeps an absent tool from triggering an npx registry

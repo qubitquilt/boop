@@ -22,6 +22,535 @@
  *    without a separate type.
  */
 
+import type { ContractKind } from "./lib/experts/bundle_index.gen.ts";
+
+export type { ContractKind };
+
+// --- Contract cards (BOOP-1371) ---------------------------------------
+
+/**
+ * ContractRange is one changed line range a contract card owns.
+ *
+ * The line numbers are the new-side numbers git reports for the
+ * review's range, the same numbers `changedLineRanges` returns. The
+ * runner owns them: a card names the files a contract lives in, and
+ * the runner reads the ranges from git. A model that named its own
+ * line numbers would put a hallucination in every packet's scope,
+ * and the survey is the one place a wrong line number travels
+ * furthest.
+ */
+export type ContractRange = {
+  /** The repository-relative path the range is in. */
+  path: string;
+  /** The first changed line (new side). */
+  start: number;
+  /** The last changed line (new side). */
+  end: number;
+};
+
+/**
+ * ContractCard is one contract the change touches.
+ *
+ * A packet is scoped to a contract, so the cards are the input to
+ * that partition: the survey names the contracts, the assignment
+ * picks a concern bundle per contract, and the partition gives every
+ * changed range to exactly one packet.
+ *
+ * Every field is the survey's answer except the ranges, which are
+ * the runner's (see ContractRange). The guard
+ * (`walkthrough_verify.ts`) checks that every file and symbol a card
+ * names resolves in the clone; a card that names a missing one is
+ * rejected before the card set reaches the caller.
+ */
+export type ContractCard = {
+  /** The contract's name, in the repository's own words. */
+  contract: string;
+  /** The contract's kind, from the catalog's closed vocabulary. */
+  kind: ContractKind;
+  /** The changed files the contract lives in. */
+  files: string[];
+  /**
+   * The callers of the contract, as `path::symbol`. A caller with no
+   * path is kept: the guard cannot check a symbol it cannot place.
+   */
+  callers: string[];
+  /** The user-visible workflow the contract belongs to. */
+  workflow: string;
+  /** One line on what changed in the contract. */
+  change: string;
+  /** The changed line ranges the card owns. */
+  ranges: ContractRange[];
+};
+
+/**
+ * ContractAssignment is one contract's concern bundle.
+ *
+ * The survey names the contracts; the assignment decides which
+ * concern each contract is reviewed under. Every contract gets a
+ * record, whatever the model answered: the assignment is fail-open,
+ * so a contract whose answer was unusable keeps the always-on
+ * bundle its kind carries and says so.
+ *
+ * `bundles` is the assignment itself. It holds the always-on bundle
+ * for the contract's kind first, and the bundle the model named
+ * after it, without a duplicate: a contract whose assigned bundle
+ * IS the always-on bundle carries it once.
+ */
+export type ContractAssignment = {
+  /** The contract's name, as the survey named it. */
+  contract: string;
+  /** The contract's kind, from the catalog's closed vocabulary. */
+  kind: ContractKind;
+  /** The concern bundles the contract is reviewed under. */
+  bundles: string[];
+  /**
+   * The bundle the model named, when it named one that applies to
+   * this contract's kind. Null when the model named none (the
+   * not-applicable answer) or when its answer could not be used.
+   */
+  selected: string | null;
+  /**
+   * True when the model's answer could not be used: no answer, no
+   * usable signal, an unknown bundle, or a bundle that does not
+   * apply to this contract's kind. The always-on bundle still
+   * stands, so a degraded contract is reviewed, just not with the
+   * concern the model would have added.
+   */
+  degraded: boolean;
+};
+
+// --- Plan and packets (BOOP-1373) -------------------------------------
+
+/**
+ * PacketRange is one changed line range a packet owns.
+ *
+ * The line numbers are the new-side numbers git reports for the
+ * review's range, the same numbers `changedLineRanges` returns; the
+ * path is the repository-relative path the range is in.
+ */
+export type PacketRange = ContractRange;
+
+/**
+ * Packet is one unit of review work: the contracts reviewed under the
+ * concern bundles assigned to them, owning a set of changed ranges.
+ *
+ * A packet is scoped to the contracts it carries, not to a file
+ * region: the packet's ranges are the changed lines those contracts
+ * own, read from git over the scope the run established. `bundles`
+ * are the concern bundles the packet's contracts are reviewed under;
+ * the first entry is the packet's primary bundle, whose skill bodies
+ * run in this packet.
+ */
+export type Packet = {
+  /** 0-based position in the plan. */
+  index: number;
+  /** The concern bundles the packet's contracts are reviewed under. */
+  bundles: string[];
+  /** The contracts the packet carries, in survey order. */
+  contracts: string[];
+  /** The changed line ranges the packet owns. */
+  ranges: PacketRange[];
+};
+
+/**
+ * PlanCoverage is the plan's coverage report: set equality over the
+ * changed ranges. The set of ranges assigned to packets equals the set
+ * of changed ranges, or the plan is rejected.
+ */
+export type PlanCoverage = {
+  /** The changed ranges the plan was given. */
+  changedRanges: number;
+  /** The ranges assigned to packets. */
+  assignedRanges: number;
+  /**
+   * True when the two sets are equal and no range is assigned to more
+   * than one packet. A consumer that re-derives `complete` from the
+   * two counts alone would miss a duplicate assignment.
+   */
+  complete: boolean;
+};
+
+/**
+ * Plan is the mechanical partition of the changed ranges into packets.
+ *
+ * Every changed range belongs to exactly one packet: the coverage
+ * report counts each range once, and `plan.coverage.complete` is the
+ * mechanical check that every changed range was assigned and none was
+ * assigned to more than one packet. A plan that leaves a range
+ * unassigned or duplicates one across packets is rejected:
+ * `PlanResult.ok` is false rather than dispatching a partial review.
+ */
+export type Plan = {
+  /** The packets to review, in order. */
+  packets: Packet[];
+  /** The coverage report. */
+  coverage: PlanCoverage;
+  /**
+   * The tier's packet ceiling, or null when the run named none (no
+   * Job quota and a tier the ladder does not name).
+   */
+  ceiling: number | null;
+  /**
+   * True when the natural packet count exceeds `ceiling`. Always
+   * false when `ceiling` is null: a run with no ceiling cannot
+   * exceed one.
+   */
+  ceilingExceeded: boolean;
+};
+
+/**
+ * PlanResult is the plan builder's answer: a usable plan, or an
+ * explicit rejection the caller falls back from.
+ */
+export type PlanResult = {
+  ok: boolean;
+  plan: Plan | null;
+  /** Why the plan was rejected. Empty when `ok` is true. */
+  reason: string;
+};
+
+// --- Packet answers (BOOP-1374) -----------------------------------------
+//
+// A packet reads its own scope and answers its own question. The
+// answer keeps the existing `Finding` shape and adds four things
+// AROUND it: a verdict, the ranges the packet read, the concerns it
+// could not verify, and the non-issues it checked.
+//
+// `Finding` itself does not change. The kill filter, the line anchor,
+// the pre-existing gate, the scope validator, the narrator, the
+// summary reconciler and the dashboard all read it, and a shape
+// change there is a rewrite of the pipeline rather than an addition.
+
+/**
+ * PacketVerdict is the packet's read on its own scope.
+ *
+ * - "clear": the scope was reviewed and nothing needs attention.
+ * - "concerns": the scope was reviewed and at least one finding
+ *   stands.
+ * - "incomplete": the scope was not fully judged. The unverified
+ *   list says what was missing.
+ *
+ * A packet that produced no answer at all (a failed call, a
+ * malformed reply) is "incomplete": the runner cannot claim a scope
+ * it never read.
+ */
+export type PacketVerdict = "clear" | "concerns" | "incomplete";
+
+/**
+ * UnverifiedKind is why a packet could not settle a concern.
+ *
+ * The vocabulary is closed on purpose. The orchestrator (#1375) turns
+ * each entry into a bounded follow-up packet, and a follow-up packet
+ * is scoped by the kind: a missing caller is answered by a packet
+ * that reads the caller, and an external fact is answered by a
+ * packet that is allowed to look outside the repo. A free-text
+ * reason would give the orchestrator nothing to scope with, which is
+ * what the contract's "Unable to verify" line was: prose nothing
+ * routes.
+ */
+export type UnverifiedKind =
+  /** The answer needs a file, a caller, or a fixture the packet does not have. */
+  | "missing-context"
+  /** The file could not be read (deleted, binary, too large, unreadable). */
+  | "unreadable"
+  /** The concern is about code the packet does not own. */
+  | "outside-scope"
+  /** The answer depends on how an external system behaves. */
+  | "external-fact"
+  /** The contract's intent could not be determined from the change. */
+  | "unclear-intent";
+
+/**
+ * UnverifiedConcern is one concern the packet could not verify.
+ *
+ * It is a work item, not a sentence: the kind says what kind of
+ * follow-up it needs, the question says what was asked, the path and
+ * line say where, and `needed` says what would answer it.
+ */
+export type UnverifiedConcern = {
+  /** Why the packet could not settle it. */
+  kind: UnverifiedKind;
+  /** One line: the question the packet could not answer. */
+  question: string;
+  /** The path the concern is about, when the packet names one. */
+  path?: string;
+  /** The line the concern is about, when the packet names one. */
+  line?: number;
+  /** What would answer the question: a file, a symbol, a fixture. */
+  needed?: string;
+};
+
+/**
+ * PacketNonIssue is one check the packet ran and deliberately did
+ * not flag.
+ *
+ * The shared review contract asks for these: noticing what was not
+ * broken is part of the review. The packet keeps them beside its
+ * findings rather than inside them, because a passing check is not a
+ * defect row.
+ */
+export type PacketNonIssue = {
+  /** One line: what the packet checked. */
+  check: string;
+  /** One line: why it is not a finding. */
+  reason: string;
+  /** The path the check was about, when the packet names one. */
+  path?: string;
+};
+
+/**
+ * PacketAnswer is one packet's answer: the findings in the existing
+ * shape, plus the four things that surround them.
+ */
+export type PacketAnswer = {
+  /** The findings, in the existing `Finding` shape, unchanged. */
+  findings: Finding[];
+  /** The packet's read on its own scope. */
+  verdict: PacketVerdict;
+  /**
+   * The ranges the packet says it read. The runner keeps only the
+   * ranges the packet owns: a range the packet was never given is
+   * not something it can have read.
+   */
+  rangesRead: PacketRange[];
+  /** The concerns the packet could not verify. */
+  unverified: UnverifiedConcern[];
+  /** The checks the packet ran and deliberately did not flag. */
+  nonIssues: PacketNonIssue[];
+};
+
+/**
+ * PacketResult is one packet's outcome: its answer, and what the
+ * runner knows about how that answer came about.
+ *
+ * A packet that failed carries an empty answer and the failure. A
+ * packet whose reply could not be parsed carries an empty answer and
+ * `malformed`. Neither is a failed run: the other packets' answers
+ * stand, and the orchestrator (#1375) sees the gap explicitly.
+ */
+export type PacketResult = {
+  /** The packet's 0-based position in the plan. */
+  index: number;
+  /** The answer. Empty when the packet produced none. */
+  answer: PacketAnswer;
+  /** True when the reply could not be parsed into an answer. */
+  malformed: boolean;
+  /** True when the packet's call failed. */
+  failed: boolean;
+  /** Why the packet has no answer, for the run log. */
+  reason: string;
+  /** The packet's telemetry row, when the call ran. */
+  telemetry: LensTelemetry | null;
+};
+
+// --- The answer orchestrator (BOOP-1375) ---------------------------------
+//
+// The packets answer; something has to read the answers. The
+// orchestrator is that reader: one call that takes the plan and every
+// packet's answer and returns the review's decisions.
+//
+// The asymmetry the repo already states governs here too: keeping a
+// wrong comment costs the author a few seconds, dropping a right one
+// destroys a finding silently. So a finding the orchestrator cannot
+// judge is KEPT, and every drop carries a recorded reason.
+
+/**
+ * OrchestratorAction is where one finding goes.
+ *
+ * - "inline": the finding becomes a line-specific comment.
+ * - "summary": the finding stays in the summary table.
+ * - "drop": the finding does not reach the review, and the drop carries
+ *   a reason.
+ *
+ * This is the review's placement, not a verdict: the verdict that
+ * decides it is the shared one (`OrchestratorVerdict`).
+ */
+export type OrchestratorAction = "inline" | "summary" | "drop";
+
+/**
+ * OrchestratorVerdict is the verdict vocabulary the orchestrator uses
+ * for its drops.
+ *
+ * It is the validator's vocabulary, unchanged: `confirmed`, `rejected`,
+ * `revised`. The orchestrator does not invent a parallel one — a
+ * rejection is a rejection wherever it happens, and the retrospective
+ * reads both the same way.
+ */
+export type OrchestratorVerdict = FindingVerdict["verdict"];
+
+/**
+ * OrchestratorDecision is one finding's decision: what was decided, why,
+ * and the question it was judged against.
+ *
+ * The question is the concern bundle's question — the catalog's
+ * `questionKind` and its description. It rides on the decision so the
+ * decision API (#1376) can ask a finding the question its packet was
+ * asked, without re-deriving which packet produced it.
+ */
+export type OrchestratorDecision = {
+  /** The finding's id, as the packet minted it. */
+  id: string;
+  /** The 0-based index of the packet that produced the finding. */
+  packet: number;
+  /** The concern bundle the finding was reviewed under. */
+  bundle: string;
+  /** The question the finding was judged against. */
+  question: string;
+  /**
+   * The verdict, from the shared vocabulary. A finding the orchestrator
+   * could not judge carries the fail-forward verdict ("confirmed"): it
+   * stands, because nobody proved otherwise.
+   */
+  verdict: OrchestratorVerdict;
+  /** The severity the finding carries after the orchestrator's read. */
+  severity: Severity;
+  /** Where the finding goes. */
+  action: OrchestratorAction;
+  /** Why. Empty when the model judged the finding without a reason. */
+  reason: string;
+  /**
+   * True when the orchestrator could not judge the finding and kept it:
+   * no answer, an answer outside the vocabulary, or a rejection that
+   * carried no reason. The finding stays in the review and the reason
+   * says why it was not dropped.
+   */
+  unjudged: boolean;
+};
+
+/**
+ * OrchestratorDrop is one finding the orchestrator dropped, with the
+ * reason.
+ *
+ * Every drop carries a reason: a drop without one is not a drop, it is
+ * a finding the orchestrator could not judge, and those are kept.
+ *
+ * The drop does NOT enter the rejected ledger (`state.rejectedFindings`):
+ * that ledger's `reject_stage` vocabulary is closed and the receiver
+ * mirrors it, and the orchestrator's drops are their own kind of
+ * death. They ride on the orchestrator's result until the cutover
+ * (#1377) decides where they belong.
+ */
+export type OrchestratorDrop = {
+  /** The finding that was dropped. */
+  finding: Finding;
+  /** Why it was dropped. Never empty. */
+  reason: string;
+  /**
+   * Which rule dropped it. The coarse bucket; the reason says why.
+   *
+   * - "duplicate": another packet reported the same finding.
+   * - "rejected": the adjudication rejected it.
+   */
+  cause: "duplicate" | "rejected";
+};
+
+/**
+ * FollowUpPacket is one bounded follow-up a packet's unverified concern
+ * asked for.
+ *
+ * It is a work item, not prose: the kind says what kind of follow-up
+ * it needs, the question says what was asked, the path and line say
+ * where, and `needed` says what would answer it.
+ */
+export type FollowUpPacket = {
+  /** The follow-up's own index, in the order the concerns were read. */
+  index: number;
+  /** The 0-based index of the packet that raised the concern. */
+  source: number;
+  /** Why the packet could not settle the concern. */
+  kind: UnverifiedKind;
+  /** The question the packet could not answer. */
+  question: string;
+  /** The path the concern is about, when the packet named one. */
+  path?: string;
+  /** The line the concern is about, when the packet named one. */
+  line?: number;
+  /** What would answer the question: a file, a symbol, a fixture. */
+  needed?: string;
+  /** The concern bundle the follow-up is reviewed under. */
+  bundle: string;
+  /** The contracts the follow-up covers. */
+  contracts: string[];
+  /** The changed ranges the follow-up reads. */
+  ranges: PacketRange[];
+  /**
+   * How many packets raised this same concern. Two packets that
+   * touched the same contract can ask the same question; they share
+   * one follow-up.
+   */
+  merged: number;
+};
+
+/**
+ * OrchestratorResult is what the orchestrator decided.
+ *
+ * The six outputs the ticket names: the deduped findings, the inline
+ * set, the summary set, the dropped set (each drop with a reason), the
+ * follow-up packets, and the uncovered contracts. The decisions ride
+ * beside them: one per finding, carrying the question it was judged
+ * against.
+ */
+export type OrchestratorResult = {
+  /** The deduped findings, in packet order. */
+  findings: Finding[];
+  /** The findings that become inline comments. */
+  inline: Finding[];
+  /** The findings that stay in the summary. */
+  summary: Finding[];
+  /** The findings the orchestrator dropped, each with a reason. */
+  dropped: OrchestratorDrop[];
+  /** One decision per finding, with the question it was judged against. */
+  decisions: OrchestratorDecision[];
+  /** The bounded follow-up packets. */
+  followUps: FollowUpPacket[];
+  /**
+   * The completeness score of every packet that answered (BOOP-1376).
+   *
+   * The score says whether a packet finished its own scope. It has
+   * one power: a packet that scored badly earns a follow-up packet.
+   * It never removes a finding.
+   */
+  completeness: import("./lib/packet_completeness.ts").PacketCompleteness[];
+  /** The contracts no packet answered. */
+  uncoveredContracts: string[];
+  /**
+   * True when the adjudication call failed or its answer could not be
+   * read. Every finding was kept in that case: a degraded run still
+   * reviews.
+   */
+  degraded: boolean;
+  /** The telemetry of the one call. */
+  telemetry: Telemetry | null;
+};
+
+// --- The finding's assignment (BOOP-1376) --------------------------------
+//
+// A packet answers ONE question about the contracts it carries. The
+// finding it produces either answers that question or answers a
+// different one. The assignment is what says which question, so a
+// decision can judge the finding against the assignment it was given
+// instead of against "is this finding real?" alone.
+//
+// The question is the concern bundle's, read through the registry's
+// one owner (`bundleQuestion`), so the packet's prompt and the
+// decision state cannot disagree about what was asked.
+
+export type FindingAssignment = {
+  /** The 0-based index of the packet that produced the finding. */
+  packet: number;
+  /** The concern bundle the packet was reviewed under. */
+  bundle: string;
+  /** The question the packet was asked. */
+  question: string;
+  /** The contracts the packet carried. */
+  contracts: string[];
+};
+
+// --- Contract card / range helpers (used by lib/range_partition.ts) ---
+export function rangeKey(path: string, start: number, end: number): string {
+  return `${path}\u0000${start}\u0000${end}`;
+}
+
 // --- Ctx ----------------------------------------------------------------
 
 // DedupeRecordEntry: one canonical finding the narrator merged
@@ -437,6 +966,12 @@ export type Ctx = {
   skillsJson?: string | null;
   skillQuota?: string | null;
   skillsTier?: string | null;
+  // BOOP-1378: the resolved bundle set (the packet set), capped by
+  // the tier's packet ceiling. The registry binds it as the run's
+  // bundle menu at boot: the concern bundles the plan may assign and
+  // a packet may dispatch under. Null/absent = the static bundle
+  // catalog applies.
+  packetSetJson?: string | null;
   // BOOP-49: the pr_type_experts table, {"<pr-type>": [...]}.
   prTypeExpertsJson?: string | null;
   modelsJson?: string | null;
@@ -711,6 +1246,56 @@ export type State = {
   walkthrough?: string;
   walkthroughTelemetry?: Telemetry | null;
 
+  // BOOP-1371: the contract cards the survey produced. Populated
+  // by the survey sub-stage; absent when the survey did not run or
+  // produced nothing. The cards are the input to the packet
+  // partition (a later ticket), and an empty set is a normal
+  // outcome: the caller falls back to the chunk partition.
+  contractCards?: ContractCard[];
+  contractSurveyTelemetry?: Telemetry | null;
+
+  // BOOP-1372: the concern bundle each contract is reviewed under.
+  // Populated by the assignment sub-stage from the cards above; an
+  // empty set is a normal outcome (the survey named no contracts),
+  // and the caller falls back to the chunk partition.
+  contractAssignments?: ContractAssignment[];
+
+  // BOOP-1374: one result per packet, in plan order. Populated by
+  // the packet dispatch stage; each result carries the packet's
+  // answer (the findings, the verdict, the ranges read, the
+  // unverified concerns, the non-issues) and what the runner knows
+  // about how that answer came about. The orchestrator (#1375)
+  // reads them; an absent set means the packet dispatch never ran.
+  packetResults?: PacketResult[];
+
+  // BOOP-1375: what the orchestrator decided about the packets'
+  // answers. Populated by the orchestrator sub-stage; absent when the
+  // stage did not run. It carries the deduped findings, the inline and
+  // summary sets, the dropped set (each drop with its reason), the
+  // bounded follow-up packets, and the contracts no packet answered.
+  orchestrator?: OrchestratorResult;
+
+  // BOOP-1373: the plan the partition built. Populated by the plan
+  // sub-stage when the partition produced a usable plan; absent when
+  // it did not, and the dispatch stage falls back to the chunk
+  // partition and the skill dispatch. The packet dispatch and the
+  // orchestrator read it: a packet is scoped to the plan, and the
+  // orchestrator adjudicates the plan's packets.
+  plan?: Plan;
+
+  // BOOP-1377: why the plan could not be produced, when it could not.
+  // The fail-open record: the dispatch stage reads it, runs the
+  // fallback, and the summary states that the fallback ran. Absent
+  // when the plan was produced.
+  planFallback?: import("./lib/plan_fallback.ts").PlanFallback;
+
+  // BOOP-1379: the coverage the review publishes. Computed once per
+  // run, at narrate time, from the tracker's units and the fallback
+  // record. It rides the narrator prompt as a coverage gap, and the
+  // summary stage publishes it as the runner-owned "Review coverage"
+  // section. Absent when the run never reached the narrate stage.
+  coverageReport?: import("./lib/reading_coverage.ts").CoverageReport;
+
   // PR grounding narrative (BOOP-PR-META). Populated by the
   // pr-narrative sub-stage: the narrative text plus the head
   // SHA it was authored/amended against. When authoredAgainstSha
@@ -865,11 +1450,16 @@ export type State = {
     demoted: number;
     reason?: string;
   };
-  // True when the classifier fell back (LLM failure, empty
-  // reply, unknown type). Set by the classify sub-stage; the
-  // narrate sub-stage reads it to add a coverage gap, and the
-  // summary stage reads it to mark coverage partial, so a
-  // degraded-coverage review never reads as a confident approval.
+  // True when the review's routing was guessed rather than planned.
+  //
+  // BOOP-1377: the PR-type classifier left the review path with
+  // the classify stage, so the flag now means one thing: the plan
+  // could not be produced and the fallback panel ran. The narrate
+  // sub-stage reads it to add a coverage gap, and the summary stage
+  // reads it to mark coverage partial, so a fallback review never
+  // reads as a confident approval. The name is the historical one:
+  // the retro agent's rubric reads it as "the routing was guessed",
+  // which is exactly what the fallback means.
   classifierDegraded?: boolean;
   lensTelemetry?: LensTelemetry[];
   // Failed experts from the dispatch stage. Populated by
@@ -1201,7 +1791,6 @@ export type RunBudget = {
 export type Overrides = {
   makeOctokit?: (token: string) => OctokitLike;
   runNarrator?: RunNarratorFn;
-  classify?: (ctx: Ctx, deps: Deps) => Promise<Classification>;
   narrate?: (
     findings: Finding[],
     ctx: Ctx,
@@ -1239,6 +1828,52 @@ export type Overrides = {
     ctx: Ctx,
     deps: Deps,
   ) => Promise<{ walkthrough: string; telemetry: Telemetry | null }>;
+  // BOOP-1371: the contract survey's test seam. Tests inject a stub
+  // so they can drive the survey sub-stage without an LLM call. The
+  // seam covers the whole survey — prompt, call, parse, and the
+  // reference guard — because the behavior under test is what the
+  // stage hands the caller: cards whose references resolve, or an
+  // empty set.
+  runContractSurvey?: (
+    ctx: Ctx,
+    deps: Deps,
+    input: import("./lib/contract_survey.ts").SurveyInput,
+  ) => Promise<import("./lib/contract_survey.ts").SurveyResult>;
+  // BOOP-1372: the concern-bundle assignment's test seam. Tests
+  // inject a stub so they can drive the assignment sub-stage without
+  // a Decisions call. The seam covers the whole assignment — the
+  // question, the request, and the reading of the answers — because
+  // the behavior under test is what the stage hands the caller: a
+  // bundle per contract, always-on bundle included.
+  runBundleAssignment?: (
+    ctx: Ctx,
+    deps: Deps,
+    cards: ContractCard[],
+  ) => Promise<import("./lib/bundle_assignment.ts").AssignmentResult>;
+  // BOOP-1374: the packet dispatch's test seam. Tests inject a stub
+  // so they can drive the packet dispatch sub-stage without a model
+  // call. The seam covers the whole dispatch — the prompt, the
+  // pool, and the answer parse — because the behavior under test is
+  // what the stage hands the caller: one answer per packet.
+  runPackets?: (
+    ctx: Ctx,
+    deps: Deps,
+    plan: Plan,
+    cards: ContractCard[],
+  ) => Promise<import("./lib/packet_reader.ts").PacketDispatchResult>;
+  // BOOP-1375: the answer orchestrator's test seam. Tests inject a
+  // stub so they can drive the orchestrator sub-stage without a model
+  // call. The seam covers the whole orchestration — the prompt, the
+  // call, the parse, and the decisions — because the behavior under
+  // test is what the stage hands the caller: the deduped findings, the
+  // inline and summary sets, the drops with their reasons, the bounded
+  // follow-ups, and the uncovered contracts.
+  runAnswerOrchestrator?: (
+    ctx: Ctx,
+    deps: Deps,
+    plan: Plan,
+    answers: PacketResult[],
+  ) => Promise<OrchestratorResult>;
   cleanupPriorReview?: (
     token: string,
     ctx: Ctx,
@@ -1496,6 +2131,12 @@ export type Finding = {
   // anchor); the finding never appears in Findings, only in the
   // Non-Issues section, and is counted separately in kill-filter.json.
   kind?: "non-issue";
+  // BOOP-1376: the assignment the finding answers: the packet's
+  // question and the contracts it carried. Absent on a finding no
+  // packet produced (the expert panel's findings, the static analysis
+  // pass, the adversary traps), so a decision never judges a finding
+  // on a question it was never asked.
+  assignment?: FindingAssignment;
 };
 
 export type RetroValidatorVerdict =

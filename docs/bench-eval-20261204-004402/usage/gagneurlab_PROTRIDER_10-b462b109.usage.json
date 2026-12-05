@@ -1,0 +1,16 @@
+{
+  "pr_key": "gagneurlab_PROTRIDER_10-b462b109",
+  "model": "qwen/qwen3-coder-30b-a3b-instruct",
+  "model_calls": 189,
+  "prompt_tokens": 1432482,
+  "completion_tokens": 9552,
+  "total_tokens": 1442034,
+  "cached_tokens": 1194496,
+  "cost_usd": 0.27038395319999997,
+  "time_in_ms": 1095500,
+  "rows": {
+    "lens": 10,
+    "decision": 6,
+    "stage": 3
+  }
+}

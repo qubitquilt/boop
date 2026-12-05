@@ -3,6 +3,11 @@ import {
   runExperts,
 } from "./experts.ts";
 import {
+  dispatchPackets,
+  packetLensName,
+  type PacketDispatchResult,
+} from "./packet_reader.ts";
+import {
   SKILLS,
   configureDispatchCeiling,
   dispatchCeiling,
@@ -14,7 +19,12 @@ import {
 } from "./decisions/new.ts";
 import { isDecisionEnabled } from "./decisions/policy.ts";
 import { readDiffFingerprint } from "./classify.ts";
-import { depthExpertBudget } from "./review_depth.ts";
+import {
+  capDepth,
+  depthExpertBudget,
+  isRiskyPath,
+  selectReviewDepth,
+} from "./review_depth.ts";
 import { scopeDepsFrom, scopeForRun } from "./diff_scope.ts";
 import {
   chunkOptionsFromEnv,
@@ -25,8 +35,10 @@ import {
   type ReviewChunk,
 } from "./chunking.ts";
 import { mergeChunkOutcomes, type ChunkOutcome } from "./chunk_merge.ts";
+import { recordUnits, unitsFromPlan } from "./reading_coverage.ts";
 import {
   FLAG_CHUNKING,
+  FLAG_REVIEW_DEPTH,
   isEnabled,
 } from "./flags.ts";
 import type {
@@ -35,6 +47,7 @@ import type {
   Finding,
   LensTelemetry,
   Overrides,
+  Plan,
   State,
   ExpertShared,
 } from "../types.ts";
@@ -162,6 +175,89 @@ function capPanelAtQuota(deps: Deps, names: string[]): string[] {
   return capped;
 }
 
+/**
+ * selectReviewDepthForRun picks the depth tier the run is reviewed
+ * at (BOOP-329).
+ *
+ * The depth is a budget on the panel, so it is chosen where the panel
+ * is budgeted: the fallback's skill dispatch. The planned path does
+ * not read it — a plan's packets are bounded by the tier's packet
+ * ceiling — so a run that produced a plan carries no depth tier.
+ *
+ * The signals are the size of the change set and whether it
+ * touches a risky path. The tier the tenant's plan buys caps the
+ * choice: a plan that buys Base never runs an Apex review.
+ *
+ * Fail-soft: with the flag off, or with nothing to measure, the
+ * run carries no tier and the dispatch panel is unchanged.
+ */
+function selectReviewDepthForRun(ctx: Ctx, deps: Deps, state: State): void {
+  if (!isEnabled(ctx.featureFlags ?? {}, FLAG_REVIEW_DEPTH)) return;
+  const draft = state.runStatsDraft ?? {};
+  // The risk floor reads every changed file, not only the ones the
+  // selector kept: a migration or a key file is often excluded
+  // from the review, and it is exactly the file that must raise
+  // the floor.
+  const changedPaths = (state.selection?.decisions ?? []).map((d) => d.path);
+  // The raw figures, not a coalesced zero: a measurement that was
+  // never taken must not read as a small change set.
+  const files = draft.diffFiles;
+  const insertions = draft.diffInsertions;
+  const deletions = draft.diffDeletions;
+  // A tier is a decision about a change set somebody measured. A
+  // half-measured change set has no size to act on, and an
+  // unmeasured diff is not a small diff: it would be pinned at the
+  // shallowest tier and its panel cut to two lenses.
+  if (files === undefined || insertions === undefined || deletions === undefined) {
+    deps.log("classify", "review depth not selected: the change set was not measured", {
+      files: files ?? null,
+      changed_lines:
+        insertions === undefined || deletions === undefined
+          ? null
+          : insertions + deletions,
+      paths: changedPaths.length,
+    });
+    return;
+  }
+  const changedLines = insertions + deletions;
+  if (files === 0 && changedLines === 0) {
+    deps.log("classify", "review depth not selected: the diff is empty", {
+      files,
+      changed_lines: changedLines,
+      paths: changedPaths.length,
+    });
+    return;
+  }
+  // The changed paths are a separate matter. When the selector
+  // soft-failed, the size is still measured — the diff shape came
+  // from the fetch stage — so the tier is chosen from the size.
+  // The risk floor cannot be evaluated without the paths, and a
+  // floor that might have raised the tier must not quietly narrow
+  // the panel: the tier is recorded, but the panel budget is not
+  // applied. The reason says so.
+  const pathsKnown = changedPaths.length > 0;
+  const riskyPath = pathsKnown ? changedPaths.find((p) => isRiskyPath(p)) : undefined;
+  const choice = selectReviewDepth({ files, changedLines, risky: Boolean(riskyPath) });
+  const depth = capDepth(choice.depth, ctx.reviewMaxDepth);
+  const sizeReason = pathsKnown
+    ? choice.reason
+    : `${choice.reason}; the changed paths are unknown, so the risk floor did not apply`;
+  const reason =
+    depth === choice.depth
+      ? sizeReason
+      : `${sizeReason}; capped at ${depth} by the tenant's plan`;
+  state.reviewDepth = { depth, reason, panelNarrowed: pathsKnown };
+  state.runStatsDraft = { ...(state.runStatsDraft ?? {}), reviewDepth: depth };
+  deps.log("classify", "review depth selected", {
+    depth,
+    files,
+    changed_lines: changedLines,
+    risky_path: riskyPath ?? null,
+    paths_known: pathsKnown,
+    reason,
+  });
+}
+
 function capPanelAtReviewDepth(deps: Deps, state: State, names: string[]): string[] {
   // BOOP-329: the depth tier's own budget. The tier quota says
   // how many lenses a tenant may pay for; the depth says how many
@@ -227,7 +323,18 @@ function recordSkippedChunkCoverage(
   };
 }
 
-export async function dispatchSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
+/**
+ * skillDispatchSubStage is today's skill dispatch: the expert panel,
+ * chunked when the change set needs chunks.
+ *
+ * BOOP-1377: this is the FAIL-OPEN path. The plan replaced it on the
+ * review's path, and a plan that cannot be produced, an assignment
+ * that cannot be made, and a plan that leaves a changed range
+ * unassigned all land here. It is not a second pipeline: it is the
+ * path the review took before the plan existed, reached through one
+ * branch, and the summary states that the fallback ran.
+ */
+export async function skillDispatchSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
   const pick = overrides.pickExperts || pickExperts;
   const run = overrides.runExperts || runExperts;
   let names = pick(state.classification || { type: "unknown", confidence: "low" });
@@ -238,6 +345,9 @@ export async function dispatchSubStage(ctx: Ctx, deps: Deps, overrides: Override
   // a complexity decision narrow the ceiling with no second pass to
   // apply it.
   names = capPanelAtQuota(deps, names);
+  // BOOP-329: the depth tier is this panel's own budget, so it is
+  // picked here, where the budget is spent.
+  selectReviewDepthForRun(ctx, deps, state);
   names = capPanelAtReviewDepth(deps, state, names);
   if (names.length === 0) {
     failEmptyDispatch(deps, state);
@@ -298,6 +408,74 @@ export async function dispatchSubStage(ctx: Ctx, deps: Deps, overrides: Override
     lensRows: lensTelemetry.length,
     failed_experts: expertFailed.length,
   });
+}
+
+/**
+ * reviewDispatchSubStage is the review's dispatch stage (BOOP-1377).
+ *
+ * Two paths, one stage. A plan means the packets run: each packet
+ * reads its own ranges and answers its own concern's question. No
+ * plan means the fail-open path runs: today's chunk partition and
+ * skill dispatch, and the summary says the fallback ran.
+ *
+ * The run is never blocked by the plan. That is the whole reason the
+ * fallback exists, and it is why there is no feature flag.
+ */
+export async function reviewDispatchSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
+  const plan = state.plan;
+  if (!plan) {
+    deps.log("dispatch", "no plan; the fallback skill dispatch runs", {
+      reason: state.planFallback?.reason ?? null,
+    });
+    // The routing was guessed: the tier default panel over the whole
+    // change set, not a plan over the change's contracts. The flag
+    // says so, and the narrate stage turns it into a coverage gap
+    // and a capped confidence, so a fallback review never reads as a
+    // planned one.
+    state.classifierDegraded = true;
+    await skillDispatchSubStage(ctx, deps, overrides, state);
+    return;
+  }
+  await packetDispatchSubStage(ctx, deps, overrides, state, plan);
+}
+
+/**
+ * packetDispatchSubStage runs a plan's packets.
+ *
+ * BOOP-1377: this is on the review's path. The plan is read from
+ * the state (the plan sub-stage wrote it), and the packets answer
+ * the concern their bundle carries.
+ *
+ * The stage writes the pipeline's own fields — the findings, the
+ * telemetry, the failed packets — so the rest of the pipeline reads
+ * a packet run the way it reads an expert run. The packets' answers
+ * (the verdict, the ranges read, the unverified concerns, the
+ * non-issues) ride on `state.packetResults` for the orchestrator
+ * (#1375).
+ */
+export async function packetDispatchSubStage(
+  ctx: Ctx,
+  deps: Deps,
+  overrides: Overrides,
+  state: State,
+  plan: Plan,
+): Promise<PacketDispatchResult> {
+  const run = overrides.runPackets || dispatchPackets;
+  const cards = state.contractCards ?? [];
+  const result = await run(ctx, deps, plan, cards);
+  state.findings = result.findings;
+  state.lensTelemetry = result.telemetry;
+  state.failedExperts = result.failed.map((f) => ({ name: f.name, err: f.err }));
+  state.dispatchedExperts = plan.packets.map((p) => packetLensName(p.index));
+  state.packetResults = result.packets;
+  // BOOP-1379: record the run's units on the coverage tracker.
+  recordUnits(state.readCoverage, unitsFromPlan(plan, result.packets));
+  deps.log("dispatch", "the packets answered", {
+    packets: result.packets.length,
+    findings: result.findings.length,
+    failed_experts: result.failed.length,
+  });
+  return result;
 }
 
 // ctxWithAdjudications returns the ctx copy the expert prompt builder

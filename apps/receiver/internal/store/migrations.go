@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 68
+const currentSchemaVersion = 70
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -1349,6 +1349,25 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 68: %w", err)
 		}
 		v = 68
+	}
+	// BOOP-1369: the concern bundles. The catalog's bundles (a named
+	// group of skills that answer one question kind) are seeded into
+	// the receiver's bundle tables from the generated bundle seed.
+	// Additive: two new tables, no existing row is touched.
+	if v < 69 {
+		if err := applyBlock(ctx, db, 69, "migrateV69", migrateV69); err != nil {
+			return fmt.Errorf("migration 69: %w", err)
+		}
+		v = 69
+	}
+	// BOOP-1370: the tier ceiling counts packets, not skills. The
+	// stored column is renamed in place; the ladder's numbers are
+	// unchanged, so no row is rewritten.
+	if v < 70 {
+		if err := applyBlock(ctx, db, 70, "migrateV70", migrateV70); err != nil {
+			return fmt.Errorf("migration 70: %w", err)
+		}
+		v = 70
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -4070,5 +4089,74 @@ func migrateV68(ctx context.Context, tx *sql.Tx) error {
 	if _, err := tx.ExecContext(ctx, `ALTER TABLE runs ALTER COLUMN pr_number DROP NOT NULL`); err != nil {
 		return fmt.Errorf("migration v68: make pr_number nullable: %w", err)
 	}
+	return m.migrationError()
+}
+
+// migrateV69 (BOOP-1369) creates the concern-bundle tables.
+//
+// A concern bundle is a named group of review skills that answer the
+// same question kind. The bundle carries the question kind, the
+// contract kinds it applies to, and its always-on flag; the
+// membership table carries the skills in the bundle.
+//
+// The membership row references its bundle, so a skill can never
+// belong to a bundle that does not exist, and deleting a bundle
+// takes its membership with it.
+//
+// Additive: two new tables, no existing row is read or rewritten.
+// The rows arrive from the generated bundle seed at boot.
+func migrateV69(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v69")
+	m.createTable(`CREATE TABLE IF NOT EXISTS concern_bundles (
+			name           TEXT PRIMARY KEY,
+			question_kind  TEXT NOT NULL,
+			description    TEXT NOT NULL DEFAULT '',
+			contract_kinds JSONB NOT NULL DEFAULT '[]'::jsonb,
+			always_on      BOOLEAN NOT NULL DEFAULT FALSE,
+			enabled        BOOLEAN NOT NULL DEFAULT TRUE,
+			created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+			updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+		)`)
+	m.createTable(`CREATE TABLE IF NOT EXISTS concern_bundle_skills (
+			bundle_name    TEXT NOT NULL REFERENCES concern_bundles(name) ON DELETE CASCADE,
+			skill_name     TEXT NOT NULL,
+			PRIMARY KEY (bundle_name, skill_name)
+		)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_concern_bundle_skills_skill ON concern_bundle_skills(skill_name)`)
+	return m.migrationError()
+}
+
+// migrateV70 (BOOP-1370) renames the tier ceiling column: the ladder
+// counts packets, not skills.
+//
+// Under the plan model a run dispatches packets, and a packet carries a
+// whole concern bundle, so the old "skills per review" ceiling bought a
+// fraction of the coverage its number read like. The ladder's numbers do
+// not change — solo 3, power_solo 5, team 8, enterprise 12 — only the
+// unit does, so the rename keeps every row and every number.
+//
+// The seeded descriptions name the unit, so they are rewritten too.
+// Each UPDATE is guarded on the old text, so a description an operator
+// edited keeps its words.
+func migrateV70(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v70")
+	// The rename is guarded: a database whose rename landed but whose
+	// version row did not must not fail the next boot.
+	renamed, err := hasColumn(ctx, tx, "tier_skill_quotas", "max_packets_per_review")
+	if err != nil {
+		return fmt.Errorf("migration v70: read the quota columns: %w", err)
+	}
+	if !renamed {
+		m.exec(`ALTER TABLE tier_skill_quotas
+			RENAME COLUMN max_skills_per_review TO max_packets_per_review`)
+	}
+	m.exec(`UPDATE tier_skill_quotas SET description = 'three packets per review'
+		WHERE tier = 'solo' AND description = 'the starter ceiling'`)
+	m.exec(`UPDATE tier_skill_quotas SET description = 'five packets per review'
+		WHERE tier = 'power_solo' AND description = 'the homelab rung'`)
+	m.exec(`UPDATE tier_skill_quotas SET description = 'eight packets per review'
+		WHERE tier = 'team' AND description = 'multi-team depth'`)
+	m.exec(`UPDATE tier_skill_quotas SET description = 'twelve packets per review'
+		WHERE tier = 'enterprise' AND description = 'the full catalog per review'`)
 	return m.migrationError()
 }

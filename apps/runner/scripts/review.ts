@@ -1530,12 +1530,16 @@ async function main(overrides: LocalRunOverrides = {}) {
   out.info(`artifact written to ${outDir}`);
   // Degradation is part of the result, not a footnote. Keep every
   // gap visible in the final status and warning count.
-  const degradedClassification = finalState?.classification?.degraded === true;
+  //
+  // BOOP-1377: the PR-type classifier left the review path, so the
+  // degraded flag means the routing was guessed: the plan could not
+  // be produced and the fallback panel ran.
+  const degradedRouting = finalState?.classifierDegraded === true;
   const gaps = finalState?.coverageGaps ?? [];
   const unanchored = finalState?.unanchoredInlineCount ?? 0;
-  if (degradedClassification) {
+  if (degradedRouting) {
     out.warn(
-      `classifier degraded (type: ${finalState?.classification?.type ?? "unknown"}, confidence: ${finalState?.classification?.confidence ?? "low"}) — the fallback expert panel ran instead of a targeted one`,
+      `the review plan was unavailable — the fallback expert panel ran instead of a plan over the change's contracts`,
     );
   }
   for (const gap of gaps) {
@@ -1574,6 +1578,12 @@ async function main(overrides: LocalRunOverrides = {}) {
     confidence: review?.confidence || null,
     verdict:
       out.state.verdict || (parseFailed || runThrew ? "failed" : "complete"),
+    // The local evidence wins over the run's own coverage claim: a
+    // gap, a failed expert, an unanchored finding, or a lost repo
+    // skill file means the review covered less than "complete",
+    // whatever the summary stage reported. The assembly owns that
+    // leg, so the runner's repo context reaches the claim too
+    // (scripts/review-repo-context.test.ts).
     runCoverage: out.state.coverage,
     openBlocking: out.state.openBlocking,
     findingsKept: findingsPosted.length,
@@ -1582,7 +1592,7 @@ async function main(overrides: LocalRunOverrides = {}) {
     failedExperts: expertFailures.length,
     coverageGaps: gaps.length,
     unanchoredFindings: unanchored,
-    classifierDegraded: degradedClassification,
+    classifierDegraded: degradedRouting,
     warnings: out.state.warnings,
     durationMs:
       new Date(finishedAt).getTime() - new Date(startedAt).getTime(),

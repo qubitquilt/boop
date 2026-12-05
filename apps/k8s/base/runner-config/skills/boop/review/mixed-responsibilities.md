@@ -3,6 +3,7 @@ name: mixed-responsibilities
 description: Flags modules, classes, or functions handling multiple distinct concerns that will change for different reasons.
 effort: 2
 bucket: pattern
+question_kind: maintainability
 version: "1.0"
 ---
 

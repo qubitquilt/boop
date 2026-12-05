@@ -36,489 +36,13 @@ import { statusPostCall, recordingDeps, fakeOctokit, fakeCtx, fakeReview, testGa
 // read the mount, so a receiver that regressed to the env shape
 // would fail loudly here rather than quietly use the platform key.
 
-// --- classify sub-stage (QUB-94) ---------------------------------------
-
-test("classify sub-stage calls overrides.classify and writes state.classification (QUB-94)", async () => {
-  // The classify sub-stage uses the overrides.classify hook
-  // (same pattern as overrides.runNarrator). The
-  // default falls back to the stub in lib/classify.ts; a
-  // future PR wires the real LLM call.
-  const deps = recordingDeps();
-  const state = {
-    passed: [],
-    sub: {},
-    _subWorkflowOf: "sniff",
-    providerApiKey: "fake",
-  };
-  await runSubWorkflow(
-    REVIEW_SUB_STAGES,
-    { ...fakeCtx },
-    deps,
-    {
-      classify: async () => ({ type: "bug-fix", confidence: "high" }),
-      narrate: async () => fakeReview(),
-    },
-    state,
-  );
-  assert.deepEqual(state.classification, { type: "bug-fix", confidence: "high" });
-});
-
-test("classify sub-stage falls back to the default stub when no override is provided (QUB-94)", async () => {
-  // The stub returns { type: "unknown", confidence: "low" }.
-  // The dispatch sub-stage (QUB-95) treats "unknown" as
-  // a default-expert-pool signal. degraded: true is set (the
-  // narrate stage turns it into a coverage gap + confidence
-  // cap — see the degraded-classifier test below).
-  const deps = recordingDeps();
-  const state = {
-    passed: [],
-    sub: {},
-    _subWorkflowOf: "sniff",
-    providerApiKey: "fake",
-  };
-  await runSubWorkflow(
-    REVIEW_SUB_STAGES,
-    { ...fakeCtx },
-    deps,
-    { narrate: async () => fakeReview() },
-    state,
-  );
-  assert.deepEqual(state.classification, {
-    type: "unknown",
-    confidence: "low",
-    degraded: true,
-  });
-});
-
-test("classify sub-stage runs first, before dispatch (QUB-94/95)", async () => {
-  // The classification drives the expert selection in
-  // dispatch. The order is pinned: classify first, then
-  // dispatch / gather / meta-review / narrate.
-  const sequence = [];
-  const deps = recordingDeps();
-  await runSubWorkflow(
-    REVIEW_SUB_STAGES,
-    { ...fakeCtx },
-    deps,
-    {
-      classify: async () => {
-        sequence.push("classify");
-        return { type: "feature", confidence: "high" };
-      },
-      pickExperts: () => {
-        sequence.push("dispatch");
-        return [];
-      },
-      gather: (f) => {
-        sequence.push("gather");
-        return f;
-      },
-      metaReview: async () => {
-        sequence.push("meta-review");
-        return { reDispatch: [] };
-      },
-      narrate: async () => {
-        sequence.push("narrate");
-        return fakeReview();
-      },
-    },
-    { providerApiKey: "fake" },
-  );
-  assert.deepEqual(sequence, [
-    "classify",
-    "dispatch",
-    "gather",
-    "meta-review",
-    "narrate",
-  ]);
-});
-
-// --- BOOP-456: the carried-classification short-circuit ------------------
+// --- the review sub-workflow ---------------------------------------------
 //
-// The pr-narrative stage carries the prior run's classification
-// into state.prNarrative; classify short-circuits off it when the
-// head SHA is unchanged. A carried value that does not read as an
-// object (the receiver served classification double-encoded before
-// the round-trip fix) must not be trusted as the routing decision:
-// the fresh classify runs, and the flag/render it produces is
-// honest.
-
-test("classify sub-stage does not short-circuit off an unusable carried classification (BOOP-456)", async () => {
-  const deps = recordingDeps();
-  const state = {
-    passed: [],
-    sub: {},
-    _subWorkflowOf: "sniff",
-    providerApiKey: "fake",
-    prNarrative: {
-      text: "the narrative",
-      authoredAgainstSha: fakeCtx.prHeadSha,
-      // A JSON string, the shape the pre-fix receiver served.
-      classification: "{\"type\":\"bug-fix\",\"confidence\":\"high\"}",
-    },
-  };
-  let classifyCalls = 0;
-  await runSubWorkflow(
-    REVIEW_SUB_STAGES,
-    { ...fakeCtx },
-    deps,
-    {
-      classify: async () => {
-        classifyCalls += 1;
-        return { type: "bug-fix", confidence: "high" };
-      },
-      pickExperts: () => [],
-      gather: (f) => f,
-      metaReview: async () => ({ reDispatch: [] }),
-      narrate: async () => fakeReview(),
-    },
-    state,
-  );
-  assert.equal(classifyCalls, 1, "the fresh classify must run when the carried value is unusable");
-  assert.deepEqual(state.classification, { type: "bug-fix", confidence: "high" });
-  assert.equal(state.classifierDegraded, false);
-});
-
-test("classify sub-stage still short-circuits off a usable carried classification (BOOP-456)", async () => {
-  const deps = recordingDeps();
-  const state = {
-    passed: [],
-    sub: {},
-    _subWorkflowOf: "sniff",
-    providerApiKey: "fake",
-    prNarrative: {
-      text: "the narrative",
-      authoredAgainstSha: fakeCtx.prHeadSha,
-      classification: { type: "bug-fix", confidence: "high" },
-    },
-  };
-  let classifyCalls = 0;
-  await runSubWorkflow(
-    REVIEW_SUB_STAGES,
-    { ...fakeCtx },
-    deps,
-    {
-      classify: async () => {
-        classifyCalls += 1;
-        return { type: "feature", confidence: "high" };
-      },
-      pickExperts: () => [],
-      gather: (f) => f,
-      metaReview: async () => ({ reDispatch: [] }),
-      narrate: async () => fakeReview(),
-    },
-    state,
-  );
-  assert.equal(classifyCalls, 0, "a usable carried classification must still short-circuit");
-  assert.deepEqual(state.classification, { type: "bug-fix", confidence: "high" });
-  assert.equal(state.classifierDegraded, false);
-});
-
-test("an unreadable prior classification degrades honestly instead of rendering undefined (BOOP-456)", async () => {
-  // The exit criterion: when the stored classification cannot be
-  // read as an object and the fresh classify fails too, the run
-  // is marked degraded (coverage gap + confidence cap) and the
-  // status thread renders the real classification — never
-  // "undefined (undefined confidence)".
-  const deps = recordingDeps();
-  const state = {
-    passed: [],
-    sub: {},
-    _subWorkflowOf: "sniff",
-    providerApiKey: "fake",
-    prNarrative: {
-      text: "the narrative",
-      authoredAgainstSha: fakeCtx.prHeadSha,
-      classification: "{\"type\":\"bug-fix\",\"confidence\":\"high\"}",
-    },
-  };
-  await runSubWorkflow(
-    REVIEW_SUB_STAGES,
-    { ...fakeCtx },
-    deps,
-    // No classify override: defaultClassify returns the
-    // unknown/low/degraded stub when deps lack repoDir/execFile.
-    {
-      pickExperts: () => [],
-      gather: (f) => f,
-      metaReview: async () => ({ reDispatch: [] }),
-      narrate: async () => fakeReview(),
-    },
-    state,
-  );
-  assert.deepEqual(state.classification, {
-    type: "unknown",
-    confidence: "low",
-    degraded: true,
-  });
-  assert.equal(state.classifierDegraded, true, "the degraded-coverage flag must fire");
-  const updates = checklistUpdatesForStage({ ...fakeCtx } as never, state as never, "classify");
-  assert.equal(updates.classify?.detail, "unknown (low confidence)");
-  assert.doesNotMatch(updates.classify?.detail ?? "", /undefined/);
-});
-
-test("classify sub-stage does not short-circuit off an undefined-fielded carried classification (BOOP-456)", async () => {
-  // The REAL pre-fix carry: the old runner built
-  // `{ type: prior.classification.type, confidence: … }` off the
-  // double-encoded string, so state.prNarrative held a truthy
-  // object with undefined fields. A guard that rejects
-  // strings-only would pass every string fixture and still
-  // short-circuit off this — pin the object shape too.
-  const deps = recordingDeps();
-  const state = {
-    passed: [],
-    sub: {},
-    _subWorkflowOf: "sniff",
-    providerApiKey: "fake",
-    prNarrative: {
-      text: "the narrative",
-      authoredAgainstSha: fakeCtx.prHeadSha,
-      classification: { type: undefined, confidence: undefined },
-    },
-  };
-  let classifyCalls = 0;
-  await runSubWorkflow(
-    REVIEW_SUB_STAGES,
-    { ...fakeCtx },
-    deps,
-    {
-      classify: async () => {
-        classifyCalls += 1;
-        return { type: "bug-fix", confidence: "high" };
-      },
-      pickExperts: () => [],
-      gather: (f) => f,
-      metaReview: async () => ({ reDispatch: [] }),
-      narrate: async () => fakeReview(),
-    },
-    state,
-  );
-  assert.equal(classifyCalls, 1, "the fresh classify must run when the carried value has no fields");
-  assert.deepEqual(state.classification, { type: "bug-fix", confidence: "high" });
-  assert.equal(state.classifierDegraded, false);
-});
-
-test("classify sub-stage honors a carried degraded flag (BOOP-456)", async () => {
-  // The disjunct is live for carried values: degraded survives the
-  // round-trip now, and a local frontmatter always held it. The
-  // flag must fire even when type/confidence look healthy — that
-  // contradiction is what the flag exists to catch.
-  const deps = recordingDeps();
-  const state = {
-    passed: [],
-    sub: {},
-    _subWorkflowOf: "sniff",
-    providerApiKey: "fake",
-    prNarrative: {
-      text: "the narrative",
-      authoredAgainstSha: fakeCtx.prHeadSha,
-      classification: { type: "bug-fix", confidence: "high", degraded: true },
-    },
-  };
-  await runSubWorkflow(
-    REVIEW_SUB_STAGES,
-    { ...fakeCtx },
-    deps,
-    {
-      classify: async () => {
-        throw new Error("the short-circuit must fire; classify must not run");
-      },
-      pickExperts: () => [],
-      gather: (f) => f,
-      metaReview: async () => ({ reDispatch: [] }),
-      narrate: async () => fakeReview(),
-    },
-    state,
-  );
-  assert.deepEqual(state.classification, { type: "bug-fix", confidence: "high", degraded: true });
-  assert.equal(state.classifierDegraded, true, "a carried degraded flag must mark the run degraded");
-});
-
-test("the classify write-back repairs a corrupt carried classification on disk (BOOP-456)", async () => {
-  // The repair loop the write-back condition owns, composed end to
-  // end: a stored frontmatter classification that does not read as
-  // an object (the pre-fix receiver served it double-encoded), the
-  // pr-narrative stage reusing the narrative sanitized, the fresh
-  // classify replacing it, and the file healing on write-back —
-  // so the NEXT review at this head short-circuits off a real
-  // classification.
-  const meta = await fs.mkdtemp(path.join(os.tmpdir(), "boop-narrative-"));
-  try {
-    await fs.writeFile(
-      path.join(meta, NARRATIVE_FILENAME),
-      `---\n${JSON.stringify({
-        authoredAgainstSha: fakeCtx.prHeadSha,
-        classification: "{\"type\":\"bug-fix\",\"confidence\":\"high\"}",
-      })}\n---\nthe narrative\n`,
-    );
-    const ctx = { ...fakeCtx, prMetaDir: meta };
-    const state = {
-      passed: [],
-      sub: {},
-      _subWorkflowOf: "sniff",
-      providerApiKey: "fake",
-    };
-    await runSubWorkflow(
-      REVIEW_SUB_STAGES,
-      ctx,
-      recordingDeps(),
-      {
-        classify: async () => ({ type: "feature", confidence: "medium" }),
-        pickExperts: () => [],
-        gather: (f) => f,
-        metaReview: async () => ({ reDispatch: [] }),
-        narrate: async () => fakeReview(),
-      },
-      state,
-    );
-    const healed = await readNarrative(meta);
-    assert.ok(healed, "the narrative file must survive the run");
-    assert.equal(healed.authoredAgainstSha, fakeCtx.prHeadSha);
-    assert.deepEqual(
-      healed.classification,
-      { type: "feature", confidence: "medium" },
-      "the fresh classification must replace the corrupt carried value on disk",
-    );
-  } finally {
-    await fs.rm(meta, { recursive: true, force: true });
-  }
-});
-
-const SHA_OLD = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-
-test("a degraded prior summary survives the production load and short-circuits degraded (BOOP-456)", async () => {
-  // The composed seam: the degraded flag is injected nowhere — it
-  // rides the prior-summary response, through the load
-  // (fetchPriorSummary → the reuse path), into the short-circuit.
-  // A load that stripped the field would pass the injected test
-  // above and re-open the round-trip here.
-  const deps = recordingDeps({
-    fetchImpl: async () => ({
-      status: 200,
-      text: async () =>
-        JSON.stringify({
-          summary: {
-            head_sha: fakeCtx.prHeadSha,
-            verdict: "high",
-            narrative: "## Prior narrative\nGrounded.",
-            classification: { type: "bug-fix", confidence: "high", degraded: true },
-          },
-        }),
-    }),
-  });
-  const ctx = { ...fakeCtx, dashboardUrl: "https://boop-receiver:8080", dashboardToken: "tok" };
-  const state = {
-    passed: [],
-    sub: {},
-    _subWorkflowOf: "sniff",
-    providerApiKey: "fake",
-  };
-  await REVIEW_SUB_STAGES.find((s) => s.id === "pr-narrative")!.run(ctx, deps, {}, state);
-  await REVIEW_SUB_STAGES.find((s) => s.id === "classify")!.run(
-    ctx,
-    deps,
-    {
-      classify: async () => {
-        throw new Error("the short-circuit must fire; classify must not run");
-      },
-    },
-    state,
-  );
-  const narrative = state.prNarrative as { text: string; classification?: { degraded?: boolean } } | undefined;
-  assert.ok(narrative, "the prior summary must seed the narrative");
-  assert.equal(narrative.text, "## Prior narrative\nGrounded.");
-  assert.equal(
-    narrative.classification?.degraded,
-    true,
-    "the load must preserve the degraded flag",
-  );
-  assert.equal(state.classifierDegraded, true, "the carried degraded flag must mark the run degraded");
-});
-
-test("a degraded classification meets a moved head: the carry policy, pinned (BOOP-456)", async () => {
-  // Current policy, pinned explicitly so the maintainer can flip it
-  // as a decision rather than an accident: the amend carries the
-  // prior classification forward — INCLUDING its degraded flag —
-  // and stamps the new head, so the freshness check passes and the
-  // classifier never re-runs. The routing decision (and its
-  // degraded state) belongs to the PR as a whole; a clear-on-amend
-  // policy would re-classify every amend instead. The carried
-  // degraded flag stays honest for the run that reuses it: its
-  // dispatch runs off the carried type, and the narrate coverage
-  // note names the panel that actually ran.
-  const meta = await fs.mkdtemp(path.join(os.tmpdir(), "boop-narrative-"));
-  try {
-    await fs.writeFile(
-      path.join(meta, NARRATIVE_FILENAME),
-      `---\n${JSON.stringify({
-        authoredAgainstSha: SHA_OLD,
-        classification: { type: "bug-fix", confidence: "low", degraded: true },
-      })}\n---\nthe prior narrative\n`,
-    );
-    const deps = recordingDeps({
-      execFile: (async (_bin: string, args: string[]) => {
-        if (args.includes("--name-only")) {
-          return { stdout: "src/lib/a.ts\n", stderr: "", exitCode: 0 };
-        }
-        if (args.includes("--shortstat")) {
-          return { stdout: " 2 files changed, 10 insertions(+)\n", stderr: "", exitCode: 0 };
-        }
-        throw new Error(`unexpected git call: ${args.join(" ")}`);
-      }) as never,
-      callOpenRouter: async (_prompt: string, opts: { stage?: string }) => {
-        if (opts?.stage === "adversary-traps") {
-          return { text: JSON.stringify({ traps: [] }), model: "test-model" };
-        }
-        return { text: "## Intent\nAmended body.", model: "test-model" };
-      },
-      walkthroughModel: "test-model",
-    });
-    const ctx = {
-      ...fakeCtx,
-      prMetaDir: meta,
-      previousHeadSha: SHA_OLD,
-      diffRange: "main...abc",
-      repoDir: "/work/repo",
-      prTitle: "the title",
-      prBody: "the body",
-    };
-    const state = {
-      passed: [],
-      sub: {},
-      _subWorkflowOf: "sniff",
-      providerApiKey: "fake",
-    };
-    await REVIEW_SUB_STAGES.find((s) => s.id === "pr-narrative")!.run(ctx, deps, {}, state);
-    await REVIEW_SUB_STAGES.find((s) => s.id === "classify")!.run(
-      ctx,
-      deps,
-      {
-        classify: async () => {
-          throw new Error("the classifier must not re-run while the carry policy holds");
-        },
-      },
-      state,
-    );
-    assert.deepEqual(state.classification, { type: "bug-fix", confidence: "low", degraded: true });
-    assert.equal(state.classifierDegraded, true, "the carried degraded flag must mark the run degraded");
-    const stored = await readNarrative(meta);
-    assert.ok(stored, "the amended narrative must survive on disk");
-    assert.equal(
-      stored.authoredAgainstSha,
-      fakeCtx.prHeadSha,
-      "the amended narrative must be stamped with the new head",
-    );
-    assert.deepEqual(
-      stored.classification,
-      { type: "bug-fix", confidence: "low", degraded: true },
-      "the amend must carry the prior classification forward, degraded flag included",
-    );
-  } finally {
-    await fs.rm(meta, { recursive: true, force: true });
-  }
-});
-
-// --- meta-review (QUB-96) -----------------------------------------------
+// The stage order, the meta-review loop, the narrator's two paths, the
+// macro walk's abort rules, and the status surface the runner still
+// POSTs. The contract-centered review replaced the classify and
+// dispatch stages with the survey, the assignment, the plan, the packet
+// dispatch and the orchestrator (BOOP-1377).
 
 test("meta-review sub-stage with no re-dispatch leaves findings unchanged (QUB-96)", async () => {
   // The default metaReview returns { reDispatch: [] }. The
@@ -539,7 +63,6 @@ test("meta-review sub-stage with no re-dispatch leaves findings unchanged (QUB-9
     { ...fakeCtx },
     recordingDeps(),
     {
-      classify: async () => ({ type: "feature", confidence: "high" }),
       runExperts: async () => original,
       narrate: async () => fakeReview(),
     },
@@ -578,7 +101,6 @@ test("meta-review sub-stage with a re-dispatch replaces the re-dispatched expert
     { ...fakeCtx },
     recordingDeps(),
     {
-      classify: async () => ({ type: "feature", confidence: "high" }),
       runExperts: async (names) => {
         dispatchCalls++;
         // Initial dispatch returns the original findings.
@@ -627,7 +149,6 @@ test("meta-review sub-stage is bounded: it does not re-loop (QUB-96)", async () 
     { ...fakeCtx },
     recordingDeps(),
     {
-      classify: async () => ({ type: "feature", confidence: "high" }),
       metaReview: async () => {
         metaReviewCalls++;
         return { reDispatch: ["x"] };
@@ -658,7 +179,6 @@ test("meta-review's reDispatch names must be in EXPERT_POOL or runExperts throws
         { ...fakeCtx },
         recordingDeps(),
         {
-          classify: async () => ({ type: "feature", confidence: "high" }),
           metaReview: async () => ({ reDispatch: ["nonexistent-expert"] }),
           runExperts: async (names) => {
             // Use the real runExperts to exercise the
@@ -706,7 +226,6 @@ test("B1: narrate falls back to defaultRunNarrator when no override is provided 
     { ...fakeCtx },
     deps,
     {
-      classify: async () => ({ type: "feature", confidence: "high" }),
       // No runNarrator override. No narrate override.
       // The fallback should call the real
       // defaultRunNarrator. We exercise the
@@ -751,7 +270,6 @@ test("B1: narrate calls overrides.narrate when only narrate is provided", async 
     { ...fakeCtx },
     deps,
     {
-      classify: async () => ({ type: "feature", confidence: "high" }),
       narrate: async () => ({
         summary: "## TL;DR\nnarrate-override",
         inlineComments: [],
@@ -791,7 +309,6 @@ test("B2: empty re-pass drops the rejected expert's old findings", async () => {
     { ...fakeCtx },
     recordingDeps(),
     {
-      classify: async () => ({ type: "feature", confidence: "high" }),
       runExperts: async (names) => {
         if (names.length === 1 && names[0] === "x") {
           // Re-pass for x: empty (rejection).
@@ -832,7 +349,6 @@ test("B2: re-pass with new findings replaces the rejected expert's old findings"
     { ...fakeCtx },
     recordingDeps(),
     {
-      classify: async () => ({ type: "feature", confidence: "high" }),
       runExperts: async (names) => {
         if (names.length === 1 && names[0] === "x") return rePassFindings;
         return originalFindings;
@@ -1093,9 +609,7 @@ test("runSubWorkflow records passed sub-stages in state.sub[macroId] (QUB-92)", 
   // The orchestrator's onStagePassed callback (at the macro
   // level) reads state.sub and writes it to the comment.
   //
-  // QUB-96: the sub-workflow now has five sub-stages
-  // (classify, dispatch, gather, meta-review, narrate). All
-  // five are recorded in state.sub.sniff.
+  // Every sub-stage that passes is recorded in state.sub.sniff.
   const deps = recordingDeps();
   const state = {
     passed: [],
@@ -1108,7 +622,6 @@ test("runSubWorkflow records passed sub-stages in state.sub[macroId] (QUB-92)", 
     { ...fakeCtx },
     deps,
     {
-      classify: async () => ({ type: "unknown", confidence: "low" }),
       narrate: async () => fakeReview(),
     },
     state,
@@ -1116,16 +629,17 @@ test("runSubWorkflow records passed sub-stages in state.sub[macroId] (QUB-92)", 
   // QUB-96 + STE polish + BOOP-PR-META + BOOP-108 + BOOP-297 +
   // BOOP-299 + BOOP-301 + BOOP-306 + BOOP-307 + BOOP-317 + BOOP-305 +
   // BOOP-319 + BOOP-358 + BOOP-363 + BOOP-380 + BOOP-68 + the Wave 4
-  // memory wave (BOOP-324/325/326): the sub-workflow now has
-  // thirty-one sub-stages (checkpoint, scope, select, repo-context,
+  // memory wave (BOOP-324/325/326) + the contract-centered review
+  // (BOOP-1371 through BOOP-1377): the sub-workflow now has
+  // thirty-five sub-stages (checkpoint, scope, select, repo-context,
   // ci-artifact, rules, pr-narrative, walkthrough, code-graph,
-  // learnings, mined-rules, risk-areas, classify,
-  // prior-adjudications, dispatch, gather, obligations,
-  // static-analysis, kill-filter, prior-findings, relevance-provenance,
-  // meta-review, adversary, adversary-traps, narrate,
-  // ste-lint-mechanical, ste-lint-polisher, reflection,
+  // learnings, mined-rules, risk-areas, prior-adjudications, survey,
+  // assignment, plan, packet-dispatch, orchestrator, gather,
+  // obligations, static-analysis, kill-filter, prior-findings,
+  // relevance-provenance, meta-review, adversary, adversary-traps,
+  // narrate, ste-lint-mechanical, ste-lint-polisher, reflection,
   // mined-rules-miner, record-provenance, record-risk-areas). All
-  // thirty-two are recorded in state.sub.sniff on a clean run —
+  // thirty-five are recorded in state.sub.sniff on a clean run —
   // including `learnings` and `reflection`, both of which pass
   // through as no-ops when the flag is off.
   assert.deepEqual(state.sub, {
@@ -1142,9 +656,12 @@ test("runSubWorkflow records passed sub-stages in state.sub[macroId] (QUB-92)", 
       "learnings",
       "mined-rules",
       "risk-areas",
-      "classify",
       "prior-adjudications",
-      "dispatch",
+      "survey",
+      "assignment",
+      "plan",
+      "packet-dispatch",
+      "orchestrator",
       "gather",
       "obligations",
       "static-analysis",

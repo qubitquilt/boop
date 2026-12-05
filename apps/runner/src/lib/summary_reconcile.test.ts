@@ -12,6 +12,7 @@ import {
   narratorTagToCanonicalId,
   appendAdjacentObservations,
   appendAlsoFlaggedSection,
+  appendCoverageSection,
   inlineRenderedCanonicalIds,
   OVERFLOW_MAX_ROWS,
 } from "./summary_reconcile.ts";
@@ -2623,4 +2624,88 @@ test("reconcileSummary: a TL;DR-appended renamed blocker routes by its resolved 
   assert.equal(out.includes("## Adjacent observations"), false);
   assert.deepEqual(report.appendedRows, [{ path: "internal/renamed.go", line: 10 }]);
   assert.equal(report.rowsAdjacent, 0);
+});
+
+// --- the Review coverage section (BOOP-1379) -----------------------------
+//
+// appendCoverageSection has three placement branches: before the
+// Non-Issues heading, before the praise section when there is no
+// Non-Issues heading, and at the body's end when neither exists. Each
+// case asserts the whole resulting summary, so the order the author
+// actually reads is pinned rather than just the presence of the heading.
+
+const COVERAGE_LINES = [
+  '- `performance`: read 1 of 1 owned range (verdict: clear). Asked: "Does the work cost what the change makes it cost?"',
+  "- (missing-context) at `src/billing.ts:12`: Which fixture covers the retry path?",
+];
+
+const COVERAGE_BLOCK = ["## Review coverage", "", ...COVERAGE_LINES];
+
+test("appendCoverageSection: lands before Non-Issues, even ahead of an earlier praise section", () => {
+  const summary = [
+    "## TL;DR",
+    "",
+    "A review.",
+    "",
+    "## What this PR does well",
+    "",
+    "Reads clearly.",
+    "",
+    "## Non-Issues",
+    "",
+    "- nothing",
+  ].join("\n");
+  const out = appendCoverageSection(summary, COVERAGE_LINES);
+  assert.equal(
+    out,
+    [
+      "## TL;DR",
+      "",
+      "A review.",
+      "",
+      "## What this PR does well",
+      "",
+      "Reads clearly.",
+      "",
+      ...COVERAGE_BLOCK,
+      "## Non-Issues",
+      "",
+      "- nothing",
+    ].join("\n"),
+  );
+});
+
+test("appendCoverageSection: without Non-Issues it lands before the praise section", () => {
+  const summary = [
+    "## TL;DR",
+    "",
+    "A review.",
+    "",
+    "## What this PR does well",
+    "",
+    "Reads clearly.",
+  ].join("\n");
+  const out = appendCoverageSection(summary, COVERAGE_LINES);
+  assert.equal(
+    out,
+    [
+      "## TL;DR",
+      "",
+      "A review.",
+      "",
+      ...COVERAGE_BLOCK,
+      "## What this PR does well",
+      "",
+      "Reads clearly.",
+    ].join("\n"),
+  );
+});
+
+test("appendCoverageSection: with neither heading it lands at the body's end", () => {
+  const summary = ["## TL;DR", "", "Short body, no sections."].join("\n");
+  const out = appendCoverageSection(summary, COVERAGE_LINES);
+  assert.equal(
+    out,
+    ["## TL;DR", "", "Short body, no sections.", "", ...COVERAGE_BLOCK].join("\n"),
+  );
 });

@@ -1,0 +1,33 @@
+{
+  "pr": {
+    "repo": "https://github.com/simnaut/emdash",
+    "pr_number": 2,
+    "base": "5beb0ddc334deb862ba90cedbf03f052b58e4974",
+    "head": "41d750067fc7a39eb29f6a530cf0d4ae0f8bdb41"
+  },
+  "agent": "boop",
+  "findings": [
+    {
+      "file": "packages/core/src/plugins/manager.ts",
+      "start_line": 95,
+      "end_line": 95,
+      "message": "The `setEmailPipeline` method in PluginManager has a silent fallback pattern. If `this.initialized` is true, it calls `this.reinitialize()`. However, if `this.reinitialize()` fails or does not fully reinitialize the system, the email pipeline might not be properly set. This leads to the same buggy behavior as before the fix. This could silently regress the functionality if the reinitialization does not complete successfully.",
+      "producer": "boop"
+    },
+    {
+      "file": "packages/core/src/emdash-runtime.ts",
+      "start_line": 2032,
+      "end_line": 2032,
+      "message": "The EmDashRuntime class's `runAfterPublishHooks` and `runAfterUnpublishHooks` methods use direct string matching instead of a lookup mechanism. Adding a new content hook type requires editing these methods. This adds another condition and call to invoke the new hook in both trusted and sandboxed plugin paths. This violates the open/closed principle. The code becomes fragile when new hook types are introduced.",
+      "producer": "boop"
+    }
+  ],
+  "usage": {
+    "time_in_ms": 890460,
+    "prompt_tokens": 5422288,
+    "completion_tokens": 20309,
+    "total_tokens": 5442597,
+    "cached_tokens": 1808224,
+    "cost_usd": 0.9023223728999997
+  }
+}

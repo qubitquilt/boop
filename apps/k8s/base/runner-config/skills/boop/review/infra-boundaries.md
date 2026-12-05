@@ -3,6 +3,7 @@ name: infra-boundaries
 description: Checks that vendor and infrastructure calls (HTTP, DB, queue, logger) sit behind a thin boundary instead of leaking into business logic.
 effort: 2
 bucket: pattern
+question_kind: boundaries
 version: "1.0"
 ---
 

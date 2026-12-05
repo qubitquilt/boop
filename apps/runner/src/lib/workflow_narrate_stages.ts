@@ -28,6 +28,8 @@ import {
 } from "./experts.ts";
 import { startsWithPlaceholderSentinel, walkthroughCoverageGaps } from "./walkthrough.ts";
 import {
+  buildCoverageReport,
+  coverageGapLine,
   renderReadingCoverageNudge,
   unreadReviewedPaths,
 } from "./reading_coverage.ts";
@@ -47,26 +49,6 @@ import type {
   State,
 } from "../types.ts";
 import { writeNarrateMergeSignal } from "./summary_format.ts";
-
-function applyDegradedReviewPresentation(state: State, ctx: Ctx): void {
-  if (!state.classifierDegraded || !state.review) return;
-  if (state.review.summary) {
-    const panel = (state.lensTelemetry || [])
-      .map((l) => l.lens)
-      .filter(Boolean);
-    const tier = ctx.skillsTier ? ` (${ctx.skillsTier})` : "";
-    const note =
-      `\n\n---\n\n> Classification was unavailable for this run.` +
-      ` The review used the tier default skill set${tier}` +
-      ` (${panel.join(", ") || "none dispatched"}) instead of a PR-type tailored panel.`;
-    state.review = {
-      ...state.review,
-      summary: `${state.review.summary}${note}`,
-    };
-  }
-  // The degraded routing reaches the badge through deriveReviewCoverage
-  // at the summary stage, which reads classifierDegraded directly.
-}
 
 // reapplyAddressedSignal is the narrate-stage half of BOOP-318:
 // meta-review and the adversary pass run after the prior-findings
@@ -118,6 +100,41 @@ function addReadingCoverageGap(
   deps.log("narrate", "reading-coverage nudge fired", {
     unread: unread.length,
     selected: state.selection.reviewedPaths.length,
+  });
+}
+
+/**
+ * addCoverageReportGap computes the run's coverage report and rides it
+ * on the narrate prompt (BOOP-1379).
+ *
+ * The report is computed once per run, here, at the first (and only)
+ * post. It rides the prompt as a coverage gap so the narrator leads
+ * the TL;DR with what the review could not cover, and the summary stage
+ * publishes the report itself as the runner-owned "Review coverage"
+ * section.
+ *
+ * The report never blocks a post: it is a gap, not a gate. It cannot
+ * fire twice: the report is computed once and kept on the state, and a
+ * retried narrate stage reuses it instead of computing a second one.
+ */
+function addCoverageReportGap(
+  deps: Deps,
+  state: State,
+  coverageGaps: string[],
+): void {
+  if (!state.coverageReport) {
+    state.coverageReport = buildCoverageReport(state.readCoverage, state.planFallback);
+  }
+  const report = state.coverageReport;
+  const gap = coverageGapLine(report);
+  if (!gap) return;
+  coverageGaps.push(gap);
+  deps.log("narrate", "the coverage report rides the prompt", {
+    units: report.units.length,
+    unanswered: report.units.filter((unit) => !unit.answered).length,
+    unread_ranges: report.unreadRanges.length,
+    unverified: report.unverified.length,
+    fell_back: report.fallback !== null,
   });
 }
 
@@ -240,17 +257,16 @@ async function prepareNarrateReview(
   const narrateDeps = withStreamSink(depsForNarrate, "narrate");
   const coverageGaps = [...walkthroughCoverageGaps(ctx, narrateDeps)];
   addReadingCoverageGap(deps, state, coverageGaps);
-  // Degraded classifier → tell the author the panel was the
-  // fallback light pool. Without this, a review that ran
-  // design-pattern + readability instead of the deep lens
-  // reads as a full-coverage approval (the 2026-09-08 local
-  // run: classify aborted, the panel collapsed, and the
-  // summary still posted confidence "high").
+  addCoverageReportGap(deps, state, coverageGaps);
+  // Degraded routing → tell the author the panel was the fallback
+  // one. Without this, a review that ran design-pattern +
+  // readability instead of a plan over the change's contracts reads
+  // as a full-coverage approval.
   if (state.classifierDegraded) {
     const panel = (state.lensTelemetry || []).map((l) => l.lens).filter(Boolean).join(", ");
     coverageGaps.push(
-      `classifier failed; the review ran the fallback expert panel` +
-        ` (${panel || "none dispatched"}) — deeper lenses did not run`,
+      `the review plan could not be produced; the review ran the fallback expert panel` +
+        ` (${panel || "none dispatched"}) — the contracts were not reviewed`,
     );
   }
   // Mirror the computed gaps on state so the artifact writer
@@ -832,7 +848,6 @@ export async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides
   const partition = partitionUnanchored(ctx, state, anchoredReview, reconciliation);
   await applyUnanchoredFolding(deps, state, anchoredReview, partition);
   await renderOverflowAndRecord(deps, state, partition, reconciliation);
-  applyDegradedReviewPresentation(state, ctx);
   // Write the derived confidence for the checklist's write row (set at
   // ste-lint). The summary stage re-derives the posted value from the
   // final state and is authoritative; this write is the checklist's

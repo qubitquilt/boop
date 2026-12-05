@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rsa"
 	"encoding/json"
@@ -1394,6 +1395,35 @@ func seedGlobalFixtures(ctx context.Context, st *store.Store, logger *slog.Logge
 	}
 	if err := st.SeedSkills(ctx, seedDoc.Skills); err != nil {
 		return fmt.Errorf("seed skills: %w", err)
+	}
+
+	// BOOP-1369: the concern bundles, generated from the same
+	// catalog as the skill index (apps/receiver/skills/
+	// bundle_seed.json, written by the runner's gen-skill-index
+	// script — one source of truth). A bundle is a named group of
+	// skills that answer one question kind.
+	//
+	// This is the only place the seed is parsed: the store takes
+	// the entries, it never reads the file, so a seed shape change
+	// fails here at boot and not inside a request. The decode is
+	// strict for the same reason — a key the receiver does not know
+	// would seed a bundle with a missing field and leave the
+	// resolved set filtering against a catalog the receiver never
+	// read.
+	bundleSeedRaw, err := skills.FS.ReadFile("bundle_seed.json")
+	if err != nil {
+		return fmt.Errorf("bundle seed fixture missing: %w", err)
+	}
+	var bundleSeedDoc struct {
+		Bundles []store.ConcernBundleSeedEntry `json:"bundles"`
+	}
+	bundleSeedDecoder := json.NewDecoder(bytes.NewReader(bundleSeedRaw))
+	bundleSeedDecoder.DisallowUnknownFields()
+	if err := bundleSeedDecoder.Decode(&bundleSeedDoc); err != nil {
+		return fmt.Errorf("parse bundle seed: %w", err)
+	}
+	if err := st.SeedConcernBundles(ctx, bundleSeedDoc.Bundles); err != nil {
+		return fmt.Errorf("seed concern bundles: %w", err)
 	}
 
 	// BOOP-49: the per-PR-type expert pools, generated from the

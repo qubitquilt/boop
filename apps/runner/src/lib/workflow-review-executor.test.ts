@@ -302,10 +302,6 @@ test("runSubWorkflow walks every sub-stage in order", async () => {
   const sequence = [];
   const deps = recordingDeps();
   const overrides = {
-    classify: async () => {
-      sequence.push("classify");
-      return { type: "feature", confidence: "high" };
-    },
     pickExperts: (classification) => {
       sequence.push("pickExperts");
       return ["stub-expert"];
@@ -350,7 +346,6 @@ test("runSubWorkflow walks every sub-stage in order", async () => {
     providerApiKey: "fake",
   });
   assert.deepEqual(sequence, [
-    "classify",
     "pickExperts",
     "runExperts",
     "gather",

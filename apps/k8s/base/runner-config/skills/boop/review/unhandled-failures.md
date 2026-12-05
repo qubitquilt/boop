@@ -3,6 +3,7 @@ name: unhandled-failures
 description: Finds async functions without error handling, swallowed errors, missing error listeners, and fire-and-forget calls whose failures are invisible.
 effort: 2
 bucket: correctness
+question_kind: failure
 version: "1.0"
 ---
 

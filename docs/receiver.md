@@ -85,9 +85,9 @@ Registered in `cmd/receiver/main.go` (`mux.HandleFunc`), grouped:
 | Health                          | GET            | `/metrics`                                                                                                                                                                                                                                                                                                                                                                                 | Prometheus metrics.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | Auth (BOOP-24/BOOP-86)          | GET            | `/auth/tenant/{slug}/login`, `/auth/callback`                                                                                                                                                                                                                                                                                                                                              | Per-tenant GitHub OAuth; callback issues the `boop_session` cookie. The callback path is **static** — the tenant rides the `boop_oauth_tenant` cookie Login seeds, so one registered callback URL serves every tenant and a new tenant needs no new registration. `login?cli=1&client_id=&state=&port=` starts the CLI loopback flow (BOOP-46): the callback 302s to `http://127.0.0.1:<port>/callback` with a one-time code instead of a cookie.                                                                                                                                                                                                                                                                                                       |
 | Auth (BOOP-46)                  | POST           | `/auth/tenant/{slug}/cli-callback`                                                                                                                                                                                                                                                                                                                                                         | Trades the loopback exchange code (`{code, state}`) for `{session_jwt, tenant_id, role, expires_at}`. Single-use, 2 min TTL; re-checks the tenant's `allowed_cli_client_ids`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| Skills (BOOP-49)                | GET            | `/api/tenants/{id}/skills`                                                                                                                                                                                                                                                                                                                                                                 | The settings page's resolved skill list — tier-filtered, allow-listed, ceiling-stamped (member gated).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| Skills (BOOP-49)                | GET            | `/api/tenants/{id}/skills`                                                                                                                                                                                                                                                                                                                                                                 | The settings page's resolved skill list — tier-filtered, allow-listed, packet-ceiling-stamped (member gated).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | Skills (BOOP-49)                | GET/PATCH      | `/api/admin/skills[/{name}]`                                                                                                                                                                                                                                                                                                                                                               | Skill catalog CRUD (platform-admin). PATCH audits `skill.<name>.update`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| Skills (BOOP-49)                | PATCH          | `/api/admin/tiers/{tier}`                                                                                                                                                                                                                                                                                                                                                                  | The tier's skills-per-review ceiling (`tier_skill_quotas`; review caps stay with the BOOP-10/BOOP-21 gates). Audited `tier.<tier>.update`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| Skills (BOOP-49)                | PATCH          | `/api/admin/tiers/{tier}`                                                                                                                                                                                                                                                                                                                                                                  | The tier's packets-per-review ceiling (`tier_skill_quotas.max_packets_per_review`, BOOP-1370; review caps stay with the BOOP-10/BOOP-21 gates). Audited `tier.<tier>.update`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | Skills (BOOP-49)                | GET/PATCH      | `/api/admin/pr_type_experts[/{pr_type}]`                                                                                                                                                                                                                                                                                                                                                   | The PR-type → default-skill-pool map (`pr_type_experts`, platform-admin). PATCH replaces one pool; every named skill must exist in the catalog. Audited `pr_type_experts.<pr_type>.update`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | Personas (BOOP-48)              | GET            | `/api/tenants/{id}/personas`                                                                                                                                                                                                                                                                                                                                                               | The persona picker's data — personas whose `tier_min` the tenant's plan covers (member gated).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | Personas (BOOP-48)              | GET/PATCH      | `/api/admin/personas[/{id}]`                                                                                                                                                                                                                                                                                                                                                               | Platform persona CRUD (platform-admin). PATCH audits `persona.<id>.update` with the body diff.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
@@ -1333,8 +1333,8 @@ a catalog edit regenerates both) backs the dispatch menu.
 `ResolveSkills` produces the eligible menu per tenant: enabled +
 tier-eligible → intersect `tenant_config.default_skill_set` (null
 = the whole eligible set) → ordered by name. The tier's
-`tier_skill_quotas.max_skills_per_review` (3/5/8/12) is the
-dispatch **ceiling**, not a menu cap — the receiver returns every
+`tier_skill_quotas.max_packets_per_review` (3/5/8/12) is the
+packet **ceiling**, not a menu cap — the receiver returns every
 eligible skill and the runner's `selectSkills` caps the panel at
 the quota (BOOP-343 follow-up: the classifier ranks the full
 eligible set, so a confident pick is never silently dropped and
@@ -1343,6 +1343,48 @@ the per-type fallback has coverage). The Job carries
 `BOOP_SKILLS_TIER_MIN`. An empty resolution (everything disabled
 or excluded) is a submit-time 422 with the reason. Admin PATCHes
 audit `skill.<name>.update` / `tier.<tier>.update`.
+
+**Packet set and packet ceiling (BOOP-1370).** The tier
+ceilings count **packets**, not skills. A packet is one contract
+or behavior reviewed under one concern bundle; a bundle is a
+named group of catalog skills that answer the same question kind.
+The stored column is renamed — `tier_skill_quotas.max_skills_per_review`
+became `max_packets_per_review` in migration v70, and the ladder's
+numbers (solo 3, power_solo 5, team 8, enterprise 12) did not
+change. The table keeps its name; the column carries the unit.
+
+`ResolvePacketSet` resolves the packet set for a tenant's tier:
+the concern bundles the tier may dispatch, each with the question
+it answers, the contract kinds it applies to, its always-on flag,
+and the skills it dispatches. The bundles come from
+`ResolveConcernBundles`, so a row the runner's catalog no longer
+has never resolves and a disabled bundle never resolves — a stale
+row cannot reach a Job. A bundle whose skills are all disabled,
+above the tier, or outside the tenant's allow-list drops out; a
+bundle with some runnable skills keeps those and drops the rest.
+
+The ceiling is the per-review packet budget, not a cap on the
+set: the set is every concern the tier may use, the plan (runner
+side) picks the packets out of it, and the plan stops at the
+ceiling and says so when a change needs more packets than the tier
+buys. The always-on bundles (`maintainability` for api, behavior,
+and data contracts; `documentation` for docs contracts) apply to
+every contract of the kinds they cover, so they spend a packet
+slot on a review that touches those contracts.
+
+The Job carries the packet set in `BOOP_PACKET_SET_JSON` (BOOP-1378),
+beside `BOOP_SKILL_QUOTA` — the same number, read by today's dispatch
+as the skill-panel ceiling it caps. The runner binds the packet set as
+its **bundle menu** (the concern bundles the plan may assign and a
+packet may dispatch under) and keeps the resolved skill set as its
+**skill menu** (the fallback's dispatch panel). The two menus have
+separate owners on the runner side, so binding one never replaces the
+other.
+
+The ceiling rides the Job twice: `BOOP_SKILL_QUOTA` (which the plan
+applies) and the packet set's `quota` (which the boot log
+reports). Both are the tier's `max_packets_per_review`, read from the
+same row, so they agree; the runner logs a line when they do not.
 
 **PR-type default pools (BOOP-49).** The classifier's
 per-type fallback dispatch pools — previously the runner's static
@@ -1357,6 +1399,27 @@ fallback when the classifier returns no ranked list. Admin
 `GET/PATCH /api/admin/pr_type_experts[/{pr_type}]` read and
 override a pool — every named skill must exist in the catalog,
 and a PATCH audits `pr_type_experts.<pr_type>.update`.
+
+**Concern bundles (BOOP-1369).** The catalog's concern bundles — a
+named group of skills that answer the same question kind — live in
+`concern_bundles` (the bundle, its question kind, its contract
+kinds, its always-on flag) and `concern_bundle_skills` (the
+membership). Both are seeded at boot from the embedded
+`apps/receiver/skills/bundle_seed.json`, which the runner's
+`gen-skill-index.ts` writes from the same catalog the runner's
+bundle index is generated from. The seed is parsed once at boot
+(`seedGlobalFixtures`), and the store takes the entries rather than
+reading the file, so a seed shape change fails at boot instead of
+inside a request; the store keeps them, because the resolved set
+filters against the catalog at request time. `ResolveConcernBundles` returns the bundles the
+runner's catalog actually has, each carrying only the skills the
+catalog gives it: a row left behind by a catalog that dropped (or
+renamed) a bundle never resolves, and neither does a membership row
+for a skill the catalog removed from a bundle — the same filters the
+runner's `bundleSkills()` and `resolvedMenu()` apply. The resolved
+shape is a type of its own, separate from the row, so a column
+rename cannot break a consumer. The bundle set reaches the Job in #1378; the packet set that carries it
+is `ResolvePacketSet` (BOOP-1370).
 
 **Tenant-authored lenses (BOOP-341).** `tenant_config.custom_skills`
 holds the tenant's own review lenses. The entry shape is

@@ -223,6 +223,13 @@ export async function defaultAdversaryPass(
       title: f.title,
       body: (f.body ?? "").slice(0, MAX_BODY_CHARS),
       ...(groundTruth.get(f.id) ? { groundTruth: groundTruth.get(f.id) } : {}),
+      // BOOP-1376: the packet's question and the contracts it carried
+      // ride into the state, so the challenge is asked against the
+      // assignment the finding answers.
+      ...(f.assignment?.question ? { question: f.assignment.question } : {}),
+      ...(f.assignment && f.assignment.contracts.length > 0
+        ? { contracts: [...f.assignment.contracts] }
+        : {}),
     })),
   };
 
@@ -243,7 +250,7 @@ export async function defaultAdversaryPass(
   let response: DecisionsResponse;
   try {
     response = await decide(
-      { state, questions: buildQuestions(batch.length) },
+      { state, questions: buildQuestions(state.findings) },
       { env, log: deps.log, decisionName: "adversary" },
     );
   } catch (err) {
@@ -327,22 +334,63 @@ export async function defaultAdversaryPass(
 // the model reads: committing an action before stating whether the
 // evidence proves anything is the failure this ordering removes. The
 // same rule lands in validate.ts (BOOP-310).
-function buildQuestions(count: number): Record<string, DecisionQuestion> {
+//
+// BOOP-1376: the verdict question names the question the finding was
+// asked, when there is one. A finding that answers a different
+// question does not stand. The drop still comes from the action under
+// the shared criteria AND from the ground truth, so the question has
+// no drop path of its own.
+type AdversaryStateEntry = {
+  question?: string;
+  contracts?: string[];
+};
+
+function buildQuestions(
+  entries: readonly AdversaryStateEntry[],
+): Record<string, DecisionQuestion> {
   const questions: Record<string, DecisionQuestion> = {};
-  for (let i = 0; i < count; i++) {
+  for (let i = 0; i < entries.length; i++) {
     questions[`wrong_${i}`] = {
       type: "noul",
       instructions: `Reason first: does the ground truth for \`findings[${i}]\` prove the finding wrong, not actionable, or already addressed? Answer yes only when the code proves it; uncertainty is no.`,
     };
   }
-  for (let i = 0; i < count; i++) {
+  for (let i = 0; i < entries.length; i++) {
     questions[`verdict_${i}`] = {
       type: "choice",
-      instructions: `For \`findings[${i}]\`, choose the action. Be conservative: only remove what the evidence proves wrong. A finding with no groundTruth must be confirmed.`,
+      instructions: verdictInstructions(i, entries[i]),
       criteria: VERDICT_CRITERIA,
     };
   }
   return questions;
+}
+
+/**
+ * verdictInstructions is the wording of one finding's action
+ * question.
+ *
+ * Without an assignment the wording is the pre-BOOP-1376 one, byte
+ * for byte: a finding no packet produced is challenged on what it is,
+ * not on a question it was never asked.
+ */
+function verdictInstructions(
+  index: number,
+  entry: AdversaryStateEntry | undefined,
+): string {
+  const base = `For \`findings[${index}]\`, choose the action. Be conservative: only remove what the evidence proves wrong. A finding with no groundTruth must be confirmed.`;
+  const question = entry?.question;
+  if (!question) return base;
+  const contracts = entry?.contracts ?? [];
+  const contractText =
+    contracts.length > 0
+      ? ` for the contract(s) ${contracts.map((c) => `\`${c}\``).join(", ")}`
+      : "";
+  return (
+    `For \`findings[${index}]\`, choose the action. It was produced answering the question in ` +
+    `\`findings[${index}].question\`${contractText}. A finding that answers a different question ` +
+    `does not stand. Be conservative: only remove what the evidence proves wrong. ` +
+    `A finding with no groundTruth must be confirmed.`
+  );
 }
 
 /**

@@ -5,19 +5,33 @@
 //   - coverage is computed over the selected paths,
 //   - generated files are exempt,
 //   - the nudge is a single deterministic line.
+//
+// BOOP-1379 widened the tracker from paths to the ranges and the units
+// the plan assigned. The cases below pin the four facts the published
+// report names: the units that ran, the question each one answered, the
+// ranges no unit read, and every concern no unit could settle — plus the
+// fallback run, which says the fallback ran rather than implying the
+// plan covered the change.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
   NUDGE_MAX_PATHS,
+  buildCoverageReport,
+  coverageGapLine,
   createReadCoverage,
   isGeneratedPath,
   markAllRead,
   markPathRead,
+  recordUnits,
+  renderCoverageReport,
   renderReadingCoverageNudge,
+  unitReadRanges,
+  unitsFromPlan,
   unreadReviewedPaths,
 } from "./reading_coverage.ts";
+import type { PacketAnswer, PacketResult, Plan } from "../types.ts";
 
 test("a fresh tracker reports every selected path unread", () => {
   const coverage = createReadCoverage();
@@ -83,3 +97,282 @@ test("an absolute path returned by read_file still matches selection", () => {
   markPathRead(coverage, "../secrets/key.ts", "/work/repo");
   assert.deepEqual([...coverage.readFiles].sort(), ["src/a.ts", "src/b.ts"]);
 });
+
+// --- BOOP-1379: the units and the published coverage report -------------
+
+const BILLING_RANGE = { path: "src/billing.ts", start: 1, end: 5 };
+const LEDGER_RANGE = { path: "src/ledger.ts", start: 20, end: 30 };
+
+const PLAN: Plan = {
+  packets: [
+    {
+      index: 0,
+      bundles: ["performance"],
+      contracts: ["invoiceSummaries"],
+      ranges: [BILLING_RANGE],
+    },
+    {
+      index: 1,
+      bundles: ["failure"],
+      contracts: ["ledgerTotals"],
+      ranges: [LEDGER_RANGE],
+    },
+  ],
+  coverage: { changedRanges: 2, assignedRanges: 2, complete: true },
+  ceiling: 3,
+  ceilingExceeded: false,
+};
+
+function answer(over: Partial<PacketAnswer> = {}): PacketAnswer {
+  return {
+    findings: [],
+    verdict: "clear",
+    rangesRead: [],
+    unverified: [],
+    nonIssues: [],
+    ...over,
+  };
+}
+
+function result(index: number, over: Partial<PacketResult> = {}): PacketResult {
+  return {
+    index,
+    answer: answer(),
+    malformed: false,
+    failed: false,
+    reason: "",
+    telemetry: null,
+    ...over,
+  };
+}
+
+test("the report names the units that ran and the question each one answered", () => {
+  const coverage = createReadCoverage();
+  recordUnits(
+    coverage,
+    unitsFromPlan(PLAN, [
+      result(0, { answer: answer({ rangesRead: [BILLING_RANGE] }) }),
+      result(1, {
+        answer: answer({ verdict: "clear", rangesRead: [LEDGER_RANGE] }),
+      }),
+    ]),
+  );
+  const report = buildCoverageReport(coverage, undefined);
+  assert.equal(report.units.length, 2);
+  assert.equal(report.units[0]!.bundle, "performance");
+  const text = renderCoverageReport(report).join("\n");
+  assert.match(text, /performance/);
+  assert.match(text, /failure/);
+  // The question is the registry's, not a copy of it.
+  assert.match(text, /Does the work cost what the change makes it cost\?/);
+  assert.match(text, /What can fail here/);
+});
+
+test("a unit with clear verdict, a concern, and no read range pins the unverified branch", () => {
+  const coverage = createReadCoverage();
+  recordUnits(
+    coverage,
+    unitsFromPlan(PLAN, [
+      result(0, {
+        answer: answer({
+          verdict: "clear",
+          rangesRead: [],
+          unverified: [{
+            kind: "missing-context",
+            question: "Does this cover the error path?",
+            path: "src/billing.ts",
+          }],
+        }),
+      }),
+    ]),
+  );
+  const unit = coverage.units.get("0")!;
+  assert.ok(unit, "the unit was recorded");
+  // Without the unverified-length branch the function would return
+  // the owned range. The branch exists because a unit that raised a
+  // concern and named no read range has read only its declared set.
+  assert.deepEqual(
+    unitReadRanges(unit),
+    [],
+    "a unit with a concern and no read range returns the declared read set",
+  );
+  assert.equal(
+    unit.verdict,
+    "clear",
+    "the verdict is clear, so the incomplete branch does not apply",
+  );
+});
+
+test("a unit that judged its scope read all of it", () => {
+  const coverage = createReadCoverage();
+  recordUnits(
+    coverage,
+    unitsFromPlan(PLAN, [
+      result(0, { answer: answer() }),
+      result(1, { answer: answer() }),
+    ]),
+  );
+  const report = buildCoverageReport(coverage, undefined);
+  const unit = report.units[0]!;
+  assert.deepEqual(unitReadRanges(unit), [BILLING_RANGE]);
+  assert.deepEqual(report.unreadRanges, []);
+});
+
+test("the report names the ranges no unit read", () => {
+  const coverage = createReadCoverage();
+  recordUnits(
+    coverage,
+    unitsFromPlan(PLAN, [
+      result(0, { answer: answer({ rangesRead: [BILLING_RANGE] }) }),
+      // The second unit judged only part of its scope.
+      result(1, {
+        answer: answer({ verdict: "incomplete", rangesRead: [] }),
+      }),
+    ]),
+  );
+  const report = buildCoverageReport(coverage, undefined);
+  assert.deepEqual(report.unreadRanges, [LEDGER_RANGE]);
+  const text = renderCoverageReport(report).join("\n");
+  assert.match(text, /Ranges no unit read \(1\)/);
+  assert.match(text, /src\/ledger\.ts:20-30/);
+});
+
+test("a unit that never answered leaves its whole scope unread", () => {
+  const coverage = createReadCoverage();
+  recordUnits(
+    coverage,
+    unitsFromPlan(PLAN, [
+      result(0, { answer: answer({ rangesRead: [BILLING_RANGE] }) }),
+      result(1, { failed: true, reason: "the packet's call failed" }),
+    ]),
+  );
+  const report = buildCoverageReport(coverage, undefined);
+  assert.deepEqual(report.unreadRanges, [LEDGER_RANGE]);
+  const text = renderCoverageReport(report).join("\n");
+  assert.match(text, /no answer \(the packet's call failed\)/);
+});
+
+test("the report names every concern no unit could settle", () => {
+  const coverage = createReadCoverage();
+  recordUnits(
+    coverage,
+    unitsFromPlan(PLAN, [
+      result(0, {
+        answer: answer({
+          verdict: "incomplete",
+          rangesRead: [BILLING_RANGE],
+          unverified: [
+            {
+              kind: "missing-context",
+              question: "Which fixture covers the retry path?",
+              path: "src/billing.ts",
+              line: 12,
+              needed: "test/retry_test.ts",
+            },
+          ],
+        }),
+      }),
+      result(1, {
+        answer: answer({
+          verdict: "incomplete",
+          unverified: [
+            {
+              kind: "external-fact",
+              question: "How does the billing provider handle a partial refund?",
+            },
+          ],
+        }),
+      }),
+    ]),
+  );
+  const report = buildCoverageReport(coverage, undefined);
+  assert.equal(report.unverified.length, 2);
+  const text = renderCoverageReport(report).join("\n");
+  assert.match(text, /Concerns no unit could settle \(2\)/);
+  assert.match(text, /missing-context/);
+  assert.match(text, /Which fixture covers the retry path\?/);
+  assert.match(text, /src\/billing\.ts:12/);
+  assert.match(text, /test\/retry_test\.ts/);
+  assert.match(text, /external-fact/);
+});
+
+test("the same concern from two units is one concern", () => {
+  const concern = {
+    kind: "missing-context" as const,
+    question: "Which fixture covers the retry path?",
+    path: "src/billing.ts",
+  };
+  const coverage = createReadCoverage();
+  recordUnits(
+    coverage,
+    unitsFromPlan(PLAN, [
+      result(0, { answer: answer({ verdict: "incomplete", unverified: [concern] }) }),
+      result(1, { answer: answer({ verdict: "incomplete", unverified: [concern] }) }),
+    ]),
+  );
+  const report = buildCoverageReport(coverage, undefined);
+  assert.equal(report.unverified.length, 1);
+});
+
+test("a fallback run says the fallback ran and claims no coverage", () => {
+  const coverage = createReadCoverage();
+  recordUnits(coverage, unitsFromPlan(undefined, []));
+  const report = buildCoverageReport(coverage, {
+    stage: "survey",
+    reason: "the survey named no contract card",
+  });
+  const text = renderCoverageReport(report).join("\n");
+  assert.match(text, /could not be produced/);
+  assert.match(text, /the survey named no contract card/);
+  assert.match(text, /chunk partition and the skill dispatch/);
+  assert.match(text, /claims no covered range/);
+  // The fallback already rides the prompt as its own gap, so the
+  // report adds no second statement.
+  assert.equal(coverageGapLine(report), "");
+});
+
+test("the gap line names the gaps and is empty when there are none", () => {
+  const coverage = createReadCoverage();
+  recordUnits(
+    coverage,
+    unitsFromPlan(PLAN, [
+      result(0, { answer: answer({ rangesRead: [BILLING_RANGE] }) }),
+      result(1, { answer: answer({ rangesRead: [LEDGER_RANGE] }) }),
+    ]),
+  );
+  const clean = buildCoverageReport(coverage, undefined);
+  assert.equal(coverageGapLine(clean), "");
+
+  recordUnits(
+    coverage,
+    unitsFromPlan(PLAN, [
+      result(0, { answer: answer({ rangesRead: [BILLING_RANGE] }) }),
+      result(1, { failed: true, reason: "the packet's call failed" }),
+    ]),
+  );
+  const gap = coverageGapLine(buildCoverageReport(coverage, undefined));
+  assert.match(gap, /review coverage:/);
+  assert.match(gap, /1 of 2 unit\(s\) did not answer/);
+  assert.match(gap, /1 changed range\(s\) no unit read/);
+});
+
+test("the report states the range set's blind spot", () => {
+  const coverage = createReadCoverage();
+  recordUnits(
+    coverage,
+    unitsFromPlan(PLAN, [result(0, { answer: answer({ rangesRead: [BILLING_RANGE] }) })]),
+  );
+  const text = renderCoverageReport(buildCoverageReport(coverage, undefined)).join("\n");
+  assert.match(text, /changed ranges git reports/);
+  assert.match(text, /pure deletion or a deleted file/);
+  assert.match(text, /does not claim to have read those lines/);
+});
+
+test("an absent tracker reports no units", () => {
+  const report = buildCoverageReport(undefined, undefined);
+  assert.deepEqual(report.units, []);
+  assert.deepEqual(report.unreadRanges, []);
+  assert.deepEqual(report.unverified, []);
+  assert.match(renderCoverageReport(report).join("\n"), /No unit of the plan ran/);
+});
+
