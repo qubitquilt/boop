@@ -13,10 +13,22 @@
 //   review rules; the prompt's own untrusted-data block remains the
 //   primary control.
 //
-// Failure is a no-op by contract: a missing file, an unreadable file,
+// Failure never fails a review: a missing file, an unreadable file,
 // or a failed `git ls-files` leaves the context empty and the review
 // proceeds exactly as before. A repository must never break its own
 // review by having a malformed AGENTS.md.
+//
+// A lost skill file is not silent, though. The review still proceeds,
+// but the run reports the loss and reads as degraded (#1405): the
+// discovery query is bounded, and a lost skill file is a reported
+// degradation rather than a log line. `git ls-files` with no
+// pathspec prints one line per tracked file; on a monorepo that
+// listing overflows the exec buffer, the catch swallowed the overflow,
+// the run loaded zero repo skills, and the review still read as
+// complete coverage (2026-12-04 retro, R2: higharc/product#27550,
+// 52,000 tracked files, 51 SKILL.md files, 0 discovered). The query
+// now asks git for the two skill shapes, so the output scales with
+// the number of skill files, not with the repository.
 
 import path from "node:path";
 import type { ExecFileLike, FsLike } from "../types.ts";
@@ -29,6 +41,27 @@ export const REPO_AGENTS_FILE = "AGENTS.md";
 export const AGENTS_MAX_CHARS = 12_000;
 /** Repo skill files discovered under these shapes. */
 export const REPO_SKILL_GLOBS = [".boop/skills/*.md", "**/SKILL.md"] as const;
+/**
+ * The git pathspecs that bound the discovery query to the shapes
+ * above.
+ *
+ * Two declarations have to agree: this list (what git is asked for)
+ * and REPO_SKILL_GLOBS (what the in-process matcher accepts). The
+ * `glob` magic gives `*` the "one path segment" meaning the
+ * in-process matcher gives it, and `icase` gives the query the same
+ * case handling the matcher's case-insensitive regex has. The
+ * in-process matcher stays the authority: it filters whatever git
+ * returns, so a pathspec that grows wider than the globs cannot widen
+ * what the prompt receives.
+ *
+ * `repo_context.test.ts` pins the two against each other with the
+ * real git binary, so a glob added on one side cannot drift away
+ * from the query that finds it.
+ */
+export const REPO_SKILL_PATHSPECS = [
+  ":(glob,icase)**/SKILL.md",
+  ":(glob,icase).boop/skills/*.md",
+] as const;
 /** Per-skill cap. Repo-qualified so it cannot be mistaken for the
  *  ConfigMap catalog's per-skill budget. */
 export const REPO_SKILL_MAX_CHARS = 4_000;
@@ -36,6 +69,18 @@ export const REPO_SKILL_MAX_CHARS = 4_000;
 export const REPO_CONTEXT_MAX_CHARS = 16_000;
 /** Bound on how many repo skill files are injected. */
 export const REPO_CONTEXT_MAX_SKILLS = 8;
+
+/**
+ * The message the repo-context stage logs when the discovery query
+ * fails.
+ *
+ * Exported because the local progress layer scans log lines for
+ * failures, and a reword must not silently drop the warning:
+ * `src/local-cli/progress.test.ts` imports this string instead of
+ * copying it.
+ */
+export const REPO_SKILL_DISCOVERY_FAILED_MESSAGE =
+  "repo skill discovery failed; repo skills skipped";
 
 export type RepoContext = {
   agentsMd: string | null;
@@ -45,6 +90,10 @@ export type RepoContext = {
   /** True when the git listing failed, so an empty skill list is not
    *  proof the repository ships no skills. */
   discoveryFailed: boolean;
+  /** Tracked skill files git listed that the runner could not read.
+   *  Each one is a skill file the repository ships and the prompt
+   *  never saw. */
+  unreadable: number;
 };
 
 function capBody(body: string, max: number): string {
@@ -76,6 +125,7 @@ export async function loadRepoContext(
     skills: [],
     omitted: 0,
     discoveryFailed: false,
+    unreadable: 0,
   };
   if (!repoDir) return empty;
 
@@ -99,35 +149,49 @@ export async function loadRepoContext(
 
   let listed: string[] = [];
   let discoveryFailed = false;
+  let unreadable = 0;
   try {
-    const out = await execFile("git", ["ls-files"], {
-      cwd: repoDir,
-      timeout: 10_000,
-      maxBuffer: 4 * 1024 * 1024,
-    });
+    // The query is bounded by the repository's skill files, not by
+    // its file count. `git ls-files` with no pathspec prints one
+    // line per tracked file, and a monorepo's listing overflows the
+    // exec buffer: the catch swallowed the overflow, the run loaded
+    // zero repo skills, and the review still read as complete
+    // coverage (the 2026-12-04 retro, R2). The pathspecs ask git
+    // for the two skill shapes, so the output scales with the number
+    // of skill files.
+    const out = await execFile(
+      "git",
+      ["ls-files", "-z", "--", ...REPO_SKILL_PATHSPECS],
+      {
+        cwd: repoDir,
+        timeout: 10_000,
+        maxBuffer: 4 * 1024 * 1024,
+      },
+    );
     // The production exec seam is `promisify(execFile)`: a successful
     // call resolves `{ stdout, stderr }` with no `exitCode`. Treat an
     // absent code as success and reject only an explicit non-zero code.
     if (typeof out?.exitCode === "number" && out.exitCode !== 0) {
       discoveryFailed = true;
-      log?.("repo-context", "git ls-files failed; repo skills skipped", {
+      log?.("repo-context", REPO_SKILL_DISCOVERY_FAILED_MESSAGE, {
         dir: repoDir,
         exitCode: out.exitCode,
         stderr: String(out.stderr ?? "").slice(0, 200),
       });
       listed = [];
     } else {
+      // `-z` separates the paths with NUL and never quotes them, so a
+      // path with a space or a non-ASCII character survives intact.
       listed = String(out.stdout ?? "")
-        .split("\n")
-        .map((line) => line.trim())
-        .filter(Boolean);
+        .split("\0")
+        .filter((p) => p.length > 0);
     }
   } catch (err) {
     // No git listing (a test fixture without a repo, a damaged
     // checkout). The AGENTS.md read above still stands, but the
     // operator should see why every repo skill is missing.
     discoveryFailed = true;
-    log?.("repo-context", "git ls-files threw; repo skills skipped", {
+    log?.("repo-context", REPO_SKILL_DISCOVERY_FAILED_MESSAGE, {
       dir: repoDir,
       err: String(err instanceof Error ? err.message : err).slice(0, 200),
     });
@@ -158,7 +222,9 @@ export async function loadRepoContext(
     } catch (err) {
       // A file listed by git but unreadable on disk is skipped, not
       // fatal, but the operator should see why it never reached the
-      // prompt.
+      // prompt — and the run should not read as complete coverage
+      // while a skill file the repository ships is missing.
+      unreadable += 1;
       log?.("repo-context", "listed repo skill file unreadable", {
         path: p,
         err: String(err instanceof Error ? err.message : err).slice(0, 200),
@@ -171,9 +237,10 @@ export async function loadRepoContext(
       agentsMd: Boolean(agentsMd),
       skills: skills.length,
       omitted,
+      unreadable,
     });
   }
-  return { agentsMd, skills, omitted, discoveryFailed };
+  return { agentsMd, skills, omitted, discoveryFailed, unreadable };
 }
 
 /**
@@ -212,7 +279,13 @@ export function renderRepoContextBlock(
   if (!context) return "";
   // An empty context is silent only when nothing went wrong. A failed
   // discovery is the one case where the note must stand alone.
-  if (!context.agentsMd && context.skills.length === 0 && !context.discoveryFailed) {
+  const unreadable = context.unreadable ?? 0;
+  if (
+    !context.agentsMd &&
+    context.skills.length === 0 &&
+    !context.discoveryFailed &&
+    unreadable === 0
+  ) {
     return "";
   }
   const lines: string[] = [
@@ -244,6 +317,12 @@ export function renderRepoContextBlock(
   if (context.discoveryFailed) {
     lines.push(
       "_Repository skill discovery failed; no repo skill files were injected for this run._",
+      "",
+    );
+  }
+  if (unreadable > 0) {
+    lines.push(
+      `_${unreadable} repository skill file${unreadable === 1 ? " was" : "s were"} listed but could not be read; ${unreadable === 1 ? "it is" : "they are"} not in this block._`,
       "",
     );
   }

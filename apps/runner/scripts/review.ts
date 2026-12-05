@@ -119,7 +119,9 @@ import {
 import { runDoctor } from "../src/local-cli/doctor.ts";
 import { stageSkillCatalog } from "../src/local-cli/skill-assets.ts";
 import { summarizeUsage } from "../src/local-cli/usage.ts";
-import { resolveCoverage } from "../src/local-cli/summary.ts";
+import { resolveRunCoverage, type FinalSummaryInput } from "../src/local-cli/summary.ts";
+import type { RepoContext } from "../src/lib/repo_context.ts";
+import type { ProgressWarning } from "../src/local-cli/progress.ts";
 import {
   LocalReviewPresenter,
   selectPresenterMode,
@@ -439,6 +441,79 @@ Examples:
 // The shape is the palette's own override shape, so a new setting
 // cannot silently no-op here.
 type LocalRunOverrides = Partial<RerunOverrides>;
+
+/**
+ * The final summary input, assembled from the run's own numbers.
+ *
+ * Exported so a test can run the real assembly. The repository
+ * context's loss reaches the coverage claim and the summary rows
+ * through this function, so that leg is executed by the test rather
+ * than re-implemented in it (PR #1408 review, F2). The values are
+ * the run's own: the coverage claim the summary stage reported, the
+ * counts the run gathered, and the repo context the runner read.
+ */
+export function buildFinalSummaryInput(params: {
+  ok: boolean;
+  confidence: string | null;
+  verdict: string | null;
+  runCoverage: string | null;
+  openBlocking: number;
+  findingsKept: number;
+  findingsRejected: number;
+  inlineCount: number;
+  failedExperts: number;
+  coverageGaps: number;
+  unanchoredFindings: number;
+  classifierDegraded: boolean;
+  warnings: ProgressWarning[];
+  durationMs: number;
+  costUsd: number;
+  inputTokens: number;
+  outputTokens: number;
+  artifactDir: string;
+  model: string;
+  repoContext: RepoContext | null | undefined;
+}): FinalSummaryInput {
+  // The local evidence wins over the run's own coverage claim: a gap,
+  // a failed expert, an unanchored finding, or a lost repo skill file
+  // means the review covered less than "complete", whatever the
+  // summary stage reported.
+  const { coverage, repoSkillLoss } = resolveRunCoverage({
+    gaps: params.coverageGaps,
+    failedExperts: params.failedExperts,
+    unanchored: params.unanchoredFindings,
+    classifierDegraded: params.classifierDegraded,
+    runCoverage: params.runCoverage,
+    repoContext: params.repoContext,
+  });
+  return {
+    ok: params.ok,
+    confidence: params.confidence,
+    verdict: params.verdict,
+    coverage,
+    openBlocking: params.openBlocking,
+    findingsKept: params.findingsKept,
+    findingsRejected: params.findingsRejected,
+    inlineCount: params.inlineCount,
+    failedExperts: params.failedExperts,
+    coverageGaps: params.coverageGaps,
+    unanchoredFindings: params.unanchoredFindings,
+    // The loss, in the one shape the summary defines it: derived
+    // once from the runner's repo context.
+    repoSkillLoss,
+    warningCount: params.warnings.length,
+    warningMessages: params.warnings.map(
+      (warning) =>
+        `${warning.stage}: ${warning.message}${warning.detail ? ` — ${warning.detail}` : ""}`,
+    ),
+    durationMs: params.durationMs,
+    costUsd: params.costUsd,
+    inputTokens: params.inputTokens,
+    outputTokens: params.outputTokens,
+    artifactDir: params.artifactDir,
+    model: params.model,
+  };
+}
 
 async function main(overrides: LocalRunOverrides = {}) {
   const args = applyOverrides(parseArgs(commandLineArgs()), overrides);
@@ -1483,22 +1558,23 @@ async function main(overrides: LocalRunOverrides = {}) {
     decisions: decisionTelemetry,
     orchestrator: orchestratorTelemetry,
   });
-  const finalSummaryInput = {
+  // The repository's own skill files. A failed discovery means the
+  // run never learned what the repository ships, and a file it could
+  // not read never reached the prompt: either way the review covered
+  // less than the repository asked for. The 2026-12-04 retro (R2) saw
+  // a run print "Coverage: complete" after losing every one of a
+  // monorepo's 51 SKILL.md files, so the loss has to be visible in
+  // the final summary, not only in run.jsonl (#1405).
+  //
+  // The assembly owns the leg from the runner's repo context to the
+  // coverage claim and the loss, so a test runs the real thing
+  // (scripts/review-repo-context.test.ts).
+  const finalSummaryInput = buildFinalSummaryInput({
     ok: !parseFailed && !runThrew,
     confidence: review?.confidence || null,
     verdict:
       out.state.verdict || (parseFailed || runThrew ? "failed" : "complete"),
-    // The local evidence wins over the run's own coverage claim: a
-    // gap, a failed expert, or an unanchored finding means the
-    // review covered less than "complete", whatever the summary
-    // stage reported.
-    coverage: resolveCoverage({
-      gaps: gaps.length,
-      failedExperts: expertFailures.length,
-      unanchored,
-      classifierDegraded: degradedClassification,
-      runCoverage: out.state.coverage,
-    }),
+    runCoverage: out.state.coverage,
     openBlocking: out.state.openBlocking,
     findingsKept: findingsPosted.length,
     findingsRejected: rejectedFindings.length,
@@ -1506,11 +1582,8 @@ async function main(overrides: LocalRunOverrides = {}) {
     failedExperts: expertFailures.length,
     coverageGaps: gaps.length,
     unanchoredFindings: unanchored,
-    warningCount: out.state.warnings.length,
-    warningMessages: out.state.warnings.map(
-      (warning) =>
-        `${warning.stage}: ${warning.message}${warning.detail ? ` — ${warning.detail}` : ""}`,
-    ),
+    classifierDegraded: degradedClassification,
+    warnings: out.state.warnings,
     durationMs:
       new Date(finishedAt).getTime() - new Date(startedAt).getTime(),
     costUsd: usage.costUsd,
@@ -1518,7 +1591,8 @@ async function main(overrides: LocalRunOverrides = {}) {
     outputTokens: usage.outputTokens,
     artifactDir: outDir,
     model: env.OPENROUTER_MODEL || "openrouter/auto",
-  };
+    repoContext: finalState?.repoContext,
+  });
   if (parseFailed || runThrew) {
     // Record the failed row BEFORE exiting. Pre-fix, the exit
     // fired before postRunBookkeeping, so a parse-failed run
