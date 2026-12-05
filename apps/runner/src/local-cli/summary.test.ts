@@ -23,8 +23,7 @@ const base = {
   unanchoredFindings: 0,
   // The repository's own skill loss, stated like every other piece
   // of evidence: a caller has to say what it lost.
-  repoSkillDiscoveryFailed: false,
-  repoSkillFilesUnreadable: 0,
+  repoSkillLoss: { repoSkillDiscoveryFailed: false, repoSkillFilesUnreadable: 0 },
   warningCount: 0,
   durationMs: 65_000,
   costUsd: 0.0123,
@@ -119,21 +118,35 @@ test("a lost repo skill file is a degradation the summary names", () => {
   // The 2026-12-04 retro (R2): a run that lost every one of a
   // monorepo's SKILL.md files printed "Coverage: complete". The loss
   // has to be a visible degradation, not a log line (#1405).
-  assert.equal(hasRepoSkillLoss({ repoSkillDiscoveryFailed: true }), true);
-  assert.equal(hasRepoSkillLoss({ repoSkillFilesUnreadable: 2 }), true);
   assert.equal(
-    hasRepoSkillLoss({ repoSkillDiscoveryFailed: false, repoSkillFilesUnreadable: 0 }),
-    false,
+    hasRepoSkillLoss({
+      repoSkillDiscoveryFailed: true,
+      repoSkillFilesUnreadable: 0,
+    }),
+    true,
   );
   assert.equal(
-    hasRepoSkillLoss({}),
+    hasRepoSkillLoss({
+      repoSkillDiscoveryFailed: false,
+      repoSkillFilesUnreadable: 2,
+    }),
+    true,
+  );
+  assert.equal(
+    hasRepoSkillLoss({
+      repoSkillDiscoveryFailed: false,
+      repoSkillFilesUnreadable: 0,
+    }),
     false,
     "a repository with no skill files loses nothing",
   );
 
   const summary = buildFinalSummary({
     ...base,
-    repoSkillDiscoveryFailed: true,
+    repoSkillLoss: {
+      repoSkillDiscoveryFailed: true,
+      repoSkillFilesUnreadable: 0,
+    },
   });
   assert.equal(summary.status, "degraded");
   assert.ok(
@@ -150,7 +163,10 @@ test("a lost repo skill file is a degradation the summary names", () => {
 test("a repo skill file the runner could not read is reported too", () => {
   const summary = buildFinalSummary({
     ...base,
-    repoSkillFilesUnreadable: 3,
+    repoSkillLoss: {
+      repoSkillDiscoveryFailed: false,
+      repoSkillFilesUnreadable: 3,
+    },
   });
   assert.equal(summary.status, "degraded");
   assert.ok(
@@ -178,6 +194,15 @@ test("an empty coverage claim is no claim", () => {
   const missing = buildFinalSummary({ ...base, coverage: null });
   assert.equal(empty.status, missing.status);
   assert.equal(empty.status, "complete", "no claim and no evidence is not a gap");
+  // The row reads the same way in the no-gap case: a run that made no
+  // claim says complete, and it says it in the row too.
+  for (const summary of [empty, missing]) {
+    assert.ok(
+      summary.rows.some(
+        (row) => row.label === "Coverage" && row.value === "complete",
+      ),
+    );
+  }
 
   // Next to a gap, though, neither an empty claim nor a missing one
   // can be reported as complete.

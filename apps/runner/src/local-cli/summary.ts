@@ -23,21 +23,16 @@ export type FinalSummaryInput = {
   warningCount: number;
   warningMessages?: string[];
   /**
-   * The repository's own skill discovery failed: the runner could not
-   * list the tracked skill files, so an empty skill list proves
-   * nothing about what the repository ships.
+   * The repository's own skill loss: the discovery failed, or a
+   * listed file could not be read.
    *
-   * Required, not optional: a caller that left the loss out would
-   * report "complete" for a run that lost a repository skill file,
-   * which is the shape #1405 was filed against.
+   * One object, derived once from the runner's repo context by
+   * `repoSkillLossFromContext`, so a caller states the evidence in
+   * the one shape this module defines. A caller that left the loss
+   * out would report "complete" for a run that lost a repository
+   * skill file, which is the shape #1405 was filed against.
    */
-  repoSkillDiscoveryFailed: boolean;
-  /**
-   * Tracked repo skill files the runner listed but could not read.
-   * Each one is a skill file the repository ships and the prompt
-   * never saw. Required for the same reason as the flag above.
-   */
-  repoSkillFilesUnreadable: number;
+  repoSkillLoss: RepoSkillLoss;
   durationMs: number;
   costUsd: number;
   inputTokens: number;
@@ -51,7 +46,13 @@ export type FinalSummaryInput = {
  * takes.
  */
 export type RepoSkillLoss = {
+  /** The discovery query failed: the runner could not list the
+   *  tracked skill files, so an empty skill list proves nothing about
+   *  what the repository ships. */
   repoSkillDiscoveryFailed: boolean;
+  /** Tracked repo skill files the runner listed but could not read.
+   *  Each one is a skill file the repository ships and the prompt
+   *  never saw. */
   repoSkillFilesUnreadable: number;
 };
 
@@ -85,13 +86,8 @@ export function repoSkillLossFromContext(
  * degraded. A repository with no skill files at all loses nothing and
  * is not a degradation.
  */
-export function hasRepoSkillLoss(input: {
-  repoSkillDiscoveryFailed: boolean;
-  repoSkillFilesUnreadable: number;
-}): boolean {
-  return (
-    input.repoSkillDiscoveryFailed || input.repoSkillFilesUnreadable > 0
-  );
+export function hasRepoSkillLoss(loss: RepoSkillLoss): boolean {
+  return loss.repoSkillDiscoveryFailed || loss.repoSkillFilesUnreadable > 0;
 }
 
 /**
@@ -185,11 +181,12 @@ function compact(value: string, max = 180): string {
  * a run that loaded no repository skill files has to say so, not
  * print "Coverage: complete" (the 2026-12-04 retro, R2; #1405).
  */
-function repoSkillLossText(input: FinalSummaryInput): string {
+function repoSkillLossText(loss: RepoSkillLoss): string {
   const parts: string[] = [];
-  if (input.repoSkillDiscoveryFailed) parts.push("discovery failed · 0 loaded");
-  const unreadable = input.repoSkillFilesUnreadable ?? 0;
-  if (unreadable > 0) parts.push(`${unreadable} file(s) unreadable`);
+  if (loss.repoSkillDiscoveryFailed) parts.push("discovery failed · 0 loaded");
+  if (loss.repoSkillFilesUnreadable > 0) {
+    parts.push(`${loss.repoSkillFilesUnreadable} file(s) unreadable`);
+  }
   return parts.join(" · ");
 }
 
@@ -226,13 +223,13 @@ function coverageRow(
 }
 
 export function buildFinalSummary(input: FinalSummaryInput): FinalSummary {
-  const repoSkillLoss = hasRepoSkillLoss(input);
+  const repoSkillLost = hasRepoSkillLoss(input.repoSkillLoss);
   const claim = coverageClaim(input);
   const hasCoverageGap =
     input.coverageGaps > 0 ||
     input.failedExperts > 0 ||
     input.unanchoredFindings > 0 ||
-    repoSkillLoss ||
+    repoSkillLost ||
     (claim !== null && claim !== "complete");
   // A degraded review is still a completed artifact and exits zero;
   // only a thrown or parse-failed run is a failed exit. The explicit
@@ -264,11 +261,11 @@ export function buildFinalSummary(input: FinalSummaryInput): FinalSummary {
       label: "Coverage",
       value: coverageRow(input, hasCoverageGap),
     },
-    ...(repoSkillLoss
+    ...(repoSkillLost
       ? [
           {
             label: "Repo skills",
-            value: repoSkillLossText(input),
+            value: repoSkillLossText(input.repoSkillLoss),
           },
         ]
       : []),

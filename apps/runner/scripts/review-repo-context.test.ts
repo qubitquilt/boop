@@ -84,8 +84,10 @@ test("a failed discovery reaches the summary through the real assembly", async (
   const input = buildFinalSummaryInput({ ...run, repoContext: context });
   // The run claimed "complete". The loss overrides the claim.
   assert.equal(input.coverage, "degraded");
-  assert.equal(input.repoSkillDiscoveryFailed, true);
-  assert.equal(input.repoSkillFilesUnreadable, 0);
+  assert.deepEqual(input.repoSkillLoss, {
+    repoSkillDiscoveryFailed: true,
+    repoSkillFilesUnreadable: 0,
+  });
 
   const summary = buildFinalSummary(input);
   assert.equal(summary.status, "degraded");
@@ -109,8 +111,10 @@ test("a skill file the runner could not read reaches the summary too", async () 
 
   const input = buildFinalSummaryInput({ ...run, repoContext: context });
   assert.equal(input.coverage, "degraded");
-  assert.equal(input.repoSkillDiscoveryFailed, false);
-  assert.equal(input.repoSkillFilesUnreadable, 1);
+  assert.deepEqual(input.repoSkillLoss, {
+    repoSkillDiscoveryFailed: false,
+    repoSkillFilesUnreadable: 1,
+  });
 
   const summary = buildFinalSummary(input);
   assert.equal(summary.status, "degraded");
@@ -149,8 +153,10 @@ test("a repository with no skill files is not a degradation", async () => {
   );
   const input = buildFinalSummaryInput({ ...run, repoContext: context });
   assert.equal(input.coverage, "complete");
-  assert.equal(input.repoSkillDiscoveryFailed, false);
-  assert.equal(input.repoSkillFilesUnreadable, 0);
+  assert.deepEqual(input.repoSkillLoss, {
+    repoSkillDiscoveryFailed: false,
+    repoSkillFilesUnreadable: 0,
+  });
   const summary = buildFinalSummary(input);
   assert.equal(summary.status, "complete");
   assert.equal(
@@ -174,7 +180,7 @@ test("review.ts builds its summary input through the shared assembly", () => {
   );
   assert.match(
     review,
-    /\.\.\.repoSkillLoss,/,
-    "the loss must reach the summary input as the pair it is",
+    /\n\s+repoSkillLoss,\n/,
+    "the loss must reach the summary input as the object it is",
   );
 });

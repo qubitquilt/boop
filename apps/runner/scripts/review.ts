@@ -498,9 +498,9 @@ export function buildFinalSummaryInput(params: {
     failedExperts: params.failedExperts,
     coverageGaps: params.coverageGaps,
     unanchoredFindings: params.unanchoredFindings,
-    // The loss, spread: the summary takes the two fields as they
-    // are, so the assembly does not re-list the pair.
-    ...repoSkillLoss,
+    // The loss, in the one shape the summary defines it: derived
+    // once from the runner's repo context.
+    repoSkillLoss,
     warningCount: params.warnings.length,
     warningMessages: params.warnings.map(
       (warning) =>
