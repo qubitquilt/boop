@@ -172,4 +172,9 @@ test("review.ts builds its summary input through the shared assembly", () => {
     /repoContext:\s*finalState\?\.repoContext,/,
     "the assembly must receive the runner's own repo context",
   );
+  assert.match(
+    review,
+    /\.\.\.repoSkillLoss,/,
+    "the loss must reach the summary input as the pair it is",
+  );
 });

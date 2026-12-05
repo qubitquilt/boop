@@ -98,6 +98,11 @@ export function hasRepoSkillLoss(input: {
  * wins: a gap, a failed expert, an unanchored finding, a degraded
  * classifier, or a lost repo skill file means the review covered less
  * than "complete" whatever the summary reported.
+ *
+ * `repoSkillsLost` is required, not optional: a caller that left it
+ * out would receive "complete" for a run that lost a repository skill
+ * file, which is the shape #1405 was filed against. The caller states
+ * the evidence; it cannot omit it by accident.
  */
 export function resolveCoverage(input: {
   gaps: number;
@@ -105,7 +110,7 @@ export function resolveCoverage(input: {
   unanchored: number;
   classifierDegraded: boolean;
   runCoverage: string | null;
-  repoSkillsLost?: boolean;
+  repoSkillsLost: boolean;
 }): string {
   if (
     input.gaps > 0 ||
@@ -199,7 +204,10 @@ function coverageRow(
 ): string {
   if (input.coverageGaps > 0) return `${input.coverageGaps} gap(s)`;
   const claim = input.coverage;
-  if (hasCoverageGap && (claim === null || claim === "complete")) {
+  // An empty claim is no claim: a run that says nothing about its
+  // coverage cannot be reported as complete while the status reads
+  // degraded.
+  if (hasCoverageGap && (!claim || claim === "complete")) {
     return "degraded";
   }
   return claim || "complete";

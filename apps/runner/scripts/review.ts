@@ -498,8 +498,9 @@ export function buildFinalSummaryInput(params: {
     failedExperts: params.failedExperts,
     coverageGaps: params.coverageGaps,
     unanchoredFindings: params.unanchoredFindings,
-    repoSkillDiscoveryFailed: repoSkillLoss.repoSkillDiscoveryFailed,
-    repoSkillFilesUnreadable: repoSkillLoss.repoSkillFilesUnreadable,
+    // The loss, spread: the summary takes the two fields as they
+    // are, so the assembly does not re-list the pair.
+    ...repoSkillLoss,
     warningCount: params.warnings.length,
     warningMessages: params.warnings.map(
       (warning) =>

@@ -8,6 +8,7 @@ import {
   initialProgressState,
   type ReviewMeta,
 } from "./progress.ts";
+import { REPO_SKILL_DISCOVERY_FAILED } from "../lib/repo_context.ts";
 
 const meta: ReviewMeta = {
   pr: "owner/repo#42",
@@ -150,15 +151,19 @@ test("a failed fallback is not hidden by the word skipped", () => {
   // fails. It carries "skipped", so the warning rule has to keep
   // recognizing the failure word in it — otherwise a run that lost
   // every repository skill file reports no warning at all.
+  //
+  // The message is imported, not copied: a reword of the stage's log
+  // line must fail this test loudly rather than silently drop the
+  // warning.
   const state = initialProgressState(meta, 1_000);
   applyRunnerLog(state, {
     level: "INFO",
     stage: "repo-context",
-    msg: "repo skill discovery failed; repo skills skipped",
+    msg: REPO_SKILL_DISCOVERY_FAILED,
   });
 
   assert.equal(state.warnings.length, 1);
-  assert.match(state.warnings[0]?.message || "", /repo skill discovery failed/);
+  assert.equal(state.warnings[0]?.message, REPO_SKILL_DISCOVERY_FAILED);
 });
 
 test("formatDuration uses readable terminal units", () => {

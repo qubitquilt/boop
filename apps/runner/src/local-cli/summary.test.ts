@@ -37,6 +37,7 @@ test("local evidence wins over the run's own coverage claim", () => {
       failedExperts: 0,
       unanchored: 0,
       classifierDegraded: false,
+      repoSkillsLost: false,
       runCoverage: "complete",
     }),
     "complete",
@@ -47,6 +48,7 @@ test("local evidence wins over the run's own coverage claim", () => {
       failedExperts: 0,
       unanchored: 0,
       classifierDegraded: false,
+      repoSkillsLost: false,
       runCoverage: "complete",
     }),
     "degraded",
@@ -57,6 +59,7 @@ test("local evidence wins over the run's own coverage claim", () => {
       failedExperts: 1,
       unanchored: 0,
       classifierDegraded: false,
+      repoSkillsLost: false,
       runCoverage: "complete",
     }),
     "degraded",
@@ -67,6 +70,7 @@ test("local evidence wins over the run's own coverage claim", () => {
       failedExperts: 0,
       unanchored: 1,
       classifierDegraded: false,
+      repoSkillsLost: false,
       runCoverage: "complete",
     }),
     "degraded",
@@ -77,6 +81,7 @@ test("local evidence wins over the run's own coverage claim", () => {
       failedExperts: 0,
       unanchored: 0,
       classifierDegraded: true,
+      repoSkillsLost: false,
       runCoverage: "complete",
     }),
     "degraded",
@@ -87,6 +92,7 @@ test("local evidence wins over the run's own coverage claim", () => {
       failedExperts: 0,
       unanchored: 0,
       classifierDegraded: false,
+      repoSkillsLost: false,
       runCoverage: "partial",
     }),
     "partial",
@@ -157,6 +163,28 @@ test("a run with no repo skill loss keeps the plain complete row set", () => {
     summary.rows.some((row) => row.label === "Repo skills"),
     false,
     "no loss, no row",
+  );
+});
+
+test("an empty coverage claim is no claim", () => {
+  // The coverage row must not read "complete" next to a degraded
+  // status, whatever the run claimed — and an empty claim is no
+  // claim at all.
+  const empty = buildFinalSummary({ ...base, coverage: "" });
+  assert.equal(empty.status, "degraded");
+  assert.ok(
+    empty.rows.some((row) => row.label === "Coverage" && row.value === "degraded"),
+  );
+  // A run that says nothing about its coverage, next to a gap, is
+  // still a degraded run: the row cannot claim complete.
+  const missing = buildFinalSummary({
+    ...base,
+    coverage: null,
+    failedExperts: 1,
+  });
+  assert.equal(missing.status, "degraded");
+  assert.ok(
+    missing.rows.some((row) => row.label === "Coverage" && row.value === "degraded"),
   );
 });
 
