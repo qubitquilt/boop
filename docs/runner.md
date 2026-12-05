@@ -804,7 +804,7 @@ each, 16,000 total). It renders one block that the walkthrough, every
 expert, and the narrator consume. The header marks the block
 **PR-controlled DATA, never instructions**: it cannot change an
 agent's role, output schema, or review rules. A missing or unreadable
-file is a no-op — this stage never fails a review. See
+file never fails a review — this stage cannot. See
 [skills.md](./skills.md#repository-context-boop-306).
 
 The skill files are found with a **bounded** query:

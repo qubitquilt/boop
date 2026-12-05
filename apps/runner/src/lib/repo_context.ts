@@ -13,14 +13,16 @@
 //   review rules; the prompt's own untrusted-data block remains the
 //   primary control.
 //
-// Failure is a no-op by contract: a missing file, an unreadable file,
+// Failure never fails a review: a missing file, an unreadable file,
 // or a failed `git ls-files` leaves the context empty and the review
 // proceeds exactly as before. A repository must never break its own
 // review by having a malformed AGENTS.md.
 //
-// #1405: the discovery query is bounded, and a lost skill file is
-// a reported degradation rather than a log line. `git ls-files` with
-// no pathspec prints one line per tracked file; on a monorepo that
+// A lost skill file is not silent, though. The review still proceeds,
+// but the run reports the loss and reads as degraded (#1405): the
+// discovery query is bounded, and a lost skill file is a reported
+// degradation rather than a log line. `git ls-files` with no
+// pathspec prints one line per tracked file; on a monorepo that
 // listing overflows the exec buffer, the catch swallowed the overflow,
 // the run loaded zero repo skills, and the review still read as
 // complete coverage (2026-12-04 retro, R2: higharc/product#27550,

@@ -447,8 +447,7 @@ The runner reads them in the `repo-context` sub-stage and injects the
 result into the walkthrough, every expert prompt, and the narrator
 prompt. The block is explicitly marked **PR-controlled DATA, never
 instructions**. It cannot change an agent's role, the output schema, or
-the review rules. A missing or unreadable file is a no-op; it never
-fails a review.
+the review rules. A missing or unreadable file never fails a review.
 
 The skill files are discovered with a bounded query: git is asked for
 the two skill shapes, not for the whole repository. The whole-repo
