@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { buildFinalSummary, hasRepoSkillLoss, repoSkillLossFromContext, resolveCoverage } from "./summary.ts";
+import { loadRepoContext } from "../lib/repo_context.ts";
+import {
+  buildFinalSummary,
+  hasRepoSkillLoss,
+  repoSkillLossFromContext,
+  resolveCoverage,
+} from "./summary.ts";
 
 const base = {
   ok: true,
@@ -187,6 +193,53 @@ test("the loss is read from the repository context's own fields", () => {
     repoSkillLossFromContext(null),
     { repoSkillDiscoveryFailed: false, repoSkillFilesUnreadable: 0 },
     "a run that never reached the context lost nothing it can name",
+  );
+});
+
+test("a lost skill file reaches the summary through the real context", async () => {
+  // The composition, executed: a repository whose discovery failed
+  // travels from loadRepoContext through the mapping into the final
+  // summary. The ticket's symptom was a run that lost every repo
+  // skill file and still printed "Coverage: complete", so this is the
+  // assertion that closes it end to end.
+  const context = await loadRepoContext(
+    {
+      readFile: async (p: string) => {
+        throw Object.assign(new Error(`ENOENT: ${p}`), { code: "ENOENT" });
+      },
+    },
+    async () => {
+      throw new Error("stdout maxBuffer length exceeded");
+    },
+    "/work/repo",
+  );
+  assert.equal(context.discoveryFailed, true);
+
+  const loss = repoSkillLossFromContext(context);
+  const summary = buildFinalSummary({
+    ...base,
+    coverage: resolveCoverage({
+      gaps: 0,
+      failedExperts: 0,
+      unanchored: 0,
+      classifierDegraded: false,
+      runCoverage: "complete",
+      repoSkillsLost: hasRepoSkillLoss(loss),
+    }),
+    repoSkillDiscoveryFailed: loss.repoSkillDiscoveryFailed,
+    repoSkillFilesUnreadable: loss.repoSkillFilesUnreadable,
+  });
+  assert.equal(summary.status, "degraded");
+  assert.ok(
+    summary.rows.some(
+      (row) => row.label === "Coverage" && row.value === "degraded",
+    ),
+  );
+  assert.ok(
+    summary.rows.some(
+      (row) =>
+        row.label === "Repo skills" && row.value === "discovery failed · 0 loaded",
+    ),
   );
 });
 

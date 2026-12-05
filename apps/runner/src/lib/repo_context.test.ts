@@ -488,8 +488,12 @@ test("the bounded query selects exactly the declared repo skill globs (real git)
         .sort(),
     );
     // The non-ASCII skill file was found AND read: the body reached
-    // the context, so the path survived the listing intact.
-    const cafe = context.skills.find((s) => s.path.includes("café"));
+    // the context, so the path survived the listing intact. The
+    // lookup normalizes too: on a filesystem that reports the
+    // decomposed form, the raw path would miss this literal.
+    const cafe = context.skills.find((s) =>
+      s.path.normalize("NFC").includes("café"),
+    );
     assert.ok(cafe, "the non-ASCII skill file was discovered");
     assert.equal(cafe!.body.trim(), "x");
     // The listing is unquoted. git's default listing prints the
