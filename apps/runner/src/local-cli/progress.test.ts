@@ -8,7 +8,7 @@ import {
   initialProgressState,
   type ReviewMeta,
 } from "./progress.ts";
-import { REPO_SKILL_DISCOVERY_FAILED } from "../lib/repo_context.ts";
+import { REPO_SKILL_DISCOVERY_FAILED_MESSAGE } from "../lib/repo_context.ts";
 
 const meta: ReviewMeta = {
   pr: "owner/repo#42",
@@ -159,11 +159,14 @@ test("a failed fallback is not hidden by the word skipped", () => {
   applyRunnerLog(state, {
     level: "INFO",
     stage: "repo-context",
-    msg: REPO_SKILL_DISCOVERY_FAILED,
+    msg: REPO_SKILL_DISCOVERY_FAILED_MESSAGE,
   });
 
   assert.equal(state.warnings.length, 1);
-  assert.equal(state.warnings[0]?.message, REPO_SKILL_DISCOVERY_FAILED);
+  assert.equal(
+    state.warnings[0]?.message,
+    REPO_SKILL_DISCOVERY_FAILED_MESSAGE,
+  );
 });
 
 test("formatDuration uses readable terminal units", () => {

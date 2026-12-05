@@ -69,14 +69,15 @@ export const REPO_CONTEXT_MAX_CHARS = 16_000;
 export const REPO_CONTEXT_MAX_SKILLS = 8;
 
 /**
- * The log line the repo-context stage emits when the discovery query
+ * The message the repo-context stage logs when the discovery query
  * fails.
  *
  * Exported because the local progress layer scans log lines for
- * failures, and a reword must not silently drop the warning: the
- * local CLI's test imports this string instead of copying it.
+ * failures, and a reword must not silently drop the warning:
+ * `src/local-cli/progress.test.ts` imports this string instead of
+ * copying it.
  */
-export const REPO_SKILL_DISCOVERY_FAILED =
+export const REPO_SKILL_DISCOVERY_FAILED_MESSAGE =
   "repo skill discovery failed; repo skills skipped";
 
 export type RepoContext = {
@@ -170,7 +171,7 @@ export async function loadRepoContext(
     // absent code as success and reject only an explicit non-zero code.
     if (typeof out?.exitCode === "number" && out.exitCode !== 0) {
       discoveryFailed = true;
-      log?.("repo-context", REPO_SKILL_DISCOVERY_FAILED, {
+      log?.("repo-context", REPO_SKILL_DISCOVERY_FAILED_MESSAGE, {
         dir: repoDir,
         exitCode: out.exitCode,
         stderr: String(out.stderr ?? "").slice(0, 200),
@@ -188,7 +189,7 @@ export async function loadRepoContext(
     // checkout). The AGENTS.md read above still stands, but the
     // operator should see why every repo skill is missing.
     discoveryFailed = true;
-    log?.("repo-context", REPO_SKILL_DISCOVERY_FAILED, {
+    log?.("repo-context", REPO_SKILL_DISCOVERY_FAILED_MESSAGE, {
       dir: repoDir,
       err: String(err instanceof Error ? err.message : err).slice(0, 200),
     });

@@ -21,6 +21,10 @@ const base = {
   failedExperts: 0,
   coverageGaps: 0,
   unanchoredFindings: 0,
+  // The repository's own skill loss, stated like every other piece
+  // of evidence: a caller has to say what it lost.
+  repoSkillDiscoveryFailed: false,
+  repoSkillFilesUnreadable: 0,
   warningCount: 0,
   durationMs: 65_000,
   costUsd: 0.0123,
@@ -37,7 +41,7 @@ test("local evidence wins over the run's own coverage claim", () => {
       failedExperts: 0,
       unanchored: 0,
       classifierDegraded: false,
-      repoSkillsLost: false,
+      repoSkillLost: false,
       runCoverage: "complete",
     }),
     "complete",
@@ -48,7 +52,7 @@ test("local evidence wins over the run's own coverage claim", () => {
       failedExperts: 0,
       unanchored: 0,
       classifierDegraded: false,
-      repoSkillsLost: false,
+      repoSkillLost: false,
       runCoverage: "complete",
     }),
     "degraded",
@@ -59,7 +63,7 @@ test("local evidence wins over the run's own coverage claim", () => {
       failedExperts: 1,
       unanchored: 0,
       classifierDegraded: false,
-      repoSkillsLost: false,
+      repoSkillLost: false,
       runCoverage: "complete",
     }),
     "degraded",
@@ -70,7 +74,7 @@ test("local evidence wins over the run's own coverage claim", () => {
       failedExperts: 0,
       unanchored: 1,
       classifierDegraded: false,
-      repoSkillsLost: false,
+      repoSkillLost: false,
       runCoverage: "complete",
     }),
     "degraded",
@@ -81,7 +85,7 @@ test("local evidence wins over the run's own coverage claim", () => {
       failedExperts: 0,
       unanchored: 0,
       classifierDegraded: true,
-      repoSkillsLost: false,
+      repoSkillLost: false,
       runCoverage: "complete",
     }),
     "degraded",
@@ -92,7 +96,7 @@ test("local evidence wins over the run's own coverage claim", () => {
       failedExperts: 0,
       unanchored: 0,
       classifierDegraded: false,
-      repoSkillsLost: false,
+      repoSkillLost: false,
       runCoverage: "partial",
     }),
     "partial",
@@ -104,7 +108,7 @@ test("local evidence wins over the run's own coverage claim", () => {
       unanchored: 0,
       classifierDegraded: false,
       runCoverage: "complete",
-      repoSkillsLost: true,
+      repoSkillLost: true,
     }),
     "degraded",
     "a lost repo skill file means the review covered less than complete",
@@ -167,25 +171,29 @@ test("a run with no repo skill loss keeps the plain complete row set", () => {
 });
 
 test("an empty coverage claim is no claim", () => {
-  // The coverage row must not read "complete" next to a degraded
-  // status, whatever the run claimed — and an empty claim is no
-  // claim at all.
+  // One place decides what an empty claim is, so the status and the
+  // row cannot read it two ways: an empty claim is no claim, exactly
+  // like a missing one.
   const empty = buildFinalSummary({ ...base, coverage: "" });
-  assert.equal(empty.status, "degraded");
-  assert.ok(
-    empty.rows.some((row) => row.label === "Coverage" && row.value === "degraded"),
-  );
-  // A run that says nothing about its coverage, next to a gap, is
-  // still a degraded run: the row cannot claim complete.
-  const missing = buildFinalSummary({
-    ...base,
-    coverage: null,
-    failedExperts: 1,
-  });
-  assert.equal(missing.status, "degraded");
-  assert.ok(
-    missing.rows.some((row) => row.label === "Coverage" && row.value === "degraded"),
-  );
+  const missing = buildFinalSummary({ ...base, coverage: null });
+  assert.equal(empty.status, missing.status);
+  assert.equal(empty.status, "complete", "no claim and no evidence is not a gap");
+
+  // Next to a gap, though, neither an empty claim nor a missing one
+  // can be reported as complete.
+  for (const claim of ["", null]) {
+    const summary = buildFinalSummary({
+      ...base,
+      coverage: claim,
+      failedExperts: 1,
+    });
+    assert.equal(summary.status, "degraded");
+    assert.ok(
+      summary.rows.some(
+        (row) => row.label === "Coverage" && row.value === "degraded",
+      ),
+    );
+  }
 });
 
 test("the loss is read from the repository context's own fields", () => {

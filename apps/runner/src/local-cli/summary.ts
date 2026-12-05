@@ -26,14 +26,18 @@ export type FinalSummaryInput = {
    * The repository's own skill discovery failed: the runner could not
    * list the tracked skill files, so an empty skill list proves
    * nothing about what the repository ships.
+   *
+   * Required, not optional: a caller that left the loss out would
+   * report "complete" for a run that lost a repository skill file,
+   * which is the shape #1405 was filed against.
    */
-  repoSkillDiscoveryFailed?: boolean;
+  repoSkillDiscoveryFailed: boolean;
   /**
    * Tracked repo skill files the runner listed but could not read.
    * Each one is a skill file the repository ships and the prompt
-   * never saw.
+   * never saw. Required for the same reason as the flag above.
    */
-  repoSkillFilesUnreadable?: number;
+  repoSkillFilesUnreadable: number;
   durationMs: number;
   costUsd: number;
   inputTokens: number;
@@ -82,12 +86,11 @@ export function repoSkillLossFromContext(
  * is not a degradation.
  */
 export function hasRepoSkillLoss(input: {
-  repoSkillDiscoveryFailed?: boolean;
-  repoSkillFilesUnreadable?: number;
+  repoSkillDiscoveryFailed: boolean;
+  repoSkillFilesUnreadable: number;
 }): boolean {
   return (
-    input.repoSkillDiscoveryFailed === true ||
-    (input.repoSkillFilesUnreadable ?? 0) > 0
+    input.repoSkillDiscoveryFailed || input.repoSkillFilesUnreadable > 0
   );
 }
 
@@ -99,7 +102,7 @@ export function hasRepoSkillLoss(input: {
  * classifier, or a lost repo skill file means the review covered less
  * than "complete" whatever the summary reported.
  *
- * `repoSkillsLost` is required, not optional: a caller that left it
+ * `repoSkillLost` is required, not optional: a caller that left it
  * out would receive "complete" for a run that lost a repository skill
  * file, which is the shape #1405 was filed against. The caller states
  * the evidence; it cannot omit it by accident.
@@ -110,14 +113,14 @@ export function resolveCoverage(input: {
   unanchored: number;
   classifierDegraded: boolean;
   runCoverage: string | null;
-  repoSkillsLost: boolean;
+  repoSkillLost: boolean;
 }): string {
   if (
     input.gaps > 0 ||
     input.failedExperts > 0 ||
     input.unanchored > 0 ||
     input.classifierDegraded ||
-    input.repoSkillsLost
+    input.repoSkillLost
   ) {
     return "degraded";
   }
@@ -149,7 +152,7 @@ export function resolveRunCoverage(input: {
     unanchored: input.unanchored,
     classifierDegraded: input.classifierDegraded,
     runCoverage: input.runCoverage,
-    repoSkillsLost: hasRepoSkillLoss(repoSkillLoss),
+    repoSkillLost: hasRepoSkillLoss(repoSkillLoss),
   });
   return { coverage, repoSkillLoss };
 }
@@ -191,6 +194,16 @@ function repoSkillLossText(input: FinalSummaryInput): string {
 }
 
 /**
+ * The run's own coverage claim, when it made one.
+ *
+ * An empty string is no claim, exactly like null. One place decides
+ * that, so the status and the row cannot read it two ways.
+ */
+function coverageClaim(input: FinalSummaryInput): string | null {
+  return input.coverage ? input.coverage : null;
+}
+
+/**
  * The coverage row. The run's own claim is the baseline, but the
  * local evidence wins: a gap, a failed expert, an unanchored
  * finding, or a lost repo skill file means the review covered less
@@ -203,11 +216,10 @@ function coverageRow(
   hasCoverageGap: boolean,
 ): string {
   if (input.coverageGaps > 0) return `${input.coverageGaps} gap(s)`;
-  const claim = input.coverage;
-  // An empty claim is no claim: a run that says nothing about its
-  // coverage cannot be reported as complete while the status reads
-  // degraded.
-  if (hasCoverageGap && (!claim || claim === "complete")) {
+  const claim = coverageClaim(input);
+  // A run that says nothing about its coverage cannot be reported as
+  // complete while the status reads degraded.
+  if (hasCoverageGap && (claim === null || claim === "complete")) {
     return "degraded";
   }
   return claim || "complete";
@@ -215,12 +227,13 @@ function coverageRow(
 
 export function buildFinalSummary(input: FinalSummaryInput): FinalSummary {
   const repoSkillLoss = hasRepoSkillLoss(input);
+  const claim = coverageClaim(input);
   const hasCoverageGap =
     input.coverageGaps > 0 ||
     input.failedExperts > 0 ||
     input.unanchoredFindings > 0 ||
     repoSkillLoss ||
-    (input.coverage !== null && input.coverage !== "complete");
+    (claim !== null && claim !== "complete");
   // A degraded review is still a completed artifact and exits zero;
   // only a thrown or parse-failed run is a failed exit. The explicit
   // status keeps reduced coverage from reading as a clean pass.
