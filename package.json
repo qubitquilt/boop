@@ -19,11 +19,11 @@
   "devDependencies": {
     "@codeceptjs/helper": "^2.0.4",
     "@openrouter/ai-sdk-provider": "^3.1.0",
-    "codeceptjs": "4.2.6",
+    "codeceptjs": "4.2.8",
     "eslint": "^8.57.1",
-    "jose": "^6.2.18",
-    "playwright": "1.65.1",
-    "prettier": "^3.10.1",
+    "jose": "^6.2.19",
+    "playwright": "1.65.2",
+    "prettier": "^3.10.2",
     "turbo": "^2.11.13",
     "typescript": "^5.9.3",
     "typescript-eslint": "^8.74.0"
