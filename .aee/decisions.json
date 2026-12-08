@@ -1,0 +1,3054 @@
+{
+  "schema": "aee-decisions/v1",
+  "repo": "boop",
+  "decision": "config-requirement",
+  "model": "typesafe/jev-1.14",
+  "answeredBy": "model",
+  "routedBy": "labelled set",
+  "variables": 196,
+  "cost": 0.005907426,
+  "verdicts": [
+    {
+      "name": "BOOP_SESSION_JWT_SECRET",
+      "probability": 0.97,
+      "required": true,
+      "reason": "the work that uses it does not happen without it",
+      "files": [
+        "apps/receiver/cmd/receiver/main.go",
+        "apps/receiver/internal/webhook/admin_settings.go",
+        "apps/web-tenant/src/middleware.ts",
+        ".github/scripts/test-ci-docs-claims-guard.sh",
+        "apps/receiver/internal/auth/session.go",
+        "apps/receiver/internal/webhook/handler.go",
+        "apps/receiver/cmd/receiver/boop566_test.go",
+        "apps/receiver/internal/webhook/admin_settings_test.go"
+      ],
+      "baselineProbability": 0.95,
+      "baselineReason": "the process refuses to continue without it (apps/receiver/cmd/receiver/main.go:338)"
+    },
+    {
+      "name": "GITHUB_APP_PRIVATE_KEY",
+      "probability": 0.96,
+      "required": true,
+      "reason": "the work that uses it does not happen without it",
+      "files": [
+        "apps/receiver/cmd/receiver/main.go",
+        "apps/runner/src/lib/tokenade_index.test.ts",
+        "apps/receiver/cmd/receiver/boop566_test.go",
+        "apps/receiver/internal/webhook/boop564_test.go",
+        "apps/receiver/internal/webhook/handler_test.go",
+        "apps/receiver/internal/webhook/onboarding_test.go",
+        "apps/receiver/internal/webhook/retro_job_test.go"
+      ],
+      "baselineProbability": 0.95,
+      "baselineReason": "the process refuses to continue without it (apps/receiver/cmd/receiver/main.go:141)"
+    },
+    {
+      "name": "BOOP_JOB_TOKEN_SECRET",
+      "probability": 0.96,
+      "required": true,
+      "reason": "the work that uses it does not happen without it",
+      "files": [
+        "apps/receiver/cmd/receiver/main.go",
+        "apps/receiver/internal/webhook/admin_settings.go",
+        ".github/scripts/test-ci-docs-claims-guard.sh",
+        "apps/receiver/internal/auth/session.go",
+        "apps/receiver/internal/webhook/handler.go",
+        "apps/receiver/cmd/receiver/boop566_test.go",
+        "apps/receiver/internal/webhook/jobtoken_test.go"
+      ],
+      "baselineProbability": 0.95,
+      "baselineReason": "the process refuses to continue without it (apps/receiver/cmd/receiver/main.go:327)"
+    },
+    {
+      "name": "RB_OUT",
+      "probability": 0.96,
+      "required": true,
+      "reason": "the work that uses it does not happen without it",
+      "files": [
+        "apps/runner/scripts/bench-local.ts",
+        "apps/runner/src/bench-adapter.ts",
+        "apps/runner/src/bench-findings.ts",
+        "apps/runner/src/replay-adapter.ts",
+        "apps/runner/scripts/bench-local.test.ts",
+        "apps/runner/src/bench-adapter.test.ts"
+      ],
+      "baselineProbability": 0.95,
+      "baselineReason": "the process refuses to continue without it (apps/runner/src/bench-adapter.ts:186)"
+    },
+    {
+      "name": "RB_PR_NUMBER",
+      "probability": 0.95,
+      "required": true,
+      "reason": "the work that uses it does not happen without it",
+      "files": [
+        "apps/runner/scripts/bench-local.ts",
+        "apps/runner/src/bench-adapter.ts",
+        "apps/runner/scripts/bench-local.test.ts",
+        "apps/runner/src/bench-adapter.test.ts",
+        "apps/runner/src/bench-findings.test.ts"
+      ],
+      "baselineProbability": 0.95,
+      "baselineReason": "the process refuses to continue without it (apps/runner/src/bench-adapter.ts:181)"
+    },
+    {
+      "name": "RB_NWO",
+      "probability": 0.94,
+      "required": true,
+      "reason": "the work that uses it does not happen without it",
+      "files": [
+        "apps/runner/scripts/bench-local.ts",
+        "apps/runner/src/bench-adapter.ts",
+        "apps/runner/scripts/bench-local.test.ts",
+        "apps/runner/src/bench-adapter.test.ts"
+      ],
+      "baselineProbability": 0.95,
+      "baselineReason": "the process refuses to continue without it (apps/runner/src/bench-adapter.ts:187)"
+    },
+    {
+      "name": "RB_HEAD",
+      "probability": 0.94,
+      "required": true,
+      "reason": "the work that uses it does not happen without it",
+      "files": [
+        "apps/runner/scripts/bench-local.ts",
+        "apps/runner/src/bench-adapter.ts",
+        "apps/runner/src/bench-findings.ts",
+        "apps/runner/src/replay-adapter.ts",
+        "apps/runner/scripts/bench-local.test.ts",
+        "apps/runner/src/bench-adapter.test.ts",
+        "apps/runner/src/bench-findings.test.ts"
+      ],
+      "baselineProbability": 0.95,
+      "baselineReason": "the process refuses to continue without it (apps/runner/src/bench-adapter.ts:179)"
+    },
+    {
+      "name": "RB_BASE",
+      "probability": 0.92,
+      "required": true,
+      "reason": "the work that uses it does not happen without it",
+      "files": [
+        "apps/runner/scripts/bench-local.ts",
+        "apps/runner/src/bench-adapter.ts",
+        "apps/runner/scripts/bench-local.test.ts",
+        "apps/runner/src/bench-adapter.test.ts",
+        "apps/runner/src/bench-findings.test.ts"
+      ],
+      "baselineProbability": 0.95,
+      "baselineReason": "the process refuses to continue without it (apps/runner/src/bench-adapter.ts:176)"
+    },
+    {
+      "name": "BOOP_RETRO_RUN_ID",
+      "probability": 0.91,
+      "required": true,
+      "reason": "the work that uses it does not happen without it",
+      "files": [
+        "apps/runner/src/lib/retro/run.ts",
+        "apps/receiver/internal/webhook/retro_job.go",
+        "apps/receiver/internal/webhook/retro_job_test.go",
+        "apps/runner/src/index.test.ts",
+        "apps/runner/src/lib/llm/host-lifecycle.test.ts",
+        "apps/runner/src/lib/retro/run.test.ts"
+      ],
+      "baselineProbability": 0.95,
+      "baselineReason": "the process refuses to continue without it (apps/runner/src/lib/retro/run.ts:52)"
+    },
+    {
+      "name": "JOB_IMAGE",
+      "probability": 0.89,
+      "required": true,
+      "reason": "the work that uses it does not happen without it",
+      "files": [
+        "apps/receiver/cmd/receiver/main.go",
+        ".github/scripts/check-image-pins.sh",
+        ".github/scripts/test-check-image-pins.sh",
+        "apps/receiver/internal/webhook/jobs.go",
+        "apps/receiver/internal/webhook/submit.go",
+        "apps/runner/scripts/gvisor-compat.ts",
+        "apps/receiver/internal/webhook/boop395_test.go",
+        "apps/receiver/internal/webhook/handler_test.go"
+      ],
+      "baselineProbability": 0.05,
+      "baselineReason": "every read falls back to a default"
+    },
+    {
+      "name": "PR_REPO",
+      "probability": 0.89,
+      "required": true,
+      "reason": "the work that uses it does not happen without it",
+      "files": [
+        "apps/runner/scripts/local-run.ts",
+        "apps/runner/src/bench-adapter.ts",
+        "apps/runner/src/lib/config.ts",
+        "apps/receiver/internal/webhook/jobbuilder.go",
+        "apps/receiver/internal/webhook/onboarding.go",
+        "apps/runner/scripts/review.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/lib/workflow_test_helpers.ts",
+        "apps/runner/src/bench-adapter.test.ts",
+        "apps/runner/src/lib/config.test.ts",
+        "apps/receiver/internal/webhook/onboarding_test.go",
+        "apps/runner/src/index.test.ts"
+      ],
+      "baselineProbability": 0.95,
+      "baselineReason": "the process refuses to continue without it (apps/runner/src/lib/config.ts:488)"
+    },
+    {
+      "name": "PR_BASE_REF",
+      "probability": 0.89,
+      "required": true,
+      "reason": "the work that uses it does not happen without it",
+      "files": [
+        "apps/runner/scripts/local-run.ts",
+        "apps/runner/src/bench-adapter.ts",
+        "apps/runner/src/lib/config.ts",
+        "apps/receiver/internal/github/client.go",
+        "apps/receiver/internal/webhook/jobbuilder.go",
+        "apps/receiver/internal/webhook/onboarding.go",
+        "apps/runner/scripts/repo-cache.ts",
+        "apps/runner/scripts/review.ts",
+        "apps/runner/src/index.ts",
+        "apps/runner/src/lib/checkpoint.ts",
+        "apps/runner/src/lib/diff_scope.ts"
+      ],
+      "baselineProbability": 0.95,
+      "baselineReason": "the process refuses to continue without it (apps/runner/src/lib/config.ts:488)"
+    },
+    {
+      "name": "BOOP_CONFIG_SRC",
+      "probability": 0.87,
+      "required": true,
+      "reason": "the work that uses it does not happen without it",
+      "files": [
+        "apps/runner/scripts/bench-local.ts",
+        "apps/runner/scripts/local-run.ts",
+        "apps/runner/src/bench-adapter.ts",
+        "apps/runner/src/lib/config.ts",
+        "apps/receiver/internal/webhook/jobbuilder.go",
+        "apps/runner/scripts/review.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/bench-adapter.test.ts",
+        "apps/runner/scripts/bench-local.test.ts"
+      ],
+      "baselineProbability": 0.95,
+      "baselineReason": "the process refuses to continue without it (apps/runner/scripts/local-run.ts:136)"
+    },
+    {
+      "name": "OPENROUTER_API_KEY",
+      "probability": 0.84,
+      "required": true,
+      "reason": "the work that uses it does not happen without it",
+      "files": [
+        "apps/runner/scripts/bench-local.ts",
+        "apps/runner/scripts/local-run.ts",
+        "apps/runner/scripts/retro-offline.ts",
+        "apps/runner/scripts/review-all.ts",
+        "apps/runner/scripts/review.ts",
+        "apps/runner/scripts/status.ts",
+        "apps/runner/src/index.ts",
+        "apps/runner/src/lib/retro/run.ts",
+        "apps/runner/src/local-cli/doctor.ts",
+        "e2e-codecept/codecept.conf.js",
+        "apps/receiver/cmd/receiver/main.go",
+        "apps/receiver/internal/webhook/handler.go",
+        "apps/receiver/internal/webhook/jobbuilder.go"
+      ],
+      "baselineProbability": 0.95,
+      "baselineReason": "the process refuses to continue without it (apps/runner/scripts/bench-local.ts:719)"
+    },
+    {
+      "name": "RB_REPLAY_DIR",
+      "probability": 0.83,
+      "required": true,
+      "reason": "the work that uses it does not happen without it",
+      "files": [
+        "apps/runner/src/replay-adapter.ts",
+        "apps/runner/scripts/bench-local.ts",
+        "apps/runner/scripts/bench-local.test.ts"
+      ],
+      "baselineProbability": 0.95,
+      "baselineReason": "the process refuses to continue without it (apps/runner/src/replay-adapter.ts:24)"
+    },
+    {
+      "name": "BOOP_REPO_DIR",
+      "probability": 0.83,
+      "required": true,
+      "reason": "the work that uses it does not happen without it",
+      "files": [
+        "apps/runner/scripts/local-run.ts",
+        "apps/runner/src/bench-adapter.ts",
+        "apps/runner/src/lib/config.ts",
+        "apps/runner/scripts/review.ts",
+        "apps/runner/src/lib/ci_artifact.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/lib/walkthrough_verify.ts",
+        "apps/runner/src/lib/workflow_test_helpers.ts",
+        "apps/runner/src/bench-adapter.test.ts",
+        "apps/runner/src/index.test.ts",
+        "apps/runner/src/lib/config.test.ts"
+      ],
+      "baselineProbability": 0.95,
+      "baselineReason": "the process refuses to continue without it (apps/runner/scripts/local-run.ts:157)"
+    },
+    {
+      "name": "PR_HEAD_SHA",
+      "probability": 0.82,
+      "required": true,
+      "reason": "the work that uses it does not happen without it",
+      "files": [
+        "apps/runner/scripts/local-run.ts",
+        "apps/runner/src/bench-adapter.ts",
+        "apps/runner/src/lib/config.ts",
+        "apps/receiver/internal/webhook/jobbuilder.go",
+        "apps/runner/scripts/review.ts",
+        "apps/runner/src/lib/autofix_ship.ts",
+        "apps/runner/src/lib/checkpoint.ts",
+        "apps/runner/src/lib/diff_scope.ts",
+        "apps/runner/src/lib/git.ts",
+        "apps/runner/src/lib/pr_narrative.ts",
+        "apps/runner/src/lib/prompt_inputs.ts"
+      ],
+      "baselineProbability": 0.95,
+      "baselineReason": "the process refuses to continue without it (apps/runner/scripts/local-run.ts:149)"
+    },
+    {
+      "name": "PR_OWNER",
+      "probability": 0.82,
+      "required": true,
+      "reason": "the work that uses it does not happen without it",
+      "files": [
+        "apps/runner/scripts/local-run.ts",
+        "apps/runner/src/bench-adapter.ts",
+        "apps/runner/src/lib/config.ts",
+        "apps/receiver/internal/webhook/jobbuilder.go",
+        "apps/receiver/internal/webhook/onboarding.go",
+        "apps/runner/scripts/review.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/lib/workflow_test_helpers.ts",
+        "apps/runner/src/bench-adapter.test.ts",
+        "apps/runner/src/lib/config.test.ts",
+        "apps/receiver/internal/webhook/onboarding_test.go",
+        "apps/runner/src/index.test.ts"
+      ],
+      "baselineProbability": 0.95,
+      "baselineReason": "the process refuses to continue without it (apps/runner/src/lib/config.ts:488)"
+    },
+    {
+      "name": "WEBHOOK_SECRET",
+      "probability": 0.8,
+      "required": true,
+      "reason": "the work that uses it does not happen without it",
+      "files": [
+        "apps/receiver/cmd/receiver/main.go",
+        "apps/receiver/internal/webhook/admin_settings.go",
+        "apps/receiver/internal/webhook/handler.go",
+        "apps/receiver/internal/webhook/installation.go",
+        "apps/receiver/cmd/receiver/boop566_test.go",
+        "apps/receiver/cmd/receiver/main_test.go"
+      ],
+      "baselineProbability": 0.95,
+      "baselineReason": "the process refuses to continue without it (apps/receiver/cmd/receiver/main.go:317)"
+    },
+    {
+      "name": "RUSTFS_ACCESS_KEY",
+      "probability": 0.8,
+      "required": true,
+      "reason": "the work that uses it does not happen without it",
+      "files": [
+        "apps/receiver/cmd/receiver/main.go",
+        "apps/receiver/internal/artifacts/client.go",
+        "apps/k8s/base/rustfs/tests/test_bootstrap_aws_cli.py",
+        "apps/k8s/base/rustfs/tests/test_bootstrap_bucket.py"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "GITHUB_APP_ID",
+      "probability": 0.79,
+      "required": true,
+      "reason": "the work that uses it does not happen without it",
+      "files": [
+        "apps/receiver/cmd/receiver/main.go",
+        "apps/runner/scripts/review.ts",
+        "apps/runner/src/bench-adapter.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/bench-adapter.test.ts",
+        "apps/receiver/cmd/receiver/boop566_test.go",
+        "apps/receiver/internal/webhook/boop564_test.go",
+        "apps/receiver/internal/webhook/handler_test.go",
+        "apps/receiver/internal/webhook/onboarding_test.go"
+      ],
+      "baselineProbability": 0.95,
+      "baselineReason": "the process refuses to continue without it (apps/receiver/cmd/receiver/main.go:136)"
+    },
+    {
+      "name": "BOOP_OPENROUTER_API_KEY_PATH",
+      "probability": 0.79,
+      "required": true,
+      "reason": "the work that uses it does not happen without it",
+      "files": [
+        "apps/runner/scripts/local-run.ts",
+        "apps/runner/src/bench-adapter.ts",
+        "apps/runner/src/lib/config.ts",
+        "apps/receiver/internal/webhook/handler.go",
+        "apps/receiver/internal/webhook/jobbuilder.go",
+        "apps/receiver/internal/webhook/retro_job.go",
+        "apps/receiver/internal/webhook/submit.go",
+        "apps/runner/scripts/review.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/lib/workflow_macro_stages.ts",
+        "apps/runner/src/bench-adapter.test.ts",
+        "apps/receiver/internal/webhook/boop294_test.go"
+      ],
+      "baselineProbability": 0.95,
+      "baselineReason": "the process refuses to continue without it (apps/runner/scripts/local-run.ts:87)"
+    },
+    {
+      "name": "RUSTFS_SECRET_KEY",
+      "probability": 0.75,
+      "required": true,
+      "reason": "the work that uses it does not happen without it",
+      "files": [
+        "apps/receiver/cmd/receiver/main.go",
+        "apps/receiver/internal/artifacts/client.go",
+        "apps/k8s/base/rustfs/tests/test_bootstrap_aws_cli.py",
+        "apps/k8s/base/rustfs/tests/test_bootstrap_bucket.py"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "PR_NUMBER",
+      "probability": 0.73,
+      "required": true,
+      "reason": "the work that uses it does not happen without it",
+      "files": [
+        "apps/runner/scripts/local-run.ts",
+        "apps/runner/src/bench-adapter.ts",
+        "apps/runner/src/lib/config.ts",
+        "apps/receiver/internal/webhook/jobbuilder.go",
+        "apps/runner/scripts/review.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/lib/workflow_test_helpers.ts",
+        "apps/runner/src/bench-adapter.test.ts",
+        "apps/runner/src/lib/config.test.ts",
+        "apps/receiver/internal/webhook/onboarding_test.go",
+        "apps/runner/src/index.test.ts",
+        "apps/runner/src/lib/freeze.test.ts",
+        "apps/runner/src/lib/persona_inline.test.ts"
+      ],
+      "baselineProbability": 0.95,
+      "baselineReason": "the process refuses to continue without it (apps/runner/src/lib/config.ts:488)"
+    },
+    {
+      "name": "BOOP_TENANT_ID",
+      "probability": 0.71,
+      "required": true,
+      "reason": "the work that uses it does not happen without it",
+      "files": [
+        "apps/cli/internal/config/config.go",
+        "apps/runner/src/index.ts",
+        "apps/receiver/internal/webhook/onboarding.go",
+        "apps/runner/src/lib/init_mode.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/cli/cmd/boop/session_test.go",
+        "apps/receiver/internal/webhook/onboarding_test.go",
+        "apps/runner/src/index.test.ts",
+        "apps/runner/src/lib/init_mode.test.ts"
+      ],
+      "baselineProbability": 0.95,
+      "baselineReason": "the process refuses to continue without it (apps/runner/src/lib/init_mode.ts:105)"
+    },
+    {
+      "name": "BOOP_PROVIDER_KEY_PATH",
+      "probability": 0.71,
+      "required": true,
+      "reason": "the work that uses it does not happen without it",
+      "files": [
+        "apps/runner/src/lib/llm/profile.ts",
+        "apps/receiver/internal/webhook/jobbuilder.go",
+        "apps/receiver/internal/webhook/retro_job.go",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/receiver/internal/webhook/handler_test.go",
+        "apps/runner/src/lib/retro/run.test.ts",
+        "apps/runner/src/lib/workflow-handshake-provider.test.ts"
+      ],
+      "baselineProbability": 0.95,
+      "baselineReason": "the process refuses to continue without it (apps/runner/src/lib/llm/profile.ts:91)"
+    },
+    {
+      "name": "BOOP_RUNNER_NODE_SELECTOR",
+      "probability": 0.7,
+      "required": true,
+      "reason": "the work that uses it does not happen without it",
+      "files": [
+        "apps/receiver/cmd/receiver/main.go",
+        "apps/receiver/internal/webhook/isolation.go",
+        "apps/receiver/cmd/receiver/boop566_test.go"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_DATABASE_URL",
+      "probability": 0.67,
+      "required": true,
+      "reason": "the work that uses it does not happen without it",
+      "files": [
+        "apps/receiver/cmd/receiver/main.go",
+        "apps/receiver/internal/store/store_db.go",
+        "apps/receiver/internal/webhook/handler.go"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_KMS_TRANSIT_ADDR",
+      "probability": 0.67,
+      "required": true,
+      "reason": "the work that uses it does not happen without it",
+      "files": [
+        "apps/receiver/internal/kms/transit.go",
+        "apps/receiver/internal/kms/transit_test.go"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_KMS_TRANSIT_MOUNT",
+      "probability": 0.65,
+      "required": true,
+      "reason": "the work that uses it does not happen without it",
+      "files": [
+        "apps/receiver/internal/kms/transit.go"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_KMS_TRANSIT_KEY",
+      "probability": 0.61,
+      "required": true,
+      "reason": "the work that uses it does not happen without it",
+      "files": [
+        "apps/receiver/internal/kms/transit.go",
+        "apps/receiver/internal/kms/transit_test.go"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_ADMIN_UI_URL",
+      "probability": 0.53,
+      "required": true,
+      "reason": "the work that uses it does not happen without it",
+      "files": [
+        "apps/receiver/cmd/receiver/main.go",
+        "apps/receiver/internal/auth/admin.go",
+        "apps/receiver/internal/auth/oauth.go",
+        "apps/receiver/internal/auth/admin_test.go"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "TOKENADE_INDEX_DB",
+      "probability": 0.52,
+      "required": true,
+      "reason": "the work that uses it does not happen without it",
+      "files": [
+        "apps/runner/src/lib/workflow_macro_stages.ts",
+        "apps/runner/src/lib/freeze.ts",
+        "apps/runner/src/lib/tokenade_cli.ts",
+        "apps/runner/src/lib/tokenade_index.ts",
+        "apps/runner/src/lib/tokenade_index.test.ts",
+        "apps/runner/src/lib/freeze.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_GITHUB_TOKEN_PATH",
+      "probability": 0.47,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/scripts/review.ts",
+        "apps/runner/src/bench-adapter.ts",
+        "apps/runner/src/lib/config.ts",
+        "apps/receiver/internal/webhook/jobbuilder.go",
+        "apps/receiver/internal/webhook/onboarding.go",
+        "apps/runner/scripts/local-run.ts",
+        "apps/runner/src/lib/init_mode.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/lib/workflow_test_helpers.ts",
+        "apps/runner/src/types.ts",
+        "apps/runner/src/lib/config.test.ts",
+        "apps/receiver/internal/webhook/boop564_test.go"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_LOCAL_INSTALLATION_TOKEN",
+      "probability": 0.42,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/scripts/review.ts",
+        "apps/runner/src/index.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/lib/workflow_macro_stages.ts",
+        "apps/receiver/internal/webhook/onboarding_test.go",
+        "apps/runner/src/index.test.ts"
+      ],
+      "baselineProbability": 0.95,
+      "baselineReason": "the process refuses to continue without it (apps/runner/scripts/review.ts:806)"
+    },
+    {
+      "name": "BOOP_LEARNINGS_FILE",
+      "probability": 0.41,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/config.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/types.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "OPENROUTER_MODEL",
+      "probability": 0.39,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/receiver/cmd/receiver/main.go",
+        "apps/runner/scripts/bench-local.ts",
+        "apps/runner/scripts/local-run.ts",
+        "apps/runner/scripts/retro-offline.ts",
+        "apps/runner/scripts/review.ts",
+        "apps/runner/src/bench-adapter.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_GITHUB_APP_PRIVATE_KEY_PATH",
+      "probability": 0.39,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/scripts/review.ts",
+        "apps/runner/src/bench-adapter.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/bench-adapter.test.ts",
+        "apps/receiver/internal/webhook/onboarding_test.go"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_DASHBOARD_URL",
+      "probability": 0.39,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/artifacts.ts",
+        "apps/runner/src/lib/config.ts",
+        "apps/receiver/internal/webhook/handler.go",
+        "apps/receiver/internal/webhook/jobbuilder.go",
+        "apps/receiver/internal/webhook/onboarding.go",
+        "apps/receiver/internal/webhook/retro_job.go",
+        "apps/runner/scripts/review.ts",
+        "apps/runner/src/index.ts",
+        "apps/runner/src/lib/dashboard.ts",
+        "apps/runner/src/lib/init_mode.ts",
+        "apps/runner/src/lib/retro/run.ts",
+        "apps/receiver/internal/webhook/boop395_test.go"
+      ],
+      "baselineProbability": 0.95,
+      "baselineReason": "the process refuses to continue without it (apps/runner/src/lib/init_mode.ts:251)"
+    },
+    {
+      "name": "BOOP_PLATFORM_ADMIN_IDS",
+      "probability": 0.37,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/receiver/cmd/receiver/main.go",
+        "apps/cli/internal/api/types.gen.go",
+        "apps/receiver/internal/api/types.gen.go",
+        "apps/receiver/internal/auth/middleware.go",
+        "apps/receiver/internal/auth/session.go",
+        "apps/receiver/internal/store/migrations.go",
+        "apps/web-admin/src/app/settings/admins/admins-inner.tsx",
+        "packages/api-client/src/types.gen.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "GITHUB_APP_INSTALLATION_ID",
+      "probability": 0.37,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/scripts/review.ts",
+        "apps/runner/src/bench-adapter.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/bench-adapter.test.ts",
+        "apps/receiver/internal/webhook/boop564_test.go",
+        "apps/receiver/internal/webhook/handler_test.go",
+        "apps/receiver/internal/webhook/onboarding_test.go"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_RUNNER_ISOLATION",
+      "probability": 0.35,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/receiver/cmd/receiver/main.go",
+        "apps/receiver/internal/webhook/isolation.go",
+        "apps/receiver/cmd/receiver/boop566_test.go"
+      ],
+      "baselineProbability": 0.1,
+      "baselineReason": "every read compares against a literal"
+    },
+    {
+      "name": "RUSTFS_ENDPOINT",
+      "probability": 0.35,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/receiver/cmd/receiver/main.go",
+        "apps/receiver/internal/artifacts/client.go",
+        "apps/k8s/base/rustfs/tests/test_bootstrap_aws_cli.py",
+        "apps/k8s/base/rustfs/tests/test_bootstrap_bucket.py",
+        "apps/k8s/base/rustfs/tests/test_erasure_pool.py"
+      ],
+      "baselineProbability": 0.05,
+      "baselineReason": "every read falls back to a default"
+    },
+    {
+      "name": "BOOP_OPENROUTER_API_KEY",
+      "probability": 0.34,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/receiver/cmd/receiver/main.go",
+        ".github/scripts/test-ci-docs-claims-guard.sh",
+        "apps/receiver/internal/webhook/handler.go",
+        "apps/receiver/internal/webhook/jobbuilder.go",
+        "apps/receiver/internal/webhook/tenant_skills.go",
+        "apps/receiver/internal/webhook/boop417_test.go",
+        "apps/receiver/internal/webhook/phase12_tenant_api_test.go",
+        "apps/runner/src/lib/workflow-review-adjudications.test.ts",
+        "apps/runner/src/lib/workflow-review-anchor.test.ts",
+        "apps/runner/src/lib/workflow-review-checklist.test.ts",
+        "apps/runner/src/lib/workflow-review-classify.test.ts",
+        "apps/runner/src/lib/workflow-review-executor.test.ts",
+        "apps/runner/src/lib/workflow-review-narrate.test.ts",
+        "apps/runner/src/lib/workflow-review-refine.test.ts",
+        "apps/runner/src/lib/workflow-review-traps.test.ts",
+        "e2e-codecept/admin_pages_test.js",
+        "e2e/mock/fixtures/admin.mjs"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_KMS_TRANSIT_TOKEN_PATH",
+      "probability": 0.34,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/receiver/internal/kms/transit.go",
+        "apps/receiver/internal/kms/transit_test.go"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_KMS_PROVIDER",
+      "probability": 0.33,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/receiver/internal/kms/envelope.go",
+        "apps/receiver/cmd/receiver/main.go",
+        "apps/receiver/internal/webhook/handler.go",
+        "apps/receiver/internal/kms/envelope_test.go",
+        "apps/receiver/internal/kms/transit_test.go"
+      ],
+      "baselineProbability": 0.95,
+      "baselineReason": "the process refuses to continue without it (apps/receiver/cmd/receiver/main.go:485)"
+    },
+    {
+      "name": "KUBECONFIG",
+      "probability": 0.32,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/receiver/internal/webhook/kube.go",
+        "apps/receiver/cmd/receiver/boop523_test.go"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "PR_TITLE",
+      "probability": 0.3,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/bench-adapter.ts",
+        "apps/runner/src/lib/config.ts",
+        "apps/runner/scripts/review.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "docs/bench-eval-20261102-150555/analysis/make_tables.py",
+        "apps/runner/src/bench-adapter.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOT_LOGIN",
+      "probability": 0.29,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/receiver/cmd/receiver/main.go",
+        "apps/receiver/internal/github/manager.go",
+        "apps/receiver/internal/webhook/handler.go"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_STEP_CAP",
+      "probability": 0.29,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/config.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/lib/config.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_INIT_MODE",
+      "probability": 0.28,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/index.ts",
+        "apps/runner/src/lib/config.ts",
+        "apps/receiver/internal/webhook/onboarding.go",
+        "apps/runner/src/lib/init_mode.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/lib/retro/run.ts",
+        "apps/receiver/internal/webhook/onboarding_test.go",
+        "apps/runner/src/index.test.ts",
+        "apps/runner/src/lib/config.test.ts"
+      ],
+      "baselineProbability": 0.9,
+      "baselineReason": "the code refuses to continue without it (apps/runner/src/lib/config.ts:491)"
+    },
+    {
+      "name": "BOOP_PROVIDER_CONFIG_PATH",
+      "probability": 0.28,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/freeze.ts",
+        "apps/runner/src/lib/llm/profile.ts",
+        "apps/runner/src/lib/retro/run.ts",
+        "apps/receiver/internal/webhook/jobbuilder.go",
+        "apps/receiver/internal/webhook/retro_job.go",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/lib/workflow_context_stages.ts",
+        "apps/receiver/internal/webhook/boop524_rerun_test.go",
+        "apps/receiver/internal/webhook/handler_test.go",
+        "apps/runner/src/lib/retro/run.test.ts",
+        "apps/runner/src/lib/workflow-handshake-provider.test.ts"
+      ],
+      "baselineProbability": 0.9,
+      "baselineReason": "the code refuses to continue without it (apps/runner/src/lib/llm/profile.ts:80)"
+    },
+    {
+      "name": "BOOP_KMS_BACKFILL",
+      "probability": 0.27,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/receiver/cmd/receiver/main.go"
+      ],
+      "baselineProbability": 0.1,
+      "baselineReason": "every read compares against a literal"
+    },
+    {
+      "name": "BOOP_KMS_TRANSIT_TOKEN",
+      "probability": 0.27,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/receiver/internal/kms/transit.go",
+        "apps/receiver/internal/kms/transit_test.go"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_DASHBOARD_TOKEN",
+      "probability": 0.27,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/artifacts.ts",
+        "apps/runner/src/lib/config.ts",
+        "apps/receiver/internal/store/audit.go",
+        "apps/receiver/internal/store/stages.go",
+        "apps/receiver/internal/webhook/admin_settings.go",
+        "apps/receiver/internal/webhook/handler.go",
+        "apps/receiver/internal/webhook/jobbuilder.go",
+        "apps/receiver/internal/webhook/jobtoken.go",
+        "apps/receiver/internal/webhook/onboarding.go",
+        "apps/receiver/internal/webhook/retro_job.go",
+        "apps/runner/scripts/review.ts",
+        "apps/runner/src/index.ts",
+        "apps/runner/src/lib/dashboard.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_DECISION_MODEL",
+      "probability": 0.27,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/config.ts",
+        "apps/runner/src/lib/freeze.ts",
+        "apps/runner/src/lib/prompt_inputs.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_KEEP_LEGACY_WEBHOOK_SECRET",
+      "probability": 0.26,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/receiver/cmd/receiver/main.go",
+        "apps/receiver/internal/webhook/handler.go",
+        "apps/receiver/internal/webhook/installation_legacy_test.go"
+      ],
+      "baselineProbability": 0.1,
+      "baselineReason": "every read compares against a literal"
+    },
+    {
+      "name": "BOOP_FEATURE_FLAGS_JSON",
+      "probability": 0.26,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/config.ts",
+        "apps/receiver/internal/store/feature_flags.go",
+        "apps/receiver/internal/store/migrations.go",
+        "apps/receiver/internal/webhook/handler.go",
+        "apps/receiver/internal/webhook/jobbuilder.go",
+        "apps/runner/src/lib/flags.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/lib/workflow_test_helpers.ts",
+        "apps/runner/src/types.ts",
+        "apps/web-admin/src/app/settings/feature-flags/flags-inner.tsx",
+        "packages/api-client/src/types.gen.ts",
+        "apps/receiver/internal/webhook/admin_settings_test.go",
+        "apps/receiver/internal/webhook/boop524_rerun_test.go",
+        "apps/receiver/internal/webhook/boop564_test.go"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_AUTOFIX_MAX_LINES",
+      "probability": 0.26,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/config.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/lib/config.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "E2E_GUARD_PORTS",
+      "probability": 0.26,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "e2e-codecept/guard-ports.mjs",
+        "e2e-codecept/guard-ports.test.mjs"
+      ],
+      "baselineProbability": 0.95,
+      "baselineReason": "the process refuses to continue without it (e2e-codecept/guard-ports.mjs:33)"
+    },
+    {
+      "name": "BOOP_ADMIN_SESSION_JWT_SECRET",
+      "probability": 0.25,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/receiver/cmd/receiver/main.go",
+        "apps/receiver/internal/webhook/admin_settings.go",
+        "apps/web-admin/src/middleware.ts",
+        "apps/receiver/internal/auth/admin.go",
+        "apps/receiver/internal/auth/middleware.go",
+        "apps/receiver/internal/auth/oauth.go",
+        "apps/receiver/internal/auth/session.go",
+        "packages/api-client/src/types.gen.ts",
+        "apps/web-admin/src/middleware.test.ts"
+      ],
+      "baselineProbability": 0.95,
+      "baselineReason": "the process refuses to continue without it (apps/receiver/cmd/receiver/main.go:377)"
+    },
+    {
+      "name": "RUNNER_TOKEN",
+      "probability": 0.25,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/receiver/internal/webhook/admin_settings.go",
+        "apps/cli/cmd/boop/main.go",
+        "apps/cli/internal/client/client.go",
+        "apps/receiver/cmd/receiver/main.go",
+        "apps/receiver/internal/store/migrations.go",
+        "apps/receiver/internal/webhook/findings.go",
+        "apps/receiver/internal/webhook/handler.go",
+        "apps/receiver/internal/webhook/jobbuilder.go",
+        "apps/receiver/internal/webhook/jobtoken.go",
+        "apps/receiver/internal/webhook/rerun.go",
+        "apps/receiver/internal/webhook/admin_settings_test.go"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_PR_META_DIR",
+      "probability": 0.25,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/config.ts",
+        "apps/runner/scripts/review.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/types.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_RULES_DIR",
+      "probability": 0.24,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/cli/cmd/boop/rules.go"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "PUBLIC_API_URL",
+      "probability": 0.24,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/receiver/cmd/receiver/main.go",
+        "apps/receiver/internal/webhook/router_controller.go",
+        "apps/receiver/internal/auth/admin.go",
+        "apps/receiver/internal/auth/oauth.go",
+        "apps/receiver/internal/webhook/jobbuilder.go",
+        "apps/receiver/internal/webhook/submit.go",
+        "apps/runner/src/lib/github/comments.ts",
+        "apps/receiver/internal/auth/oauth_test.go",
+        "apps/receiver/internal/webhook/router_controller_test.go",
+        "apps/runner/src/lib/config.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "RUSTFS_PUBLIC_ENDPOINT",
+      "probability": 0.24,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/receiver/cmd/receiver/main.go",
+        "apps/receiver/internal/artifacts/client.go",
+        "apps/receiver/internal/artifacts/presign.go",
+        "apps/receiver/internal/artifacts/presign_test.go"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "RB_CONFIG_MODEL",
+      "probability": 0.24,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/scripts/bench-local.ts",
+        "apps/runner/src/bench-adapter.ts",
+        "apps/runner/scripts/bench-local.test.ts",
+        "apps/runner/src/bench-adapter.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_BENCH_WALL_CLOCK_MS",
+      "probability": 0.24,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/scripts/bench-local.ts",
+        "apps/runner/src/bench-adapter.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/bench-adapter.test.ts",
+        "apps/runner/scripts/bench-local.test.ts"
+      ],
+      "baselineProbability": 0.95,
+      "baselineReason": "the process refuses to continue without it (apps/runner/src/bench-adapter.ts:214)"
+    },
+    {
+      "name": "BOOP_JOB_NAME",
+      "probability": 0.24,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/bench-adapter.ts",
+        "apps/runner/src/index.ts",
+        "apps/runner/src/lib/artifacts.ts",
+        "apps/runner/src/lib/config.ts",
+        "apps/receiver/internal/webhook/jobbuilder.go",
+        "apps/receiver/internal/webhook/onboarding.go",
+        "apps/receiver/internal/webhook/rerun.go",
+        "apps/receiver/internal/webhook/retro_job.go",
+        "apps/runner/scripts/review.ts",
+        "apps/runner/src/lib/dashboard.ts",
+        "apps/runner/src/lib/learnings.ts",
+        "apps/runner/src/lib/prior_findings.ts",
+        "apps/runner/src/lib/prompt_inputs.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_RETRO_MODE",
+      "probability": 0.24,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/index.ts",
+        "apps/runner/src/lib/config.ts",
+        "apps/receiver/internal/webhook/retro_job.go",
+        "apps/runner/src/lib/retro/run.ts",
+        "apps/receiver/internal/webhook/retro_job_test.go",
+        "apps/runner/src/index.test.ts",
+        "apps/runner/src/lib/config.test.ts",
+        "apps/runner/src/lib/llm/host-lifecycle.test.ts",
+        "apps/runner/src/lib/retro/run.test.ts"
+      ],
+      "baselineProbability": 0.95,
+      "baselineReason": "the process refuses to continue without it (apps/runner/src/lib/retro/run.ts:54)"
+    },
+    {
+      "name": "BOOP_REACTION_COMMENT_ID",
+      "probability": 0.24,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/config.ts",
+        "apps/receiver/internal/webhook/jobbuilder.go",
+        "apps/runner/scripts/review.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/index.test.ts",
+        "apps/runner/src/lib/config.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_SKILLS_JSON",
+      "probability": 0.24,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/config.ts",
+        "apps/receiver/internal/store/skills.go",
+        "apps/receiver/internal/webhook/handler.go",
+        "apps/receiver/internal/webhook/jobbuilder.go",
+        "apps/runner/src/index.ts",
+        "apps/runner/src/lib/experts/registry.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/lib/decisions.new.test.ts",
+        "apps/runner/src/lib/experts.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_PLATFORM_OAUTH_CLIENT_ID",
+      "probability": 0.23,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/receiver/cmd/receiver/main.go",
+        "apps/receiver/internal/auth/admin.go",
+        "apps/receiver/internal/auth/oauth.go",
+        "apps/receiver/internal/webhook/handler.go"
+      ],
+      "baselineProbability": 0.95,
+      "baselineReason": "the process refuses to continue without it (apps/receiver/cmd/receiver/main.go:383)"
+    },
+    {
+      "name": "BOOP_PLATFORM_OAUTH_CLIENT_SECRET",
+      "probability": 0.23,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/receiver/cmd/receiver/main.go",
+        "apps/receiver/internal/auth/admin.go"
+      ],
+      "baselineProbability": 0.9,
+      "baselineReason": "the code refuses to continue without it (apps/receiver/cmd/receiver/main.go:383)"
+    },
+    {
+      "name": "BOOP_HOMELAB_INSTALLATION_ID",
+      "probability": 0.23,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/receiver/cmd/receiver/main.go"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_REPO_CACHE",
+      "probability": 0.23,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/scripts/review.ts",
+        "apps/runner/scripts/repo-cache.ts"
+      ],
+      "baselineProbability": 0.1,
+      "baselineReason": "every read compares against a literal"
+    },
+    {
+      "name": "BOOP_LOCAL_REVIEW",
+      "probability": 0.23,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/scripts/review.ts",
+        "apps/runner/src/bench-adapter.ts",
+        "apps/runner/src/lib/config.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/bench-adapter.test.ts",
+        "apps/runner/src/index.test.ts",
+        "apps/runner/src/lib/config.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_INSTALLATION_TOKEN",
+      "probability": 0.23,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/index.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/receiver/internal/webhook/onboarding_test.go",
+        "apps/runner/src/index.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_REVIEW_ID",
+      "probability": 0.23,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/index.ts",
+        "apps/runner/scripts/review.ts",
+        "apps/runner/src/lib/github/comments.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/index.test.ts",
+        "apps/runner/src/lib/github.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "GIT_CONFIG_NOSYSTEM",
+      "probability": 0.23,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/diff_scope.ts",
+        "apps/runner/src/lib/autofix_ship.ts",
+        "apps/runner/src/lib/git.ts",
+        "apps/runner/src/lib/init_mode.ts",
+        "apps/runner/src/lib/git.test.ts",
+        "apps/runner/src/lib/classify.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_LLM_BASE_URL",
+      "probability": 0.23,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/freeze.ts",
+        "apps/runner/src/lib/llm/host.ts",
+        "apps/runner/src/lib/llm/profile.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/lib/llm/custom_provider.test.ts",
+        "apps/runner/src/lib/llm/provider.test.ts",
+        "apps/runner/src/lib/llm/round_trip.test.ts",
+        "apps/runner/src/lib/llm/routing.test.ts",
+        "apps/runner/src/lib/run_events.test.ts",
+        "apps/runner/src/lib/streams.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_LLM_PROTOCOL",
+      "probability": 0.23,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/freeze.ts",
+        "apps/runner/src/lib/llm/host.ts",
+        "apps/runner/src/lib/llm/profile.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/lib/llm/custom_provider.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_API_URL",
+      "probability": 0.22,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/cli/internal/config/config.go",
+        "apps/cli/cmd/boop/main_test.go",
+        "apps/cli/cmd/boop/session_test.go"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_USE_KEYCHAIN",
+      "probability": 0.22,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/cli/internal/session/session.go"
+      ],
+      "baselineProbability": 0.1,
+      "baselineReason": "every read compares against a literal"
+    },
+    {
+      "name": "BOOP_WEBHOOK_HOST",
+      "probability": 0.22,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/receiver/internal/webhook/router_controller.go",
+        "apps/receiver/internal/webhook/router_controller_test.go"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "RB_PR_JSON",
+      "probability": 0.22,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/scripts/bench-local.ts",
+        "apps/runner/src/bench-adapter.ts",
+        "apps/runner/scripts/bench-local.test.ts",
+        "apps/runner/src/bench-adapter.test.ts",
+        "apps/runner/src/bench-findings.test.ts"
+      ],
+      "baselineProbability": 0.95,
+      "baselineReason": "the process refuses to continue without it (apps/runner/src/bench-adapter.ts:534)"
+    },
+    {
+      "name": "PR_BODY",
+      "probability": 0.22,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/bench-adapter.ts",
+        "apps/runner/src/lib/config.ts",
+        "apps/runner/scripts/review.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/bench-adapter.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_AUTOFIX_MAX_ITERATIONS",
+      "probability": 0.22,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/config.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/lib/config.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_KMS_TRANSIT_CA_FILE",
+      "probability": 0.21,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/receiver/internal/kms/transit.go"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "RB_AGENT",
+      "probability": 0.21,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/scripts/bench-local.ts",
+        "apps/runner/src/bench-adapter.ts",
+        "apps/runner/scripts/bench-local.test.ts",
+        "apps/runner/src/bench-adapter.test.ts",
+        "apps/runner/src/bench-findings.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_BENCH_KEY_PATH",
+      "probability": 0.21,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/scripts/bench-local.ts",
+        "apps/runner/src/bench-adapter.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/bench-adapter.test.ts",
+        "apps/runner/scripts/bench-local.test.ts",
+        "apps/runner/src/bench-findings.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_STATUS_COMMENT_ID",
+      "probability": 0.21,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/config.ts",
+        "apps/receiver/internal/webhook/handler.go",
+        "apps/receiver/internal/webhook/jobbuilder.go",
+        "apps/runner/scripts/review.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/receiver/internal/webhook/crash_safety_test.go",
+        "apps/runner/src/index.test.ts",
+        "apps/runner/src/lib/config.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_BOT_LOGIN",
+      "probability": 0.21,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/config.ts",
+        "apps/receiver/internal/webhook/jobbuilder.go",
+        "apps/runner/scripts/review.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/receiver/internal/webhook/handler_test.go",
+        "apps/runner/src/index.test.ts",
+        "apps/runner/src/lib/config.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_RUN_URL",
+      "probability": 0.21,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/config.ts",
+        "apps/receiver/cmd/receiver/main.go",
+        "apps/receiver/internal/webhook/handler.go",
+        "apps/receiver/internal/webhook/jobbuilder.go",
+        "apps/receiver/internal/webhook/retrospective.go",
+        "apps/receiver/internal/webhook/submit.go",
+        "apps/runner/src/lib/github/comments.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/types.ts",
+        "apps/receiver/internal/webhook/handler_test.go",
+        "apps/runner/src/lib/config.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_PR_URL",
+      "probability": 0.21,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/config.ts",
+        "apps/receiver/internal/webhook/handler.go",
+        "apps/receiver/internal/webhook/jobbuilder.go",
+        "apps/receiver/internal/webhook/submit.go",
+        "apps/runner/src/lib/github/comments.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/types.ts",
+        "apps/receiver/internal/webhook/handler_test.go",
+        "apps/runner/src/lib/config.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_STE_MAX_DRIFT",
+      "probability": 0.21,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/config.ts",
+        "apps/runner/src/lib/prompt_inputs.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_JOB_DEADLINE_SECS",
+      "probability": 0.21,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/config.ts",
+        "apps/receiver/internal/webhook/jobbuilder.go",
+        "apps/runner/src/lib/budget.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/types.ts",
+        "apps/receiver/internal/webhook/boop538_test.go",
+        "apps/receiver/internal/webhook/boop564_test.go"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_PERSONA_SLUG",
+      "probability": 0.21,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/config.ts",
+        "apps/receiver/internal/webhook/handler.go",
+        "apps/receiver/internal/webhook/jobbuilder.go",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/lib/persona_inline.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_RETRO_STRATUM",
+      "probability": 0.21,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/retro/run.ts",
+        "apps/receiver/internal/webhook/retro_job.go"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "LOG_LEVEL",
+      "probability": 0.2,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/receiver/cmd/receiver/main.go",
+        ".github/scripts/test-check-image-pins.sh",
+        "apps/receiver/internal/webhook/handler_test.go",
+        "apps/runner/src/lib/setup.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "TENANT_PVC_STORAGE_CLASS",
+      "probability": 0.2,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/receiver/cmd/receiver/main.go",
+        "apps/receiver/internal/webhook/handler.go",
+        "apps/receiver/internal/webhook/onboarding.go"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_CI_ARTIFACT_PATH",
+      "probability": 0.2,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/receiver/cmd/receiver/main.go",
+        "apps/runner/src/lib/config.ts",
+        "apps/receiver/internal/webhook/handler.go",
+        "apps/receiver/internal/webhook/jobbuilder.go",
+        "apps/receiver/internal/webhook/submit.go",
+        "apps/runner/src/lib/ci_artifact.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/lib/workflow.ts",
+        "apps/runner/src/types.ts",
+        "apps/receiver/internal/webhook/handler_test.go",
+        "apps/receiver/internal/webhook/rerun_test.go"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "OPENROUTER_APP_CATEGORIES",
+      "probability": 0.2,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/receiver/cmd/receiver/main.go",
+        "apps/runner/scripts/review.ts",
+        "apps/runner/src/bench-adapter.ts",
+        "apps/runner/src/lib/llm/identity.ts",
+        "apps/receiver/internal/webhook/handler.go",
+        "apps/receiver/internal/webhook/jobbuilder.go",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/receiver/internal/webhook/rerun_test.go",
+        "apps/runner/src/lib/decisions.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_GITHUB_BASE_URL",
+      "probability": 0.2,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/receiver/cmd/receiver/main.go",
+        "apps/receiver/internal/auth/oauth.go",
+        "apps/receiver/internal/github/endpoints.go",
+        "apps/receiver/internal/github/endpoints_test.go"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_HOMELAB_TENANT_ID",
+      "probability": 0.2,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/receiver/cmd/receiver/main.go",
+        "apps/receiver/cmd/receiver/main_test.go"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_RETRO_SHA",
+      "probability": 0.2,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/index.ts",
+        "apps/receiver/internal/webhook/retro_job.go"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_TENANT_REPO",
+      "probability": 0.2,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/config.ts",
+        "apps/receiver/internal/webhook/jobbuilder.go",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/types.ts",
+        "apps/receiver/internal/webhook/pvc_test.go",
+        "apps/runner/src/lib/config.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_REPO_MOUNT_PATH",
+      "probability": 0.2,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/config.ts",
+        "apps/receiver/internal/webhook/jobbuilder.go",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/types.ts",
+        "apps/receiver/internal/webhook/pvc_test.go",
+        "apps/runner/src/lib/config.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_STE_MAX_ITERATIONS",
+      "probability": 0.2,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/config.ts",
+        "apps/runner/src/lib/prompt_inputs.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_AUTOFIX_DEADLINE_MS",
+      "probability": 0.2,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/config.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/lib/config.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_PERSONA_ADDENDUM_JSON",
+      "probability": 0.2,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/config.ts",
+        "apps/receiver/internal/webhook/handler.go",
+        "apps/receiver/internal/webhook/jobbuilder.go",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/lib/persona_inline.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_SKILLS_TIER_MIN",
+      "probability": 0.2,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/config.ts",
+        "apps/receiver/internal/webhook/handler.go",
+        "apps/receiver/internal/webhook/jobbuilder.go",
+        "apps/runner/src/lib/prompt_inputs.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_PR_TYPE_EXPERTS_JSON",
+      "probability": 0.2,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/config.ts",
+        "apps/receiver/internal/store/migrations.go",
+        "apps/receiver/internal/store/pr_type_experts.go",
+        "apps/receiver/internal/webhook/handler.go",
+        "apps/receiver/internal/webhook/jobbuilder.go",
+        "apps/receiver/internal/webhook/pr_type_experts.go",
+        "apps/runner/scripts/gen-skill-index.ts",
+        "apps/runner/src/index.ts",
+        "apps/runner/src/lib/classify.ts",
+        "apps/runner/src/lib/experts/pr_type_pools.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/receiver/internal/webhook/pr_type_experts_test.go"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_OPENROUTER_PROVIDER_DATA_COLLECTION",
+      "probability": 0.2,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/config.ts",
+        "apps/runner/src/lib/config.test.ts",
+        "apps/runner/src/lib/llm/routing.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_DECISION_MIN_CONFIDENCE",
+      "probability": 0.2,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/decisions/policy.ts",
+        "apps/runner/src/lib/freeze.ts",
+        "apps/runner/src/lib/prompt_inputs.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_OPENCODE_LOCATION",
+      "probability": 0.2,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/llm/host.ts",
+        "apps/runner/src/lib/opencode/global-dirs.ts",
+        "apps/runner/src/index.test.ts",
+        "apps/runner/src/lib/llm/custom_provider.test.ts",
+        "apps/runner/src/lib/llm/host-lifecycle.test.ts",
+        "apps/runner/src/lib/llm/round_trip.test.ts",
+        "apps/runner/src/lib/llm/routing.test.ts",
+        "apps/runner/src/lib/opencode/global-dirs.test.ts",
+        "apps/runner/src/lib/run_events.test.ts",
+        "apps/runner/src/lib/streams.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_RUNNER_RUNTIME_CLASS",
+      "probability": 0.19,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/receiver/cmd/receiver/main.go",
+        "apps/receiver/internal/webhook/isolation.go",
+        "apps/receiver/cmd/receiver/boop566_test.go"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "OPENROUTER_APP_TITLE",
+      "probability": 0.19,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/receiver/cmd/receiver/main.go",
+        "apps/runner/scripts/review.ts",
+        "apps/runner/src/bench-adapter.ts",
+        "apps/runner/src/lib/llm/identity.ts",
+        "apps/receiver/internal/webhook/handler.go",
+        "apps/receiver/internal/webhook/jobbuilder.go",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/bench-adapter.test.ts",
+        "apps/receiver/internal/webhook/rerun_test.go",
+        "apps/runner/src/lib/decisions.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_LLM_PROVIDER",
+      "probability": 0.19,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/receiver/cmd/receiver/main.go",
+        "apps/runner/src/lib/freeze.ts",
+        "apps/runner/src/lib/llm/profile.ts",
+        "apps/runner/src/lib/llm/provider.ts",
+        "apps/receiver/internal/webhook/handler.go",
+        "apps/receiver/internal/webhook/jobbuilder.go",
+        "apps/receiver/internal/webhook/retro_job.go",
+        "apps/receiver/internal/webhook/submit.go",
+        "apps/runner/src/lib/attempt.ts",
+        "apps/runner/src/lib/prompt_inputs.ts"
+      ],
+      "baselineProbability": 0.95,
+      "baselineReason": "the process refuses to continue without it (apps/runner/src/lib/llm/provider.ts:32)"
+    },
+    {
+      "name": "RB_REPO",
+      "probability": 0.19,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/scripts/bench-local.ts",
+        "apps/runner/src/bench-adapter.ts",
+        "apps/runner/src/replay-adapter.ts",
+        "apps/runner/src/bench-adapter.test.ts",
+        "apps/runner/scripts/bench-local.test.ts",
+        "apps/runner/src/bench-findings.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_TOOLS_ENABLED",
+      "probability": 0.19,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/scripts/local-run.ts",
+        "apps/runner/scripts/review.ts",
+        "apps/runner/scripts/status.ts",
+        "apps/runner/src/lib/config.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/lib/config.test.ts",
+        "apps/runner/src/lib/experts.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_DISPATCH_SNAPSHOT_PATH",
+      "probability": 0.19,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/scripts/review.ts",
+        "apps/runner/src/index.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/index.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_RUNNER_CALL_TIMEOUT_MS",
+      "probability": 0.19,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/bench-adapter.ts",
+        "apps/runner/src/lib/config.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/bench-adapter.test.ts",
+        "apps/runner/src/lib/config.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_RETRO_REPO",
+      "probability": 0.19,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/index.ts",
+        "apps/receiver/internal/webhook/retro_job.go",
+        "apps/receiver/internal/webhook/retro_job_test.go"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_RETRO_PR",
+      "probability": 0.19,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/index.ts",
+        "apps/receiver/internal/webhook/retro_job.go",
+        "apps/receiver/internal/webhook/retro_job_test.go"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_CHECKPOINT_ENABLED",
+      "probability": 0.19,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/checkpoint.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/lib/workflow_context_stages.ts",
+        "apps/runner/src/lib/checkpoint.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_RETRIGGER_STAGE",
+      "probability": 0.19,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/config.ts",
+        "apps/receiver/internal/webhook/jobbuilder.go",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/receiver/internal/webhook/boop524_rerun_test.go",
+        "apps/receiver/internal/webhook/rerun_test.go",
+        "apps/runner/src/index.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_AUTOFIX_MAX_FILES",
+      "probability": 0.19,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/config.ts",
+        "apps/runner/src/lib/autofix_select.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/lib/config.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_WORKFLOW_DIGEST",
+      "probability": 0.19,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/config.ts",
+        "apps/runner/src/lib/parity_definition.gen.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/lib/workflow_definition.ts",
+        "apps/runner/src/index.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_OPENROUTER_MODEL_FALLBACKS",
+      "probability": 0.19,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/config.ts",
+        "apps/runner/src/lib/freeze.ts",
+        "apps/runner/src/lib/llm/call.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/lib/config.test.ts",
+        "apps/runner/src/lib/llm/routing.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_VERIFICATION_SCRATCH_DIR",
+      "probability": 0.19,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/config.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/types.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_RECEIVER_URL",
+      "probability": 0.19,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/web-tenant/next.config.mjs",
+        "apps/web-tenant/src/lib/server-api.ts",
+        "apps/web-tenant/src/middleware.ts",
+        "apps/web-admin/src/lib/admin-api.ts",
+        "e2e-codecept/support.js",
+        "e2e/mock/server.mjs"
+      ],
+      "baselineProbability": 0.05,
+      "baselineReason": "every read falls back to a default"
+    },
+    {
+      "name": "E2E_DECISION_MODE",
+      "probability": 0.19,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "e2e-codecept/codecept.conf.js"
+      ],
+      "baselineProbability": 0.05,
+      "baselineReason": "every read falls back to a default"
+    },
+    {
+      "name": "BOOP_SESSION_FILE",
+      "probability": 0.18,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/cli/internal/config/config.go",
+        "apps/cli/internal/session/session.go",
+        "apps/cli/cmd/boop/session_test.go"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_ORCHESTRATOR_DBOS",
+      "probability": 0.18,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/receiver/cmd/receiver/main.go"
+      ],
+      "baselineProbability": 0.1,
+      "baselineReason": "every read compares against a literal"
+    },
+    {
+      "name": "OPENROUTER_HTTP_REFERER",
+      "probability": 0.18,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/receiver/cmd/receiver/main.go",
+        "apps/runner/scripts/review.ts",
+        "apps/runner/src/bench-adapter.ts",
+        "apps/runner/src/lib/llm/identity.ts",
+        "apps/receiver/internal/webhook/handler.go",
+        "apps/receiver/internal/webhook/jobbuilder.go",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/bench-adapter.test.ts",
+        "apps/receiver/internal/webhook/rerun_test.go",
+        "apps/runner/src/lib/decisions.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_SMOKE",
+      "probability": 0.18,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/receiver/cmd/receiver/main.go"
+      ],
+      "baselineProbability": 0.1,
+      "baselineReason": "every read compares against a literal"
+    },
+    {
+      "name": "BOOP_BACKFILL_PR_FINDINGS",
+      "probability": 0.18,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/receiver/cmd/receiver/main.go",
+        "apps/receiver/internal/store/pr_findings.go"
+      ],
+      "baselineProbability": 0.1,
+      "baselineReason": "every read compares against a literal"
+    },
+    {
+      "name": "BACKUP_DIR",
+      "probability": 0.18,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/receiver/cmd/receiver/main.go"
+      ],
+      "baselineProbability": 0.05,
+      "baselineReason": "every read falls back to a default"
+    },
+    {
+      "name": "BOOP_BENCH_EMISSION",
+      "probability": 0.18,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/scripts/bench-local.ts",
+        "apps/runner/src/bench-adapter.ts",
+        "apps/runner/src/lib/config.ts",
+        "apps/runner/src/lib/openrouter/prompt.ts",
+        "apps/runner/src/lib/prompt_inputs.ts"
+      ],
+      "baselineProbability": 0.95,
+      "baselineReason": "the process refuses to continue without it (apps/runner/src/bench-adapter.ts:165)"
+    },
+    {
+      "name": "BOOP_HOME",
+      "probability": 0.18,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/scripts/paths.ts",
+        "apps/runner/scripts/bench-local.ts",
+        "apps/runner/scripts/fix-prompt.ts",
+        "apps/runner/scripts/gc.ts",
+        "apps/runner/scripts/repo-cache.ts",
+        "apps/runner/scripts/review-all.ts",
+        "apps/runner/scripts/review.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_WALKTHROUGH_TIMEOUT_MS",
+      "probability": 0.18,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/bench-adapter.ts",
+        "apps/runner/src/lib/config.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/lib/walkthrough.ts",
+        "apps/runner/src/bench-adapter.test.ts",
+        "apps/runner/src/lib/config.test.ts",
+        "apps/runner/src/lib/walkthrough.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_CACHE_CAP_MB",
+      "probability": 0.18,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/cache-prep.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/lib/cache-prep.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_REVIEW_MAX_DEPTH",
+      "probability": 0.18,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/config.ts",
+        "apps/receiver/internal/webhook/handler.go",
+        "apps/receiver/internal/webhook/jobbuilder.go",
+        "apps/receiver/internal/webhook/submit.go",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/receiver/internal/webhook/boop524_rerun_test.go",
+        "apps/runner/src/lib/config.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_PARENT_RUN_ID",
+      "probability": 0.18,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/config.ts",
+        "apps/receiver/internal/store/rerun.go",
+        "apps/receiver/internal/webhook/rerun.go",
+        "apps/receiver/internal/webhook/submit.go",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/receiver/internal/webhook/boop524_rerun_test.go",
+        "apps/receiver/internal/webhook/rerun_test.go"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_RETRIGGER_SCOPE",
+      "probability": 0.18,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/config.ts",
+        "apps/receiver/internal/webhook/jobbuilder.go",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/receiver/internal/webhook/boop524_rerun_test.go",
+        "apps/receiver/internal/webhook/rerun_test.go",
+        "apps/runner/src/index.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_DECISIONS_ENABLED",
+      "probability": 0.18,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/decisions/policy.ts",
+        "apps/runner/src/lib/freeze.ts",
+        "apps/runner/src/lib/adversary.ts",
+        "apps/runner/src/lib/adversary_traps.ts",
+        "apps/runner/src/lib/config.ts",
+        "apps/runner/src/lib/decisions/backstops.ts",
+        "apps/runner/src/lib/prompt_inputs.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_CHUNK_TIME_BUDGET_MS",
+      "probability": 0.18,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/freeze.ts",
+        "apps/runner/src/lib/chunking.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/lib/chunking.test.ts",
+        "apps/runner/src/lib/workflow-end-chunking.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_HOMELAB_DISPLAY_NAME",
+      "probability": 0.17,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/receiver/cmd/receiver/main.go"
+      ],
+      "baselineProbability": 0.05,
+      "baselineReason": "every read falls back to a default"
+    },
+    {
+      "name": "BOOP_DEBUG",
+      "probability": 0.17,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/scripts/review.ts",
+        "apps/runner/src/lib/config.ts",
+        "apps/runner/scripts/artifact-writer.ts",
+        "apps/runner/scripts/resume.ts",
+        "apps/runner/src/lib/openrouter/orchestrator.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/types.ts",
+        "apps/runner/src/lib/config.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_REVIEW_NUMBER",
+      "probability": 0.17,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/bench-adapter.ts",
+        "apps/runner/src/lib/config.ts",
+        "apps/receiver/internal/webhook/jobbuilder.go",
+        "apps/runner/scripts/review.ts",
+        "apps/runner/src/lib/prior_findings.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/bench-adapter.test.ts",
+        "apps/receiver/internal/webhook/handler_test.go",
+        "apps/runner/src/index.test.ts",
+        "apps/runner/src/lib/config.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_STREAMS_DIR",
+      "probability": 0.17,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/index.ts",
+        "apps/runner/scripts/artifact-writer.ts",
+        "apps/runner/scripts/review.ts",
+        "apps/runner/src/lib/prompt_inputs.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "PR_PREVIOUS_HEAD_SHA",
+      "probability": 0.17,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/config.ts",
+        "apps/receiver/internal/webhook/jobbuilder.go",
+        "apps/runner/scripts/review.ts",
+        "apps/runner/src/index.ts",
+        "apps/runner/src/lib/autofix_ship.ts",
+        "apps/runner/src/lib/checkpoint.ts",
+        "apps/runner/src/lib/git.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/lib/security.ts",
+        "apps/receiver/internal/github/review_header_test.go",
+        "apps/receiver/internal/webhook/handler_test.go",
+        "apps/runner/src/lib/config.test.ts",
+        "apps/runner/src/lib/security.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_VALIDATE_ENABLED",
+      "probability": 0.17,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/config.ts",
+        "apps/runner/src/lib/adversary.ts",
+        "apps/runner/src/lib/decisions/new.ts",
+        "apps/runner/src/lib/decisions/policy.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/lib/workflow_findings_stages.ts",
+        "apps/runner/src/types.ts",
+        "apps/runner/src/lib/config.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_META_REVIEW_PASSES",
+      "probability": 0.17,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/config.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/lib/config.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_WORKFLOW_DEFINITION_PATH",
+      "probability": 0.17,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/config.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/index.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_MAX_OUTPUT_TOKENS",
+      "probability": 0.17,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/config.ts",
+        "apps/runner/src/lib/freeze.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/lib/config.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_OPENROUTER_RETRY_WINDOW_MS",
+      "probability": 0.17,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/config.ts",
+        "apps/runner/src/lib/freeze.ts",
+        "apps/runner/src/lib/decisions/client.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/lib/config.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_PERSONA_JSON",
+      "probability": 0.17,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/config.ts",
+        "apps/receiver/internal/persona/assemble.go",
+        "apps/receiver/internal/webhook/handler.go",
+        "apps/receiver/internal/webhook/jobbuilder.go",
+        "apps/receiver/internal/webhook/tenant_config.go",
+        "apps/runner/src/lib/openrouter/prompt.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/types.ts",
+        "apps/receiver/internal/webhook/tenant_config_test.go"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_MODELS_JSON",
+      "probability": 0.17,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/config.ts",
+        "apps/receiver/internal/webhook/handler.go",
+        "apps/receiver/internal/webhook/jobbuilder.go",
+        "apps/receiver/internal/webhook/tenant_config.go",
+        "apps/runner/src/index.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/types.ts",
+        "apps/receiver/internal/webhook/tenant_config_test.go",
+        "apps/runner/src/lib/persona_inline.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_CUSTOM_SKILLS_JSON",
+      "probability": 0.17,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/config.ts",
+        "apps/receiver/internal/webhook/handler.go",
+        "apps/receiver/internal/webhook/jobbuilder.go",
+        "apps/receiver/internal/webhook/tenant_config.go",
+        "apps/runner/src/index.ts",
+        "apps/runner/src/lib/experts.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/types.ts",
+        "apps/receiver/internal/webhook/tenant_config_test.go",
+        "apps/runner/src/index.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_OPENROUTER_PROVIDER_QUANTIZATIONS",
+      "probability": 0.17,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/config.ts",
+        "apps/runner/src/lib/config.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "GIT_CONFIG_GLOBAL",
+      "probability": 0.17,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/diff_scope.ts",
+        "apps/runner/src/lib/autofix_ship.ts",
+        "apps/runner/src/lib/git.ts",
+        "apps/runner/src/lib/init_mode.ts",
+        "apps/runner/src/lib/lfs.ts",
+        "apps/runner/src/lib/git.test.ts",
+        "apps/runner/src/index.test.ts",
+        "apps/runner/src/lib/classify.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_MODEL_ROUTING_JSON",
+      "probability": 0.16,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/receiver/cmd/receiver/main.go",
+        "apps/receiver/internal/webhook/handler.go",
+        "apps/receiver/internal/webhook/jobbuilder.go",
+        "apps/runner/src/lib/agents_config.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/receiver/internal/webhook/boop524_rerun_test.go",
+        "apps/receiver/internal/webhook/handler_test.go",
+        "apps/runner/src/lib/workflow-end-chunking.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_HOMELAB_PRIORITY_CLASS",
+      "probability": 0.16,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/receiver/cmd/receiver/main.go"
+      ],
+      "baselineProbability": 0.05,
+      "baselineReason": "every read falls back to a default"
+    },
+    {
+      "name": "BOOP_EXPERT_TIMEOUT_MS",
+      "probability": 0.16,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/bench-adapter.ts",
+        "apps/runner/src/lib/config.ts",
+        "apps/runner/src/lib/experts.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/bench-adapter.test.ts",
+        "apps/runner/src/lib/config.test.ts",
+        "apps/runner/src/lib/experts.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_WORKDIR",
+      "probability": 0.16,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/index.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/index.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_CHUNK_MAX_LINES",
+      "probability": 0.16,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/chunking.ts",
+        "apps/runner/src/lib/freeze.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/lib/chunking.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_CHUNK_MAX_CHUNKS",
+      "probability": 0.16,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/chunking.ts",
+        "apps/runner/src/lib/freeze.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/lib/chunking.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_STE_LINT_ENABLED",
+      "probability": 0.16,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/config.ts",
+        "apps/runner/src/lib/decisions/new.ts",
+        "apps/runner/src/lib/decisions/policy.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/lib/workflow_end_stages.ts",
+        "apps/runner/src/lib/workflow-review-narrate.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_SKILL_QUOTA",
+      "probability": 0.16,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/config.ts",
+        "apps/receiver/internal/webhook/handler.go",
+        "apps/receiver/internal/webhook/jobbuilder.go",
+        "apps/runner/src/lib/experts/registry.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/lib/experts.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_DEFAULT_SKILL_SET_JSON",
+      "probability": 0.16,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/config.ts",
+        "apps/receiver/internal/webhook/handler.go",
+        "apps/receiver/internal/webhook/jobbuilder.go",
+        "apps/receiver/internal/webhook/tenant_config.go",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/lib/workflow_dispatch_stages.ts",
+        "apps/runner/src/types.ts",
+        "apps/receiver/internal/webhook/tenant_config_test.go",
+        "apps/runner/src/lib/persona_inline.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_OPENROUTER_PROVIDER_ORDER",
+      "probability": 0.16,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/config.ts",
+        "apps/runner/src/lib/config.test.ts",
+        "apps/runner/src/lib/llm/routing.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_OPENROUTER_PROVIDER_REQUIRE_PARAMETERS",
+      "probability": 0.16,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/config.ts",
+        "apps/runner/src/lib/config.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_REVIEW_EXCLUDE",
+      "probability": 0.16,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/freeze.ts",
+        "apps/runner/src/lib/selection_rules.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/lib/selection.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_CONFIG_DIR",
+      "probability": 0.16,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/retro/run.ts",
+        "apps/runner/src/lib/prompt_inputs.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_API_PROXY_URL",
+      "probability": 0.16,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/web-admin/next.config.mjs",
+        "apps/web-admin/src/lib/admin-api.ts",
+        "packages/api-client/src/admin.ts"
+      ],
+      "baselineProbability": 0.05,
+      "baselineReason": "every read falls back to a default"
+    },
+    {
+      "name": "TARGET_NAMESPACE",
+      "probability": 0.15,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/receiver/cmd/receiver/main.go",
+        "apps/receiver/internal/webhook/jobs.go"
+      ],
+      "baselineProbability": 0.05,
+      "baselineReason": "every read falls back to a default"
+    },
+    {
+      "name": "BOOP_LFS_SKIP_SMUDGE",
+      "probability": 0.15,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/scripts/repo-cache.ts"
+      ],
+      "baselineProbability": 0.1,
+      "baselineReason": "every read compares against a literal"
+    },
+    {
+      "name": "BOOP_RETRO_OWNER",
+      "probability": 0.15,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/index.ts",
+        "apps/receiver/internal/webhook/retro_job.go",
+        "apps/receiver/internal/webhook/retro_job_test.go"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_ADVERSARY_ENABLED",
+      "probability": 0.15,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/adversary.ts",
+        "apps/runner/src/lib/adversary_traps.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/lib/workflow.ts",
+        "apps/runner/src/lib/adversary.test.ts",
+        "apps/runner/src/lib/adversary_stage.test.ts",
+        "apps/runner/src/lib/adversary_traps.test.ts",
+        "apps/runner/src/lib/workflow-budget.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_CHUNK_MAX_FILES",
+      "probability": 0.15,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/chunking.ts",
+        "apps/runner/src/lib/freeze.ts",
+        ".github/scripts/ci-docs-claims-guard.sh",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/lib/chunking.test.ts",
+        "apps/runner/src/lib/freeze.test.ts",
+        "apps/runner/src/lib/workflow-end-chunking.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_PROFILE",
+      "probability": 0.15,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/config.ts",
+        "apps/receiver/internal/webhook/jobbuilder.go",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/types.ts",
+        "apps/receiver/internal/webhook/boop564_test.go",
+        "apps/runner/src/lib/config.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_SENDER_LOGIN",
+      "probability": 0.15,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/config.ts",
+        "apps/receiver/internal/webhook/handler.go",
+        "apps/receiver/internal/webhook/jobbuilder.go",
+        "apps/receiver/internal/webhook/submit.go",
+        "apps/runner/scripts/review.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/receiver/internal/webhook/boop413_test.go",
+        "apps/receiver/internal/webhook/crash_safety_test.go"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_SKIP_SKILL",
+      "probability": 0.15,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/config.ts",
+        "apps/receiver/internal/webhook/jobbuilder.go",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/lib/config.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "CWD",
+      "probability": 0.15,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/config.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_OPENROUTER_PROVIDER_SORT",
+      "probability": 0.15,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/config.ts",
+        "apps/runner/src/lib/config.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_REVIEW_INCLUDE",
+      "probability": 0.15,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/freeze.ts",
+        "apps/runner/src/lib/selection_rules.ts",
+        "apps/runner/src/lib/prompt_inputs.ts",
+        "apps/runner/src/lib/freeze.test.ts",
+        "apps/runner/src/lib/selection.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_SELECT_MAX_LINES",
+      "probability": 0.15,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/freeze.ts",
+        "apps/runner/src/lib/selection_rules.ts",
+        "apps/runner/src/lib/prompt_inputs.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "BOOP_OPENCODE_DB",
+      "probability": 0.15,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/llm/host.ts",
+        "apps/runner/src/lib/llm/custom_provider.test.ts",
+        "apps/runner/src/lib/llm/round_trip.test.ts",
+        "apps/runner/src/lib/llm/routing.test.ts",
+        "apps/runner/src/lib/run_events.test.ts",
+        "apps/runner/src/lib/streams.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "RUSTFS_BUCKET",
+      "probability": 0.14,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/receiver/cmd/receiver/main.go"
+      ],
+      "baselineProbability": 0.05,
+      "baselineReason": "every read falls back to a default"
+    },
+    {
+      "name": "MIRROR_ORG",
+      "probability": 0.14,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/scripts/bench-local.ts"
+      ],
+      "baselineProbability": 0.05,
+      "baselineReason": "every read falls back to a default"
+    },
+    {
+      "name": "BOOP_HOMELAB_PLAN",
+      "probability": 0.13,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/receiver/cmd/receiver/main.go",
+        "apps/receiver/cmd/receiver/main_test.go"
+      ],
+      "baselineProbability": 0.05,
+      "baselineReason": "every read falls back to a default"
+    },
+    {
+      "name": "BOOP_OPENROUTER_PROVIDER_ONLY",
+      "probability": 0.13,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/config.ts",
+        "apps/runner/src/lib/config.test.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    },
+    {
+      "name": "PORT",
+      "probability": 0.12,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/receiver/cmd/receiver/main.go",
+        ".github/scripts/test-ci-docs-claims-guard.sh",
+        "apps/runner/src/lib/setup.test.ts"
+      ],
+      "baselineProbability": 0.05,
+      "baselineReason": "every read falls back to a default"
+    },
+    {
+      "name": "BOOP_OPENROUTER_PROVIDER_IGNORE",
+      "probability": 0.12,
+      "required": false,
+      "reason": "the work that uses it happens without it",
+      "files": [
+        "apps/runner/src/lib/config.ts"
+      ],
+      "baselineProbability": 0.5,
+      "baselineReason": "read without a visible guard or fallback"
+    }
+  ]
+}
