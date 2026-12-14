@@ -258,8 +258,10 @@ export function renderReadingCoverageNudge(unread: readonly string[]): string {
 export type CoverageUnit = {
   /** The unit's position in the plan. */
   index: number;
-  /** The concern bundle the unit answered. Empty when it had none. */
+  /** The primary concern bundle the unit answered. Empty when it had none. */
   bundle: string;
+  /** All concern bundles the unit answered, in order (BOOP-1394). */
+  bundles?: string[];
   /** The contracts the unit carried. */
   contracts: string[];
   /** The changed ranges the unit owned. */
@@ -330,9 +332,11 @@ export function unitsFromPlan(
     const result = byIndex.get(packet.index);
     const answered = packetProducedAnswer(result);
     const answer = result?.answer;
+    const bundles = (packet.bundles ?? []).filter((b) => b.trim() !== "");
     units.push({
       index: packet.index,
-      bundle: packet.bundles[0] ?? "",
+      bundle: bundles[0] ?? "",
+      bundles,
       contracts: [...(packet.contracts ?? [])],
       owned: [...(packet.ranges ?? [])],
       read: answered ? [...(answer?.rangesRead ?? [])] : [],
@@ -525,11 +529,34 @@ export function renderCoverageReport(report: CoverageReport): string[] {
 }
 
 /**
+ * unitBundles returns the concern bundles a coverage unit answered,
+ * preferring the full `bundles` list and falling back to the legacy
+ * single `bundle` field.
+ */
+function unitBundles(unit: CoverageUnit): string[] {
+  const raw = unit.bundles && unit.bundles.length > 0 ? unit.bundles : [unit.bundle];
+  const out: string[] = [];
+  for (const name of raw) {
+    const trimmed = (name || "").trim();
+    if (trimmed !== "" && !out.includes(trimmed)) out.push(trimmed);
+  }
+  return out;
+}
+
+/**
  * renderUnit renders one unit's line.
  */
 function renderUnit(unit: CoverageUnit): string[] {
-  const name = unit.bundle ? `\`${unit.bundle}\`` : "(no concern bundle)";
-  const asked = `Asked: "${unitQuestion(unit.bundle)}"`;
+  const bundles = unitBundles(unit);
+  const name =
+    bundles.length > 0
+      ? bundles.map((b) => `\`${b}\``).join(", ")
+      : "(no concern bundle)";
+  const questions =
+    bundles.length > 0
+      ? bundles.map((b) => `"${unitQuestion(b)}"`).join("; ")
+      : `"${unitQuestion("")}"`;
+  const asked = `Asked: ${questions}`;
   if (!unit.answered) {
     const reason = unit.reason.trim() || "the unit produced no answer";
     const contracts =

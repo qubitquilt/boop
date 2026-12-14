@@ -377,3 +377,24 @@ test("a packet that already earned a follow-up keeps that one", async () => {
   const followUps = completenessFollowUps(PLAN, [PARTIAL_ANSWER], scores, existing);
   assert.deepEqual(followUps, [], "one follow-up per packet, not two");
 });
+
+test("BOOP-1394: completeness state includes every question a multi-bundle packet asked", () => {
+  const multiPlan: Plan = {
+    packets: [
+      {
+        index: 0,
+        bundles: ["failure", "maintainability"],
+        contracts: ["the review dispatch pipeline"],
+        ranges: BEHAVIOR_PACKET.ranges,
+      },
+    ],
+    coverage: { changedRanges: 2, assignedRanges: 2, complete: true },
+    ceiling: 8,
+    ceilingExceeded: false,
+  };
+  const state = buildCompletenessState(multiPlan, [COMPLETE_ANSWER]);
+  assert.equal(state.packets.length, 1);
+  assert.equal(state.packets[0]!.bundle, "failure");
+  assert.match(state.packets[0]!.question, /What can fail here/);
+  assert.match(state.packets[0]!.question, /Will this still read clearly/);
+});

@@ -76,26 +76,39 @@ export function partitionRanges(
 ): PlanResult {
   const { ranges, cards, assignments } = input;
 
-  // The primary bundle per card index. The assignment's bundle
-  // list has the always-on bundle first; when no assignment is
-  // available the always-on bundle for the card's kind stands
-  // alone.
-  const assignmentByContract = new Map<string, string[]>();
+  // The ordered bundle list per card index (BOOP-1394). The
+  // assignment's selected bundle comes first so the model's choice is
+  // the primary concern that groups the packet; every other bundle on
+  // the assignment (such as the kind's always-on bundle) rides along
+  // on the packet so both questions are asked. When no assignment is
+  // available, the always-on bundle for the card's kind stands alone.
+  const assignmentByContract = new Map<string, ContractAssignment>();
   for (const a of assignments) {
-    assignmentByContract.set(a.contract, a.bundles);
+    assignmentByContract.set(a.contract, a);
   }
+  const bundlesByCard = new Map<number, string[]>();
   const primaryBundleByCard = new Map<number, string>();
   cards.forEach((card, index) => {
     const a = assignmentByContract.get(card.contract);
-    let primary: string | undefined;
-    if (a && a.length > 0) {
-      primary = a[0];
+    const resolved: string[] = [];
+    if (a) {
+      if (typeof a.selected === "string" && a.selected.trim() !== "") {
+        resolved.push(a.selected.trim());
+      }
+      for (const b of a.bundles) {
+        const trimmed = b.trim();
+        if (trimmed !== "" && !resolved.includes(trimmed)) {
+          resolved.push(trimmed);
+        }
+      }
     }
-    if (primary === undefined) {
-      const alwaysOn = alwaysOnBundlesForContractKind(card.kind);
-      if (alwaysOn.length > 0) primary = alwaysOn[0];
+    if (resolved.length === 0) {
+      for (const b of alwaysOnBundlesForContractKind(card.kind)) {
+        if (b !== "" && !resolved.includes(b)) resolved.push(b);
+      }
     }
-    primaryBundleByCard.set(index, primary ?? "");
+    bundlesByCard.set(index, resolved);
+    primaryBundleByCard.set(index, resolved[0] ?? "");
   });
 
   // The first card that owns each path. A card owns a path when
@@ -153,9 +166,13 @@ export function partitionRanges(
     }
     const packetRanges: PacketRange[] = [];
     const contracts: string[] = [];
+    const packetBundles: string[] = [bundle];
     let hasRanges = false;
     for (const ci of indices) {
       contracts.push(cards[ci]!.contract);
+      for (const b of bundlesByCard.get(ci) ?? []) {
+        if (b !== "" && !packetBundles.includes(b)) packetBundles.push(b);
+      }
       const list = rangesByCard.get(ci);
       if (list && list.length > 0) {
         hasRanges = true;
@@ -165,7 +182,7 @@ export function partitionRanges(
     if (!hasRanges) continue;
     packets.push({
       index: packetIndex++,
-      bundles: [bundle],
+      bundles: packetBundles,
       contracts,
       ranges: packetRanges,
     });

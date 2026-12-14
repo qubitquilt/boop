@@ -804,3 +804,84 @@ test("the dispatch carries the packet's tool scope and the narrowed rule layer",
   assert.equal(result.packets.length, 1);
   assert.equal(result.packets[0]!.answer.verdict, "concerns");
 });
+
+test("BOOP-1394: a multi-bundle packet asks both questions and attributes each finding to its bundle", async () => {
+  const multiPacket: Packet = {
+    index: 0,
+    bundles: ["failure", "maintainability"],
+    contracts: ["the review dispatch pipeline"],
+    ranges: [{ path: WORKFLOW, start: 10, end: 24 }],
+  };
+  const { fn, calls } = answeringCallOpenRouter(() =>
+    JSON.stringify({
+      verdict: "concerns",
+      ranges_read: [{ path: WORKFLOW, start: 10, end: 24 }],
+      findings: [
+        {
+          id: "f-fail",
+          bundle: "failure",
+          severity: "blocking",
+          title: "error is swallowed",
+          body: "Catch block discards the rejection.",
+          path: WORKFLOW,
+          line: 14,
+        },
+        {
+          id: "f-maint",
+          bundle: "maintainability",
+          severity: "optional",
+          title: "function mixes two responsibilities",
+          body: "Split parsing from dispatch.",
+          path: WORKFLOW,
+          line: 18,
+        },
+        {
+          id: "f-default",
+          severity: "follow-up",
+          title: "omitted bundle falls back to primary",
+          body: "Should attribute to failure.",
+          path: WORKFLOW,
+          line: 20,
+        },
+      ],
+      unverified: [],
+      non_issues: [],
+    }),
+  );
+  const deps = makeDeps(fn, {
+    fs: fakeFs({
+      ...MOUNTED,
+      "/fake/config/skills/boop/review/mixed-responsibilities.md":
+        "MIXED RESPONSIBILITIES SKILL BODY\n",
+    }),
+  });
+  const result = await dispatchPackets(
+    baseCtx as unknown as Ctx,
+    deps,
+    { ...PLAN, packets: [multiPacket] },
+    [DISPATCH_CARD],
+  );
+
+  const promptUser = calls[0]!.prompt;
+  const promptSystem = String(calls[0]!.opts.system);
+  // Both bundles' questions reach the user prompt.
+  assert.ok(promptUser.includes("What can fail here"), promptUser);
+  assert.ok(promptUser.includes("Will this still read clearly"), promptUser);
+  assert.ok(promptUser.includes('"bundle": "failure | maintainability"'), promptUser);
+  // Skill bodies from both bundles reach the system prompt.
+  assert.ok(promptSystem.includes("SILENT FALLBACK SKILL BODY"), promptSystem);
+  assert.ok(promptSystem.includes("MIXED RESPONSIBILITIES SKILL BODY"), promptSystem);
+
+  const findings = result.packets[0]!.answer.findings;
+  assert.equal(findings.length, 3);
+  assert.equal(findings[0]!.expert, "failure");
+  assert.equal(findings[0]!.assignment?.bundle, "failure");
+  assert.match(findings[0]!.assignment?.question ?? "", /What can fail here/);
+
+  assert.equal(findings[1]!.expert, "maintainability");
+  assert.equal(findings[1]!.assignment?.bundle, "maintainability");
+  assert.match(findings[1]!.assignment?.question ?? "", /Will this still read clearly/);
+
+  assert.equal(findings[2]!.expert, "failure");
+  assert.equal(findings[2]!.assignment?.bundle, "failure");
+});

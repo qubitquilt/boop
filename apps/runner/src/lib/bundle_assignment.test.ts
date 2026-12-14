@@ -258,9 +258,9 @@ test("the always-on bundle for a contract's kind is always in the assignment", a
     [API_CARD, DOCS_CARD, OPS_CARD],
   );
   assert.equal(result.assignments.length, 3);
-  // The api contract carries its always-on bundle and the one the
-  // model named.
-  assert.deepEqual(result.assignments[0]!.bundles, ["maintainability", "failure"]);
+  // The api contract carries the bundle the model named first, then
+  // its always-on bundle (BOOP-1394).
+  assert.deepEqual(result.assignments[0]!.bundles, ["failure", "maintainability"]);
   assert.equal(result.assignments[0]!.selected, "failure");
   // The docs contract carries its always-on bundle, which is also the
   // only bundle that applies to the kind.
@@ -591,7 +591,7 @@ test("the stage puts the assignments on the run's state", async () => {
     state,
   );
   assert.equal(state.contractAssignments?.length, 2);
-  assert.deepEqual(state.contractAssignments?.[0]?.bundles, ["maintainability", "failure"]);
+  assert.deepEqual(state.contractAssignments?.[0]?.bundles, ["failure", "maintainability"]);
   assert.deepEqual(state.contractAssignments?.[1]?.bundles, ["documentation"]);
 });
 

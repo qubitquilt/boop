@@ -288,17 +288,28 @@ export function alwaysOnAssignment(cards: ContractCard[]): ContractAssignment[] 
 }
 
 /**
- * The assignment of one contract: its always-on bundle first, then
- * the bundle the model named — without a duplicate.
+ * The assignment of one contract: the bundle the model named first,
+ * then the always-on bundle for its kind — without a duplicate.
+ *
+ * BOOP-1394: putting the selected bundle first makes the model's
+ * choice the contract's primary concern. The always-on bundle stays
+ * in the list so the packet still carries and asks it, and when no
+ * bundle was selected (not-applicable or degraded) the always-on
+ * bundle stands first.
  */
 function assign(
   card: ContractCard,
   selected: string | null,
   degraded: boolean,
 ): ContractAssignment {
-  const bundles = alwaysOnBundlesForContractKind(card.kind);
-  if (selected !== null && !bundles.includes(selected)) {
+  const bundles: string[] = [];
+  if (selected !== null) {
     bundles.push(selected);
+  }
+  for (const alwaysOn of alwaysOnBundlesForContractKind(card.kind)) {
+    if (!bundles.includes(alwaysOn)) {
+      bundles.push(alwaysOn);
+    }
   }
   return { contract: card.contract, kind: card.kind, bundles, selected, degraded };
 }

@@ -35,7 +35,7 @@ import type {
   DecisionsResponse,
   NoulAnswer,
 } from "./decisions/types.ts";
-import { bundleQuestionOrDefault } from "./experts/registry.ts";
+import { packetQuestions } from "./experts/registry.ts";
 import { rangeKey } from "../types.ts";
 import type {
   Ctx,
@@ -121,14 +121,14 @@ function producedAnswer(result: PacketResult | undefined): boolean {
 }
 
 /**
- * packetQuestion is the question a packet was asked.
+ * packetQuestion is the question (or questions) a packet was asked.
  *
- * Read through the registry's one owner (`bundleQuestion`), so the
- * score asks about the same question the packet was asked.
+ * Read through the registry's one owner (`packetQuestions`), so the
+ * score asks about every concern bundle's question the packet was
+ * asked (BOOP-1394).
  */
 function packetQuestion(packet: Packet): string {
-  const bundle = packet.bundles[0] ?? "";
-  return bundleQuestionOrDefault(bundle);
+  return packetQuestions(packet.bundles ?? []);
 }
 
 /**

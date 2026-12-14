@@ -884,9 +884,10 @@ owns both notions.
 The **coverage report** is computed once per run, at narrate time. It
 names four facts:
 
-- the units that ran, and the question each one answered (read from
-  the registry's one owner, so the report and the packet's prompt ask
-  the same thing);
+- the units that ran, every concern bundle each unit carried, and the
+  question(s) each one answered (read from the registry's one owner, so
+  the report and the packet's prompt ask the same thing; multi-bundle
+  units list every bundle and question, #1394);
 - the changed ranges no unit read;
 - every concern no unit could settle;
 - whether the plan fell back.
@@ -2350,13 +2351,14 @@ promoted and is not persisted: the gate logs each held rule's
 text, truncated, into the run log, which is the only record of
 it, so a hold is reviewable evidence and not just a count.
 
-**The packet completeness score (BOOP-1376).** A packet answers one
-question about a slice of the change, and it can answer it badly: it
-can leave part of its scope unread, or raise a concern it could not
-settle. The `packet_completeness` decision asks one `noul` question
-per packet — "did this packet answer its question completely?" — over
-the packet's own answer: its question, its scope, the ranges it says
-it read, and the concerns it raised. The findings are not in the
+**The packet completeness score (BOOP-1376, #1394).** A packet answers
+the question(s) of the concern bundle(s) it carries about a slice of the
+change, and it can answer badly: it can leave part of its scope unread,
+or raise a concern it could not settle. The `packet_completeness`
+decision asks one `noul` question per packet — "did this packet answer
+its question completely?" — over the packet's own answer: its question
+(covering every bundle on a multi-bundle packet), its scope, the ranges
+it says it read, and the concerns it raised. The findings are not in the
 state, so a score cannot suppress one. The score's **only** power is
 to escalate: a packet that scores below the bar earns ONE follow-up
 packet — scoped to the ranges it did not read, or to its own scope
