@@ -41,7 +41,7 @@ import type {
   RangeOwnershipRule,
 } from "../types.ts";
 import { rangeKey } from "../types.ts";
-import { alwaysOnBundlesForContractKind } from "./experts/registry.ts";
+import { alwaysOnBundlesForContractKind, bundleSkills } from "./experts/registry.ts";
 import type { ChangedLineRange } from "./git.ts";
 
 const DOCS_EXTENSIONS = new Set([".md", ".mdx", ".rst", ".txt", ".adoc"]);
@@ -207,7 +207,9 @@ export function partitionRanges(
     }
 
     const fallbackKind = docs ? "docs" : "behavior";
-    const fallbackBundle = alwaysOnBundlesForContractKind(fallbackKind)[0];
+    const fallbackBundle = alwaysOnBundlesForContractKind(fallbackKind).find(
+      (b) => bundleSkills(b).length > 0,
+    );
     if (fallbackBundle) {
       const list = rangesByFallbackBundle.get(fallbackBundle) ?? [];
       for (const r of rangeList) {
@@ -243,7 +245,7 @@ export function partitionRanges(
   // same primary bundle).
   const packets: Packet[] = [];
   const ownership: RangeOwnership[] = [];
-  const packetIndexByPrimary = new Map<string, number>();
+  const packetByPrimary = new Map<string, Packet>();
   let packetIndex = 0;
   for (const [bundle, indices] of cardIndicesByBundle) {
     // A card whose kind has no always-on bundle and no assignment
@@ -275,13 +277,14 @@ export function partitionRanges(
     }
     if (!hasRanges) continue;
     const assignedIndex = packetIndex++;
-    packetIndexByPrimary.set(bundle, assignedIndex);
-    packets.push({
+    const packet: Packet = {
       index: assignedIndex,
       bundles: packetBundles,
       contracts,
       ranges: packetRanges,
-    });
+    };
+    packetByPrimary.set(bundle, packet);
+    packets.push(packet);
     for (const item of packetOwned) {
       ownership.push({
         path: item.range.path,
@@ -301,29 +304,29 @@ export function partitionRanges(
   // bundle.
   for (const [bundle, items] of rangesByFallbackBundle) {
     if (items.length === 0) continue;
-    const existingIndex = packetIndexByPrimary.get(bundle);
-    if (existingIndex !== undefined) {
-      const target = packets[existingIndex]!;
+    const existingPacket = packetByPrimary.get(bundle);
+    if (existingPacket !== undefined) {
       for (const item of items) {
-        target.ranges.push(item.range);
+        existingPacket.ranges.push(item.range);
         ownership.push({
           path: item.range.path,
           start: item.range.start,
           end: item.range.end,
-          packet: existingIndex,
+          packet: existingPacket.index,
           rule: item.rule,
           owner: item.owner,
         });
       }
     } else {
       const assignedIndex = packetIndex++;
-      packetIndexByPrimary.set(bundle, assignedIndex);
-      packets.push({
+      const packet: Packet = {
         index: assignedIndex,
         bundles: [bundle],
         contracts: [],
         ranges: items.map((item) => item.range),
-      });
+      };
+      packetByPrimary.set(bundle, packet);
+      packets.push(packet);
       for (const item of items) {
         ownership.push({
           path: item.range.path,

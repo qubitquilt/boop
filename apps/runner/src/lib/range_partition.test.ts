@@ -745,6 +745,49 @@ test("BOOP-1395: unowned code and docs files route deterministically without rej
   assert.equal(byPath.get("README.md")?.owner, "documentation");
   assert.equal(byPath.get("scripts/build.ts")?.rule, "always-on-bucket");
   assert.equal(byPath.get("scripts/build.ts")?.owner, "maintainability");
+  assert.equal(
+    result.plan!.ownership!.length,
+    result.plan!.coverage.assignedRanges,
+    "ownership ledger matches assigned_ranges count",
+  );
+});
+
+test("BOOP-1395: residual fallback skips an always-on bundle with no runnable skills", () => {
+  configureResolvedBundles(
+    JSON.stringify({
+      version: 1,
+      plan: "custom",
+      quota: 5,
+      bundles: [
+        { name: "failure", eligible_skills: ["failure-modes"] },
+        { name: "maintainability", eligible_skills: [] },
+      ],
+    }),
+  );
+
+  const result = partitionRanges({
+    ranges: ranges([
+      ["src/api/handler.ts", [{ start: 1, end: 10 }]],
+      ["scripts/build.ts", [{ start: 10, end: 20 }]],
+    ]),
+    cards: [card("handler", "api", ["src/api/handler.ts"])],
+    assignments: [
+      {
+        contract: "handler",
+        kind: "api",
+        bundles: ["failure"],
+        selected: "failure",
+        degraded: false,
+      },
+    ],
+  });
+
+  assert.equal(result.ok, false);
+  assert.match(result.reason, /unassigned/);
+  assert.equal(result.plan!.coverage.complete, false);
+  assert.equal(result.plan!.coverage.changedRanges, 2);
+  assert.equal(result.plan!.coverage.assignedRanges, 1);
+  assert.equal(result.plan!.ownership!.length, result.plan!.coverage.assignedRanges);
 });
 
 test("BOOP-1395: residual packets still respect the tier packet ceiling", () => {
