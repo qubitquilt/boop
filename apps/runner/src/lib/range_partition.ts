@@ -29,6 +29,7 @@
 // Nothing here writes to the review: the plan rides on the run's
 // state and nowhere else.
 
+import path from "node:path";
 import type {
   ContractAssignment,
   ContractCard,
@@ -36,10 +37,34 @@ import type {
   PacketRange,
   Plan,
   PlanResult,
+  RangeOwnership,
+  RangeOwnershipRule,
 } from "../types.ts";
 import { rangeKey } from "../types.ts";
 import { alwaysOnBundlesForContractKind } from "./experts/registry.ts";
 import type { ChangedLineRange } from "./git.ts";
+
+const DOCS_EXTENSIONS = new Set([".md", ".mdx", ".rst", ".txt", ".adoc"]);
+
+/**
+ * isDocsPath classifies a path as documentation for unowned-range
+ * fallback routing (BOOP-1395): docs files route to the `docs`
+ * always-on bundle (`documentation`) and never attach to a non-docs
+ * sibling contract.
+ */
+function isDocsPath(filePath: string): boolean {
+  const normalized = filePath.replace(/\\/g, "/").toLowerCase();
+  if (normalized.startsWith("docs/") || normalized.includes("/docs/")) {
+    return true;
+  }
+  const ext = path.posix.extname(normalized);
+  return DOCS_EXTENSIONS.has(ext);
+}
+
+/** dirOf returns the POSIX directory of a repo-relative path ("." at root). */
+function dirOf(filePath: string): string {
+  return path.posix.dirname(filePath.replace(/\\/g, "/"));
+}
 
 /**
  * A partition input: the changed line ranges per path, the contract
@@ -114,24 +139,86 @@ export function partitionRanges(
   // The first card that owns each path. A card owns a path when
   // its `files` include it.
   const ownerByPath = new Map<string, number>();
+  // The first card (with a non-empty primary bundle) owning a file in
+  // each directory, separated by docs vs code so a docs file never
+  // joins a non-docs code contract (BOOP-1395).
+  const dirOwnerCode = new Map<string, number>();
+  const dirOwnerDocs = new Map<string, number>();
   cards.forEach((card, index) => {
+    const hasPrimary = (primaryBundleByCard.get(index) ?? "") !== "";
+    const dirMap = card.kind === "docs" ? dirOwnerDocs : dirOwnerCode;
     for (const file of card.files) {
       if (!ownerByPath.has(file)) ownerByPath.set(file, index);
+      if (hasPrimary) {
+        const dir = dirOf(file);
+        if (!dirMap.has(dir)) dirMap.set(dir, index);
+      }
     }
   });
 
-  // Assign every range to exactly one card: the first card whose
-  // files include the range's path. A path no card owns leaves its
-  // ranges unassigned, and the plan is rejected.
-  const rangesByCard = new Map<number, PacketRange[]>();
-  for (const [path, rangeList] of ranges) {
-    const owner = ownerByPath.get(path);
-    if (owner === undefined) continue;
-    const list = rangesByCard.get(owner) ?? [];
-    for (const r of rangeList) {
-      list.push({ path, start: r.start, end: r.end });
+  type AssignedRange = {
+    range: PacketRange;
+    rule: RangeOwnershipRule;
+    owner: string;
+  };
+
+  // Assign every range to exactly one owner (BOOP-1395):
+  //   1. "contract": the first contract card whose `files` include path.
+  //   2. "same-directory": the first card (with an eligible bundle)
+  //      owning another file in the same directory with matching
+  //      docs/code classification.
+  //   3. "always-on-bucket": the always-on concern bundle for the
+  //      file's kind (`documentation` for docs, `maintainability`
+  //      otherwise), when that bundle is eligible in the run's menu.
+  // A range with no card, no sibling, and no eligible always-on bundle
+  // stays unassigned and rejects the plan cleanly.
+  const rangesByCard = new Map<number, AssignedRange[]>();
+  const rangesByFallbackBundle = new Map<string, AssignedRange[]>();
+  for (const [filePath, rangeList] of ranges) {
+    const directOwner = ownerByPath.get(filePath);
+    if (directOwner !== undefined) {
+      const list = rangesByCard.get(directOwner) ?? [];
+      const ownerName = cards[directOwner]!.contract;
+      for (const r of rangeList) {
+        list.push({
+          range: { path: filePath, start: r.start, end: r.end },
+          rule: "contract",
+          owner: ownerName,
+        });
+      }
+      rangesByCard.set(directOwner, list);
+      continue;
     }
-    rangesByCard.set(owner, list);
+
+    const docs = isDocsPath(filePath);
+    const siblingOwner = (docs ? dirOwnerDocs : dirOwnerCode).get(dirOf(filePath));
+    if (siblingOwner !== undefined) {
+      const list = rangesByCard.get(siblingOwner) ?? [];
+      const ownerName = cards[siblingOwner]!.contract;
+      for (const r of rangeList) {
+        list.push({
+          range: { path: filePath, start: r.start, end: r.end },
+          rule: "same-directory",
+          owner: ownerName,
+        });
+      }
+      rangesByCard.set(siblingOwner, list);
+      continue;
+    }
+
+    const fallbackKind = docs ? "docs" : "behavior";
+    const fallbackBundle = alwaysOnBundlesForContractKind(fallbackKind)[0];
+    if (fallbackBundle) {
+      const list = rangesByFallbackBundle.get(fallbackBundle) ?? [];
+      for (const r of rangeList) {
+        list.push({
+          range: { path: filePath, start: r.start, end: r.end },
+          rule: "always-on-bucket",
+          owner: fallbackBundle,
+        });
+      }
+      rangesByFallbackBundle.set(fallbackBundle, list);
+    }
   }
 
   // Group card indices by primary bundle, keeping first-seen order.
@@ -152,8 +239,11 @@ export function partitionRanges(
   // Build the packets: one per bundle group that has at least one
   // assigned range. The packet's contracts are the group's cards in
   // survey order; its ranges are the union of the ranges assigned
-  // to those cards.
+  // to those cards (plus any always-on-bucket ranges that share the
+  // same primary bundle).
   const packets: Packet[] = [];
+  const ownership: RangeOwnership[] = [];
+  const packetIndexByPrimary = new Map<string, number>();
   let packetIndex = 0;
   for (const [bundle, indices] of cardIndicesByBundle) {
     // A card whose kind has no always-on bundle and no assignment
@@ -165,6 +255,7 @@ export function partitionRanges(
       continue;
     }
     const packetRanges: PacketRange[] = [];
+    const packetOwned: AssignedRange[] = [];
     const contracts: string[] = [];
     const packetBundles: string[] = [bundle];
     let hasRanges = false;
@@ -176,16 +267,74 @@ export function partitionRanges(
       const list = rangesByCard.get(ci);
       if (list && list.length > 0) {
         hasRanges = true;
-        packetRanges.push(...list);
+        for (const item of list) {
+          packetRanges.push(item.range);
+          packetOwned.push(item);
+        }
       }
     }
     if (!hasRanges) continue;
+    const assignedIndex = packetIndex++;
+    packetIndexByPrimary.set(bundle, assignedIndex);
     packets.push({
-      index: packetIndex++,
+      index: assignedIndex,
       bundles: packetBundles,
       contracts,
       ranges: packetRanges,
     });
+    for (const item of packetOwned) {
+      ownership.push({
+        path: item.range.path,
+        start: item.range.start,
+        end: item.range.end,
+        packet: assignedIndex,
+        rule: item.rule,
+        owner: item.owner,
+      });
+    }
+  }
+
+  // Merge or append always-on-bucket ranges (BOOP-1395). When an
+  // existing packet already has that primary bundle, the unowned
+  // ranges join it rather than spending an extra packet against the
+  // tier ceiling; otherwise a residual packet is added for that
+  // bundle.
+  for (const [bundle, items] of rangesByFallbackBundle) {
+    if (items.length === 0) continue;
+    const existingIndex = packetIndexByPrimary.get(bundle);
+    if (existingIndex !== undefined) {
+      const target = packets[existingIndex]!;
+      for (const item of items) {
+        target.ranges.push(item.range);
+        ownership.push({
+          path: item.range.path,
+          start: item.range.start,
+          end: item.range.end,
+          packet: existingIndex,
+          rule: item.rule,
+          owner: item.owner,
+        });
+      }
+    } else {
+      const assignedIndex = packetIndex++;
+      packetIndexByPrimary.set(bundle, assignedIndex);
+      packets.push({
+        index: assignedIndex,
+        bundles: [bundle],
+        contracts: [],
+        ranges: items.map((item) => item.range),
+      });
+      for (const item of items) {
+        ownership.push({
+          path: item.range.path,
+          start: item.range.start,
+          end: item.range.end,
+          packet: assignedIndex,
+          rule: item.rule,
+          owner: item.owner,
+        });
+      }
+    }
   }
 
   // The coverage report: set equality over the changed ranges.
@@ -235,13 +384,15 @@ export function partitionRanges(
       assignedRanges: assigned,
       complete,
     },
+    ownership,
     ceiling: packetCeiling,
     ceilingExceeded,
   };
 
   if (!complete) {
     // Distinguish the two causes an unassigned range can have:
-    //   1. No card owns the path (ownership failure).
+    //   1. No card owns the path and no fallback bundle was eligible
+    //      (ownership failure).
     //   2. The owning card resolved no concern bundle (bundle failure).
     //   A card can own ranges and resolve no bundle when its kind has
     //   no always-on bundle and the model named nothing (a degraded
@@ -250,8 +401,8 @@ export function partitionRanges(
     if (emptyBundleCards.size > 0) {
       for (const [ci, cardRanges] of rangesByCard) {
         if (!emptyBundleCards.has(ci)) continue;
-        for (const r of cardRanges) {
-          if (!assignedKeys.has(rangeKey(r.path, r.start, r.end))) {
+        for (const item of cardRanges) {
+          if (!assignedKeys.has(rangeKey(item.range.path, item.range.start, item.range.end))) {
             emptyBundleUnassigned++;
           }
         }

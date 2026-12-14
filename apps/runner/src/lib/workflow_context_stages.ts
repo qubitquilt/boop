@@ -1023,11 +1023,16 @@ export async function planSubStage(
     return;
   }
   state.plan = result.plan;
+  const ownership = result.plan.ownership ?? [];
+  const sameDirectoryRanges = ownership.filter((o) => o.rule === "same-directory").length;
+  const alwaysOnBucketRanges = ownership.filter((o) => o.rule === "always-on-bucket").length;
   deps.log("plan", "every changed range belongs to exactly one packet", {
     packets: result.plan.packets.length,
     changed_ranges: result.plan.coverage.changedRanges,
     assigned_ranges: result.plan.coverage.assignedRanges,
     complete: result.plan.coverage.complete,
+    ...(sameDirectoryRanges > 0 ? { same_directory_ranges: sameDirectoryRanges } : {}),
+    ...(alwaysOnBucketRanges > 0 ? { always_on_bucket_ranges: alwaysOnBucketRanges } : {}),
   });
 }
 

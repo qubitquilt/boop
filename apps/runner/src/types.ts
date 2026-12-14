@@ -171,6 +171,38 @@ export type PlanCoverage = {
 };
 
 /**
+ * RangeOwnershipRule is the deterministic rule that handed a changed
+ * range to its packet (BOOP-1395).
+ *
+ * - "contract": a survey contract card directly named the range's path.
+ * - "same-directory": no card named the path, so the range joined the
+ *   first card (with an eligible bundle) owning a sibling file in the
+ *   same directory with matching docs/code classification.
+ * - "always-on-bucket": no card owned the path or a same-directory
+ *   sibling, so the range joined the always-on concern bundle packet
+ *   for its file kind (`documentation` for docs, `maintainability`
+ *   otherwise).
+ */
+export type RangeOwnershipRule =
+  | "contract"
+  | "same-directory"
+  | "always-on-bucket";
+
+/**
+ * RangeOwnership records which packet received a changed range and
+ * which rule put it there (BOOP-1395).
+ */
+export type RangeOwnership = {
+  path: string;
+  start: number;
+  end: number;
+  packet: number;
+  rule: RangeOwnershipRule;
+  /** Contract name for "contract"/"same-directory", bundle name for "always-on-bucket". */
+  owner: string;
+};
+
+/**
  * Plan is the mechanical partition of the changed ranges into packets.
  *
  * Every changed range belongs to exactly one packet: the coverage
@@ -185,6 +217,11 @@ export type Plan = {
   packets: Packet[];
   /** The coverage report. */
   coverage: PlanCoverage;
+  /**
+   * The ownership record per assigned range: which packet owns it and
+   * which deterministic rule assigned it (BOOP-1395).
+   */
+  ownership?: RangeOwnership[];
   /**
    * The tier's packet ceiling, or null when the run named none (no
    * Job quota and a tier the ladder does not name).
