@@ -23,6 +23,7 @@ import {
 import {
   alwaysOnBundlesForContractKind,
   configureResolvedBundles,
+  configureResolvedSkills,
 } from "./experts/registry.ts";
 import { rangePartitionSubStage } from "./workflow_context_stages.ts";
 import type {
@@ -37,6 +38,7 @@ import type { ChangedLineRange } from "./git.ts";
 
 afterEach(() => {
   configureResolvedBundles(null);
+  configureResolvedSkills(null);
 });
 
 // A card builder with the fields the partition reads.
@@ -759,7 +761,7 @@ test("BOOP-1395: residual fallback skips an always-on bundle with no runnable sk
       plan: "custom",
       quota: 5,
       bundles: [
-        { name: "failure", eligible_skills: ["failure-modes"] },
+        { name: "failure", eligible_skills: ["silent-fallbacks"] },
         { name: "maintainability", eligible_skills: [] },
       ],
     }),
@@ -780,14 +782,122 @@ test("BOOP-1395: residual fallback skips an always-on bundle with no runnable sk
         degraded: false,
       },
     ],
-  });
+  }, null);
 
   assert.equal(result.ok, false);
   assert.match(result.reason, /unassigned/);
+  assert.match(result.reason, /no always-on fallback bundle has a runnable skill/);
   assert.equal(result.plan!.coverage.complete, false);
   assert.equal(result.plan!.coverage.changedRanges, 2);
   assert.equal(result.plan!.coverage.assignedRanges, 1);
   assert.equal(result.plan!.ownership!.length, result.plan!.coverage.assignedRanges);
+});
+
+test("BOOP-1395: residual fallback skips an always-on bundle whose skills are excluded by the skill menu", () => {
+  configureResolvedBundles(
+    JSON.stringify({
+      version: 1,
+      plan: "custom",
+      quota: 5,
+      bundles: [
+        { name: "failure", eligible_skills: ["silent-fallbacks"] },
+        { name: "maintainability", eligible_skills: ["mixed-responsibilities"] },
+      ],
+    }),
+  );
+  configureResolvedSkills(
+    JSON.stringify({
+      version: 1,
+      quota: 5,
+      skills: [{ name: "silent-fallbacks" }],
+    }),
+  );
+
+  const result = partitionRanges({
+    ranges: ranges([
+      ["src/api/handler.ts", [{ start: 1, end: 10 }]],
+      ["scripts/build.ts", [{ start: 10, end: 20 }]],
+    ]),
+    cards: [card("handler", "api", ["src/api/handler.ts"])],
+    assignments: [
+      {
+        contract: "handler",
+        kind: "api",
+        bundles: ["failure"],
+        selected: "failure",
+        degraded: false,
+      },
+    ],
+  }, null);
+
+  assert.equal(result.ok, false);
+  assert.match(result.reason, /no always-on fallback bundle has a runnable skill/);
+  assert.equal(result.plan!.coverage.complete, false);
+  assert.equal(result.plan!.coverage.assignedRanges, 1);
+});
+
+test("BOOP-1395: primary packet path rejects a card whose assigned bundle has no runnable skills", () => {
+  configureResolvedBundles(
+    JSON.stringify({
+      version: 1,
+      plan: "custom",
+      quota: 5,
+      bundles: [{ name: "maintainability", eligible_skills: [] }],
+    }),
+  );
+
+  const result = partitionRanges({
+    ranges: ranges([["src/api/handler.ts", [{ start: 1, end: 10 }]]]),
+    cards: [card("handler", "api", ["src/api/handler.ts"])],
+    assignments: [
+      {
+        contract: "handler",
+        kind: "api",
+        bundles: ["maintainability"],
+        selected: "maintainability",
+        degraded: false,
+      },
+    ],
+  }, null);
+
+  assert.equal(result.ok, false);
+  assert.match(result.reason, /resolved no concern bundle/);
+  assert.equal(result.plan!.coverage.complete, false);
+  assert.equal(result.plan!.packets.length, 0);
+});
+
+test("BOOP-1395: always-on residual ranges merge into an existing packet with the same primary bundle", () => {
+  const result = partitionRanges(
+    {
+      ranges: ranges([
+        ["src/api/handler.ts", [{ start: 1, end: 10 }]],
+        ["scripts/build.ts", [{ start: 10, end: 20 }]],
+      ]),
+      cards: [card("handler", "api", ["src/api/handler.ts"])],
+      assignments: [
+        {
+          contract: "handler",
+          kind: "api",
+          bundles: ["maintainability"],
+          selected: "maintainability",
+          degraded: false,
+        },
+      ],
+    },
+    8,
+  );
+
+  assert.equal(result.ok, true, result.reason);
+  const plan = result.plan!;
+  assert.equal(plan.packets.length, 1);
+  assert.deepEqual(plan.packets[0]!.bundles, ["maintainability"]);
+  assert.equal(plan.packets[0]!.ranges.length, 2);
+  assert.equal(plan.ownership!.length, plan.coverage.assignedRanges);
+  const byPath = new Map(plan.ownership!.map((o) => [o.path, o]));
+  assert.equal(byPath.get("src/api/handler.ts")?.rule, "contract");
+  assert.equal(byPath.get("src/api/handler.ts")?.packet, 0);
+  assert.equal(byPath.get("scripts/build.ts")?.rule, "always-on-bucket");
+  assert.equal(byPath.get("scripts/build.ts")?.packet, 0);
 });
 
 test("BOOP-1395: residual packets still respect the tier packet ceiling", () => {

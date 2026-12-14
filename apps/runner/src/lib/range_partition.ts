@@ -116,20 +116,27 @@ export function partitionRanges(
   cards.forEach((card, index) => {
     const a = assignmentByContract.get(card.contract);
     const resolved: string[] = [];
+    const addRunnable = (name: string) => {
+      const trimmed = name.trim();
+      if (
+        trimmed !== "" &&
+        bundleSkills(trimmed).length > 0 &&
+        !resolved.includes(trimmed)
+      ) {
+        resolved.push(trimmed);
+      }
+    };
     if (a) {
-      if (typeof a.selected === "string" && a.selected.trim() !== "") {
-        resolved.push(a.selected.trim());
+      if (typeof a.selected === "string") {
+        addRunnable(a.selected);
       }
       for (const b of a.bundles) {
-        const trimmed = b.trim();
-        if (trimmed !== "" && !resolved.includes(trimmed)) {
-          resolved.push(trimmed);
-        }
+        addRunnable(b);
       }
     }
     if (resolved.length === 0) {
       for (const b of alwaysOnBundlesForContractKind(card.kind)) {
-        if (b !== "" && !resolved.includes(b)) resolved.push(b);
+        addRunnable(b);
       }
     }
     bundlesByCard.set(index, resolved);
@@ -174,6 +181,7 @@ export function partitionRanges(
   // stays unassigned and rejects the plan cleanly.
   const rangesByCard = new Map<number, AssignedRange[]>();
   const rangesByFallbackBundle = new Map<string, AssignedRange[]>();
+  const noFallbackKeys = new Set<string>();
   for (const [filePath, rangeList] of ranges) {
     const directOwner = ownerByPath.get(filePath);
     if (directOwner !== undefined) {
@@ -220,6 +228,10 @@ export function partitionRanges(
         });
       }
       rangesByFallbackBundle.set(fallbackBundle, list);
+    } else {
+      for (const r of rangeList) {
+        noFallbackKeys.add(rangeKey(filePath, r.start, r.end));
+      }
     }
   }
 
@@ -393,39 +405,58 @@ export function partitionRanges(
   };
 
   if (!complete) {
-    // Distinguish the two causes an unassigned range can have:
-    //   1. No card owns the path and no fallback bundle was eligible
-    //      (ownership failure).
-    //   2. The owning card resolved no concern bundle (bundle failure).
-    //   A card can own ranges and resolve no bundle when its kind has
-    //   no always-on bundle and the model named nothing (a degraded
-    //   ops contract, for example).
+    // Distinguish the three causes an unassigned range can have:
+    //   1. The owning card resolved no runnable concern bundle
+    //      (`emptyBundleUnassigned`).
+    //   2. No card or sibling owned the path and no always-on fallback
+    //      bundle had a runnable skill (`noFallbackBundleUnassigned`).
+    //   3. Any other ownership gap (`ownershipUnassigned`).
     let emptyBundleUnassigned = 0;
     if (emptyBundleCards.size > 0) {
+      const countedEmpty = new Set<string>();
       for (const [ci, cardRanges] of rangesByCard) {
         if (!emptyBundleCards.has(ci)) continue;
         for (const item of cardRanges) {
-          if (!assignedKeys.has(rangeKey(item.range.path, item.range.start, item.range.end))) {
+          const key = rangeKey(item.range.path, item.range.start, item.range.end);
+          if (!assignedKeys.has(key) && !countedEmpty.has(key)) {
+            countedEmpty.add(key);
             emptyBundleUnassigned++;
           }
         }
       }
     }
 
-    // The two causes can happen together: a range whose path no card
-    // owns, and a range whose owning card resolved no bundle. When
-    // both are present the reason has to name both, or an operator
-    // fixes one cause and finds the other waiting.
-    const ownershipUnassigned = unassigned - emptyBundleUnassigned;
+    let noFallbackBundleUnassigned = 0;
+    for (const key of noFallbackKeys) {
+      if (!assignedKeys.has(key)) noFallbackBundleUnassigned++;
+    }
+
+    const otherUnassigned = Math.max(
+      0,
+      unassigned - emptyBundleUnassigned - noFallbackBundleUnassigned,
+    );
+
+    const causeParts: string[] = [];
+    if (emptyBundleUnassigned > 0) {
+      causeParts.push(
+        `${emptyBundleUnassigned} changed range(s) whose contract(s) resolved no concern bundle`,
+      );
+    }
+    if (noFallbackBundleUnassigned > 0) {
+      causeParts.push(
+        `${noFallbackBundleUnassigned} changed range(s) no contract owns and no always-on fallback bundle has a runnable skill`,
+      );
+    }
+    if (otherUnassigned > 0) {
+      causeParts.push(`${otherUnassigned} changed range(s) no contract owns`);
+    }
 
     const reason =
       doubleAssigned > 0
         ? `the plan assigned ${doubleAssigned} changed range(s) to more than one packet`
-        : emptyBundleUnassigned > 0 && ownershipUnassigned > 0
-          ? `the plan has ${emptyBundleUnassigned} changed range(s) whose contract(s) resolved no concern bundle and ${ownershipUnassigned} changed range(s) no contract owns`
-          : emptyBundleUnassigned > 0
-            ? `the plan has ${emptyBundleUnassigned} changed range(s) whose contract(s) resolved no concern bundle`
-            : `the plan left ${unassigned} changed range(s) unassigned`;
+        : causeParts.length > 0
+          ? `the plan left ${unassigned} changed range(s) unassigned: ${causeParts.join(" and ")}`
+          : `the plan left ${unassigned} changed range(s) unassigned`;
     return {
       ok: false,
       plan,
