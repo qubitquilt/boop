@@ -491,8 +491,8 @@ export function renderCoverageReport(report: CoverageReport): string[] {
     ];
   }
   const lines: string[] = [
-    "Each unit below is one concern the review asked about. It read its own changed " +
-      "ranges and answered its own question.",
+    "Each unit below is one review packet. It read its own changed ranges and " +
+      "answered the concern question or questions listed on its line.",
     "",
     "The ranges are the changed ranges git reports. A pure deletion or a deleted file " +
       "contributes no range. This report does not claim to have read those lines.",

@@ -148,13 +148,14 @@ function makeDeps(
     fs?: ReturnType<typeof fakeFs>;
     dispatchSnapshotPath?: string;
     execFile?: Deps["execFile"];
+    errlog?: Deps["errlog"];
   } = {},
 ) {
   return {
     callOpenRouter,
     env: { OPENROUTER_API_KEY: "test-key" },
     log: () => {},
-    errlog: () => {},
+    errlog: opts.errlog ?? (() => {}),
     execFile: opts.execFile ?? (async () => ({ stdout: "", stderr: "", exitCode: 0 })),
     fs: opts.fs ?? fakeFs(MOUNTED),
     paths: { repoDir: "/work/repo", configSrc: "/fake/config" },
@@ -884,4 +885,53 @@ test("BOOP-1394: a multi-bundle packet asks both questions and attributes each f
 
   assert.equal(findings[2]!.expert, "failure");
   assert.equal(findings[2]!.assignment?.bundle, "failure");
+});
+
+test("BOOP-1394: unknown finding bundle logs a warning and falls back to the primary bundle", async () => {
+  const multiPacket: Packet = {
+    index: 0,
+    bundles: ["failure", "maintainability"],
+    contracts: ["the review dispatch pipeline"],
+    ranges: [{ path: WORKFLOW, start: 10, end: 24 }],
+  };
+  const errEvents: Array<{ stage: string; msg: string; fields: Record<string, unknown> }> = [];
+  const { fn } = answeringCallOpenRouter(() =>
+    JSON.stringify({
+      verdict: "concerns",
+      ranges_read: [{ path: WORKFLOW, start: 10, end: 24 }],
+      findings: [
+        {
+          id: "f-template-copy",
+          bundle: "failure | maintainability",
+          severity: "follow-up",
+          title: "model copied the prompt pipe template",
+          body: "Should fall back to primary bundle and log.",
+          path: WORKFLOW,
+          line: 14,
+        },
+      ],
+      unverified: [],
+      non_issues: [],
+    }),
+  );
+  const deps = makeDeps(fn, {
+    errlog: (stage: string, msg: string, fields: Record<string, unknown> = {}) => {
+      errEvents.push({ stage, msg, fields });
+    },
+  });
+  const result = await dispatchPackets(
+    baseCtx as unknown as Ctx,
+    deps,
+    { ...PLAN, packets: [multiPacket] },
+    [DISPATCH_CARD],
+  );
+  const findings = result.packets[0]!.answer.findings;
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0]!.expert, "failure");
+  assert.equal(findings[0]!.assignment?.bundle, "failure");
+  const unknownEvents = errEvents.filter((e) => /unknown bundle/.test(e.msg));
+  assert.equal(unknownEvents.length, 1);
+  assert.equal(unknownEvents[0]!.stage, "packet");
+  assert.equal(unknownEvents[0]!.fields["raw_bundle"], "failure | maintainability");
+  assert.equal(unknownEvents[0]!.fields["fallback"], "failure");
 });

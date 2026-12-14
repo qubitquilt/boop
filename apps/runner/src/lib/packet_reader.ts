@@ -266,7 +266,7 @@ export function buildPacketUserPrompt(
     "- One finding per bullet. Do not combine unrelated concerns.",
     ...(multiBundle
       ? [
-          `- Set \`bundle\` on each finding to the concern bundle whose question it answers (${packetBundles.map((b) => `\`${b}\``).join(" or ")}).`,
+          `- Set \`bundle\` on each finding to ONE concern bundle whose question it answers (${packetBundles.map((b) => `\`${b}\``).join(" or ")}); do not join names with \`|\`.`,
         ]
       : []),
     "- Cite exact file paths and line numbers when you have them.",
@@ -456,6 +456,14 @@ export const PACKET_VERDICTS: readonly PacketVerdict[] = Object.values(
   PACKET_VERDICT_MAP,
 );
 
+export type ParsePacketAnswerOptions = {
+  /**
+   * Called when a finding supplies a non-empty `bundle` value that matches
+   * none of the packet's own bundles and falls back to the primary bundle.
+   */
+  onUnknownBundle?: (rawBundle: string, fallback: string, findingId: string) => void;
+};
+
 /**
  * parsePacketAnswer reads a packet's reply.
  *
@@ -465,6 +473,7 @@ export const PACKET_VERDICTS: readonly PacketVerdict[] = Object.values(
 export function parsePacketAnswer(
   text: string | null | undefined,
   packet: Packet,
+  opts?: ParsePacketAnswerOptions,
 ): PacketParseResult {
   const raw = (text || "").trim();
   if (!raw) {
@@ -492,7 +501,7 @@ export function parsePacketAnswer(
       reason: "the packet's reply was not a JSON object",
     };
   }
-  const findings = readFindings(parsed["findings"], packet);
+  const findings = readFindings(parsed["findings"], packet, opts);
   const rangesRead = readRangesRead(parsed["ranges_read"], packet);
   const unverified = readUnverified(parsed["unverified"]);
   const nonIssues = readNonIssues(parsed["non_issues"]);
@@ -587,8 +596,13 @@ export function packetAssignment(
  * an omitted or unknown bundle falls back to the packet's primary
  * bundle.
  */
-function readFindings(raw: unknown, packet: Packet): Finding[] {
+function readFindings(
+  raw: unknown,
+  packet: Packet,
+  opts?: ParsePacketAnswerOptions,
+): Finding[] {
   if (!Array.isArray(raw)) return [];
+  const allowedBundles = normalizedPacketBundles(packet);
   const defaultAssignment = packetAssignment(packet);
   const defaultExpert = packetExpertName(packet);
   const out: Finding[] = [];
@@ -601,6 +615,12 @@ function readFindings(raw: unknown, packet: Packet): Finding[] {
     const assignment = rawBundle
       ? packetAssignment(packet, rawBundle)
       : defaultAssignment;
+    if (
+      rawBundle &&
+      !allowedBundles.some((b) => b.toLowerCase() === rawBundle.toLowerCase())
+    ) {
+      opts?.onUnknownBundle?.(rawBundle, assignment.bundle, id);
+    }
     const expert = assignment.bundle !== "" ? assignment.bundle : defaultExpert;
     const finding: Finding = {
       id,
@@ -785,7 +805,21 @@ export function makePacketExpert(
     // crash-resume attempt can re-parse it. The parse is
     // deterministic, so re-parsing is the same answer.
     await writePacketReply(deps, packet.index, text);
-    const parsed = parsePacketAnswer(text, packet);
+    const parsed = parsePacketAnswer(text, packet, {
+      onUnknownBundle: (rawBundle, fallback, findingId) => {
+        deps.errlog?.(
+          "packet",
+          "finding named an unknown bundle; falling back to the packet's primary bundle",
+          {
+            packet: packetLensName(packet.index),
+            finding: findingId,
+            raw_bundle: rawBundle,
+            fallback,
+            allowed: normalizedPacketBundles(packet),
+          },
+        );
+      },
+    });
     onAnswer({
       answer: parsed.answer,
       malformed: parsed.malformed,
@@ -924,7 +958,21 @@ export async function dispatchPackets(
   for (const packet of packets) {
     const reply = await readPacketReply(deps.fs, snapshotPath, packet.index);
     if (reply === null) continue;
-    const parsed = parsePacketAnswer(reply, packet);
+    const parsed = parsePacketAnswer(reply, packet, {
+      onUnknownBundle: (rawBundle, fallback, findingId) => {
+        deps.errlog?.(
+          "packet",
+          "finding named an unknown bundle; falling back to the packet's primary bundle",
+          {
+            packet: packetLensName(packet.index),
+            finding: findingId,
+            raw_bundle: rawBundle,
+            fallback,
+            allowed: normalizedPacketBundles(packet),
+          },
+        );
+      },
+    });
     answers.set(packet.index, {
       answer: parsed.answer,
       malformed: parsed.malformed,

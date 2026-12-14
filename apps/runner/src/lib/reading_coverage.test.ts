@@ -396,6 +396,8 @@ test("BOOP-1394: published coverage names every concern bundle and question a mu
     unitsFromPlan(multiPlan, [result(0, { answer: answer({ rangesRead: [BILLING_RANGE] }) })]),
   );
   const text = renderCoverageReport(buildCoverageReport(coverage, undefined)).join("\n");
+  assert.match(text, /Each unit below is one review packet/);
+  assert.match(text, /concern question or questions listed on its line/);
   assert.match(text, /`failure`, `maintainability`/);
   assert.match(text, /What can fail here/);
   assert.match(text, /Will this still read clearly/);

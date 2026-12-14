@@ -91,6 +91,8 @@ export type CompletenessState = {
   packets: Array<{
     index: number;
     bundle: string;
+    /** All concern bundles the packet was asked about, in order (BOOP-1394). */
+    bundles: string[];
     question: string;
     contracts: string[];
     /** The ranges the packet owned. */
@@ -148,9 +150,11 @@ export function buildCompletenessState(
     const result = byIndex.get(packet.index);
     if (!producedAnswer(result)) continue;
     const answer = result?.answer as PacketAnswer;
+    const bundles = (packet.bundles ?? []).filter((b) => b.trim() !== "");
     packets.push({
       index: packet.index,
-      bundle: packet.bundles[0] ?? "",
+      bundle: bundles[0] ?? "",
+      bundles,
       question: packetQuestion(packet),
       contracts: [...packet.contracts],
       ranges: [...packet.ranges],
@@ -177,13 +181,18 @@ export function buildCompletenessQuestions(
   state: CompletenessState,
 ): Record<string, DecisionQuestion> {
   const questions: Record<string, DecisionQuestion> = {};
-  state.packets.forEach((_packet, index) => {
+  state.packets.forEach((packet, index) => {
+    const multiQuestion = packet.bundles.length > 1;
+    const promptSubject = multiQuestion
+      ? "all of its questions"
+      : "its question";
     questions[`complete_${index}`] = {
       type: "noul",
       instructions:
-        `Reason first: did the packet at \`packets[${index}]\` answer its question completely? ` +
-        `It is complete when it read every range it owned and settled every concern it raised. ` +
-        `It is incomplete when it left part of its scope unread, or raised a concern it could not settle. ` +
+        `Reason first: did the packet at \`packets[${index}]\` answer ${promptSubject} completely? ` +
+        `It is complete when it read every range it owned and settled every concern it raised` +
+        (multiQuestion ? ` across all of its concern bundles.` : `.`) +
+        ` It is incomplete when it left part of its scope unread, or raised a concern it could not settle. ` +
         `A packet that found nothing is complete when it read its whole scope and raised no concern.`,
     };
   });
@@ -348,6 +357,7 @@ export function completenessFollowUps(
     const scope = unread.length > 0 ? unread : [...packet.ranges];
     if (scope.length === 0) continue;
     claimed.add(packet.index);
+    const bundles = (packet.bundles ?? []).filter((b) => b.trim() !== "");
     out.push({
       index: out.length,
       source: packet.index,
@@ -359,7 +369,8 @@ export function completenessFollowUps(
               .map((r) => `\`${r.path}:${r.start}-${r.end}\``)
               .join(", ")}`
           : "the packet's own scope: the packet did not finish its question",
-      bundle: packet.bundles[0] ?? "",
+      bundle: bundles[0] ?? "",
+      ...(bundles.length > 1 ? { bundles } : {}),
       contracts: [...packet.contracts],
       ranges: scope,
       merged: 1,
