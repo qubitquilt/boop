@@ -1,7 +1,7 @@
 {
   "schema": "aee-report/v1",
   "repo": {
-    "root": "/tmp/aee-clean/boop",
+    "root": "/tmp/aeeboop/boop",
     "name": "boop",
     "files": 1690,
     "docs": 170,
@@ -10,28 +10,31 @@
     "commands": 100,
     "configVars": 198
   },
-  "inputDigest": "sha256:4476d0ed5b48508f18c6a3bffc90c01a",
-  "score": 82,
-  "level": 3,
-  "levelName": "Actionable",
+  "inputDigest": "sha256:27aef394c47ba4696ca5ca373126f06b",
+  "score": 94,
+  "level": 4,
+  "levelName": "Complete",
   "blockingNextLevel": [
-    "entry-reachability"
+    "env-documented",
+    "probe-coverage",
+    "probe-success",
+    "trip-rate"
   ],
   "blockers": [],
   "pillars": [
     {
       "id": "orientation",
-      "score": 75,
+      "score": 100,
       "weight": 0.2,
       "checks": 4,
-      "passed": 3
+      "passed": 4
     },
     {
       "id": "accuracy",
-      "score": 69,
+      "score": 85,
       "weight": 0.35,
       "checks": 8,
-      "passed": 6
+      "passed": 7
     },
     {
       "id": "actionability",
@@ -94,7 +97,7 @@
       "band": "active",
       "applicable": true,
       "pass": true,
-      "detail": "131 per 1000 path claims (threshold 320)",
+      "detail": "133 per 1000 path claims (threshold 320)",
       "findings": [
         {
           "check": "path-missing-always",
@@ -289,7 +292,7 @@
           "check": "path-missing-always",
           "severity": "degrade",
           "file": "docs/README.md",
-          "line": 120,
+          "line": 127,
           "detail": "path not found -> resources/persona.md (top-level directory \"resources\" does not exist)",
           "evidence": "resources/persona.md",
           "band": "surface"
@@ -640,7 +643,7 @@
           "check": "path-missing-always",
           "severity": "degrade",
           "file": "docs/operations.md",
-          "line": 627,
+          "line": 637,
           "detail": "path not found -> expert-failures-detail.json",
           "evidence": "expert-failures-detail.json",
           "band": "active"
@@ -649,7 +652,7 @@
           "check": "path-missing-always",
           "severity": "degrade",
           "file": "docs/operations.md",
-          "line": 835,
+          "line": 845,
           "detail": "path not found -> format.json",
           "evidence": "format.json",
           "band": "active"
@@ -712,7 +715,7 @@
           "check": "path-missing-always",
           "severity": "degrade",
           "file": "docs/runner.md",
-          "line": 155,
+          "line": 163,
           "detail": "path not found -> summary.json",
           "evidence": "summary.json",
           "band": "active"
@@ -721,7 +724,7 @@
           "check": "path-missing-always",
           "severity": "degrade",
           "file": "docs/runner.md",
-          "line": 203,
+          "line": 211,
           "detail": "path not found -> review/_contract.md (top-level directory \"review\" does not exist)",
           "evidence": "review/_contract.md",
           "band": "active"
@@ -730,16 +733,7 @@
           "check": "path-missing-always",
           "severity": "degrade",
           "file": "docs/runner.md",
-          "line": 402,
-          "detail": "path not found -> lib/diff_scope.ts (top-level directory \"lib\" does not exist)",
-          "evidence": "lib/diff_scope.ts",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 412,
+          "line": 410,
           "detail": "path not found -> lib/diff_scope.ts (top-level directory \"lib\" does not exist)",
           "evidence": "lib/diff_scope.ts",
           "band": "active"
@@ -749,15 +743,6 @@
           "severity": "degrade",
           "file": "docs/runner.md",
           "line": 420,
-          "detail": "path not found -> lib/selection_collect.ts (top-level directory \"lib\" does not exist)",
-          "evidence": "lib/selection_collect.ts",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 455,
           "detail": "path not found -> lib/diff_scope.ts (top-level directory \"lib\" does not exist)",
           "evidence": "lib/diff_scope.ts",
           "band": "active"
@@ -766,7 +751,25 @@
           "check": "path-missing-always",
           "severity": "degrade",
           "file": "docs/runner.md",
-          "line": 482,
+          "line": 428,
+          "detail": "path not found -> lib/selection_collect.ts (top-level directory \"lib\" does not exist)",
+          "evidence": "lib/selection_collect.ts",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 463,
+          "detail": "path not found -> lib/diff_scope.ts (top-level directory \"lib\" does not exist)",
+          "evidence": "lib/diff_scope.ts",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 490,
           "detail": "path not found -> lib/selection.ts (top-level directory \"lib\" does not exist)",
           "evidence": "lib/selection.ts",
           "band": "active"
@@ -775,7 +778,7 @@
           "check": "path-missing-always",
           "severity": "degrade",
           "file": "docs/runner.md",
-          "line": 484,
+          "line": 492,
           "detail": "path not found -> lib/selection_rules.ts (top-level directory \"lib\" does not exist)",
           "evidence": "lib/selection_rules.ts",
           "band": "active"
@@ -784,7 +787,7 @@
           "check": "path-missing-always",
           "severity": "degrade",
           "file": "docs/runner.md",
-          "line": 485,
+          "line": 493,
           "detail": "path not found -> .boop/review.yaml",
           "evidence": ".boop/review.yaml",
           "band": "active"
@@ -793,7 +796,7 @@
           "check": "path-missing-always",
           "severity": "degrade",
           "file": "docs/runner.md",
-          "line": 486,
+          "line": 494,
           "detail": "path not found -> lib/selection_collect.ts (top-level directory \"lib\" does not exist)",
           "evidence": "lib/selection_collect.ts",
           "band": "active"
@@ -802,7 +805,7 @@
           "check": "path-missing-always",
           "severity": "degrade",
           "file": "docs/runner.md",
-          "line": 527,
+          "line": 535,
           "detail": "path not found -> review.yaml",
           "evidence": "review.yaml",
           "band": "active"
@@ -811,7 +814,7 @@
           "check": "path-missing-always",
           "severity": "degrade",
           "file": "docs/runner.md",
-          "line": 553,
+          "line": 561,
           "detail": "path not found -> lib/chunking.ts (top-level directory \"lib\" does not exist)",
           "evidence": "lib/chunking.ts",
           "band": "active"
@@ -820,7 +823,7 @@
           "check": "path-missing-always",
           "severity": "degrade",
           "file": "docs/runner.md",
-          "line": 560,
+          "line": 568,
           "detail": "path not found -> lib/chunk_merge.ts (top-level directory \"lib\" does not exist)",
           "evidence": "lib/chunk_merge.ts",
           "band": "active"
@@ -829,7 +832,7 @@
           "check": "path-missing-always",
           "severity": "degrade",
           "file": "docs/runner.md",
-          "line": 651,
+          "line": 659,
           "detail": "path not found -> lib/summary_format.ts (top-level directory \"lib\" does not exist)",
           "evidence": "lib/summary_format.ts",
           "band": "active"
@@ -838,7 +841,7 @@
           "check": "path-missing-always",
           "severity": "degrade",
           "file": "docs/runner.md",
-          "line": 806,
+          "line": 814,
           "detail": "path not found -> lib/review_depth.ts (top-level directory \"lib\" does not exist)",
           "evidence": "lib/review_depth.ts",
           "band": "active"
@@ -847,7 +850,7 @@
           "check": "path-missing-always",
           "severity": "degrade",
           "file": "docs/runner.md",
-          "line": 872,
+          "line": 880,
           "detail": "path not found -> lib/reading_coverage.ts (top-level directory \"lib\" does not exist)",
           "evidence": "lib/reading_coverage.ts",
           "band": "active"
@@ -856,7 +859,7 @@
           "check": "path-missing-always",
           "severity": "degrade",
           "file": "docs/runner.md",
-          "line": 873,
+          "line": 881,
           "detail": "path not found -> lib/tools.ts (top-level directory \"lib\" does not exist)",
           "evidence": "lib/tools.ts",
           "band": "active"
@@ -865,7 +868,7 @@
           "check": "path-missing-always",
           "severity": "degrade",
           "file": "docs/runner.md",
-          "line": 881,
+          "line": 889,
           "detail": "path not found -> lib/reading_coverage.ts (top-level directory \"lib\" does not exist)",
           "evidence": "lib/reading_coverage.ts",
           "band": "active"
@@ -874,7 +877,16 @@
           "check": "path-missing-always",
           "severity": "degrade",
           "file": "docs/runner.md",
-          "line": 1037,
+          "line": 926,
+          "detail": "path not found -> lib/git.ts (top-level directory \"lib\" does not exist)",
+          "evidence": "lib/git.ts",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 1049,
           "detail": "path not found -> lib/reading_coverage.ts (top-level directory \"lib\" does not exist)",
           "evidence": "lib/reading_coverage.ts",
           "band": "active"
@@ -883,7 +895,7 @@
           "check": "path-missing-always",
           "severity": "degrade",
           "file": "docs/runner.md",
-          "line": 1132,
+          "line": 1144,
           "detail": "path not found -> lib/preexisting.ts (top-level directory \"lib\" does not exist)",
           "evidence": "lib/preexisting.ts",
           "band": "active"
@@ -892,7 +904,7 @@
           "check": "path-missing-always",
           "severity": "degrade",
           "file": "docs/runner.md",
-          "line": 1435,
+          "line": 1447,
           "detail": "path not found -> lib/tools.ts (top-level directory \"lib\" does not exist)",
           "evidence": "lib/tools.ts",
           "band": "active"
@@ -901,7 +913,7 @@
           "check": "path-missing-always",
           "severity": "degrade",
           "file": "docs/runner.md",
-          "line": 1436,
+          "line": 1448,
           "detail": "path not found -> openrouter/tokens.ts (top-level directory \"openrouter\" does not exist)",
           "evidence": "openrouter/tokens.ts",
           "band": "active"
@@ -910,7 +922,7 @@
           "check": "path-missing-always",
           "severity": "degrade",
           "file": "docs/runner.md",
-          "line": 1478,
+          "line": 1490,
           "detail": "path not found -> lib/decisions/policy.ts (top-level directory \"lib\" does not exist)",
           "evidence": "lib/decisions/policy.ts",
           "band": "active"
@@ -919,7 +931,7 @@
           "check": "path-missing-always",
           "severity": "degrade",
           "file": "docs/runner.md",
-          "line": 1479,
+          "line": 1491,
           "detail": "path not found -> lib/decisions/policy.ts (top-level directory \"lib\" does not exist)",
           "evidence": "lib/decisions/policy.ts",
           "band": "active"
@@ -928,520 +940,7 @@
           "check": "path-missing-always",
           "severity": "degrade",
           "file": "docs/runner.md",
-          "line": 1506,
-          "detail": "path not found -> .boop/review.yaml",
-          "evidence": ".boop/review.yaml",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 1538,
-          "detail": "path not found -> lib/prompt_inputs.ts (top-level directory \"lib\" does not exist)",
-          "evidence": "lib/prompt_inputs.ts",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 1547,
-          "detail": "path not found -> .boop/review.yaml",
-          "evidence": ".boop/review.yaml",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 1549,
-          "detail": "path not found -> .boop/setup.yaml",
-          "evidence": ".boop/setup.yaml",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 1551,
-          "detail": "path not found -> resources/persona.md (top-level directory \"resources\" does not exist)",
-          "evidence": "resources/persona.md",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 1579,
-          "detail": "path not found -> lib/freeze.ts (top-level directory \"lib\" does not exist)",
-          "evidence": "lib/freeze.ts",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 1614,
-          "detail": "path not found -> lib/prompt_inputs.test.ts (top-level directory \"lib\" does not exist)",
-          "evidence": "lib/prompt_inputs.test.ts",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 1614,
-          "detail": "path not found -> lib/freeze.test.ts (top-level directory \"lib\" does not exist)",
-          "evidence": "lib/freeze.test.ts",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 1615,
-          "detail": "path not found -> lib/artifacts.test.ts (top-level directory \"lib\" does not exist)",
-          "evidence": "lib/artifacts.test.ts",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 1621,
-          "detail": "path not found -> lib/replay.ts (top-level directory \"lib\" does not exist)",
-          "evidence": "lib/replay.ts",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 1678,
-          "detail": "path not found -> lib/workflow.ts (top-level directory \"lib\" does not exist)",
-          "evidence": "lib/workflow.ts",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 1726,
-          "detail": "path not found -> lib/run_events.ts (top-level directory \"lib\" does not exist)",
-          "evidence": "lib/run_events.ts",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 1772,
-          "detail": "path not found -> lib/workflow_state.ts (top-level directory \"lib\" does not exist)",
-          "evidence": "lib/workflow_state.ts",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 1807,
-          "detail": "path not found -> lib/attempt.ts (top-level directory \"lib\" does not exist)",
-          "evidence": "lib/attempt.ts",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 1842,
-          "detail": "path not found -> lib/attempt_compare.ts (top-level directory \"lib\" does not exist)",
-          "evidence": "lib/attempt_compare.ts",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 1912,
-          "detail": "path not found -> lib/budget.ts (top-level directory \"lib\" does not exist)",
-          "evidence": "lib/budget.ts",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 2059,
-          "detail": "path not found -> lib/lfs.ts (top-level directory \"lib\" does not exist)",
-          "evidence": "lib/lfs.ts",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 2082,
-          "detail": "path not found -> .boop/setup.yaml",
-          "evidence": ".boop/setup.yaml",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 2100,
-          "detail": "path not found -> lib/sandbox.ts (top-level directory \"lib\" does not exist)",
-          "evidence": "lib/sandbox.ts",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 2136,
-          "detail": "path not found -> lib/cache-prep.ts (top-level directory \"lib\" does not exist)",
-          "evidence": "lib/cache-prep.ts",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 2153,
-          "detail": "path not found -> lib/opencode/host.ts (top-level directory \"lib\" does not exist)",
-          "evidence": "lib/opencode/host.ts",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 2155,
-          "detail": "path not found -> lib/llm/call.ts (top-level directory \"lib\" does not exist)",
-          "evidence": "lib/llm/call.ts",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 2155,
-          "detail": "path not found -> lib/opencode/call.ts (top-level directory \"lib\" does not exist)",
-          "evidence": "lib/opencode/call.ts",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 2163,
-          "detail": "path not found -> lib/opencode/global-dirs.ts (top-level directory \"lib\" does not exist)",
-          "evidence": "lib/opencode/global-dirs.ts",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 2183,
-          "detail": "path not found -> lib/opencode/bridge.ts (top-level directory \"lib\" does not exist)",
-          "evidence": "lib/opencode/bridge.ts",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 2218,
-          "detail": "path not found -> provider-config.json",
-          "evidence": "provider-config.json",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 2234,
-          "detail": "path not found -> opencode.json",
-          "evidence": "opencode.json",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 2260,
-          "detail": "path not found -> meta.json",
-          "evidence": "meta.json",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 2262,
-          "detail": "path not found -> expert-failures.json",
-          "evidence": "expert-failures.json",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 2262,
-          "detail": "path not found -> expert-failures-detail.json",
-          "evidence": "expert-failures-detail.json",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 2447,
-          "detail": "path not found -> lib/decisions/policy.ts (top-level directory \"lib\" does not exist)",
-          "evidence": "lib/decisions/policy.ts",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 2459,
-          "detail": "path not found -> lib/decisions/policy.ts (top-level directory \"lib\" does not exist)",
-          "evidence": "lib/decisions/policy.ts",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 2475,
-          "detail": "path not found -> lib/decisions/criteria.ts (top-level directory \"lib\" does not exist)",
-          "evidence": "lib/decisions/criteria.ts",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 2483,
-          "detail": "path not found -> lib/decisions/criteria.test.ts (top-level directory \"lib\" does not exist)",
-          "evidence": "lib/decisions/criteria.test.ts",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 2489,
-          "detail": "path not found -> lib/decisions/policy.ts (top-level directory \"lib\" does not exist)",
-          "evidence": "lib/decisions/policy.ts",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 2499,
-          "detail": "path not found -> lib/definition.schema.ts (top-level directory \"lib\" does not exist)",
-          "evidence": "lib/definition.schema.ts",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 2522,
-          "detail": "path not found -> lib/definition.ts (top-level directory \"lib\" does not exist)",
-          "evidence": "lib/definition.ts",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 2522,
-          "detail": "path not found -> lib/definition.schema.ts (top-level directory \"lib\" does not exist)",
-          "evidence": "lib/definition.schema.ts",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 2526,
-          "detail": "path not found -> lib/definition.contract.test.ts (top-level directory \"lib\" does not exist)",
-          "evidence": "lib/definition.contract.test.ts",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 2547,
-          "detail": "path not found -> lib/decisions/policy.ts (top-level directory \"lib\" does not exist)",
-          "evidence": "lib/decisions/policy.ts",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 2574,
-          "detail": "path not found -> lib/workflow.ts (top-level directory \"lib\" does not exist)",
-          "evidence": "lib/workflow.ts",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 2610,
-          "detail": "path not found -> lib/workflow_definition.ts (top-level directory \"lib\" does not exist)",
-          "evidence": "lib/workflow_definition.ts",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 2625,
-          "detail": "path not found -> lib/walkthrough_verify.ts (top-level directory \"lib\" does not exist)",
-          "evidence": "lib/walkthrough_verify.ts",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 2639,
-          "detail": "path not found -> review/_contract.md (top-level directory \"review\" does not exist)",
-          "evidence": "review/_contract.md",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 2642,
-          "detail": "path not found -> lib/contract_survey.ts (top-level directory \"lib\" does not exist)",
-          "evidence": "lib/contract_survey.ts",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 2647,
-          "detail": "path not found -> lib/bundle_assignment.ts (top-level directory \"lib\" does not exist)",
-          "evidence": "lib/bundle_assignment.ts",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 2649,
-          "detail": "path not found -> lib/packet_reader.ts (top-level directory \"lib\" does not exist)",
-          "evidence": "lib/packet_reader.ts",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 2657,
-          "detail": "path not found -> skills/boop/agents/ste-polisher.md (top-level directory \"skills\" does not exist)",
-          "evidence": "skills/boop/agents/ste-polisher.md",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 2719,
-          "detail": "path not found -> openrouter/parser.ts (top-level directory \"openrouter\" does not exist)",
-          "evidence": "openrouter/parser.ts",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 2990,
-          "detail": "path not found -> github/comments.ts (top-level directory \"github\" does not exist)",
-          "evidence": "github/comments.ts",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 3016,
-          "detail": "path not found -> lib/static_analysis.ts (top-level directory \"lib\" does not exist)",
-          "evidence": "lib/static_analysis.ts",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 3093,
-          "detail": "path not found -> lib/ste-lint.ts (top-level directory \"lib\" does not exist)",
-          "evidence": "lib/ste-lint.ts",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 3149,
-          "detail": "path not found -> lib/ste-lint.ts (top-level directory \"lib\" does not exist)",
-          "evidence": "lib/ste-lint.ts",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 3207,
-          "detail": "path not found -> lib/ste-lint-agent.ts (top-level directory \"lib\" does not exist)",
-          "evidence": "lib/ste-lint-agent.ts",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 3350,
-          "detail": "path not found -> lib/learnings_tools.ts (top-level directory \"lib\" does not exist)",
-          "evidence": "lib/learnings_tools.ts",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 3357,
-          "detail": "path not found -> lib/learnings.ts (top-level directory \"lib\" does not exist)",
-          "evidence": "lib/learnings.ts",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 3379,
-          "detail": "path not found -> lib/learnings_tools.ts (top-level directory \"lib\" does not exist)",
-          "evidence": "lib/learnings_tools.ts",
-          "band": "active"
-        },
-        {
-          "check": "path-missing-always",
-          "severity": "degrade",
-          "file": "docs/runner.md",
-          "line": 3383,
+          "line": 1502,
           "detail": "path not found -> lib/retro/run.ts (top-level directory \"lib\" does not exist)",
           "evidence": "lib/retro/run.ts",
           "band": "active"
@@ -1450,52 +949,178 @@
           "check": "path-missing-always",
           "severity": "degrade",
           "file": "docs/runner.md",
-          "line": 3572,
-          "detail": "path not found -> ./src/a.ts",
-          "evidence": "./src/a.ts",
+          "line": 1519,
+          "detail": "path not found -> .boop/review.yaml",
+          "evidence": ".boop/review.yaml",
           "band": "active"
         },
         {
           "check": "path-missing-always",
           "severity": "degrade",
           "file": "docs/runner.md",
-          "line": 3572,
-          "detail": "path not found -> src/a.ts",
-          "evidence": "src/a.ts",
+          "line": 1551,
+          "detail": "path not found -> lib/prompt_inputs.ts (top-level directory \"lib\" does not exist)",
+          "evidence": "lib/prompt_inputs.ts",
           "band": "active"
         },
         {
           "check": "path-missing-always",
           "severity": "degrade",
           "file": "docs/runner.md",
-          "line": 3625,
-          "detail": "path not found -> lib/github/comment_queue.ts (top-level directory \"lib\" does not exist)",
-          "evidence": "lib/github/comment_queue.ts",
+          "line": 1560,
+          "detail": "path not found -> .boop/review.yaml",
+          "evidence": ".boop/review.yaml",
           "band": "active"
         },
         {
           "check": "path-missing-always",
           "severity": "degrade",
           "file": "docs/runner.md",
-          "line": 3683,
-          "detail": "path not found -> lib/autofix.ts (top-level directory \"lib\" does not exist)",
-          "evidence": "lib/autofix.ts",
+          "line": 1562,
+          "detail": "path not found -> .boop/setup.yaml",
+          "evidence": ".boop/setup.yaml",
           "band": "active"
         },
         {
           "check": "path-missing-always",
           "severity": "degrade",
           "file": "docs/runner.md",
-          "line": 3692,
-          "detail": "path not found -> lib/autofix_select.ts (top-level directory \"lib\" does not exist)",
-          "evidence": "lib/autofix_select.ts",
+          "line": 1564,
+          "detail": "path not found -> resources/persona.md (top-level directory \"resources\" does not exist)",
+          "evidence": "resources/persona.md",
           "band": "active"
         },
         {
           "check": "path-missing-always",
           "severity": "degrade",
           "file": "docs/runner.md",
-          "line": 3698,
+          "line": 1592,
+          "detail": "path not found -> lib/freeze.ts (top-level directory \"lib\" does not exist)",
+          "evidence": "lib/freeze.ts",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 1627,
+          "detail": "path not found -> lib/prompt_inputs.test.ts (top-level directory \"lib\" does not exist)",
+          "evidence": "lib/prompt_inputs.test.ts",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 1627,
+          "detail": "path not found -> lib/freeze.test.ts (top-level directory \"lib\" does not exist)",
+          "evidence": "lib/freeze.test.ts",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 1628,
+          "detail": "path not found -> lib/artifacts.test.ts (top-level directory \"lib\" does not exist)",
+          "evidence": "lib/artifacts.test.ts",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 1634,
+          "detail": "path not found -> lib/replay.ts (top-level directory \"lib\" does not exist)",
+          "evidence": "lib/replay.ts",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 1691,
+          "detail": "path not found -> lib/workflow.ts (top-level directory \"lib\" does not exist)",
+          "evidence": "lib/workflow.ts",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 1739,
+          "detail": "path not found -> lib/run_events.ts (top-level directory \"lib\" does not exist)",
+          "evidence": "lib/run_events.ts",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 1785,
+          "detail": "path not found -> lib/workflow_state.ts (top-level directory \"lib\" does not exist)",
+          "evidence": "lib/workflow_state.ts",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 1820,
+          "detail": "path not found -> lib/attempt.ts (top-level directory \"lib\" does not exist)",
+          "evidence": "lib/attempt.ts",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 1855,
+          "detail": "path not found -> lib/attempt_compare.ts (top-level directory \"lib\" does not exist)",
+          "evidence": "lib/attempt_compare.ts",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 1925,
+          "detail": "path not found -> lib/budget.ts (top-level directory \"lib\" does not exist)",
+          "evidence": "lib/budget.ts",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 2072,
+          "detail": "path not found -> lib/lfs.ts (top-level directory \"lib\" does not exist)",
+          "evidence": "lib/lfs.ts",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 2095,
+          "detail": "path not found -> .boop/setup.yaml",
+          "evidence": ".boop/setup.yaml",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 2113,
+          "detail": "path not found -> lib/sandbox.ts (top-level directory \"lib\" does not exist)",
+          "evidence": "lib/sandbox.ts",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 2149,
           "detail": "path not found -> lib/cache-prep.ts (top-level directory \"lib\" does not exist)",
           "evidence": "lib/cache-prep.ts",
           "band": "active"
@@ -1504,7 +1129,403 @@
           "check": "path-missing-always",
           "severity": "degrade",
           "file": "docs/runner.md",
-          "line": 3702,
+          "line": 2166,
+          "detail": "path not found -> lib/opencode/host.ts (top-level directory \"lib\" does not exist)",
+          "evidence": "lib/opencode/host.ts",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 2168,
+          "detail": "path not found -> lib/llm/call.ts (top-level directory \"lib\" does not exist)",
+          "evidence": "lib/llm/call.ts",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 2168,
+          "detail": "path not found -> lib/opencode/call.ts (top-level directory \"lib\" does not exist)",
+          "evidence": "lib/opencode/call.ts",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 2176,
+          "detail": "path not found -> lib/opencode/global-dirs.ts (top-level directory \"lib\" does not exist)",
+          "evidence": "lib/opencode/global-dirs.ts",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 2196,
+          "detail": "path not found -> lib/opencode/bridge.ts (top-level directory \"lib\" does not exist)",
+          "evidence": "lib/opencode/bridge.ts",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 2231,
+          "detail": "path not found -> provider-config.json",
+          "evidence": "provider-config.json",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 2247,
+          "detail": "path not found -> opencode.json",
+          "evidence": "opencode.json",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 2273,
+          "detail": "path not found -> meta.json",
+          "evidence": "meta.json",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 2275,
+          "detail": "path not found -> expert-failures.json",
+          "evidence": "expert-failures.json",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 2275,
+          "detail": "path not found -> expert-failures-detail.json",
+          "evidence": "expert-failures-detail.json",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 2460,
+          "detail": "path not found -> lib/decisions/policy.ts (top-level directory \"lib\" does not exist)",
+          "evidence": "lib/decisions/policy.ts",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 2472,
+          "detail": "path not found -> lib/decisions/policy.ts (top-level directory \"lib\" does not exist)",
+          "evidence": "lib/decisions/policy.ts",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 2488,
+          "detail": "path not found -> lib/decisions/criteria.ts (top-level directory \"lib\" does not exist)",
+          "evidence": "lib/decisions/criteria.ts",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 2496,
+          "detail": "path not found -> lib/decisions/criteria.test.ts (top-level directory \"lib\" does not exist)",
+          "evidence": "lib/decisions/criteria.test.ts",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 2502,
+          "detail": "path not found -> lib/decisions/policy.ts (top-level directory \"lib\" does not exist)",
+          "evidence": "lib/decisions/policy.ts",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 2512,
+          "detail": "path not found -> lib/definition.schema.ts (top-level directory \"lib\" does not exist)",
+          "evidence": "lib/definition.schema.ts",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 2535,
+          "detail": "path not found -> lib/definition.ts (top-level directory \"lib\" does not exist)",
+          "evidence": "lib/definition.ts",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 2535,
+          "detail": "path not found -> lib/definition.schema.ts (top-level directory \"lib\" does not exist)",
+          "evidence": "lib/definition.schema.ts",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 2539,
+          "detail": "path not found -> lib/definition.contract.test.ts (top-level directory \"lib\" does not exist)",
+          "evidence": "lib/definition.contract.test.ts",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 2560,
+          "detail": "path not found -> lib/decisions/policy.ts (top-level directory \"lib\" does not exist)",
+          "evidence": "lib/decisions/policy.ts",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 2587,
+          "detail": "path not found -> lib/workflow.ts (top-level directory \"lib\" does not exist)",
+          "evidence": "lib/workflow.ts",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 2623,
+          "detail": "path not found -> lib/workflow_definition.ts (top-level directory \"lib\" does not exist)",
+          "evidence": "lib/workflow_definition.ts",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 2638,
+          "detail": "path not found -> lib/walkthrough_verify.ts (top-level directory \"lib\" does not exist)",
+          "evidence": "lib/walkthrough_verify.ts",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 2652,
+          "detail": "path not found -> review/_contract.md (top-level directory \"review\" does not exist)",
+          "evidence": "review/_contract.md",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 2655,
+          "detail": "path not found -> lib/contract_survey.ts (top-level directory \"lib\" does not exist)",
+          "evidence": "lib/contract_survey.ts",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 2660,
+          "detail": "path not found -> lib/bundle_assignment.ts (top-level directory \"lib\" does not exist)",
+          "evidence": "lib/bundle_assignment.ts",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 2662,
+          "detail": "path not found -> lib/packet_reader.ts (top-level directory \"lib\" does not exist)",
+          "evidence": "lib/packet_reader.ts",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 2670,
+          "detail": "path not found -> skills/boop/agents/ste-polisher.md (top-level directory \"skills\" does not exist)",
+          "evidence": "skills/boop/agents/ste-polisher.md",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 2732,
+          "detail": "path not found -> openrouter/parser.ts (top-level directory \"openrouter\" does not exist)",
+          "evidence": "openrouter/parser.ts",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 3003,
+          "detail": "path not found -> github/comments.ts (top-level directory \"github\" does not exist)",
+          "evidence": "github/comments.ts",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 3029,
+          "detail": "path not found -> lib/static_analysis.ts (top-level directory \"lib\" does not exist)",
+          "evidence": "lib/static_analysis.ts",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 3106,
+          "detail": "path not found -> lib/ste-lint.ts (top-level directory \"lib\" does not exist)",
+          "evidence": "lib/ste-lint.ts",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 3162,
+          "detail": "path not found -> lib/ste-lint.ts (top-level directory \"lib\" does not exist)",
+          "evidence": "lib/ste-lint.ts",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 3220,
+          "detail": "path not found -> lib/ste-lint-agent.ts (top-level directory \"lib\" does not exist)",
+          "evidence": "lib/ste-lint-agent.ts",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 3363,
+          "detail": "path not found -> lib/learnings_tools.ts (top-level directory \"lib\" does not exist)",
+          "evidence": "lib/learnings_tools.ts",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 3370,
+          "detail": "path not found -> lib/learnings.ts (top-level directory \"lib\" does not exist)",
+          "evidence": "lib/learnings.ts",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 3392,
+          "detail": "path not found -> lib/learnings_tools.ts (top-level directory \"lib\" does not exist)",
+          "evidence": "lib/learnings_tools.ts",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 3396,
+          "detail": "path not found -> lib/retro/run.ts (top-level directory \"lib\" does not exist)",
+          "evidence": "lib/retro/run.ts",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 3585,
+          "detail": "path not found -> ./src/a.ts",
+          "evidence": "./src/a.ts",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 3585,
+          "detail": "path not found -> src/a.ts",
+          "evidence": "src/a.ts",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 3638,
+          "detail": "path not found -> lib/github/comment_queue.ts (top-level directory \"lib\" does not exist)",
+          "evidence": "lib/github/comment_queue.ts",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 3696,
+          "detail": "path not found -> lib/autofix.ts (top-level directory \"lib\" does not exist)",
+          "evidence": "lib/autofix.ts",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 3705,
+          "detail": "path not found -> lib/autofix_select.ts (top-level directory \"lib\" does not exist)",
+          "evidence": "lib/autofix_select.ts",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 3711,
+          "detail": "path not found -> lib/cache-prep.ts (top-level directory \"lib\" does not exist)",
+          "evidence": "lib/cache-prep.ts",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/runner.md",
+          "line": 3715,
           "detail": "path not found -> agents/auto-fixer.md (top-level directory \"agents\" does not exist)",
           "evidence": "agents/auto-fixer.md",
           "band": "active"
@@ -1513,7 +1534,7 @@
           "check": "path-missing-always",
           "severity": "degrade",
           "file": "docs/runner.md",
-          "line": 3755,
+          "line": 3768,
           "detail": "path not found -> lib/tools.ts (top-level directory \"lib\" does not exist)",
           "evidence": "lib/tools.ts",
           "band": "active"
@@ -1522,7 +1543,7 @@
           "check": "path-missing-always",
           "severity": "degrade",
           "file": "docs/runner.md",
-          "line": 3798,
+          "line": 3811,
           "detail": "path not found -> kill-filter.json",
           "evidence": "kill-filter.json",
           "band": "active"
@@ -1531,7 +1552,7 @@
           "check": "path-missing-always",
           "severity": "degrade",
           "file": "docs/runner.md",
-          "line": 3819,
+          "line": 3832,
           "detail": "path not found -> lib/experts.ts (top-level directory \"lib\" does not exist)",
           "evidence": "lib/experts.ts",
           "band": "active"
@@ -1540,7 +1561,7 @@
           "check": "path-missing-always",
           "severity": "degrade",
           "file": "docs/runner.md",
-          "line": 3827,
+          "line": 3840,
           "detail": "path not found -> lib/autofix_ship.ts (top-level directory \"lib\" does not exist)",
           "evidence": "lib/autofix_ship.ts",
           "band": "active"
@@ -1549,7 +1570,7 @@
           "check": "path-missing-always",
           "severity": "degrade",
           "file": "docs/runner.md",
-          "line": 3831,
+          "line": 3844,
           "detail": "path not found -> lib/autofix_ship.ts (top-level directory \"lib\" does not exist)",
           "evidence": "lib/autofix_ship.ts",
           "band": "active"
@@ -1558,7 +1579,7 @@
           "check": "path-missing-always",
           "severity": "degrade",
           "file": "docs/runner.md",
-          "line": 3919,
+          "line": 3932,
           "detail": "path not found -> fix-prompt.md",
           "evidence": "fix-prompt.md",
           "band": "active"
@@ -1567,7 +1588,7 @@
           "check": "path-missing-always",
           "severity": "degrade",
           "file": "docs/runner.md",
-          "line": 4096,
+          "line": 4109,
           "detail": "path not found -> lib/artifacts.ts (top-level directory \"lib\" does not exist)",
           "evidence": "lib/artifacts.ts",
           "band": "active"
@@ -1576,7 +1597,7 @@
           "check": "path-missing-always",
           "severity": "degrade",
           "file": "docs/runner.md",
-          "line": 4117,
+          "line": 4130,
           "detail": "path not found -> telemetry/artifact-index.json",
           "evidence": "telemetry/artifact-index.json",
           "band": "active"
@@ -1585,7 +1606,7 @@
           "check": "path-missing-always",
           "severity": "degrade",
           "file": "docs/runner.md",
-          "line": 4131,
+          "line": 4144,
           "detail": "path not found -> AGENT_CONTRACT.md",
           "evidence": "AGENT_CONTRACT.md",
           "band": "active"
@@ -1594,7 +1615,7 @@
           "check": "path-missing-always",
           "severity": "degrade",
           "file": "docs/runner.md",
-          "line": 4158,
+          "line": 4171,
           "detail": "path not found -> lib/diff_scope.ts (top-level directory \"lib\" does not exist)",
           "evidence": "lib/diff_scope.ts",
           "band": "active"
@@ -1603,7 +1624,7 @@
           "check": "path-missing-always",
           "severity": "degrade",
           "file": "docs/runner.md",
-          "line": 4197,
+          "line": 4210,
           "detail": "path not found -> try-agent.sh",
           "evidence": "try-agent.sh",
           "band": "active"
@@ -1612,7 +1633,7 @@
           "check": "path-missing-always",
           "severity": "degrade",
           "file": "docs/runner.md",
-          "line": 4354,
+          "line": 4367,
           "detail": "path not found -> lib/log.ts (top-level directory \"lib\" does not exist)",
           "evidence": "lib/log.ts",
           "band": "active"
@@ -1639,7 +1660,16 @@
           "check": "path-missing-always",
           "severity": "degrade",
           "file": "docs/skills.md",
-          "line": 726,
+          "line": 453,
+          "detail": "path not found -> lib/git.ts (top-level directory \"lib\" does not exist)",
+          "evidence": "lib/git.ts",
+          "band": "active"
+        },
+        {
+          "check": "path-missing-always",
+          "severity": "degrade",
+          "file": "docs/skills.md",
+          "line": 738,
           "detail": "path not found -> review/_contract.md (top-level directory \"review\" does not exist)",
           "evidence": "review/_contract.md",
           "band": "active"
@@ -1648,7 +1678,7 @@
           "check": "path-missing-always",
           "severity": "degrade",
           "file": "docs/skills.md",
-          "line": 729,
+          "line": 741,
           "detail": "path not found -> review/_bundles.yaml (top-level directory \"review\" does not exist)",
           "evidence": "review/_bundles.yaml",
           "band": "active"
@@ -1657,7 +1687,7 @@
           "check": "path-missing-always",
           "severity": "degrade",
           "file": "docs/skills.md",
-          "line": 743,
+          "line": 755,
           "detail": "path not found -> review/_catalog-pin.json (top-level directory \"review\" does not exist)",
           "evidence": "review/_catalog-pin.json",
           "band": "active"
@@ -1752,7 +1782,7 @@
       "band": "active",
       "applicable": true,
       "pass": true,
-      "detail": "90 per 1000 path claims (threshold 114)",
+      "detail": "91 per 1000 path claims (threshold 114)",
       "findings": [
         {
           "check": "path-ambiguous-rate",
@@ -1983,7 +2013,7 @@
           "check": "path-ambiguous-rate",
           "severity": "cosmetic",
           "file": "docs/README.md",
-          "line": 215,
+          "line": 222,
           "detail": "deployment.yaml exists at 2 other location(s); the documented path does not resolve as written",
           "evidence": "deployment.yaml",
           "band": "surface"
@@ -2487,7 +2517,7 @@
           "check": "path-ambiguous-rate",
           "severity": "cosmetic",
           "file": "docs/operations.md",
-          "line": 118,
+          "line": 128,
           "detail": "k8s_reconcile.go exists at 1 other location(s); the documented path does not resolve as written",
           "evidence": "k8s_reconcile.go",
           "band": "active"
@@ -2496,7 +2526,7 @@
           "check": "path-ambiguous-rate",
           "severity": "cosmetic",
           "file": "docs/operations.md",
-          "line": 645,
+          "line": 655,
           "detail": "rerun_test.go exists at 1 other location(s); the documented path does not resolve as written",
           "evidence": "rerun_test.go",
           "band": "active"
@@ -2649,7 +2679,7 @@
           "check": "path-ambiguous-rate",
           "severity": "cosmetic",
           "file": "docs/runner.md",
-          "line": 59,
+          "line": 66,
           "detail": "registry.ts exists at 1 other location(s); the documented path does not resolve as written",
           "evidence": "registry.ts",
           "band": "active"
@@ -2658,7 +2688,7 @@
           "check": "path-ambiguous-rate",
           "severity": "cosmetic",
           "file": "docs/runner.md",
-          "line": 1190,
+          "line": 1202,
           "detail": "bench-findings.ts exists at 1 other location(s); the documented path does not resolve as written",
           "evidence": "bench-findings.ts",
           "band": "active"
@@ -2667,7 +2697,16 @@
           "check": "path-ambiguous-rate",
           "severity": "cosmetic",
           "file": "docs/runner.md",
-          "line": 1551,
+          "line": 1502,
+          "detail": "retro_job.go exists at 1 other location(s); the documented path does not resolve as written",
+          "evidence": "retro_job.go",
+          "band": "active"
+        },
+        {
+          "check": "path-ambiguous-rate",
+          "severity": "cosmetic",
+          "file": "docs/runner.md",
+          "line": 1564,
           "detail": "_contract.md exists at 1 other location(s); the documented path does not resolve as written",
           "evidence": "_contract.md",
           "band": "active"
@@ -2676,7 +2715,7 @@
           "check": "path-ambiguous-rate",
           "severity": "cosmetic",
           "file": "docs/runner.md",
-          "line": 1959,
+          "line": 1972,
           "detail": "jobbuilder.go exists at 1 other location(s); the documented path does not resolve as written",
           "evidence": "jobbuilder.go",
           "band": "active"
@@ -2685,7 +2724,7 @@
           "check": "path-ambiguous-rate",
           "severity": "cosmetic",
           "file": "docs/runner.md",
-          "line": 2056,
+          "line": 2069,
           "detail": "git.ts exists at 1 other location(s); the documented path does not resolve as written",
           "evidence": "git.ts",
           "band": "active"
@@ -2694,7 +2733,7 @@
           "check": "path-ambiguous-rate",
           "severity": "cosmetic",
           "file": "docs/runner.md",
-          "line": 2076,
+          "line": 2089,
           "detail": "diff_scope.ts exists at 1 other location(s); the documented path does not resolve as written",
           "evidence": "diff_scope.ts",
           "band": "active"
@@ -2703,7 +2742,7 @@
           "check": "path-ambiguous-rate",
           "severity": "cosmetic",
           "file": "docs/runner.md",
-          "line": 2088,
+          "line": 2101,
           "detail": "tools.ts exists at 1 other location(s); the documented path does not resolve as written",
           "evidence": "tools.ts",
           "band": "active"
@@ -2712,7 +2751,7 @@
           "check": "path-ambiguous-rate",
           "severity": "cosmetic",
           "file": "docs/runner.md",
-          "line": 2112,
+          "line": 2125,
           "detail": "sandbox.ts exists at 1 other location(s); the documented path does not resolve as written",
           "evidence": "sandbox.ts",
           "band": "active"
@@ -2721,7 +2760,7 @@
           "check": "path-ambiguous-rate",
           "severity": "cosmetic",
           "file": "docs/runner.md",
-          "line": 2299,
+          "line": 2312,
           "detail": "classify.ts exists at 1 other location(s); the documented path does not resolve as written",
           "evidence": "classify.ts",
           "band": "active"
@@ -2730,7 +2769,7 @@
           "check": "path-ambiguous-rate",
           "severity": "cosmetic",
           "file": "docs/runner.md",
-          "line": 2301,
+          "line": 2314,
           "detail": "bundle_assignment.ts exists at 1 other location(s); the documented path does not resolve as written",
           "evidence": "bundle_assignment.ts",
           "band": "active"
@@ -2739,7 +2778,7 @@
           "check": "path-ambiguous-rate",
           "severity": "cosmetic",
           "file": "docs/runner.md",
-          "line": 2304,
+          "line": 2317,
           "detail": "validate.ts exists at 1 other location(s); the documented path does not resolve as written",
           "evidence": "validate.ts",
           "band": "active"
@@ -2748,7 +2787,7 @@
           "check": "path-ambiguous-rate",
           "severity": "cosmetic",
           "file": "docs/runner.md",
-          "line": 2315,
+          "line": 2328,
           "detail": "packet_completeness.ts exists at 1 other location(s); the documented path does not resolve as written",
           "evidence": "packet_completeness.ts",
           "band": "active"
@@ -2757,7 +2796,7 @@
           "check": "path-ambiguous-rate",
           "severity": "cosmetic",
           "file": "docs/runner.md",
-          "line": 2328,
+          "line": 2341,
           "detail": "parser.ts exists at 1 other location(s); the documented path does not resolve as written",
           "evidence": "parser.ts",
           "band": "active"
@@ -2766,7 +2805,7 @@
           "check": "path-ambiguous-rate",
           "severity": "cosmetic",
           "file": "docs/runner.md",
-          "line": 3960,
+          "line": 3973,
           "detail": "prompt_parts.ts exists at 1 other location(s); the documented path does not resolve as written",
           "evidence": "prompt_parts.ts",
           "band": "active"
@@ -2775,7 +2814,7 @@
           "check": "path-ambiguous-rate",
           "severity": "cosmetic",
           "file": "docs/runner.md",
-          "line": 3961,
+          "line": 3974,
           "detail": "slots.ts exists at 1 other location(s); the documented path does not resolve as written",
           "evidence": "slots.ts",
           "band": "active"
@@ -2784,7 +2823,7 @@
           "check": "path-ambiguous-rate",
           "severity": "cosmetic",
           "file": "docs/runner.md",
-          "line": 4196,
+          "line": 4209,
           "detail": "docs/JUDGING_INPUT.md exists at 1 other location(s); the documented path does not resolve as written",
           "evidence": "docs/JUDGING_INPUT.md",
           "band": "active"
@@ -2829,7 +2868,7 @@
           "check": "path-ambiguous-rate",
           "severity": "cosmetic",
           "file": "docs/skills.md",
-          "line": 561,
+          "line": 573,
           "detail": "validate.ts exists at 1 other location(s); the documented path does not resolve as written",
           "evidence": "validate.ts",
           "band": "active"
@@ -2838,7 +2877,7 @@
           "check": "path-ambiguous-rate",
           "severity": "cosmetic",
           "file": "docs/skills.md",
-          "line": 565,
+          "line": 577,
           "detail": "evidence.ts exists at 2 other location(s); the documented path does not resolve as written",
           "evidence": "evidence.ts",
           "band": "active"
@@ -2847,7 +2886,7 @@
           "check": "path-ambiguous-rate",
           "severity": "cosmetic",
           "file": "docs/skills.md",
-          "line": 573,
+          "line": 585,
           "detail": "kill_filter.ts exists at 1 other location(s); the documented path does not resolve as written",
           "evidence": "kill_filter.ts",
           "band": "active"
@@ -2856,7 +2895,7 @@
           "check": "path-ambiguous-rate",
           "severity": "cosmetic",
           "file": "docs/skills.md",
-          "line": 739,
+          "line": 751,
           "detail": "skill_seed.json exists at 1 other location(s); the documented path does not resolve as written",
           "evidence": "skill_seed.json",
           "band": "active"
@@ -2865,7 +2904,7 @@
           "check": "path-ambiguous-rate",
           "severity": "cosmetic",
           "file": "docs/skills.md",
-          "line": 739,
+          "line": 751,
           "detail": "pr_type_experts_seed.json exists at 1 other location(s); the documented path does not resolve as written",
           "evidence": "pr_type_experts_seed.json",
           "band": "active"
@@ -2946,46 +2985,9 @@
       "title": "Load-bearing documents are reachable from the entry documents",
       "band": "always",
       "applicable": true,
-      "pass": false,
-      "detail": "4 unreachable load-bearing document(s)",
-      "findings": [
-        {
-          "check": "entry-reachability",
-          "severity": "degrade",
-          "file": "apps/cli/README.md",
-          "line": null,
-          "detail": "load-bearing document is not reachable from the entry documents",
-          "evidence": null,
-          "band": "surface"
-        },
-        {
-          "check": "entry-reachability",
-          "severity": "degrade",
-          "file": "chart/boop-db/README.md",
-          "line": null,
-          "detail": "load-bearing document is not reachable from the entry documents",
-          "evidence": null,
-          "band": "surface"
-        },
-        {
-          "check": "entry-reachability",
-          "severity": "degrade",
-          "file": "packages/api-client/README.md",
-          "line": null,
-          "detail": "load-bearing document is not reachable from the entry documents",
-          "evidence": null,
-          "band": "surface"
-        },
-        {
-          "check": "entry-reachability",
-          "severity": "degrade",
-          "file": "packages/ui/README.md",
-          "line": null,
-          "detail": "load-bearing document is not reachable from the entry documents",
-          "evidence": null,
-          "band": "surface"
-        }
-      ]
+      "pass": true,
+      "detail": "every load-bearing document is reachable",
+      "findings": []
     },
     {
       "id": "env-documented",
@@ -2994,7 +2996,7 @@
       "band": "repo",
       "applicable": true,
       "pass": false,
-      "detail": "31/198 configuration variables undocumented (16%)",
+      "detail": "28/198 configuration variables undocumented (14%)",
       "findings": []
     },
     {
@@ -3100,28 +3102,9 @@
       "title": "Every configuration variable the code cannot run without is documented",
       "band": "repo",
       "applicable": true,
-      "pass": false,
-      "detail": "2 of the 33 required configuration variables undocumented: BOOP_RETRO_RUN_ID, BOOP_RUNNER_NODE_SELECTOR",
-      "findings": [
-        {
-          "check": "env-required-documented",
-          "severity": "blocker",
-          "file": "apps/runner/src/lib/retro/run.ts",
-          "line": null,
-          "detail": "BOOP_RETRO_RUN_ID is required (0.91) and is named in no document",
-          "evidence": "the work that uses it does not happen without it",
-          "band": "repo"
-        },
-        {
-          "check": "env-required-documented",
-          "severity": "blocker",
-          "file": "apps/receiver/cmd/receiver/main.go",
-          "line": null,
-          "detail": "BOOP_RUNNER_NODE_SELECTOR is required (0.70) and is named in no document",
-          "evidence": "the work that uses it does not happen without it",
-          "band": "repo"
-        }
-      ]
+      "pass": true,
+      "detail": "every one of the 33 required configuration variables is documented",
+      "findings": []
     }
   ],
   "findings": [
@@ -3318,7 +3301,7 @@
       "check": "path-missing-always",
       "severity": "degrade",
       "file": "docs/README.md",
-      "line": 120,
+      "line": 127,
       "detail": "path not found -> resources/persona.md (top-level directory \"resources\" does not exist)",
       "evidence": "resources/persona.md",
       "band": "surface"
@@ -3669,7 +3652,7 @@
       "check": "path-missing-always",
       "severity": "degrade",
       "file": "docs/operations.md",
-      "line": 627,
+      "line": 637,
       "detail": "path not found -> expert-failures-detail.json",
       "evidence": "expert-failures-detail.json",
       "band": "active"
@@ -3678,7 +3661,7 @@
       "check": "path-missing-always",
       "severity": "degrade",
       "file": "docs/operations.md",
-      "line": 835,
+      "line": 845,
       "detail": "path not found -> format.json",
       "evidence": "format.json",
       "band": "active"
@@ -3741,7 +3724,7 @@
       "check": "path-missing-always",
       "severity": "degrade",
       "file": "docs/runner.md",
-      "line": 155,
+      "line": 163,
       "detail": "path not found -> summary.json",
       "evidence": "summary.json",
       "band": "active"
@@ -3750,7 +3733,7 @@
       "check": "path-missing-always",
       "severity": "degrade",
       "file": "docs/runner.md",
-      "line": 203,
+      "line": 211,
       "detail": "path not found -> review/_contract.md (top-level directory \"review\" does not exist)",
       "evidence": "review/_contract.md",
       "band": "active"
@@ -3759,16 +3742,7 @@
       "check": "path-missing-always",
       "severity": "degrade",
       "file": "docs/runner.md",
-      "line": 402,
-      "detail": "path not found -> lib/diff_scope.ts (top-level directory \"lib\" does not exist)",
-      "evidence": "lib/diff_scope.ts",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 412,
+      "line": 410,
       "detail": "path not found -> lib/diff_scope.ts (top-level directory \"lib\" does not exist)",
       "evidence": "lib/diff_scope.ts",
       "band": "active"
@@ -3778,15 +3752,6 @@
       "severity": "degrade",
       "file": "docs/runner.md",
       "line": 420,
-      "detail": "path not found -> lib/selection_collect.ts (top-level directory \"lib\" does not exist)",
-      "evidence": "lib/selection_collect.ts",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 455,
       "detail": "path not found -> lib/diff_scope.ts (top-level directory \"lib\" does not exist)",
       "evidence": "lib/diff_scope.ts",
       "band": "active"
@@ -3795,7 +3760,25 @@
       "check": "path-missing-always",
       "severity": "degrade",
       "file": "docs/runner.md",
-      "line": 482,
+      "line": 428,
+      "detail": "path not found -> lib/selection_collect.ts (top-level directory \"lib\" does not exist)",
+      "evidence": "lib/selection_collect.ts",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 463,
+      "detail": "path not found -> lib/diff_scope.ts (top-level directory \"lib\" does not exist)",
+      "evidence": "lib/diff_scope.ts",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 490,
       "detail": "path not found -> lib/selection.ts (top-level directory \"lib\" does not exist)",
       "evidence": "lib/selection.ts",
       "band": "active"
@@ -3804,7 +3787,7 @@
       "check": "path-missing-always",
       "severity": "degrade",
       "file": "docs/runner.md",
-      "line": 484,
+      "line": 492,
       "detail": "path not found -> lib/selection_rules.ts (top-level directory \"lib\" does not exist)",
       "evidence": "lib/selection_rules.ts",
       "band": "active"
@@ -3813,7 +3796,7 @@
       "check": "path-missing-always",
       "severity": "degrade",
       "file": "docs/runner.md",
-      "line": 485,
+      "line": 493,
       "detail": "path not found -> .boop/review.yaml",
       "evidence": ".boop/review.yaml",
       "band": "active"
@@ -3822,7 +3805,7 @@
       "check": "path-missing-always",
       "severity": "degrade",
       "file": "docs/runner.md",
-      "line": 486,
+      "line": 494,
       "detail": "path not found -> lib/selection_collect.ts (top-level directory \"lib\" does not exist)",
       "evidence": "lib/selection_collect.ts",
       "band": "active"
@@ -3831,7 +3814,7 @@
       "check": "path-missing-always",
       "severity": "degrade",
       "file": "docs/runner.md",
-      "line": 527,
+      "line": 535,
       "detail": "path not found -> review.yaml",
       "evidence": "review.yaml",
       "band": "active"
@@ -3840,7 +3823,7 @@
       "check": "path-missing-always",
       "severity": "degrade",
       "file": "docs/runner.md",
-      "line": 553,
+      "line": 561,
       "detail": "path not found -> lib/chunking.ts (top-level directory \"lib\" does not exist)",
       "evidence": "lib/chunking.ts",
       "band": "active"
@@ -3849,7 +3832,7 @@
       "check": "path-missing-always",
       "severity": "degrade",
       "file": "docs/runner.md",
-      "line": 560,
+      "line": 568,
       "detail": "path not found -> lib/chunk_merge.ts (top-level directory \"lib\" does not exist)",
       "evidence": "lib/chunk_merge.ts",
       "band": "active"
@@ -3858,7 +3841,7 @@
       "check": "path-missing-always",
       "severity": "degrade",
       "file": "docs/runner.md",
-      "line": 651,
+      "line": 659,
       "detail": "path not found -> lib/summary_format.ts (top-level directory \"lib\" does not exist)",
       "evidence": "lib/summary_format.ts",
       "band": "active"
@@ -3867,7 +3850,7 @@
       "check": "path-missing-always",
       "severity": "degrade",
       "file": "docs/runner.md",
-      "line": 806,
+      "line": 814,
       "detail": "path not found -> lib/review_depth.ts (top-level directory \"lib\" does not exist)",
       "evidence": "lib/review_depth.ts",
       "band": "active"
@@ -3876,7 +3859,7 @@
       "check": "path-missing-always",
       "severity": "degrade",
       "file": "docs/runner.md",
-      "line": 872,
+      "line": 880,
       "detail": "path not found -> lib/reading_coverage.ts (top-level directory \"lib\" does not exist)",
       "evidence": "lib/reading_coverage.ts",
       "band": "active"
@@ -3885,7 +3868,7 @@
       "check": "path-missing-always",
       "severity": "degrade",
       "file": "docs/runner.md",
-      "line": 873,
+      "line": 881,
       "detail": "path not found -> lib/tools.ts (top-level directory \"lib\" does not exist)",
       "evidence": "lib/tools.ts",
       "band": "active"
@@ -3894,7 +3877,7 @@
       "check": "path-missing-always",
       "severity": "degrade",
       "file": "docs/runner.md",
-      "line": 881,
+      "line": 889,
       "detail": "path not found -> lib/reading_coverage.ts (top-level directory \"lib\" does not exist)",
       "evidence": "lib/reading_coverage.ts",
       "band": "active"
@@ -3903,7 +3886,16 @@
       "check": "path-missing-always",
       "severity": "degrade",
       "file": "docs/runner.md",
-      "line": 1037,
+      "line": 926,
+      "detail": "path not found -> lib/git.ts (top-level directory \"lib\" does not exist)",
+      "evidence": "lib/git.ts",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 1049,
       "detail": "path not found -> lib/reading_coverage.ts (top-level directory \"lib\" does not exist)",
       "evidence": "lib/reading_coverage.ts",
       "band": "active"
@@ -3912,7 +3904,7 @@
       "check": "path-missing-always",
       "severity": "degrade",
       "file": "docs/runner.md",
-      "line": 1132,
+      "line": 1144,
       "detail": "path not found -> lib/preexisting.ts (top-level directory \"lib\" does not exist)",
       "evidence": "lib/preexisting.ts",
       "band": "active"
@@ -3921,7 +3913,7 @@
       "check": "path-missing-always",
       "severity": "degrade",
       "file": "docs/runner.md",
-      "line": 1435,
+      "line": 1447,
       "detail": "path not found -> lib/tools.ts (top-level directory \"lib\" does not exist)",
       "evidence": "lib/tools.ts",
       "band": "active"
@@ -3930,7 +3922,7 @@
       "check": "path-missing-always",
       "severity": "degrade",
       "file": "docs/runner.md",
-      "line": 1436,
+      "line": 1448,
       "detail": "path not found -> openrouter/tokens.ts (top-level directory \"openrouter\" does not exist)",
       "evidence": "openrouter/tokens.ts",
       "band": "active"
@@ -3939,7 +3931,7 @@
       "check": "path-missing-always",
       "severity": "degrade",
       "file": "docs/runner.md",
-      "line": 1478,
+      "line": 1490,
       "detail": "path not found -> lib/decisions/policy.ts (top-level directory \"lib\" does not exist)",
       "evidence": "lib/decisions/policy.ts",
       "band": "active"
@@ -3948,7 +3940,7 @@
       "check": "path-missing-always",
       "severity": "degrade",
       "file": "docs/runner.md",
-      "line": 1479,
+      "line": 1491,
       "detail": "path not found -> lib/decisions/policy.ts (top-level directory \"lib\" does not exist)",
       "evidence": "lib/decisions/policy.ts",
       "band": "active"
@@ -3957,520 +3949,7 @@
       "check": "path-missing-always",
       "severity": "degrade",
       "file": "docs/runner.md",
-      "line": 1506,
-      "detail": "path not found -> .boop/review.yaml",
-      "evidence": ".boop/review.yaml",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 1538,
-      "detail": "path not found -> lib/prompt_inputs.ts (top-level directory \"lib\" does not exist)",
-      "evidence": "lib/prompt_inputs.ts",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 1547,
-      "detail": "path not found -> .boop/review.yaml",
-      "evidence": ".boop/review.yaml",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 1549,
-      "detail": "path not found -> .boop/setup.yaml",
-      "evidence": ".boop/setup.yaml",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 1551,
-      "detail": "path not found -> resources/persona.md (top-level directory \"resources\" does not exist)",
-      "evidence": "resources/persona.md",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 1579,
-      "detail": "path not found -> lib/freeze.ts (top-level directory \"lib\" does not exist)",
-      "evidence": "lib/freeze.ts",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 1614,
-      "detail": "path not found -> lib/prompt_inputs.test.ts (top-level directory \"lib\" does not exist)",
-      "evidence": "lib/prompt_inputs.test.ts",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 1614,
-      "detail": "path not found -> lib/freeze.test.ts (top-level directory \"lib\" does not exist)",
-      "evidence": "lib/freeze.test.ts",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 1615,
-      "detail": "path not found -> lib/artifacts.test.ts (top-level directory \"lib\" does not exist)",
-      "evidence": "lib/artifacts.test.ts",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 1621,
-      "detail": "path not found -> lib/replay.ts (top-level directory \"lib\" does not exist)",
-      "evidence": "lib/replay.ts",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 1678,
-      "detail": "path not found -> lib/workflow.ts (top-level directory \"lib\" does not exist)",
-      "evidence": "lib/workflow.ts",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 1726,
-      "detail": "path not found -> lib/run_events.ts (top-level directory \"lib\" does not exist)",
-      "evidence": "lib/run_events.ts",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 1772,
-      "detail": "path not found -> lib/workflow_state.ts (top-level directory \"lib\" does not exist)",
-      "evidence": "lib/workflow_state.ts",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 1807,
-      "detail": "path not found -> lib/attempt.ts (top-level directory \"lib\" does not exist)",
-      "evidence": "lib/attempt.ts",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 1842,
-      "detail": "path not found -> lib/attempt_compare.ts (top-level directory \"lib\" does not exist)",
-      "evidence": "lib/attempt_compare.ts",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 1912,
-      "detail": "path not found -> lib/budget.ts (top-level directory \"lib\" does not exist)",
-      "evidence": "lib/budget.ts",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 2059,
-      "detail": "path not found -> lib/lfs.ts (top-level directory \"lib\" does not exist)",
-      "evidence": "lib/lfs.ts",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 2082,
-      "detail": "path not found -> .boop/setup.yaml",
-      "evidence": ".boop/setup.yaml",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 2100,
-      "detail": "path not found -> lib/sandbox.ts (top-level directory \"lib\" does not exist)",
-      "evidence": "lib/sandbox.ts",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 2136,
-      "detail": "path not found -> lib/cache-prep.ts (top-level directory \"lib\" does not exist)",
-      "evidence": "lib/cache-prep.ts",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 2153,
-      "detail": "path not found -> lib/opencode/host.ts (top-level directory \"lib\" does not exist)",
-      "evidence": "lib/opencode/host.ts",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 2155,
-      "detail": "path not found -> lib/llm/call.ts (top-level directory \"lib\" does not exist)",
-      "evidence": "lib/llm/call.ts",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 2155,
-      "detail": "path not found -> lib/opencode/call.ts (top-level directory \"lib\" does not exist)",
-      "evidence": "lib/opencode/call.ts",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 2163,
-      "detail": "path not found -> lib/opencode/global-dirs.ts (top-level directory \"lib\" does not exist)",
-      "evidence": "lib/opencode/global-dirs.ts",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 2183,
-      "detail": "path not found -> lib/opencode/bridge.ts (top-level directory \"lib\" does not exist)",
-      "evidence": "lib/opencode/bridge.ts",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 2218,
-      "detail": "path not found -> provider-config.json",
-      "evidence": "provider-config.json",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 2234,
-      "detail": "path not found -> opencode.json",
-      "evidence": "opencode.json",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 2260,
-      "detail": "path not found -> meta.json",
-      "evidence": "meta.json",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 2262,
-      "detail": "path not found -> expert-failures.json",
-      "evidence": "expert-failures.json",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 2262,
-      "detail": "path not found -> expert-failures-detail.json",
-      "evidence": "expert-failures-detail.json",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 2447,
-      "detail": "path not found -> lib/decisions/policy.ts (top-level directory \"lib\" does not exist)",
-      "evidence": "lib/decisions/policy.ts",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 2459,
-      "detail": "path not found -> lib/decisions/policy.ts (top-level directory \"lib\" does not exist)",
-      "evidence": "lib/decisions/policy.ts",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 2475,
-      "detail": "path not found -> lib/decisions/criteria.ts (top-level directory \"lib\" does not exist)",
-      "evidence": "lib/decisions/criteria.ts",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 2483,
-      "detail": "path not found -> lib/decisions/criteria.test.ts (top-level directory \"lib\" does not exist)",
-      "evidence": "lib/decisions/criteria.test.ts",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 2489,
-      "detail": "path not found -> lib/decisions/policy.ts (top-level directory \"lib\" does not exist)",
-      "evidence": "lib/decisions/policy.ts",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 2499,
-      "detail": "path not found -> lib/definition.schema.ts (top-level directory \"lib\" does not exist)",
-      "evidence": "lib/definition.schema.ts",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 2522,
-      "detail": "path not found -> lib/definition.ts (top-level directory \"lib\" does not exist)",
-      "evidence": "lib/definition.ts",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 2522,
-      "detail": "path not found -> lib/definition.schema.ts (top-level directory \"lib\" does not exist)",
-      "evidence": "lib/definition.schema.ts",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 2526,
-      "detail": "path not found -> lib/definition.contract.test.ts (top-level directory \"lib\" does not exist)",
-      "evidence": "lib/definition.contract.test.ts",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 2547,
-      "detail": "path not found -> lib/decisions/policy.ts (top-level directory \"lib\" does not exist)",
-      "evidence": "lib/decisions/policy.ts",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 2574,
-      "detail": "path not found -> lib/workflow.ts (top-level directory \"lib\" does not exist)",
-      "evidence": "lib/workflow.ts",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 2610,
-      "detail": "path not found -> lib/workflow_definition.ts (top-level directory \"lib\" does not exist)",
-      "evidence": "lib/workflow_definition.ts",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 2625,
-      "detail": "path not found -> lib/walkthrough_verify.ts (top-level directory \"lib\" does not exist)",
-      "evidence": "lib/walkthrough_verify.ts",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 2639,
-      "detail": "path not found -> review/_contract.md (top-level directory \"review\" does not exist)",
-      "evidence": "review/_contract.md",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 2642,
-      "detail": "path not found -> lib/contract_survey.ts (top-level directory \"lib\" does not exist)",
-      "evidence": "lib/contract_survey.ts",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 2647,
-      "detail": "path not found -> lib/bundle_assignment.ts (top-level directory \"lib\" does not exist)",
-      "evidence": "lib/bundle_assignment.ts",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 2649,
-      "detail": "path not found -> lib/packet_reader.ts (top-level directory \"lib\" does not exist)",
-      "evidence": "lib/packet_reader.ts",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 2657,
-      "detail": "path not found -> skills/boop/agents/ste-polisher.md (top-level directory \"skills\" does not exist)",
-      "evidence": "skills/boop/agents/ste-polisher.md",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 2719,
-      "detail": "path not found -> openrouter/parser.ts (top-level directory \"openrouter\" does not exist)",
-      "evidence": "openrouter/parser.ts",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 2990,
-      "detail": "path not found -> github/comments.ts (top-level directory \"github\" does not exist)",
-      "evidence": "github/comments.ts",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 3016,
-      "detail": "path not found -> lib/static_analysis.ts (top-level directory \"lib\" does not exist)",
-      "evidence": "lib/static_analysis.ts",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 3093,
-      "detail": "path not found -> lib/ste-lint.ts (top-level directory \"lib\" does not exist)",
-      "evidence": "lib/ste-lint.ts",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 3149,
-      "detail": "path not found -> lib/ste-lint.ts (top-level directory \"lib\" does not exist)",
-      "evidence": "lib/ste-lint.ts",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 3207,
-      "detail": "path not found -> lib/ste-lint-agent.ts (top-level directory \"lib\" does not exist)",
-      "evidence": "lib/ste-lint-agent.ts",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 3350,
-      "detail": "path not found -> lib/learnings_tools.ts (top-level directory \"lib\" does not exist)",
-      "evidence": "lib/learnings_tools.ts",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 3357,
-      "detail": "path not found -> lib/learnings.ts (top-level directory \"lib\" does not exist)",
-      "evidence": "lib/learnings.ts",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 3379,
-      "detail": "path not found -> lib/learnings_tools.ts (top-level directory \"lib\" does not exist)",
-      "evidence": "lib/learnings_tools.ts",
-      "band": "active"
-    },
-    {
-      "check": "path-missing-always",
-      "severity": "degrade",
-      "file": "docs/runner.md",
-      "line": 3383,
+      "line": 1502,
       "detail": "path not found -> lib/retro/run.ts (top-level directory \"lib\" does not exist)",
       "evidence": "lib/retro/run.ts",
       "band": "active"
@@ -4479,52 +3958,178 @@
       "check": "path-missing-always",
       "severity": "degrade",
       "file": "docs/runner.md",
-      "line": 3572,
-      "detail": "path not found -> ./src/a.ts",
-      "evidence": "./src/a.ts",
+      "line": 1519,
+      "detail": "path not found -> .boop/review.yaml",
+      "evidence": ".boop/review.yaml",
       "band": "active"
     },
     {
       "check": "path-missing-always",
       "severity": "degrade",
       "file": "docs/runner.md",
-      "line": 3572,
-      "detail": "path not found -> src/a.ts",
-      "evidence": "src/a.ts",
+      "line": 1551,
+      "detail": "path not found -> lib/prompt_inputs.ts (top-level directory \"lib\" does not exist)",
+      "evidence": "lib/prompt_inputs.ts",
       "band": "active"
     },
     {
       "check": "path-missing-always",
       "severity": "degrade",
       "file": "docs/runner.md",
-      "line": 3625,
-      "detail": "path not found -> lib/github/comment_queue.ts (top-level directory \"lib\" does not exist)",
-      "evidence": "lib/github/comment_queue.ts",
+      "line": 1560,
+      "detail": "path not found -> .boop/review.yaml",
+      "evidence": ".boop/review.yaml",
       "band": "active"
     },
     {
       "check": "path-missing-always",
       "severity": "degrade",
       "file": "docs/runner.md",
-      "line": 3683,
-      "detail": "path not found -> lib/autofix.ts (top-level directory \"lib\" does not exist)",
-      "evidence": "lib/autofix.ts",
+      "line": 1562,
+      "detail": "path not found -> .boop/setup.yaml",
+      "evidence": ".boop/setup.yaml",
       "band": "active"
     },
     {
       "check": "path-missing-always",
       "severity": "degrade",
       "file": "docs/runner.md",
-      "line": 3692,
-      "detail": "path not found -> lib/autofix_select.ts (top-level directory \"lib\" does not exist)",
-      "evidence": "lib/autofix_select.ts",
+      "line": 1564,
+      "detail": "path not found -> resources/persona.md (top-level directory \"resources\" does not exist)",
+      "evidence": "resources/persona.md",
       "band": "active"
     },
     {
       "check": "path-missing-always",
       "severity": "degrade",
       "file": "docs/runner.md",
-      "line": 3698,
+      "line": 1592,
+      "detail": "path not found -> lib/freeze.ts (top-level directory \"lib\" does not exist)",
+      "evidence": "lib/freeze.ts",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 1627,
+      "detail": "path not found -> lib/prompt_inputs.test.ts (top-level directory \"lib\" does not exist)",
+      "evidence": "lib/prompt_inputs.test.ts",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 1627,
+      "detail": "path not found -> lib/freeze.test.ts (top-level directory \"lib\" does not exist)",
+      "evidence": "lib/freeze.test.ts",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 1628,
+      "detail": "path not found -> lib/artifacts.test.ts (top-level directory \"lib\" does not exist)",
+      "evidence": "lib/artifacts.test.ts",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 1634,
+      "detail": "path not found -> lib/replay.ts (top-level directory \"lib\" does not exist)",
+      "evidence": "lib/replay.ts",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 1691,
+      "detail": "path not found -> lib/workflow.ts (top-level directory \"lib\" does not exist)",
+      "evidence": "lib/workflow.ts",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 1739,
+      "detail": "path not found -> lib/run_events.ts (top-level directory \"lib\" does not exist)",
+      "evidence": "lib/run_events.ts",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 1785,
+      "detail": "path not found -> lib/workflow_state.ts (top-level directory \"lib\" does not exist)",
+      "evidence": "lib/workflow_state.ts",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 1820,
+      "detail": "path not found -> lib/attempt.ts (top-level directory \"lib\" does not exist)",
+      "evidence": "lib/attempt.ts",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 1855,
+      "detail": "path not found -> lib/attempt_compare.ts (top-level directory \"lib\" does not exist)",
+      "evidence": "lib/attempt_compare.ts",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 1925,
+      "detail": "path not found -> lib/budget.ts (top-level directory \"lib\" does not exist)",
+      "evidence": "lib/budget.ts",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 2072,
+      "detail": "path not found -> lib/lfs.ts (top-level directory \"lib\" does not exist)",
+      "evidence": "lib/lfs.ts",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 2095,
+      "detail": "path not found -> .boop/setup.yaml",
+      "evidence": ".boop/setup.yaml",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 2113,
+      "detail": "path not found -> lib/sandbox.ts (top-level directory \"lib\" does not exist)",
+      "evidence": "lib/sandbox.ts",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 2149,
       "detail": "path not found -> lib/cache-prep.ts (top-level directory \"lib\" does not exist)",
       "evidence": "lib/cache-prep.ts",
       "band": "active"
@@ -4533,7 +4138,403 @@
       "check": "path-missing-always",
       "severity": "degrade",
       "file": "docs/runner.md",
-      "line": 3702,
+      "line": 2166,
+      "detail": "path not found -> lib/opencode/host.ts (top-level directory \"lib\" does not exist)",
+      "evidence": "lib/opencode/host.ts",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 2168,
+      "detail": "path not found -> lib/llm/call.ts (top-level directory \"lib\" does not exist)",
+      "evidence": "lib/llm/call.ts",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 2168,
+      "detail": "path not found -> lib/opencode/call.ts (top-level directory \"lib\" does not exist)",
+      "evidence": "lib/opencode/call.ts",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 2176,
+      "detail": "path not found -> lib/opencode/global-dirs.ts (top-level directory \"lib\" does not exist)",
+      "evidence": "lib/opencode/global-dirs.ts",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 2196,
+      "detail": "path not found -> lib/opencode/bridge.ts (top-level directory \"lib\" does not exist)",
+      "evidence": "lib/opencode/bridge.ts",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 2231,
+      "detail": "path not found -> provider-config.json",
+      "evidence": "provider-config.json",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 2247,
+      "detail": "path not found -> opencode.json",
+      "evidence": "opencode.json",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 2273,
+      "detail": "path not found -> meta.json",
+      "evidence": "meta.json",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 2275,
+      "detail": "path not found -> expert-failures.json",
+      "evidence": "expert-failures.json",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 2275,
+      "detail": "path not found -> expert-failures-detail.json",
+      "evidence": "expert-failures-detail.json",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 2460,
+      "detail": "path not found -> lib/decisions/policy.ts (top-level directory \"lib\" does not exist)",
+      "evidence": "lib/decisions/policy.ts",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 2472,
+      "detail": "path not found -> lib/decisions/policy.ts (top-level directory \"lib\" does not exist)",
+      "evidence": "lib/decisions/policy.ts",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 2488,
+      "detail": "path not found -> lib/decisions/criteria.ts (top-level directory \"lib\" does not exist)",
+      "evidence": "lib/decisions/criteria.ts",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 2496,
+      "detail": "path not found -> lib/decisions/criteria.test.ts (top-level directory \"lib\" does not exist)",
+      "evidence": "lib/decisions/criteria.test.ts",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 2502,
+      "detail": "path not found -> lib/decisions/policy.ts (top-level directory \"lib\" does not exist)",
+      "evidence": "lib/decisions/policy.ts",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 2512,
+      "detail": "path not found -> lib/definition.schema.ts (top-level directory \"lib\" does not exist)",
+      "evidence": "lib/definition.schema.ts",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 2535,
+      "detail": "path not found -> lib/definition.ts (top-level directory \"lib\" does not exist)",
+      "evidence": "lib/definition.ts",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 2535,
+      "detail": "path not found -> lib/definition.schema.ts (top-level directory \"lib\" does not exist)",
+      "evidence": "lib/definition.schema.ts",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 2539,
+      "detail": "path not found -> lib/definition.contract.test.ts (top-level directory \"lib\" does not exist)",
+      "evidence": "lib/definition.contract.test.ts",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 2560,
+      "detail": "path not found -> lib/decisions/policy.ts (top-level directory \"lib\" does not exist)",
+      "evidence": "lib/decisions/policy.ts",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 2587,
+      "detail": "path not found -> lib/workflow.ts (top-level directory \"lib\" does not exist)",
+      "evidence": "lib/workflow.ts",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 2623,
+      "detail": "path not found -> lib/workflow_definition.ts (top-level directory \"lib\" does not exist)",
+      "evidence": "lib/workflow_definition.ts",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 2638,
+      "detail": "path not found -> lib/walkthrough_verify.ts (top-level directory \"lib\" does not exist)",
+      "evidence": "lib/walkthrough_verify.ts",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 2652,
+      "detail": "path not found -> review/_contract.md (top-level directory \"review\" does not exist)",
+      "evidence": "review/_contract.md",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 2655,
+      "detail": "path not found -> lib/contract_survey.ts (top-level directory \"lib\" does not exist)",
+      "evidence": "lib/contract_survey.ts",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 2660,
+      "detail": "path not found -> lib/bundle_assignment.ts (top-level directory \"lib\" does not exist)",
+      "evidence": "lib/bundle_assignment.ts",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 2662,
+      "detail": "path not found -> lib/packet_reader.ts (top-level directory \"lib\" does not exist)",
+      "evidence": "lib/packet_reader.ts",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 2670,
+      "detail": "path not found -> skills/boop/agents/ste-polisher.md (top-level directory \"skills\" does not exist)",
+      "evidence": "skills/boop/agents/ste-polisher.md",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 2732,
+      "detail": "path not found -> openrouter/parser.ts (top-level directory \"openrouter\" does not exist)",
+      "evidence": "openrouter/parser.ts",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 3003,
+      "detail": "path not found -> github/comments.ts (top-level directory \"github\" does not exist)",
+      "evidence": "github/comments.ts",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 3029,
+      "detail": "path not found -> lib/static_analysis.ts (top-level directory \"lib\" does not exist)",
+      "evidence": "lib/static_analysis.ts",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 3106,
+      "detail": "path not found -> lib/ste-lint.ts (top-level directory \"lib\" does not exist)",
+      "evidence": "lib/ste-lint.ts",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 3162,
+      "detail": "path not found -> lib/ste-lint.ts (top-level directory \"lib\" does not exist)",
+      "evidence": "lib/ste-lint.ts",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 3220,
+      "detail": "path not found -> lib/ste-lint-agent.ts (top-level directory \"lib\" does not exist)",
+      "evidence": "lib/ste-lint-agent.ts",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 3363,
+      "detail": "path not found -> lib/learnings_tools.ts (top-level directory \"lib\" does not exist)",
+      "evidence": "lib/learnings_tools.ts",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 3370,
+      "detail": "path not found -> lib/learnings.ts (top-level directory \"lib\" does not exist)",
+      "evidence": "lib/learnings.ts",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 3392,
+      "detail": "path not found -> lib/learnings_tools.ts (top-level directory \"lib\" does not exist)",
+      "evidence": "lib/learnings_tools.ts",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 3396,
+      "detail": "path not found -> lib/retro/run.ts (top-level directory \"lib\" does not exist)",
+      "evidence": "lib/retro/run.ts",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 3585,
+      "detail": "path not found -> ./src/a.ts",
+      "evidence": "./src/a.ts",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 3585,
+      "detail": "path not found -> src/a.ts",
+      "evidence": "src/a.ts",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 3638,
+      "detail": "path not found -> lib/github/comment_queue.ts (top-level directory \"lib\" does not exist)",
+      "evidence": "lib/github/comment_queue.ts",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 3696,
+      "detail": "path not found -> lib/autofix.ts (top-level directory \"lib\" does not exist)",
+      "evidence": "lib/autofix.ts",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 3705,
+      "detail": "path not found -> lib/autofix_select.ts (top-level directory \"lib\" does not exist)",
+      "evidence": "lib/autofix_select.ts",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 3711,
+      "detail": "path not found -> lib/cache-prep.ts (top-level directory \"lib\" does not exist)",
+      "evidence": "lib/cache-prep.ts",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/runner.md",
+      "line": 3715,
       "detail": "path not found -> agents/auto-fixer.md (top-level directory \"agents\" does not exist)",
       "evidence": "agents/auto-fixer.md",
       "band": "active"
@@ -4542,7 +4543,7 @@
       "check": "path-missing-always",
       "severity": "degrade",
       "file": "docs/runner.md",
-      "line": 3755,
+      "line": 3768,
       "detail": "path not found -> lib/tools.ts (top-level directory \"lib\" does not exist)",
       "evidence": "lib/tools.ts",
       "band": "active"
@@ -4551,7 +4552,7 @@
       "check": "path-missing-always",
       "severity": "degrade",
       "file": "docs/runner.md",
-      "line": 3798,
+      "line": 3811,
       "detail": "path not found -> kill-filter.json",
       "evidence": "kill-filter.json",
       "band": "active"
@@ -4560,7 +4561,7 @@
       "check": "path-missing-always",
       "severity": "degrade",
       "file": "docs/runner.md",
-      "line": 3819,
+      "line": 3832,
       "detail": "path not found -> lib/experts.ts (top-level directory \"lib\" does not exist)",
       "evidence": "lib/experts.ts",
       "band": "active"
@@ -4569,7 +4570,7 @@
       "check": "path-missing-always",
       "severity": "degrade",
       "file": "docs/runner.md",
-      "line": 3827,
+      "line": 3840,
       "detail": "path not found -> lib/autofix_ship.ts (top-level directory \"lib\" does not exist)",
       "evidence": "lib/autofix_ship.ts",
       "band": "active"
@@ -4578,7 +4579,7 @@
       "check": "path-missing-always",
       "severity": "degrade",
       "file": "docs/runner.md",
-      "line": 3831,
+      "line": 3844,
       "detail": "path not found -> lib/autofix_ship.ts (top-level directory \"lib\" does not exist)",
       "evidence": "lib/autofix_ship.ts",
       "band": "active"
@@ -4587,7 +4588,7 @@
       "check": "path-missing-always",
       "severity": "degrade",
       "file": "docs/runner.md",
-      "line": 3919,
+      "line": 3932,
       "detail": "path not found -> fix-prompt.md",
       "evidence": "fix-prompt.md",
       "band": "active"
@@ -4596,7 +4597,7 @@
       "check": "path-missing-always",
       "severity": "degrade",
       "file": "docs/runner.md",
-      "line": 4096,
+      "line": 4109,
       "detail": "path not found -> lib/artifacts.ts (top-level directory \"lib\" does not exist)",
       "evidence": "lib/artifacts.ts",
       "band": "active"
@@ -4605,7 +4606,7 @@
       "check": "path-missing-always",
       "severity": "degrade",
       "file": "docs/runner.md",
-      "line": 4117,
+      "line": 4130,
       "detail": "path not found -> telemetry/artifact-index.json",
       "evidence": "telemetry/artifact-index.json",
       "band": "active"
@@ -4614,7 +4615,7 @@
       "check": "path-missing-always",
       "severity": "degrade",
       "file": "docs/runner.md",
-      "line": 4131,
+      "line": 4144,
       "detail": "path not found -> AGENT_CONTRACT.md",
       "evidence": "AGENT_CONTRACT.md",
       "band": "active"
@@ -4623,7 +4624,7 @@
       "check": "path-missing-always",
       "severity": "degrade",
       "file": "docs/runner.md",
-      "line": 4158,
+      "line": 4171,
       "detail": "path not found -> lib/diff_scope.ts (top-level directory \"lib\" does not exist)",
       "evidence": "lib/diff_scope.ts",
       "band": "active"
@@ -4632,7 +4633,7 @@
       "check": "path-missing-always",
       "severity": "degrade",
       "file": "docs/runner.md",
-      "line": 4197,
+      "line": 4210,
       "detail": "path not found -> try-agent.sh",
       "evidence": "try-agent.sh",
       "band": "active"
@@ -4641,7 +4642,7 @@
       "check": "path-missing-always",
       "severity": "degrade",
       "file": "docs/runner.md",
-      "line": 4354,
+      "line": 4367,
       "detail": "path not found -> lib/log.ts (top-level directory \"lib\" does not exist)",
       "evidence": "lib/log.ts",
       "band": "active"
@@ -4668,7 +4669,16 @@
       "check": "path-missing-always",
       "severity": "degrade",
       "file": "docs/skills.md",
-      "line": 726,
+      "line": 453,
+      "detail": "path not found -> lib/git.ts (top-level directory \"lib\" does not exist)",
+      "evidence": "lib/git.ts",
+      "band": "active"
+    },
+    {
+      "check": "path-missing-always",
+      "severity": "degrade",
+      "file": "docs/skills.md",
+      "line": 738,
       "detail": "path not found -> review/_contract.md (top-level directory \"review\" does not exist)",
       "evidence": "review/_contract.md",
       "band": "active"
@@ -4677,7 +4687,7 @@
       "check": "path-missing-always",
       "severity": "degrade",
       "file": "docs/skills.md",
-      "line": 729,
+      "line": 741,
       "detail": "path not found -> review/_bundles.yaml (top-level directory \"review\" does not exist)",
       "evidence": "review/_bundles.yaml",
       "band": "active"
@@ -4686,7 +4696,7 @@
       "check": "path-missing-always",
       "severity": "degrade",
       "file": "docs/skills.md",
-      "line": 743,
+      "line": 755,
       "detail": "path not found -> review/_catalog-pin.json (top-level directory \"review\" does not exist)",
       "evidence": "review/_catalog-pin.json",
       "band": "active"
@@ -5001,7 +5011,7 @@
       "check": "path-ambiguous-rate",
       "severity": "cosmetic",
       "file": "docs/README.md",
-      "line": 215,
+      "line": 222,
       "detail": "deployment.yaml exists at 2 other location(s); the documented path does not resolve as written",
       "evidence": "deployment.yaml",
       "band": "surface"
@@ -5505,7 +5515,7 @@
       "check": "path-ambiguous-rate",
       "severity": "cosmetic",
       "file": "docs/operations.md",
-      "line": 118,
+      "line": 128,
       "detail": "k8s_reconcile.go exists at 1 other location(s); the documented path does not resolve as written",
       "evidence": "k8s_reconcile.go",
       "band": "active"
@@ -5514,7 +5524,7 @@
       "check": "path-ambiguous-rate",
       "severity": "cosmetic",
       "file": "docs/operations.md",
-      "line": 645,
+      "line": 655,
       "detail": "rerun_test.go exists at 1 other location(s); the documented path does not resolve as written",
       "evidence": "rerun_test.go",
       "band": "active"
@@ -5667,7 +5677,7 @@
       "check": "path-ambiguous-rate",
       "severity": "cosmetic",
       "file": "docs/runner.md",
-      "line": 59,
+      "line": 66,
       "detail": "registry.ts exists at 1 other location(s); the documented path does not resolve as written",
       "evidence": "registry.ts",
       "band": "active"
@@ -5676,7 +5686,7 @@
       "check": "path-ambiguous-rate",
       "severity": "cosmetic",
       "file": "docs/runner.md",
-      "line": 1190,
+      "line": 1202,
       "detail": "bench-findings.ts exists at 1 other location(s); the documented path does not resolve as written",
       "evidence": "bench-findings.ts",
       "band": "active"
@@ -5685,7 +5695,16 @@
       "check": "path-ambiguous-rate",
       "severity": "cosmetic",
       "file": "docs/runner.md",
-      "line": 1551,
+      "line": 1502,
+      "detail": "retro_job.go exists at 1 other location(s); the documented path does not resolve as written",
+      "evidence": "retro_job.go",
+      "band": "active"
+    },
+    {
+      "check": "path-ambiguous-rate",
+      "severity": "cosmetic",
+      "file": "docs/runner.md",
+      "line": 1564,
       "detail": "_contract.md exists at 1 other location(s); the documented path does not resolve as written",
       "evidence": "_contract.md",
       "band": "active"
@@ -5694,7 +5713,7 @@
       "check": "path-ambiguous-rate",
       "severity": "cosmetic",
       "file": "docs/runner.md",
-      "line": 1959,
+      "line": 1972,
       "detail": "jobbuilder.go exists at 1 other location(s); the documented path does not resolve as written",
       "evidence": "jobbuilder.go",
       "band": "active"
@@ -5703,7 +5722,7 @@
       "check": "path-ambiguous-rate",
       "severity": "cosmetic",
       "file": "docs/runner.md",
-      "line": 2056,
+      "line": 2069,
       "detail": "git.ts exists at 1 other location(s); the documented path does not resolve as written",
       "evidence": "git.ts",
       "band": "active"
@@ -5712,7 +5731,7 @@
       "check": "path-ambiguous-rate",
       "severity": "cosmetic",
       "file": "docs/runner.md",
-      "line": 2076,
+      "line": 2089,
       "detail": "diff_scope.ts exists at 1 other location(s); the documented path does not resolve as written",
       "evidence": "diff_scope.ts",
       "band": "active"
@@ -5721,7 +5740,7 @@
       "check": "path-ambiguous-rate",
       "severity": "cosmetic",
       "file": "docs/runner.md",
-      "line": 2088,
+      "line": 2101,
       "detail": "tools.ts exists at 1 other location(s); the documented path does not resolve as written",
       "evidence": "tools.ts",
       "band": "active"
@@ -5730,7 +5749,7 @@
       "check": "path-ambiguous-rate",
       "severity": "cosmetic",
       "file": "docs/runner.md",
-      "line": 2112,
+      "line": 2125,
       "detail": "sandbox.ts exists at 1 other location(s); the documented path does not resolve as written",
       "evidence": "sandbox.ts",
       "band": "active"
@@ -5739,7 +5758,7 @@
       "check": "path-ambiguous-rate",
       "severity": "cosmetic",
       "file": "docs/runner.md",
-      "line": 2299,
+      "line": 2312,
       "detail": "classify.ts exists at 1 other location(s); the documented path does not resolve as written",
       "evidence": "classify.ts",
       "band": "active"
@@ -5748,7 +5767,7 @@
       "check": "path-ambiguous-rate",
       "severity": "cosmetic",
       "file": "docs/runner.md",
-      "line": 2301,
+      "line": 2314,
       "detail": "bundle_assignment.ts exists at 1 other location(s); the documented path does not resolve as written",
       "evidence": "bundle_assignment.ts",
       "band": "active"
@@ -5757,7 +5776,7 @@
       "check": "path-ambiguous-rate",
       "severity": "cosmetic",
       "file": "docs/runner.md",
-      "line": 2304,
+      "line": 2317,
       "detail": "validate.ts exists at 1 other location(s); the documented path does not resolve as written",
       "evidence": "validate.ts",
       "band": "active"
@@ -5766,7 +5785,7 @@
       "check": "path-ambiguous-rate",
       "severity": "cosmetic",
       "file": "docs/runner.md",
-      "line": 2315,
+      "line": 2328,
       "detail": "packet_completeness.ts exists at 1 other location(s); the documented path does not resolve as written",
       "evidence": "packet_completeness.ts",
       "band": "active"
@@ -5775,7 +5794,7 @@
       "check": "path-ambiguous-rate",
       "severity": "cosmetic",
       "file": "docs/runner.md",
-      "line": 2328,
+      "line": 2341,
       "detail": "parser.ts exists at 1 other location(s); the documented path does not resolve as written",
       "evidence": "parser.ts",
       "band": "active"
@@ -5784,7 +5803,7 @@
       "check": "path-ambiguous-rate",
       "severity": "cosmetic",
       "file": "docs/runner.md",
-      "line": 3960,
+      "line": 3973,
       "detail": "prompt_parts.ts exists at 1 other location(s); the documented path does not resolve as written",
       "evidence": "prompt_parts.ts",
       "band": "active"
@@ -5793,7 +5812,7 @@
       "check": "path-ambiguous-rate",
       "severity": "cosmetic",
       "file": "docs/runner.md",
-      "line": 3961,
+      "line": 3974,
       "detail": "slots.ts exists at 1 other location(s); the documented path does not resolve as written",
       "evidence": "slots.ts",
       "band": "active"
@@ -5802,7 +5821,7 @@
       "check": "path-ambiguous-rate",
       "severity": "cosmetic",
       "file": "docs/runner.md",
-      "line": 4196,
+      "line": 4209,
       "detail": "docs/JUDGING_INPUT.md exists at 1 other location(s); the documented path does not resolve as written",
       "evidence": "docs/JUDGING_INPUT.md",
       "band": "active"
@@ -5847,7 +5866,7 @@
       "check": "path-ambiguous-rate",
       "severity": "cosmetic",
       "file": "docs/skills.md",
-      "line": 561,
+      "line": 573,
       "detail": "validate.ts exists at 1 other location(s); the documented path does not resolve as written",
       "evidence": "validate.ts",
       "band": "active"
@@ -5856,7 +5875,7 @@
       "check": "path-ambiguous-rate",
       "severity": "cosmetic",
       "file": "docs/skills.md",
-      "line": 565,
+      "line": 577,
       "detail": "evidence.ts exists at 2 other location(s); the documented path does not resolve as written",
       "evidence": "evidence.ts",
       "band": "active"
@@ -5865,7 +5884,7 @@
       "check": "path-ambiguous-rate",
       "severity": "cosmetic",
       "file": "docs/skills.md",
-      "line": 573,
+      "line": 585,
       "detail": "kill_filter.ts exists at 1 other location(s); the documented path does not resolve as written",
       "evidence": "kill_filter.ts",
       "band": "active"
@@ -5874,7 +5893,7 @@
       "check": "path-ambiguous-rate",
       "severity": "cosmetic",
       "file": "docs/skills.md",
-      "line": 739,
+      "line": 751,
       "detail": "skill_seed.json exists at 1 other location(s); the documented path does not resolve as written",
       "evidence": "skill_seed.json",
       "band": "active"
@@ -5883,7 +5902,7 @@
       "check": "path-ambiguous-rate",
       "severity": "cosmetic",
       "file": "docs/skills.md",
-      "line": 739,
+      "line": 751,
       "detail": "pr_type_experts_seed.json exists at 1 other location(s); the documented path does not resolve as written",
       "evidence": "pr_type_experts_seed.json",
       "band": "active"
@@ -5905,42 +5924,6 @@
       "detail": "github.ts exists at 2 other location(s); the documented path does not resolve as written",
       "evidence": "github.ts",
       "band": "active"
-    },
-    {
-      "check": "entry-reachability",
-      "severity": "degrade",
-      "file": "apps/cli/README.md",
-      "line": null,
-      "detail": "load-bearing document is not reachable from the entry documents",
-      "evidence": null,
-      "band": "surface"
-    },
-    {
-      "check": "entry-reachability",
-      "severity": "degrade",
-      "file": "chart/boop-db/README.md",
-      "line": null,
-      "detail": "load-bearing document is not reachable from the entry documents",
-      "evidence": null,
-      "band": "surface"
-    },
-    {
-      "check": "entry-reachability",
-      "severity": "degrade",
-      "file": "packages/api-client/README.md",
-      "line": null,
-      "detail": "load-bearing document is not reachable from the entry documents",
-      "evidence": null,
-      "band": "surface"
-    },
-    {
-      "check": "entry-reachability",
-      "severity": "degrade",
-      "file": "packages/ui/README.md",
-      "line": null,
-      "detail": "load-bearing document is not reachable from the entry documents",
-      "evidence": null,
-      "band": "surface"
     },
     {
       "check": "command-claim-always",
@@ -5977,24 +5960,6 @@
       "detail": "\"judge\" does not resolve to a script, target, or dependency in this repository",
       "evidence": "npm run judge -- \\",
       "band": "archive"
-    },
-    {
-      "check": "env-required-documented",
-      "severity": "blocker",
-      "file": "apps/runner/src/lib/retro/run.ts",
-      "line": null,
-      "detail": "BOOP_RETRO_RUN_ID is required (0.91) and is named in no document",
-      "evidence": "the work that uses it does not happen without it",
-      "band": "repo"
-    },
-    {
-      "check": "env-required-documented",
-      "severity": "blocker",
-      "file": "apps/receiver/cmd/receiver/main.go",
-      "line": null,
-      "detail": "BOOP_RUNNER_NODE_SELECTOR is required (0.70) and is named in no document",
-      "evidence": "the work that uses it does not happen without it",
-      "band": "repo"
     }
   ],
   "notMeasured": [
@@ -6006,10 +5971,10 @@
   "coverage": {
     "files": 1690,
     "docs": 170,
-    "links": 564,
+    "links": 571,
     "anchors": 90,
-    "pathClaims": 1400,
-    "commands": 2265,
+    "pathClaims": 1401,
+    "commands": 2264,
     "configVars": 198,
     "services": 8,
     "packages": 11,
@@ -6017,9 +5982,9 @@
     "checksTotal": 19,
     "findingsByBand": {
       "always": 0,
-      "repo": 2,
-      "surface": 37,
-      "active": 276,
+      "repo": 0,
+      "surface": 33,
+      "active": 280,
       "archive": 4
     }
   },
@@ -6064,13 +6029,13 @@
         "replacedBy": "agent pilot: P(historical doc loaded per task)"
       }
     ],
-    "weightSensitivityPoints": 2,
+    "weightSensitivityPoints": 1,
     "decisionEvidence": {
       "model": "typesafe/jev-1.14",
       "answeredBy": "model",
       "routedBy": "labelled set",
       "required": 33,
-      "documented": 31,
+      "documented": 33,
       "cost": 0.005907426
     }
   }

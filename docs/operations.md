@@ -89,6 +89,16 @@ overhead has to be under the ceiling in
 the compatibility script (`apps/runner/scripts/gvisor-compat.ts`, BOOP-568) has to
 have run on the node. The flag ships off.
 
+**The node selection the flag needs.** `BOOP_RUNNER_NODE_SELECTOR` in
+the same ConfigMap, as comma-separated `key=value` labels. It is
+required whenever `BOOP_RUNNER_ISOLATION=1`: with the flag on and no
+selector, the receiver refuses to start with `isolation is on but no
+node selection was given: set BOOP_RUNNER_NODE_SELECTOR to the label of
+a node that accepts the runsc shim`. Set it to the label the node
+carries, `boop.qubitquilt.dev/gvisor=true` (see "What a node needs"
+above). With the flag off the value is ignored, so a manifest can carry
+it before the cluster has a node that accepts the shim.
+
 **Turning the flag off, and its retirement criterion.** The flag is a
 switch, not a promise: the credential boundary is the enforcement
 point and the kernel is defence in depth. So the flag goes away when

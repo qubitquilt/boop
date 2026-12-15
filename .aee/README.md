@@ -36,14 +36,11 @@ section names the model that answered.
 `report.md` is the file to read. It opens with the score and the level, then
 names what blocks the next level, then shows the evidence.
 
-At the time of writing, the repository is at **Level 3 (Actionable)**, with a
-static score of 87 and a score of 82 once the decision tier is merged in.
-The difference is one check: the decision tier names the configuration
-variables the code cannot run without and that no document covers, and the
-report says which ones they are.
-
-Four load-bearing documents are unreachable from the entry documents, and
-that is what stands between the repository and Level 4.
+At the time of writing, the repository is at **Level 4 (Complete)**, with a
+score of 94 once the decision tier is merged in. Every load-bearing document
+is reachable from the entry documents, and every configuration variable the
+code cannot run without is documented. The report names any check that
+stops passing.
 
 ## Regenerating the artifacts
 

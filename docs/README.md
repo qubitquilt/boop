@@ -72,10 +72,17 @@ checklist shows completion or the failure block.
 23. **[references/dbos-spike-results.md](./references/dbos-spike-results.md)** — the measured results of the DBOS spike (BOOP-521): one row per check, with the observed value and a PASS or a FAIL.
 24. **[references/2026-11-16-orchestration-plan.md](./references/2026-11-16-orchestration-plan.md)**, **[references/2026-11-16-factory-architecture.md](./references/2026-11-16-factory-architecture.md)** — the working plan with the settled decisions and the spike checks, and the end-state system design they add up to. Planning records, not contracts.
 
-The component READMEs (`apps/receiver/README.md`, `apps/runner/README.md`,
-`apps/k8s/base/runner-config/README.md`) are scoped to that component and stay
-authoritative for component-level details; the docs in this directory are the
-cross-component, end-to-end view.
+The component READMEs are scoped to one component and stay authoritative for
+that component's details; the docs in this directory are the cross-component,
+end-to-end view. Every component that owns a README is linked here:
+
+- [apps/receiver/README.md](../apps/receiver/README.md) — the Go receiver.
+- [apps/runner/README.md](../apps/runner/README.md) — the per-PR review runner.
+- [apps/cli/README.md](../apps/cli/README.md) — the `boop` CLI.
+- [apps/k8s/base/runner-config/README.md](../apps/k8s/base/runner-config/README.md) — the runner config and skill catalog.
+- [chart/boop-db/README.md](../chart/boop-db/README.md) — the in-cluster Postgres chart.
+- [packages/api-client/README.md](../packages/api-client/README.md) — generated API types and typed fetchers.
+- [packages/ui/README.md](../packages/ui/README.md) — shared React primitives and tokens.
 
 Retrospectives for past BoopPr runs live in [`retros/`](./retros/README.md).
 A retro captures what BoopPr saw, what got fixed, what slipped through,
