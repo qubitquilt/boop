@@ -54,7 +54,7 @@ import {
 } from "./learnings.ts";
 import { untrustedDelimiters } from "./prompt_parts.ts";
 import { withStreamSink } from "./streams.ts";
-import { changedLineRanges } from "./git.ts";
+import { changedDiffRegions } from "./git.ts";
 import {
   runContractSurvey as defaultRunContractSurvey,
 } from "./contract_survey.ts";
@@ -770,15 +770,25 @@ export async function surveySubStage(
     state.contractSurveyTelemetry = null;
     return;
   }
-  // The changed line ranges are the runner's answer to "which lines
-  // changed", read from git over the scope's range.
-  const ranges = await changedLineRanges(deps.execFile, repoDir, scope.range);
-  // Fail-soft: changedLineRanges returns an empty map on any git
+  // The changed line ranges and pure deletions / deleted files are
+  // the runner's answer to "which lines changed", read from git over
+  // the scope's range (BOOP-1396).
+  const { ranges, deletions } = await changedDiffRegions(
+    deps.execFile,
+    repoDir,
+    scope.range,
+    (err: unknown) => {
+      deps.errlog("survey", "the changed ranges could not be read", {
+        err: String(err instanceof Error ? err.message : err),
+      });
+    },
+  );
+  // Fail-soft: changedDiffRegions returns empty maps on any git
   // failure, which looks like a diff with no hunks. Log a note when
-  // the map is empty so an operator can tell the two apart: if the
-  // scope lists changed files but ranges are empty, git likely failed
-  // (and the survey's cards will own no ranges).
-  if (ranges.size === 0) {
+  // both maps are empty so an operator can tell the two apart: if the
+  // scope lists changed files but both maps are empty, git likely
+  // failed (and the survey's cards will own no ranges).
+  if (ranges.size === 0 && deletions.size === 0) {
     const hasChangedFiles = scope.changedFiles.length > 0;
     deps.log("survey", "changed line ranges returned empty", {
       hasChangedFiles,
@@ -794,6 +804,7 @@ export async function surveySubStage(
     result = await gen(ctx, deps, {
       changedFiles: scope.changedFiles,
       ranges,
+      deletions,
     });
   } catch (err) {
     // Fail-open: the survey is an enhancement, never a gate. The
@@ -897,9 +908,9 @@ export async function rangePartitionSubStage(
     };
   }
 
-  // The changed line ranges are the runner's, read from git over the
-  // scope the run established.
-  const ranges = await changedLineRanges(
+  // The changed line ranges and deletions are the runner's, read from
+  // git over the scope the run established (BOOP-1396).
+  const { ranges, deletions } = await changedDiffRegions(
     deps.execFile,
     repoDir,
     scope.range,
@@ -909,7 +920,9 @@ export async function rangePartitionSubStage(
       });
     },
   );
-  if (ranges.size === 0) {
+  const hasChangedRanges = [...ranges.values()].some((list) => list.length > 0);
+  const hasDeletions = [...deletions.values()].some((list) => list.length > 0);
+  if (!hasChangedRanges && !hasDeletions) {
     deps.log("range-partition", "no changed ranges; the partition produced no plan", {});
     return {
       ok: false,
@@ -937,7 +950,7 @@ export async function rangePartitionSubStage(
   // value a serialized plan carries.
   const packetCeiling = resolveCeiling(ctx.skillQuota, ctx.skillsTier);
 
-  const result = partitionRanges({ ranges, cards, assignments }, packetCeiling);
+  const result = partitionRanges({ ranges, deletions, cards, assignments }, packetCeiling);
 
   deps.log("range-partition", "range partition complete", {
     packets: result.plan?.packets.length ?? 0,
@@ -1024,15 +1037,26 @@ export async function planSubStage(
   }
   state.plan = result.plan;
   const ownership = result.plan.ownership ?? [];
-  const sameDirectoryRanges = ownership.filter((o) => o.rule === "same-directory").length;
-  const alwaysOnBucketRanges = ownership.filter((o) => o.rule === "always-on-bucket").length;
+  const rangeOwnership = ownership.filter((o) => o.kind === "range");
+  const deletionOwnership = ownership.filter((o) => o.kind === "deletion");
+  const sameDirectoryRanges = rangeOwnership.filter((o) => o.rule === "same-directory").length;
+  const alwaysOnBucketRanges = rangeOwnership.filter((o) => o.rule === "always-on-bucket").length;
+  const sameDirectoryDeletions = deletionOwnership.filter((o) => o.rule === "same-directory").length;
+  const alwaysOnBucketDeletions = deletionOwnership.filter((o) => o.rule === "always-on-bucket").length;
+  const deletedRanges = result.plan.coverage.deletedRanges ?? 0;
+  const assignedDeletedRanges = result.plan.coverage.assignedDeletedRanges ?? 0;
   deps.log("plan", "every changed range belongs to exactly one packet", {
     packets: result.plan.packets.length,
     changed_ranges: result.plan.coverage.changedRanges,
     assigned_ranges: result.plan.coverage.assignedRanges,
+    ...(deletedRanges > 0
+      ? { deleted_ranges: deletedRanges, assigned_deleted_ranges: assignedDeletedRanges }
+      : {}),
     complete: result.plan.coverage.complete,
     ...(sameDirectoryRanges > 0 ? { same_directory_ranges: sameDirectoryRanges } : {}),
     ...(alwaysOnBucketRanges > 0 ? { always_on_bucket_ranges: alwaysOnBucketRanges } : {}),
+    ...(sameDirectoryDeletions > 0 ? { same_directory_deletions: sameDirectoryDeletions } : {}),
+    ...(alwaysOnBucketDeletions > 0 ? { always_on_bucket_deletions: alwaysOnBucketDeletions } : {}),
   });
 }
 

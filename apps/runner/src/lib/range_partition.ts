@@ -42,15 +42,16 @@ import type {
   ContractAssignment,
   ContractCard,
   Packet,
+  PacketDeletion,
   PacketRange,
   Plan,
   PlanResult,
   RangeOwnership,
   RangeOwnershipRule,
 } from "../types.ts";
-import { rangeKey } from "../types.ts";
+import { deletionKey, rangeKey } from "../types.ts";
 import { alwaysOnBundlesForContractKind, bundleSkills } from "./experts/registry.ts";
-import type { ChangedLineRange } from "./git.ts";
+import type { ChangedLineRange, DeletedLineRange } from "./git.ts";
 
 const DOCS_EXTENSIONS = new Set([".md", ".mdx", ".rst", ".txt", ".adoc"]);
 
@@ -82,6 +83,8 @@ function dirOf(filePath: string): string {
 export type PartitionInput = {
   /** The changed line ranges per path, read from git. */
   ranges: Map<string, ChangedLineRange[]>;
+  /** Pure deletions and deleted files per path, read from git (BOOP-1396). */
+  deletions?: Map<string, DeletedLineRange[]>;
   /** The contract cards the survey named. */
   cards: ContractCard[];
   /** The concern-bundle assignment per contract, from #1372. */
@@ -108,6 +111,7 @@ export function partitionRanges(
   packetCeiling: number | null,
 ): PlanResult {
   const { ranges, cards, assignments } = input;
+  const deletions = input.deletions ?? new Map<string, DeletedLineRange[]>();
 
   // The ordered bundle list per card index (BOOP-1394). The
   // assignment's selected bundle comes first so the model's choice is
@@ -176,70 +180,119 @@ export function partitionRanges(
     rule: RangeOwnershipRule;
     owner: string;
   };
+  type AssignedDeletion = {
+    deletion: PacketDeletion;
+    rule: RangeOwnershipRule;
+    owner: string;
+  };
 
-  // Assign every range to exactly one owner (BOOP-1395):
-  //   1. "contract": the first contract card whose `files` include path.
-  //   2. "same-directory": the first card (with an eligible bundle)
-  //      owning another file in the same directory with matching
-  //      docs/code classification.
-  //   3. "always-on-bucket": the always-on concern bundle for the
-  //      file's kind (`documentation` for docs, `maintainability`
-  //      otherwise), when that bundle is eligible in the run's menu.
-  // A range with no card, no sibling, and no eligible always-on bundle
-  // stays unassigned and rejects the plan cleanly.
-  const rangesByCard = new Map<number, AssignedRange[]>();
-  const rangesByFallbackBundle = new Map<string, AssignedRange[]>();
-  const noFallbackKeys = new Set<string>();
-  for (const [filePath, rangeList] of ranges) {
+  const resolvePathOwner = (
+    filePath: string,
+  ):
+    | { kind: "card"; cardIndex: number; rule: "contract" | "same-directory"; owner: string }
+    | { kind: "bucket"; bundle: string; rule: "always-on-bucket"; owner: string }
+    | null => {
     const directOwner = ownerByPath.get(filePath);
     if (directOwner !== undefined) {
-      const list = rangesByCard.get(directOwner) ?? [];
-      const ownerName = cards[directOwner]!.contract;
-      for (const r of rangeList) {
-        list.push({
-          range: { path: filePath, start: r.start, end: r.end },
-          rule: "contract",
-          owner: ownerName,
-        });
-      }
-      rangesByCard.set(directOwner, list);
-      continue;
+      return {
+        kind: "card",
+        cardIndex: directOwner,
+        rule: "contract",
+        owner: cards[directOwner]!.contract,
+      };
     }
-
     const docs = isDocsPath(filePath);
     const siblingOwner = (docs ? dirOwnerDocs : dirOwnerCode).get(dirOf(filePath));
     if (siblingOwner !== undefined) {
-      const list = rangesByCard.get(siblingOwner) ?? [];
-      const ownerName = cards[siblingOwner]!.contract;
-      for (const r of rangeList) {
-        list.push({
-          range: { path: filePath, start: r.start, end: r.end },
-          rule: "same-directory",
-          owner: ownerName,
-        });
-      }
-      rangesByCard.set(siblingOwner, list);
-      continue;
+      return {
+        kind: "card",
+        cardIndex: siblingOwner,
+        rule: "same-directory",
+        owner: cards[siblingOwner]!.contract,
+      };
     }
-
     const fallbackKind = docs ? "docs" : "behavior";
     const fallbackBundle = alwaysOnBundlesForContractKind(fallbackKind).find(
       (b) => bundleSkills(b).length > 0,
     );
     if (fallbackBundle) {
-      const list = rangesByFallbackBundle.get(fallbackBundle) ?? [];
-      for (const r of rangeList) {
-        list.push({
-          range: { path: filePath, start: r.start, end: r.end },
-          rule: "always-on-bucket",
-          owner: fallbackBundle,
-        });
-      }
-      rangesByFallbackBundle.set(fallbackBundle, list);
-    } else {
+      return {
+        kind: "bucket",
+        bundle: fallbackBundle,
+        rule: "always-on-bucket",
+        owner: fallbackBundle,
+      };
+    }
+    return null;
+  };
+
+  // Assign every changed range and every deletion to exactly one owner
+  // (BOOP-1395, BOOP-1396).
+  const rangesByCard = new Map<number, AssignedRange[]>();
+  const rangesByFallbackBundle = new Map<string, AssignedRange[]>();
+  const noFallbackKeys = new Set<string>();
+  const noFallbackDeletionKeys = new Set<string>();
+  for (const [filePath, rangeList] of ranges) {
+    const resolved = resolvePathOwner(filePath);
+    if (!resolved) {
       for (const r of rangeList) {
         noFallbackKeys.add(rangeKey(filePath, r.start, r.end));
       }
+      continue;
+    }
+    if (resolved.kind === "card") {
+      const list = rangesByCard.get(resolved.cardIndex) ?? [];
+      for (const r of rangeList) {
+        list.push({
+          range: { path: filePath, start: r.start, end: r.end },
+          rule: resolved.rule,
+          owner: resolved.owner,
+        });
+      }
+      rangesByCard.set(resolved.cardIndex, list);
+    } else {
+      const list = rangesByFallbackBundle.get(resolved.bundle) ?? [];
+      for (const r of rangeList) {
+        list.push({
+          range: { path: filePath, start: r.start, end: r.end },
+          rule: resolved.rule,
+          owner: resolved.owner,
+        });
+      }
+      rangesByFallbackBundle.set(resolved.bundle, list);
+    }
+  }
+
+  const deletionsByCard = new Map<number, AssignedDeletion[]>();
+  const deletionsByFallbackBundle = new Map<string, AssignedDeletion[]>();
+  for (const [filePath, delList] of deletions) {
+    const resolved = resolvePathOwner(filePath);
+    if (!resolved) {
+      for (const d of delList) {
+        noFallbackDeletionKeys.add(deletionKey(filePath, d.oldStart, d.oldEnd));
+      }
+      continue;
+    }
+    if (resolved.kind === "card") {
+      const list = deletionsByCard.get(resolved.cardIndex) ?? [];
+      for (const d of delList) {
+        list.push({
+          deletion: { path: filePath, ...d },
+          rule: resolved.rule,
+          owner: resolved.owner,
+        });
+      }
+      deletionsByCard.set(resolved.cardIndex, list);
+    } else {
+      const list = deletionsByFallbackBundle.get(resolved.bundle) ?? [];
+      for (const d of delList) {
+        list.push({
+          deletion: { path: filePath, ...d },
+          rule: resolved.rule,
+          owner: resolved.owner,
+        });
+      }
+      deletionsByFallbackBundle.set(resolved.bundle, list);
     }
   }
 
@@ -278,9 +331,11 @@ export function partitionRanges(
     }
     const packetRanges: PacketRange[] = [];
     const packetOwned: AssignedRange[] = [];
+    const packetDeletions: PacketDeletion[] = [];
+    const packetOwnedDeletions: AssignedDeletion[] = [];
     const contracts: string[] = [];
     const packetBundles: string[] = [bundle];
-    let hasRanges = false;
+    let hasWork = false;
     for (const ci of indices) {
       contracts.push(cards[ci]!.contract);
       for (const b of bundlesByCard.get(ci) ?? []) {
@@ -288,20 +343,29 @@ export function partitionRanges(
       }
       const list = rangesByCard.get(ci);
       if (list && list.length > 0) {
-        hasRanges = true;
+        hasWork = true;
         for (const item of list) {
           packetRanges.push(item.range);
           packetOwned.push(item);
         }
       }
+      const delList = deletionsByCard.get(ci);
+      if (delList && delList.length > 0) {
+        hasWork = true;
+        for (const item of delList) {
+          packetDeletions.push(item.deletion);
+          packetOwnedDeletions.push(item);
+        }
+      }
     }
-    if (!hasRanges) continue;
+    if (!hasWork) continue;
     const assignedIndex = packetIndex++;
     const packet: Packet = {
       index: assignedIndex,
       bundles: packetBundles,
       contracts,
       ranges: packetRanges,
+      ...(packetDeletions.length > 0 ? { deletions: packetDeletions } : {}),
     };
     packetByPrimary.set(bundle, packet);
     packets.push(packet);
@@ -313,66 +377,92 @@ export function partitionRanges(
         packet: assignedIndex,
         rule: item.rule,
         owner: item.owner,
+        kind: "range",
+      });
+    }
+    for (const item of packetOwnedDeletions) {
+      ownership.push({
+        path: item.deletion.path,
+        start: item.deletion.oldStart,
+        end: item.deletion.oldEnd,
+        packet: assignedIndex,
+        rule: item.rule,
+        owner: item.owner,
+        kind: "deletion",
       });
     }
   }
 
-  // Merge or append always-on-bucket ranges (BOOP-1395). When an
-  // existing packet already has that primary bundle, the unowned
-  // ranges join it rather than spending an extra packet against the
-  // tier ceiling; otherwise a residual packet is added for that
-  // bundle.
-  for (const [bundle, items] of rangesByFallbackBundle) {
-    if (items.length === 0) continue;
-    const existingPacket = packetByPrimary.get(bundle);
-    if (existingPacket !== undefined) {
-      for (const item of items) {
-        existingPacket.ranges.push(item.range);
-        ownership.push({
-          path: item.range.path,
-          start: item.range.start,
-          end: item.range.end,
-          packet: existingPacket.index,
-          rule: item.rule,
-          owner: item.owner,
-        });
-      }
-    } else {
+  // Merge or append always-on-bucket ranges and deletions (BOOP-1395,
+  // BOOP-1396). When an existing packet already has that primary
+  // bundle, the unowned ranges/deletions join it rather than spending
+  // an extra packet against the tier ceiling; otherwise a residual
+  // packet is added for that bundle.
+  const fallbackBundles = new Set<string>([
+    ...rangesByFallbackBundle.keys(),
+    ...deletionsByFallbackBundle.keys(),
+  ]);
+  for (const bundle of fallbackBundles) {
+    const rangeItems = rangesByFallbackBundle.get(bundle) ?? [];
+    const delItems = deletionsByFallbackBundle.get(bundle) ?? [];
+    if (rangeItems.length === 0 && delItems.length === 0) continue;
+    let target = packetByPrimary.get(bundle);
+    if (target === undefined) {
       const assignedIndex = packetIndex++;
-      const packet: Packet = {
+      target = {
         index: assignedIndex,
         bundles: [bundle],
         contracts: [],
-        ranges: items.map((item) => item.range),
+        ranges: [],
       };
-      packetByPrimary.set(bundle, packet);
-      packets.push(packet);
-      for (const item of items) {
+      packetByPrimary.set(bundle, target);
+      packets.push(target);
+    }
+    for (const item of rangeItems) {
+      target.ranges.push(item.range);
+      ownership.push({
+        path: item.range.path,
+        start: item.range.start,
+        end: item.range.end,
+        packet: target.index,
+        rule: item.rule,
+        owner: item.owner,
+        kind: "range",
+      });
+    }
+    if (delItems.length > 0) {
+      target.deletions = target.deletions ?? [];
+      for (const item of delItems) {
+        target.deletions.push(item.deletion);
         ownership.push({
-          path: item.range.path,
-          start: item.range.start,
-          end: item.range.end,
-          packet: assignedIndex,
+          path: item.deletion.path,
+          start: item.deletion.oldStart,
+          end: item.deletion.oldEnd,
+          packet: target.index,
           rule: item.rule,
           owner: item.owner,
+          kind: "deletion",
         });
       }
     }
   }
 
-  // The coverage report: set equality over the changed ranges.
-  //
-  // The sets are built from the ranges' keys, so a range that
-  // appears twice in the changed set counts once — the coverage
-  // claim is about the ranges, not about the entries. A range
-  // assigned to two packets would inflate the assigned count
-  // without covering a new range, so the assignment map catches it.
+  // The coverage report: set equality over the WHOLE change set —
+  // changed ranges and deleted lines reported separately (BOOP-1396).
   const changedKeys = new Set<string>();
-  for (const [path, rangeList] of ranges) {
-    for (const r of rangeList) changedKeys.add(rangeKey(path, r.start, r.end));
+  for (const [filePath, rangeList] of ranges) {
+    for (const r of rangeList) changedKeys.add(rangeKey(filePath, r.start, r.end));
+  }
+  const deletedKeys = new Set<string>();
+  for (const [filePath, delList] of deletions) {
+    for (const d of delList) {
+      deletedKeys.add(deletionKey(filePath, d.oldStart, d.oldEnd));
+    }
   }
   const assignedKeys = new Set<string>();
   const assignedTo = new Map<string, number>();
+  const assignedDeletedKeys = new Set<string>();
+  const assignedDeletedTo = new Map<string, number>();
   let doubleAssigned = 0;
   for (const p of packets) {
     for (const r of p.ranges) {
@@ -384,20 +474,29 @@ export function partitionRanges(
         assignedTo.set(key, p.index);
       }
     }
+    for (const d of p.deletions ?? []) {
+      const key = deletionKey(d.path, d.oldStart, d.oldEnd);
+      assignedDeletedKeys.add(key);
+      if (assignedDeletedTo.has(key)) {
+        doubleAssigned++;
+      } else {
+        assignedDeletedTo.set(key, p.index);
+      }
+    }
   }
 
   const changed = changedKeys.size;
   const assigned = assignedKeys.size;
-  // Every changed range is in exactly one packet: the assigned set
-  // covers the changed set, and no range was handed to two packets.
-  const complete = assigned === changed && doubleAssigned === 0;
-  const unassigned = changed - assigned;
+  const deleted = deletedKeys.size;
+  const assignedDeleted = assignedDeletedKeys.size;
+  // Every changed range and every deletion is in exactly one packet:
+  // set equality over the whole change set with no duplicates.
+  const complete =
+    assigned === changed &&
+    assignedDeleted === deleted &&
+    doubleAssigned === 0;
+  const unassigned = (changed - assigned) + (deleted - assignedDeleted);
 
-  // A run with no ceiling cannot exceed one, and says so the same way
-  // a bounded plan does: `ceilingExceeded` is false, not "unknown".
-  // `ceiling` stays null rather than Infinity, which would serialize
-  // back to null and make an in-process reader and a serialized reader
-  // disagree.
   const ceilingExceeded = packetCeiling !== null && packets.length > packetCeiling;
 
   const plan: Plan = {
@@ -405,6 +504,8 @@ export function partitionRanges(
     coverage: {
       changedRanges: changed,
       assignedRanges: assigned,
+      deletedRanges: deleted,
+      assignedDeletedRanges: assignedDeleted,
       complete,
     },
     ownership,
@@ -413,7 +514,7 @@ export function partitionRanges(
   };
 
   if (!complete) {
-    // Distinguish the three causes an unassigned range can have:
+    // Distinguish the three causes an unassigned range or deletion can have:
     //   1. The owning card resolved no runnable concern bundle
     //      (`emptyBundleUnassigned`).
     //   2. No card or sibling owned the path and no always-on fallback
@@ -432,11 +533,25 @@ export function partitionRanges(
           }
         }
       }
+      const countedEmptyDels = new Set<string>();
+      for (const [ci, cardDels] of deletionsByCard) {
+        if (!emptyBundleCards.has(ci)) continue;
+        for (const item of cardDels) {
+          const key = deletionKey(item.deletion.path, item.deletion.oldStart, item.deletion.oldEnd);
+          if (!assignedDeletedKeys.has(key) && !countedEmptyDels.has(key)) {
+            countedEmptyDels.add(key);
+            emptyBundleUnassigned++;
+          }
+        }
+      }
     }
 
     let noFallbackBundleUnassigned = 0;
     for (const key of noFallbackKeys) {
       if (!assignedKeys.has(key)) noFallbackBundleUnassigned++;
+    }
+    for (const key of noFallbackDeletionKeys) {
+      if (!assignedDeletedKeys.has(key)) noFallbackBundleUnassigned++;
     }
 
     const otherUnassigned = Math.max(

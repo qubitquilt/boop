@@ -19,7 +19,15 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { assertSafeRef, assertSafeSha } from "./security.ts";
 import { lfsPathsFromDiff, pullLfsPaths, pullLfsAll } from "./lfs.ts";
 import { stripTrailingChars } from "./strings.ts";
-import type { Ctx, CleanupRegistry, Deps, FsLike, ExecFileLike, ReviewDeltaStatus } from "../types.ts";
+import type {
+  Ctx,
+  CleanupRegistry,
+  Deps,
+  FsLike,
+  ExecFileLike,
+  PacketDeletion,
+  ReviewDeltaStatus,
+} from "../types.ts";
 
 export function createCleanupRegistry(opts: { errlog: (stage: string, msg: string, extra?: Record<string, unknown>) => void }): CleanupRegistry {
   const actions: Array<() => Promise<void> | void> = [];
@@ -632,6 +640,127 @@ export function postProcessRangeDiff(raw: string): string {
 // ChangedLineRange is one new-side line range the review touches.
 export type ChangedLineRange = { start: number; end: number };
 
+// DeletedLineRange is one pure-deletion hunk or deleted-file range (BOOP-1396).
+// Line numbers are old-side line coordinates from `git diff --unified=0`.
+export type DeletedLineRange = Omit<PacketDeletion, "path">;
+
+// ChangedDiffRegions separates new-side changed ranges from pure deletions
+// and deleted files (BOOP-1396) so the plan covers the whole change set.
+export type ChangedDiffRegions = {
+  ranges: Map<string, ChangedLineRange[]>;
+  deletions: Map<string, DeletedLineRange[]>;
+};
+
+/**
+ * parseChangedDiffRegions parses `git diff --unified=0` output into
+ * new-side changed line ranges and old-side pure-deletion / deleted-file
+ * ranges (BOOP-1396).
+ */
+export function parseChangedDiffRegions(stdout: string): ChangedDiffRegions {
+  const ranges = new Map<string, ChangedLineRange[]>();
+  const deletions = new Map<string, DeletedLineRange[]>();
+
+  let oldPath: string | null = null;
+  let newPath: string | null = null;
+  let isDeletedFile = false;
+
+  // @@ -oldStart[,oldCount] +newStart[,newCount] @@
+  const hunk = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
+  const oldHeader = /^--- a\/(.+)$/;
+  const newHeader = /^\+\+\+ b\/(.+)$/;
+
+  for (const line of stdout.split("\n")) {
+    if (line.startsWith("diff --git ")) {
+      oldPath = null;
+      newPath = null;
+      isDeletedFile = false;
+      continue;
+    }
+    if (line === "--- /dev/null") {
+      oldPath = null;
+      continue;
+    }
+    const oldMatch = oldHeader.exec(line);
+    if (oldMatch) {
+      oldPath = normalizeRepoPath(oldMatch[1]!);
+      continue;
+    }
+    if (line === "+++ /dev/null") {
+      newPath = null;
+      isDeletedFile = true;
+      continue;
+    }
+    const newMatch = newHeader.exec(line);
+    if (newMatch) {
+      newPath = normalizeRepoPath(newMatch[1]!);
+      isDeletedFile = false;
+      if (!ranges.has(newPath)) ranges.set(newPath, []);
+      continue;
+    }
+    const m = hunk.exec(line);
+    if (!m) continue;
+    const oldStart = Number.parseInt(m[1]!, 10);
+    const oldCount = m[2] === undefined ? 1 : Number.parseInt(m[2], 10);
+    const newStart = Number.parseInt(m[3]!, 10);
+    const newCount = m[4] === undefined ? 1 : Number.parseInt(m[4], 10);
+
+    if (newPath !== null && !isDeletedFile && newCount > 0) {
+      ranges.get(newPath)!.push({ start: newStart, end: newStart + newCount - 1 });
+      continue;
+    }
+    const isPureDeletionHunk = (isDeletedFile || newCount === 0) && oldCount > 0;
+    if (isPureDeletionHunk) {
+      const delPath = isDeletedFile ? oldPath : newPath;
+      if (!delPath) continue;
+      const list = deletions.get(delPath) ?? [];
+      list.push({
+        oldStart,
+        oldEnd: oldStart + oldCount - 1,
+        deletedFile: isDeletedFile,
+      });
+      deletions.set(delPath, list);
+    }
+  }
+  return { ranges, deletions };
+}
+
+/**
+ * changedDiffRegions returns both new-side changed line ranges and
+ * old-side pure-deletion / deleted-file ranges per path (BOOP-1396).
+ *
+ * Fail-soft: empty maps on any git failure, reporting via `onError`
+ * when given.
+ */
+export async function changedDiffRegions(
+  execFile: ExecFileLike,
+  repoDir: string,
+  range: string,
+  onError?: (err: unknown) => void,
+): Promise<ChangedDiffRegions> {
+  let stdout: string;
+  try {
+    const res = await execFile(
+      "git",
+      ["-c", "core.quotePath=false", "diff", "--unified=0", range],
+      {
+        cwd: repoDir,
+        timeout: 20_000,
+        maxBuffer: 4 << 20,
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+    if (typeof res?.exitCode === "number" && res.exitCode !== 0) {
+      onError?.(new Error(`git diff exited with code ${res.exitCode}`));
+      return { ranges: new Map(), deletions: new Map() };
+    }
+    stdout = String(res?.stdout ?? "");
+  } catch (err) {
+    onError?.(err);
+    return { ranges: new Map(), deletions: new Map() };
+  }
+  return parseChangedDiffRegions(stdout);
+}
+
 /**
  * changedLineRanges returns the new-side line ranges the review
  * touches, per path.
@@ -660,54 +789,8 @@ export async function changedLineRanges(
   range: string,
   onError?: (err: unknown) => void,
 ): Promise<Map<string, ChangedLineRange[]>> {
-  const out = new Map<string, ChangedLineRange[]>();
-  let stdout: string;
-  try {
-    const res = await execFile(
-      "git",
-      ["-c", "core.quotePath=false", "diff", "--unified=0", range],
-      {
-        cwd: repoDir,
-        timeout: 20_000,
-        maxBuffer: 4 << 20,
-        stdio: ["ignore", "pipe", "pipe"],
-      },
-    );
-    if (typeof res?.exitCode === "number" && res.exitCode !== 0) {
-      onError?.(new Error(`git diff exited with code ${res.exitCode}`));
-      return out;
-    }
-    stdout = String(res?.stdout ?? "");
-  } catch (err) {
-    onError?.(err);
-    return out;
-  }
-  // The path the hunks below this point belong to. A diff names
-  // the file once, in the +++ header, and the hunk headers that
-  // follow describe line numbers within it.
-  let currentPath: string | null = null;
-  // @@ -old,oldCount +new,newCount @@
-  const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/;
-  const fileHeader = /^\+\+\+ b\/(.+)$/;
-  for (const line of stdout.split("\n")) {
-    const header = fileHeader.exec(line);
-    if (header) {
-      currentPath = normalizeRepoPath(header[1]!);
-      if (!out.has(currentPath)) out.set(currentPath, []);
-      continue;
-    }
-    if (!currentPath) continue;
-    const m = hunk.exec(line);
-    if (!m) continue;
-    const start = Number.parseInt(m[1]!, 10);
-    if (Number.isNaN(start)) continue;
-    // A zero count means the hunk is a pure deletion; the new side
-    // has no lines there, so there is nothing to touch.
-    const count = m[2] === undefined ? 1 : Number.parseInt(m[2], 10);
-    if (!Number.isFinite(count) || count <= 0) continue;
-    out.get(currentPath)!.push({ start, end: start + count - 1 });
-  }
-  return out;
+  const { ranges } = await changedDiffRegions(execFile, repoDir, range, onError);
+  return ranges;
 }
 
 /**

@@ -942,3 +942,63 @@ test("BOOP-1394: unknown finding bundle logs a warning and falls back to the pri
   assert.equal(unknownEvents[0]!.fields["raw_bundle"], "failure | maintainability");
   assert.equal(unknownEvents[0]!.fields["fallback"], "failure");
 });
+
+test("BOOP-1396: a deletion-only packet renders deletion scope and forwards deletionScope to git_diff", async () => {
+  const deletionPacket: Packet = {
+    index: 0,
+    bundles: ["failure"],
+    contracts: ["legacy teardown"],
+    ranges: [],
+    deletions: [
+      { path: "src/legacy.ts", oldStart: 1, oldEnd: 10, deletedFile: true },
+    ],
+  };
+  const deletionCard: ContractCard = {
+    ...DISPATCH_CARD,
+    contract: "legacy teardown",
+    files: ["src/legacy.ts"],
+  };
+  const deletionDiff = [
+    "diff --git a/src/legacy.ts b/src/legacy.ts",
+    "deleted file mode 100644",
+    "--- a/src/legacy.ts",
+    "+++ /dev/null",
+    "@@ -1,10 +0,0 @@",
+    "-removed legacy body",
+    "diff --git a/src/other.ts b/src/other.ts",
+    "--- a/src/other.ts",
+    "+++ b/src/other.ts",
+    "@@ -1,2 +1,2 @@",
+    "-old other",
+    "+new other",
+  ].join("\n");
+  const { calls, fn } = answeringCallOpenRouter(() =>
+    JSON.stringify({
+      verdict: "clear",
+      ranges_read: [],
+      findings: [],
+      unverified: [],
+      non_issues: [],
+    }),
+  );
+  const { fn: execFileFn } = diffExecFile(deletionDiff);
+  const deps = makeDeps(fn, { execFile: execFileFn as Deps["execFile"] });
+  const result = await dispatchPackets(
+    baseCtx as unknown as Ctx,
+    deps,
+    { ...PLAN, packets: [deletionPacket] },
+    [deletionCard],
+  );
+
+  assert.equal(result.packets.length, 1);
+  const promptUser = calls[0]!.prompt;
+  assert.match(promptUser, /Deleted lines you own \(old-side line numbers\):/);
+  assert.match(promptUser, /`src\/legacy\.ts` \(deleted file, old lines 1-10\)/);
+  assert.doesNotMatch(promptUser, /this packet owns no changed range/);
+
+  const gitDiff = toolNamed(calls[0]!.opts.tools, "git_diff");
+  const diffOut = (await gitDiff.execute({})) as GitDiffResult;
+  assert.equal(diffOut.error, null);
+  assert.ok(diffOut.diff.includes("removed legacy body"), diffOut.diff);
+  assert.ok(!diffOut.diff.includes("new other"), diffOut.diff);
+});

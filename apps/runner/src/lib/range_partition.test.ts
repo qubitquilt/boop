@@ -957,3 +957,105 @@ test("BOOP-1395: residual packets still respect the tier packet ceiling", () => 
   assert.equal(result.plan!.coverage.complete, true);
   assert.equal(result.plan!.packets.length, 2);
 });
+
+test("BOOP-1396: deleted files and pure deletions are covered and reported separately from changed ranges", async () => {
+  const deletions = new Map([
+    ["src/api/mod.ts", [{ oldStart: 15, oldEnd: 18, deletedFile: false }]],
+    ["src/legacy/gone.ts", [{ oldStart: 1, oldEnd: 42, deletedFile: true }]],
+  ]);
+  const result = partitionRanges(
+    {
+      ranges: ranges([["src/api/mod.ts", [{ start: 1, end: 5 }]]]),
+      deletions,
+      cards: [card("apiMod", "api", ["src/api/mod.ts"])],
+      assignments: [
+        {
+          contract: "apiMod",
+          kind: "api",
+          bundles: ["failure", "maintainability"],
+          selected: "failure",
+          degraded: false,
+        },
+      ],
+    },
+    8,
+  );
+
+  assert.equal(result.ok, true, result.reason);
+  const plan = result.plan!;
+  assert.equal(plan.coverage.changedRanges, 1);
+  assert.equal(plan.coverage.assignedRanges, 1);
+  assert.equal(plan.coverage.deletedRanges, 2);
+  assert.equal(plan.coverage.assignedDeletedRanges, 2);
+  assert.equal(plan.coverage.complete, true);
+  assert.equal(
+    plan.ownership!.length,
+    plan.coverage.assignedRanges + (plan.coverage.assignedDeletedRanges ?? 0),
+    "ownership ledger matches total assigned ranges plus deletions",
+  );
+  assert.equal(plan.ownership!.filter((o) => o.kind === "range").length, 1);
+  assert.equal(plan.ownership!.filter((o) => o.kind === "deletion").length, 2);
+
+  // mod.ts deletion joins apiMod's failure packet; legacy/gone.ts routes to maintainability.
+  assert.equal(plan.packets.length, 2);
+  assert.deepEqual(plan.packets[0]!.deletions, [
+    { path: "src/api/mod.ts", oldStart: 15, oldEnd: 18, deletedFile: false },
+  ]);
+  assert.deepEqual(plan.packets[1]!.bundles, ["maintainability"]);
+  assert.deepEqual(plan.packets[1]!.deletions, [
+    { path: "src/legacy/gone.ts", oldStart: 1, oldEnd: 42, deletedFile: true },
+  ]);
+
+  // A pure-deletion-only diff still builds a complete plan through the stage.
+  const deletedOnlyDiff = [
+    "diff --git a/src/gone.ts b/src/gone.ts",
+    "deleted file mode 100644",
+    "--- a/src/gone.ts",
+    "+++ /dev/null",
+    "@@ -1,10 +0,0 @@",
+    "-removed",
+    "",
+  ].join("\n");
+  const { deps } = makeDeps(deletedOnlyDiff);
+  const ctx = {
+    repoDir: "/repo",
+    scope: { range: "base...head", changedFiles: ["src/gone.ts"], crossChecked: false },
+  } as unknown as Ctx;
+  const stageResult = await rangePartitionSubStage(ctx, deps, {}, {
+    contractCards: [card("gone", "api", ["src/gone.ts"])],
+    contractAssignments: [assignment("gone", "api", ["failure", "maintainability"])],
+  });
+  assert.equal(stageResult.ok, true, stageResult.reason);
+  assert.equal(stageResult.plan?.coverage.changedRanges, 0);
+  assert.equal(stageResult.plan?.coverage.deletedRanges, 1);
+  assert.equal(stageResult.plan?.coverage.assignedDeletedRanges, 1);
+  assert.equal(stageResult.plan?.coverage.complete, true);
+});
+
+test("BOOP-1396: an unassigned deletion fails set-equality coverage over the whole change set", () => {
+  configureResolvedBundles(
+    JSON.stringify({
+      tenant_id: "acme",
+      plan: "solo",
+      quota: 3,
+      bundles: [{ name: "failure", eligible_skills: ["silent-fallbacks"] }],
+    }),
+  );
+  const result = partitionRanges(
+    {
+      ranges: ranges([["src/a.ts", [{ start: 1, end: 5 }]]]),
+      deletions: new Map([
+        ["other/gone.ts", [{ oldStart: 1, oldEnd: 10, deletedFile: true }]],
+      ]),
+      cards: [card("a", "api", ["src/a.ts"])],
+      assignments: [assignment("a", "api", ["failure"])],
+    },
+    8,
+  );
+  assert.equal(result.ok, false);
+  assert.equal(result.plan!.coverage.changedRanges, 1);
+  assert.equal(result.plan!.coverage.assignedRanges, 1);
+  assert.equal(result.plan!.coverage.deletedRanges, 1);
+  assert.equal(result.plan!.coverage.assignedDeletedRanges, 0);
+  assert.equal(result.plan!.coverage.complete, false);
+});

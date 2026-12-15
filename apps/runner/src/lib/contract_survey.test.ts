@@ -495,6 +495,39 @@ test("a card that owns no changed range is dropped", async () => {
   assert.match(result.rejected[0]!.reason, /owns no changed range/);
 });
 
+test("BOOP-1396: a card that owns only a deleted file survives the survey guard", async () => {
+  const deletedOnlyReply = JSON.stringify({
+    contracts: [
+      {
+        contract: "legacy session teardown",
+        kind: "api",
+        files: ["apps/runner/src/lib/legacy.ts"],
+        callers: [],
+        workflow: "session cleanup",
+        change: "removed legacy session teardown helper",
+      },
+    ],
+  });
+  const { fn } = recordingCallOpenRouter([{ text: deletedOnlyReply }]);
+  const result = await runContractSurvey(
+    baseCtx as unknown as Ctx,
+    makeDeps(fn, { withTools: true }) as unknown as Deps,
+    {
+      changedFiles: ["apps/runner/src/lib/legacy.ts"],
+      ranges: new Map([["apps/runner/src/lib/legacy.ts", []]]),
+      deletions: new Map([
+        [
+          "apps/runner/src/lib/legacy.ts",
+          [{ oldStart: 1, oldEnd: 20, deletedFile: true }],
+        ],
+      ]),
+    },
+  );
+  assert.equal(result.rejected.length, 0);
+  assert.equal(result.cards.length, 1);
+  assert.equal(result.cards[0]!.contract, "legacy session teardown");
+});
+
 test("an echoed example is dropped, and the answer beside it survives", async () => {
   const reply = [
     "```json",

@@ -29,6 +29,8 @@ import { fileURLToPath } from "node:url";
 
 import {
   buildAgentTools,
+  filterDiffToRanges,
+  normalizeRangeScope,
   toolsAvailable,
   _INTERNAL,
   _FIXER_SURFACE,
@@ -1831,6 +1833,47 @@ test("changedLineRanges output feeds the scoped git_diff tool (BOOP-1374)", asyn
   assert.ok(out.diff.includes("+++ b/src/a.ts"), out.diff);
   assert.ok(out.diff.includes("+++ b/src/b.ts"), out.diff);
   assert.equal(out.error, null);
+});
+
+test("BOOP-1396: filterDiffToRanges keeps owned deleted files and excludes unowned ones", () => {
+  const diff = [
+    "diff --git a/src/owned-gone.ts b/src/owned-gone.ts",
+    "deleted file mode 100644",
+    "--- a/src/owned-gone.ts",
+    "+++ /dev/null",
+    "@@ -1,3 +0,0 @@",
+    "-owned deleted line",
+    "diff --git a/src/other-gone.ts b/src/other-gone.ts",
+    "deleted file mode 100644",
+    "--- a/src/other-gone.ts",
+    "+++ /dev/null",
+    "@@ -1,3 +0,0 @@",
+    "-other deleted line",
+  ].join("\n");
+  const scope = normalizeRangeScope(
+    [],
+    [{ path: "src/owned-gone.ts", oldStart: 1, oldEnd: 3, deletedFile: true }],
+  );
+  assert.ok(scope);
+  const filtered = filterDiffToRanges(diff, scope!);
+  assert.ok(filtered.includes("owned deleted line"), filtered);
+  assert.ok(!filtered.includes("other deleted line"), filtered);
+});
+
+test("BOOP-1396: normalizeRangeScope preserves literal a/ repository paths", () => {
+  const diff = [
+    "diff --git a/a/foo.ts b/a/foo.ts",
+    "--- a/a/foo.ts",
+    "+++ b/a/foo.ts",
+    "@@ -1,2 +1,2 @@",
+    "-old a-dir line",
+    "+new a-dir line",
+  ].join("\n");
+  const scope = normalizeRangeScope([{ path: "a/foo.ts", start: 1, end: 2 }]);
+  assert.ok(scope);
+  assert.equal(scope!.has("a/foo.ts"), true);
+  const filtered = filterDiffToRanges(diff, scope!);
+  assert.ok(filtered.includes("new a-dir line"), filtered);
 });
 
 // --- BOOP-320: the verification script guard -------------------------------

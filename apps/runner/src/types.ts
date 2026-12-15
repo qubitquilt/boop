@@ -131,6 +131,33 @@ export type ContractAssignment = {
 export type PacketRange = ContractRange;
 
 /**
+ * PacketDeletion is one pure deletion hunk or deleted file a packet
+ * owns (BOOP-1396).
+ *
+ * The line numbers are the old-side numbers git reports for a hunk
+ * with zero new-side lines (including a deleted file whose `+++` side
+ * is `/dev/null`). Tracked separately from `PacketRange` so new-side
+ * ranges and deleted lines never collide.
+ */
+export type PacketDeletion = {
+  path: string;
+  oldStart: number;
+  oldEnd: number;
+  deletedFile: boolean;
+};
+
+/**
+ * deletionKey is the canonical identity of one deleted range (BOOP-1396).
+ */
+export function deletionKey(
+  path: string,
+  oldStart: number,
+  oldEnd: number,
+): string {
+  return `${path}:-${oldStart}-${oldEnd}`;
+}
+
+/**
  * Packet is one unit of review work: the contracts reviewed under the
  * concern bundles assigned to them, owning a set of changed ranges.
  *
@@ -150,22 +177,27 @@ export type Packet = {
   contracts: string[];
   /** The changed line ranges the packet owns. */
   ranges: PacketRange[];
+  /** Pure deletions and deleted files the packet owns, reported separately from ranges (BOOP-1396). */
+  deletions?: PacketDeletion[];
 };
 
 /**
  * PlanCoverage is the plan's coverage report: set equality over the
- * changed ranges. The set of ranges assigned to packets equals the set
- * of changed ranges, or the plan is rejected.
+ * whole change set (changed ranges and deleted lines, BOOP-1396).
  */
 export type PlanCoverage = {
   /** The changed ranges the plan was given. */
   changedRanges: number;
   /** The ranges assigned to packets. */
   assignedRanges: number;
+  /** The pure-deletion hunks and deleted files the plan was given (BOOP-1396). */
+  deletedRanges?: number;
+  /** The deletion hunks assigned to packets (BOOP-1396). */
+  assignedDeletedRanges?: number;
   /**
-   * True when the two sets are equal and no range is assigned to more
-   * than one packet. A consumer that re-derives `complete` from the
-   * two counts alone would miss a duplicate assignment.
+   * True when every changed range and every deletion is assigned to
+   * exactly one packet with no duplicates. A consumer that re-derives
+   * `complete` from counts alone would miss a duplicate assignment.
    */
   complete: boolean;
 };
@@ -203,8 +235,10 @@ export type RangeOwnership =
       end: number;
       packet: number;
       rule: "contract" | "same-directory";
-      /** Name of the contract card that owns this range. */
+      /** Name of the contract card that owns this range or deletion. */
       owner: string;
+      /** "range" for new-side changed ranges, "deletion" for pure deletions/deleted files (BOOP-1396). */
+      kind: "range" | "deletion";
     }
   | {
       path: string;
@@ -212,8 +246,10 @@ export type RangeOwnership =
       end: number;
       packet: number;
       rule: "always-on-bucket";
-      /** Name of the always-on concern bundle that owns this range. */
+      /** Name of the always-on concern bundle that owns this range or deletion. */
       owner: string;
+      /** "range" for new-side changed ranges, "deletion" for pure deletions/deleted files (BOOP-1396). */
+      kind: "range" | "deletion";
     };
 
 /**
@@ -529,6 +565,8 @@ export type FollowUpPacket = {
   contracts: string[];
   /** The changed ranges the follow-up reads. */
   ranges: PacketRange[];
+  /** Pure deletions and deleted files the follow-up reads, when the source packet owns deletions (BOOP-1396). */
+  deletions?: PacketDeletion[];
   /**
    * How many packets raised this same concern. Two packets that
    * touched the same contract can ask the same question; they share

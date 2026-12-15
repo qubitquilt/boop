@@ -41,7 +41,7 @@ import {
   CONTRACT_KINDS,
   type ContractKind,
 } from "./experts/bundle_index.gen.ts";
-import type { ChangedLineRange } from "./git.ts";
+import type { ChangedLineRange, DeletedLineRange } from "./git.ts";
 import type {
   ChangedPathIndex,
 } from "./walkthrough_verify.ts";
@@ -73,6 +73,8 @@ export type SurveyInput = {
   changedFiles: readonly string[];
   /** The changed line ranges per path, read from git. */
   ranges: Map<string, ChangedLineRange[]>;
+  /** Pure deletions and deleted files per path, read from git (BOOP-1396). */
+  deletions?: Map<string, DeletedLineRange[]>;
 };
 
 /** One card the survey could not use, and why. */
@@ -541,7 +543,10 @@ export async function runContractSurvey(
   const cards: ContractCard[] = [];
   for (const card of guarded.cards) {
     const resolved = rangesForCard(card, input, pathIndex);
-    if (resolved.ranges.length === 0) {
+    const hasDeletions = resolved.files.some(
+      (f) => (input.deletions?.get(f)?.length ?? 0) > 0,
+    );
+    if (resolved.ranges.length === 0 && !hasDeletions) {
       rejected.push({
         contract: card.contract,
         reason: "owns no changed range",

@@ -40,10 +40,12 @@ mined-rules-miner → record-provenance → record-risk-areas.
 
 The review is a plan (BOOP-1371 through BOOP-1377). The **survey**
 names the contracts the change touches, the **assignment** picks a
-concern bundle per contract, the **plan** gives every changed range to
-exactly one packet, the **packet-dispatch** runs the packets, and the
-**orchestrator** adjudicates their answers. Coverage stops being an
-accident of the panel: it is set equality over the changed ranges.
+concern bundle per contract, the **plan** gives every changed range and
+every pure deletion or deleted file to exactly one packet, the
+**packet-dispatch** runs the packets, and the **orchestrator**
+adjudicates their answers. Coverage stops being an accident of the
+panel: it is set equality over the whole change set (changed ranges and
+deletions).
 
 The fail-open path stays, and it is not a second pipeline. A changed
 file that no contract card directly named still lands in exactly one
@@ -87,12 +89,13 @@ assign, whatever the partition would have built.
 
 **The published coverage (BOOP-1379).** The review publishes the
 coverage it claims. The **Review coverage** section names the units
-that ran, the question each one answered, the changed ranges no unit
-read, and every concern no unit could settle. A review whose plan
-fell back says so in the same section, so the report never implies the
-plan covered the change. The report is computed once per run, rides the
-narrate prompt as a coverage gap, never blocks a post, and cannot fire
-twice. See [Published coverage (BOOP-1379)](#published-coverage-boop-1379).
+that ran, the question(s) each one answered, the changed ranges and
+deletions no unit read, and every concern no unit could settle. A review
+whose plan fell back says so in the same section, so the report never
+implies the plan covered the change. The report is computed once per
+run, rides the narrate prompt as a coverage gap, never blocks a post,
+and cannot fire twice. See [Published coverage
+(BOOP-1379)](#published-coverage-boop-1379).
 
 `checkpoint` (BOOP-301) is the fail-closed re-review scope gate.
 It narrows the diff to `previousHead...head` only when the prior
@@ -893,7 +896,7 @@ names four facts:
   question(s) each one answered (read from the registry's one owner, so
   the report and the packet's prompt ask the same thing; multi-bundle
   units list every bundle and question, #1394);
-- the changed ranges no unit read;
+- the changed ranges and deletions no unit read;
 - every concern no unit could settle;
 - whether the plan fell back.
 
@@ -919,11 +922,15 @@ statements, not references to a finding's anchor), and the summary lint
 does not rewrite its words (a concern's question is the packet's own
 prose, and the orphan-id repair is for narrator text).
 
-**What the report does not claim.** The changed ranges are the ones git
-reports: `git diff --unified=0` gives no range for a pure deletion or a
-deleted file, so those lines are in nobody's scope while the plan's own
-coverage reads "complete". The report says so in the summary rather
-than letting the reader assume a coverage the plan cannot prove.
+**Deleted files and pure deletions (#1396).** `changedDiffRegions` in
+`lib/git.ts` separates new-side changed ranges from pure deletions and
+deleted files (`+++ /dev/null`, tracked by old-side line numbers). The
+plan assigns every deletion to exactly one packet under the same
+ownership rules as changed ranges, reports `deletedRanges` and
+`assignedDeletedRanges` separately on `PlanCoverage`, checks set
+equality over the whole change set, scopes `git_diff` to each packet's
+deletions as well as its ranges, and lists any unread deletion in the
+published **Review coverage** section (`Deletions no unit read`).
 
 ### Repository context (BOOP-306)
 

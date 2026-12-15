@@ -446,16 +446,19 @@ step is **fail-open**: a failed request, a missing answer, an answer of
 the wrong type, and an answer naming an unknown bundle all leave every
 contract with its always-on bundle, and the run continues.
 
-**The partition (BOOP-1373, #1394).**
+**The partition (BOOP-1373, #1394, #1395, #1396).**
 [`range_partition.ts`](../apps/runner/src/lib/range_partition.ts) is
-the plan builder: a mechanical stage that gives every changed range to
-exactly one packet, groups the contracts by their primary concern
-bundle (the assignment's selected bundle, falling back to the always-on
-bundle when no bundle was selected), and computes the coverage as
-**set equality** over the ranges. The ranges are the runner's, read
-from git over the scope the run established — the survey's cards say
-which files a contract lives in, and the runner says which lines
-changed.
+the plan builder: a mechanical stage that gives every changed range
+and every pure deletion or deleted file (`changedDiffRegions` in
+`lib/git.ts`) to exactly one packet, groups the contracts by their
+primary concern bundle (the assignment's selected bundle, falling back
+to the always-on bundle when no bundle was selected), and computes the
+coverage as **set equality** over the whole change set (reporting
+`changedRanges`/`assignedRanges` and
+`deletedRanges`/`assignedDeletedRanges` separately). The ranges and
+deletions are the runner's, read from git over the scope the run
+established — the survey's cards say which files a contract lives in,
+and the runner says which lines changed or were deleted.
 
 Three rules shape the result (#1395):
 
