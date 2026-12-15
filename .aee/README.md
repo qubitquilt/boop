@@ -27,9 +27,9 @@ documented. It does not say what an agent does with it: the comprehension
 pillar is not measured here, and the report names it under "Not measured".
 
 The numbers carry their provenance. The thresholds in the report come from
-the measured distribution across eighteen repositories, and the calibration
-block names the model that produced them and the weights that are still
-priors.
+the measured distribution across eighteen repositories, the `Calibration`
+section lists the calibration set and prior weights, and the `Decision tier`
+section names the model that answered.
 
 ## Reading the current state
 
@@ -86,9 +86,17 @@ gate compares against it and a stale baseline fails every pull request.
 
 ## The gate
 
-`.github/workflows/aee-gate.yaml` runs the tool and compares the result
-against `baseline.json`. It fails when the score drops and when a new
-blocker appears.
+`.github/workflows/aee-gate.yaml` runs the tool and delegates the comparison
+to `.github/scripts/aee-gate-check.sh` (contract-tested by
+`.github/scripts/test-aee-gate-check.sh`). On pull requests it compares
+against the base branch's `.aee/baseline.json` unless the pinned tool commit
+changed, so a pull request cannot lower its own baseline to hide a regression.
+
+`aee diff` emits JSON with `{ repo, previousScore, score, delta, level: { previous, current }, pillarDeltas, newBlockers }`, where `newBlockers` is a
+string array of check IDs blocking readiness that were not present in the
+baseline. The gate fails when `delta < 0`, when `newBlockers` is non-empty,
+or when `aee diff` fails to emit a valid report. Failing runs still upload
+the fresh scorecard and diff as the `aee-report` workflow artifact.
 
 The gate is static on purpose. `aee diff` compares a static scan against a
 static baseline, so the two sides of the comparison are the same

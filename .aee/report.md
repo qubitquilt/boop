@@ -2,7 +2,7 @@
 
 **82/100**, Level 3 (Actionable)
 
-Input digest: `sha256:a6d46d5acd88c71906559b6040265d2c`
+Input digest: `sha256:4476d0ed5b48508f18c6a3bffc90c01a`
 
 ## What blocks the next level
 
@@ -27,15 +27,15 @@ Input digest: `sha256:a6d46d5acd88c71906559b6040265d2c`
 | link-integrity-always | pass | all links in always-loaded documents resolve |
 | link-anchor-always | pass | all anchors in always-loaded documents exist |
 | path-missing-always | pass | all paths in always-loaded documents exist |
-| path-missing-rate | pass | 138 per 1000 path claims (threshold 320) |
-| path-ambiguous-rate | pass | 85 per 1000 path claims (threshold 114) |
+| path-missing-rate | pass | 131 per 1000 path claims (threshold 320) |
+| path-ambiguous-rate | pass | 90 per 1000 path claims (threshold 114) |
 | command-claim-always | pass | all commands in always-loaded documents resolve |
 | entry-present | pass | root document(s): AGENTS.md, README.md |
 | agent-entry-file | pass | agent guide(s): AGENTS.md |
 | entry-size | pass | all entry files within 15-300 lines |
 | entry-duplication | n/a | no duplicated entry files |
 | entry-reachability | FAIL | 4 unreachable load-bearing document(s) |
-| env-documented | FAIL | 30/196 configuration variables undocumented (15%) |
+| env-documented | FAIL | 31/198 configuration variables undocumented (16%) |
 | setup-commands-resolve | pass | every documented command resolves (4 in archived documents, reported and not counted) |
 | build-test-targets | pass | build=true test=true |
 | lint-command-declared | pass | lint=true |
@@ -63,7 +63,7 @@ Input digest: `sha256:a6d46d5acd88c71906559b6040265d2c`
 
 ### env-documented
 
-30/196 configuration variables undocumented (15%)
+31/198 configuration variables undocumented (16%)
 
 
 
@@ -82,13 +82,13 @@ Input digest: `sha256:a6d46d5acd88c71906559b6040265d2c`
 
 | Measured | Count |
 | --- | --- |
-| files | 15080 |
-| documents | 160 |
-| links | 539 |
-| anchors | 89 |
-| path claims | 1207 |
-| commands | 2160 |
-| configuration variables | 196 |
+| files | 1690 |
+| documents | 170 |
+| links | 564 |
+| anchors | 90 |
+| path claims | 1400 |
+| commands | 2265 |
+| configuration variables | 198 |
 | services | 8 |
 | packages | 11 |
 | checks evaluated | 18/19 |

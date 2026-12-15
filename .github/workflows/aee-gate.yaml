@@ -40,8 +40,11 @@ on:
       - 'package.json'
       - 'pnpm-workspace.yaml'
       - 'docker-compose.yml'
+      - 'turbo.json'
+      - 'tsconfig.json'
+      - '.prettierignore'
       - '.aee/**'
-      - '.github/workflows/aee-gate.yaml'
+      - '.github/**'
   push:
     branches: [main]
     paths:
@@ -56,8 +59,11 @@ on:
       - 'package.json'
       - 'pnpm-workspace.yaml'
       - 'docker-compose.yml'
+      - 'turbo.json'
+      - 'tsconfig.json'
+      - '.prettierignore'
       - '.aee/**'
-      - '.github/workflows/aee-gate.yaml'
+      - '.github/**'
 
 # BOOP-146: cancel superseded runs instead of queueing them — this job
 # owns no artifacts that anything else consumes and pushes nothing, so a
@@ -82,9 +88,27 @@ jobs:
           path: boop
           persist-credentials: false
 
+      # Read the trusted baseline and workflow pin from the base branch on
+      # pull requests (matching secret-scan.yaml), so a pull request cannot
+      # lower its own baseline to hide a regression unless it also bumps the
+      # tool pin. Best-effort while main does not yet carry .aee/baseline.json.
+      - name: Take the baseline from the base branch
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          sparse-checkout: |
+            .aee/baseline.json
+            .github/workflows/aee-gate.yaml
+          sparse-checkout-cone-mode: false
+          path: base-baseline
+          persist-credentials: false
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: qubitquilt/agent-effectiveness-evaluator
+          # 64-char SHA-256 commit ID (qubitquilt/agent-effectiveness-evaluator uses git sha256 object format).
           ref: b8eddb7a6997bef98762ba7da3a01e2994060373c440924fe14b642810c7ace2
           path: aee
           persist-credentials: false
@@ -117,39 +141,24 @@ jobs:
             --md "$RUNNER_TEMP/aee-report.md" \
             --quiet
 
-      - name: Compare the score against the committed baseline
+      - name: Compare the score and blockers against the baseline
         run: |
-          set +e
-          node aee/packages/cli/dist/index.js diff boop \
-            --baseline boop/.aee/baseline.json > "$RUNNER_TEMP/aee-diff.json"
-          rc=$?
-          set -e
-          cat "$RUNNER_TEMP/aee-diff.json"
-          if [ "$rc" -ne 0 ]; then
-            echo "::error::the agent effectiveness score dropped. The scorecard in .aee/report.md names what blocks the next level."
-            exit 1
-          fi
-
-      - name: Fail on a new blocker
-        run: |
-          node -e '
-            const fs = require("fs");
-            const diff = JSON.parse(
-              fs.readFileSync(process.env.RUNNER_TEMP + "/aee-diff.json", "utf8"),
-            );
-            if (diff.newBlockers.length > 0) {
-              console.error(
-                "::error::new blockers: " + diff.newBlockers.join(", "),
-              );
-              process.exit(1);
-            }
-          '
+          bash boop/.github/scripts/aee-gate-check.sh \
+            --aee-cli aee/packages/cli/dist/index.js \
+            --repo boop \
+            --head-baseline boop/.aee/baseline.json \
+            --base-baseline base-baseline/.aee/baseline.json \
+            --head-workflow boop/.github/workflows/aee-gate.yaml \
+            --base-workflow base-baseline/.github/workflows/aee-gate.yaml \
+            --out "$RUNNER_TEMP/aee-diff.json"
 
       - name: Upload the scorecard
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: aee-report
           path: |
             ${{ runner.temp }}/aee-report.md
             ${{ runner.temp }}/aee-scorecard.json
-          if-no-files-found: error
+            ${{ runner.temp }}/aee-diff.json
+          if-no-files-found: warn
