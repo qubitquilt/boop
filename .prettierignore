@@ -5,6 +5,17 @@ dist/
 pnpm-lock.yaml
 apps/runner/
 
+# The generated agent effectiveness artifacts must match the tool's output
+# byte for byte, so a formatter cannot rewrite them. Hand-written .aee/README.md
+# stays formatted normally.
+.aee/baseline.json
+.aee/claims.md
+.aee/decision-evaluation.md
+.aee/decision-report.md
+.aee/decisions.json
+.aee/report.md
+.aee/scorecard.json
+
 # Skill catalog files are LLM prompt contracts mounted into the runner
 # pod (ConfigMap), not docs: the ste-polisher and persona agents lint
 # and rewrite prose, so a formatter normalizing their markdown would
