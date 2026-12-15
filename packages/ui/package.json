@@ -34,19 +34,19 @@
   "dependencies": {
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",
-    "lucide-react": "^1.82.0",
+    "lucide-react": "^1.90.0",
     "next-themes": "0.4.6",
-    "radix-ui": "^1.8.1",
+    "radix-ui": "^1.8.4",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@boop/api-client": "workspace:*",
     "@tailwindcss/postcss": "4.3.5",
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "axe-core": "4.14.1",
-    "postcss": "8.5.33",
+    "postcss": "8.5.34",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "tailwindcss": "4.3.5",
