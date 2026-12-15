@@ -64,7 +64,8 @@ import { createHash } from "node:crypto";
 
 import { serializeExpertFailure } from "../src/lib/llm/errors.ts";
 import type { SummaryLintReport } from "../src/lib/summary_lint.ts";
-import type { Finding, UnanchoredInline } from "../src/types.ts";
+import type { Finding, LensTelemetry, UnanchoredInline } from "../src/types.ts";
+import { summarizeUsage, sumRunLogUsage } from "../src/local-cli/usage.ts";
 import type {
   ArtifactRecorder,
   ArtifactSummary,
@@ -145,6 +146,10 @@ export type ArtifactMeta = {
   // stdout is the audit trail. The artifact writer emits
   // it to run.jsonl.
   runLog?: string[];
+  // Decision-call telemetry rows (verdict, bundle assignment, ...). They
+  // are not lens rows, so without this the artifact ledger omitted them
+  // and under-reported the run's spend (#1406).
+  decisionTelemetry?: LensTelemetry[];
   // Per-stage wall-time rows. The runner's runStages
   // onStart/onEnd hooks populate this; the artifact writer
   // emits it to timing.json.
@@ -638,9 +643,36 @@ export async function writeArtifact(
   });
 
   // Telemetry
+  // #1406: totals = lenses + decisions + orchestrator, the same sum the
+  // panel's Usage row and the run index row use. runLog is the run log's
+  // own sum; "excludes" names the gap when it is larger than the ledger.
+  const decisionRows = meta.decisionTelemetry ?? [];
+  const ledgerTotals = summarizeUsage({
+    lens: perLensCost as LensTelemetry[],
+    decisions: decisionRows,
+    orchestrator: orchestratorTelemetry as LensTelemetry | null,
+  });
+  const runLogTotals = sumRunLogUsage(meta.runLog ?? []);
+  const unledgered =
+    runLogTotals.calls > 0 &&
+    (runLogTotals.outputTokens > ledgerTotals.outputTokens ||
+      runLogTotals.inputTokens > ledgerTotals.inputTokens);
   await writeJson(path.join(outDir, "telemetry.json"), {
     orchestrator: orchestratorTelemetry,
     perLens: perLensCost,
+    decisions: decisionRows,
+    totals: ledgerTotals,
+    ...(runLogTotals.calls > 0
+      ? {
+          runLog: runLogTotals,
+          ...(unledgered
+            ? {
+                excludes:
+                  "totals omit model calls logged in run.jsonl that no ledger row carries (retried or fallback attempts and calls outside the lens, decision and orchestrator rows); run.jsonl is the full per-call record",
+              }
+            : {}),
+        }
+      : {}),
   });
 
 // Diff metadata + snippets. BOOP-74: the materialized copies

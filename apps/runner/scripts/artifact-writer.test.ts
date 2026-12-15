@@ -18,6 +18,7 @@ import {
 } from "./artifact-writer.ts";
 import { createHash } from "node:crypto";
 import { makeArtifactRecorder } from "./artifact-octokit.ts";
+import { summarizeUsage } from "../src/local-cli/usage.ts";
 import { loadLocalFixPrompt } from "./fix-prompt.ts";
 
 const fixtureMeta = (
@@ -1856,6 +1857,76 @@ test("writeArtifact persists summaryLint in coverage.json and artifact.manifest.
       await fs.readFile(path.join(outDir, "artifact.manifest.json"), "utf8"),
     );
     assert.deepEqual(manifest.summaryLint, summaryLint);
+  } finally {
+    await fs.rm(outDir, { recursive: true, force: true });
+  }
+});
+
+// #1406: the artifact ledger, the panel's Usage row and the run log must
+// agree on one run's usage.
+test("writeArtifact: telemetry.json totals include decision calls and reconcile with the run log (#1406)", async () => {
+  const outDir = await freshOutDir();
+  const row = (lens: string, inputTokens: number, outputTokens: number, costUsd: number) => ({
+    lens,
+    model: "m",
+    provider: "openrouter",
+    inputTokens,
+    outputTokens,
+    reasoningTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    costUsd,
+    stepCount: 1,
+  });
+  const lens = [row("api", 100, 20, 0.01)];
+  const decisions = [row("decisions:verdict", 50, 10, 0.005)];
+  const orchestrator = row("orchestrator", 200, 40, 0.02);
+  const completion = (r: ReturnType<typeof row>) =>
+    JSON.stringify({
+      level: "INFO",
+      stage: "opencode",
+      msg: "completion",
+      inputTokens: r.inputTokens,
+      outputTokens: r.outputTokens,
+      costUsd: r.costUsd,
+    });
+  const runLog = [lens[0]!, decisions[0]!, orchestrator].map(completion);
+  try {
+    const write = (log: string[]) =>
+      writeArtifact(
+        fixtureMeta(outDir, { runLog: log, decisionTelemetry: decisions }),
+        makeArtifactRecorder(),
+        "walkthrough text",
+        [],
+        [],
+        [],
+        null,
+        orchestrator,
+        lens,
+        "/tmp/repo",
+        "0123456789abcdef0123456789abcdef01234567",
+        [],
+        { parseError: null, rawLlmOutput: null },
+      );
+    await write(runLog);
+    const read = async () =>
+      JSON.parse(await fs.readFile(path.join(outDir, "telemetry.json"), "utf8"));
+    let t = await read();
+    const panel = summarizeUsage({ lens, decisions, orchestrator });
+    assert.deepEqual(t.totals, panel);
+    assert.equal(t.decisions.length, 1);
+    assert.equal(t.runLog.calls, 3);
+    assert.equal(t.runLog.outputTokens, t.totals.outputTokens);
+    assert.equal(t.runLog.inputTokens, t.totals.inputTokens);
+    assert.ok(Math.abs(t.runLog.costUsd - t.totals.costUsd) < 1e-9);
+    assert.equal(t.excludes, undefined);
+
+    // A logged call no ledger row carries is named, not hidden.
+    await write([...runLog, completion(row("extra", 10, 5, 0.001))]);
+    t = await read();
+    assert.deepEqual(t.totals, panel);
+    assert.equal(t.runLog.calls, 4);
+    assert.match(t.excludes, /no ledger row/);
   } finally {
     await fs.rm(outDir, { recursive: true, force: true });
   }

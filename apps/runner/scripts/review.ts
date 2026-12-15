@@ -1358,6 +1358,7 @@ async function main(overrides: LocalRunOverrides = {}) {
       // sees the same call sequence they would have seen
       // by tailing stdout.
       runLog,
+      decisionTelemetry,
       stageTiming,
       expertFailures,
       // Q3 2026 in-flight dispatch snapshot. The runner
@@ -1469,6 +1470,7 @@ async function main(overrides: LocalRunOverrides = {}) {
       reviewId,
       reasoning: reasoning.length > 0 ? reasoning : undefined,
       runLog,
+      decisionTelemetry,
       stageTiming,
       expertFailures,
       dispatchSnapshotPath: env.BOOP_DISPATCH_SNAPSHOT_PATH,
