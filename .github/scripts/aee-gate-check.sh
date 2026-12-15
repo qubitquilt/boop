@@ -73,63 +73,47 @@ fi
 
 echo "aee-gate: comparing against ${baseline_source} baseline (${baseline_file})"
 
-node_bin="${AEE_NODE_BIN:-node}"
+# AEE_RUNNER defaults to "node" in CI; contract tests override it to "bash"
+# so they run on runner images without Node installed.
+runner_bin="${AEE_RUNNER:-node}"
 rc=0
-"${node_bin}" "${aee_cli}" diff "${repo_dir}" --baseline "${baseline_file}" > "${out_file}" || rc=$?
+"${runner_bin}" "${aee_cli}" diff "${repo_dir}" --baseline "${baseline_file}" > "${out_file}" || rc=$?
 
 if [ -s "${out_file}" ]; then
   cat "${out_file}"
 fi
 
-"${node_bin}" - "${out_file}" "${rc}" <<'EOF'
-  const fs = require("node:fs");
-  const outFile = process.argv[2];
-  const diffExit = Number(process.argv[3]);
+if [ ! -s "${out_file}" ]; then
+  echo "::error::aee diff failed to produce a diff report (exit ${rc}); check stderr for a CLI or baseline error." >&2
+  exit 1
+fi
 
-  let raw = "";
-  try {
-    raw = fs.readFileSync(outFile, "utf8").trim();
-  } catch (err) {
-    console.error(`::error::aee diff produced no readable output (exit ${diffExit}): ${err.message}`);
-    process.exit(1);
-  }
-  if (!raw) {
-    console.error(`::error::aee diff failed to produce a diff report (exit ${diffExit}); check stderr for a CLI or baseline error.`);
-    process.exit(1);
-  }
+if ! jq -e 'type == "object"' "${out_file}" >/dev/null 2>&1; then
+  echo "::error::aee diff wrote non-JSON output (exit ${rc})." >&2
+  exit 1
+fi
 
-  let diff;
-  try {
-    diff = JSON.parse(raw);
-  } catch (err) {
-    console.error(`::error::aee diff wrote non-JSON output (exit ${diffExit}): ${err.message}`);
-    process.exit(1);
-  }
+if ! jq -e '(.delta | type == "number") and (.newBlockers | type == "array")' "${out_file}" >/dev/null 2>&1; then
+  echo "::error::aee diff output did not match expected schema (missing numeric delta or newBlockers array; exit ${rc})." >&2
+  exit 1
+fi
 
-  if (
-    typeof diff !== "object" ||
-    diff === null ||
-    typeof diff.delta !== "number" ||
-    !Array.isArray(diff.newBlockers)
-  ) {
-    console.error(`::error::aee diff output did not match expected schema (missing numeric delta or newBlockers array; exit ${diffExit}).`);
-    process.exit(1);
-  }
+if jq -e '.delta < 0' "${out_file}" >/dev/null; then
+  prev_score="$(jq -r '.previousScore // "unknown"' "${out_file}")"
+  curr_score="$(jq -r '.score // "unknown"' "${out_file}")"
+  delta_val="$(jq -r '.delta' "${out_file}")"
+  echo "::error::the agent effectiveness score dropped (${prev_score} -> ${curr_score}, delta ${delta_val}). Inspect the uploaded aee-report artifact or .aee/report.md." >&2
+  exit 1
+fi
 
-  if (diff.delta < 0) {
-    console.error(
-      `::error::the agent effectiveness score dropped (${diff.previousScore} -> ${diff.score}, delta ${diff.delta}). Inspect the uploaded aee-report artifact or .aee/report.md.`,
-    );
-    process.exit(1);
-  }
+blocker_count="$(jq -r '.newBlockers | length' "${out_file}")"
+if [ "${blocker_count}" -gt 0 ]; then
+  blockers="$(jq -r '.newBlockers | join(", ")' "${out_file}")"
+  echo "::error::new blockers: ${blockers}" >&2
+  exit 1
+fi
 
-  if (diff.newBlockers.length > 0) {
-    console.error(`::error::new blockers: ${diff.newBlockers.join(", ")}`);
-    process.exit(1);
-  }
-
-  if (diffExit !== 0) {
-    console.error(`::error::aee diff exited with code ${diffExit} without reporting a score drop or new blockers.`);
-    process.exit(1);
-  }
-EOF
+if [ "${rc}" -ne 0 ]; then
+  echo "::error::aee diff exited with code ${rc} without reporting a score drop or new blockers." >&2
+  exit 1
+fi

@@ -10,15 +10,15 @@ that a change can be compared against the state the repository was in, and
 so that a reader does not have to run the tool to know where the repository
 stands.
 
-| File                | What it holds                                                          |
-| ------------------- | ---------------------------------------------------------------------- |
-| `report.md`         | The scorecard as a person reads it: the verdict, the blocking list, the evidence. |
-| `scorecard.json`    | The same measurement in machine-readable form, schema `aee-report/v1`.   |
-| `baseline.json`     | The score this repository scored when the baseline was written, schema `aee-baseline/v1`. The CI gate diffs against it. |
-| `claims.md`         | The documented defaults and what the code says beside them.            |
-| `decisions.json`    | Which configuration variables the code cannot run without, schema `aee-decisions/v1`. |
-| `decision-report.md`| The same, as a table, with the files that read each variable.          |
-| `decision-evaluation.md` | The decision model against the deterministic baseline, and which one answered. |
+| File                     | What it holds                                                                                                           |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
+| `report.md`              | The scorecard as a person reads it: the verdict, the blocking list, the evidence.                                       |
+| `scorecard.json`         | The same measurement in machine-readable form, schema `aee-report/v1`.                                                  |
+| `baseline.json`          | The score this repository scored when the baseline was written, schema `aee-baseline/v1`. The CI gate diffs against it. |
+| `claims.md`              | The documented defaults and what the code says beside them.                                                             |
+| `decisions.json`         | Which configuration variables the code cannot run without, schema `aee-decisions/v1`.                                   |
+| `decision-report.md`     | The same, as a table, with the files that read each variable.                                                           |
+| `decision-evaluation.md` | The decision model against the deterministic baseline, and which one answered.                                          |
 
 ## The score is a statement about the documentation
 

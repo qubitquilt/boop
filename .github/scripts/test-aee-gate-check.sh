@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Contract test for .github/scripts/aee-gate-check.sh.
 #
-# Uses a tiny fake AEE CLI script (executed by node) so every branch of
-# the gate — pass, score drop, new blockers, CLI crash/empty output,
+# Uses a tiny fake AEE CLI bash script (with AEE_RUNNER=bash) so every branch
+# of the gate — pass, score drop, new blockers, CLI crash/empty output,
 # schema mismatch, base-baseline tamper resistance, and tool-pin bump
-# baseline refresh — is exercised without network or external build.
+# baseline refresh — runs with only bash and jq (no Node or network needed).
 set -euo pipefail
 
 SCRIPT=".github/scripts/aee-gate-check.sh"
@@ -17,23 +17,31 @@ fail() {
   exit 1
 }
 
-fake_cli="${work}/fake-aee.js"
+fake_cli="${work}/fake-aee.sh"
 cat > "${fake_cli}" <<'EOF'
-const fs = require("node:fs");
-const args = process.argv.slice(2);
-const bIdx = args.indexOf("--baseline");
-const baselinePath = bIdx >= 0 ? args[bIdx + 1] : "";
-if (process.env.RECORD_BASELINE) {
-  fs.writeFileSync(process.env.RECORD_BASELINE, baselinePath, "utf8");
-}
-if (process.env.FAKE_STDERR) {
-  process.stderr.write(process.env.FAKE_STDERR + "\n");
-}
-if (process.env.FAKE_STDOUT !== undefined) {
-  process.stdout.write(process.env.FAKE_STDOUT);
-}
-process.exit(Number(process.env.FAKE_EXIT || "0"));
+#!/usr/bin/env bash
+set -euo pipefail
+baseline_path=""
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "--baseline" ]; then
+    baseline_path="$2"
+    shift 2
+  else
+    shift
+  fi
+done
+if [ -n "${RECORD_BASELINE:-}" ]; then
+  printf '%s' "${baseline_path}" > "${RECORD_BASELINE}"
+fi
+if [ -n "${FAKE_STDERR:-}" ]; then
+  printf '%s\n' "${FAKE_STDERR}" >&2
+fi
+if [ "${FAKE_STDOUT+x}" = "x" ]; then
+  printf '%s' "${FAKE_STDOUT}"
+fi
+exit "${FAKE_EXIT:-0}"
 EOF
+chmod +x "${fake_cli}"
 
 mkdir -p "${work}/repo" "${work}/base" "${work}/head"
 echo '{"score":87}' > "${work}/head/baseline.json"
@@ -59,6 +67,7 @@ EOF
 # --- 1. Clean pass -------------------------------------------------------
 rc=0
 out="$(
+  AEE_RUNNER=bash \
   FAKE_STDOUT='{"repo":"boop","previousScore":87,"score":87,"delta":0,"level":{"previous":3,"current":3},"pillarDeltas":[],"newBlockers":[]}' \
   FAKE_EXIT=0 \
   bash "${SCRIPT}" \
@@ -73,6 +82,7 @@ echo "ok: clean pass"
 # --- 2. Score drop fails with score-drop message -------------------------
 rc=0
 out="$(
+  AEE_RUNNER=bash \
   FAKE_STDOUT='{"repo":"boop","previousScore":87,"score":84,"delta":-3,"level":{"previous":3,"current":3},"pillarDeltas":[],"newBlockers":[]}' \
   FAKE_EXIT=1 \
   bash "${SCRIPT}" \
@@ -91,6 +101,7 @@ echo "ok: score drop"
 # --- 3. New blockers fails even when delta is 0 --------------------------
 rc=0
 out="$(
+  AEE_RUNNER=bash \
   FAKE_STDOUT='{"repo":"boop","previousScore":87,"score":87,"delta":0,"level":{"previous":3,"current":3},"pillarDeltas":[],"newBlockers":["env-required-documented"]}' \
   FAKE_EXIT=0 \
   bash "${SCRIPT}" \
@@ -109,6 +120,7 @@ echo "ok: new blockers"
 # --- 4. CLI crash / empty stdout is NOT reported as a score drop ---------
 rc=0
 out="$(
+  AEE_RUNNER=bash \
   FAKE_STDOUT="" \
   FAKE_STDERR="no baseline at /missing" \
   FAKE_EXIT=1 \
@@ -132,6 +144,7 @@ echo "ok: CLI crash distinct from score drop"
 # --- 5. Schema mismatch fails cleanly instead of TypeError ---------------
 rc=0
 out="$(
+  AEE_RUNNER=bash \
   FAKE_STDOUT='{"repo":"boop","delta":0}' \
   FAKE_EXIT=0 \
   bash "${SCRIPT}" \
@@ -150,6 +163,7 @@ echo "ok: schema validation"
 # --- 6. Base baseline wins when tool pin is unchanged --------------------
 rc=0
 out="$(
+  AEE_RUNNER=bash \
   RECORD_BASELINE="${work}/used6.txt" \
   FAKE_STDOUT='{"repo":"boop","previousScore":87,"score":87,"delta":0,"newBlockers":[]}' \
   FAKE_EXIT=0 \
@@ -170,6 +184,7 @@ echo "ok: base baseline wins when tool pin unchanged"
 # --- 7. Head baseline wins when tool pin changed -------------------------
 rc=0
 out="$(
+  AEE_RUNNER=bash \
   RECORD_BASELINE="${work}/used7.txt" \
   FAKE_STDOUT='{"repo":"boop","previousScore":87,"score":87,"delta":0,"newBlockers":[]}' \
   FAKE_EXIT=0 \
