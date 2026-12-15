@@ -420,5 +420,25 @@ test("BOOP-1394: completeness state includes every bundle and question a multi-b
     ],
   );
   assert.equal(followUps.length, 1);
+  assert.equal(followUps[0]!.bundle, "failure");
   assert.deepEqual(followUps[0]!.bundles, ["failure", "maintainability"]);
+
+  // Single-bundle follow-up carries only `bundle` and omits `bundles`.
+  const singleFollowUps = completenessFollowUps(
+    PLAN,
+    [PARTIAL_ANSWER],
+    [
+      {
+        packet: 0,
+        bundle: "behavior",
+        question: "q",
+        score: 0.2,
+        verdict: "incomplete",
+        reason: "below the bar",
+      },
+    ],
+  );
+  assert.equal(singleFollowUps.length, 1);
+  assert.equal(singleFollowUps[0]!.bundle, "behavior");
+  assert.equal(singleFollowUps[0]!.bundles, undefined);
 });

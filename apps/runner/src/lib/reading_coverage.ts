@@ -49,7 +49,10 @@
 
 import path from "node:path";
 import { matchGlobs } from "./selection.ts";
-import { bundleQuestionOrDefault } from "./experts/registry.ts";
+import {
+  bundleQuestionOrDefault,
+  normalizePacketBundles,
+} from "./experts/registry.ts";
 import { rangeKey } from "../types.ts";
 import type {
   PacketRange,
@@ -332,7 +335,7 @@ export function unitsFromPlan(
     const result = byIndex.get(packet.index);
     const answered = packetProducedAnswer(result);
     const answer = result?.answer;
-    const bundles = (packet.bundles ?? []).filter((b) => b.trim() !== "");
+    const bundles = normalizePacketBundles(packet.bundles);
     units.push({
       index: packet.index,
       bundle: bundles[0] ?? "",
@@ -535,12 +538,7 @@ export function renderCoverageReport(report: CoverageReport): string[] {
  */
 function unitBundles(unit: CoverageUnit): string[] {
   const raw = unit.bundles && unit.bundles.length > 0 ? unit.bundles : [unit.bundle];
-  const out: string[] = [];
-  for (const name of raw) {
-    const trimmed = (name || "").trim();
-    if (trimmed !== "" && !out.includes(trimmed)) out.push(trimmed);
-  }
-  return out;
+  return normalizePacketBundles(raw);
 }
 
 /**

@@ -868,7 +868,14 @@ test("BOOP-1394: a multi-bundle packet asks both questions and attributes each f
   // Both bundles' questions reach the user prompt.
   assert.ok(promptUser.includes("What can fail here"), promptUser);
   assert.ok(promptUser.includes("Will this still read clearly"), promptUser);
-  assert.ok(promptUser.includes('"bundle": "failure | maintainability"'), promptUser);
+  assert.ok(
+    promptUser.includes('"bundle": "failure",  // one of: failure, maintainability'),
+    promptUser,
+  );
+  assert.ok(
+    !promptUser.includes('"bundle": "failure | maintainability"'),
+    "prompt example must not show a pipe-joined bundle that the parser rejects",
+  );
   // Skill bodies from both bundles reach the system prompt.
   assert.ok(promptSystem.includes("SILENT FALLBACK SKILL BODY"), promptSystem);
   assert.ok(promptSystem.includes("MIXED RESPONSIBILITIES SKILL BODY"), promptSystem);

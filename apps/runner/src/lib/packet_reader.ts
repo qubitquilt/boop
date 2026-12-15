@@ -43,6 +43,7 @@ import {
   bundleQuestion,
   bundleQuestionOrDefault,
   bundleSkills,
+  normalizePacketBundles,
   packetQuestions,
   skillFile,
 } from "./experts/registry.ts";
@@ -229,7 +230,7 @@ export function buildPacketUserPrompt(
     "    {",
     '      "id": "unique-id-for-this-finding",',
     ...(multiBundle
-      ? [`      "bundle": "${packetBundles.join(" | ")}",`]
+      ? [`      "bundle": "${packetBundles[0]}",  // one of: ${packetBundles.join(", ")}`]
       : []),
     '      "severity": "blocking | follow-up | optional | info",',
     '      "title": "one-line summary",',
@@ -329,12 +330,7 @@ function renderContractCards(cards: ContractCard[]): string[] {
  * bundle names on a packet in order.
  */
 function normalizedPacketBundles(packet: Packet): string[] {
-  const out: string[] = [];
-  for (const raw of packet.bundles ?? []) {
-    const trimmed = typeof raw === "string" ? raw.trim() : "";
-    if (trimmed !== "" && !out.includes(trimmed)) out.push(trimmed);
-  }
-  return out;
+  return normalizePacketBundles(packet.bundles);
 }
 
 /**

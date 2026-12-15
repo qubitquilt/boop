@@ -64,7 +64,11 @@ import {
   completenessFollowUps,
   scorePacketCompleteness,
 } from "./packet_completeness.ts";
-import { bundleQuestionOrDefault, packetQuestions } from "./experts/registry.ts";
+import {
+  bundleQuestionOrDefault,
+  normalizePacketBundles,
+  packetQuestions,
+} from "./experts/registry.ts";
 import { VERDICT_CRITERIA } from "./validate.ts";
 import { SEVERITY_ORDER } from "../types.ts";
 import type {
@@ -362,6 +366,7 @@ export function buildFollowUps(
         continue;
       }
       if (followUps.length >= ORCHESTRATOR_MAX_FOLLOW_UPS) continue;
+      const bundles = normalizePacketBundles(packet.bundles);
       const followUp: FollowUpPacket = {
         index: followUps.length,
         source: packet.index,
@@ -370,7 +375,8 @@ export function buildFollowUps(
         ...(concern.path ? { path: concern.path } : {}),
         ...(Number.isInteger(concern.line) ? { line: concern.line } : {}),
         ...(concern.needed ? { needed: concern.needed } : {}),
-        bundle: packet.bundles[0] ?? "",
+        bundle: bundles[0] ?? "",
+        ...(bundles.length > 1 ? { bundles } : {}),
         contracts: [...packet.contracts],
         ranges: followUpRanges(packet, concern.path),
         merged: 1,

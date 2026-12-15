@@ -35,7 +35,7 @@ import type {
   DecisionsResponse,
   NoulAnswer,
 } from "./decisions/types.ts";
-import { packetQuestions } from "./experts/registry.ts";
+import { normalizePacketBundles, packetQuestions } from "./experts/registry.ts";
 import { rangeKey } from "../types.ts";
 import type {
   Ctx,
@@ -150,7 +150,7 @@ export function buildCompletenessState(
     const result = byIndex.get(packet.index);
     if (!producedAnswer(result)) continue;
     const answer = result?.answer as PacketAnswer;
-    const bundles = (packet.bundles ?? []).filter((b) => b.trim() !== "");
+    const bundles = normalizePacketBundles(packet.bundles);
     packets.push({
       index: packet.index,
       bundle: bundles[0] ?? "",
@@ -357,7 +357,7 @@ export function completenessFollowUps(
     const scope = unread.length > 0 ? unread : [...packet.ranges];
     if (scope.length === 0) continue;
     claimed.add(packet.index);
-    const bundles = (packet.bundles ?? []).filter((b) => b.trim() !== "");
+    const bundles = normalizePacketBundles(packet.bundles);
     out.push({
       index: out.length,
       source: packet.index,
