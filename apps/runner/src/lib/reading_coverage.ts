@@ -53,8 +53,9 @@ import {
   bundleQuestionOrDefault,
   normalizePacketBundles,
 } from "./experts/registry.ts";
-import { rangeKey } from "../types.ts";
+import { deletionKey, rangeKey } from "../types.ts";
 import type {
+  PacketDeletion,
   PacketRange,
   PacketResult,
   PacketVerdict,
@@ -269,6 +270,8 @@ export type CoverageUnit = {
   contracts: string[];
   /** The changed ranges the unit owned. */
   owned: PacketRange[];
+  /** Pure deletions and deleted files the unit owned (BOOP-1396). */
+  ownedDeletions?: PacketDeletion[];
   /** The ranges the unit says it read. */
   read: PacketRange[];
   /** The concerns the unit could not settle. */
@@ -294,6 +297,8 @@ export type CoverageReport = {
   units: CoverageUnit[];
   /** The changed ranges no unit read. */
   unreadRanges: PacketRange[];
+  /** The pure deletions and deleted files no unit read (BOOP-1396). */
+  unreadDeletions?: PacketDeletion[];
   /** The concerns no unit could settle, in unit order. */
   unverified: UnverifiedConcern[];
   /** The fallback record, when the plan could not be produced. */
@@ -336,12 +341,14 @@ export function unitsFromPlan(
     const answered = packetProducedAnswer(result);
     const answer = result?.answer;
     const bundles = normalizePacketBundles(packet.bundles);
+    const ownedDeletions = [...(packet.deletions ?? [])];
     units.push({
       index: packet.index,
       bundle: bundles[0] ?? "",
       bundles,
       contracts: [...(packet.contracts ?? [])],
       owned: [...(packet.ranges ?? [])],
+      ...(ownedDeletions.length > 0 ? { ownedDeletions } : {}),
       read: answered ? [...(answer?.rangesRead ?? [])] : [],
       unverified: answered ? [...(answer?.unverified ?? [])] : [],
       verdict: answered ? (answer?.verdict ?? null) : null,
@@ -388,18 +395,30 @@ export function unitReadRanges(unit: CoverageUnit): PacketRange[] {
 }
 
 /**
+ * unitReadDeletions is the set of deletions a unit read (BOOP-1396).
+ *
+ * A unit that answered with verdict `clear` or `concerns` and raised
+ * no unverified concern read its owned deletions; an unanswered unit,
+ * an `incomplete` verdict, or a unit with unverified concerns leaves
+ * its deletions unread so the published coverage report names them.
+ */
+export function unitReadDeletions(unit: CoverageUnit): PacketDeletion[] {
+  if (!unit.answered || !unit.verdict) return [];
+  if (unit.verdict === "incomplete") return [];
+  if (unit.unverified.length > 0) return [];
+  return [...(unit.ownedDeletions ?? [])];
+}
+
+/**
  * buildCoverageReport computes the run's coverage report.
  *
  * The report is computed once per run, at narrate time, and rides the
  * narrator prompt as a coverage gap. It never blocks a post and it
  * cannot fire twice.
  *
- * The unread set is the changed ranges no unit read. The changed set
- * is the set the plan assigned: every changed range belongs to
- * exactly one unit, or the plan was rejected. The plan's own blind
- * spot is stated in the rendered report rather than hidden here — a
- * pure deletion or a deleted file contributes no changed range, so
- * the plan cannot know about it.
+ * Both changed ranges and deleted lines (pure deletions and deleted
+ * files, BOOP-1396) are tracked separately so every unread range and
+ * every unread deletion is named explicitly.
  */
 export function buildCoverageReport(
   coverage: ReadCoverage | undefined,
@@ -410,23 +429,35 @@ export function buildCoverageReport(
   // review: the report is an enrichment, not a gate.
   const units = [...(coverage?.units?.values() ?? [])].sort((a, b) => a.index - b.index);
   const owned = new Map<string, PacketRange>();
+  const ownedDeletions = new Map<string, PacketDeletion>();
   for (const unit of units) {
     for (const range of unit.owned) {
       owned.set(rangeKey(range.path, range.start, range.end), range);
     }
+    for (const del of unit.ownedDeletions ?? []) {
+      ownedDeletions.set(deletionKey(del.path, del.oldStart, del.oldEnd), del);
+    }
   }
   const read = new Set<string>();
+  const readDeletions = new Set<string>();
   for (const unit of units) {
     for (const range of unitReadRanges(unit)) {
       read.add(rangeKey(range.path, range.start, range.end));
+    }
+    for (const del of unitReadDeletions(unit)) {
+      readDeletions.add(deletionKey(del.path, del.oldStart, del.oldEnd));
     }
   }
   const unreadRanges = [...owned.values()].filter(
     (range) => !read.has(rangeKey(range.path, range.start, range.end)),
   );
+  const unreadDeletions = [...ownedDeletions.values()].filter(
+    (del) => !readDeletions.has(deletionKey(del.path, del.oldStart, del.oldEnd)),
+  );
   return {
     units,
     unreadRanges,
+    unreadDeletions,
     unverified: collectUnverified(units),
     fallback: fallback ?? null,
   };
@@ -477,6 +508,17 @@ function rangeText(range: PacketRange): string {
 }
 
 /**
+ * deletionText is one pure deletion or deleted file as the report
+ * names it (BOOP-1396). Carries no dash so the STE linter stays quiet.
+ */
+function deletionText(del: PacketDeletion): string {
+  const kind = del.deletedFile
+    ? `deleted file, old lines ${del.oldStart} to ${del.oldEnd}`
+    : `deleted old lines ${del.oldStart} to ${del.oldEnd}`;
+  return `\`${del.path}\` (${kind})`;
+}
+
+/**
  * renderCoverageReport renders the report's section body.
  *
  * Every line is a fact the run computed. The section says what the
@@ -497,8 +539,9 @@ export function renderCoverageReport(report: CoverageReport): string[] {
     "Each unit below is one review packet. It read its own changed ranges and " +
       "answered the concern question or questions listed on its line.",
     "",
-    "The ranges are the changed ranges git reports. A pure deletion or a deleted file " +
-      "contributes no range. This report does not claim to have read those lines.",
+    "The plan tracks changed ranges and deleted lines (pure deletions and deleted " +
+      "files) separately. Every deletion belongs to a unit, and any deletion no unit " +
+      "read is listed below.",
     "",
     "A unit that declares no unread range is taken to have read the scope it owned. " +
       "The read count below rests on the packet's own declared contract.",
@@ -518,6 +561,15 @@ export function renderCoverageReport(report: CoverageReport): string[] {
     lines.push("");
     for (const range of report.unreadRanges) {
       lines.push(`- ${rangeText(range)}`);
+    }
+  }
+  const unreadDeletions = report.unreadDeletions ?? [];
+  if (unreadDeletions.length > 0) {
+    lines.push("");
+    lines.push(`Deletions no unit read (${unreadDeletions.length}):`);
+    lines.push("");
+    for (const del of unreadDeletions) {
+      lines.push(`- ${deletionText(del)}`);
     }
   }
   if (report.unverified.length > 0) {
@@ -607,6 +659,10 @@ export function coverageGapLine(report: CoverageReport): string {
   }
   if (report.unreadRanges.length > 0) {
     parts.push(`${report.unreadRanges.length} changed range(s) no unit read`);
+  }
+  const unreadDeletions = report.unreadDeletions ?? [];
+  if (unreadDeletions.length > 0) {
+    parts.push(`${unreadDeletions.length} deletion(s) no unit read`);
   }
   if (report.unverified.length > 0) {
     parts.push(`${report.unverified.length} concern(s) no unit could settle`);

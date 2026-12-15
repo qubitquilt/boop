@@ -61,7 +61,7 @@ import { markAllRead, markPathOpened, markPathRead } from "./reading_coverage.ts
 import { deniedFixPathReason } from "./autofix_select.ts";
 import { isWrappedToolExecution } from "./tool_capture_context.ts";
 import type { ArtifactsRuntime } from "./artifacts.ts";
-import type { Ctx, Deps, ExecFileLike, FsLike, PacketRange } from "../types.ts";
+import type { Ctx, Deps, ExecFileLike, FsLike, PacketDeletion, PacketRange } from "../types.ts";
 
 function recordToolArtifact(deps: { artifacts?: unknown }, entry: Parameters<ArtifactsRuntime["recordToolInvocation"]>[0]): void {
   if (isWrappedToolExecution()) return;
@@ -634,10 +634,11 @@ export type DiffRangeScope = Map<string, Array<{ start: number; end: number }>>;
 export const GIT_DIFF_SCOPE_BUFFER_BYTES = 4 << 20;
 
 /**
- * diffPath normalizes a repository path the way the diff reports it
- * and the way the scope carries it, so the two compare equal. The
- * diff writes the new side as `b/<path>`; the scope carries the
- * path as the runner read it.
+ * diffPath normalizes a repository-relative path so scope entries and
+ * diff file headers compare equal. File header prefixes (`a/` / `b/`)
+ * are stripped by the header regexes before calling this helper, so
+ * a repository file literally under `a/` is not corrupted; a leading
+ * `b/` is still stripped for callers that hand in git-style paths.
  */
 function diffPath(path: string): string {
   let p = (path || "").trim();
@@ -647,29 +648,41 @@ function diffPath(path: string): string {
 }
 
 /**
- * normalizeRangeScope turns a packet's ranges into the scope the
- * diff tool reads.
+ * normalizeRangeScope turns a packet's ranges (and optional deleted
+ * files / pure deletions, BOOP-1396) into the scope the diff tool
+ * reads.
  *
- * Null when there is nothing to scope: an empty scope means "no
- * scope", exactly like an absent path scope, so the diff behaves as
- * it did before the packet path existed.
+ * Deletion entries contribute their path to the scope map (with an
+ * empty new-side range array if the path has no added/modified lines):
+ * the partition assigns all deletions on a path to the same packet, so
+ * path membership lets `hunkInScope` admit zero-new-count deletion
+ * hunks while refusing paths outside the packet's scope.
  */
 export function normalizeRangeScope(
   ranges: readonly PacketRange[] | null | undefined,
+  deletions?: readonly PacketDeletion[] | null | undefined,
 ): DiffRangeScope | null {
-  if (!Array.isArray(ranges) || ranges.length === 0) return null;
+  const hasRanges = Array.isArray(ranges) && ranges.length > 0;
+  const hasDeletions = Array.isArray(deletions) && deletions.length > 0;
+  if (!hasRanges && !hasDeletions) return null;
   const scope: DiffRangeScope = new Map();
-  for (const r of ranges) {
+  for (const r of ranges ?? []) {
     if (!r || typeof r.path !== "string") continue;
-    const path = diffPath(r.path);
-    if (!path) continue;
+    const p = diffPath(r.path);
+    if (!p) continue;
     if (!Number.isFinite(r.start) || !Number.isFinite(r.end)) continue;
-    const list = scope.get(path) ?? [];
+    const list = scope.get(p) ?? [];
     list.push({
       start: Math.min(r.start, r.end),
       end: Math.max(r.start, r.end),
     });
-    scope.set(path, list);
+    scope.set(p, list);
+  }
+  for (const d of deletions ?? []) {
+    if (!d || typeof d.path !== "string") continue;
+    const p = diffPath(d.path);
+    if (!p) continue;
+    if (!scope.has(p)) scope.set(p, []);
   }
   return scope.size > 0 ? scope : null;
 }
@@ -698,6 +711,7 @@ export function filterDiffToRanges(diff: string, scope: DiffRangeScope): string 
   const out: string[] = [];
   let header: string[] = [];
   let headerEmitted = false;
+  let oldPath: string | null = null;
   let path: string | null = null;
   let hunk: string[] | null = null;
   let keep = false;
@@ -712,13 +726,21 @@ export function filterDiffToRanges(diff: string, scope: DiffRangeScope): string 
       flushHunk();
       header = [line];
       headerEmitted = false;
+      oldPath = null;
       path = null;
       continue;
     }
     if (hunk === null && !line.startsWith("@@ ")) {
       // A file header line: the index, the mode, the ---/+++ pair.
-      const m = /^\+\+\+ b\/(.+)$/.exec(line);
-      if (m) path = diffPath(m[1]!);
+      // For a deleted file (`+++ /dev/null`), the path comes from `--- a/<path>` (BOOP-1396).
+      const oldMatch = /^--- a\/(.+)$/.exec(line);
+      if (oldMatch) oldPath = diffPath(oldMatch[1]!);
+      if (line === "+++ /dev/null") {
+        path = oldPath;
+      } else {
+        const m = /^\+\+\+ b\/(.+)$/.exec(line);
+        if (m) path = diffPath(m[1]!);
+      }
       header.push(line);
       continue;
     }
@@ -740,8 +762,12 @@ export function filterDiffToRanges(diff: string, scope: DiffRangeScope): string 
 }
 
 /**
- * hunkInScope answers whether a hunk's new-side lines overlap the
- * scope's ranges for the file the hunk belongs to.
+ * hunkInScope answers whether a diff hunk belongs to the packet's scope:
+ * - Zero-new-count hunks (pure deletions and deleted files) are kept
+ *   whenever the path is present in `scope` (BOOP-1396).
+ * - Hunks with new-side lines are kept only when those lines overlap
+ *   one of `scope.get(path)`'s ranges (so a deletion-only path with an
+ *   empty range array rejects non-deletion hunks).
  */
 function hunkInScope(
   match: RegExpExecArray,
@@ -750,14 +776,16 @@ function hunkInScope(
 ): boolean {
   if (!path) return false;
   const ranges = scope.get(path);
-  if (!ranges || ranges.length === 0) return false;
+  if (!ranges) return false;
   const start = Number.parseInt(match[1]!, 10);
   if (!Number.isFinite(start)) return false;
   const count = match[2] === undefined ? 1 : Number.parseInt(match[2]!, 10);
   if (!Number.isFinite(count) || count <= 0) {
-    // A pure deletion: no new-side lines to overlap.
+    // A pure deletion or deleted file: no new-side lines to overlap,
+    // kept whenever the path is in this packet's scope (BOOP-1396).
     return true;
   }
+  if (ranges.length === 0) return false;
   const end = start + count - 1;
   return ranges.some((r) => start <= r.end && r.start <= end);
 }
@@ -1026,7 +1054,12 @@ function editFileTool(
 export function buildAgentTools(
   ctx: Partial<Ctx> | null | undefined,
   deps: Partial<Deps> & { paths?: { repoDir: string }; execFile?: ExecFileLike; fs?: FsLike; caps?: unknown; diffRange?: string },
-  opts: { surface?: ToolSurface; pathScope?: readonly string[]; rangeScope?: readonly PacketRange[] } = {},
+  opts: {
+    surface?: ToolSurface;
+    pathScope?: readonly string[];
+    rangeScope?: readonly PacketRange[];
+    deletionScope?: readonly PacketDeletion[];
+  } = {},
 ): unknown[] {
   if (!toolsAvailable(ctx, deps)) {
     return [];
@@ -1048,7 +1081,7 @@ export function buildAgentTools(
   // ranges, and the hunks the diff returns are narrowed to them. A
   // packet therefore cannot read the change set outside its own
   // scope, not even the other ranges of a file it owns.
-  const rangeScope = normalizeRangeScope(opts.rangeScope);
+  const rangeScope = normalizeRangeScope(opts.rangeScope, opts.deletionScope);
   const scopedPaths = rangeScope ? [...rangeScope.keys()] : null;
   const pathScope =
     scopedPaths && scopedPaths.length > 0

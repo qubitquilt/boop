@@ -442,3 +442,59 @@ test("BOOP-1394: completeness state includes every bundle and question a multi-b
   assert.equal(singleFollowUps[0]!.bundle, "behavior");
   assert.equal(singleFollowUps[0]!.bundles, undefined);
 });
+
+test("BOOP-1396: a deletion-only packet carries deletions in completeness state and earns a follow-up when incomplete", () => {
+  const deletionPacket: Packet = {
+    index: 0,
+    bundles: ["failure"],
+    contracts: ["legacy teardown"],
+    ranges: [],
+    deletions: [
+      { path: "src/legacy.ts", oldStart: 1, oldEnd: 20, deletedFile: true },
+    ],
+  };
+  const deletionPlan: Plan = {
+    packets: [deletionPacket],
+    coverage: {
+      changedRanges: 0,
+      assignedRanges: 0,
+      deletedRanges: 1,
+      assignedDeletedRanges: 1,
+      complete: true,
+    },
+    ceiling: 8,
+    ceilingExceeded: false,
+  };
+  const deletionAnswer = packetResult(0, {
+    answer: answer({ verdict: "incomplete", rangesRead: [] }),
+  });
+
+  const state = buildCompletenessState(deletionPlan, [deletionAnswer]);
+  assert.equal(state.packets.length, 1);
+  assert.deepEqual(state.packets[0]!.deletions, deletionPacket.deletions);
+
+  const questions = buildCompletenessQuestions(state);
+  assert.match(
+    questions["complete_0"]?.instructions ?? "",
+    /every range and deletion it owned/,
+  );
+
+  const followUps = completenessFollowUps(
+    deletionPlan,
+    [deletionAnswer],
+    [
+      {
+        packet: 0,
+        bundle: "failure",
+        question: state.packets[0]!.question,
+        score: 0.2,
+        verdict: "incomplete",
+        reason: "below the bar",
+      },
+    ],
+  );
+  assert.equal(followUps.length, 1);
+  assert.deepEqual(followUps[0]!.ranges, []);
+  assert.deepEqual(followUps[0]!.deletions, deletionPacket.deletions);
+  assert.match(followUps[0]!.needed ?? "", /deletion scope/);
+});

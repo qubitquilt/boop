@@ -21,7 +21,7 @@ import {
   capRiskAreas,
   RISK_AREAS_MAX_BLOCK,
 } from "./risk_areas.ts";
-import { changedLineRanges, normalizeRepoPath } from "./git.ts";
+import { changedDiffRegions, changedLineRanges, normalizeRepoPath, parseChangedDiffRegions } from "./git.ts";
 
 test("normalizeRepoPath strips a leading ./ and a trailing slash", () => {
   assert.equal(normalizeRepoPath("./src/a.ts"), "src/a.ts");
@@ -120,4 +120,45 @@ test("changedLineRanges is empty on a git failure", async () => {
     "main...head",
   );
   assert.equal(ranges.size, 0);
+});
+
+test("BOOP-1396: parseChangedDiffRegions and changedDiffRegions track deleted files and pure deletions separately", async () => {
+  const diff = [
+    "diff --git a/src/mod.ts b/src/mod.ts",
+    "--- a/src/mod.ts",
+    "+++ b/src/mod.ts",
+    "@@ -4,0 +5,2 @@",
+    "+added one",
+    "+added two",
+    "@@ -20,3 +22,0 @@",
+    "-removed a",
+    "-removed b",
+    "-removed c",
+    "diff --git a/src/gone.ts b/src/gone.ts",
+    "deleted file mode 100644",
+    "--- a/src/gone.ts",
+    "+++ /dev/null",
+    "@@ -1,4 +0,0 @@",
+    "-line 1",
+    "-line 2",
+    "-line 3",
+    "-line 4",
+  ].join("\n");
+
+  const parsed = parseChangedDiffRegions(diff);
+  assert.deepEqual(parsed.ranges.get("src/mod.ts"), [{ start: 5, end: 6 }]);
+  assert.equal(parsed.ranges.has("src/gone.ts"), false);
+  assert.deepEqual(parsed.deletions.get("src/mod.ts"), [
+    { oldStart: 20, oldEnd: 22, deletedFile: false },
+  ]);
+  assert.deepEqual(parsed.deletions.get("src/gone.ts"), [
+    { oldStart: 1, oldEnd: 4, deletedFile: true },
+  ]);
+
+  const viaExec = await changedDiffRegions(
+    (async () => ({ stdout: diff, exitCode: 0 })) as any,
+    "/work/repo",
+    "main...head",
+  );
+  assert.deepEqual(viaExec, parsed);
 });

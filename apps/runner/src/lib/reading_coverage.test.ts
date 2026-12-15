@@ -27,6 +27,7 @@ import {
   recordUnits,
   renderCoverageReport,
   renderReadingCoverageNudge,
+  unitReadDeletions,
   unitReadRanges,
   unitsFromPlan,
   unreadReviewedPaths,
@@ -356,16 +357,16 @@ test("the gap line names the gaps and is empty when there are none", () => {
   assert.match(gap, /1 changed range\(s\) no unit read/);
 });
 
-test("the report states the range set's blind spot", () => {
+test("BOOP-1396: the report states that changed ranges and deleted lines are tracked separately", () => {
   const coverage = createReadCoverage();
   recordUnits(
     coverage,
     unitsFromPlan(PLAN, [result(0, { answer: answer({ rangesRead: [BILLING_RANGE] }) })]),
   );
   const text = renderCoverageReport(buildCoverageReport(coverage, undefined)).join("\n");
-  assert.match(text, /changed ranges git reports/);
-  assert.match(text, /pure deletion or a deleted file/);
-  assert.match(text, /does not claim to have read those lines/);
+  assert.match(text, /changed ranges and deleted lines/);
+  assert.match(text, /pure deletions and deleted files/);
+  assert.match(text, /any deletion no unit read is listed below/);
 });
 
 test("an absent tracker reports no units", () => {
@@ -401,5 +402,93 @@ test("BOOP-1394: published coverage names every concern bundle and question a mu
   assert.match(text, /`failure`, `maintainability`/);
   assert.match(text, /What can fail here/);
   assert.match(text, /Will this still read clearly/);
+});
+
+test("BOOP-1396: published coverage names deletions no unit read and clears them when read", () => {
+  const deletionPlan: Plan = {
+    packets: [
+      {
+        index: 0,
+        bundles: ["failure"],
+        contracts: ["billing checkout"],
+        ranges: [BILLING_RANGE],
+        deletions: [
+          { path: "src/billing.ts", oldStart: 30, oldEnd: 35, deletedFile: false },
+          { path: "src/legacy.ts", oldStart: 1, oldEnd: 20, deletedFile: true },
+        ],
+      },
+    ],
+    coverage: {
+      changedRanges: 1,
+      assignedRanges: 1,
+      deletedRanges: 2,
+      assignedDeletedRanges: 2,
+      complete: true,
+    },
+    ceiling: 8,
+    ceilingExceeded: false,
+  };
+
+  // Unanswered unit leaves both deletions unread and listed explicitly.
+  const unreadCoverage = createReadCoverage();
+  recordUnits(
+    unreadCoverage,
+    unitsFromPlan(deletionPlan, [
+      result(0, { failed: true, reason: "the packet timed out" }),
+    ]),
+  );
+  const unreadReport = buildCoverageReport(unreadCoverage, undefined);
+  assert.equal(unreadReport.unreadDeletions?.length, 2);
+  const rendered = renderCoverageReport(unreadReport).join("\n");
+  assert.match(rendered, /Deletions no unit read \(2\):/);
+  assert.match(rendered, /`src\/billing\.ts` \(deleted old lines 30 to 35\)/);
+  assert.match(rendered, /`src\/legacy\.ts` \(deleted file, old lines 1 to 20\)/);
+  assert.match(coverageGapLine(unreadReport), /2 deletion\(s\) no unit read/);
+
+  // Answered clear unit with no unverified concerns clears the unread deletions.
+  const readCoverage = createReadCoverage();
+  recordUnits(
+    readCoverage,
+    unitsFromPlan(deletionPlan, [
+      result(0, { answer: answer({ rangesRead: [BILLING_RANGE], verdict: "clear" }) }),
+    ]),
+  );
+  const readReport = buildCoverageReport(readCoverage, undefined);
+  assert.deepEqual(readReport.unreadDeletions, []);
+  assert.doesNotMatch(renderCoverageReport(readReport).join("\n"), /Deletions no unit read/);
+
+  // An incomplete unit leaves its owned deletions unread.
+  const incompleteCoverage = createReadCoverage();
+  recordUnits(
+    incompleteCoverage,
+    unitsFromPlan(deletionPlan, [
+      result(0, { answer: answer({ verdict: "incomplete", rangesRead: [BILLING_RANGE] }) }),
+    ]),
+  );
+  assert.deepEqual(unitReadDeletions(incompleteCoverage.units.get("0")!), []);
+  assert.equal(buildCoverageReport(incompleteCoverage, undefined).unreadDeletions?.length, 2);
+
+  // A clear unit that raised an unverified concern also leaves its owned deletions unread.
+  const unverifiedCoverage = createReadCoverage();
+  recordUnits(
+    unverifiedCoverage,
+    unitsFromPlan(deletionPlan, [
+      result(0, {
+        answer: answer({
+          verdict: "clear",
+          rangesRead: [BILLING_RANGE],
+          unverified: [
+            {
+              kind: "missing-context",
+              question: "Are any callers still invoking the deleted helper?",
+              path: "src/legacy.ts",
+            },
+          ],
+        }),
+      }),
+    ]),
+  );
+  assert.deepEqual(unitReadDeletions(unverifiedCoverage.units.get("0")!), []);
+  assert.equal(buildCoverageReport(unverifiedCoverage, undefined).unreadDeletions?.length, 2);
 });
 

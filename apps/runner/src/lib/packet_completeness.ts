@@ -43,6 +43,7 @@ import type {
   FollowUpPacket,
   Packet,
   PacketAnswer,
+  PacketDeletion,
   PacketRange,
   PacketResult,
   Plan,
@@ -97,6 +98,8 @@ export type CompletenessState = {
     contracts: string[];
     /** The ranges the packet owned. */
     ranges: PacketRange[];
+    /** Pure deletions and deleted files the packet owned, when present (BOOP-1396). */
+    deletions?: PacketDeletion[];
     /** The ranges the packet says it read. */
     rangesRead: PacketRange[];
     /** The concerns the packet could not settle. */
@@ -151,6 +154,7 @@ export function buildCompletenessState(
     if (!producedAnswer(result)) continue;
     const answer = result?.answer as PacketAnswer;
     const bundles = normalizePacketBundles(packet.bundles);
+    const deletions = [...(packet.deletions ?? [])];
     packets.push({
       index: packet.index,
       bundle: bundles[0] ?? "",
@@ -158,6 +162,7 @@ export function buildCompletenessState(
       question: packetQuestion(packet),
       contracts: [...packet.contracts],
       ranges: [...packet.ranges],
+      ...(deletions.length > 0 ? { deletions } : {}),
       rangesRead: [...answer.rangesRead],
       unverified: (answer.unverified ?? []).map((concern) => ({
         kind: concern.kind,
@@ -183,14 +188,16 @@ export function buildCompletenessQuestions(
   const questions: Record<string, DecisionQuestion> = {};
   state.packets.forEach((packet, index) => {
     const multiQuestion = packet.bundles.length > 1;
+    const hasDeletions = (packet.deletions?.length ?? 0) > 0;
     const promptSubject = multiQuestion
       ? "all of its questions"
       : "its question";
+    const scopeNoun = hasDeletions ? "every range and deletion" : "every range";
     questions[`complete_${index}`] = {
       type: "noul",
       instructions:
         `Reason first: did the packet at \`packets[${index}]\` answer ${promptSubject} completely? ` +
-        `It is complete when it read every range it owned and settled every concern it raised` +
+        `It is complete when it read ${scopeNoun} it owned and settled every concern it raised` +
         (multiQuestion ? ` across all of its concern bundles.` : `.`) +
         ` It is incomplete when it left part of its scope unread, or raised a concern it could not settle. ` +
         `A packet that found nothing is complete when it read its whole scope and raised no concern.`,
@@ -355,7 +362,8 @@ export function completenessFollowUps(
     // still scored badly is re-asked over its own scope: the model says
     // it did not finish, and the packet's scope is one slice.
     const scope = unread.length > 0 ? unread : [...packet.ranges];
-    if (scope.length === 0) continue;
+    const deletionScope = [...(packet.deletions ?? [])];
+    if (scope.length === 0 && deletionScope.length === 0) continue;
     claimed.add(packet.index);
     const bundles = normalizePacketBundles(packet.bundles);
     out.push({
@@ -368,11 +376,14 @@ export function completenessFollowUps(
           ? `the ranges the packet did not read: ${unread
               .map((r) => `\`${r.path}:${r.start}-${r.end}\``)
               .join(", ")}`
-          : "the packet's own scope: the packet did not finish its question",
+          : scope.length === 0 && deletionScope.length > 0
+            ? "the packet's own deletion scope: the packet did not finish its question"
+            : "the packet's own scope: the packet did not finish its question",
       bundle: bundles[0] ?? "",
       ...(bundles.length > 1 ? { bundles } : {}),
       contracts: [...packet.contracts],
       ranges: scope,
+      ...(deletionScope.length > 0 ? { deletions: deletionScope } : {}),
       merged: 1,
     });
   }

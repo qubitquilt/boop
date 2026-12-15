@@ -61,6 +61,7 @@ import type {
   LensTelemetry,
   Packet,
   PacketAnswer,
+  PacketDeletion,
   PacketNonIssue,
   PacketRange,
   PacketResult,
@@ -181,7 +182,7 @@ export function buildPacketUserPrompt(
     "These changed line ranges are yours. Do not review anything outside",
     "them: another pass owns the rest of the change set.",
     "",
-    ...renderScope(packet.ranges),
+    ...renderScope(packet.ranges, packet.deletions),
     "",
     "# Diff range",
     "",
@@ -370,12 +371,31 @@ function renderQuestion(packet: Packet): string {
 }
 
 /**
- * renderScope renders the packet's ranges: the changed line ranges it
- * owns, and nothing else.
+ * renderScope renders the packet's ranges (and any deleted files or
+ * pure deletions it owns, reported separately, BOOP-1396).
  */
-function renderScope(ranges: readonly PacketRange[]): string[] {
-  if (ranges.length === 0) return ["- (this packet owns no changed range)"];
-  return ranges.map((r) => `- \`${r.path}:${r.start}-${r.end}\``);
+function renderScope(
+  ranges: readonly PacketRange[],
+  deletions?: readonly PacketDeletion[],
+): string[] {
+  const lines: string[] = [];
+  if (ranges.length === 0 && (!deletions || deletions.length === 0)) {
+    return ["- (this packet owns no changed range)"];
+  }
+  for (const r of ranges) {
+    lines.push(`- \`${r.path}:${r.start}-${r.end}\``);
+  }
+  if (deletions && deletions.length > 0) {
+    if (lines.length > 0) lines.push("");
+    lines.push("Deleted lines you own (old-side line numbers):");
+    for (const d of deletions) {
+      const label = d.deletedFile
+        ? `deleted file, old lines ${d.oldStart}-${d.oldEnd}`
+        : `deleted old lines ${d.oldStart}-${d.oldEnd}`;
+      lines.push(`- \`${d.path}\` (${label})`);
+    }
+  }
+  return lines;
 }
 
 // --- The answer ----------------------------------------------------------
@@ -781,9 +801,15 @@ export function makePacketExpert(
       shared.callCeilingMs ?? Number.POSITIVE_INFINITY,
     );
     const callModelFn = deps.callOpenRouter || callModel;
-    // BOOP-1374: the diff tool is scoped to the packet's own ranges,
-    // so a packet cannot read the change set outside its scope.
-    const tools = buildAgentTools(ctx, deps, { rangeScope: packet.ranges });
+    // BOOP-1374, BOOP-1396: the diff tool is scoped to the packet's
+    // own ranges and deletions, so a packet reads its own deleted
+    // files/lines and cannot read the change set outside its scope.
+    const tools = buildAgentTools(ctx, deps, {
+      rangeScope: packet.ranges,
+      ...(packet.deletions && packet.deletions.length > 0
+        ? { deletionScope: packet.deletions }
+        : {}),
+    });
     const settings = ctx.agentSettings;
     const model =
       (settings ? pickExpertModel(settings, packetExpertName(packet), ctx) : null) ||
