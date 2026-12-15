@@ -22,6 +22,9 @@ import {
   secretsVerdict,
   startupVerdict,
 } from "./gvisor-compat.ts";
+import { unownedDiagnostics } from "./typecheck-scripts.ts";
+
+const runnerRoot = new URL("..", import.meta.url).pathname;
 
 describe("probeField", () => {
   it("reads the value out of a named line", () => {
@@ -315,5 +318,44 @@ describe("preambleFailures", () => {
 describe("the check list", () => {
   it("holds the eight checks the artifact lists", () => {
     assert.equal(CHECKS.length, 8);
+  });
+});
+
+// #1309: the typecheck gate must see this script. A type error here
+// once reached main with CI green because tsconfig.json excludes
+// scripts/. The injected line is type-only, so no other test that
+// loads the script is affected while it is present.
+describe("the scripts typecheck gate", () => {
+  it("fails on a type error in gvisor-compat.ts and passes once restored", async () => {
+    const { execFile } = await import("node:child_process");
+    const fs = await import("node:fs/promises");
+    const { promisify } = await import("node:util");
+    const run = promisify(execFile);
+    const gate = async (): Promise<number> => {
+      try {
+        await run("bun", ["scripts/typecheck-scripts.ts"], { cwd: runnerRoot });
+        return 0;
+      } catch (err) {
+        return (err as { code?: number }).code ?? 1;
+      }
+    };
+    const target = new URL("./gvisor-compat.ts", import.meta.url);
+    const original = await fs.readFile(target, "utf8");
+    try {
+      await fs.writeFile(target, `${original}\nconst __injected: number = "x";\n`);
+      assert.notEqual(await gate(), 0);
+    } finally {
+      await fs.writeFile(target, original);
+    }
+    assert.equal(await gate(), 0);
+  });
+});
+
+describe("unownedDiagnostics", () => {
+  it("tolerates named debt and flags everything else", () => {
+    const debt = "scripts/review-all.ts(1,1): error TS2322: x";
+    const live = "scripts/gvisor-compat.ts(1,1): error TS2304: y";
+    const global = "error TS6053: z";
+    assert.deepEqual(unownedDiagnostics([debt, live, global].join("\n")), [live, global]);
   });
 });

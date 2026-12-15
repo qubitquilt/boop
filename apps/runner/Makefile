@@ -22,6 +22,7 @@ install:
 typecheck:
 	bun x tsc --noEmit
 	bun scripts/typecheck-local-cli.ts
+	bun scripts/typecheck-scripts.ts
 
 build:
 	bun x tsc
