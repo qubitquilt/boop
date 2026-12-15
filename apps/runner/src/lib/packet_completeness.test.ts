@@ -377,3 +377,68 @@ test("a packet that already earned a follow-up keeps that one", async () => {
   const followUps = completenessFollowUps(PLAN, [PARTIAL_ANSWER], scores, existing);
   assert.deepEqual(followUps, [], "one follow-up per packet, not two");
 });
+
+test("BOOP-1394: completeness state includes every bundle and question a multi-bundle packet asked", () => {
+  const multiPlan: Plan = {
+    packets: [
+      {
+        index: 0,
+        bundles: ["failure", "maintainability"],
+        contracts: ["the review dispatch pipeline"],
+        ranges: BEHAVIOR_PACKET.ranges,
+      },
+    ],
+    coverage: { changedRanges: 2, assignedRanges: 2, complete: true },
+    ceiling: 8,
+    ceilingExceeded: false,
+  };
+  const state = buildCompletenessState(multiPlan, [COMPLETE_ANSWER]);
+  assert.equal(state.packets.length, 1);
+  assert.equal(state.packets[0]!.bundle, "failure");
+  assert.deepEqual(state.packets[0]!.bundles, ["failure", "maintainability"]);
+  assert.match(state.packets[0]!.question, /What can fail here/);
+  assert.match(state.packets[0]!.question, /Will this still read clearly/);
+
+  const questions = buildCompletenessQuestions(state);
+  assert.match(
+    questions["complete_0"]?.instructions ?? "",
+    /answer all of its questions completely/,
+  );
+
+  const followUps = completenessFollowUps(
+    multiPlan,
+    [PARTIAL_ANSWER],
+    [
+      {
+        packet: 0,
+        bundle: "failure",
+        question: state.packets[0]!.question,
+        score: 0.2,
+        verdict: "incomplete",
+        reason: "below the bar",
+      },
+    ],
+  );
+  assert.equal(followUps.length, 1);
+  assert.equal(followUps[0]!.bundle, "failure");
+  assert.deepEqual(followUps[0]!.bundles, ["failure", "maintainability"]);
+
+  // Single-bundle follow-up carries only `bundle` and omits `bundles`.
+  const singleFollowUps = completenessFollowUps(
+    PLAN,
+    [PARTIAL_ANSWER],
+    [
+      {
+        packet: 0,
+        bundle: "behavior",
+        question: "q",
+        score: 0.2,
+        verdict: "incomplete",
+        reason: "below the bar",
+      },
+    ],
+  );
+  assert.equal(singleFollowUps.length, 1);
+  assert.equal(singleFollowUps[0]!.bundle, "behavior");
+  assert.equal(singleFollowUps[0]!.bundles, undefined);
+});

@@ -432,28 +432,30 @@ judgment alike, so the two cannot ask different things. The dispatch
 itself is unchanged — the classifier still ranks the flat menu and the
 tier ceiling still caps the panel.
 
-**The assignment (BOOP-1372).**
+**The assignment (BOOP-1372, #1394).**
 [`bundle_assignment.ts`](../apps/runner/src/lib/bundle_assignment.ts)
 is the plan's assignment step: one Decisions API request carrying one
 choice question per contract the survey named, asked against the
 bundles that apply to that contract's kind, plus a not-applicable
-option. The always-on bundle for the contract's kind is added on top
-of the answer, so the model cannot drop a category the catalog marked
-mandatory; a contract whose answer named that same bundle carries it
-once. The step is **fail-open**: a failed request, a missing answer,
-an answer of the wrong type, and an answer naming an unknown bundle
-all leave every contract with its always-on bundle, and the run
-continues. Like the survey it consumes, it is not on the review's
-path yet — the cutover is a later ticket.
+option. The bundle the model named comes **first** so it is the
+contract's primary concern; the always-on bundle for the contract's
+kind follows without duplicating it, so the model cannot drop a
+category the catalog marked mandatory. When no bundle is selected
+(not-applicable or degraded), the always-on bundle stands first. The
+step is **fail-open**: a failed request, a missing answer, an answer of
+the wrong type, and an answer naming an unknown bundle all leave every
+contract with its always-on bundle, and the run continues.
 
-**The partition (BOOP-1373).**
+**The partition (BOOP-1373, #1394).**
 [`range_partition.ts`](../apps/runner/src/lib/range_partition.ts) is
 the plan builder: a mechanical stage that gives every changed range to
 exactly one packet, groups the contracts by their primary concern
-bundle, and computes the coverage as **set equality** over the
-ranges. The ranges are the runner's, read from git over the scope the
-run established — the survey's cards say which files a contract lives
-in, and the runner says which lines changed.
+bundle (the assignment's selected bundle, falling back to the always-on
+bundle when no bundle was selected), and computes the coverage as
+**set equality** over the ranges. The ranges are the runner's, read
+from git over the scope the run established — the survey's cards say
+which files a contract lives in, and the runner says which lines
+changed.
 
 Three rules shape the result:
 
@@ -461,8 +463,10 @@ Three rules shape the result:
   assigned to the first contract card that owns its path, so the same
   range is never reviewed twice and never dropped.
 - Contracts sharing a primary bundle share a packet. The packet's
-  `bundles` is that concern; its `contracts` are the cards in survey
-  order; its `ranges` are the union of the ranges its contracts own.
+  `bundles` carries that primary bundle first followed by every other
+  bundle on its contracts (such as the always-on bundle); its
+  `contracts` are the cards in survey order; its `ranges` are the union
+  of the ranges its contracts own.
 - The stage is **fail-open by plan**. A range no card owns, or a card
   that owns ranges but resolves no concern bundle, rejects the plan
   (`PlanResult.ok` is false) rather than dispatching a partial review.
@@ -477,13 +481,17 @@ carries none. Like the survey and the assignment it consumes, the
 partition is not on the review's path yet — the cutover is a later
 ticket.
 
-**The packet reader (BOOP-1374).**
+**The packet reader (BOOP-1374, #1394).**
 [`packet_reader.ts`](../apps/runner/src/lib/packet_reader.ts) is the
 packet: the prompt one packet carries, the model call it makes, and
 the answer it parses. The prompt carries the shared review contract,
-the bundle's skill bodies, the per-language rule layer, the contract
-cards, the packet's own question, and **only its own ranges**. The
-`git_diff` tool is scoped to those ranges too, so a packet cannot
+the skill bodies of every concern bundle on the packet, the
+per-language rule layer, the contract cards, every bundle's question
+(`packetQuestions`), and **only its own ranges**. On a multi-bundle
+packet, each finding names the `bundle` whose question it answers so
+the orchestrator and the decision API judge it against that exact
+question; omitting `bundle` falls back to the packet's primary bundle.
+The `git_diff` tool is scoped to those ranges too, so a packet cannot
 read the rest of the change set.
 
 The answer keeps the `Finding` shape **unchanged** — the kill filter,

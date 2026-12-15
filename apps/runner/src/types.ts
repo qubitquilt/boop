@@ -467,8 +467,10 @@ export type FollowUpPacket = {
   line?: number;
   /** What would answer the question: a file, a symbol, a fixture. */
   needed?: string;
-  /** The concern bundle the follow-up is reviewed under. */
+  /** The primary concern bundle the follow-up is reviewed under. */
   bundle: string;
+  /** All concern bundles carried by the source packet when there is more than one. */
+  bundles?: string[];
   /** The contracts the follow-up covers. */
   contracts: string[];
   /** The changed ranges the follow-up reads. */

@@ -588,3 +588,38 @@ export function bundleQuestion(name: string): string | null {
 export function bundleQuestionOrDefault(name: string): string {
   return bundleQuestion(name) ?? DEFAULT_BUNDLE_QUESTION;
 }
+
+/**
+ * normalizePacketBundles returns the non-empty, unique concern bundle
+ * names in order (BOOP-1394). Every packet consumer reads bundle lists
+ * through this one helper so trimming and de-duplication cannot drift.
+ */
+export function normalizePacketBundles(
+  bundles: readonly string[] | undefined,
+): string[] {
+  const unique: string[] = [];
+  for (const raw of bundles ?? []) {
+    const trimmed = typeof raw === "string" ? raw.trim() : "";
+    if (trimmed !== "" && !unique.includes(trimmed)) unique.push(trimmed);
+  }
+  return unique;
+}
+
+/**
+ * packetQuestions is the question text a packet answers across all
+ * concern bundles it carries (BOOP-1394).
+ *
+ * A single-bundle packet keeps the exact `bundleQuestionOrDefault`
+ * shape. A multi-bundle packet asks every bundle's question in
+ * bundle order (selected first, always-on after) so the model's
+ * chosen concern and the mandatory concern both reach the prompt,
+ * the orchestrator, and the completeness score from one owner.
+ */
+export function packetQuestions(bundles: readonly string[]): string {
+  const unique = normalizePacketBundles(bundles);
+  if (unique.length === 0) return DEFAULT_BUNDLE_QUESTION;
+  if (unique.length === 1) return bundleQuestionOrDefault(unique[0]!);
+  return unique
+    .map((name, index) => `${index + 1}. \`${name}\`: ${bundleQuestionOrDefault(name)}`)
+    .join("\n\n");
+}

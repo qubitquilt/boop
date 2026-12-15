@@ -64,7 +64,11 @@ import {
   completenessFollowUps,
   scorePacketCompleteness,
 } from "./packet_completeness.ts";
-import { bundleQuestionOrDefault } from "./experts/registry.ts";
+import {
+  bundleQuestionOrDefault,
+  normalizePacketBundles,
+  packetQuestions,
+} from "./experts/registry.ts";
 import { VERDICT_CRITERIA } from "./validate.ts";
 import { SEVERITY_ORDER } from "../types.ts";
 import type {
@@ -202,10 +206,23 @@ function buildPool(plan: Plan, answers: PacketResult[]): PoolEntry[] {
   for (const packet of plan?.packets ?? []) {
     const result = resultsByIndex.get(packet.index);
     if (!packetAnswered(result)) continue;
-    const bundle = packet.bundles[0] ?? "";
-    const question = bundleQuestionOrDefault(bundle);
+    const defaultBundle = packet.bundles[0] ?? "";
+    const defaultQuestion = bundleQuestionOrDefault(defaultBundle);
     for (const finding of result?.answer.findings ?? []) {
       if (!finding || !finding.id) continue;
+      // BOOP-1394: on a multi-bundle packet, the finding carries the
+      // specific bundle and question it answered so the orchestrator
+      // judges each finding against its own question rather than only
+      // the packet's primary bundle.
+      const assignedBundle = finding.assignment?.bundle?.trim() ?? "";
+      const bundle = assignedBundle !== "" ? assignedBundle : defaultBundle;
+      const assignedQuestion = finding.assignment?.question?.trim() ?? "";
+      const question =
+        assignedQuestion !== ""
+          ? assignedQuestion
+          : assignedBundle !== ""
+            ? bundleQuestionOrDefault(assignedBundle)
+            : defaultQuestion;
       pool.push({ key: "", finding, packet, bundle, question });
     }
   }
@@ -349,6 +366,7 @@ export function buildFollowUps(
         continue;
       }
       if (followUps.length >= ORCHESTRATOR_MAX_FOLLOW_UPS) continue;
+      const bundles = normalizePacketBundles(packet.bundles);
       const followUp: FollowUpPacket = {
         index: followUps.length,
         source: packet.index,
@@ -357,7 +375,8 @@ export function buildFollowUps(
         ...(concern.path ? { path: concern.path } : {}),
         ...(Number.isInteger(concern.line) ? { line: concern.line } : {}),
         ...(concern.needed ? { needed: concern.needed } : {}),
-        bundle: packet.bundles[0] ?? "",
+        bundle: bundles[0] ?? "",
+        ...(bundles.length > 1 ? { bundles } : {}),
         contracts: [...packet.contracts],
         ranges: followUpRanges(packet, concern.path),
         merged: 1,
@@ -498,8 +517,10 @@ function renderPlan(plan: Plan): string[] {
   const lines: string[] = [];
   for (const packet of packets) {
     lines.push(`- packet ${packet.index}`);
-    const bundle = packet.bundles[0] ?? "";
-    lines.push(`  - concern bundle: ${bundle ? `\`${bundle}\`` : "(none)"}`);
+    const bundles = (packet.bundles ?? []).filter((b) => b.trim() !== "");
+    const bundleLabel =
+      bundles.length > 0 ? bundles.map((b) => `\`${b}\``).join(", ") : "(none)";
+    lines.push(`  - concern bundle: ${bundleLabel}`);
     lines.push(
       `  - contracts: ${
         packet.contracts.map((c) => `\`${c}\``).join(", ") || "(none)"
@@ -514,7 +535,7 @@ function renderPlan(plan: Plan): string[] {
     );
     lines.push(
       `  - question: ${indent(
-        bundleQuestionOrDefault(bundle),
+        packetQuestions(bundles),
         4,
       )}`,
     );
@@ -594,8 +615,11 @@ function renderFinding(entry: PoolEntry, groundTruth?: string): string[] {
   const anchor = finding.path
     ? `\`${finding.path}${Number.isInteger(finding.line) ? `:${finding.line}` : ""}\``
     : "(no location)";
+  const multiBundle = (entry.packet.bundles ?? []).length > 1;
+  const bundleTag =
+    multiBundle && entry.bundle ? `, bundle: \`${entry.bundle}\`` : "";
   const lines = [
-    `- [${entry.key}] (${finding.severity}) ${anchor} — ${finding.title}`,
+    `- [${entry.key}] (${finding.severity}${bundleTag}) ${anchor} — ${finding.title}`,
   ];
   const body = (finding.body || "").trim();
   if (body !== "") {

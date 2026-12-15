@@ -601,3 +601,36 @@ test("the stage applies the tier ladder ceiling when there is no Job quota", asy
   // Two packets against a team ceiling of 8: well within bounds.
   assert.equal(result.plan?.ceilingExceeded, false);
 });
+
+test("BOOP-1394: a packet carries the assignment's selected bundle first and keeps always-on", () => {
+  const result = partitionRanges(
+    {
+      ranges: ranges([
+        ["src/a.ts", [{ start: 1, end: 10 }]],
+        ["src/b.ts", [{ start: 1, end: 10 }]],
+        ["src/c.ts", [{ start: 1, end: 10 }]],
+      ]),
+      cards: [
+        card("a", "api", ["src/a.ts"]),
+        card("b", "api", ["src/b.ts"]),
+        card("c", "ops", ["src/c.ts"]),
+      ],
+      assignments: [
+        // Selected bundle first, always-on second.
+        { contract: "a", kind: "api", bundles: ["failure", "maintainability"], selected: "failure", degraded: false },
+        // Even if a caller passes always-on first in `bundles`, `selected` still leads.
+        { contract: "b", kind: "api", bundles: ["maintainability", "behavior"], selected: "behavior", degraded: false },
+        // A kind with no always-on bundle still gets its selected bundle.
+        { contract: "c", kind: "ops", bundles: ["boundaries"], selected: "boundaries", degraded: false },
+      ],
+    },
+    8,
+  );
+
+  assert.equal(result.ok, true, result.reason);
+  const plan = result.plan!;
+  assert.equal(plan.packets.length, 3);
+  assert.deepEqual(plan.packets[0]!.bundles, ["failure", "maintainability"]);
+  assert.deepEqual(plan.packets[1]!.bundles, ["behavior", "maintainability"]);
+  assert.deepEqual(plan.packets[2]!.bundles, ["boundaries"]);
+});

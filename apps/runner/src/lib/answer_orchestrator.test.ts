@@ -22,6 +22,7 @@ import {
   ORCHESTRATOR_MAX_FINDINGS,
   ORCHESTRATOR_MAX_FOLLOW_UPS,
   ORCHESTRATOR_MAX_INLINE,
+  buildFollowUps,
   buildOrchestratorPrompt,
   parseOrchestratorAnswer,
   runAnswerOrchestrator,
@@ -1036,4 +1037,160 @@ test("the prompt carries the ground truth when there is one", () => {
   );
   assert.ok(prompt.includes("ground truth:"), prompt);
   assert.ok(prompt.includes("code at apps/runner/src/lib/workflow.ts:12"), prompt);
+});
+
+test("BOOP-1394: orchestrator preserves each finding's bundle question on a multi-bundle packet", async () => {
+  const multiPacket: Packet = {
+    index: 0,
+    bundles: ["failure", "maintainability"],
+    contracts: ["the review dispatch pipeline"],
+    ranges: [{ path: WORKFLOW, start: 10, end: 24 }],
+  };
+  const multiPlan: Plan = {
+    packets: [multiPacket],
+    coverage: { changedRanges: 1, assignedRanges: 1, complete: true },
+    ceiling: 8,
+    ceilingExceeded: false,
+  };
+  const multiAnswers: PacketResult[] = [
+    {
+      index: 0,
+      failed: false,
+      malformed: false,
+      reason: "",
+      answer: {
+        verdict: "concerns",
+        rangesRead: [{ path: WORKFLOW, start: 10, end: 24 }],
+        findings: [
+          finding({
+            id: "f-fail",
+            expert: "failure",
+            title: "swallowed error",
+            path: WORKFLOW,
+            line: 12,
+            assignment: {
+              packet: 0,
+              bundle: "failure",
+              question: "What can fail here, and does the failure stay visible to the caller?",
+              contracts: ["the review dispatch pipeline"],
+            },
+          }),
+          finding({
+            id: "f-maint",
+            expert: "maintainability",
+            title: "tangled helper",
+            path: WORKFLOW,
+            line: 18,
+            assignment: {
+              packet: 0,
+              bundle: "maintainability",
+              question: "Will this still read clearly, and still be safe to change?",
+              contracts: ["the review dispatch pipeline"],
+            },
+          }),
+        ],
+        unverified: [],
+        nonIssues: [],
+      },
+    },
+  ];
+
+  let capturedPrompt = "";
+  const deps = makeDeps(async (prompt: string) => {
+    capturedPrompt = prompt;
+    return {
+      text: JSON.stringify({
+        findings: [
+          { id: "f0", verdict: "confirmed", placement: "inline", severity: "blocking" },
+          { id: "f1", verdict: "confirmed", placement: "summary", severity: "optional" },
+        ],
+      }),
+    };
+  });
+  const result = await runAnswerOrchestrator(
+    baseCtx as unknown as Ctx,
+    deps,
+    multiPlan,
+    multiAnswers,
+  );
+
+  // Plan renders both bundles and both questions; each finding names its bundle.
+  assert.ok(capturedPrompt.includes("`failure`, `maintainability`"), capturedPrompt);
+  assert.ok(capturedPrompt.includes("What can fail here"), capturedPrompt);
+  assert.ok(capturedPrompt.includes("Will this still read clearly"), capturedPrompt);
+  assert.ok(capturedPrompt.includes("bundle: `failure`"), capturedPrompt);
+  assert.ok(capturedPrompt.includes("bundle: `maintainability`"), capturedPrompt);
+
+  // Decisions carry each finding's own question.
+  assert.equal(result.decisions.length, 2);
+  assert.match(result.decisions[0]!.question, /What can fail here/);
+  assert.match(result.decisions[1]!.question, /Will this still read clearly/);
+});
+
+test("BOOP-1394: buildFollowUps carries all packet bundles on multi-bundle packets and omits bundles on single-bundle packets", () => {
+  const multiPacket: Packet = {
+    index: 0,
+    bundles: ["failure", "maintainability", "failure"],
+    contracts: ["the review dispatch pipeline"],
+    ranges: [{ path: WORKFLOW, start: 10, end: 24 }],
+  };
+  const singlePacket: Packet = {
+    index: 1,
+    bundles: ["behavior"],
+    contracts: ["the session write path"],
+    ranges: [{ path: WORKFLOW, start: 30, end: 40 }],
+  };
+  const plan: Plan = {
+    packets: [multiPacket, singlePacket],
+    coverage: { changedRanges: 2, assignedRanges: 2, complete: true },
+    ceiling: 8,
+    ceilingExceeded: false,
+  };
+  const results: PacketResult[] = [
+    {
+      index: 0,
+      failed: false,
+      malformed: false,
+      reason: "",
+      answer: {
+        verdict: "incomplete",
+        rangesRead: [],
+        findings: [],
+        unverified: [
+          {
+            kind: "missing-context",
+            question: "Does retry backoff cap attempts?",
+            path: WORKFLOW,
+          },
+        ],
+        nonIssues: [],
+      },
+    },
+    {
+      index: 1,
+      failed: false,
+      malformed: false,
+      reason: "",
+      answer: {
+        verdict: "incomplete",
+        rangesRead: [],
+        findings: [],
+        unverified: [
+          {
+            kind: "missing-context",
+            question: "Does session write guard concurrent updates?",
+            path: WORKFLOW,
+          },
+        ],
+        nonIssues: [],
+      },
+    },
+  ];
+
+  const followUps = buildFollowUps(plan, results);
+  assert.equal(followUps.length, 2);
+  assert.equal(followUps[0]!.bundle, "failure");
+  assert.deepEqual(followUps[0]!.bundles, ["failure", "maintainability"]);
+  assert.equal(followUps[1]!.bundle, "behavior");
+  assert.equal(followUps[1]!.bundles, undefined);
 });

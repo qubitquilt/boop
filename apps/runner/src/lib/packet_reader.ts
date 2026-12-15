@@ -43,6 +43,8 @@ import {
   bundleQuestion,
   bundleQuestionOrDefault,
   bundleSkills,
+  normalizePacketBundles,
+  packetQuestions,
   skillFile,
 } from "./experts/registry.ts";
 import { pickExpertModel } from "./agents_config.ts";
@@ -155,6 +157,8 @@ export function buildPacketUserPrompt(
   cards: ContractCard[],
 ): string {
   const toolsOn = toolsAvailable(ctx, deps);
+  const packetBundles = normalizedPacketBundles(packet);
+  const multiBundle = packetBundles.length > 1;
   return [
     "# Contracts in this packet",
     "",
@@ -167,8 +171,10 @@ export function buildPacketUserPrompt(
     "",
     renderQuestion(packet),
     "",
-    "Answer the question for the contracts above and the ranges below, and",
-    "for nothing else.",
+    multiBundle
+      ? "Answer every question above for the contracts above and the ranges below, and for nothing else."
+      : "Answer the question for the contracts above and the ranges below, and",
+    ...(multiBundle ? [] : ["for nothing else."]),
     "",
     "# Your scope",
     "",
@@ -223,6 +229,9 @@ export function buildPacketUserPrompt(
     '  "findings": [',
     "    {",
     '      "id": "unique-id-for-this-finding",',
+    ...(multiBundle
+      ? [`      "bundle": "${packetBundles[0]}",  // one of: ${packetBundles.join(", ")}`]
+      : []),
     '      "severity": "blocking | follow-up | optional | info",',
     '      "title": "one-line summary",',
     '      "body": "1-3 sentence prose. No Observation/Impact/Suggestion formula.",',
@@ -256,6 +265,11 @@ export function buildPacketUserPrompt(
     "- `ranges_read` lists the ranges you actually read, as the objects",
     "  above. A range you did not read belongs in `unverified`, not here.",
     "- One finding per bullet. Do not combine unrelated concerns.",
+    ...(multiBundle
+      ? [
+          `- Set \`bundle\` on each finding to ONE concern bundle whose question it answers (${packetBundles.map((b) => `\`${b}\``).join(" or ")}); do not join names with \`|\`.`,
+        ]
+      : []),
     "- Cite exact file paths and line numbers when you have them.",
     "- Use severity = blocking only for things that would survive",
     "  an honest 'I disagree' from the author.",
@@ -312,7 +326,16 @@ function renderContractCards(cards: ContractCard[]): string[] {
 }
 
 /**
- * renderQuestion renders the packet's own question.
+ * normalizedPacketBundles returns the non-empty, unique concern
+ * bundle names on a packet in order.
+ */
+function normalizedPacketBundles(packet: Packet): string[] {
+  return normalizePacketBundles(packet.bundles);
+}
+
+/**
+ * renderQuestion renders the packet's own question (or questions,
+ * when a packet carries more than one concern bundle, BOOP-1394).
  *
  * The question is the concern bundle's: the catalog declares the
  * question kind a bundle's skills answer, and the packet answers that
@@ -320,20 +343,30 @@ function renderContractCards(cards: ContractCard[]): string[] {
  * the generic review question.
  *
  * The bundle's question is read through the registry's one owner
- * (`bundleQuestion`), so the packet's prompt and the orchestrator's
- * judgment (#1375) ask the same thing.
+ * (`bundleQuestion` / `packetQuestions`), so the packet's prompt and
+ * the orchestrator's judgment (#1375) ask the same thing.
  */
 function renderQuestion(packet: Packet): string {
-  const primary = packet.bundles[0];
-  const question = primary ? bundleQuestion(primary) : null;
-  if (!question) {
+  const bundles = normalizedPacketBundles(packet);
+  if (bundles.length === 0) {
     return [
       DEFAULT_BUNDLE_QUESTION,
       "",
       "Report what you find. Do not re-state what the change does.",
     ].join("\n");
   }
-  return question;
+  if (bundles.length === 1) {
+    const question = bundleQuestion(bundles[0]!);
+    if (!question) {
+      return [
+        DEFAULT_BUNDLE_QUESTION,
+        "",
+        "Report what you find. Do not re-state what the change does.",
+      ].join("\n");
+    }
+    return question;
+  }
+  return packetQuestions(bundles);
 }
 
 /**
@@ -419,6 +452,14 @@ export const PACKET_VERDICTS: readonly PacketVerdict[] = Object.values(
   PACKET_VERDICT_MAP,
 );
 
+export type ParsePacketAnswerOptions = {
+  /**
+   * Called when a finding supplies a non-empty `bundle` value that matches
+   * none of the packet's own bundles and falls back to the primary bundle.
+   */
+  onUnknownBundle?: (rawBundle: string, fallback: string, findingId: string) => void;
+};
+
 /**
  * parsePacketAnswer reads a packet's reply.
  *
@@ -428,6 +469,7 @@ export const PACKET_VERDICTS: readonly PacketVerdict[] = Object.values(
 export function parsePacketAnswer(
   text: string | null | undefined,
   packet: Packet,
+  opts?: ParsePacketAnswerOptions,
 ): PacketParseResult {
   const raw = (text || "").trim();
   if (!raw) {
@@ -455,7 +497,7 @@ export function parsePacketAnswer(
       reason: "the packet's reply was not a JSON object",
     };
   }
-  const findings = readFindings(parsed["findings"], packet);
+  const findings = readFindings(parsed["findings"], packet, opts);
   const rangesRead = readRangesRead(parsed["ranges_read"], packet);
   const unverified = readUnverified(parsed["unverified"]);
   const nonIssues = readNonIssues(parsed["non_issues"]);
@@ -502,20 +544,31 @@ export function normalizeVerdict(
 }
 
 /**
- * packetAssignment is the assignment every finding a packet produces
- * carries.
+ * packetAssignment is the assignment a finding from a packet carries.
  *
- * It names the packet, the concern bundle the packet was reviewed
- * under, the question the packet answered, and the contracts it
- * carried. The question is read through the registry's one owner
- * (`bundleQuestion`), so the packet's prompt and the decision that
- * later judges the finding (#1376) ask the same thing.
+ * It names the packet, the concern bundle the finding answered, the
+ * question that bundle asked, and the contracts the packet carried.
+ * When a packet carries more than one concern bundle (BOOP-1394),
+ * `bundleOverride` selects which of the packet's bundles the finding
+ * answered; anything outside the packet's bundle list falls back to
+ * the packet's primary bundle.
  *
  * A packet with no bundle falls back to the generic review question:
  * the runner does not invent a concern.
  */
-export function packetAssignment(packet: Packet): FindingAssignment {
-  const bundle = packet.bundles[0] ?? "";
+export function packetAssignment(
+  packet: Packet,
+  bundleOverride?: string,
+): FindingAssignment {
+  const bundles = normalizedPacketBundles(packet);
+  const candidate = typeof bundleOverride === "string" ? bundleOverride.trim() : "";
+  let bundle = bundles[0] ?? "";
+  if (candidate !== "") {
+    const matched = bundles.find(
+      (b) => b.toLowerCase() === candidate.toLowerCase(),
+    );
+    if (matched) bundle = matched;
+  }
   return {
     packet: packet.index,
     bundle,
@@ -532,24 +585,42 @@ export function packetAssignment(packet: Packet): FindingAssignment {
  * validator, the narrator, the summary reconciler and the dashboard
  * all read it, and a packet's findings are ordinary findings.
  *
- * Every finding carries the packet's assignment (BOOP-1376), so the
- * decision that judges the finding later knows which question it was
- * asked. The assignment is the packet's, not the model's: the packet
- * answered one question for its contracts, and every finding it
- * produced answers that question or does not.
+ * Every finding carries its assignment (BOOP-1376, BOOP-1394), so the
+ * orchestrator and the decision API know which question it was asked.
+ * On a multi-bundle packet, a finding that names one of the packet's
+ * bundles in `bundle` is attributed to that bundle and its question;
+ * an omitted or unknown bundle falls back to the packet's primary
+ * bundle.
  */
-function readFindings(raw: unknown, packet: Packet): Finding[] {
+function readFindings(
+  raw: unknown,
+  packet: Packet,
+  opts?: ParsePacketAnswerOptions,
+): Finding[] {
   if (!Array.isArray(raw)) return [];
-  const assignment = packetAssignment(packet);
+  const allowedBundles = normalizedPacketBundles(packet);
+  const defaultAssignment = packetAssignment(packet);
+  const defaultExpert = packetExpertName(packet);
   const out: Finding[] = [];
   for (let i = 0; i < raw.length; i++) {
     const entry = raw[i];
     if (!isRecord(entry)) continue;
     const id = readText(entry["id"]) || `${packetLensName(packet.index)}-${i}`;
     const title = readText(entry["title"]) || "(no title)";
+    const rawBundle = readText(entry["bundle"]);
+    const assignment = rawBundle
+      ? packetAssignment(packet, rawBundle)
+      : defaultAssignment;
+    if (
+      rawBundle &&
+      !allowedBundles.some((b) => b.toLowerCase() === rawBundle.toLowerCase())
+    ) {
+      opts?.onUnknownBundle?.(rawBundle, assignment.bundle, id);
+    }
+    const expert = assignment.bundle !== "" ? assignment.bundle : defaultExpert;
     const finding: Finding = {
       id,
-      expert: packetExpertName(packet),
+      expert,
       severity: normalizeSeverity(entry["severity"]),
       title,
       body: typeof entry["body"] === "string" ? entry["body"] : "",
@@ -730,7 +801,21 @@ export function makePacketExpert(
     // crash-resume attempt can re-parse it. The parse is
     // deterministic, so re-parsing is the same answer.
     await writePacketReply(deps, packet.index, text);
-    const parsed = parsePacketAnswer(text, packet);
+    const parsed = parsePacketAnswer(text, packet, {
+      onUnknownBundle: (rawBundle, fallback, findingId) => {
+        deps.errlog?.(
+          "packet",
+          "finding named an unknown bundle; falling back to the packet's primary bundle",
+          {
+            packet: packetLensName(packet.index),
+            finding: findingId,
+            raw_bundle: rawBundle,
+            fallback,
+            allowed: normalizedPacketBundles(packet),
+          },
+        );
+      },
+    });
     onAnswer({
       answer: parsed.answer,
       malformed: parsed.malformed,
@@ -781,20 +866,24 @@ async function readPacketPromptParts(
     fs,
     deps,
   );
-  const primary = packet.bundles[0];
   const skillBodies: string[] = [];
-  for (const name of primary ? bundleSkills(primary) : []) {
-    const rel = skillFile(name);
-    if (!rel) continue;
-    try {
-      const body = await readSkillBody(`${configSrc}/skills/boop/${rel}`, fs, deps);
-      if (body.trim() !== "") skillBodies.push(body);
-    } catch (err) {
-      deps.errlog?.("packet", "a skill body could not be read; the packet continues without it", {
-        packet: packetLensName(packet.index),
-        skill: name,
-        err: String(err instanceof Error ? err.message : err),
-      });
+  const seenSkills = new Set<string>();
+  for (const bundleName of normalizedPacketBundles(packet)) {
+    for (const name of bundleSkills(bundleName)) {
+      if (seenSkills.has(name)) continue;
+      seenSkills.add(name);
+      const rel = skillFile(name);
+      if (!rel) continue;
+      try {
+        const body = await readSkillBody(`${configSrc}/skills/boop/${rel}`, fs, deps);
+        if (body.trim() !== "") skillBodies.push(body);
+      } catch (err) {
+        deps.errlog?.("packet", "a skill body could not be read; the packet continues without it", {
+          packet: packetLensName(packet.index),
+          skill: name,
+          err: String(err instanceof Error ? err.message : err),
+        });
+      }
     }
   }
   // The rule layer is the checklist for the language of the files
@@ -865,7 +954,21 @@ export async function dispatchPackets(
   for (const packet of packets) {
     const reply = await readPacketReply(deps.fs, snapshotPath, packet.index);
     if (reply === null) continue;
-    const parsed = parsePacketAnswer(reply, packet);
+    const parsed = parsePacketAnswer(reply, packet, {
+      onUnknownBundle: (rawBundle, fallback, findingId) => {
+        deps.errlog?.(
+          "packet",
+          "finding named an unknown bundle; falling back to the packet's primary bundle",
+          {
+            packet: packetLensName(packet.index),
+            finding: findingId,
+            raw_bundle: rawBundle,
+            fallback,
+            allowed: normalizedPacketBundles(packet),
+          },
+        );
+      },
+    });
     answers.set(packet.index, {
       answer: parsed.answer,
       malformed: parsed.malformed,
