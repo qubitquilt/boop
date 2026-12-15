@@ -1,17 +1,23 @@
 #!/usr/bin/env bash
 # Compare an AEE scan against the trusted baseline and enforce the CI gate.
 #
+# Exit codes (matching ci-workflow-guard.sh and sibling guards):
+#   0  clean — no score drop and no new blockers
+#   1  violation — agent effectiveness score dropped or new blockers appeared
+#   2  check could not run — missing/unknown arguments, CLI crash, invalid JSON,
+#      or schema mismatch
+#
 # Three invariants live here so the workflow stays thin and contract-tested:
 #   1. On a pull request, when the base branch already has `.aee/baseline.json`
 #      and the pinned tool `ref:` in `.github/workflows/aee-gate.yaml` did not
 #      change, compare against the BASE branch's baseline. A pull request cannot
 #      lower its own baseline to hide a regression. When the tool pin changes,
 #      the PR's refreshed baseline is used as documented.
-#   2. Distinguish a real score drop (valid JSON with numeric `delta < 0`) from
-#      a CLI crash, missing baseline, or schema drift so a measurement failure
-#      is never misreported as a score drop.
-#   3. Fail when `newBlockers` is non-empty, validating the field type before
-#      reading it.
+#   2. Distinguish a real score drop (exit 1, valid JSON with numeric `delta < 0`)
+#      from a CLI crash, missing baseline, or schema drift (exit 2) so a broken
+#      measurement never masquerades as a score verdict.
+#   3. Fail (exit 1) when `newBlockers` is non-empty, validating the field type
+#      before reading it.
 set -euo pipefail
 
 aee_cli=""
@@ -38,10 +44,19 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
-: "${aee_cli:?--aee-cli is required}"
-: "${repo_dir:?--repo is required}"
-: "${head_baseline:?--head-baseline is required}"
-: "${out_file:?--out is required}"
+require_arg() {
+  local name="$1"
+  local value="$2"
+  if [ -z "${value}" ]; then
+    echo "::error::aee-gate-check.sh: ${name} is required" >&2
+    exit 2
+  fi
+}
+
+require_arg "--aee-cli" "${aee_cli}"
+require_arg "--repo" "${repo_dir}"
+require_arg "--head-baseline" "${head_baseline}"
+require_arg "--out" "${out_file}"
 
 extract_tool_ref() {
   local wf="$1"
@@ -59,15 +74,25 @@ extract_tool_ref() {
 
 baseline_file="${head_baseline}"
 baseline_source="head"
-if [ -n "${base_baseline}" ] && [ -f "${base_baseline}" ]; then
-  base_ref="$(extract_tool_ref "${base_workflow}")"
-  head_ref="$(extract_tool_ref "${head_workflow}")"
-  if [ -n "${base_ref}" ] && [ -n "${head_ref}" ] && [ "${base_ref}" != "${head_ref}" ]; then
-    baseline_file="${head_baseline}"
-    baseline_source="head (tool pin changed)"
+if [ -n "${base_baseline}" ]; then
+  if [ -f "${base_baseline}" ]; then
+    base_ref="$(extract_tool_ref "${base_workflow}")"
+    head_ref="$(extract_tool_ref "${head_workflow}")"
+    if [ -n "${base_workflow}" ] && [ -f "${base_workflow}" ] && [ -z "${base_ref}" ]; then
+      echo "::warning::could not extract pinned AEE tool ref from ${base_workflow}; comparing against base baseline." >&2
+    fi
+    if [ -n "${head_workflow}" ] && [ -f "${head_workflow}" ] && [ -z "${head_ref}" ]; then
+      echo "::warning::could not extract pinned AEE tool ref from ${head_workflow}; comparing against base baseline." >&2
+    fi
+    if [ -n "${base_ref}" ] && [ -n "${head_ref}" ] && [ "${base_ref}" != "${head_ref}" ]; then
+      baseline_file="${head_baseline}"
+      baseline_source="head (tool pin changed)"
+    else
+      baseline_file="${base_baseline}"
+      baseline_source="base"
+    fi
   else
-    baseline_file="${base_baseline}"
-    baseline_source="base"
+    echo "::warning::base baseline unavailable at ${base_baseline}; comparing against the pull request's own baseline." >&2
   fi
 fi
 
@@ -85,17 +110,17 @@ fi
 
 if [ ! -s "${out_file}" ]; then
   echo "::error::aee diff failed to produce a diff report (exit ${rc}); check stderr for a CLI or baseline error." >&2
-  exit 1
+  exit 2
 fi
 
 if ! jq -e 'type == "object"' "${out_file}" >/dev/null 2>&1; then
   echo "::error::aee diff wrote non-JSON output (exit ${rc})." >&2
-  exit 1
+  exit 2
 fi
 
 if ! jq -e '(.delta | type == "number") and (.newBlockers | type == "array")' "${out_file}" >/dev/null 2>&1; then
   echo "::error::aee diff output did not match expected schema (missing numeric delta or newBlockers array; exit ${rc})." >&2
-  exit 1
+  exit 2
 fi
 
 if jq -e '.delta < 0' "${out_file}" >/dev/null; then
@@ -115,5 +140,5 @@ fi
 
 if [ "${rc}" -ne 0 ]; then
   echo "::error::aee diff exited with code ${rc} without reporting a score drop or new blockers." >&2
-  exit 1
+  exit 2
 fi

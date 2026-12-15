@@ -91,10 +91,10 @@ jobs:
       # Read the trusted baseline and workflow pin from the base branch on
       # pull requests (matching secret-scan.yaml), so a pull request cannot
       # lower its own baseline to hide a regression unless it also bumps the
-      # tool pin. Best-effort while main does not yet carry .aee/baseline.json.
+      # tool pin. Sparse-checkout exits 0 even if main does not yet carry
+      # .aee/baseline.json, while a network or fetch error fails loudly.
       - name: Take the baseline from the base branch
         if: github.event_name == 'pull_request'
-        continue-on-error: true
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.base.sha }}
