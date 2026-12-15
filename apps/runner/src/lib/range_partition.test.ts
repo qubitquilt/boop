@@ -11,7 +11,7 @@
 //   4. The packet ceiling is reported, never silently applied.
 //   5. The partition is deterministic.
 
-import { test } from "node:test";
+import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
@@ -20,7 +20,11 @@ import {
   readCeiling,
   resolveCeiling,
 } from "./range_partition.ts";
-import { alwaysOnBundlesForContractKind } from "./experts/registry.ts";
+import {
+  alwaysOnBundlesForContractKind,
+  configureResolvedBundles,
+  configureResolvedSkills,
+} from "./experts/registry.ts";
 import { rangePartitionSubStage } from "./workflow_context_stages.ts";
 import type {
   ContractAssignment,
@@ -31,6 +35,11 @@ import type {
   State,
 } from "../types.ts";
 import type { ChangedLineRange } from "./git.ts";
+
+afterEach(() => {
+  configureResolvedBundles(null);
+  configureResolvedSkills(null);
+});
 
 // A card builder with the fields the partition reads.
 function card(
@@ -122,26 +131,58 @@ test("a range repeated in the input is not in exactly one packet", () => {
   assert.equal(plan.coverage.complete, false);
 });
 
-test("a range no contract card owns rejects the plan", () => {
-  const result = partitionRanges(
+test("BOOP-1395: a range no contract card owns is covered by same-directory or always-on-bucket, and rejects only when no eligible bundle applies", () => {
+  const sameDir = partitionRanges(
     {
       ranges: ranges([
         ["src/a.ts", [{ start: 1, end: 10 }]],
-        // No card owns this path.
+        // No card owns this path, but src/a.ts is in the same directory.
         ["src/orphan.ts", [{ start: 3, end: 4 }]],
       ]),
       cards: [card("a", "api", ["src/a.ts"])],
-      assignments: [assignment("a", "api", ["maintainability"])],
+      assignments: [assignment("a", "api", ["failure", "maintainability"])],
     },
     8,
   );
 
-  assert.equal(result.ok, false);
-  assert.match(result.reason, /unassigned/);
-  const plan = result.plan!;
-  assert.equal(plan.coverage.complete, false);
-  assert.equal(plan.coverage.changedRanges, 2);
-  assert.equal(plan.coverage.assignedRanges, 1);
+  assert.equal(sameDir.ok, true, sameDir.reason);
+  const sameDirPlan = sameDir.plan!;
+  assert.equal(sameDirPlan.coverage.complete, true);
+  assert.equal(sameDirPlan.coverage.changedRanges, 2);
+  assert.equal(sameDirPlan.coverage.assignedRanges, 2);
+  assert.equal(sameDirPlan.packets.length, 1);
+  const orphanRule = sameDirPlan.ownership?.find((o) => o.path === "src/orphan.ts");
+  assert.equal(orphanRule?.rule, "same-directory");
+  assert.equal(orphanRule?.owner, "a");
+  assert.equal(orphanRule?.packet, 0);
+
+  // When a bound bundle menu excludes the always-on fallback bundle
+  // and no sibling contract shares the directory, the unowned range
+  // stays unassigned and rejects the plan.
+  configureResolvedBundles(
+    JSON.stringify({
+      tenant_id: "acme",
+      plan: "solo",
+      quota: 3,
+      bundles: [{ name: "failure", eligible_skills: ["silent-fallbacks"] }],
+    }),
+  );
+  const restricted = partitionRanges(
+    {
+      ranges: ranges([
+        ["src/a.ts", [{ start: 1, end: 10 }]],
+        ["other/orphan.ts", [{ start: 3, end: 4 }]],
+      ]),
+      cards: [card("a", "api", ["src/a.ts"])],
+      assignments: [assignment("a", "api", ["failure"])],
+    },
+    8,
+  );
+  assert.equal(restricted.ok, false);
+  assert.match(restricted.reason, /unassigned/);
+  assert.equal(restricted.plan!.coverage.complete, false);
+  assert.equal(restricted.plan!.coverage.changedRanges, 2);
+  assert.equal(restricted.plan!.coverage.assignedRanges, 1);
 });
 
 test("contracts sharing a primary bundle share a packet", () => {
@@ -423,23 +464,45 @@ test("the stage builds a plan whose coverage is complete", async () => {
   assert.equal(result.plan?.packets.length, 2);
 });
 
-test("the stage rejects a plan that leaves a range unassigned", async () => {
+test("BOOP-1395: the stage covers an unowned sibling file and rejects when no eligible fallback bundle exists", async () => {
   const { deps } = makeDeps(TWO_FILE_HUNKS);
   const ctx = {
     repoDir: "/repo",
     scope: { range: "base...head", changedFiles: ["src/a.ts", "src/b.ts"], crossChecked: false },
   } as unknown as Ctx;
-  // Only one card: the other file's ranges have no owner.
+  // Only one card: src/b.ts shares src/ with card a so it joins card a's packet.
   const state: State = {
     contractCards: [card("a", "api", ["src/a.ts"])],
     contractAssignments: [assignment("a", "api", ["maintainability"])],
   };
 
-  const result = await rangePartitionSubStage(ctx, deps, {}, state);
-  assert.ok(result);
-  assert.equal(result.ok, false);
-  assert.match(result.reason, /unassigned/);
-  assert.equal(result.plan?.coverage.complete, false);
+  const covered = await rangePartitionSubStage(ctx, deps, {}, state);
+  assert.ok(covered);
+  assert.equal(covered.ok, true, covered.reason);
+  assert.equal(covered.plan?.coverage.complete, true);
+  assert.equal(
+    covered.plan?.ownership?.find((o) => o.path === "src/b.ts")?.rule,
+    "same-directory",
+  );
+
+  // When a card owns a path but resolves no concern bundle, the stage
+  // still rejects the plan cleanly.
+  configureResolvedBundles(
+    JSON.stringify({
+      tenant_id: "acme",
+      plan: "solo",
+      quota: 3,
+      bundles: [{ name: "failure", eligible_skills: ["silent-fallbacks"] }],
+    }),
+  );
+  const opsState: State = {
+    contractCards: [card("a", "ops", ["src/a.ts"])],
+    contractAssignments: [assignment("a", "ops", [])],
+  };
+  const rejected = await rangePartitionSubStage(ctx, deps, {}, opsState);
+  assert.ok(rejected);
+  assert.equal(rejected.ok, false);
+  assert.equal(rejected.plan?.coverage.complete, false);
 });
 
 test("the plan's reason names both causes when both are present", async () => {
@@ -447,6 +510,14 @@ test("the plan's reason names both causes when both are present", async () => {
   // the path but resolves no concern bundle, and a path no card owns.
   // When both happen the reason has to name both, or an operator fixes
   // one cause and finds the other waiting.
+  configureResolvedBundles(
+    JSON.stringify({
+      tenant_id: "acme",
+      plan: "solo",
+      quota: 3,
+      bundles: [{ name: "failure", eligible_skills: ["silent-fallbacks"] }],
+    }),
+  );
   const hunks = [
     "diff --git a/src/a.ts b/src/a.ts",
     "--- a/src/a.ts",
@@ -458,9 +529,9 @@ test("the plan's reason names both causes when both are present", async () => {
     "+++ b/src/b.ts",
     "@@ -0,0 +5,8 @@",
     "+two",
-    "diff --git a/src/c.ts b/src/c.ts",
-    "--- a/src/c.ts",
-    "+++ b/src/c.ts",
+    "diff --git a/other/c.ts b/other/c.ts",
+    "--- a/other/c.ts",
+    "+++ b/other/c.ts",
     "@@ -0,0 +2,3 @@",
     "+three",
     "",
@@ -470,20 +541,17 @@ test("the plan's reason names both causes when both are present", async () => {
     repoDir: "/repo",
     scope: {
       range: "base...head",
-      changedFiles: ["src/a.ts", "src/b.ts", "src/c.ts"],
+      changedFiles: ["src/a.ts", "src/b.ts", "other/c.ts"],
       crossChecked: false,
     },
   } as unknown as Ctx;
   const state: State = {
-    // "a" is an api contract with its always-on bundle: it is covered.
     contractCards: [
       card("a", "api", ["src/a.ts"]),
-      // "b" is an ops contract, which has no always-on bundle, and
-      // the assignment named none: its ranges resolve to no concern.
       card("b", "ops", ["src/b.ts"]),
     ],
     contractAssignments: [
-      assignment("a", "api", ["maintainability"]),
+      assignment("a", "api", ["failure"]),
       assignment("b", "ops", []),
     ],
   };
@@ -633,4 +701,259 @@ test("BOOP-1394: a packet carries the assignment's selected bundle first and kee
   assert.deepEqual(plan.packets[0]!.bundles, ["failure", "maintainability"]);
   assert.deepEqual(plan.packets[1]!.bundles, ["behavior", "maintainability"]);
   assert.deepEqual(plan.packets[2]!.bundles, ["boundaries"]);
+});
+
+test("BOOP-1395: unowned code and docs files route deterministically without rejecting the plan", () => {
+  const result = partitionRanges(
+    {
+      ranges: ranges([
+        ["src/api/handler.ts", [{ start: 1, end: 10 }]],
+        ["src/api/helper.ts", [{ start: 2, end: 8 }]],
+        ["src/api/NOTES.md", [{ start: 1, end: 5 }]],
+        ["scripts/build.ts", [{ start: 10, end: 20 }]],
+        ["README.md", [{ start: 1, end: 4 }]],
+      ]),
+      cards: [card("handler", "api", ["src/api/handler.ts"])],
+      assignments: [
+        {
+          contract: "handler",
+          kind: "api",
+          bundles: ["failure", "maintainability"],
+          selected: "failure",
+          degraded: false,
+        },
+      ],
+    },
+    8,
+  );
+
+  assert.equal(result.ok, true, result.reason);
+  const plan = result.plan!;
+  assert.equal(plan.coverage.complete, true);
+  assert.equal(plan.coverage.changedRanges, 5);
+  assert.equal(plan.coverage.assignedRanges, 5);
+  // 3 packets: failure (handler + same-directory helper.ts),
+  // documentation (NOTES.md + README.md), maintainability (scripts/build.ts).
+  assert.equal(plan.packets.length, 3);
+
+  const byPath = new Map(plan.ownership!.map((o) => [o.path, o]));
+  assert.equal(byPath.get("src/api/handler.ts")?.rule, "contract");
+  assert.equal(byPath.get("src/api/helper.ts")?.rule, "same-directory");
+  assert.equal(byPath.get("src/api/helper.ts")?.owner, "handler");
+  // Docs in the same directory as a code contract never join the code contract.
+  assert.equal(byPath.get("src/api/NOTES.md")?.rule, "always-on-bucket");
+  assert.equal(byPath.get("src/api/NOTES.md")?.owner, "documentation");
+  assert.equal(byPath.get("README.md")?.rule, "always-on-bucket");
+  assert.equal(byPath.get("README.md")?.owner, "documentation");
+  assert.equal(byPath.get("scripts/build.ts")?.rule, "always-on-bucket");
+  assert.equal(byPath.get("scripts/build.ts")?.owner, "maintainability");
+  assert.equal(
+    result.plan!.ownership!.length,
+    result.plan!.coverage.assignedRanges,
+    "ownership ledger matches assigned_ranges count",
+  );
+});
+
+test("BOOP-1395: residual fallback skips an always-on bundle with no runnable skills", () => {
+  configureResolvedBundles(
+    JSON.stringify({
+      version: 1,
+      plan: "custom",
+      quota: 5,
+      bundles: [
+        { name: "failure", eligible_skills: ["silent-fallbacks"] },
+        { name: "maintainability", eligible_skills: [] },
+      ],
+    }),
+  );
+
+  const result = partitionRanges({
+    ranges: ranges([
+      ["src/api/handler.ts", [{ start: 1, end: 10 }]],
+      ["scripts/build.ts", [{ start: 10, end: 20 }]],
+    ]),
+    cards: [card("handler", "api", ["src/api/handler.ts"])],
+    assignments: [
+      {
+        contract: "handler",
+        kind: "api",
+        bundles: ["failure"],
+        selected: "failure",
+        degraded: false,
+      },
+    ],
+  }, null);
+
+  assert.equal(result.ok, false);
+  assert.match(result.reason, /unassigned/);
+  assert.match(result.reason, /no always-on fallback bundle has a runnable skill/);
+  assert.equal(result.plan!.coverage.complete, false);
+  assert.equal(result.plan!.coverage.changedRanges, 2);
+  assert.equal(result.plan!.coverage.assignedRanges, 1);
+  assert.equal(result.plan!.ownership!.length, result.plan!.coverage.assignedRanges);
+});
+
+test("BOOP-1395: residual fallback skips an always-on bundle whose skills are excluded by the skill menu", () => {
+  configureResolvedBundles(
+    JSON.stringify({
+      version: 1,
+      plan: "custom",
+      quota: 5,
+      bundles: [
+        { name: "failure", eligible_skills: ["silent-fallbacks"] },
+        { name: "maintainability", eligible_skills: ["mixed-responsibilities"] },
+      ],
+    }),
+  );
+  configureResolvedSkills(
+    JSON.stringify({
+      version: 1,
+      quota: 5,
+      skills: [{ name: "silent-fallbacks" }],
+    }),
+  );
+
+  const result = partitionRanges({
+    ranges: ranges([
+      ["src/api/handler.ts", [{ start: 1, end: 10 }]],
+      ["scripts/build.ts", [{ start: 10, end: 20 }]],
+    ]),
+    cards: [card("handler", "api", ["src/api/handler.ts"])],
+    assignments: [
+      {
+        contract: "handler",
+        kind: "api",
+        bundles: ["failure"],
+        selected: "failure",
+        degraded: false,
+      },
+    ],
+  }, null);
+
+  assert.equal(result.ok, false);
+  assert.match(result.reason, /no always-on fallback bundle has a runnable skill/);
+  assert.equal(result.plan!.coverage.complete, false);
+  assert.equal(result.plan!.coverage.assignedRanges, 1);
+});
+
+test("BOOP-1395: primary packet path rejects a card whose assigned bundle has no runnable skills", () => {
+  configureResolvedBundles(
+    JSON.stringify({
+      version: 1,
+      plan: "custom",
+      quota: 5,
+      bundles: [{ name: "maintainability", eligible_skills: [] }],
+    }),
+  );
+
+  const result = partitionRanges({
+    ranges: ranges([["src/api/handler.ts", [{ start: 1, end: 10 }]]]),
+    cards: [card("handler", "api", ["src/api/handler.ts"])],
+    assignments: [
+      {
+        contract: "handler",
+        kind: "api",
+        bundles: ["maintainability"],
+        selected: "maintainability",
+        degraded: false,
+      },
+    ],
+  }, null);
+
+  assert.equal(result.ok, false);
+  assert.match(result.reason, /resolved no concern bundle/);
+  assert.equal(result.plan!.coverage.complete, false);
+  assert.equal(result.plan!.packets.length, 0);
+});
+
+test("BOOP-1395: always-on residual ranges merge into an existing packet with the same primary bundle", () => {
+  const result = partitionRanges(
+    {
+      ranges: ranges([
+        ["src/api/handler.ts", [{ start: 1, end: 10 }]],
+        ["scripts/build.ts", [{ start: 10, end: 20 }]],
+      ]),
+      cards: [card("handler", "api", ["src/api/handler.ts"])],
+      assignments: [
+        {
+          contract: "handler",
+          kind: "api",
+          bundles: ["maintainability"],
+          selected: "maintainability",
+          degraded: false,
+        },
+      ],
+    },
+    8,
+  );
+
+  assert.equal(result.ok, true, result.reason);
+  const plan = result.plan!;
+  assert.equal(plan.packets.length, 1);
+  assert.deepEqual(plan.packets[0]!.bundles, ["maintainability"]);
+  assert.equal(plan.packets[0]!.ranges.length, 2);
+  assert.equal(plan.ownership!.length, plan.coverage.assignedRanges);
+  const byPath = new Map(plan.ownership!.map((o) => [o.path, o]));
+  assert.equal(byPath.get("src/api/handler.ts")?.rule, "contract");
+  assert.equal(byPath.get("src/api/handler.ts")?.packet, 0);
+  assert.equal(byPath.get("scripts/build.ts")?.rule, "always-on-bucket");
+  assert.equal(byPath.get("scripts/build.ts")?.packet, 0);
+});
+
+test("BOOP-1395: docs files in the same directory join a docs contract via same-directory, including docs/ segment paths", () => {
+  const result = partitionRanges(
+    {
+      ranges: ranges([
+        ["docs/guide/intro.md", [{ start: 1, end: 10 }]],
+        ["docs/guide/diagram.svg", [{ start: 1, end: 5 }]],
+      ]),
+      cards: [card("guideDocs", "docs", ["docs/guide/intro.md"])],
+      assignments: [
+        {
+          contract: "guideDocs",
+          kind: "docs",
+          bundles: ["documentation"],
+          selected: "documentation",
+          degraded: false,
+        },
+      ],
+    },
+    8,
+  );
+
+  assert.equal(result.ok, true, result.reason);
+  const plan = result.plan!;
+  assert.equal(plan.packets.length, 1);
+  const byPath = new Map(plan.ownership!.map((o) => [o.path, o]));
+  assert.equal(byPath.get("docs/guide/intro.md")?.rule, "contract");
+  assert.equal(byPath.get("docs/guide/diagram.svg")?.rule, "same-directory");
+  assert.equal(byPath.get("docs/guide/diagram.svg")?.owner, "guideDocs");
+});
+
+test("BOOP-1395: residual packets still respect the tier packet ceiling", () => {
+  const result = partitionRanges(
+    {
+      ranges: ranges([
+        ["src/api/handler.ts", [{ start: 1, end: 10 }]],
+        ["scripts/build.ts", [{ start: 10, end: 20 }]],
+      ]),
+      cards: [card("handler", "api", ["src/api/handler.ts"])],
+      assignments: [
+        {
+          contract: "handler",
+          kind: "api",
+          bundles: ["failure", "maintainability"],
+          selected: "failure",
+          degraded: false,
+        },
+      ],
+    },
+    1,
+  );
+
+  assert.equal(result.ok, false);
+  assert.match(result.reason, /ceiling/);
+  assert.equal(result.plan!.ceilingExceeded, true);
+  assert.equal(result.plan!.coverage.complete, true);
+  assert.equal(result.plan!.packets.length, 2);
 });

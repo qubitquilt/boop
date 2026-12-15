@@ -457,22 +457,31 @@ from git over the scope the run established — the survey's cards say
 which files a contract lives in, and the runner says which lines
 changed.
 
-Three rules shape the result:
+Three rules shape the result (#1395):
 
 - Every changed range belongs to exactly one packet. A range is
-  assigned to the first contract card that owns its path, so the same
-  range is never reviewed twice and never dropped.
+  assigned by deterministic ownership order recorded on
+  `Plan.ownership`: first `"contract"` (the first contract card that
+  owns its path), then `"same-directory"` (the first card with an
+  eligible bundle owning a sibling file in the same directory with
+  matching docs/code classification), then `"always-on-bucket"` (the
+  always-on bundle for the file kind — `documentation` for docs,
+  `maintainability` for code — joining an existing packet with that
+  primary bundle or creating a residual packet). So the same range is
+  never reviewed twice and an unowned file no longer rejects the whole
+  plan.
 - Contracts sharing a primary bundle share a packet. The packet's
   `bundles` carries that primary bundle first followed by every other
   bundle on its contracts (such as the always-on bundle); its
   `contracts` are the cards in survey order; its `ranges` are the union
   of the ranges its contracts own.
-- The stage is **fail-open by plan**. A range no card owns, or a card
-  that owns ranges but resolves no concern bundle, rejects the plan
-  (`PlanResult.ok` is false) rather than dispatching a partial review.
-  Both failure cases are distinguished in the plan's reason. The packet
-  ceiling is reported the same way: a plan needing more packets than
-  the tier buys says so instead of silently dropping packets.
+- The stage is **fail-open by plan**. A range with no eligible fallback
+  bundle, or a card that owns ranges but resolves no concern bundle,
+  rejects the plan (`PlanResult.ok` is false) rather than dispatching a
+  partial review. Both failure cases are distinguished in the plan's
+  reason. The packet ceiling is reported the same way: a plan needing
+  more packets than the tier buys says so instead of silently dropping
+  packets.
 
 The ceiling comes from the tier. The Job's own value wins — the
 tenant's quota row is editable — and the tier ladder (solo 3,

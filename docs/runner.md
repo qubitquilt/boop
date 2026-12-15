@@ -45,13 +45,18 @@ exactly one packet, the **packet-dispatch** runs the packets, and the
 **orchestrator** adjudicates their answers. Coverage stops being an
 accident of the panel: it is set equality over the changed ranges.
 
-The fail-open path stays, and it is not a second pipeline. A survey
-that names no contract, an assignment that cannot be made, and a plan
-that leaves a changed range unassigned all fall back to the chunk
-partition and the skill dispatch — the path the review took before the
-plan existed — and the posted summary carries a
-`**Review plan fallback:**` block that says the fallback ran. The run
-is never blocked by the plan.
+The fail-open path stays, and it is not a second pipeline. A changed
+file that no contract card directly named still lands in exactly one
+packet under deterministic ownership rules (`same-directory` sibling
+card with matching docs/code classification, or `always-on-bucket`
+under `documentation` / `maintainability`), with the rule recorded on
+`Plan.ownership` (#1395). A survey that names no contract, an
+assignment that cannot be made, a plan whose natural packet count
+exceeds the tier ceiling, or a range that still has no eligible bundle
+all fall back to the chunk partition and the skill dispatch — the path
+the review took before the plan existed — and the posted summary
+carries a `**Review plan fallback:**` block that says the fallback ran.
+The run is never blocked by the plan.
 
 **The bundle menu (BOOP-1378).** The runner's bundle menu is the
 receiver's resolved bundle set. The Job carries it in
