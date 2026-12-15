@@ -1,14 +1,14 @@
 {
   "schema": "aee-baseline/v1",
   "repo": "boop",
-  "inputDigest": "sha256:4476d0ed5b48508f18c6a3bffc90c01a",
-  "score": 87,
-  "level": 3,
+  "inputDigest": "sha256:27aef394c47ba4696ca5ca373126f06b",
+  "score": 93,
+  "level": 4,
   "blockers": [],
   "pillars": [
     {
       "id": "orientation",
-      "score": 75
+      "score": 100
     },
     {
       "id": "accuracy",
