@@ -95,7 +95,7 @@ multi-expert review pipeline through the embedded OpenCode host
 in-process, posts the result.
 
 - **Image:** `ghcr.io/qubitquilt/boop-runner` (Ubuntu 24.04, Node 26,
-  `@opencode/sdk` 2.2.7 from npm, `tokenade` 2.0.9 binary, BOOP-9
+  `@opencode/sdk` 2.5.1 from npm, `tokenade` 2.0.9 binary, BOOP-9
   toolchains — Go, Python, Ruby, Java, Rust, arm64-only). The image is
   ~250 MB; the tokenade binary is one static file of about 53 MB,
   uncompressed.
