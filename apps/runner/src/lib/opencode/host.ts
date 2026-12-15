@@ -59,9 +59,12 @@ export class SessionRegistry {
   }
 }
 
+const PLUGIN_ID = "boop.runner";
+const HOST_READY_TIMEOUT_MS = 30_000;
+
 export function makePlugin(registry: SessionRegistry) {
   return Plugin.define({
-    id: "boop.runner",
+    id: PLUGIN_ID,
     async setup(ctx) {
       await ctx.tool.transform((editor) => {
         for (const name of RUNNER_TOOL_NAMES) {
@@ -158,7 +161,7 @@ export async function createHost(opts: HostOptions): Promise<Host> {
     snapshots: false,
   });
 
-  return OpenCode.create({
+  const host = await OpenCode.create({
     log: {
       level: "error",
       emit: (entry: { message: string }) => opts.onError?.(entry.message),
@@ -167,4 +170,51 @@ export async function createHost(opts: HostOptions): Promise<Host> {
     config: { project: false, claude: false, content },
     plugins: [makePlugin(opts.registry)],
   });
+  try {
+    await waitForPluginActivation(host, opts.locationDirectory);
+  } catch (err) {
+    await host.close().catch(() => undefined);
+    throw err;
+  }
+  return host;
+}
+
+// OpenCode 2.5 activates location plugins (including builtin providers,
+// config overlays, and boop.runner) asynchronously after create(). Wait
+// on plugin.updated before returning so the first model.list() sees the
+// activated catalog instead of an empty inventory.
+async function waitForPluginActivation(host: Host, locationDirectory: string): Promise<void> {
+  const location = { directory: locationDirectory };
+  const ac = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    ac.abort();
+  }, HOST_READY_TIMEOUT_MS);
+  timer.unref?.();
+
+  try {
+    const stream = host.events.subscribe({
+      types: ["plugin.updated"],
+      signal: ac.signal,
+    });
+    for await (const _event of stream) {
+      const plugins = await host.plugin.list({ location });
+      const runner = plugins.data.find((p) => p.id === PLUGIN_ID);
+      if (!runner) continue;
+      if (runner.state.status === "failed") {
+        throw new Error(`opencode host: ${PLUGIN_ID} plugin failed to activate: ${runner.state.error}`);
+      }
+      return;
+    }
+    throw new Error("opencode host: event stream ended before plugin activation");
+  } catch (err) {
+    if (timedOut) {
+      throw new Error(`opencode host: timed out waiting for ${PLUGIN_ID} plugin activation`);
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    ac.abort();
+  }
 }

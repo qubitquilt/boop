@@ -54,6 +54,13 @@ export async function startUpstream(
   const requests: ModelRequest[] = [];
   const sockets = new Set<import("node:net").Socket>();
   const srv = http.createServer((req, res) => {
+    if (req.method !== "POST") {
+      // OpenCode 2.5 probes GET /v1/models/user on provider startup; ignore
+      // catalog discovery requests so `requests` tracks model calls only.
+      res.writeHead(404);
+      res.end();
+      return;
+    }
     let raw = "";
     req.on("data", (c) => (raw += c));
     req.on("end", () => {
