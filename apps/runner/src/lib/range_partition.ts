@@ -13,17 +13,25 @@
 //
 // Three rules shape the result.
 //
-//   1. Every changed range belongs to exactly one packet. The range
-//      is assigned to the first contract card that owns its path.
+//   1. Every changed range belongs to exactly one packet, routed by a
+//      deterministic three-rule ladder (BOOP-1395):
+//        a. "contract": the first contract card whose `files` include the path.
+//        b. "same-directory": the first card (with a runnable bundle) owning a
+//           sibling file in the same directory with matching docs/code kind.
+//        c. "always-on-bucket": the runnable always-on concern bundle for the
+//           file's kind (`documentation` for docs, `maintainability` otherwise).
 //
 //   2. Contracts are grouped by their primary concern bundle. Cards
-//      whose assigned bundle is the same become one packet.
+//      whose assigned bundle is the same become one packet; residual
+//      always-on-bucket ranges merge into an existing packet with that
+//      primary bundle or form one residual packet.
 //
-//   3. The stage is fail-open by plan. A range that no card owns,
-//      and a natural packet count above the tier's packet ceiling,
-//      both produce an explicit rejection (`PlanResult.ok` is
-//      false). The caller falls back rather than dispatching a
-//      partial review.
+//   3. The stage is fail-open by plan. A range left unassigned (because
+//      its card resolved no runnable bundle or no always-on fallback
+//      bundle has a runnable skill), or a natural packet count above
+//      the tier's packet ceiling, produces an explicit rejection
+//      (`PlanResult.ok` is false). The caller falls back rather than
+//      dispatching a partial review.
 //
 // The stage is NOT on the review's path yet (#1377 does the cutover).
 // Nothing here writes to the review: the plan rides on the run's
@@ -410,7 +418,7 @@ export function partitionRanges(
     //      (`emptyBundleUnassigned`).
     //   2. No card or sibling owned the path and no always-on fallback
     //      bundle had a runnable skill (`noFallbackBundleUnassigned`).
-    //   3. Any other ownership gap (`ownershipUnassigned`).
+    //   3. Any other ownership gap (`otherUnassigned`).
     let emptyBundleUnassigned = 0;
     if (emptyBundleCards.size > 0) {
       const countedEmpty = new Set<string>();

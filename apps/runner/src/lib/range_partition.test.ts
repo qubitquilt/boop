@@ -900,6 +900,36 @@ test("BOOP-1395: always-on residual ranges merge into an existing packet with th
   assert.equal(byPath.get("scripts/build.ts")?.packet, 0);
 });
 
+test("BOOP-1395: docs files in the same directory join a docs contract via same-directory, including docs/ segment paths", () => {
+  const result = partitionRanges(
+    {
+      ranges: ranges([
+        ["docs/guide/intro.md", [{ start: 1, end: 10 }]],
+        ["docs/guide/diagram.svg", [{ start: 1, end: 5 }]],
+      ]),
+      cards: [card("guideDocs", "docs", ["docs/guide/intro.md"])],
+      assignments: [
+        {
+          contract: "guideDocs",
+          kind: "docs",
+          bundles: ["documentation"],
+          selected: "documentation",
+          degraded: false,
+        },
+      ],
+    },
+    8,
+  );
+
+  assert.equal(result.ok, true, result.reason);
+  const plan = result.plan!;
+  assert.equal(plan.packets.length, 1);
+  const byPath = new Map(plan.ownership!.map((o) => [o.path, o]));
+  assert.equal(byPath.get("docs/guide/intro.md")?.rule, "contract");
+  assert.equal(byPath.get("docs/guide/diagram.svg")?.rule, "same-directory");
+  assert.equal(byPath.get("docs/guide/diagram.svg")?.owner, "guideDocs");
+});
+
 test("BOOP-1395: residual packets still respect the tier packet ceiling", () => {
   const result = partitionRanges(
     {

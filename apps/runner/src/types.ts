@@ -191,16 +191,30 @@ export type RangeOwnershipRule =
 /**
  * RangeOwnership records which packet received a changed range and
  * which rule put it there (BOOP-1395).
+ *
+ * The union discriminates on `rule`:
+ * - `"contract"` and `"same-directory"` carry the owning contract's name in `owner`.
+ * - `"always-on-bucket"` carries the owning always-on concern bundle's name in `owner`.
  */
-export type RangeOwnership = {
-  path: string;
-  start: number;
-  end: number;
-  packet: number;
-  rule: RangeOwnershipRule;
-  /** Contract name for "contract"/"same-directory", bundle name for "always-on-bucket". */
-  owner: string;
-};
+export type RangeOwnership =
+  | {
+      path: string;
+      start: number;
+      end: number;
+      packet: number;
+      rule: "contract" | "same-directory";
+      /** Name of the contract card that owns this range. */
+      owner: string;
+    }
+  | {
+      path: string;
+      start: number;
+      end: number;
+      packet: number;
+      rule: "always-on-bucket";
+      /** Name of the always-on concern bundle that owns this range. */
+      owner: string;
+    };
 
 /**
  * Plan is the mechanical partition of the changed ranges into packets.
@@ -220,6 +234,9 @@ export type Plan = {
   /**
    * The ownership record per assigned range: which packet owns it and
    * which deterministic rule assigned it (BOOP-1395).
+   *
+   * Optional only for compatibility with pre-#1395 serialized plans and
+   * test fixtures; `partitionRanges` always populates it.
    */
   ownership?: RangeOwnership[];
   /**
