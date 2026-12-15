@@ -17,6 +17,13 @@ updates:
     labels:
       - dependencies
       - skip-review
+    groups:
+      # k8s.io/client-go, k8s.io/api, and k8s.io/apimachinery release in
+      # lockstep; grouping avoids three overlapping PRs per patch.
+      k8s:
+        applies-to: version-updates
+        patterns:
+          - "k8s.io/*"
     # Pin major Go upgrades for human review. The K8s and
     # go-github client libraries routinely introduce breaking
     # changes between minor versions; a weekly PR is enough
@@ -42,6 +49,13 @@ updates:
     labels:
       - dependencies
       - skip-review
+    groups:
+      # @opencode/plugin and @opencode/sdk share @opencode/client types
+      # and fail typecheck if bumped independently.
+      opencode:
+        applies-to: version-updates
+        patterns:
+          - "@opencode/*"
 
   # The web apps and shared packages are one pnpm workspace with a
   # single lockfile at the repo root. Dependabot must watch the root,
