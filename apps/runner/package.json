@@ -27,7 +27,7 @@
   },
   "dependencies": {
     "@octokit/rest": "22.0.1",
-    "@opencode/plugin": "2.2.7",
+    "@opencode/plugin": "2.5.1",
     "@opencode/sdk": "2.2.7",
     "@opentui/core": "0.9.17",
     "gpt-tokenizer": "^4.1.2",
