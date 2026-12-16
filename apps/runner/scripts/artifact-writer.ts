@@ -653,6 +653,9 @@ export async function writeArtifact(
     orchestrator: orchestratorTelemetry as LensTelemetry | null,
   });
   const runLogTotals = sumRunLogUsage(meta.runLog ?? []);
+  // Compare integer tokens rather than costUsd: floating-point cost
+  // sums can drift by ~1e-12 across identical call sets, while any
+  // unledgered model call adds tokens.
   const unledgered =
     runLogTotals.calls > 0 &&
     (runLogTotals.outputTokens > ledgerTotals.outputTokens ||

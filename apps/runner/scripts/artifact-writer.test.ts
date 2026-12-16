@@ -75,13 +75,13 @@ test("writeArtifact's finding parameters are the runtime Finding type (BOOP-429)
   assert.match(writer, /findingsRejected: Finding\[\],/);
 });
 
-test("review.ts threads State.unanchoredInlines into both writeArtifact passes (BOOP-356, PR #719 F2)", () => {
+test("review.ts threads unanchoredInlines and decisionTelemetry into both writeArtifact passes (BOOP-356, PR #719 F2, #1406)", () => {
   // review.ts is tsc-invisible (tsconfig excludes scripts/**) and
   // unimportable in a test (main() runs at module load), so nothing
-  // compile-time or runtime pins its meta construction — dropping the
-  // passthrough would keep both suites green while findings.json
-  // silently lost its unanchored array. Same rationale as the BOOP-429
-  // guard above: read the source, assert the threading.
+  // compile-time or runtime pins its meta construction — dropping a
+  // passthrough would keep both suites green while findings.json or
+  // telemetry.json silently lost its rows. Same rationale as the
+  // BOOP-429 guard above: read the source, assert the threading.
   //
   // Per pass, not by count (PR #719 O2): each match must sit inside
   // its own call's meta object (the span from `await writeArtifact(`
@@ -96,7 +96,7 @@ test("review.ts threads State.unanchoredInlines into both writeArtifact passes (
   assert.equal(
     callSites.length,
     2,
-    "expected two writeArtifact passes; a new pass must thread State.unanchoredInlines too",
+    "expected two writeArtifact passes; a new pass must thread State.unanchoredInlines and decisionTelemetry too",
   );
   for (const at of callSites) {
     // The delimiter is the newline-indented recorder argument, not
@@ -104,10 +104,16 @@ test("review.ts threads State.unanchoredInlines into both writeArtifact passes (
     // ends in "…landed in the recorder,".
     const end = review.indexOf("\n    recorder,", at);
     assert.ok(end > at, "writeArtifact call shape changed; update this guard");
+    const metaBlock = review.slice(at, end);
     assert.match(
-      review.slice(at, end),
+      metaBlock,
       /unanchoredInlines: finalState\?\.unanchoredInlines,/,
       "each writeArtifact pass must thread unanchoredInlines inside its meta — the first pass must not write an artifact that quietly drops the rows",
+    );
+    assert.match(
+      metaBlock,
+      /^\s*decisionTelemetry,$/m,
+      "each writeArtifact pass must thread decisionTelemetry inside its meta — dropping it silently under-reports spend in telemetry.json (#1406)",
     );
   }
 });
@@ -1927,6 +1933,19 @@ test("writeArtifact: telemetry.json totals include decision calls and reconcile 
     assert.deepEqual(t.totals, panel);
     assert.equal(t.runLog.calls, 4);
     assert.match(t.excludes, /no ledger row/);
+
+    // A log with no completion lines omits runLog and excludes.
+    await write([
+      JSON.stringify({
+        level: "INFO",
+        stage: "logs",
+        msg: "run.jsonl truncated, dropped first 5 lines",
+      }),
+    ]);
+    t = await read();
+    assert.deepEqual(t.totals, panel);
+    assert.equal(t.runLog, undefined);
+    assert.equal(t.excludes, undefined);
   } finally {
     await fs.rm(outDir, { recursive: true, force: true });
   }

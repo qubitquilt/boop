@@ -3924,9 +3924,9 @@ The artifact's `telemetry.json` carries `orchestrator`, `perLens`,
 `decisions` (the decision-call rows), and `totals`: lenses plus
 decisions plus orchestrator. The panel's Usage row and the run index
 row show the same sum. `runLog` holds the sum of the `completion`
-lines in `run.jsonl`. When that sum is larger than `totals`, an
-`excludes` line says the totals leave out logged calls that no ledger
-row carries.
+lines from the in-memory run log before any `RUN_LOG_MAX_BYTES`
+truncation. When that sum is larger than `totals`, an `excludes` line
+says the totals leave out logged calls that no ledger row carries.
 
 Ctrl+K opens the local command palette; a macOS terminal that delivers
 the meta modifier also accepts Cmd+K. It can set
