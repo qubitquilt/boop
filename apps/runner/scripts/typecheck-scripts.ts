@@ -34,17 +34,36 @@ export function unownedDiagnostics(output: string): string[] {
     });
 }
 
+/**
+ * The gate's verdict over tsc's exit status and output. It fails on any
+ * diagnostic outside KNOWN_DEBT, and on a non-zero exit that printed no
+ * diagnostic at all (a crashed tsc must not read as a pass).
+ */
+export function gateVerdict(
+  status: number | null,
+  output: string,
+): { ok: boolean; report: string } {
+  const bad = unownedDiagnostics(output);
+  if (bad.length > 0) return { ok: false, report: bad.join("\n") };
+  if (status !== 0 && !output.includes("error TS")) {
+    return { ok: false, report: output || `tsc exited with status ${status}` };
+  }
+  return { ok: true, report: "" };
+}
+
 if (import.meta.main) {
-  const root = fileURLToPath(new URL("..", import.meta.url));
-  const config = path.join(root, "tsconfig.scripts.json");
+  // An optional config path lets the test check a copy of a script in
+  // a temp directory instead of editing the checked-in source.
+  const config = process.argv[2]
+    ? path.resolve(process.argv[2])
+    : path.join(fileURLToPath(new URL("..", import.meta.url)), "tsconfig.scripts.json");
   const proc = spawnSync("bun", ["x", "tsc", "-p", config, "--pretty", "false"], {
-    cwd: root,
+    cwd: path.dirname(config),
     encoding: "utf8",
   });
-  const output = `${proc.stdout}${proc.stderr}`;
-  const bad = unownedDiagnostics(output);
-  if (bad.length > 0 || (proc.status !== 0 && !output.includes("error TS"))) {
-    console.error(bad.length > 0 ? bad.join("\n") : output);
+  const verdict = gateVerdict(proc.status, `${proc.stdout ?? ""}${proc.stderr ?? ""}`);
+  if (!verdict.ok) {
+    console.error(verdict.report);
     process.exit(1);
   }
   console.log("scripts typecheck passed");

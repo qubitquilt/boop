@@ -22,7 +22,7 @@ import {
   secretsVerdict,
   startupVerdict,
 } from "./gvisor-compat.ts";
-import { unownedDiagnostics } from "./typecheck-scripts.ts";
+import { gateVerdict, KNOWN_DEBT, unownedDiagnostics } from "./typecheck-scripts.ts";
 
 const runnerRoot = new URL("..", import.meta.url).pathname;
 
@@ -323,31 +323,79 @@ describe("the check list", () => {
 
 // #1309: the typecheck gate must see this script. A type error here
 // once reached main with CI green because tsconfig.json excludes
-// scripts/. The injected line is type-only, so no other test that
-// loads the script is affected while it is present.
+// scripts/. The injected error goes into a copy of the script in a temp
+// project, so a killed run cannot leave the checked-in source dirty.
 describe("the scripts typecheck gate", () => {
   it("fails on a type error in gvisor-compat.ts and passes once restored", async () => {
-    const { execFile } = await import("node:child_process");
+    const { spawnSync } = await import("node:child_process");
     const fs = await import("node:fs/promises");
-    const { promisify } = await import("node:util");
-    const run = promisify(execFile);
-    const gate = async (): Promise<number> => {
-      try {
-        await run("bun", ["scripts/typecheck-scripts.ts"], { cwd: runnerRoot });
-        return 0;
-      } catch (err) {
-        return (err as { code?: number }).code ?? 1;
-      }
-    };
-    const target = new URL("./gvisor-compat.ts", import.meta.url);
-    const original = await fs.readFile(target, "utf8");
+    const os = await import("node:os");
+    const path = await import("node:path");
+    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "boop-scripts-gate-"));
     try {
-      await fs.writeFile(target, `${original}\nconst __injected: number = "x";\n`);
-      assert.notEqual(await gate(), 0);
+      await fs.mkdir(path.join(tmp, "scripts"));
+      await fs.symlink(path.join(runnerRoot, "src"), path.join(tmp, "src"));
+      await fs.symlink(path.join(runnerRoot, "node_modules"), path.join(tmp, "node_modules"));
+      await fs.writeFile(
+        path.join(tmp, "tsconfig.json"),
+        JSON.stringify({
+          extends: path.join(runnerRoot, "tsconfig.scripts.json"),
+          compilerOptions: { rootDir: "." },
+          include: ["scripts/gvisor-compat.ts"],
+          exclude: [],
+        }),
+      );
+      const copy = path.join(tmp, "scripts", "gvisor-compat.ts");
+      const original = await fs.readFile(new URL("./gvisor-compat.ts", import.meta.url), "utf8");
+      const gate = () =>
+        spawnSync("bun", [path.join(runnerRoot, "scripts", "typecheck-scripts.ts"), path.join(tmp, "tsconfig.json")], {
+          encoding: "utf8",
+        });
+
+      await fs.writeFile(copy, `${original}\nconst __injected: number = "x";\n`);
+      const broken = gate();
+      assert.notEqual(broken.status, 0);
+      assert.match(broken.stderr, /scripts\/gvisor-compat\.ts\(\d+,\d+\): error TS2322/);
+
+      await fs.writeFile(copy, original);
+      const clean = gate();
+      assert.equal(clean.status, 0, clean.stderr);
     } finally {
-      await fs.writeFile(target, original);
+      await fs.rm(tmp, { recursive: true, force: true });
     }
-    assert.equal(await gate(), 0);
+  });
+
+  it("runs from bun run typecheck and make typecheck", async () => {
+    const fs = await import("node:fs/promises");
+    const pkg = JSON.parse(await fs.readFile(new URL("../package.json", import.meta.url), "utf8"));
+    assert.match(pkg.scripts.typecheck, /scripts\/typecheck-scripts\.ts/);
+    const makefile = await fs.readFile(new URL("../Makefile", import.meta.url), "utf8");
+    assert.match(makefile, /^\tbun scripts\/typecheck-scripts\.ts$/m);
+    const tsconfig = await fs.readFile(new URL("../tsconfig.scripts.json", import.meta.url), "utf8");
+    assert.match(tsconfig, /"scripts\/\*\.ts"/);
+    assert.doesNotMatch(tsconfig, /gvisor-compat\.ts/);
+    for (const file of Object.keys(KNOWN_DEBT)) {
+      await fs.access(new URL(`../${file}`, import.meta.url));
+    }
+  });
+});
+
+describe("gateVerdict", () => {
+  const debt = "scripts/review-all.ts(1,1): error TS2322: x";
+  const live = "scripts/gvisor-compat.ts(1,1): error TS2304: y";
+
+  it("passes a clean run and a run with only named debt", () => {
+    assert.equal(gateVerdict(0, "").ok, true);
+    assert.equal(gateVerdict(2, debt).ok, true);
+  });
+
+  it("fails on a diagnostic outside the named debt", () => {
+    assert.equal(gateVerdict(2, `${debt}\n${live}`).ok, false);
+  });
+
+  it("fails when tsc exits non-zero without printing a diagnostic", () => {
+    assert.equal(gateVerdict(1, "bun: command not found").ok, false);
+    assert.equal(gateVerdict(null, "").ok, false);
   });
 });
 
