@@ -70,6 +70,12 @@ import {
   stackPlanUntrustedText,
 } from "./stack_plan.ts";
 import {
+  hasActiveStackSeams,
+  renderStackSeamsBlock,
+  resolveStackSeams,
+  stackSeamsUntrustedText,
+} from "./stack_seams.ts";
+import {
   FLAG_CODE_GRAPH,
   FLAG_LANGUAGE_RULES,
   FLAG_LEARNINGS,
@@ -211,6 +217,33 @@ export async function scopeSubStage(
     // the previous numbers and the range they describe. This stage
     // adds no policy of its own.
     state.runStatsDraft = { ...draft, ...shape };
+  }
+
+  // #1363: compute stacked-PR seams in fork-point coordinates as a
+  // separate output of the existing `scope` sub-stage (no new stage,
+  // per workflow-contract C1). Leaves scope.range, scope.changedFiles,
+  // and scope.crossChecked untouched. Fail-open: never throws.
+  if (hasActiveStackSeams(ctx)) {
+    const seams = await resolveStackSeams(ctx, scopeDeps);
+    state.stackSeams = seams;
+    ctx.stackSeams = seams;
+    deps.log("scope", "stack seams computed", {
+      status: seams.status,
+      ...(seams.status === "ok"
+        ? {
+            regions: seams.regions.length,
+            total: seams.total,
+            truncated: seams.truncated,
+          }
+        : seams.status === "skew"
+          ? {
+              skewedAncestors: seams.skewedAncestors.map((a) => a.prNumber),
+              regions: seams.regions.length,
+              total: seams.total,
+              truncated: seams.truncated,
+            }
+          : { reason: seams.reason }),
+    });
   }
 
   // #1003: the freeze boundary. The scope is now resolved, so every
@@ -671,6 +704,9 @@ export async function prNarrativeSubStage(ctx: Ctx, deps: Deps, _overrides: Over
  */
 function attachSharedUntrustedBlocks(ctx: Ctx, state: State): void {
   const stackPlanActive = hasResolvedStackPlan(ctx) ? ctx.stackPlan : null;
+  const stackSeamsActive = hasActiveStackSeams(ctx)
+    ? (ctx.stackSeams ?? state.stackSeams ?? null)
+    : null;
   const untrustedInputs = [
     ctx.prTitle ?? "",
     repoContextUntrustedText(state.repoContext),
@@ -680,11 +716,15 @@ function attachSharedUntrustedBlocks(ctx: Ctx, state: State): void {
   if (stackPlanActive) {
     untrustedInputs.push(stackPlanUntrustedText(stackPlanActive));
   }
+  if (stackSeamsActive) {
+    untrustedInputs.push(stackSeamsUntrustedText(stackSeamsActive));
+  }
   const promptDelimiters = untrustedDelimiters(untrustedInputs.join("\n"));
   ctx.repoContextBlock = renderRepoContextBlock(state.repoContext, promptDelimiters);
   ctx.ciArtifactBlock = renderCiArtifactBlock(state.ciArtifact, promptDelimiters);
   ctx.prNarrativeBlock = renderNarrativeBlock(state.prNarrative, promptDelimiters);
   ctx.stackPlanBlock = renderStackPlanBlock(stackPlanActive, promptDelimiters);
+  ctx.stackSeamsBlock = renderStackSeamsBlock(stackSeamsActive, promptDelimiters);
 }
 
 export async function walkthroughSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {

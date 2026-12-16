@@ -961,6 +961,13 @@ export type Ctx = {
   // untrusted marker pair by attachSharedUntrustedBlocks. Empty when
   // the stack_plan flag is off or the stack plan is not resolved.
   stackPlanBlock?: string;
+  // #1363: stack seams computed in fork-point coordinates by the scope
+  // sub-stage when the stack_seams flag is on and stackPlan is resolved.
+  stackSeams?: import("./lib/stack_seams.ts").StackSeamsResult | null;
+  // #1363: stack seams rendered behind the prompt's shared untrusted
+  // marker pair by attachSharedUntrustedBlocks. Empty when the
+  // stack_seams flag is off or the PR has no resolved stack plan.
+  stackSeamsBlock?: string;
   // BOOP-305: the per-language rule bindings for this run, one per
   // rule file that won at least one selected path. Set by the rules
   // sub-stage; read by the experts, which merge the matching
@@ -1702,6 +1709,10 @@ export type State = {
   // narrate stage turns this into a coverage gap so a silent fallback
   // to code-review-only is visible to the author.
   ciArtifactUnavailableReason?: string;
+
+  // #1363: stack seams computed by the scope sub-stage as a separate
+  // output when the stack_seams flag is on and stackPlan is resolved.
+  stackSeams?: import("./lib/stack_seams.ts").StackSeamsResult | null;
 
   // QUB-<ste-lint>: STE polisher state. Populated by the
   // ste-lint-mechanical sub-stage; the ste-lint-polisher

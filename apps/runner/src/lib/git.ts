@@ -640,6 +640,120 @@ export function postProcessRangeDiff(raw: string): string {
 // ChangedLineRange is one new-side line range the review touches.
 export type ChangedLineRange = { start: number; end: number };
 
+// ChangedHunkRange carries both sides of one unified-diff hunk (#1363):
+// `base` is the old-side line range (null for pure insertions, oldCount === 0)
+// and `head` is the new-side line range (null for pure deletions, newCount === 0).
+export type ChangedHunkRange = {
+  base: ChangedLineRange | null;
+  head: ChangedLineRange | null;
+};
+
+/**
+ * parseChangedHunkRanges parses `git diff --unified=0` output into
+ * per-path hunk ranges carrying both old/base and new/head line
+ * coordinates (#1363).
+ */
+export function parseChangedHunkRanges(stdout: string): Map<string, ChangedHunkRange[]> {
+  const result = new Map<string, ChangedHunkRange[]>();
+
+  let oldPath: string | null = null;
+  let newPath: string | null = null;
+  let isDeletedFile = false;
+
+  // @@ -oldStart[,oldCount] +newStart[,newCount] @@
+  const hunk = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
+  const oldHeader = /^--- a\/(.+)$/;
+  const newHeader = /^\+\+\+ b\/(.+)$/;
+
+  for (const line of stdout.split("\n")) {
+    if (line.startsWith("diff --git ")) {
+      oldPath = null;
+      newPath = null;
+      isDeletedFile = false;
+      continue;
+    }
+    if (line === "--- /dev/null") {
+      oldPath = null;
+      continue;
+    }
+    const oldMatch = oldHeader.exec(line);
+    if (oldMatch) {
+      oldPath = normalizeRepoPath(oldMatch[1]!);
+      continue;
+    }
+    if (line === "+++ /dev/null") {
+      newPath = null;
+      isDeletedFile = true;
+      continue;
+    }
+    const newMatch = newHeader.exec(line);
+    if (newMatch) {
+      newPath = normalizeRepoPath(newMatch[1]!);
+      isDeletedFile = false;
+      continue;
+    }
+    const m = hunk.exec(line);
+    if (!m) continue;
+    const oldStart = Number.parseInt(m[1]!, 10);
+    const oldCount = m[2] === undefined ? 1 : Number.parseInt(m[2], 10);
+    const newStart = Number.parseInt(m[3]!, 10);
+    const newCount = m[4] === undefined ? 1 : Number.parseInt(m[4], 10);
+
+    const filePath = isDeletedFile ? oldPath : (newPath ?? oldPath);
+    if (!filePath) continue;
+
+    const base: ChangedLineRange | null =
+      oldCount > 0 ? { start: oldStart, end: oldStart + oldCount - 1 } : null;
+    const head: ChangedLineRange | null =
+      !isDeletedFile && newCount > 0
+        ? { start: newStart, end: newStart + newCount - 1 }
+        : null;
+    if (base === null && head === null) continue;
+
+    const list = result.get(filePath) ?? [];
+    list.push({ base, head });
+    result.set(filePath, list);
+  }
+  return result;
+}
+
+/**
+ * changedHunkRanges reads both old/base and new/head line ranges for
+ * every hunk in `git diff --unified=0 <range>` (#1363).
+ *
+ * Fail-soft: empty map on any git failure, reporting via `onError`
+ * when given so callers can distinguish a failed read from an empty diff.
+ */
+export async function changedHunkRanges(
+  execFile: ExecFileLike,
+  repoDir: string,
+  range: string,
+  onError?: (err: unknown) => void,
+): Promise<Map<string, ChangedHunkRange[]>> {
+  let stdout: string;
+  try {
+    const res = await execFile(
+      "git",
+      ["-c", "core.quotePath=false", "diff", "--unified=0", range],
+      {
+        cwd: repoDir,
+        timeout: 20_000,
+        maxBuffer: 4 << 20,
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+    if (typeof res?.exitCode === "number" && res.exitCode !== 0) {
+      onError?.(new Error(`git diff exited with code ${res.exitCode}`));
+      return new Map();
+    }
+    stdout = String(res?.stdout ?? "");
+  } catch (err) {
+    onError?.(err);
+    return new Map();
+  }
+  return parseChangedHunkRanges(stdout);
+}
+
 // DeletedLineRange is one pure-deletion hunk or deleted-file range (BOOP-1396).
 // Line numbers are old-side line coordinates from `git diff --unified=0`.
 export type DeletedLineRange = Omit<PacketDeletion, "path">;
