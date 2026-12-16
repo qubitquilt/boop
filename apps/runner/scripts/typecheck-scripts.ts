@@ -23,30 +23,37 @@ export const KNOWN_DEBT: Record<string, string> = {
   "scripts/typecheck-local-cli.ts": "uses Bun globals; @types/bun is not installed",
 };
 
-/** Diagnostics from tsc output that are not covered by KNOWN_DEBT. */
-export function unownedDiagnostics(output: string): string[] {
+/** Diagnostics from tsc output that are not covered by knownDebt. */
+export function unownedDiagnostics(
+  output: string,
+  knownDebt: Record<string, string> = KNOWN_DEBT,
+): string[] {
   return output
     .split("\n")
     .filter((line) => /error TS\d+:/.test(line))
     .filter((line) => {
       const file = /^([^(]+)\(\d+,\d+\): error/.exec(line)?.[1];
-      return file === undefined || !(file in KNOWN_DEBT);
+      return file === undefined || !(file in knownDebt);
     });
 }
 
 /**
  * The gate's verdict over tsc's exit status and output. It fails on any
- * diagnostic outside KNOWN_DEBT, and on a non-zero exit that printed no
- * diagnostic at all (a crashed tsc must not read as a pass).
+ * diagnostic outside knownDebt, and on a non-zero exit that printed no
+ * diagnostic at all (a crashed or unspawnable tsc must not read as a pass).
  */
 export function gateVerdict(
   status: number | null,
   output: string,
+  options?: { spawnError?: string; knownDebt?: Record<string, string> },
 ): { ok: boolean; report: string } {
-  const bad = unownedDiagnostics(output);
+  const bad = unownedDiagnostics(output, options?.knownDebt);
   if (bad.length > 0) return { ok: false, report: bad.join("\n") };
   if (status !== 0 && !output.includes("error TS")) {
-    return { ok: false, report: output || `tsc exited with status ${status}` };
+    return {
+      ok: false,
+      report: options?.spawnError || output || `tsc exited with status ${status}`,
+    };
   }
   return { ok: true, report: "" };
 }
@@ -60,8 +67,11 @@ if (import.meta.main) {
   const proc = spawnSync("bun", ["x", "tsc", "-p", config, "--pretty", "false"], {
     cwd: path.dirname(config),
     encoding: "utf8",
+    timeout: 120_000,
   });
-  const verdict = gateVerdict(proc.status, `${proc.stdout ?? ""}${proc.stderr ?? ""}`);
+  const verdict = gateVerdict(proc.status, `${proc.stdout ?? ""}${proc.stderr ?? ""}`, {
+    spawnError: proc.error?.message,
+  });
   if (!verdict.ok) {
     console.error(verdict.report);
     process.exit(1);

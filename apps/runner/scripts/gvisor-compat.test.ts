@@ -9,6 +9,7 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import {
   CEILINGS,
@@ -24,7 +25,7 @@ import {
 } from "./gvisor-compat.ts";
 import { gateVerdict, KNOWN_DEBT, unownedDiagnostics } from "./typecheck-scripts.ts";
 
-const runnerRoot = new URL("..", import.meta.url).pathname;
+const runnerRoot = fileURLToPath(new URL("..", import.meta.url));
 
 describe("probeField", () => {
   it("reads the value out of a named line", () => {
@@ -365,7 +366,8 @@ describe("the scripts typecheck gate", () => {
     }
   });
 
-  it("runs from bun run typecheck and make typecheck", async () => {
+  it("runs through bun run typecheck and is wired in Makefile and tsconfig.scripts.json", async () => {
+    const { spawnSync } = await import("node:child_process");
     const fs = await import("node:fs/promises");
     const pkg = JSON.parse(await fs.readFile(new URL("../package.json", import.meta.url), "utf8"));
     assert.match(pkg.scripts.typecheck, /scripts\/typecheck-scripts\.ts/);
@@ -377,33 +379,56 @@ describe("the scripts typecheck gate", () => {
     for (const file of Object.keys(KNOWN_DEBT)) {
       await fs.access(new URL(`../${file}`, import.meta.url));
     }
+    const chain = spawnSync("bun", ["run", "typecheck"], {
+      cwd: runnerRoot,
+      encoding: "utf8",
+      timeout: 120_000,
+    });
+    assert.equal(chain.status, 0, chain.stderr);
+    assert.match(chain.stdout, /scripts typecheck passed/);
   });
 });
 
 describe("gateVerdict", () => {
-  const debt = "scripts/review-all.ts(1,1): error TS2322: x";
+  const knownDebt = { "scripts/legacy.ts": "example debt" };
+  const debt = "scripts/legacy.ts(1,1): error TS2322: x";
   const live = "scripts/gvisor-compat.ts(1,1): error TS2304: y";
 
   it("passes a clean run and a run with only named debt", () => {
-    assert.equal(gateVerdict(0, "").ok, true);
-    assert.equal(gateVerdict(2, debt).ok, true);
+    assert.equal(gateVerdict(0, "", { knownDebt }).ok, true);
+    assert.equal(gateVerdict(2, debt, { knownDebt }).ok, true);
   });
 
   it("fails on a diagnostic outside the named debt", () => {
-    assert.equal(gateVerdict(2, `${debt}\n${live}`).ok, false);
+    const verdict = gateVerdict(2, `${debt}\n${live}`, { knownDebt });
+    assert.equal(verdict.ok, false);
+    assert.equal(verdict.report, live);
   });
 
-  it("fails when tsc exits non-zero without printing a diagnostic", () => {
-    assert.equal(gateVerdict(1, "bun: command not found").ok, false);
-    assert.equal(gateVerdict(null, "").ok, false);
+  it("fails when tsc exits non-zero or fails to spawn without printing a diagnostic", () => {
+    const missing = gateVerdict(1, "bun: command not found", { knownDebt });
+    assert.equal(missing.ok, false);
+    assert.equal(missing.report, "bun: command not found");
+
+    const spawnErr = gateVerdict(null, "", {
+      knownDebt,
+      spawnError: "spawnSync bun ENOENT",
+    });
+    assert.equal(spawnErr.ok, false);
+    assert.equal(spawnErr.report, "spawnSync bun ENOENT");
+
+    const silent = gateVerdict(null, "", { knownDebt });
+    assert.equal(silent.ok, false);
+    assert.equal(silent.report, "tsc exited with status null");
   });
 });
 
 describe("unownedDiagnostics", () => {
   it("tolerates named debt and flags everything else", () => {
-    const debt = "scripts/review-all.ts(1,1): error TS2322: x";
+    const knownDebt = { "scripts/legacy.ts": "example debt" };
+    const debt = "scripts/legacy.ts(1,1): error TS2322: x";
     const live = "scripts/gvisor-compat.ts(1,1): error TS2304: y";
     const global = "error TS6053: z";
-    assert.deepEqual(unownedDiagnostics([debt, live, global].join("\n")), [live, global]);
+    assert.deepEqual(unownedDiagnostics([debt, live, global].join("\n"), knownDebt), [live, global]);
   });
 });
