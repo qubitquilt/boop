@@ -3948,17 +3948,22 @@ renderer, so CI runs the smoke to prove the view still composes.
 
 ```
 cd apps/runner
-make typecheck                         # tsc --noEmit + the local-CLI script gate
+make typecheck                         # tsc --noEmit + the local-CLI and scripts gates
 make build                             # tsc (writes dist/index.js)
 make test                              # node --test --experimental-strip-types (all tests)
 make tui-smoke                         # OpenTUI view smoke (Bun only)
 ```
 
-`make typecheck` runs two gates. The first is `tsc --noEmit` over
+`make typecheck` runs three gates. The first is `tsc --noEmit` over
 `tsconfig.json`, which covers `src/`. The second,
 `bun scripts/typecheck-local-cli.ts`, type-checks `scripts/review.ts`
 and `src/local-cli/` against `tsconfig.local-cli.json`, because the
-main project excludes `scripts/`.
+main project excludes `scripts/`. The third,
+`bun scripts/typecheck-scripts.ts`, type-checks every non-test script
+in `scripts/` against `tsconfig.scripts.json` (#1309). Seven scripts
+still carry type errors that predate the gate; they are named, each
+with a reason, in `KNOWN_DEBT` in that file. A diagnostic in any other
+script fails the gate. Fix a script, then delete its entry.
 
 `package.json`'s `test` script runs the whole suite:
 `src/*.test.ts`, `src/lib/*.test.ts`, `src/lib/**/*.test.ts`,

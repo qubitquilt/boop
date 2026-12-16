@@ -1,0 +1,14 @@
+{
+  // #1309: the scripts project. Every script is included; the ones
+  // with known type debt are named in scripts/typecheck-scripts.ts
+  // (KNOWN_DEBT), which fails on any diagnostic outside that list.
+  // Do not add an exclude here to hide a script: add it to KNOWN_DEBT
+  // with a reason.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "noEmit": true
+  },
+  "include": ["scripts/*.ts"],
+  "exclude": ["node_modules", "dist", "scripts/*.test.ts"]
+}

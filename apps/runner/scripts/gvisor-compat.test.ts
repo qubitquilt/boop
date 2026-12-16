@@ -9,6 +9,7 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import {
   CEILINGS,
@@ -22,6 +23,9 @@ import {
   secretsVerdict,
   startupVerdict,
 } from "./gvisor-compat.ts";
+import { gateVerdict, KNOWN_DEBT, unownedDiagnostics } from "./typecheck-scripts.ts";
+
+const runnerRoot = fileURLToPath(new URL("..", import.meta.url));
 
 describe("probeField", () => {
   it("reads the value out of a named line", () => {
@@ -315,5 +319,116 @@ describe("preambleFailures", () => {
 describe("the check list", () => {
   it("holds the eight checks the artifact lists", () => {
     assert.equal(CHECKS.length, 8);
+  });
+});
+
+// #1309: the typecheck gate must see this script. A type error here
+// once reached main with CI green because tsconfig.json excludes
+// scripts/. The injected error goes into a copy of the script in a temp
+// project, so a killed run cannot leave the checked-in source dirty.
+describe("the scripts typecheck gate", () => {
+  it("fails on a type error in gvisor-compat.ts and passes once restored", async () => {
+    const { spawnSync } = await import("node:child_process");
+    const fs = await import("node:fs/promises");
+    const os = await import("node:os");
+    const path = await import("node:path");
+    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "boop-scripts-gate-"));
+    try {
+      await fs.mkdir(path.join(tmp, "scripts"));
+      await fs.symlink(path.join(runnerRoot, "src"), path.join(tmp, "src"));
+      await fs.symlink(path.join(runnerRoot, "node_modules"), path.join(tmp, "node_modules"));
+      await fs.writeFile(
+        path.join(tmp, "tsconfig.json"),
+        JSON.stringify({
+          extends: path.join(runnerRoot, "tsconfig.scripts.json"),
+          compilerOptions: { rootDir: "." },
+          include: ["scripts/gvisor-compat.ts"],
+          exclude: [],
+        }),
+      );
+      const copy = path.join(tmp, "scripts", "gvisor-compat.ts");
+      const original = await fs.readFile(new URL("./gvisor-compat.ts", import.meta.url), "utf8");
+      const gate = () =>
+        spawnSync("bun", [path.join(runnerRoot, "scripts", "typecheck-scripts.ts"), path.join(tmp, "tsconfig.json")], {
+          encoding: "utf8",
+        });
+
+      await fs.writeFile(copy, `${original}\nconst __injected: number = "x";\n`);
+      const broken = gate();
+      assert.notEqual(broken.status, 0);
+      assert.match(broken.stderr, /scripts\/gvisor-compat\.ts\(\d+,\d+\): error TS2322/);
+
+      await fs.writeFile(copy, original);
+      const clean = gate();
+      assert.equal(clean.status, 0, clean.stderr);
+    } finally {
+      await fs.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("runs through bun run typecheck and is wired in Makefile and tsconfig.scripts.json", async () => {
+    const { spawnSync } = await import("node:child_process");
+    const fs = await import("node:fs/promises");
+    const pkg = JSON.parse(await fs.readFile(new URL("../package.json", import.meta.url), "utf8"));
+    assert.match(pkg.scripts.typecheck, /scripts\/typecheck-scripts\.ts/);
+    const makefile = await fs.readFile(new URL("../Makefile", import.meta.url), "utf8");
+    assert.match(makefile, /^\tbun scripts\/typecheck-scripts\.ts$/m);
+    const tsconfig = await fs.readFile(new URL("../tsconfig.scripts.json", import.meta.url), "utf8");
+    assert.match(tsconfig, /"scripts\/\*\.ts"/);
+    assert.doesNotMatch(tsconfig, /gvisor-compat\.ts/);
+    for (const file of Object.keys(KNOWN_DEBT)) {
+      await fs.access(new URL(`../${file}`, import.meta.url));
+    }
+    const chain = spawnSync("bun", ["run", "typecheck"], {
+      cwd: runnerRoot,
+      encoding: "utf8",
+      timeout: 120_000,
+    });
+    assert.equal(chain.status, 0, chain.stderr);
+    assert.match(chain.stdout, /scripts typecheck passed/);
+  });
+});
+
+describe("gateVerdict", () => {
+  const knownDebt = { "scripts/legacy.ts": "example debt" };
+  const debt = "scripts/legacy.ts(1,1): error TS2322: x";
+  const live = "scripts/gvisor-compat.ts(1,1): error TS2304: y";
+
+  it("passes a clean run and a run with only named debt", () => {
+    assert.equal(gateVerdict(0, "", { knownDebt }).ok, true);
+    assert.equal(gateVerdict(2, debt, { knownDebt }).ok, true);
+  });
+
+  it("fails on a diagnostic outside the named debt", () => {
+    const verdict = gateVerdict(2, `${debt}\n${live}`, { knownDebt });
+    assert.equal(verdict.ok, false);
+    assert.equal(verdict.report, live);
+  });
+
+  it("fails when tsc exits non-zero or fails to spawn without printing a diagnostic", () => {
+    const missing = gateVerdict(1, "bun: command not found", { knownDebt });
+    assert.equal(missing.ok, false);
+    assert.equal(missing.report, "bun: command not found");
+
+    const spawnErr = gateVerdict(null, "", {
+      knownDebt,
+      spawnError: "spawnSync bun ENOENT",
+    });
+    assert.equal(spawnErr.ok, false);
+    assert.equal(spawnErr.report, "spawnSync bun ENOENT");
+
+    const silent = gateVerdict(null, "", { knownDebt });
+    assert.equal(silent.ok, false);
+    assert.equal(silent.report, "tsc exited with status null");
+  });
+});
+
+describe("unownedDiagnostics", () => {
+  it("tolerates named debt and flags everything else", () => {
+    const knownDebt = { "scripts/legacy.ts": "example debt" };
+    const debt = "scripts/legacy.ts(1,1): error TS2322: x";
+    const live = "scripts/gvisor-compat.ts(1,1): error TS2304: y";
+    const global = "error TS6053: z";
+    assert.deepEqual(unownedDiagnostics([debt, live, global].join("\n"), knownDebt), [live, global]);
   });
 });
