@@ -203,6 +203,89 @@ test("an empty final answer is an error, not a success", async () => {
   }
 });
 
+test("a session that ends without text carries its spend on the error", async () => {
+  // The expert dispatch records a failed lens's cost row from this
+  // stamp: a session that ran out of steps or died thinking still
+  // burned real tokens, and the run's cost tables must include them.
+  const h = await harness((_b, i) =>
+    i === 0
+      ? { kind: "tool", name: "run_command", args: { command: "echo hi" } }
+      : { kind: "empty" },
+  );
+  try {
+    await assert.rejects(
+      () => callAgent("review", h.deps({ tools: [runCommand([])], stepCap: 5 })),
+      (err: Error & { usage?: { prompt_tokens?: number; completion_tokens?: number }; stepCount?: number; model?: string }) => {
+        assert.match(err.message, /no assistant text/);
+        assert.equal(err.usage?.prompt_tokens, 11);
+        assert.equal(err.usage?.completion_tokens, 3);
+        assert.equal(err.stepCount, 2);
+        assert.equal(err.model, "openrouter/auto");
+        return true;
+      },
+    );
+  } finally {
+    await h.close();
+  }
+});
+
+test("a provider error carries what the session spent before it", async () => {
+  const body = JSON.stringify({ error: { message: "credits", limit_source: "openrouter_credits" } });
+  const h = await harness((_b, i) =>
+    i === 0
+      ? { kind: "tool", name: "run_command", args: { command: "echo hi" } }
+      : { kind: "status", status: 402, body },
+  );
+  try {
+    await assert.rejects(
+      () => callAgent("review", h.deps({ tools: [runCommand([])] })),
+      (err: Error & { statusCode?: number; usage?: { prompt_tokens?: number }; stepCount?: number }) => {
+        assert.equal(err.statusCode, 402);
+        assert.equal(err.usage?.prompt_tokens, 11);
+        assert.ok((err.stepCount ?? 0) >= 1);
+        return true;
+      },
+    );
+  } finally {
+    await h.close();
+  }
+});
+
+test("the final turn carries a notice that the answer is due", async () => {
+  // The step cap removes the tools to force the final answer, and
+  // the notice is what turns that into an answer: a reasoning model
+  // that spends the last turn thinking ends the session with no
+  // text, and the run reports an empty answer instead of a review.
+  const h = await harness((_b, i) =>
+    i === 0
+      ? { kind: "tool", name: "run_command", args: { command: "echo hi" } }
+      : { kind: "empty" },
+  );
+  try {
+    await assert.rejects(
+      () => callAgent("review", h.deps({ tools: [runCommand([])], stepCap: 1 })),
+      /ran out of steps \(cap 1\)/,
+    );
+    const last = h.upstream.requests.at(-1);
+    const systems = (last?.messages ?? [])
+      .filter((m) => m.role === "system")
+      .map((m) => String(m.content));
+    assert.ok(
+      systems.some((s) => /final turn/.test(s)),
+      `the final request must carry the notice, got ${JSON.stringify(systems)}`,
+    );
+    // The turn before the cap still has its tools.
+    const first = h.upstream.requests[0];
+    assert.equal(
+      ((first?.tools ?? []).map((t) => t.function.name) ?? []).includes("run_command"),
+      true,
+      "the tool-bearing turn keeps its tools",
+    );
+  } finally {
+    await h.close();
+  }
+});
+
 test("an unknown model fails closed before any request", async () => {
   const h = await harness(() => ({ kind: "text", text: "unreachable" }));
   try {
@@ -223,6 +306,25 @@ test("the token budget grants the final no-tools turn", async () => {
     assert.equal(result.text, "DONE");
     assert.deepEqual(calls, ["one"]);
     assert.deepEqual(h.upstream.requests[1]?.tools ?? [], [], "over budget, the next request carries no tools");
+  } finally {
+    await h.close();
+  }
+});
+
+test("a budget-forced final turn that ends empty names the budget, not the provider", async () => {
+  // The budget watchdog forces the same tool-less final turn the step
+  // cap does, but far below the cap. When the model spends that turn
+  // thinking, the empty answer is the budget's doing, so the error
+  // has to say so: the generic wording reads like a provider fault
+  // and sends the reader looking in the wrong place.
+  const h = await harness((_b, i) =>
+    i === 0 ? { kind: "tool", name: "run_command", args: { command: "one" } } : { kind: "empty" },
+  );
+  try {
+    await assert.rejects(
+      () => callAgent("review", h.deps({ tools: [runCommand([])], stepCap: 10, maxTokensUsed: 5 })),
+      /budget cap and returned no assistant text/,
+    );
   } finally {
     await h.close();
   }

@@ -348,7 +348,9 @@ The number is the rule the runner's linter and polisher use.
 - **S15 No semicolons, no contractions.** Two sentences instead of a
   semicolon. "Do not", "is not", "it is" — not "don't", "isn't",
   "it's". The semicolon is hard; the contraction is advisory, so one
-  sighting never holds the draft back.
+  sighting never holds the draft back. A heading is a label, not a
+  sentence: the semicolon in `## TL;DR` is the abbreviation itself
+  and is not drift.
 - **Active voice.** "The parser reads the file", not "the file is read
   by the parser."
 - **Simple tenses.** Prefer "the runner retries" over "the runner has

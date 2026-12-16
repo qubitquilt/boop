@@ -19,6 +19,7 @@ import {
   _PLACEHOLDER_NARRATE_SUMMARY,
 } from "./experts.ts";
 import { parseReviewOutput } from "./openrouter.ts";
+import { countDrift, lint } from "./ste-lint.ts";
 import {
   buildPriorAdjudications,
   renderPriorAdjudicationsBlock,
@@ -575,6 +576,224 @@ test("runExperts returns partial results when one expert throws", async () => {
   assert.equal(failed.length, 1);
   assert.equal(failed[0]?.name, "api-surface");
   assert.match(String(failed[0]?.err), /no lens file mapped/);
+});
+
+test("runExperts records a failed expert's spend as a failed telemetry row", async () => {
+  // callAgent stamps what the doomed session spent on the error it
+  // throws. The row rides the assembled telemetry marked failed, so
+  // the cost tables include an expert that died mid-run — the
+  // 2026-11-30 run's three dead experts (124 tool calls, ~38k
+  // reasoning tokens) reported $0.06 because this row never landed.
+  const spend = {
+    prompt_tokens: 1200,
+    completion_tokens: 300,
+    total_tokens: 1500,
+    cost: 0.0042,
+    cached_tokens: 40,
+    cache_write_tokens: 0,
+    reasoning_tokens: 800,
+  };
+  const err = new Error(
+    "OpenRouter completion failed: the model ran out of steps (cap 26) and returned no assistant text",
+  ) as Error & { usage?: typeof spend; stepCount?: number; model?: string };
+  err.usage = spend;
+  err.stepCount = 26;
+  err.model = "z-ai/glm-5.3";
+  const deps = {
+    log: () => {},
+    errlog: () => {},
+    expertOverrides: {
+      "scenario-walk": async () => {
+        throw err;
+      },
+      "assertion-intent": async () => ({
+        findings: [],
+        telemetry: {
+          lens: "assertion-intent",
+          model: "gpt-6-luna",
+          provider: "openrouter",
+          inputTokens: 10,
+          outputTokens: 2,
+          reasoningTokens: 0,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+          costUsd: 0.001,
+          stepCount: 3,
+        },
+      }),
+    },
+  };
+  const { lensTelemetry, failed } = await runExperts(
+    ["scenario-walk", "assertion-intent"],
+    {},
+    deps,
+  );
+  assert.equal(failed.length, 1);
+  const failedRow = lensTelemetry.find((t) => t.lens === "scenario-walk");
+  assert.ok(failedRow, "the failed expert's spend row is on the result");
+  assert.equal(failedRow.failed, true);
+  assert.equal(failedRow.stage, "dispatch");
+  assert.equal(failedRow.model, "z-ai/glm-5.3");
+  assert.equal(failedRow.costUsd, 0.0042);
+  assert.equal(failedRow.stepCount, 26);
+  assert.equal(failedRow.reasoningTokens, 800);
+  // The surviving expert's row is untouched.
+  const okRow = lensTelemetry.find((t) => t.lens === "assertion-intent");
+  assert.ok(okRow);
+  assert.notEqual(okRow.failed, true);
+});
+
+test("a failure without a spend stamp adds no telemetry row", async () => {
+  // Bookkeeping throws (missing lens file, registry miss) never
+  // reached the model; there is nothing to account for.
+  const deps = {
+    log: () => {},
+    errlog: () => {},
+    expertOverrides: {
+      "api-surface": async () => {
+        throw new Error("expert api-surface has no lens file mapped");
+      },
+    },
+  };
+  const { lensTelemetry, failed } = await runExperts(["api-surface"], {}, deps);
+  assert.equal(failed.length, 1);
+  assert.deepEqual(lensTelemetry, []);
+});
+
+test("a retried expert's failed and successful rows fold into one", async (t) => {
+  // The receiver's lens_telemetry is UNIQUE(run_id, lens, stage):
+  // the failed attempt's row and the successful retry's must sum
+  // into one row, and the failure entry must not survive the
+  // recovery.
+  const tmp = realpathSync(mkdtempSync(join(tmpdir(), "boop-fold-")));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const snapshotPath = join(tmp, "expert-progress.json");
+  const fsData: Record<string, string> = {};
+  const spend = {
+    prompt_tokens: 1200,
+    completion_tokens: 300,
+    total_tokens: 1500,
+    cost: 0.0042,
+    cached_tokens: 0,
+    cache_write_tokens: 0,
+    reasoning_tokens: 800,
+  };
+  let attempt = 0;
+  const deps = {
+    fs: {
+      readFile: async (p: string) => fsData[p] ?? "",
+      writeFile: async (p: string, body: string) => {
+        fsData[p] = typeof body === "string" ? body : body.toString("utf8");
+      },
+    },
+    log: () => {},
+    dispatchSnapshotPath: snapshotPath,
+    expertOverrides: {
+      "scenario-walk": async () => {
+        attempt++;
+        if (attempt === 1) {
+          const err = new Error("no assistant text") as Error & {
+            usage?: typeof spend;
+            stepCount?: number;
+            model?: string;
+          };
+          err.usage = spend;
+          err.stepCount = 26;
+          err.model = "z-ai/glm-5.3";
+          throw err;
+        }
+        return {
+          findings: [],
+          telemetry: {
+            lens: "scenario-walk",
+            model: "z-ai/glm-5.3",
+            provider: "openrouter",
+            inputTokens: 100,
+            outputTokens: 10,
+            reasoningTokens: 5,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
+            costUsd: 0.002,
+            stepCount: 4,
+          },
+        };
+      },
+    },
+  };
+  const first = await runExperts(["scenario-walk"], {}, deps);
+  assert.equal(first.failed.length, 1);
+  assert.equal(first.lensTelemetry.length, 1);
+  assert.equal(first.lensTelemetry[0]?.failed, true);
+
+  const second = await runExperts(["scenario-walk"], {}, deps);
+  assert.equal(second.failed.length, 0, "the recovery clears the failed entry");
+  assert.equal(second.lensTelemetry.length, 1, "one row per lens after the fold");
+  const row = second.lensTelemetry[0];
+  assert.notEqual(row?.failed, true, "the successful retry unmarks the row");
+  assert.equal(row?.costUsd, 0.0042 + 0.002, "both attempts' spend is summed");
+  assert.equal(row?.stepCount, 26 + 4);
+  // The snapshot file carries the same folded row.
+  const parsed = JSON.parse(fsData[snapshotPath]);
+  assert.equal(parsed.lensTelemetry.length, 1);
+  assert.notEqual(parsed.lensTelemetry[0].failed, true);
+});
+
+test("a failed spend row does not read as a recovered expert", async (t) => {
+  // Legacy snapshots can carry a name in both `completed` and
+  // `failed` (the sequential dispatch's fingerprint). The recovery
+  // proof is a successful attempt's findings or telemetry row — a
+  // row marked failed records the spend of the failure itself and
+  // must not clear the entry it belongs to.
+  const tmp = realpathSync(mkdtempSync(join(tmpdir(), "boop-proof-")));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const snapshotPath = join(tmp, "expert-progress.json");
+  const fsData: Record<string, string> = {};
+  fsData[snapshotPath] = JSON.stringify({
+    completed: ["scenario-walk"],
+    findings: [],
+    findingsByExpert: {},
+    lensTelemetry: [
+      {
+        lens: "scenario-walk",
+        model: "z-ai/glm-5.3",
+        provider: "openrouter",
+        inputTokens: 1200,
+        outputTokens: 300,
+        reasoningTokens: 800,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        costUsd: 0.0042,
+        stepCount: 26,
+        stage: "dispatch",
+        failed: true,
+      },
+    ],
+    failed: [{ name: "scenario-walk", err: "no assistant text" }],
+  });
+  let calls = 0;
+  const deps = {
+    fs: {
+      readFile: async (p: string) => fsData[p] ?? "",
+      writeFile: async (p: string, body: string) => {
+        fsData[p] = typeof body === "string" ? body : body.toString("utf8");
+      },
+    },
+    log: () => {},
+    dispatchSnapshotPath: snapshotPath,
+    expertOverrides: {
+      "scenario-walk": async () => {
+        calls++;
+        return { findings: [] };
+      },
+    },
+  };
+  const result = await runExperts(["scenario-walk"], {}, deps);
+  assert.equal(calls, 0, "a completed name resumes without a call");
+  assert.equal(
+    result.failed.some((f) => f.name === "scenario-walk"),
+    true,
+    "the failed entry survives: the only row on file is the failure's own spend",
+  );
 });
 
 test("pickExperts resolves every default-pool name to a registry skill", async () => {
@@ -1149,6 +1368,60 @@ test("placeholderNarrate: partial-failure summary explicitly says 'not an approv
     },
   );
   assert.match(placeholder.summary, /not an approval/i);
+});
+
+test("placeholderNarrate: the partial-failure summary is lint-clean", () => {
+  // The runner lints its own drafts, and the polisher cannot fix a
+  // table cell. A semicolon in the TL;DR and em dashes in the table
+  // row put every partial-failure review at two drift it could never
+  // clear, and the loop spent a polisher call proving it.
+  //
+  // The fixture carries a real dispatch failure, not a synthetic
+  // one: the reason is upstream text, and an error message with a
+  // semicolon and an em dash in it put the body back at drift the
+  // polisher cannot clear. The reason ships as a code span, so the
+  // linter skips it and the author still reads the message.
+  const placeholder = placeholderNarrate(
+    [],
+    "",
+    true,
+    {},
+    {
+      log: () => {},
+      failedExperts: [
+        {
+          name: "scenario-walk",
+          err: new Error("Model refused; quota exhausted — retry later."),
+        },
+      ],
+    },
+  );
+  const report = lint(placeholder.summary, "narrate.summary");
+  assert.equal(
+    countDrift([report]),
+    0,
+    `the placeholder must ship lint-clean: ${JSON.stringify(report.violations)}`,
+  );
+  // The message itself survives verbatim: the author reads the
+  // failure, the linter does not grade it.
+  assert.match(
+    placeholder.summary,
+    /Model refused; quota exhausted — retry later\./,
+  );
+});
+
+test("placeholderNarrate: the clean-approval summary is lint-clean", () => {
+  // The same rule as the partial-failure variant. The clean
+  // placeholder carried a semicolon in its TL;DR and em dashes in
+  // its table row, so every "no findings" review paid a polisher
+  // call the loop could never clear.
+  const placeholder = placeholderNarrate([], "", true, {}, { log: () => {} });
+  const report = lint(placeholder.summary, "narrate.summary");
+  assert.equal(
+    countDrift([report]),
+    0,
+    `the placeholder must ship lint-clean: ${JSON.stringify(report.violations)}`,
+  );
 });
 
 test("placeholderNarrate: empty failedExperts yields the clean approval path", () => {
@@ -1922,6 +2195,41 @@ test("buildNarratorFailureReview lists failed experts in the summary when provid
   assert.match(review.summary, /silent-fallbacks/);
   assert.match(review.summary, /assertion-intent/);
   assert.match(review.summary, /402 in_flight_budget_exhausted/);
+});
+
+test("buildNarratorFailureReview: the upstream error text ships as a code span", () => {
+  // The narrator's error and the failed experts' reasons are
+  // upstream text, the same shape as the partial-failure
+  // placeholder's. Rendered as prose, a semicolon or an em dash
+  // inside them put the linted review at hard drift the polisher
+  // can only clear by rewriting the message itself.
+  const err = new Error("model refused; quota exhausted — retry later.");
+  const failedExperts = [
+    { name: "scenario-walk", err: new Error("dispatch failed; retry later.") },
+  ];
+  const review = buildNarratorFailureReview([], err, false, failedExperts, "");
+  // The messages survive verbatim, inside a code span.
+  assert.match(
+    review.summary,
+    /\*\*Narrator error\*\* \(`Error`\): `model refused; quota exhausted — retry later\.`/,
+  );
+  assert.match(
+    review.summary,
+    /- `scenario-walk`: `dispatch failed; retry later\.`/,
+  );
+  // And the linter does not grade them: no violation names the
+  // upstream text. The template's own prose still carries drift the
+  // polisher can rewrite, so the check is on the data lines.
+  const report = lint(review.summary, "narrate.summary");
+  const upstream = ["quota exhausted", "dispatch failed"];
+  const graded = report.violations.filter((v) =>
+    upstream.some((text) => (v.preview || "").includes(text)),
+  );
+  assert.equal(
+    graded.length,
+    0,
+    `the error text must not be drift: ${JSON.stringify(report.violations)}`,
+  );
 });
 
 test("buildNarratorFailureReview includes walkthrough audit material when non-empty", () => {

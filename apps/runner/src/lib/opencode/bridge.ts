@@ -106,6 +106,24 @@ export type ContextEvent = {
   options: Record<string, unknown>;
 };
 
+// The notice the final turn carries.
+//
+// The tools are removed at the step cap — that is how the final
+// answer is forced — and the model has to be told, because a
+// reasoning model that spends its last turn thinking ends the
+// session with no text at all. The run then reports "the model
+// returned no assistant text" and the panel contributes nothing:
+// three experts, 124 tool calls and 38k reasoning tokens, all of it
+// reconnaissance the session never got to spend on an answer.
+//
+// The notice defers to the caller's requested format because the
+// callers differ: the expert wants JSON findings, the narrator a
+// review block, the polisher rewrite blocks.
+export const FINAL_TURN_NOTICE =
+  "This is the final turn: no tools are available and none will be. " +
+  "Write your complete answer now, in the requested format, with no further tool calls.";
+
+
 export function applySessionSpec(event: ContextEvent, spec: SessionSpec): void {
   // OpenCode's own system prompt and project instructions are dropped
   // for this request: the caller's system text is the whole prompt.
@@ -120,6 +138,12 @@ export function applySessionSpec(event: ContextEvent, spec: SessionSpec): void {
         input: toolInputSchema(spec, def),
       };
     }
+  } else {
+    // The tools are gone, so this request is the last one. Say so:
+    // a reasoning model that spends the final turn thinking ends the
+    // session with no text at all, and the run then reports an empty
+    // answer instead of a review.
+    event.system.push({ type: "text", text: FINAL_TURN_NOTICE });
   }
   spec.modelCalls += 1;
 

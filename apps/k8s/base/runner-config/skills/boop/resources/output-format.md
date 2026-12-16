@@ -191,7 +191,8 @@ Pass 2:
   prose under 27.
 - **S13** paragraph length. Six sentences at most.
 - **S15** no semicolons (hard); no contractions (`it's` becomes
-  `it is`) is advisory.
+  `it is`) is advisory. A heading is a label, not a sentence, so the
+  semicolon in `## TL;DR` is not drift.
 
 Active voice, simple tenses, plain verbs, and one-name-per-thing are
 checked by the Voice Contract in `SKILL.md`, not mechanically: they

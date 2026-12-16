@@ -52,6 +52,13 @@ export type AgentError = Error & {
   errorBody?: string;
   body?: string;
   nonRetryable?: boolean;
+  // What the session spent before the throw, summed from the
+  // assistant messages on file, plus the step count and the model
+  // id. A session that died mid-run still spent its tokens; the
+  // expert dispatch records a failed lens's cost row from these.
+  usage?: UsageLike;
+  stepCount?: number;
+  model?: string;
 };
 
 type AssistantMessage = {
@@ -147,6 +154,22 @@ export function usageFromMessages(messages: readonly AssistantMessage[]): UsageL
   return usage;
 }
 
+// Stamps what the session already spent onto the error about to
+// throw. Both throw sites below sit after `assistants` is read, so
+// the spend is exact: a session that ran out of steps or died on a
+// provider error burned real tokens the caller can still account
+// for, even though no answer came back.
+function spentBeforeThrow(
+  err: AgentError,
+  assistants: AssistantMessage[],
+  modelId: string,
+): AgentError {
+  err.usage = usageFromMessages(assistants);
+  err.stepCount = assistants.length;
+  err.model = modelId;
+  return err;
+}
+
 // Runs the call once. Throws on a provider error, a timeout, or an
 // empty final answer. Returns the raw pieces; callAgent shapes them.
 async function attempt(prompt: string, deps: AgentCallDeps, model: { providerID: string; id: string }) {
@@ -195,7 +218,9 @@ async function attempt(prompt: string, deps: AgentCallDeps, model: { providerID:
     const assistants = messages.filter((m): m is AssistantMessage & { type: string } => m.type === "assistant") as AssistantMessage[];
 
     const failed = [...assistants].reverse().find((m) => m.finish === "error" && m.error);
-    if (failed?.error) throw providerError(failed.error);
+    if (failed?.error) {
+      throw spentBeforeThrow(providerError(failed.error), assistants, model.id);
+    }
 
     const last = assistants.at(-1);
     const text = (last?.content ?? [])
@@ -203,7 +228,39 @@ async function attempt(prompt: string, deps: AgentCallDeps, model: { providerID:
       .map((p) => p.text as string)
       .join("");
     if (text.trim() === "") {
-      throw new Error("OpenRouter completion failed: model returned no assistant text");
+      // The session ended with no text. Two things can do that: the
+      // provider returned nothing, or the model spent its last
+      // (tool-less) turn thinking. The error says which, because
+      // "the model returned no assistant text" reads like a
+      // provider fault and sends the reader looking in the wrong
+      // place.
+      //
+      // The tool-less turn comes from one of two stops, and each has
+      // to be named. The step cap is one; the budget watchdog is the
+      // other, and it stops the session far below the cap, so the
+      // step count alone says nothing about what ended the turn.
+      //
+      // The earlier text of the session is NOT used as a fallback:
+      // in the runs that hit this, the earlier text was a preamble
+      // ("now let me check the test file"), and substituting it
+      // would replace an accurate error with a parse failure
+      // further downstream.
+      const forcedByBudget = spec.forceFinal === true;
+      const ranOutOfSteps = spec.modelCalls > deps.stepCap;
+      const cause = forcedByBudget
+        ? "the session hit its budget cap"
+        : ranOutOfSteps
+          ? `the model ran out of steps (cap ${deps.stepCap})`
+          : null;
+      throw spentBeforeThrow(
+        new Error(
+          cause
+            ? `OpenRouter completion failed: ${cause} and returned no assistant text`
+            : `OpenRouter completion failed: model returned no assistant text after ${spec.modelCalls} steps`,
+        ),
+        assistants,
+        model.id,
+      );
     }
     const reasoning = assistants
       .flatMap((m) => m.content)

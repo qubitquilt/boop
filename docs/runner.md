@@ -610,8 +610,8 @@ Each chunk's expert pass gets:
   completed" and skip the review, so the snapshot path is per chunk.
 
 The chunks' lens telemetry is summed per lens before it is posted.
-The receiver's `lens_telemetry` table is `UNIQUE(run_id, lens)`: two
-rows for one lens would break the POST.
+The receiver's `lens_telemetry` table is `UNIQUE(run_id, lens,
+stage)`: two rows for one lens at one stage would break the POST.
 
 The merge owns the id namespace. The expert parser mints a synthetic
 id per response (`<expert>-<index>`), so two chunks produce the same
@@ -865,11 +865,14 @@ for `apex`.
 ### Reading coverage (BOOP-308)
 
 The select stage creates a per-run read tracker. The agent tools mark
-it as they read: `read_file` covers one path, `git_diff` with a path
-covers that path, and a whole-range `git_diff` covers every selected
-file. `run_command` can read files too, but its file access is not
-observable without a syscall trace, so coverage is best-effort and the
-nudge says so.
+it as they read: `read_file` covers one path once the pages it
+returned cover that path end to end — a read that started past the
+file's first byte opened the file, it did not read it, and a read
+that skipped the middle left a hole in what the model saw — `git_diff`
+with a path covers that path, and a whole-range `git_diff` covers
+every selected file. `run_command` can read files too, but its file
+access is not observable without a syscall trace, so coverage is
+best-effort and the nudge says so.
 
 At narrate — the run's one post — the runner computes the selected
 paths no read tool touched. Generated files are exempt, so a repo that
@@ -931,6 +934,43 @@ ownership rules as changed ranges, reports `deletedRanges` and
 equality over the whole change set, scopes `git_diff` to each packet's
 deletions as well as its ranges, and lists any unread deletion in the
 published **Review coverage** section (`Deletions no unit read`).
+
+### Tool output limits
+
+Three tools hand the model less than it asked for. Each limit says
+what was cut and what to do next, because a silent cut costs more
+than a smaller answer: the model retries the same way, or falls back
+to a shell command, and the step budget goes with it.
+
+- **`read_file`** caps at 20,000 characters. A larger file is read in
+  pages: the first call returns the first page with `nextOffset`, and
+  the model calls again with that offset. `limit` asks for a smaller
+  page, and `offset` and `limit` can be combined. Before the paging, a
+  file over the cap was readable up to its first page and no further,
+  so the model grepped for what it needed instead of reading it.
+- **`git_diff`** caps at 50,000 bytes. A diff over the cap returns the
+  changed-file list (`git diff --stat`) for the path the model asked
+  for, or for the whole chunk when it asked for the range, plus
+  `truncated: true` and `errorName: "diff_too_large"`, and the model
+  asks again with a path. An empty diff reads as "this range has no
+  changes", and a model that believes it diffs the files one at a
+  time — fifteen extra calls on one 35-file PR. The list is a
+  courtesy: when it fails on its own the tool says it could not be
+  produced instead of promising one that is not there. The list is a
+  second git command, and it shares the tool's 30-second budget with
+  the diff that came before it, so a slow repository can spend that
+  budget before the list runs.
+- **`run_command`** caps stdout and stderr at 20,000 bytes each. A
+  failing command that wrote nothing reports "command exited with
+  code N and wrote no output to stdout or stderr" instead of the
+  runtime's generic "Command failed: <cmd>", which says nothing
+  about whether the toolchain is missing or the test failed. A
+  failing test suite writes its report to stdout, so the captured
+  stdout comes back with the failure and reaches the model; the
+  message then says the command wrote its output to stdout rather
+  than denying it. The tool's description names the runner's own
+  working directory rather than a hardcoded `/work/repo`, so a local
+  review does not spend a turn on a directory that does not exist.
 
 ### Repository context (BOOP-306)
 
@@ -2201,10 +2241,14 @@ Each call keeps the envelope the stages were built around:
    because V2 ignores an agent's `request` block.
 4. **Bounded loop.** `steps` (from `stepCap`, default 25 via
    `BOOP_STEP_CAP`) caps the tool turns; a request past the cap goes
-   out with no tools and the model writes its answer. The adapter's
-   budget watchdog reads the session's spend before each request and
-   forces the same final no-tools turn once cost or tokens cross the
-   cap.
+   out with no tools and the model writes its answer. That final turn
+   carries a notice ("this is the final turn: no tools are available
+   and none will be"), because removing the tools is not enough on
+   its own: a reasoning model that spends the last turn thinking ends
+   the session with no text at all, and the run then reports an empty
+   answer instead of a review. The adapter's budget watchdog reads the
+   session's spend before each request and forces the same final
+   no-tools turn once cost or tokens cross the cap.
 5. **Timeout.** `AbortSignal.timeout(timeoutMs)` bounds
    `session.wait`; on timeout the adapter calls `session.interrupt`,
    and the error keeps the `TimeoutError` name so the orchestrator's
@@ -3151,6 +3195,22 @@ inside a code span or a dash inside a URL is never drift. Table rows
 are prose and are linted; the sentence-length rule skips them because
 a cell's length is a layout fact.
 
+**A heading is a label, not a sentence.** The dash rule and the
+semicolon rule both skip heading lines. `## TL;DR` carries the
+semicolon of the abbreviation it is ("too long; didn't read"), and
+counting it put every review at one drift the loop could never clear:
+a heading has to survive the rewrite, so the count never came down
+and the loop plateaued with the draft unpolished.
+
+**The polisher's list is the only place it learns what to fix.** A rule
+that reports a count and nothing else leaves it guessing, so the
+semicolon rule now carries the line it is in, like the dash rule does.
+The contraction and marketing-adjective rules carry the token they
+matched rather than the line it is in. The semicolon rule reports one
+violation for the whole draft: the count covers every line, and the
+line it names is the first one. The quoted text is the start of that
+line, cut at 80 characters, and the `…` marks it.
+
 The 80% calibration is deliberate. ASD-STE100 says 20 / 25 words and
 bans contractions in strict mode. This repo allows a two-word overrun
 (22 / 27) — upstream's own 80% column says "a few words over is
@@ -3676,7 +3736,13 @@ real stage: a stage that did not run renders as
 `~~row~~ — skipped (reason)` rather than pretending a check happened.
 The "Post inline findings" row renders from what actually landed
 (`postInlineComments`'s posted/skipped/attempted counts), not the
-attempted count.
+attempted count. The "Run review lenses" row names the lenses that
+ran, and appends what did not contribute: `1 failed` for the
+experts in `state.failedExperts` (a session that spent before it
+failed lands that spend in the cost tables as a failed lens row), and
+`<names> returned no findings` for a lens that completed empty —
+silence would otherwise read the same as a contribution, and there
+is no other surface that says a lens finished and reported nothing.
 
 When the run fails, `postStatus("failed")` sweeps the checklist:
 rows still pending or in progress move to
@@ -4353,7 +4419,24 @@ exceeded X-min timeout")`, Job exits 1 (when the timeout hits a
   `state.failedExperts`, successful findings continue, and the
   narrator renders the gaps as coverage caveats (QUB-1 confidence
   contract). A reviewer-level 413 cascade is also survivable via
-  the dispatch snapshot (`expert-progress.json`).
+  the dispatch snapshot (`expert-progress.json`). The failed
+  attempt's spend is not lost either: when `callAgent` throws after
+  the session's messages are read — a provider error, or a run that
+  ended without an answer — it stamps what the session spent on the
+  error, and the dispatch records a lens telemetry row marked
+  `failed` from it, so the per-lens cost tables include an expert
+  that died mid-reconnaissance. A timeout fires before those
+  messages are read, so a timed-out expert carries no stamp and no
+  cost row: reading the messages after the interrupt would add a
+  second timeout window to every timeout. The fold keeps one
+  row per lens (a retried expert's failed and successful rows sum),
+  which is what the receiver's `UNIQUE(run_id, lens, stage)`
+  constraint requires; consumers that mean "this lens contributed"
+  (the summary artifact's `run` list, the checklist's lens list, the
+  degraded coverage gap and the summary's tier-default footer)
+  exclude failed rows. The rule has one name — `lensContributed` in
+  `apps/runner/src/lib/lens_telemetry.ts` — and every such site
+  reads it, so a new site cannot forget it.
 - **The run's wall-clock budget runs out mid-dispatch.** The pool
   caps every expert call at the time the Job has left, and an
   expert that cannot be started inside the budget is recorded as

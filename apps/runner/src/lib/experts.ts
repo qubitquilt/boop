@@ -66,6 +66,7 @@ import { defaultRankedForType } from "./classify.ts";
 import { renderChunkScope } from "./chunking.ts";
 import { DEFAULT_EXPERT_CONCURRENCY, DEFAULT_EXPERT_TIMEOUT_MS } from "./config.ts";
 import { MIN_CALL_CEILING_MS, remainingBudgetMs } from "./budget.ts";
+import { lensContributed, sumTelemetryInto } from "./lens_telemetry.ts";
 import { decideSeverities, screenUnparsedFindings } from "./decisions/backstops.ts";
 import type {
   Ctx,
@@ -81,6 +82,7 @@ import type {
   MetaReviewFn,
   LensTelemetry,
   Review,
+  UsageLike,
   Verification,
 } from "../types.ts";
 
@@ -1051,6 +1053,59 @@ export type RunExpertsResult = {
   freshTelemetry: LensTelemetry[];
 };
 
+// callAgent stamps what a doomed session already spent on the error
+// it throws (usage summed from the assistant messages on file, plus
+// step count and model id). That spend is real: without this row a
+// panel that died mid-reconnaissance reports only the survivors'
+// cost — the 2026-11-30 run's three dead experts (124 tool calls,
+// ~38k reasoning tokens) vanished from every cost table while the
+// run read as $0.06. The row is marked failed so consumers that
+// mean "this lens contributed to the review" can exclude it while
+// the cost tables include it.
+function failedLensTelemetry(err: unknown, name: string): LensTelemetry | null {
+  if (!err || typeof err !== "object") return null;
+  const e = err as { usage?: UsageLike; stepCount?: number; model?: string };
+  if (!e.usage) return null;
+  const u = e.usage;
+  return {
+    lens: name,
+    stage: "dispatch",
+    model: e.model || "",
+    provider: "openrouter",
+    inputTokens: u.prompt_tokens ?? 0,
+    outputTokens: u.completion_tokens ?? 0,
+    reasoningTokens: u.reasoning_tokens ?? 0,
+    cacheReadTokens: u.cached_tokens ?? 0,
+    cacheWriteTokens: u.cache_write_tokens ?? 0,
+    costUsd: u.cost ?? 0,
+    stepCount:
+      typeof e.stepCount === "number" && e.stepCount > 0 ? e.stepCount : 1,
+    failed: true,
+  };
+}
+
+// The receiver's lens_telemetry table is UNIQUE(run_id, lens,
+// stage), and a retried expert can leave two rows for one lens —
+// the failed attempt's and the successful one. Their usage is
+// summed into one row, the same fold mergeChunkOutcomes applies to
+// chunk rows. The key is the lens alone: every row in a dispatch
+// snapshot belongs to the dispatch stage, and pre-BOOP-372 rows on
+// file carry no stage at all — keying by lens+stage would let the
+// two spellings of one lens past the fold and break the POST.
+function foldLensRows(rows: readonly LensTelemetry[]): LensTelemetry[] {
+  const byLens = new Map<string, LensTelemetry>();
+  for (const row of rows) {
+    if (!row || !row.lens) continue;
+    const existing = byLens.get(row.lens);
+    if (!existing) {
+      byLens.set(row.lens, { ...row });
+      continue;
+    }
+    sumTelemetryInto(existing, row);
+  }
+  return [...byLens.values()];
+}
+
 /**
  * seedFindingsByExpert rebuilds the per-expert buckets from a
  * snapshot: the stored buckets plus the flat legacy list, so a
@@ -1322,13 +1377,15 @@ export async function runExperts(
         // and was skipped (no findings, keep the entry: it is
         // the evidence the contribution is missing), or a later
         // attempt recovered it and the entry went stale
-        // (2026-09-16 review, O1). Findings or telemetry on
-        // file prove the recovery; drop the stale entry so the
-        // run index and the reliability panel don't count a
-        // recovered expert as failed.
+        // (2026-09-16 review, O1). Findings or telemetry from a
+        // successful attempt on file prove the recovery; drop the
+        // stale entry so the run index and the reliability panel
+        // don't count a recovered expert as failed. A row marked
+        // failed records a failed attempt's spend, not a
+        // recovery — it must not clear the entry it belongs to.
         const recovered =
           (snapByExpert[name] || []).length > 0 ||
-          snapTelemetry.some((t) => t.lens === name);
+          snapTelemetry.some((t) => t.lens === name && lensContributed(t));
         if (recovered) {
           const stale = snapFailed.findIndex((f) => f.name === name);
           if (stale >= 0) snapFailed.splice(stale, 1);
@@ -1349,7 +1406,10 @@ export async function runExperts(
       ],
       findings: snapFindings,
       findingsByExpert: snapByExpert,
-      lensTelemetry: snapTelemetry,
+      // The fold keeps one row per lens: a retried expert leaves
+      // the failed attempt's row and the successful one, and the
+      // receiver's UNIQUE(run_id, lens, stage) rejects the pair.
+      lensTelemetry: foldLensRows(snapTelemetry),
       failed: snapFailed,
     };
   };
@@ -1375,7 +1435,7 @@ export async function runExperts(
         const resumedFindingCount = (findingsByExpert[name] || []).length;
         const recovered =
           resumedFindingCount > 0 ||
-          lensTelemetry.some((t) => t.lens === name);
+          lensTelemetry.some((t) => t.lens === name && lensContributed(t));
         deps.log?.("expert", `${name} resumed from snapshot`, {
           expert: name,
           snapshotCompleted: snapshot.completed.length,
@@ -1459,6 +1519,14 @@ export async function runExperts(
           : Array.isArray((res as ExpertResult).findings)
           ? (res as ExpertResult).findings
           : [];
+        // Overrides and third-party fns may return findings without
+        // attribution. The expert that produced them is `name` —
+        // the same stamp defaultExpert applies to its parsed
+        // findings — and the silent-lens signal in the status
+        // checklist reads it.
+        for (const f of expertFindings) {
+          if (f && !f.expert) f.expert = name;
+        }
         let telemetry: LensTelemetry | undefined;
         if (!Array.isArray(res) && (res as ExpertResult).telemetry) {
           const t = (res as ExpertResult).telemetry as
@@ -1506,7 +1574,18 @@ export async function runExperts(
         // telemetry from the assembled review while the snapshot
         // still says it completed.
         if (outcomes.get(name)?.status !== "ok") {
-          outcomes.set(name, { name, status: "failed", err, findings: [] });
+          // A failed attempt's spend rides the error callAgent
+          // stamped; the row lands in the snapshot's telemetry below
+          // so the cost tables see it even when the expert never
+          // answered.
+          const failedTelemetry = failedLensTelemetry(err, name);
+          outcomes.set(name, {
+            name,
+            status: "failed",
+            err,
+            findings: [],
+            ...(failedTelemetry ? { telemetry: failedTelemetry } : {}),
+          });
         }
         // Snapshot the failure too. The name stays out of
         // `completed`, so the dispatch stage's retry re-runs
@@ -1784,22 +1863,49 @@ export async function defaultNarrate(
 // the failure case surfaces. The orchestrator passes
 // `state.failedExperts` through deps before the narrate
 // sub-stage fires (workflow.ts:934).
+//
+// The clean-approval body ships lint-clean for the same reason the
+// partial-failure body does: the runner lints its own drafts, and
+// the polisher cannot fix a table cell. A semicolon in the TL;DR or
+// an em dash in the table row put every "no findings" review at
+// drift the loop could never clear, and the loop spent a polisher
+// call proving it.
 const PLACEHOLDER_NARRATE_SUMMARY = [
   "## TL;DR",
   "",
-  "No blocking issues found. The diff is small and well-scoped; the multi-expert review did not flag anything actionable.",
+  "No blocking issues found. The diff is small and well-scoped. The multi-expert review did not flag anything actionable.",
   "",
   "## Findings",
   "",
   "| Severity | Location | Issue |",
   "|----------|----------|-------|",
-  "| — | — | No issues flagged. |",
+  "| n/a | n/a | No issues flagged. |",
   "",
   "## What this PR does well",
   "",
   "- The change is focused and minimal.",
   "- The code follows the existing project conventions.",
 ].join("\n");
+
+// A failure reason is upstream text, not prose the runner wrote.
+// Rendered as plain text it carried the hard rules with it: a
+// semicolon or an em dash inside an error message put every
+// partial-failure review back at drift the polisher could not
+// clear, which is the same plateau the placeholder itself was fixed
+// for. A code span is how the linter marks text that is not prose
+// (`proseLines` masks it), so the exact message survives and the
+// rules skip it. Backticks are stripped and the whitespace is
+// collapsed so the span cannot be broken from the inside.
+//
+// A missing reason renders as `(unknown)`, so the caller does not
+// have to know the fallback.
+const failureReason = (reason: string | undefined): string => {
+  const literal = (reason ?? "")
+    .replace(/`/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return literal ? `\`${literal}\`` : "`(unknown)`";
+};
 
 // PARTIAL_FAILURE_NARRATE_SUMMARY is the variant used when
 // `state.failedExperts` is non-empty. The body explicitly
@@ -1813,12 +1919,19 @@ const PARTIAL_FAILURE_NARRATE_SUMMARY = (
   failedReasons: string[],
 ): string => {
   const expertList = failedExpertNames
-    .map((n, i) => `- \`${n}\`: ${failedReasons[i] ?? "(unknown)"}`)
+    .map((n, i) => `- \`${n}\`: ${failureReason(failedReasons[i])}`)
     .join("\n");
   return [
     "## TL;DR",
     "",
-    "The multi-expert review could not run to completion. The dispatched experts failed before producing findings; this is not an approval.",
+    // The runner lints its own drafts, and the polisher cannot fix
+    // a table cell — so the placeholder ships lint-clean. A
+    // semicolon here or an em dash in the table row put every
+    // partial-failure review at two drift it could never clear, and
+    // the loop spent a polisher call proving it. The failure reason
+    // is data, not prose, so it is rendered as a code span: the
+    // linter skips it and the author still reads the message.
+    "The multi-expert review could not run to completion. The dispatched experts failed before producing findings. This is not an approval.",
     "",
     "## Audit status",
     "",
@@ -1828,7 +1941,7 @@ const PARTIAL_FAILURE_NARRATE_SUMMARY = (
     "",
     "| Severity | Location | Issue |",
     "|----------|----------|-------|",
-    "| — | — | None — expert dispatch failed before any review. |",
+    "| n/a | n/a | None. Expert dispatch failed before any review. |",
     "",
     "## Recommended next step",
     "",
@@ -1945,7 +2058,10 @@ export function buildNarratorFailureReview(
     "",
     "The narrator LLM call failed after the experts produced findings. The findings below are valid; the summary prose could not be generated. This is not an approval — re-trigger once the upstream model is healthy, or pin a different narrator via `BOOP_AGENT_NARRATOR_MODEL`.",
     "",
-    `**Narrator error**: \`${errorName}\` — ${errorMessage}`,
+    // The narrator's error is upstream text, the same shape as the
+    // failed experts' reasons below: it ships as a code span, so
+    // the linter grades the runner's prose and not the message.
+    `**Narrator error** (\`${errorName}\`): ${failureReason(errorMessage)}`,
     "",
   ];
   if (failedExperts.length > 0) {
@@ -1956,7 +2072,7 @@ export function buildNarratorFailureReview(
         const reason = String(
           f.err instanceof Error ? f.err.message : f.err ?? "(unknown)",
         ).slice(0, 200);
-        return `- \`${f.name || "(unnamed)"}\`: ${reason}`;
+        return `- \`${f.name || "(unnamed)"}\`: ${failureReason(reason)}`;
       }),
       "",
     );

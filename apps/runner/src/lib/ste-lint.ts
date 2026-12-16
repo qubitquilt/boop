@@ -330,11 +330,20 @@ export function proseLines(text: string): string[] {
   return out;
 }
 
+// isHeadingLine reports whether a line is an ATX heading. A heading
+// is a label, not a sentence: the dash rule and the semicolon rule
+// skip it, and the structural rules treat it as a block. One
+// definition, so a change to what counts as a heading lands in one
+// place instead of a copy per rule.
+export function isHeadingLine(line: string): boolean {
+  return /^#{1,6}\s/.test(line.trim());
+}
+
 function isStructuralLine(line: string): boolean {
   const t = line.trim();
   return (
     t === "" ||
-    /^#{1,6}\s/.test(t) ||
+    isHeadingLine(t) ||
     /^\|/.test(t) ||
     /^[-*+]\s/.test(t) ||
     /^\d+[.)]\s/.test(t) ||
@@ -479,7 +488,7 @@ function lintDashes(lines: string[]): Violation[] {
   for (const line of lines) {
     // A dash in a table cell or a bullet is prose and counts. Only a
     // heading is a label rather than a sentence.
-    if (/^#{1,6}\s/.test(line.trim())) continue;
+    if (isHeadingLine(line)) continue;
     if (/[—–]|\s--\s/.test(line)) {
       out.push({
         kind: "dash",
@@ -581,13 +590,31 @@ export function lint(text: string | null | undefined, surface: string = "text"):
     });
   }
 
-  const semicolons = joined.match(SEMICOLONS) || [];
-  if (semicolons.length > 0) {
+  // The semicolon rule names the line it is in, and it does not
+  // count a heading. Every other rule carries the offending text,
+  // and the semicolon was the only one that did not: the polisher
+  // was told "1 occurrence(s)" and had to guess where. A heading is
+  // a label rather than a sentence — the same rule the dash check
+  // already follows — and "## TL;DR" carries the semicolon of the
+  // abbreviation it is ("too long; didn't read"). Counting it put
+  // every review at one drift the loop could never clear: the
+  // heading has to survive the rewrite, so the number never came
+  // down and the loop plateaued with the draft unpolished.
+  const semicolonLines = prose.filter((line) => {
+    if (isHeadingLine(line)) return false;
+    return line.includes(";");
+  });
+  if (semicolonLines.length > 0) {
+    const semicolonCount = semicolonLines.reduce(
+      (n, line) => n + (line.match(SEMICOLONS) || []).length,
+      0,
+    );
     violations.push({
       kind: "semicolon",
       rule: "S15",
       weight: "hard",
-      count: semicolons.length,
+      count: semicolonCount,
+      preview: semicolonLines[0]!.trim().slice(0, 80),
       hint: "write two sentences or a list",
     });
   }
