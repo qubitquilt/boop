@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 import {
+  MAX_PR_BODY_BYTES,
+  MAX_PR_TITLE_BYTES,
   STE_POLISHER_TIMEOUT_MS,
   autoFixWorstCaseMs,
   loadConfig,
@@ -734,4 +736,38 @@ test("loadConfig marks BOOP_LOCAL_REVIEW runs as localReview", () => {
     loadConfig({ ...validEnv, BOOP_GITHUB_TOKEN_PATH: "" }).localReview,
     true,
   );
+});
+
+// --- #1362: PR_TITLE / PR_BODY reading and UTF-8 byte caps ---------------
+
+test("loadConfig reads and caps PR_TITLE and PR_BODY on UTF-8 boundaries (#1362)", () => {
+  const empty = loadConfig(validEnv);
+  assert.equal(empty.prTitle, undefined);
+  assert.equal(empty.prBody, undefined);
+
+  const normal = loadConfig({
+    ...validEnv,
+    PR_TITLE: "feat(receiver): carry PR title",
+    PR_BODY: "Explains the change.",
+  });
+  assert.equal(normal.prTitle, "feat(receiver): carry PR title");
+  assert.equal(normal.prBody, "Explains the change.");
+
+  // 4-byte emoji straddling MAX_PR_TITLE_BYTES must not split a surrogate pair.
+  const longTitle = "a".repeat(MAX_PR_TITLE_BYTES - 1) + "🐶";
+  const longBody = "b".repeat(MAX_PR_BODY_BYTES - 2) + "界";
+  const capped = loadConfig({
+    ...validEnv,
+    PR_TITLE: longTitle,
+    PR_BODY: longBody,
+  });
+  assert.equal(capped.prTitle, "a".repeat(MAX_PR_TITLE_BYTES - 1));
+  assert.equal(Buffer.byteLength(capped.prTitle!, "utf8"), MAX_PR_TITLE_BYTES - 1);
+  assert.equal(capped.prBody, "b".repeat(MAX_PR_BODY_BYTES - 2));
+  assert.equal(Buffer.byteLength(capped.prBody!, "utf8"), MAX_PR_BODY_BYTES - 2);
+
+  // NUL bytes are stripped cleanly.
+  const nul = loadConfig({ ...validEnv, PR_TITLE: "abc\0def", PR_BODY: "\0" });
+  assert.equal(nul.prTitle, "abcdef");
+  assert.equal(nul.prBody, undefined);
 });

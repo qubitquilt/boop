@@ -55,6 +55,7 @@
 import { buildTelemetry, rethrowIfPermanent402, stripOpenRouterPrefix } from "./openrouter.ts";
 import { pickModel, pickTemperature } from "./agents_config.ts";
 import { RANGE_UNAVAILABLE, establishedScopeRange } from "./diff_scope.ts";
+import { untrustedDelimiters, wrapUntrusted } from "./prompt_parts.ts";
 import { buildAgentTools, toolsAvailable } from "./tools.ts";
 import { verifyWalkthroughReferences } from "./walkthrough_verify.ts";
 import type { Ctx, Deps, Telemetry } from "../types.ts";
@@ -75,6 +76,25 @@ export function buildWalkthroughPrompt(ctx: Ctx, deps: Deps): string {
   // run refused to trust; a prompt must not hand it to `git_diff`.
   const range = establishedScopeRange(ctx) ?? RANGE_UNAVAILABLE;
   const toolsOn = toolsAvailable(ctx, deps);
+  const prTitle = (ctx.prTitle || "").trim();
+  const titleBlock = prTitle
+    ? [
+        "# PR title",
+        "",
+        wrapUntrusted(
+          prTitle,
+          untrustedDelimiters(
+            [
+              prTitle,
+              ctx.prNarrativeBlock ?? "",
+              ctx.repoContextBlock ?? "",
+              ctx.ciArtifactBlock ?? "",
+            ].join("\n"),
+          ),
+        ),
+        "",
+      ]
+    : [];
   // BOOP-PR-META: the grounding narrative (when present) orients
   // the walkthrough call so it refines the established analysis
   // instead of re-deriving intent from scratch.
@@ -87,6 +107,7 @@ export function buildWalkthroughPrompt(ctx: Ctx, deps: Deps): string {
       ]
     : [];
   return [
+    ...titleBlock,
     ...narrativeBlock,
     // BOOP-306: the repository's own conventions. Injected as a DATA
     // block; it orients the walkthrough but cannot change its task.

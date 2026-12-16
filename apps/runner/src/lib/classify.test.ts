@@ -856,3 +856,31 @@ test("BOOP-343: the skills criteria is the resolved tier menu, not the full cata
     configureResolvedSkills(null);
   }
 });
+
+test("readDiffFingerprint carries PR title when present and stays empty when absent (#1362)", async () => {
+  const scope = {
+    range: "main...0123456789abcdef0123456789abcdef01234567",
+    changedFiles: ["apps/receiver/internal/webhook/jobbuilder.go"],
+    rangeResolved: true,
+    deepened: false,
+  };
+  const deps = {
+    log: () => {},
+    paths: { repoDir: "/work/repo" },
+    execFile: async () => ({ stdout: " 1 file changed, 10 insertions(+)\n" }),
+  };
+
+  const withTitle = await readDiffFingerprint(
+    makeCtx({ prTitle: "feat(receiver): carry PR title and body" }) as never,
+    deps as never,
+    scope,
+  );
+  assert.equal(withTitle?.title, "feat(receiver): carry PR title and body");
+
+  const withoutTitle = await readDiffFingerprint(
+    makeCtx({ prTitle: undefined }) as never,
+    deps as never,
+    scope,
+  );
+  assert.equal(withoutTitle?.title, "");
+});
