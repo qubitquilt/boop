@@ -101,11 +101,11 @@ const TRAP_SOURCE_NOTE =
   "(source: adversary trap pass — a finding the first review pass did not surface)";
 
 // Appended when a trap asserts how a third party's API, DNS or SDK
-// behaves and names no source. Nothing in the pipeline can check such a
-// claim, so the finding says so itself and the summary, which renders
-// the body, never shows it as settled fact (BOOP-1407).
+// behaves without a recorded source field. Nothing in the pipeline can
+// check such a claim, so the finding says so itself and the summary,
+// which renders the body, never shows it as settled fact (BOOP-1407).
 export const TRAP_UNSOURCED_EXTERNAL_NOTE =
-  "(unverified: this finding asserts how a third party's API, DNS or SDK behaves and names no source — it was recalled from memory, not checked. Confirm it against the vendor's documentation before acting on it.)";
+  "(unverified: this finding asserts how a third party's API, DNS or SDK behaves without a recorded source — treat it as unchecked and confirm it against the vendor's documentation before acting on it.)";
 
 /** One trap as the model reported it, before validation. */
 type ParsedTrap = {
@@ -253,15 +253,15 @@ function trapFromRaw(raw: ParsedTrap, index: number): Finding | null {
   const externalNote =
     raw.external_claim === true
       ? source
-        ? `\n\n(external behavior source: ${source})`
-        : `\n\n${TRAP_UNSOURCED_EXTERNAL_NOTE}`
+        ? `(external behavior source: ${source})`
+        : TRAP_UNSOURCED_EXTERNAL_NOTE
       : "";
   return {
     id: `TRAP-${index + 1}`,
     expert: ADVERSARY_TRAP_EXPERT,
     severity: severity as Severity,
     title,
-    body: `${body}${externalNote}\n\n${TRAP_SOURCE_NOTE}`,
+    body: [body, externalNote, TRAP_SOURCE_NOTE].filter(Boolean).join("\n\n"),
     path,
     line,
     ...(snippet ? { snippet } : {}),

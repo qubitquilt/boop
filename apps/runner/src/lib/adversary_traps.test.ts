@@ -142,7 +142,7 @@ test("the prompt asks for a source on third-party behavior and for memory to be 
   const prompt = buildTrapPrompt([], CTX, makeDeps().deps);
   assert.match(prompt, /API, DNS records or SDK behaves/);
   assert.match(prompt, /documentation URL or API reference/);
-  assert.match(prompt, /recalling that behavior from\nmemory/);
+  assert.match(prompt, /recalling that behavior from\s+memory/);
   assert.match(prompt, /"external_claim"/);
   assert.match(prompt, /"source"/);
 });
@@ -172,6 +172,63 @@ test("a trap that makes no external claim carries no external note", async () =>
   const { deps } = makeDeps({ reply: externalReply({ external_claim: false }) });
   const res = await runTrapsPass([], CTX, deps);
   assert.doesNotMatch(res.traps[0]!.body, /unverified|external behavior source/);
+});
+
+test("external_claim flag and source trimming select the right body note", async () => {
+  const cases: Array<{
+    name: string;
+    extra: Record<string, unknown>;
+    expected: "unverified" | "source" | "none";
+    expectedSource?: string;
+  }> = [
+    {
+      name: "whitespace-only source counts as missing",
+      extra: { external_claim: true, source: "   \t\n  " },
+      expected: "unverified",
+    },
+    {
+      name: "non-string source counts as missing",
+      extra: { external_claim: true, source: 42 },
+      expected: "unverified",
+    },
+    {
+      name: "source is trimmed before appending",
+      extra: { external_claim: true, source: "  https://docs.example.com/ses  " },
+      expected: "source",
+      expectedSource: "(external behavior source: https://docs.example.com/ses)",
+    },
+    {
+      name: "string-typed external_claim is ignored (strict boolean)",
+      extra: { external_claim: "true" },
+      expected: "none",
+    },
+    {
+      name: "false flag ignores a provided source",
+      extra: { external_claim: false, source: "https://docs.example.com/ses" },
+      expected: "none",
+    },
+    {
+      name: "omitted external_claim emits no external note",
+      extra: {},
+      expected: "none",
+    },
+  ];
+
+  for (const tc of cases) {
+    const { deps } = makeDeps({ reply: externalReply(tc.extra) });
+    const res = await runTrapsPass([], CTX, deps);
+    assert.equal(res.traps.length, 1, tc.name);
+    const body = res.traps[0]!.body;
+    if (tc.expected === "unverified") {
+      assert.ok(body.includes(`\n\n${TRAP_UNSOURCED_EXTERNAL_NOTE}\n\n`), tc.name);
+      assert.doesNotMatch(body, /external behavior source/, tc.name);
+    } else if (tc.expected === "source") {
+      assert.ok(body.includes(`\n\n${tc.expectedSource}\n\n`), tc.name);
+      assert.doesNotMatch(body, /unverified/, tc.name);
+    } else {
+      assert.doesNotMatch(body, /unverified|external behavior source/, tc.name);
+    }
+  }
 });
 
 // --- the bound ------------------------------------------------------------

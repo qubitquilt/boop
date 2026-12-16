@@ -1105,8 +1105,9 @@ in the body when it recalls the behavior from memory. Nothing in the
 pipeline can check vendor behavior, so the rule is mechanical on the
 model's own flag: `external_claim: true` with a source appends an
 `(external behavior source: …)` line to the body; `external_claim: true`
-with no source appends an `(unverified: …)` note saying the claim was
-recalled, not checked. The summary renders the body, so the author sees
+with no recorded source appends an `(unverified: …)` note stating the
+claim has no recorded source and should be confirmed against vendor
+documentation. The summary renders the body, so the author sees
 the unverified note beside the claim and is not told it is settled
 fact (BOOP-1407, retro 2026-12-04 R6).
 
