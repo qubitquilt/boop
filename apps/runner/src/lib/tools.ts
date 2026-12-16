@@ -643,16 +643,18 @@ type Utf8Advance = {
  *
  * When `atEof` is false, a valid-so-far incomplete multibyte sequence at
  * the end of `buf` is left unconsumed so the caller carries those bytes
- * into the next chunk read. When `allowOverflowFirst` is false (seek
- * mode), a 4-byte sequence that would step past `maxChars` is not
- * consumed so the seek lands cleanly on its leading byte boundary.
+ * into the next chunk read. `surrogateOverflow` controls how a 4-byte
+ * sequence (2 UTF-16 code units) that would cross `maxChars` is handled:
+ * `"never"` stops before it (seek mode and subsequent page chunks), while
+ * `"allow-first"` allows emitting it only as the very first character of
+ * a page so `limit: 1` on a 4-byte character still makes forward progress.
  */
 function advanceUtf8(
   buf: Buffer,
   len: number,
   maxChars: number,
   atEof: boolean,
-  allowOverflowFirst: boolean,
+  surrogateOverflow: "allow-first" | "never",
 ): Utf8Advance {
   let i = 0;
   let chars = 0;
@@ -753,7 +755,9 @@ function advanceUtf8(
         continue;
       }
       if (isUtf8Continuation(buf[i + 3]!)) {
-        if (chars + 2 > maxChars && (chars > 0 || !allowOverflowFirst)) {
+        const wouldExceed = chars + 2 > maxChars;
+        const canEmitOversizedFirst = surrogateOverflow === "allow-first" && chars === 0;
+        if (wouldExceed && !canEmitOversizedFirst) {
           return { bytesConsumed: i, charsConsumed: chars, hitLimit: true };
         }
         i += 4;
@@ -795,7 +799,7 @@ async function seekToCharOffset(
     readPos += bytesRead;
     const totalLen = carryLen + bytesRead;
     const atEof = readPos >= fileSize;
-    const adv = advanceUtf8(chunkBuf, totalLen, targetChar - curChar, atEof, false);
+    const adv = advanceUtf8(chunkBuf, totalLen, targetChar - curChar, atEof, "never");
     curChar += adv.charsConsumed;
     curByte += adv.bytesConsumed;
     recordCheckpoint(index, curChar, curByte);
@@ -831,15 +835,25 @@ async function readRepoFileRanged(
   window: number,
 ): Promise<{ out: ReadRepoFileResult; totalChars: number }> {
   const handle = await open(resolved, "r");
+  let primaryErr: unknown;
+  let hasPrimaryErr = false;
   try {
     const st = await handle.stat();
     const fileSize = Math.max(0, st.size);
     const index = getFileOffsetIndex(fs, resolved, fileSize, st.mtimeMs);
 
     // Every UTF-16 code unit takes at least 1 UTF-8 byte, so an offset
-    // at or past `fileSize` is guaranteed to be at or past EOF without
-    // reading any bytes from disk.
-    if (fileSize === 0 || requestedOffset >= fileSize) {
+    // at or past `fileSize` (or a cached `totalChars`) is guaranteed to
+    // be at or past EOF. Short-circuit without reading for empty files,
+    // files whose exact character count is already cached, or large files
+    // past EOF; small uncached files fall through to `seekToCharOffset`
+    // so the returned `offset` stays an exact character count even on
+    // multibyte UTF-8.
+    if (
+      fileSize === 0 ||
+      (index.totalChars !== undefined && requestedOffset >= index.totalChars) ||
+      (requestedOffset >= fileSize && fileSize > READ_FILE_SEEK_CHUNK_BYTES)
+    ) {
       if (fileSize === 0) index.totalChars = 0;
       const clampedOffset = index.totalChars ?? fileSize;
       return {
@@ -897,7 +911,7 @@ async function readRepoFileRanged(
         totalLen,
         remainingChars,
         atEof,
-        charsCollected === 0,
+        charsCollected === 0 ? "allow-first" : "never",
       );
       if (adv.bytesConsumed > 0) {
         chunks.push(buf.subarray(0, adv.bytesConsumed));
@@ -936,8 +950,23 @@ async function readRepoFileRanged(
       // before the last page reaches EOF.
       totalChars: index.totalChars ?? Math.max(endChar + 1, fileSize),
     };
+  } catch (err) {
+    primaryErr = err;
+    hasPrimaryErr = true;
+    throw err;
   } finally {
-    await handle.close();
+    try {
+      await handle.close();
+    } catch (closeErr) {
+      if (!hasPrimaryErr) {
+        throw closeErr;
+      }
+      // Keep the primary stat/read failure intact while attaching the
+      // close error so neither failure is silently dropped.
+      if (primaryErr instanceof Error) {
+        (primaryErr as Error & { closeError?: unknown }).closeError = closeErr;
+      }
+    }
   }
 }
 
@@ -1797,11 +1826,18 @@ export function buildAgentTools(
           if (deps.readCoverage) {
             markPathOpened(deps.readCoverage, p, repoDir);
             const start = readOffsetOf(out);
+            const end = start + out.content.length;
+            // On the final page (`truncated === false` and no `nextOffset`),
+            // `end` is the exact total character count even for multibyte
+            // UTF-8 files where `totalBytes` holds the byte size from stat.
+            const isEofPage =
+              out.truncated === false &&
+              (out.nextOffset === null || out.nextOffset === undefined) &&
+              (out.content.length > 0 || out.totalBytes === 0);
             markPathReadRange(deps.readCoverage, p, repoDir, {
               from: start,
-              to: start + out.content.length,
-              // The recorded result counts characters, not bytes.
-              totalChars: out.totalBytes,
+              to: end,
+              totalChars: isEofPage ? end : Math.max(end + 1, out.totalBytes),
             });
           }
           return out;
