@@ -416,7 +416,6 @@ func (h *Handler) TenantOnDemandReview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	stackPlanJSON := h.resolveStackPlanJSON(r.Context(), client, tenantID, owner, repo, pr.DefaultBranch, baseRef, pr.AuthorLogin)
 	res, submitErr := h.submitJobCore(r.Context(), submitJobArgs{
 		delivery:          delivery,
 		owner:             owner,
@@ -424,10 +423,11 @@ func (h *Handler) TenantOnDemandReview(w http.ResponseWriter, r *http.Request) {
 		number:            number,
 		headSHA:           headSHA,
 		baseRef:           baseRef,
+		defaultBranch:     pr.DefaultBranch,
 		previousHeadSHA:   previousHeadSHA,
 		prTitle:           pr.Title,
 		prBody:            pr.Body,
-		stackPlanJSON:     stackPlanJSON,
+		prAuthorLogin:     pr.AuthorLogin,
 		reason:            fmt.Sprintf("on_demand_review.by=%s", triggerLogin),
 		reactionCommentID: 0,
 		statusCommentID:   0,

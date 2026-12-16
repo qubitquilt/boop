@@ -38,7 +38,8 @@ import { assertSafeRef } from "../security.ts";
 import { RANGE_UNAVAILABLE, establishedScopeRange } from "../diff_scope.ts";
 import { stripFrontmatter } from "../prompt_parts.ts";
 import { toolsAvailable } from "../tools.ts";
-import { FLAG_CODE_HISTORY, FLAG_STACK_PLAN, isEnabled } from "../flags.ts";
+import { FLAG_CODE_HISTORY, isEnabled } from "../flags.ts";
+import { hasUnresolvedStackPlan } from "../stack_plan.ts";
 import { readWithRetry } from "./read.ts";
 import type { Ctx, Deps, Finding } from "../../types.ts";
 
@@ -689,10 +690,10 @@ export async function buildBoopPrompt(ctx: Ctx, deps: Deps): Promise<string> {
     `diff_range: ${diffRange}`,
     `diff_hint: ${diffHint}`,
     ...(ctx.reviewDeltaStatus ? [`review_delta: ${ctx.reviewDeltaStatus}`] : []),
-    ...(isEnabled(ctx.featureFlags ?? {}, FLAG_STACK_PLAN) &&
-    ctx.stackPlan?.status === "unresolved"
+    ...(hasUnresolvedStackPlan(ctx)
       ? [
           `stack_plan_status: ${ctx.stackPlan.status}`,
+          // JSON.stringify escapes newlines/quotes in the BOOP_STACK_PLAN_JSON reason inside the YAML DATA block (same as pr_title).
           `stack_plan_reason: ${JSON.stringify(ctx.stackPlan.reason)}`,
         ]
       : []),

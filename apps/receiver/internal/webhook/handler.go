@@ -334,6 +334,14 @@ type tenantRepoReader interface {
 	GetTenantRepo(ctx context.Context, tenantID, owner, name string) (store.TenantRepo, error)
 }
 
+// featureFlagReader is the read half of feature-flag resolution.
+// *store.Store satisfies it directly; production leaves
+// Handler.featureFlagReads nil and reads through store, while tests
+// can inject a stub without a database.
+type featureFlagReader interface {
+	ResolveFeatureFlags(ctx context.Context, tenantID, repo string, bucket int) (map[string]bool, error)
+}
+
 // runReader is the read half of the runs store the same-SHA dedupe
 // consults (BOOP-510/511). Same shape as pendingReviewReader: a seam in
 // the store shape, not an abstraction — *store.Store satisfies it
@@ -419,6 +427,10 @@ type Handler struct {
 	// empty-means-no-change guard, not the seam, decides what a
 	// conflicting row keeps.
 	tenantRepoReads tenantRepoReader
+	// featureFlagReads is the read seam over ResolveFeatureFlags. nil
+	// falls back to store (with the existing h.store == nil || tenantID == ""
+	// guard).
+	featureFlagReads featureFlagReader
 	// runReads is the read seam over runs for the same-SHA dedupe
 	// (BOOP-510/511). nil falls back to store, same contract as
 	// pendingReads; a faulting reader pins the fail-closed arms
@@ -1502,7 +1514,6 @@ func (h *Handler) handlePullRequest(ctx context.Context, w http.ResponseWriter, 
 		triggeredBy = autoFixTriggerCopy
 		triggeredByUserID = 0
 	}
-	stackPlanJSON := h.resolveStackPlanJSON(ctx, client, tenantID, pr.Owner, pr.Repo, pr.DefaultBranch, pr.BaseRef, pr.AuthorLogin)
 	h.submitJob(ctx, w, submitJobArgs{
 		delivery:          delivery,
 		owner:             pr.Owner,
@@ -1510,10 +1521,11 @@ func (h *Handler) handlePullRequest(ctx context.Context, w http.ResponseWriter, 
 		number:            pr.Number,
 		headSHA:           pr.HeadSHA,
 		baseRef:           pr.BaseRef,
+		defaultBranch:     pr.DefaultBranch,
 		previousHeadSHA:   previousHeadSHA,
 		prTitle:           pr.Title,
 		prBody:            pr.Body,
-		stackPlanJSON:     stackPlanJSON,
+		prAuthorLogin:     pr.AuthorLogin,
 		reason:            fmt.Sprintf("pull_request.%s", pr.Action),
 		triggeredBy:       triggeredBy,
 		triggeredByUserID: triggeredByUserID,
@@ -1729,7 +1741,6 @@ func (h *Handler) handleIssueComment(ctx context.Context, w http.ResponseWriter,
 	if defaultBranch == "" {
 		defaultBranch = ic.DefaultBranch
 	}
-	stackPlanJSON := h.resolveStackPlanJSON(ctx, client, tenantID, ic.Owner, ic.Repo, defaultBranch, pr.BaseRef, pr.AuthorLogin)
 	jobCreated, submitErr := h.submitJob(ctx, w, submitJobArgs{
 		delivery:          delivery,
 		owner:             ic.Owner,
@@ -1737,10 +1748,11 @@ func (h *Handler) handleIssueComment(ctx context.Context, w http.ResponseWriter,
 		number:            pr.Number,
 		headSHA:           pr.HeadSHA,
 		baseRef:           pr.BaseRef,
+		defaultBranch:     defaultBranch,
 		previousHeadSHA:   previousHeadSHA,
 		prTitle:           pr.Title,
 		prBody:            pr.Body,
-		stackPlanJSON:     stackPlanJSON,
+		prAuthorLogin:     pr.AuthorLogin,
 		reason:            fmt.Sprintf("issue_comment.by=%s", ic.SenderLogin),
 		reactionCommentID: ic.CommentID,
 		triggeredBy:       ic.SenderLogin,
@@ -2182,9 +2194,11 @@ type submitJobArgs struct {
 	number            int
 	headSHA           string
 	baseRef           string
+	defaultBranch     string
 	previousHeadSHA   string
 	prTitle           string
 	prBody            string
+	prAuthorLogin     string
 	stackPlanJSON     string
 	reason            string
 	reactionCommentID int64
@@ -2447,15 +2461,19 @@ type templateVars struct {
 // the JSON form of it, and the BOOP-565 auto_fix routing reads it
 // directly — one resolution, one answer for both consumers.
 func (h *Handler) resolveFeatureFlagSetForSubmit(ctx context.Context, tenantID, owner, repo string, userID int64) map[string]bool {
-	if h.store == nil || tenantID == "" {
-		return nil
+	reader := h.featureFlagReads
+	if reader == nil {
+		if h.store == nil || tenantID == "" {
+			return nil
+		}
+		reader = h.store
 	}
 	bucket := int(userID % 100)
 	repoFullName := ""
 	if owner != "" && repo != "" {
 		repoFullName = owner + "/" + repo
 	}
-	flags, err := h.store.ResolveFeatureFlags(ctx, tenantID, repoFullName, bucket)
+	flags, err := reader.ResolveFeatureFlags(ctx, tenantID, repoFullName, bucket)
 	if err != nil {
 		h.logger.Warn("resolve feature flags", "tenant", tenantID, "repo", repoFullName, "bucket", bucket, "err", err)
 		return nil

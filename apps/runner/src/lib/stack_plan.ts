@@ -6,6 +6,7 @@
 // the runner renders them inside the prompt's single shared untrusted marker
 // pair (chosen by attachSharedUntrustedBlocks across every untrusted block).
 
+import { FLAG_STACK_PLAN, isEnabled, type FeatureFlags } from "./flags.ts";
 import { wrapUntrusted } from "./prompt_parts.ts";
 
 export const MAX_STACK_BOTTOM_TITLE_BYTES = 512;
@@ -34,6 +35,40 @@ export type StackPlan =
       status: "unresolved";
       reason: string;
     };
+
+export type ResolvedStackPlan = Extract<StackPlan, { status: "resolved" }>;
+export type UnresolvedStackPlan = Extract<StackPlan, { status: "unresolved" }>;
+
+type StackPlanGateCtx = {
+  featureFlags?: FeatureFlags;
+  stackPlan?: StackPlan | null;
+};
+
+/**
+ * hasResolvedStackPlan reports whether stack-plan prompt injection is
+ * enabled for this run and the parsed BOOP_STACK_PLAN_JSON resolved.
+ */
+export function hasResolvedStackPlan(
+  ctx: StackPlanGateCtx,
+): ctx is StackPlanGateCtx & { stackPlan: ResolvedStackPlan } {
+  return (
+    isEnabled(ctx.featureFlags ?? {}, FLAG_STACK_PLAN) &&
+    ctx.stackPlan?.status === "resolved"
+  );
+}
+
+/**
+ * hasUnresolvedStackPlan reports whether stack-plan prompt injection is
+ * enabled for this run and the parsed BOOP_STACK_PLAN_JSON is unresolved.
+ */
+export function hasUnresolvedStackPlan(
+  ctx: StackPlanGateCtx,
+): ctx is StackPlanGateCtx & { stackPlan: UnresolvedStackPlan } {
+  return (
+    isEnabled(ctx.featureFlags ?? {}, FLAG_STACK_PLAN) &&
+    ctx.stackPlan?.status === "unresolved"
+  );
+}
 
 function capUtf8Bytes(raw: string, maxBytes: number): string {
   const cleaned = raw.includes("\0") ? raw.replaceAll("\0", "") : raw;

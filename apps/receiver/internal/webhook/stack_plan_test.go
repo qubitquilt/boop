@@ -3,6 +3,7 @@ package webhook
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -12,6 +13,8 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
+
+	"github.com/michaelruelas/boop-receiver/internal/store"
 )
 
 func TestResolveStackPlan(t *testing.T) {
@@ -601,12 +604,42 @@ func TestHandlePullRequest_StackPlan(t *testing.T) {
 		return b
 	}
 
+	t.Run("stack_plan flag OFF skips open-PR list and sets no BOOP_STACK_PLAN_JSON", func(t *testing.T) {
+		rt, mgr := newRecordingHandlerForTest(t, recordingOpts{
+			prOwner: owner, prRepo: repo, prNumber: number, prHeadSHA: sha, prBaseRef: "feat/2",
+		})
+		kube := fake.NewSimpleClientset()
+		h := newHandlerWithKubeAndGH(t, kube, mgr)
+		// featureFlagReads unset (or flag false) -> stack_plan is OFF.
+
+		w := httptest.NewRecorder()
+		h.handlePullRequest(context.Background(), w, "delivery-flag-off", 12345, "", makePayload("feat/2", "main", "alice"))
+		if w.Code != 202 {
+			t.Fatalf("status = %d, want 202; body = %s", w.Code, w.Body.String())
+		}
+		for _, c := range rt.snapshot() {
+			if c.Path == "/repos/qubitquilt/boop/pulls" {
+				t.Fatalf("unexpected open-PR list API call when stack_plan flag is OFF")
+			}
+		}
+		jobs, err := kube.BatchV1().Jobs("dev-tools").List(context.Background(), metav1.ListOptions{})
+		if err != nil || len(jobs.Items) != 1 {
+			t.Fatalf("jobs = %d err = %v, want 1", len(jobs.Items), err)
+		}
+		for _, e := range jobs.Items[0].Spec.Template.Spec.Containers[0].Env {
+			if e.Name == "BOOP_STACK_PLAN_JSON" {
+				t.Fatalf("BOOP_STACK_PLAN_JSON must be absent when stack_plan flag is OFF, got %q", e.Value)
+			}
+		}
+	})
+
 	t.Run("default-branch PR skips open-PR list and sets no BOOP_STACK_PLAN_JSON", func(t *testing.T) {
 		rt, mgr := newRecordingHandlerForTest(t, recordingOpts{
 			prOwner: owner, prRepo: repo, prNumber: number, prHeadSHA: sha, prBaseRef: "main",
 		})
 		kube := fake.NewSimpleClientset()
 		h := newHandlerWithKubeAndGH(t, kube, mgr)
+		h.featureFlagReads = staticFeatureFlagReader{flags: map[string]bool{flagStackPlan: true}}
 
 		w := httptest.NewRecorder()
 		h.handlePullRequest(context.Background(), w, "delivery-default", 12345, "", makePayload("main", "main", "alice"))
@@ -655,6 +688,7 @@ func TestHandlePullRequest_StackPlan(t *testing.T) {
 		}
 		kube := fake.NewSimpleClientset()
 		h := newHandlerWithKubeAndGH(t, kube, mgr)
+		h.featureFlagReads = staticFeatureFlagReader{flags: map[string]bool{flagStackPlan: true}}
 
 		w := httptest.NewRecorder()
 		h.handlePullRequest(context.Background(), w, "delivery-stacked", 12345, "", makePayload("feat/2", "main", "alice"))
@@ -701,6 +735,7 @@ func TestHandlePullRequest_StackPlan(t *testing.T) {
 		}
 		kube := fake.NewSimpleClientset()
 		h := newHandlerWithKubeAndGH(t, kube, mgr)
+		h.featureFlagReads = staticFeatureFlagReader{flags: map[string]bool{flagStackPlan: true}}
 
 		w := httptest.NewRecorder()
 		h.handlePullRequest(context.Background(), w, "delivery-untrusted", 12345, "", makePayload("feat/1", "main", "alice"))
@@ -731,6 +766,7 @@ func TestHandlePullRequest_StackPlan(t *testing.T) {
 		}
 		kube := fake.NewSimpleClientset()
 		h := newHandlerWithKubeAndGH(t, kube, mgr)
+		h.featureFlagReads = staticFeatureFlagReader{flags: map[string]bool{flagStackPlan: true}}
 
 		w := httptest.NewRecorder()
 		h.handlePullRequest(context.Background(), w, "delivery-list-err", 12345, "", makePayload("feat/1", "main", "alice"))
@@ -745,6 +781,68 @@ func TestHandlePullRequest_StackPlan(t *testing.T) {
 		}
 		if got.Status != StackPlanUnresolved || got.Reason != StackPlanReasonListFailed {
 			t.Fatalf("payload = %+v, want unresolved/list_open_prs_failed", got)
+		}
+	})
+}
+
+type staticFeatureFlagReader struct {
+	flags map[string]bool
+	err   error
+}
+
+func (s staticFeatureFlagReader) ResolveFeatureFlags(context.Context, string, string, int) (map[string]bool, error) {
+	return s.flags, s.err
+}
+
+type stubTenantRepoReader struct {
+	repo store.TenantRepo
+	err  error
+}
+
+func (s stubTenantRepoReader) GetTenantRepo(context.Context, string, string, string) (store.TenantRepo, error) {
+	return s.repo, s.err
+}
+
+func TestResolveStackPlanJSON_DefaultBranchLookupError(t *testing.T) {
+	t.Run("store error returns default_branch_lookup_failed instead of missing_default_branch", func(t *testing.T) {
+		h := &Handler{
+			tenantRepoReads: stubTenantRepoReader{err: errors.New("db connection reset")},
+		}
+		raw := h.resolveStackPlanJSON(context.Background(), nil, resolveStackPlanArgs{
+			TenantID:       "acme",
+			Owner:          "qubitquilt",
+			Repo:           "boop",
+			DefaultBranch:  "",
+			BaseRef:        "feat/1",
+			ReviewedAuthor: "alice",
+		})
+		var got StackPlanPayload
+		if err := json.Unmarshal([]byte(raw), &got); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		if got.Status != StackPlanUnresolved || got.Reason != StackPlanReasonDefaultBranchLookupFailed {
+			t.Fatalf("payload = %+v, want unresolved/default_branch_lookup_failed", got)
+		}
+	})
+
+	t.Run("ErrUnknownTenantRepo falls through to missing_default_branch", func(t *testing.T) {
+		h := &Handler{
+			tenantRepoReads: stubTenantRepoReader{err: store.ErrUnknownTenantRepo},
+		}
+		raw := h.resolveStackPlanJSON(context.Background(), nil, resolveStackPlanArgs{
+			TenantID:       "acme",
+			Owner:          "qubitquilt",
+			Repo:           "boop",
+			DefaultBranch:  "",
+			BaseRef:        "feat/1",
+			ReviewedAuthor: "alice",
+		})
+		var got StackPlanPayload
+		if err := json.Unmarshal([]byte(raw), &got); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		if got.Status != StackPlanUnresolved || got.Reason != StackPlanReasonMissingDefaultBranch {
+			t.Fatalf("payload = %+v, want unresolved/missing_default_branch", got)
 		}
 	})
 }

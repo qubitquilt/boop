@@ -98,6 +98,7 @@ describe("runner feature-flag keys", () => {
     "./workflow_findings_stages.ts",
     "./workflow_narrate_stages.ts",
     "./workflow_end_stages.ts",
+    "./stack_plan.ts",
   ];
 
   /**

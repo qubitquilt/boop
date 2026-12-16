@@ -1009,11 +1009,13 @@ carries:
   `PR_BASE_REF`, `PR_PREVIOUS_HEAD_SHA`, `PR_TITLE` (capped at 512 UTF-8
   bytes), `PR_BODY` (capped at 8 KiB UTF-8 bytes) (from the PR payload
   or GitHub fetch);
-  `BOOP_STACK_PLAN_JSON` (#1364 — omitted on default-branch and non-stack
-  PRs; for stacked PRs carries a capped JSON stamp with `status: "resolved"`,
-  the bottom-to-top rung chain, and the bottom PR's capped title/body when
-  admitted, or `status: "unresolved"` with an explicit `reason` when the
-  chain cannot be resolved or admitted);
+  `BOOP_STACK_PLAN_JSON` (#1364 — resolved only when the `stack_plan`
+  feature flag is enabled for the run, and omitted on default-branch and
+  non-stack PRs so flag-off and default-branch deliveries make no open-PR
+  list API call; for stacked PRs carries a capped JSON stamp with
+  `status: "resolved"`, the bottom-to-top rung chain, and the bottom PR's
+  capped title/body when admitted, or `status: "unresolved"` with an
+  explicit `reason` when the chain cannot be resolved or admitted);
   `BOOP_PROFILE` (the resolved profile's name);
   `BOOP_GITHUB_TOKEN_PATH` (a pointer to the mounted narrowed
   installation token); `BOOP_STATUS_COMMENT_ID`, `BOOP_REACTION_COMMENT_ID`,

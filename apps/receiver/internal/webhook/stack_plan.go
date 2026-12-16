@@ -3,9 +3,11 @@ package webhook
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 
 	boopgithub "github.com/michaelruelas/boop-receiver/internal/github"
+	"github.com/michaelruelas/boop-receiver/internal/store"
 )
 
 // StackPlanStatus classifies the result of resolving a pull request's
@@ -42,10 +44,16 @@ const (
 	StackPlanReasonForkHead              StackPlanReason = "fork_head"
 	StackPlanReasonBrokenChain           StackPlanReason = "broken_chain"
 	StackPlanReasonCycleDetected         StackPlanReason = "cycle_detected"
-	StackPlanReasonDepthCapExceeded      StackPlanReason = "depth_cap_exceeded"
-	StackPlanReasonUntrustedBottomAuthor StackPlanReason = "untrusted_bottom_author"
-	StackPlanReasonListFailed            StackPlanReason = "list_open_prs_failed"
+	StackPlanReasonDepthCapExceeded          StackPlanReason = "depth_cap_exceeded"
+	StackPlanReasonUntrustedBottomAuthor     StackPlanReason = "untrusted_bottom_author"
+	StackPlanReasonListFailed                StackPlanReason = "list_open_prs_failed"
+	StackPlanReasonDefaultBranchLookupFailed StackPlanReason = "default_branch_lookup_failed"
 )
+
+// flagStackPlan is the feature-flag wire key gating stack-plan
+// resolution and prompt rendering (#1364). Matches FLAG_STACK_PLAN in
+// apps/runner/src/lib/flags.ts (generated into flagkeys_gen.go).
+const flagStackPlan = "stack_plan"
 
 const (
 	// #1364: UTF-8 byte caps for the bottom PR's title and body inside
@@ -356,6 +364,18 @@ type openPRLister interface {
 	ListOpenPullRequests(ctx context.Context, owner, repo string) ([]boopgithub.OpenPullRequest, error)
 }
 
+// resolveStackPlanArgs carries the named inputs for
+// resolveStackPlanJSON so adjacent string parameters cannot be
+// silently transposed.
+type resolveStackPlanArgs struct {
+	TenantID       string
+	Owner          string
+	Repo           string
+	DefaultBranch  string
+	BaseRef        string
+	ReviewedAuthor string
+}
+
 // resolveStackPlanJSON resolves a PR's ancestor stack chain and
 // serializes the capped BOOP_STACK_PLAN_JSON stamp. Returns "" when
 // the PR targets the default branch (skipping the GitHub list call)
@@ -363,13 +383,29 @@ type openPRLister interface {
 func (h *Handler) resolveStackPlanJSON(
 	ctx context.Context,
 	client openPRLister,
-	tenantID, owner, repo, defaultBranch, baseRef, reviewedAuthor string,
+	args resolveStackPlanArgs,
 ) string {
-	if baseRef == "" {
+	if args.BaseRef == "" {
 		return ""
 	}
-	if defaultBranch == "" && tenantID != "" && (h.tenantRepoReads != nil || h.store != nil) {
-		if tr, err := h.tenantRepoRead().GetTenantRepo(ctx, tenantID, owner, repo); err == nil && tr.DefaultBranch != "" {
+	defaultBranch := args.DefaultBranch
+	// tenantRepoRead() wraps a concrete nil *store.Store in a non-nil
+	// interface value when both tenantRepoReads and store are unset, so
+	// check the underlying fields before calling GetTenantRepo.
+	if defaultBranch == "" && args.TenantID != "" && (h.tenantRepoReads != nil || h.store != nil) {
+		tr, err := h.tenantRepoRead().GetTenantRepo(ctx, args.TenantID, args.Owner, args.Repo)
+		if err != nil {
+			if !errors.Is(err, store.ErrUnknownTenantRepo) {
+				if h.logger != nil {
+					h.logger.Warn("lookup tenant repo default branch for stack plan",
+						"tenant", args.TenantID, "repo", args.Owner+"/"+args.Repo, "err", err)
+				}
+				return marshalStackPlan(StackPlan{
+					Status: StackPlanUnresolved,
+					Reason: StackPlanReasonDefaultBranchLookupFailed,
+				})
+			}
+		} else if tr.DefaultBranch != "" {
 			defaultBranch = tr.DefaultBranch
 		}
 	}
@@ -379,7 +415,7 @@ func (h *Handler) resolveStackPlanJSON(
 			Reason: StackPlanReasonMissingDefaultBranch,
 		})
 	}
-	if baseRef == defaultBranch {
+	if args.BaseRef == defaultBranch {
 		return ""
 	}
 	if client == nil {
@@ -388,11 +424,11 @@ func (h *Handler) resolveStackPlanJSON(
 			Reason: StackPlanReasonListFailed,
 		})
 	}
-	openPRs, err := client.ListOpenPullRequests(ctx, owner, repo)
+	openPRs, err := client.ListOpenPullRequests(ctx, args.Owner, args.Repo)
 	if err != nil {
 		if h.logger != nil {
 			h.logger.Warn("list open pull requests for stack plan",
-				"repo", owner+"/"+repo, "base_ref", baseRef, "err", err)
+				"repo", args.Owner+"/"+args.Repo, "base_ref", args.BaseRef, "err", err)
 		}
 		return marshalStackPlan(StackPlan{
 			Status: StackPlanUnresolved,
@@ -415,9 +451,9 @@ func (h *Handler) resolveStackPlanJSON(
 		}
 	}
 	repoFullName := ""
-	if owner != "" && repo != "" {
-		repoFullName = owner + "/" + repo
+	if args.Owner != "" && args.Repo != "" {
+		repoFullName = args.Owner + "/" + args.Repo
 	}
-	plan := resolveStackPlan(repoFullName, defaultBranch, baseRef, reviewedAuthor, stackPRs)
+	plan := resolveStackPlan(repoFullName, defaultBranch, args.BaseRef, args.ReviewedAuthor, stackPRs)
 	return marshalStackPlan(plan)
 }

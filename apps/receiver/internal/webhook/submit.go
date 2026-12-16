@@ -389,6 +389,24 @@ func (h *Handler) resolveIntentFromDelivery(ctx context.Context, args submitJobA
 		intent.ReviewNumber = reviewNumber
 	}
 
+	// #1364: resolve stacked-PR plan only when the stack_plan flag is
+	// enabled for this run (after all predicate and duplicate gates),
+	// so flag-off tenants never pay for a GitHub open-PR list call.
+	if intent.StackPlanJSON == "" && runFlags[flagStackPlan] {
+		var prLister openPRLister
+		if h.ghClient != nil && args.installationID > 0 {
+			prLister = h.ghClient.ClientFor(args.installationID)
+		}
+		intent.StackPlanJSON = h.resolveStackPlanJSON(ctx, prLister, resolveStackPlanArgs{
+			TenantID:       tenantID,
+			Owner:          args.owner,
+			Repo:           args.repo,
+			DefaultBranch:  args.defaultBranch,
+			BaseRef:        args.baseRef,
+			ReviewedAuthor: args.prAuthorLogin,
+		})
+	}
+
 	res.JobName = intent.JobName()
 	res.ParentRunID = intent.ParentRunID
 	return resolvedIntent{Intent: intent, Inline: inline, Flags: runFlags}, res, nil

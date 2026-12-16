@@ -65,6 +65,7 @@ import {
 } from "./bundle_assignment.ts";
 import { eligibleBundleCount } from "./experts/registry.ts";
 import {
+  hasResolvedStackPlan,
   renderStackPlanBlock,
   stackPlanUntrustedText,
 } from "./stack_plan.ts";
@@ -73,7 +74,6 @@ import {
   FLAG_LANGUAGE_RULES,
   FLAG_LEARNINGS,
   FLAG_OBLIGATIONS,
-  FLAG_STACK_PLAN,
   isEnabled,
 } from "./flags.ts";
 import type {
@@ -670,11 +670,7 @@ export async function prNarrativeSubStage(ctx: Ctx, deps: Deps, _overrides: Over
  * line added to one of them lands in the scan beside it, not here.
  */
 function attachSharedUntrustedBlocks(ctx: Ctx, state: State): void {
-  const stackPlanActive =
-    isEnabled(ctx.featureFlags ?? {}, FLAG_STACK_PLAN) &&
-    ctx.stackPlan?.status === "resolved"
-      ? ctx.stackPlan
-      : null;
+  const stackPlanActive = hasResolvedStackPlan(ctx) ? ctx.stackPlan : null;
   const untrustedInputs = [
     ctx.prTitle ?? "",
     repoContextUntrustedText(state.repoContext),
