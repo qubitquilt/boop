@@ -945,9 +945,12 @@ to a shell command, and the step budget goes with it.
 - **`read_file`** caps at 20,000 characters. A larger file is read in
   pages: the first call returns the first page with `nextOffset`, and
   the model calls again with that offset. `limit` asks for a smaller
-  page, and `offset` and `limit` can be combined. Before the paging, a
-  file over the cap was readable up to its first page and no further,
-  so the model grepped for what it needed instead of reading it.
+  page, and `offset` and `limit` can be combined. Each page call reads
+  and decodes only the requested window on UTF-8 character boundaries
+  instead of reading the whole file, keeping offsets and `nextOffset` in
+  characters (#1353). Before the paging, a file over the cap was
+  readable up to its first page and no further, so the model grepped for
+  what it needed instead of reading it.
 - **`git_diff`** caps at 50,000 bytes. A diff over the cap returns the
   changed-file list (`git diff --stat`) for the path the model asked
   for, or for the whole chunk when it asked for the range, plus
