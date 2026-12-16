@@ -1098,6 +1098,18 @@ past the gate (PR #738 review F1). An unusable trap is dropped with a
 count in the log — never coerced into a shape the pipeline would have
 to un-make downstream.
 
+A trap that rests on how a third party's API, DNS or SDK behaves must
+name its source. The prompt asks the model for a documentation URL or
+API reference in `source` and an `external_claim` flag, and to admit
+in the body when it recalls the behavior from memory. Nothing in the
+pipeline can check vendor behavior, so the rule is mechanical on the
+model's own flag: `external_claim: true` with a source appends an
+`(external behavior source: …)` line to the body; `external_claim: true`
+with no source appends an `(unverified: …)` note saying the claim was
+recalled, not checked. The summary renders the body, so the author sees
+the unverified note beside the claim and is not told it is settled
+fact (BOOP-1407, retro 2026-12-04 R6).
+
 Survivors are **deduped** against the findings the pipeline kept (plus
 the traps accepted earlier in the same batch), with no model calls and
 no semantic comparison — the maintainer-settled rule (2026-10-27):
