@@ -112,7 +112,7 @@ test("review.ts threads unanchoredInlines and decisionTelemetry into both writeA
     );
     assert.match(
       metaBlock,
-      /^\s*decisionTelemetry,$/m,
+      /^\s*decisionTelemetry(?:\s*:\s*[^,\n]+)?,$/m,
       "each writeArtifact pass must thread decisionTelemetry inside its meta — dropping it silently under-reports spend in telemetry.json (#1406)",
     );
   }
@@ -1925,6 +1925,20 @@ test("writeArtifact: telemetry.json totals include decision calls and reconcile 
     assert.equal(t.runLog.outputTokens, t.totals.outputTokens);
     assert.equal(t.runLog.inputTokens, t.totals.inputTokens);
     assert.ok(Math.abs(t.runLog.costUsd - t.totals.costUsd) < 1e-9);
+    assert.equal(t.excludes, undefined);
+
+    // Equal tokens with higher costUsd emit no excludes (predicate
+    // compares integer tokens only to avoid float-sum drift).
+    const costDriftedLog = [
+      { ...lens[0]!, costUsd: lens[0]!.costUsd + 0.01 },
+      decisions[0]!,
+      orchestrator,
+    ].map(completion);
+    await write(costDriftedLog);
+    t = await read();
+    assert.deepEqual(t.totals, panel);
+    assert.equal(t.runLog.calls, 3);
+    assert.ok(t.runLog.costUsd > t.totals.costUsd);
     assert.equal(t.excludes, undefined);
 
     // A logged call no ledger row carries is named, not hidden.

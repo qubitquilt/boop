@@ -3924,9 +3924,12 @@ The artifact's `telemetry.json` carries `orchestrator`, `perLens`,
 `decisions` (the decision-call rows), and `totals`: lenses plus
 decisions plus orchestrator. The panel's Usage row and the run index
 row show the same sum. `runLog` holds the sum of the `completion`
-lines from the in-memory run log before any `RUN_LOG_MAX_BYTES`
-truncation. When that sum is larger than `totals`, an `excludes` line
-says the totals leave out logged calls that no ledger row carries.
+lines from the local bundle's in-memory run log (which `run.jsonl`
+writes untruncated; the `RUN_LOG_MAX_BYTES` cap applies only to
+`buildRunLogEnvelope` on the receiver upload path). When `runLog`'s
+input or output tokens exceed `totals` (tokens only, not `costUsd`,
+to avoid float-sum drift), an `excludes` line says the totals leave
+out logged calls that no ledger row carries.
 
 Ctrl+K opens the local command palette; a macOS terminal that delivers
 the meta modifier also accepts Cmd+K. It can set
