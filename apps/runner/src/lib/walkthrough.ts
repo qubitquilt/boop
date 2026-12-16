@@ -89,6 +89,7 @@ export function buildWalkthroughPrompt(ctx: Ctx, deps: Deps): string {
               ctx.prNarrativeBlock ?? "",
               ctx.repoContextBlock ?? "",
               ctx.ciArtifactBlock ?? "",
+              ...(ctx.stackPlanBlock ? [ctx.stackPlanBlock] : []),
             ].join("\n"),
           ),
         ),
@@ -115,6 +116,9 @@ export function buildWalkthroughPrompt(ctx: Ctx, deps: Deps): string {
     // BOOP-307: CI observations for the walkthrough too, behind the
     // same untrusted markers the experts and narrator see.
     ...(ctx.ciArtifactBlock ? [ctx.ciArtifactBlock, ""] : []),
+    // #1364: stacked PR chain and bottom PR intent, behind the prompt's
+    // shared untrusted marker pair.
+    ...(ctx.stackPlanBlock ? [ctx.stackPlanBlock, ""] : []),
     // BOOP-297: constrain the walkthrough to the selected files so it
     // does not spend the call describing vendored bundles or lockfiles.
     ...(ctx.reviewScopeBlock ? [ctx.reviewScopeBlock, ""] : []),

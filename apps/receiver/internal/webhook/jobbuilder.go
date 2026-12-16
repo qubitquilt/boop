@@ -1399,6 +1399,15 @@ func reviewJobEnvVars(v templateVars, jobToken string) []corev1.EnvVar {
 		{Name: "BOOP_PROVIDER_CONFIG_PATH", Value: providerConfigPath(v.ProviderConfigJSON)},
 		{Name: "BOOP_PROVIDER_KEY_PATH", Value: providerKeyPath(v.ProviderConfigJSON, v.ProviderKey)},
 	}
+	// #1364: stacked-PR chain and bottom PR intent. Omitted entirely for
+	// default-branch and non-stack PRs so their Jobs and prompts stay
+	// unchanged.
+	if v.StackPlanJSON != "" {
+		env = append(env, corev1.EnvVar{
+			Name:  "BOOP_STACK_PLAN_JSON",
+			Value: v.StackPlanJSON,
+		})
+	}
 	// BOOP-30: per-tenant config inline. Each env var
 	// carries the JSON document verbatim; the runner parses
 	// via json_loads and falls back to its built-in

@@ -1,5 +1,6 @@
 import type { ProviderPreferences } from "../types.ts";
 import { parseFeatureFlags } from "./flags.ts";
+import { parseStackPlan } from "./stack_plan.ts";
 import { isReviewDepth } from "./review_depth.ts";
 
 // Path constants, defaults, and `loadConfig` for the runner.
@@ -327,6 +328,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   prMetaDir?: string;
   prTitle?: string;
   prBody?: string;
+  // #1364: parsed BOOP_STACK_PLAN_JSON (null for default-branch or non-stack PRs).
+  stackPlan: import("./stack_plan.ts").StackPlan | null;
   repoDir: string;
   configSrc: string;
   githubTokenPath: string;
@@ -547,6 +550,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
     // runs. Capped to match the receiver's Job-spec bounds.
     prTitle: capUtf8Bytes(env.PR_TITLE, MAX_PR_TITLE_BYTES),
     prBody: capUtf8Bytes(env.PR_BODY, MAX_PR_BODY_BYTES),
+    // #1364: stacked-PR chain and bottom PR intent, parsed once at config load.
+    stackPlan: parseStackPlan(env.BOOP_STACK_PLAN_JSON),
     // Local-run override (Option A): the clone mount and the
     // config mount are /work/repo and
     // /home/runner/.config/runner in production; the env

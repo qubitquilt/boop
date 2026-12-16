@@ -68,6 +68,9 @@ type ReviewIntent struct {
 	// the Job spec (#1362). Empty when unavailable.
 	PRTitle string `json:"pr_title,omitempty"`
 	PRBody  string `json:"pr_body,omitempty"`
+	// StackPlanJSON carries the capped BOOP_STACK_PLAN_JSON stamp for
+	// stacked PRs (#1364). Empty for default-branch or non-stack PRs.
+	StackPlanJSON string `json:"stack_plan_json,omitempty"`
 	// Profile is the runner profile's name (BOOP-538). It is also
 	// the facet the run identity hashes (BOOP-522), so one axis says
 	// both what runs and what the run is called.

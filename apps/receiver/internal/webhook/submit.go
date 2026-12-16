@@ -213,6 +213,7 @@ func (h *Handler) resolveIntentFromDelivery(ctx context.Context, args submitJobA
 		BaseRef:         args.baseRef,
 		PRTitle:         capUTF8Bytes(args.prTitle, maxPRTitleBytes),
 		PRBody:          capUTF8Bytes(args.prBody, maxPRBodyBytes),
+		StackPlanJSON:   args.stackPlanJSON,
 		// The profile is the facet (BOOP-522): one axis, so a
 		// Job's name and its run's profile agree by construction.
 		Profile: runProfile,
@@ -386,6 +387,24 @@ func (h *Handler) resolveIntentFromDelivery(ctx context.Context, args submitJobA
 			return resolvedIntent{}, res, rerr
 		}
 		intent.ReviewNumber = reviewNumber
+	}
+
+	// #1364: resolve stacked-PR plan only when the stack_plan flag is
+	// enabled for this run (after all predicate and duplicate gates),
+	// so flag-off tenants never pay for a GitHub open-PR list call.
+	if intent.StackPlanJSON == "" && runFlags[flagStackPlan] {
+		var prLister openPRLister
+		if h.ghClient != nil && args.installationID > 0 {
+			prLister = h.ghClient.ClientFor(args.installationID)
+		}
+		intent.StackPlanJSON = h.resolveStackPlanJSON(ctx, prLister, resolveStackPlanArgs{
+			TenantID:       tenantID,
+			Owner:          args.owner,
+			Repo:           args.repo,
+			DefaultBranch:  args.defaultBranch,
+			BaseRef:        args.baseRef,
+			ReviewedAuthor: args.prAuthorLogin,
+		})
 	}
 
 	res.JobName = intent.JobName()
@@ -610,6 +629,7 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 		PreviousHeadSHA:   intent.PreviousHeadSHA,
 		PRTitle:           intent.PRTitle,
 		PRBody:            intent.PRBody,
+		StackPlanJSON:     intent.StackPlanJSON,
 		Image:             image,
 		StatusCommentID:   strconv.FormatInt(intent.StatusCommentID, 10),
 		ReactionCommentID: strconv.FormatInt(intent.ReactionCommentID, 10),

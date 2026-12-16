@@ -334,6 +334,14 @@ type tenantRepoReader interface {
 	GetTenantRepo(ctx context.Context, tenantID, owner, name string) (store.TenantRepo, error)
 }
 
+// featureFlagReader is the read half of feature-flag resolution.
+// *store.Store satisfies it directly; production leaves
+// Handler.featureFlagReads nil and reads through store, while tests
+// can inject a stub without a database.
+type featureFlagReader interface {
+	ResolveFeatureFlags(ctx context.Context, tenantID, repo string, bucket int) (map[string]bool, error)
+}
+
 // runReader is the read half of the runs store the same-SHA dedupe
 // consults (BOOP-510/511). Same shape as pendingReviewReader: a seam in
 // the store shape, not an abstraction — *store.Store satisfies it
@@ -419,6 +427,10 @@ type Handler struct {
 	// empty-means-no-change guard, not the seam, decides what a
 	// conflicting row keeps.
 	tenantRepoReads tenantRepoReader
+	// featureFlagReads is the read seam over ResolveFeatureFlags. nil
+	// falls back to store (with the existing h.store == nil || tenantID == ""
+	// guard).
+	featureFlagReads featureFlagReader
 	// runReads is the read seam over runs for the same-SHA dedupe
 	// (BOOP-510/511). nil falls back to store, same contract as
 	// pendingReads; a faulting reader pins the fail-closed arms
@@ -1509,9 +1521,11 @@ func (h *Handler) handlePullRequest(ctx context.Context, w http.ResponseWriter, 
 		number:            pr.Number,
 		headSHA:           pr.HeadSHA,
 		baseRef:           pr.BaseRef,
+		defaultBranch:     pr.DefaultBranch,
 		previousHeadSHA:   previousHeadSHA,
 		prTitle:           pr.Title,
 		prBody:            pr.Body,
+		prAuthorLogin:     pr.AuthorLogin,
 		reason:            fmt.Sprintf("pull_request.%s", pr.Action),
 		triggeredBy:       triggeredBy,
 		triggeredByUserID: triggeredByUserID,
@@ -1723,6 +1737,10 @@ func (h *Handler) handleIssueComment(ctx context.Context, w http.ResponseWriter,
 	// comment branch previously dropped it, so comment-triggered
 	// reviews on a foreign/legacy installation left the PR
 	// untracked for the slug tenant).
+	defaultBranch := pr.DefaultBranch
+	if defaultBranch == "" {
+		defaultBranch = ic.DefaultBranch
+	}
 	jobCreated, submitErr := h.submitJob(ctx, w, submitJobArgs{
 		delivery:          delivery,
 		owner:             ic.Owner,
@@ -1730,9 +1748,11 @@ func (h *Handler) handleIssueComment(ctx context.Context, w http.ResponseWriter,
 		number:            pr.Number,
 		headSHA:           pr.HeadSHA,
 		baseRef:           pr.BaseRef,
+		defaultBranch:     defaultBranch,
 		previousHeadSHA:   previousHeadSHA,
 		prTitle:           pr.Title,
 		prBody:            pr.Body,
+		prAuthorLogin:     pr.AuthorLogin,
 		reason:            fmt.Sprintf("issue_comment.by=%s", ic.SenderLogin),
 		reactionCommentID: ic.CommentID,
 		triggeredBy:       ic.SenderLogin,
@@ -2174,9 +2194,12 @@ type submitJobArgs struct {
 	number            int
 	headSHA           string
 	baseRef           string
+	defaultBranch     string
 	previousHeadSHA   string
 	prTitle           string
 	prBody            string
+	prAuthorLogin     string
+	stackPlanJSON     string
 	reason            string
 	reactionCommentID int64
 	statusCommentID   int64
@@ -2255,6 +2278,7 @@ type templateVars struct {
 	PreviousHeadSHA   string // head SHA of the most recent prior Boop summary; empty on first review
 	PRTitle           string // #1362: pull request title; capped before landing on the Job spec
 	PRBody            string // #1362: pull request description; capped before landing on the Job spec
+	StackPlanJSON     string // #1364: capped BOOP_STACK_PLAN_JSON stamp; empty for default-branch / non-stack PRs
 	Image             string
 	StatusCommentID   string // GitHub comment id for live status updates (empty if none)
 	ReactionCommentID string // GitHub comment id that received the trigger reaction (empty if none)
@@ -2437,15 +2461,19 @@ type templateVars struct {
 // the JSON form of it, and the BOOP-565 auto_fix routing reads it
 // directly — one resolution, one answer for both consumers.
 func (h *Handler) resolveFeatureFlagSetForSubmit(ctx context.Context, tenantID, owner, repo string, userID int64) map[string]bool {
-	if h.store == nil || tenantID == "" {
-		return nil
+	reader := h.featureFlagReads
+	if reader == nil {
+		if h.store == nil || tenantID == "" {
+			return nil
+		}
+		reader = h.store
 	}
 	bucket := int(userID % 100)
 	repoFullName := ""
 	if owner != "" && repo != "" {
 		repoFullName = owner + "/" + repo
 	}
-	flags, err := h.store.ResolveFeatureFlags(ctx, tenantID, repoFullName, bucket)
+	flags, err := reader.ResolveFeatureFlags(ctx, tenantID, repoFullName, bucket)
 	if err != nil {
 		h.logger.Warn("resolve feature flags", "tenant", tenantID, "repo", repoFullName, "bucket", bucket, "err", err)
 		return nil
@@ -2483,7 +2511,8 @@ type prMeta struct {
 	Repo    string
 	Number  int
 	HeadSHA string
-	BaseRef string
+	BaseRef       string
+	DefaultBranch string // repository.default_branch when present in the webhook payload
 	// BOOP-29: the fields the prs upsert needs.
 	// BaseSHA is the base branch's SHA (distinct from
 	// BaseRef, the branch name). AuthorLogin / AuthorUserID
@@ -2567,6 +2596,7 @@ func parsePullRequest(body []byte) (prMeta, error) {
 	out.Number = pr.GetNumber()
 	out.HeadSHA = *pr.PullRequest.Head.SHA
 	out.BaseRef = *pr.PullRequest.Base.Ref
+	out.DefaultBranch = pr.Repo.GetDefaultBranch()
 	// BOOP-29: the prs projection. All optional —
 	// a payload missing them still tracks, with the column
 	// blank until the next event supplies it.
@@ -2612,6 +2642,7 @@ type issueCommentMeta struct {
 	Action              string
 	Owner               string
 	Repo                string
+	DefaultBranch       string
 	IssueNumber         int
 	IssuePullRequestURL string // non-empty => this is a PR comment, not a plain issue
 	CommentID           int64
@@ -2636,6 +2667,7 @@ func parseIssueComment(body []byte) (issueCommentMeta, error) {
 	out.Action = *ic.Action
 	out.Owner = *ic.Repo.Owner.Login
 	out.Repo = *ic.Repo.Name
+	out.DefaultBranch = ic.Repo.GetDefaultBranch()
 	out.IssueNumber = ic.Issue.GetNumber()
 	if ic.Issue.PullRequestLinks != nil {
 		out.IssuePullRequestURL = ic.Issue.PullRequestLinks.GetURL()

@@ -475,6 +475,9 @@ export function buildExpertPrompt(
     ...(ctx.repoContextBlock ? [ctx.repoContextBlock, ""] : []),
     // BOOP-307: CI observations, behind explicit untrusted markers.
     ...(ctx.ciArtifactBlock ? [ctx.ciArtifactBlock, ""] : []),
+    // #1364: stacked PR chain and bottom PR intent, behind the prompt's
+    // shared untrusted marker pair. Empty when flag is off or not resolved.
+    ...(ctx.stackPlanBlock ? [ctx.stackPlanBlock, ""] : []),
     // BOOP-108: structural context for the changed symbols.
     // Counts and paths only — no source — because this block is
     // prepended to EVERY expert prompt. Use read_file (or the

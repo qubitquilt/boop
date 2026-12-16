@@ -39,6 +39,7 @@ import { RANGE_UNAVAILABLE, establishedScopeRange } from "../diff_scope.ts";
 import { stripFrontmatter } from "../prompt_parts.ts";
 import { toolsAvailable } from "../tools.ts";
 import { FLAG_CODE_HISTORY, isEnabled } from "../flags.ts";
+import { hasUnresolvedStackPlan } from "../stack_plan.ts";
 import { readWithRetry } from "./read.ts";
 import type { Ctx, Deps, Finding } from "../../types.ts";
 
@@ -689,6 +690,13 @@ export async function buildBoopPrompt(ctx: Ctx, deps: Deps): Promise<string> {
     `diff_range: ${diffRange}`,
     `diff_hint: ${diffHint}`,
     ...(ctx.reviewDeltaStatus ? [`review_delta: ${ctx.reviewDeltaStatus}`] : []),
+    ...(hasUnresolvedStackPlan(ctx)
+      ? [
+          `stack_plan_status: ${ctx.stackPlan.status}`,
+          // JSON.stringify escapes newlines/quotes in the BOOP_STACK_PLAN_JSON reason inside the YAML DATA block (same as pr_title).
+          `stack_plan_reason: ${JSON.stringify(ctx.stackPlan.reason)}`,
+        ]
+      : []),
     "```",
     "",
     // BOOP-302: the authoritative re-review delta. Empty on a first
@@ -703,6 +711,9 @@ export async function buildBoopPrompt(ctx: Ctx, deps: Deps): Promise<string> {
     ctx.repoContextBlock ? [ctx.repoContextBlock, ""].join("\n") : "",
     // BOOP-307: CI observations, behind explicit untrusted markers.
     ctx.ciArtifactBlock ? [ctx.ciArtifactBlock, ""].join("\n") : "",
+    // #1364: stacked PR chain and bottom PR intent, behind the prompt's
+    // shared untrusted marker pair. Empty when flag is off or not resolved.
+    ...(ctx.stackPlanBlock ? [ctx.stackPlanBlock, ""] : []),
     multiExpertMode
       ? [
           // When the walkthrough is the placeholder (LLM call failed,
