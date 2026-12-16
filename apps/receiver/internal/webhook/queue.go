@@ -244,6 +244,8 @@ func (h *Handler) drainQueuedReviewForRepo(ctx context.Context, job *batchv1.Job
 			number:           p.PRNumber,
 			headSHA:          head,
 			baseRef:          base,
+			prTitle:          current.Title,
+			prBody:           current.Body,
 			reason:           "pull_request.queued",
 			triggeredBy:      "BoopPr (queued)",
 			installationID:   p.InstallationID,

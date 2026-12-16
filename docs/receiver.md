@@ -1006,7 +1006,9 @@ carries:
   and 4), so nothing narrows a token, removes the App key mount, or
   splits autofix into its own profile yet.
 - **Env:** `PR_OWNER`, `PR_REPO`, `PR_NUMBER`, `PR_HEAD_SHA`,
-  `PR_BASE_REF`, `PR_PREVIOUS_HEAD_SHA` (from the PR payload);
+  `PR_BASE_REF`, `PR_PREVIOUS_HEAD_SHA`, `PR_TITLE` (capped at 512 UTF-8
+  bytes), `PR_BODY` (capped at 8 KiB UTF-8 bytes) (from the PR payload
+  or GitHub fetch);
   `BOOP_PROFILE` (the resolved profile's name);
   `BOOP_GITHUB_TOKEN_PATH` (a pointer to the mounted narrowed
   installation token); `BOOP_STATUS_COMMENT_ID`, `BOOP_REACTION_COMMENT_ID`,

@@ -286,6 +286,33 @@ export const DEFAULT_OPENROUTER_MODEL_FALLBACKS: string[] = [];
 // Disable the validator LLM call via BOOP_VALIDATE_ENABLED=0.
 export const DEFAULT_META_REVIEW_PASSES = 2;
 
+// #1362: UTF-8 byte caps for PR_TITLE and PR_BODY. Aligned with the
+// receiver's maxPRTitleBytes / maxPRBodyBytes in jobbuilder.go so
+// local runs, bench runs, and production Jobs share one ceiling.
+export const MAX_PR_TITLE_BYTES = 512;
+export const MAX_PR_BODY_BYTES = 8192;
+
+function capUtf8Bytes(
+  value: string | undefined,
+  maxBytes: number,
+): string | undefined {
+  if (!value) return undefined;
+  const cleaned = value.includes("\0") ? value.replaceAll("\0", "") : value;
+  if (!cleaned) return undefined;
+  if (Buffer.byteLength(cleaned, "utf8") <= maxBytes) return cleaned;
+  // Walk Unicode code points so truncation never splits a surrogate
+  // pair or a multi-byte UTF-8 sequence.
+  let bytes = 0;
+  let end = 0;
+  for (const ch of cleaned) {
+    const chBytes = Buffer.byteLength(ch, "utf8");
+    if (bytes + chBytes > maxBytes) break;
+    bytes += chBytes;
+    end += ch.length;
+  }
+  return cleaned.slice(0, end) || undefined;
+}
+
 // --- loadConfig ----------------------------------------------------------
 
 // `env` is the parsed process.env (or a fixture). The returned object
@@ -515,12 +542,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
     // unset in production K8s runs, where the pr-narrative
     // sub-stage degrades to a no-op.
     prMetaDir: env.BOOP_PR_META_DIR || undefined,
-    // PR title/body forwarded by the local review flow (gh pr
-    // view). The classifier + pr-narrative prompts use them as
-    // the intent signal; production's webhook path may add
-    // them later.
-    prTitle: env.PR_TITLE || undefined,
-    prBody: env.PR_BODY || undefined,
+    // #1362: PR title/body carried on production review Jobs (from
+    // the webhook payload or GitHub fetch) as well as local and bench
+    // runs. Capped to match the receiver's Job-spec bounds.
+    prTitle: capUtf8Bytes(env.PR_TITLE, MAX_PR_TITLE_BYTES),
+    prBody: capUtf8Bytes(env.PR_BODY, MAX_PR_BODY_BYTES),
     // Local-run override (Option A): the clone mount and the
     // config mount are /work/repo and
     // /home/runner/.config/runner in production; the env

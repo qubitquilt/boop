@@ -211,6 +211,8 @@ func (h *Handler) resolveIntentFromDelivery(ctx context.Context, args submitJobA
 		HeadSHA:         args.headSHA,
 		PreviousHeadSHA: args.previousHeadSHA,
 		BaseRef:         args.baseRef,
+		PRTitle:         capUTF8Bytes(args.prTitle, maxPRTitleBytes),
+		PRBody:          capUTF8Bytes(args.prBody, maxPRBodyBytes),
 		// The profile is the facet (BOOP-522): one axis, so a
 		// Job's name and its run's profile agree by construction.
 		Profile: runProfile,
@@ -437,8 +439,12 @@ func (h *Handler) resolveIntentFromPriorRun(ctx context.Context, prior store.Run
 	// recorded on the PR row (BOOP-31). A missing PR row or a zero id
 	// (legacy runs) falls back to bucket 0 — the pre-existing behavior.
 	var cohort int64
-	if pr, err := h.store.GetPR(ctx, prior.TenantID, prior.Owner, prior.Repo, prior.PRNumber); err == nil && pr.TriggeredByUserID != 0 {
-		cohort = pr.TriggeredByUserID
+	var prTitle string
+	if pr, err := h.store.GetPR(ctx, prior.TenantID, prior.Owner, prior.Repo, prior.PRNumber); err == nil {
+		if pr.TriggeredByUserID != 0 {
+			cohort = pr.TriggeredByUserID
+		}
+		prTitle = capUTF8Bytes(pr.Title, maxPRTitleBytes)
 	}
 
 	// BOOP-559: a re-run keeps the prior run's anchor. It is the
@@ -457,6 +463,7 @@ func (h *Handler) resolveIntentFromPriorRun(ctx context.Context, prior store.Run
 		// irrelevant.
 		PreviousHeadSHA: "",
 		BaseRef:         prior.BaseRef,
+		PRTitle:         prTitle,
 		// A re-run runs the profile the prior run ran under.
 		Profile:      store.FacetOrDefault(prior.Facet),
 		Attempt:      count,
@@ -601,6 +608,8 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 		SHA7:              store.ShortSHA(intent.HeadSHA),
 		BaseRef:           intent.BaseRef,
 		PreviousHeadSHA:   intent.PreviousHeadSHA,
+		PRTitle:           intent.PRTitle,
+		PRBody:            intent.PRBody,
 		Image:             image,
 		StatusCommentID:   strconv.FormatInt(intent.StatusCommentID, 10),
 		ReactionCommentID: strconv.FormatInt(intent.ReactionCommentID, 10),

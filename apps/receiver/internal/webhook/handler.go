@@ -1510,6 +1510,8 @@ func (h *Handler) handlePullRequest(ctx context.Context, w http.ResponseWriter, 
 		headSHA:           pr.HeadSHA,
 		baseRef:           pr.BaseRef,
 		previousHeadSHA:   previousHeadSHA,
+		prTitle:           pr.Title,
+		prBody:            pr.Body,
 		reason:            fmt.Sprintf("pull_request.%s", pr.Action),
 		triggeredBy:       triggeredBy,
 		triggeredByUserID: triggeredByUserID,
@@ -1729,6 +1731,8 @@ func (h *Handler) handleIssueComment(ctx context.Context, w http.ResponseWriter,
 		headSHA:           pr.HeadSHA,
 		baseRef:           pr.BaseRef,
 		previousHeadSHA:   previousHeadSHA,
+		prTitle:           pr.Title,
+		prBody:            pr.Body,
 		reason:            fmt.Sprintf("issue_comment.by=%s", ic.SenderLogin),
 		reactionCommentID: ic.CommentID,
 		triggeredBy:       ic.SenderLogin,
@@ -2171,6 +2175,8 @@ type submitJobArgs struct {
 	headSHA           string
 	baseRef           string
 	previousHeadSHA   string
+	prTitle           string
+	prBody            string
 	reason            string
 	reactionCommentID int64
 	statusCommentID   int64
@@ -2247,6 +2253,8 @@ type templateVars struct {
 	SHA7              string
 	BaseRef           string
 	PreviousHeadSHA   string // head SHA of the most recent prior Boop summary; empty on first review
+	PRTitle           string // #1362: pull request title; capped before landing on the Job spec
+	PRBody            string // #1362: pull request description; capped before landing on the Job spec
 	Image             string
 	StatusCommentID   string // GitHub comment id for live status updates (empty if none)
 	ReactionCommentID string // GitHub comment id that received the trigger reaction (empty if none)
@@ -2486,6 +2494,7 @@ type prMeta struct {
 	AuthorLogin  string
 	AuthorUserID int64
 	Title        string
+	Body         string
 	PRState      string
 	Merged       bool
 	Labels       []string
@@ -2566,6 +2575,9 @@ func parsePullRequest(body []byte) (prMeta, error) {
 	}
 	if pr.PullRequest.Title != nil {
 		out.Title = *pr.PullRequest.Title
+	}
+	if pr.PullRequest.Body != nil {
+		out.Body = *pr.PullRequest.Body
 	}
 	if pr.PullRequest.State != nil {
 		out.PRState = *pr.PullRequest.State

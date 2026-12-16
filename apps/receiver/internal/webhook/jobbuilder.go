@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -144,7 +145,31 @@ const (
 	jobRunAsUser  = int64(1000)
 	jobRunAsGroup = int64(1000)
 	jobFSGroup    = int64(1000)
+
+	// #1362: UTF-8 byte caps for PR_TITLE and PR_BODY on the review
+	// Job spec. Aligned with the runner's MAX_PR_TITLE_BYTES and
+	// MAX_PR_BODY_BYTES so a large description cannot bloat the Job
+	// object or prompt budgets.
+	maxPRTitleBytes = 512
+	maxPRBodyBytes  = 8192
 )
+
+// capUTF8Bytes strips NUL bytes (illegal in container env vars) and
+// truncates s to at most maxBytes UTF-8 bytes without splitting a
+// multi-byte rune.
+func capUTF8Bytes(s string, maxBytes int) string {
+	if strings.ContainsRune(s, '\x00') {
+		s = strings.ReplaceAll(s, "\x00", "")
+	}
+	if len(s) <= maxBytes {
+		return s
+	}
+	s = s[:maxBytes]
+	for !utf8.ValidString(s) {
+		s = s[:len(s)-1]
+	}
+	return s
+}
 
 // validateBaseRef enforces a safe base ref. PR authors can name
 // their branch almost anything; only the subset of git refname
@@ -1238,6 +1263,12 @@ func reviewJobEnvVars(v templateVars, jobToken string) []corev1.EnvVar {
 		{Name: "PR_HEAD_SHA", Value: v.SHA},
 		{Name: "PR_BASE_REF", Value: v.BaseRef},
 		{Name: "PR_PREVIOUS_HEAD_SHA", Value: v.PreviousHeadSHA},
+		// #1362: pull request title and description from the webhook
+		// payload (or GitHub fetch), capped to keep the Job spec
+		// bounded. Empty when unavailable; the runner treats empty
+		// as absent.
+		{Name: "PR_TITLE", Value: capUTF8Bytes(v.PRTitle, maxPRTitleBytes)},
+		{Name: "PR_BODY", Value: capUTF8Bytes(v.PRBody, maxPRBodyBytes)},
 		// BOOP-564 / BOOP-565: the runner's profile. It is the facet
 		// the run identity hashes and the name the fix stage gates
 		// on: only `review-autofix` may push.

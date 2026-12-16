@@ -678,6 +678,9 @@ export async function buildBoopPrompt(ctx: Ctx, deps: Deps): Promise<string> {
     `pr_owner: ${ctx.prOwner}`,
     `pr_repo: ${ctx.prRepo}`,
     `pr_number: ${ctx.prNumber}`,
+    ...((ctx.prTitle || "").trim()
+      ? [`pr_title: ${JSON.stringify((ctx.prTitle || "").trim())}`]
+      : []),
     `pr_head_sha: ${ctx.prHeadSha}`,
     isReReview
       ? `previous_head_sha: ${ctx.previousHeadSha}  # re-review #${ctx.reviewNumber} — diff against this, not the base`

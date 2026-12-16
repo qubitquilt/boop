@@ -424,6 +424,8 @@ func (h *Handler) TenantOnDemandReview(w http.ResponseWriter, r *http.Request) {
 		headSHA:           headSHA,
 		baseRef:           baseRef,
 		previousHeadSHA:   previousHeadSHA,
+		prTitle:           pr.Title,
+		prBody:            pr.Body,
 		reason:            fmt.Sprintf("on_demand_review.by=%s", triggerLogin),
 		reactionCommentID: 0,
 		statusCommentID:   0,

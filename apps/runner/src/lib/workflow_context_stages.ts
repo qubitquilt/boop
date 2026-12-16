@@ -667,6 +667,7 @@ export async function prNarrativeSubStage(ctx: Ctx, deps: Deps, _overrides: Over
 function attachSharedUntrustedBlocks(ctx: Ctx, state: State): void {
   const promptDelimiters = untrustedDelimiters(
     [
+      ctx.prTitle ?? "",
       repoContextUntrustedText(state.repoContext),
       ciArtifactUntrustedText(state.ciArtifact),
       narrativeUntrustedText(state.prNarrative),

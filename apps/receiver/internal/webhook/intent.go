@@ -63,6 +63,11 @@ type ReviewIntent struct {
 	PreviousHeadSHA string `json:"previous_head_sha,omitempty"`
 	// BaseRef is the branch the review is against.
 	BaseRef string `json:"base_ref"`
+	// PRTitle and PRBody carry the pull request's title and description
+	// from the webhook payload or GitHub fetch, capped before reaching
+	// the Job spec (#1362). Empty when unavailable.
+	PRTitle string `json:"pr_title,omitempty"`
+	PRBody  string `json:"pr_body,omitempty"`
 	// Profile is the runner profile's name (BOOP-538). It is also
 	// the facet the run identity hashes (BOOP-522), so one axis says
 	// both what runs and what the run is called.
