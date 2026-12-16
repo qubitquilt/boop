@@ -148,34 +148,14 @@ func resolveStackPlan(repoFullName, defaultBranch, baseRef, reviewedAuthor strin
 		}
 
 		rung := matches[0]
-		if repoFullName == "" {
+		if reason := validateStackRung(repoFullName, rung, len(chain)); reason != StackPlanReasonNone {
 			return StackPlan{
 				Status: StackPlanUnresolved,
-				Reason: StackPlanReasonMissingRepoFullName,
-			}
-		}
-		if rung.HeadRepoFullName == "" || !strings.EqualFold(rung.HeadRepoFullName, repoFullName) {
-			return StackPlan{
-				Status: StackPlanUnresolved,
-				Reason: StackPlanReasonForkHead,
-			}
-		}
-
-		if len(chain) >= maxStackDepth {
-			return StackPlan{
-				Status: StackPlanUnresolved,
-				Reason: StackPlanReasonDepthCapExceeded,
+				Reason: reason,
 			}
 		}
 
 		chain = append(chain, rung)
-
-		if rung.BaseRef == "" {
-			return StackPlan{
-				Status: StackPlanUnresolved,
-				Reason: StackPlanReasonBrokenChain,
-			}
-		}
 		if rung.BaseRef == defaultBranch {
 			break
 		}
@@ -207,6 +187,25 @@ func resolveStackPlan(repoFullName, defaultBranch, baseRef, reviewedAuthor strin
 		Rungs:  rungs,
 		Bottom: &bottomCopy,
 	}
+}
+
+// validateStackRung validates a single matched rung in explicit
+// precedence order: repo full name presence, same-repo (non-fork) head,
+// depth cap, and non-empty base ref.
+func validateStackRung(repoFullName string, rung StackPR, chainLen int) StackPlanReason {
+	if repoFullName == "" {
+		return StackPlanReasonMissingRepoFullName
+	}
+	if rung.HeadRepoFullName == "" || !strings.EqualFold(rung.HeadRepoFullName, repoFullName) {
+		return StackPlanReasonForkHead
+	}
+	if chainLen >= maxStackDepth {
+		return StackPlanReasonDepthCapExceeded
+	}
+	if rung.BaseRef == "" {
+		return StackPlanReasonBrokenChain
+	}
+	return StackPlanReasonNone
 }
 
 // admitStackBottom checks whether the bottom PR's declared intent may

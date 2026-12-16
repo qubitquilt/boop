@@ -346,6 +346,52 @@ func TestResolveStackPlan(t *testing.T) {
 			wantReason: StackPlanReasonMissingDefaultBranch,
 		},
 		{
+			name:           "unset state (empty string) is treated as open",
+			repoFullName:   repo,
+			defaultBranch:  defaultBranch,
+			baseRef:        "feat/unset-state",
+			reviewedAuthor: "alice",
+			prs: []StackPR{
+				{
+					Number:            11,
+					State:             "",
+					HeadRef:           "feat/unset-state",
+					HeadSHA:           "sha-unset-state",
+					HeadRepoFullName:  repo,
+					BaseRef:           "main",
+					AuthorLogin:       "alice",
+					AuthorAssociation: "MEMBER",
+				},
+			},
+			wantStatus:    StackPlanResolved,
+			wantReason:    StackPlanReasonNone,
+			wantRungs:     []int{11},
+			wantBottomNum: 11,
+		},
+		{
+			name:           "mixed-case Open state is treated as open",
+			repoFullName:   repo,
+			defaultBranch:  defaultBranch,
+			baseRef:        "feat/mixed-state",
+			reviewedAuthor: "alice",
+			prs: []StackPR{
+				{
+					Number:            12,
+					State:             "Open",
+					HeadRef:           "feat/mixed-state",
+					HeadSHA:           "sha-mixed-state",
+					HeadRepoFullName:  repo,
+					BaseRef:           "main",
+					AuthorLogin:       "alice",
+					AuthorAssociation: "MEMBER",
+				},
+			},
+			wantStatus:    StackPlanResolved,
+			wantReason:    StackPlanReasonNone,
+			wantRungs:     []int{12},
+			wantBottomNum: 12,
+		},
+		{
 			name:           "empty repoFullName fails closed when a rung matches",
 			repoFullName:   "",
 			defaultBranch:  defaultBranch,
@@ -379,9 +425,27 @@ func TestResolveStackPlan(t *testing.T) {
 				return
 			}
 
+			prByNum := make(map[int]StackPR, len(tc.prs))
+			for _, pr := range tc.prs {
+				prByNum[pr.Number] = pr
+			}
+
 			var gotNums []int
 			for _, r := range got.Rungs {
 				gotNums = append(gotNums, r.Number)
+				src, ok := prByNum[r.Number]
+				if !ok {
+					t.Fatalf("resolved rung #%d not found in input prs", r.Number)
+				}
+				if r.HeadRef != src.HeadRef {
+					t.Fatalf("rung #%d HeadRef = %q, want %q", r.Number, r.HeadRef, src.HeadRef)
+				}
+				if r.HeadSHA == "" || r.HeadSHA != src.HeadSHA {
+					t.Fatalf("rung #%d HeadSHA = %q, want %q", r.Number, r.HeadSHA, src.HeadSHA)
+				}
+				if r.BaseRef != src.BaseRef {
+					t.Fatalf("rung #%d BaseRef = %q, want %q", r.Number, r.BaseRef, src.BaseRef)
+				}
 			}
 			if !reflect.DeepEqual(gotNums, tc.wantRungs) {
 				t.Fatalf("rung numbers = %v, want %v", gotNums, tc.wantRungs)
