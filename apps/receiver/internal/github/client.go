@@ -77,12 +77,13 @@ func (c *Client) installationClient(ctx context.Context) (*github.Client, error)
 // populated only by the single-PR GET, which is the only call this
 // client makes.
 type PullRequest struct {
-	Number  int
-	HeadSHA string
-	BaseRef string
-	Title   string
-	State   string // "open" | "closed" from the REST payload
-	Merged  bool
+	Number        int
+	HeadSHA       string
+	BaseRef       string
+	DefaultBranch string // base.repo.default_branch when present
+	Title         string
+	State         string // "open" | "closed" from the REST payload
+	Merged        bool
 
 	AuthorLogin        string
 	AuthorUserID       int64
@@ -119,12 +120,13 @@ func (c *Client) FetchPullRequest(ctx context.Context, owner, repo string, numbe
 		return nil, fmt.Errorf("pull request missing head/base fields")
 	}
 	out := &PullRequest{
-		Number:  pr.GetNumber(),
-		HeadSHA: pr.GetHead().GetSHA(),
-		BaseRef: pr.GetBase().GetRef(),
-		Title:   pr.GetTitle(),
-		State:   pr.GetState(),
-		Merged:  pr.GetMerged(),
+		Number:        pr.GetNumber(),
+		HeadSHA:       pr.GetHead().GetSHA(),
+		BaseRef:       pr.GetBase().GetRef(),
+		DefaultBranch: pr.GetBase().GetRepo().GetDefaultBranch(),
+		Title:         pr.GetTitle(),
+		State:         pr.GetState(),
+		Merged:        pr.GetMerged(),
 
 		AuthorLogin:       pr.GetUser().GetLogin(),
 		AuthorUserID:      pr.GetUser().GetID(),
@@ -158,6 +160,71 @@ func (c *Client) FetchPullRequest(ctx context.Context, owner, repo string, numbe
 		out.UpdatedAt = &t
 	}
 	return out, nil
+}
+
+// maxOpenPRListPages bounds pagination for ListOpenPullRequests so a
+// repository with thousands of open PRs cannot stall webhook delivery.
+// Hitting the cap returns an error so stack resolution fails closed
+// rather than walking an incomplete PR list.
+const maxOpenPRListPages = 5
+
+// OpenPullRequest is the projection of an open pull request that
+// stack-plan resolution (#1364) consumes.
+type OpenPullRequest struct {
+	Number            int
+	State             string
+	HeadRef           string
+	HeadSHA           string
+	HeadRepoFullName  string
+	BaseRef           string
+	AuthorLogin       string
+	AuthorAssociation string
+	Title             string
+	Body              string
+}
+
+// ListOpenPullRequests lists open pull requests in owner/repo,
+// projecting the fields needed to resolve a stacked PR chain (#1364).
+func (c *Client) ListOpenPullRequests(ctx context.Context, owner, repo string) ([]OpenPullRequest, error) {
+	ctx, cancel := context.WithTimeout(ctx, githubCallTimeout)
+	defer cancel()
+	client, err := c.installationClient(ctx)
+	if err != nil {
+		return nil, err
+	}
+	opts := &github.PullRequestListOptions{
+		State:       "open",
+		ListOptions: github.ListOptions{PerPage: 100},
+	}
+	var out []OpenPullRequest
+	for page := 0; page < maxOpenPRListPages; page++ {
+		prs, resp, err := client.PullRequests.List(ctx, owner, repo, opts)
+		if err != nil {
+			return nil, fmt.Errorf("list open pull requests: %w", err)
+		}
+		for _, pr := range prs {
+			if pr == nil {
+				continue
+			}
+			out = append(out, OpenPullRequest{
+				Number:            pr.GetNumber(),
+				State:             pr.GetState(),
+				HeadRef:           pr.GetHead().GetRef(),
+				HeadSHA:           pr.GetHead().GetSHA(),
+				HeadRepoFullName:  pr.GetHead().GetRepo().GetFullName(),
+				BaseRef:           pr.GetBase().GetRef(),
+				AuthorLogin:       pr.GetUser().GetLogin(),
+				AuthorAssociation: pr.GetAuthorAssociation(),
+				Title:             pr.GetTitle(),
+				Body:              pr.GetBody(),
+			})
+		}
+		if resp == nil || resp.NextPage == 0 {
+			return out, nil
+		}
+		opts.Page = resp.NextPage
+	}
+	return nil, fmt.Errorf("list open pull requests: exceeded %d-page cap", maxOpenPRListPages)
 }
 
 // CommitMeta is the slice of a commit the auto-fix carve-out needs

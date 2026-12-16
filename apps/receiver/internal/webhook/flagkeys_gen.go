@@ -21,4 +21,5 @@ var runnerFeatureFlagKeys = []string{
 	"language_rules",
 	"verification",
 	"obligations",
+	"stack_plan",
 }

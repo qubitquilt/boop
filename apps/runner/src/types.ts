@@ -954,6 +954,13 @@ export type Ctx = {
   // BOOP-307: the configured CI artifact, rendered behind untrusted
   // markers. Empty when no artifact is configured or readable.
   ciArtifactBlock?: string;
+  // #1364: parsed BOOP_STACK_PLAN_JSON from loadConfig (null for
+  // default-branch or non-stack PRs).
+  stackPlan?: import("./lib/stack_plan.ts").StackPlan | null;
+  // #1364: resolved stack plan rendered behind the prompt's shared
+  // untrusted marker pair by attachSharedUntrustedBlocks. Empty when
+  // the stack_plan flag is off or the stack plan is not resolved.
+  stackPlanBlock?: string;
   // BOOP-305: the per-language rule bindings for this run, one per
   // rule file that won at least one selected path. Set by the rules
   // sub-stage; read by the experts, which merge the matching

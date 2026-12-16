@@ -1502,6 +1502,7 @@ func (h *Handler) handlePullRequest(ctx context.Context, w http.ResponseWriter, 
 		triggeredBy = autoFixTriggerCopy
 		triggeredByUserID = 0
 	}
+	stackPlanJSON := h.resolveStackPlanJSON(ctx, client, tenantID, pr.Owner, pr.Repo, pr.DefaultBranch, pr.BaseRef, pr.AuthorLogin)
 	h.submitJob(ctx, w, submitJobArgs{
 		delivery:          delivery,
 		owner:             pr.Owner,
@@ -1512,6 +1513,7 @@ func (h *Handler) handlePullRequest(ctx context.Context, w http.ResponseWriter, 
 		previousHeadSHA:   previousHeadSHA,
 		prTitle:           pr.Title,
 		prBody:            pr.Body,
+		stackPlanJSON:     stackPlanJSON,
 		reason:            fmt.Sprintf("pull_request.%s", pr.Action),
 		triggeredBy:       triggeredBy,
 		triggeredByUserID: triggeredByUserID,
@@ -1723,6 +1725,11 @@ func (h *Handler) handleIssueComment(ctx context.Context, w http.ResponseWriter,
 	// comment branch previously dropped it, so comment-triggered
 	// reviews on a foreign/legacy installation left the PR
 	// untracked for the slug tenant).
+	defaultBranch := pr.DefaultBranch
+	if defaultBranch == "" {
+		defaultBranch = ic.DefaultBranch
+	}
+	stackPlanJSON := h.resolveStackPlanJSON(ctx, client, tenantID, ic.Owner, ic.Repo, defaultBranch, pr.BaseRef, pr.AuthorLogin)
 	jobCreated, submitErr := h.submitJob(ctx, w, submitJobArgs{
 		delivery:          delivery,
 		owner:             ic.Owner,
@@ -1733,6 +1740,7 @@ func (h *Handler) handleIssueComment(ctx context.Context, w http.ResponseWriter,
 		previousHeadSHA:   previousHeadSHA,
 		prTitle:           pr.Title,
 		prBody:            pr.Body,
+		stackPlanJSON:     stackPlanJSON,
 		reason:            fmt.Sprintf("issue_comment.by=%s", ic.SenderLogin),
 		reactionCommentID: ic.CommentID,
 		triggeredBy:       ic.SenderLogin,
@@ -2177,6 +2185,7 @@ type submitJobArgs struct {
 	previousHeadSHA   string
 	prTitle           string
 	prBody            string
+	stackPlanJSON     string
 	reason            string
 	reactionCommentID int64
 	statusCommentID   int64
@@ -2255,6 +2264,7 @@ type templateVars struct {
 	PreviousHeadSHA   string // head SHA of the most recent prior Boop summary; empty on first review
 	PRTitle           string // #1362: pull request title; capped before landing on the Job spec
 	PRBody            string // #1362: pull request description; capped before landing on the Job spec
+	StackPlanJSON     string // #1364: capped BOOP_STACK_PLAN_JSON stamp; empty for default-branch / non-stack PRs
 	Image             string
 	StatusCommentID   string // GitHub comment id for live status updates (empty if none)
 	ReactionCommentID string // GitHub comment id that received the trigger reaction (empty if none)
@@ -2483,7 +2493,8 @@ type prMeta struct {
 	Repo    string
 	Number  int
 	HeadSHA string
-	BaseRef string
+	BaseRef       string
+	DefaultBranch string // repository.default_branch when present in the webhook payload
 	// BOOP-29: the fields the prs upsert needs.
 	// BaseSHA is the base branch's SHA (distinct from
 	// BaseRef, the branch name). AuthorLogin / AuthorUserID
@@ -2567,6 +2578,7 @@ func parsePullRequest(body []byte) (prMeta, error) {
 	out.Number = pr.GetNumber()
 	out.HeadSHA = *pr.PullRequest.Head.SHA
 	out.BaseRef = *pr.PullRequest.Base.Ref
+	out.DefaultBranch = pr.Repo.GetDefaultBranch()
 	// BOOP-29: the prs projection. All optional —
 	// a payload missing them still tracks, with the column
 	// blank until the next event supplies it.
@@ -2612,6 +2624,7 @@ type issueCommentMeta struct {
 	Action              string
 	Owner               string
 	Repo                string
+	DefaultBranch       string
 	IssueNumber         int
 	IssuePullRequestURL string // non-empty => this is a PR comment, not a plain issue
 	CommentID           int64
@@ -2636,6 +2649,7 @@ func parseIssueComment(body []byte) (issueCommentMeta, error) {
 	out.Action = *ic.Action
 	out.Owner = *ic.Repo.Owner.Login
 	out.Repo = *ic.Repo.Name
+	out.DefaultBranch = ic.Repo.GetDefaultBranch()
 	out.IssueNumber = ic.Issue.GetNumber()
 	if ic.Issue.PullRequestLinks != nil {
 		out.IssuePullRequestURL = ic.Issue.PullRequestLinks.GetURL()

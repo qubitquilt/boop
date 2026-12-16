@@ -140,6 +140,12 @@ export const FLAG_VERIFICATION = "verification";
 // becomes a finding. Flag off → the sub-stage logs one skip line
 // and the pipeline is byte-identical to pre-BOOP-319 runs.
 export const FLAG_OBLIGATIONS = "obligations";
+// #1364: stacked-PR plan prompt injection. Flag on → when
+// BOOP_STACK_PLAN_JSON is resolved, the runner renders the rung chain
+// and bottom PR intent inside the prompt's shared untrusted marker
+// pair (and surfaces unresolved status + reason in the review's DATA
+// section). Flag off → prompts are byte-identical to today's.
+export const FLAG_STACK_PLAN = "stack_plan";
 
 /** Every key the runner reads. Add new flags here. */
 export const RUNNER_FEATURE_FLAG_KEYS: readonly string[] = [
@@ -156,4 +162,5 @@ export const RUNNER_FEATURE_FLAG_KEYS: readonly string[] = [
   FLAG_LANGUAGE_RULES,
   FLAG_VERIFICATION,
   FLAG_OBLIGATIONS,
+  FLAG_STACK_PLAN,
 ];

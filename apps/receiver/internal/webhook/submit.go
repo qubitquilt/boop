@@ -213,6 +213,7 @@ func (h *Handler) resolveIntentFromDelivery(ctx context.Context, args submitJobA
 		BaseRef:         args.baseRef,
 		PRTitle:         capUTF8Bytes(args.prTitle, maxPRTitleBytes),
 		PRBody:          capUTF8Bytes(args.prBody, maxPRBodyBytes),
+		StackPlanJSON:   args.stackPlanJSON,
 		// The profile is the facet (BOOP-522): one axis, so a
 		// Job's name and its run's profile agree by construction.
 		Profile: runProfile,
@@ -610,6 +611,7 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 		PreviousHeadSHA:   intent.PreviousHeadSHA,
 		PRTitle:           intent.PRTitle,
 		PRBody:            intent.PRBody,
+		StackPlanJSON:     intent.StackPlanJSON,
 		Image:             image,
 		StatusCommentID:   strconv.FormatInt(intent.StatusCommentID, 10),
 		ReactionCommentID: strconv.FormatInt(intent.ReactionCommentID, 10),

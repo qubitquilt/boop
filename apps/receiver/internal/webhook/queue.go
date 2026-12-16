@@ -237,6 +237,7 @@ func (h *Handler) drainQueuedReviewForRepo(ctx context.Context, job *batchv1.Job
 		// The review number is not computed here. The submit path
 		// resolves it from the coordinate, so the queued dispatch and
 		// the webhook path agree on one number.
+		stackPlanJSON := h.resolveStackPlanJSON(ctx, client, p.TenantID, owner, repo, current.DefaultBranch, base, current.AuthorLogin)
 		res, err := h.submitJobCore(ctx, submitJobArgs{
 			delivery:         fmt.Sprintf("queued-%s-%d", p.HeadSHA, p.PRNumber),
 			owner:            owner,
@@ -246,6 +247,7 @@ func (h *Handler) drainQueuedReviewForRepo(ctx context.Context, job *batchv1.Job
 			baseRef:          base,
 			prTitle:          current.Title,
 			prBody:           current.Body,
+			stackPlanJSON:    stackPlanJSON,
 			reason:           "pull_request.queued",
 			triggeredBy:      "BoopPr (queued)",
 			installationID:   p.InstallationID,

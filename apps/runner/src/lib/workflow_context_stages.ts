@@ -65,10 +65,15 @@ import {
 } from "./bundle_assignment.ts";
 import { eligibleBundleCount } from "./experts/registry.ts";
 import {
+  renderStackPlanBlock,
+  stackPlanUntrustedText,
+} from "./stack_plan.ts";
+import {
   FLAG_CODE_GRAPH,
   FLAG_LANGUAGE_RULES,
   FLAG_LEARNINGS,
   FLAG_OBLIGATIONS,
+  FLAG_STACK_PLAN,
   isEnabled,
 } from "./flags.ts";
 import type {
@@ -665,17 +670,25 @@ export async function prNarrativeSubStage(ctx: Ctx, deps: Deps, _overrides: Over
  * line added to one of them lands in the scan beside it, not here.
  */
 function attachSharedUntrustedBlocks(ctx: Ctx, state: State): void {
-  const promptDelimiters = untrustedDelimiters(
-    [
-      ctx.prTitle ?? "",
-      repoContextUntrustedText(state.repoContext),
-      ciArtifactUntrustedText(state.ciArtifact),
-      narrativeUntrustedText(state.prNarrative),
-    ].join("\n"),
-  );
+  const stackPlanActive =
+    isEnabled(ctx.featureFlags ?? {}, FLAG_STACK_PLAN) &&
+    ctx.stackPlan?.status === "resolved"
+      ? ctx.stackPlan
+      : null;
+  const untrustedInputs = [
+    ctx.prTitle ?? "",
+    repoContextUntrustedText(state.repoContext),
+    ciArtifactUntrustedText(state.ciArtifact),
+    narrativeUntrustedText(state.prNarrative),
+  ];
+  if (stackPlanActive) {
+    untrustedInputs.push(stackPlanUntrustedText(stackPlanActive));
+  }
+  const promptDelimiters = untrustedDelimiters(untrustedInputs.join("\n"));
   ctx.repoContextBlock = renderRepoContextBlock(state.repoContext, promptDelimiters);
   ctx.ciArtifactBlock = renderCiArtifactBlock(state.ciArtifact, promptDelimiters);
   ctx.prNarrativeBlock = renderNarrativeBlock(state.prNarrative, promptDelimiters);
+  ctx.stackPlanBlock = renderStackPlanBlock(stackPlanActive, promptDelimiters);
 }
 
 export async function walkthroughSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
