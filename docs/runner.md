@@ -3920,6 +3920,17 @@ structured log regardless of terminal mode, capped at 10 MiB
 (`RUN_LOG_MAX_BYTES`): a longer run keeps the tail and prepends one
 marker line that counts the dropped lines.
 
+The artifact's `telemetry.json` carries `orchestrator`, `perLens`,
+`decisions` (the decision-call rows), and `totals`: lenses plus
+decisions plus orchestrator. The panel's Usage row and the run index
+row show the same sum. `runLog` holds the sum of the `completion`
+lines from the local bundle's in-memory run log (which `run.jsonl`
+writes untruncated; the `RUN_LOG_MAX_BYTES` cap applies only to
+`buildRunLogEnvelope` on the receiver upload path). When `runLog`'s
+input or output tokens exceed `totals` (tokens only, not `costUsd`,
+to avoid float-sum drift), an `excludes` line says the totals leave
+out logged calls that no ledger row carries.
+
 Ctrl+K opens the local command palette; a macOS terminal that delivers
 the meta modifier also accepts Cmd+K. It can set
 the model or clone mode, show the resolved configuration, or queue a

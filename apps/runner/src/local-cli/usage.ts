@@ -32,3 +32,26 @@ export function summarizeUsage(groups: {
     { costUsd: 0, inputTokens: 0, outputTokens: 0 },
   );
 }
+
+// The run log's own view of spend: every "completion" line carries one
+// model call's tokens and cost. The artifact compares this with the
+// ledger so a call that no ledger row covers is named, not hidden.
+export function sumRunLogUsage(
+  lines: readonly string[],
+): UsageTotals & { calls: number } {
+  const totals = { calls: 0, costUsd: 0, inputTokens: 0, outputTokens: 0 };
+  for (const line of lines) {
+    let row: Record<string, unknown>;
+    try {
+      row = JSON.parse(line) as Record<string, unknown>;
+    } catch {
+      continue;
+    }
+    if (row.msg !== "completion" || row.stage !== "opencode") continue;
+    totals.calls += 1;
+    totals.costUsd += Number(row.costUsd) || 0;
+    totals.inputTokens += Number(row.inputTokens) || 0;
+    totals.outputTokens += Number(row.outputTokens) || 0;
+  }
+  return totals;
+}
