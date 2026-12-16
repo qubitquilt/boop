@@ -2887,6 +2887,17 @@ export type LogFn = (
   extra?: Record<string, unknown>,
 ) => void;
 
+export type FileHandleLike = {
+  stat: () => Promise<{ size: number; mtimeMs?: number }>;
+  read: (
+    buffer: Buffer,
+    offset: number,
+    length: number,
+    position: number,
+  ) => Promise<{ bytesRead: number }>;
+  close: () => Promise<void>;
+};
+
 export type FsLike = {
   readFile: (path: string, encoding?: string) => Promise<string | Buffer>;
   writeFile: (path: string, body: string, opts?: { mode?: number }) => Promise<void>;
@@ -2909,6 +2920,11 @@ export type FsLike = {
   // layer keeps working; a caller without it gets an empty catalog,
   // which leaves the layer inert.
   readdir?: (path: string) => Promise<string[]>;
+  // #1353: open a file handle for ranged reads so `read_file` serves
+  // one page without reading the whole file into memory. Production
+  // wires `node:fs/promises.open`; test doubles that omit it fall
+  // back to `readFile`.
+  open?: (path: string, flags?: string | number) => Promise<FileHandleLike>;
 };
 
 export type ExecFileLike = (

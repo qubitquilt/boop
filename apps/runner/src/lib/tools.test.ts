@@ -310,14 +310,46 @@ function makeRepoDirDeps(repoDir = "/work/repo") {
   return { paths: { repoDir } };
 }
 
-function makeFsFake(files) {
+function makeFsFake(files, stats) {
+  const open = async (p, _flags) => {
+    if (!(p in files)) {
+      throw Object.assign(new Error(`ENOENT: ${p}`), { code: "ENOENT" });
+    }
+    const raw = files[p];
+    const buf = Buffer.isBuffer(raw) ? raw : Buffer.from(String(raw), "utf8");
+    let closed = false;
+    if (stats) stats.opens += 1;
+    return {
+      stat: async () => ({ size: buf.length, mtimeMs: 1 }),
+      read: async (target, offset, length, position) => {
+        if (closed) throw new Error("file handle already closed");
+        const start = Math.max(0, position);
+        const end = Math.min(buf.length, start + Math.max(0, length));
+        const bytesRead = Math.max(0, end - start);
+        if (bytesRead > 0) {
+          buf.copy(target, offset, start, end);
+        }
+        if (stats) {
+          stats.readCalls += 1;
+          stats.bytesRead += bytesRead;
+        }
+        return { bytesRead };
+      },
+      close: async () => {
+        closed = true;
+        if (stats) stats.closes += 1;
+      },
+    };
+  };
   return {
     readFile: async (p, _enc) => {
       if (!(p in files)) {
         throw Object.assign(new Error(`ENOENT: ${p}`), { code: "ENOENT" });
       }
+      if (stats) stats.readFileCalls += 1;
       return files[p];
     },
+    open,
   };
 }
 
@@ -726,15 +758,253 @@ test("read_file clamps a limit above the cap", async () => {
 });
 
 test("read_file at an offset past the end returns nothing", async () => {
-  const fs = makeFsFake({ "/work/repo/src/foo.ts": "short" });
+  const stats = { opens: 0, closes: 0, readCalls: 0, bytesRead: 0, readFileCalls: 0 };
+  const fs = makeFsFake({ "/work/repo/src/foo.ts": "short" }, stats);
   const tools = buildTools({ fs });
   const out = await findTool(tools, "read_file").execute({
     path: "src/foo.ts",
     offset: 9999,
   });
   assert.equal(out.content, "");
+  assert.equal(out.offset, 5);
   assert.equal(out.truncated, false);
   assert.equal(out.nextOffset, null);
+  assert.equal(stats.closes, stats.opens, "file handle is closed");
+
+  // Multibyte past-EOF returns the character length (not byte size).
+  const utf8Text = "ééé"; // 3 chars, 6 UTF-8 bytes
+  const utf8Fs = makeFsFake({ "/work/repo/src/utf8.ts": utf8Text });
+  const utf8Tools = buildTools({ fs: utf8Fs });
+  const utf8Out = await findTool(utf8Tools, "read_file").execute({
+    path: "src/utf8.ts",
+    offset: 9999,
+  });
+  assert.equal(utf8Out.content, "");
+  assert.equal(utf8Out.offset, utf8Text.length, "offset is clamped to character count, not bytes");
+  assert.equal(utf8Out.truncated, false);
+  assert.equal(utf8Out.nextOffset, null);
+
+  // Large file (> 64 KB) past EOF short-circuits with zero bytes read.
+  const bigStats = { opens: 0, closes: 0, readCalls: 0, bytesRead: 0, readFileCalls: 0 };
+  const bigFs = makeFsFake({ "/work/repo/src/huge.ts": "a".repeat(100_000) }, bigStats);
+  const bigTools = buildTools({ fs: bigFs });
+  const bigOut = await findTool(bigTools, "read_file").execute({
+    path: "src/huge.ts",
+    offset: 200_000,
+  });
+  assert.equal(bigOut.content, "");
+  assert.equal(bigOut.truncated, false);
+  assert.equal(bigOut.nextOffset, null);
+  assert.equal(bigStats.bytesRead, 0, "large file past EOF reads zero bytes");
+});
+
+test("read_file serves a page with bounded bytes instead of reading the whole file (#1353)", async () => {
+  // A 2 MB file walked in 20,000-character pages used to pay 100 full
+  // reads (~200 MB). With ranged reads, every page call reads only the
+  // window it returns, and the k-th page's cost does not grow with the
+  // file's size.
+  const pageSize = READ_FILE_CAP_BYTES;
+  const totalPages = 10;
+  const content = Array.from({ length: totalPages }, (_, i) =>
+    String(i).repeat(pageSize),
+  ).join("");
+  const stats = { opens: 0, closes: 0, readCalls: 0, bytesRead: 0, readFileCalls: 0 };
+  const fs = makeFsFake({ "/work/repo/src/big.ts": content }, stats);
+  const tools = buildTools({ fs });
+  const read = findTool(tools, "read_file");
+
+  let offset = 0;
+  let assembled = "";
+  const perPageBytes = [];
+  while (true) {
+    const before = stats.bytesRead;
+    const out = await read.execute({ path: "src/big.ts", offset, limit: pageSize });
+    perPageBytes.push(stats.bytesRead - before);
+    assembled += out.content;
+    if (out.nextOffset === null) break;
+    offset = out.nextOffset;
+  }
+
+  assert.equal(assembled, content, "paged walk reproduces the exact file");
+  assert.equal(stats.readFileCalls, 0, "ranged path never falls back to whole-file readFile");
+  assert.equal(stats.closes, stats.opens, "every opened handle is closed");
+  assert.equal(perPageBytes.length, totalPages);
+  for (let i = 0; i < perPageBytes.length; i++) {
+    assert.ok(
+      perPageBytes[i] <= pageSize + 4,
+      `page ${i} read ${perPageBytes[i]} bytes, expected <= ${pageSize + 4}`,
+    );
+  }
+  // Cost of the last page does not grow with k or file size.
+  assert.ok(
+    perPageBytes[totalPages - 1] <= perPageBytes[0],
+    `last page (${perPageBytes[totalPages - 1]}) should not exceed first page (${perPageBytes[0]})`,
+  );
+});
+
+test("read_file preserves character offsets and boundaries across multibyte UTF-8 (#1353)", async () => {
+  // Mix 1-byte ASCII, 2-byte accented, 3-byte CJK, and 4-byte emoji
+  // (UTF-16 surrogate pairs, length 2 each) so page boundaries fall on
+  // multibyte sequences and surrogate pairs.
+  const text = "aéb中😀céd界🚀ef";
+  const stats = { opens: 0, closes: 0, readCalls: 0, bytesRead: 0, readFileCalls: 0 };
+  const coverage = { readFiles: new Set(), openedFiles: new Set(), readAll: false };
+  const tools = buildAgentTools(
+    { diffRange: "main...abc" },
+    {
+      paths: { repoDir: "/work/repo" },
+      execFile: makeExecFileFake().fn,
+      fs: makeFsFake({ "/work/repo/src/utf8.ts": text }, stats),
+      readCoverage: coverage,
+      caps: { readFile: { capBytes: 4 } },
+    },
+  );
+  const read = findTool(tools, "read_file");
+
+  let offset = 0;
+  let assembled = "";
+  let pages = 0;
+  while (true) {
+    const out = await read.execute({ path: "src/utf8.ts", offset, limit: 4 });
+    assert.equal(out.offset, offset, `page ${pages} offset matches requested character offset`);
+    // Never emit an unpaired UTF-16 surrogate or U+FFFD from a split byte sequence.
+    assert.ok(!out.content.includes("\uFFFD"), `page ${pages} must not split a UTF-8 sequence`);
+    assert.equal(
+      out.content.isWellFormed(),
+      true,
+      `page ${pages} must not split a UTF-16 surrogate pair`,
+    );
+    assert.equal(
+      out.content,
+      text.slice(out.offset, out.offset + out.content.length),
+      `page ${pages} matches JS character slice`,
+    );
+    assembled += out.content;
+    pages += 1;
+    if (out.nextOffset === null) {
+      assert.equal(out.truncated, false);
+      break;
+    }
+    assert.equal(out.truncated, true);
+    assert.equal(out.nextOffset, out.offset + out.content.length);
+    offset = out.nextOffset;
+    assert.ok(pages <= 20, "paging must terminate");
+  }
+
+  assert.equal(assembled, text);
+  assert.deepEqual(
+    [...coverage.readFiles],
+    ["src/utf8.ts"],
+    "walking all pages of a multibyte file grants read coverage",
+  );
+  assert.equal(stats.closes, stats.opens);
+});
+
+test("read_file still works when fs omits open (readFile fallback) (#1353)", async () => {
+  const fs = {
+    readFile: async (p) => {
+      if (p === "/work/repo/src/fallback.ts") return "0123456789";
+      throw Object.assign(new Error(`ENOENT: ${p}`), { code: "ENOENT" });
+    },
+  };
+  const tools = buildTools({ fs });
+  const out = await findTool(tools, "read_file").execute({
+    path: "src/fallback.ts",
+    offset: 2,
+    limit: 4,
+  });
+  assert.equal(out.content, "2345");
+  assert.equal(out.offset, 2);
+  assert.equal(out.nextOffset, 6);
+  assert.equal(out.truncated, true);
+});
+
+test("read_file closes the file handle when handle.read throws (#1353)", async () => {
+  let closed = false;
+  const fs = {
+    readFile: async () => "unused",
+    open: async () => ({
+      stat: async () => ({ size: 100, mtimeMs: 1 }),
+      read: async () => {
+        throw new Error("EIO: disk read error");
+      },
+      close: async () => {
+        closed = true;
+      },
+    }),
+  };
+  const tools = buildTools({ fs });
+  await assert.rejects(
+    () => findTool(tools, "read_file").execute({ path: "src/broken.ts" }),
+    /EIO/,
+  );
+  assert.equal(closed, true, "handle must be closed even on read error");
+});
+
+test("read_file preserves the primary read error when handle.close also rejects (#1353)", async () => {
+  const closeErr = new Error("EBADF: bad file descriptor");
+  const fs = {
+    readFile: async () => "unused",
+    open: async () => ({
+      stat: async () => ({ size: 100, mtimeMs: 1 }),
+      read: async () => {
+        throw new Error("EIO: disk read error");
+      },
+      close: async () => {
+        throw closeErr;
+      },
+    }),
+  };
+  const tools = buildTools({ fs });
+  await assert.rejects(
+    () => findTool(tools, "read_file").execute({ path: "src/broken.ts" }),
+    (err) => {
+      assert.match(err.message, /EIO/);
+      assert.equal(err.closeError, closeErr, "close error is attached alongside primary error");
+      return true;
+    },
+  );
+});
+
+test("read_file invalidates cached offset checkpoints when a file changes (#1353)", async () => {
+  // Rewrite a file between paged reads — first with a different size, then
+  // with the same byte size but a newer mtime — and verify stale checkpoints
+  // never produce wrong offsets.
+  let current = Buffer.from("ééééABCD", "utf8"); // 4x2-byte + 4x1-byte = 12 bytes
+  let mtimeMs = 1;
+  const fs = {
+    readFile: async () => current.toString("utf8"),
+    open: async () => ({
+      stat: async () => ({ size: current.length, mtimeMs }),
+      read: async (target, offset, length, position) => {
+        const start = Math.max(0, position);
+        const end = Math.min(current.length, start + Math.max(0, length));
+        const bytesRead = Math.max(0, end - start);
+        if (bytesRead > 0) current.copy(target, offset, start, end);
+        return { bytesRead };
+      },
+      close: async () => {},
+    }),
+  };
+  const tools = buildTools({ fs });
+  const read = findTool(tools, "read_file");
+
+  // Populate checkpoint at charOffset 4 -> byteOffset 8.
+  const p1 = await read.execute({ path: "src/mut.ts", offset: 0, limit: 4 });
+  assert.equal(p1.content, "éééé");
+  assert.equal(p1.nextOffset, 4);
+
+  // Rewrite with different size (pure ASCII: charOffset 4 -> byteOffset 4).
+  current = Buffer.from("0123456789", "utf8");
+  mtimeMs = 2;
+  const afterResize = await read.execute({ path: "src/mut.ts", offset: 4, limit: 4 });
+  assert.equal(afterResize.content, "4567");
+
+  // Rewrite with the SAME byte size (10 bytes) but multibyte prefix + bumped mtime.
+  current = Buffer.from("éééWXYZ", "utf8"); // 3x2 + 4 = 10 bytes, charOffset 4 is 'X'
+  mtimeMs = 3;
+  const afterMtime = await read.execute({ path: "src/mut.ts", offset: 4, limit: 3 });
+  assert.equal(afterMtime.content, "XYZ");
 });
 
 test("read_file rejects path-traversal escapes", async () => {
@@ -2061,6 +2331,40 @@ test("a recording made before the paging counts as a whole-file read (BOOP-308)"
   );
   await findTool(tools, "read_file").execute({ path: "src/a.ts" });
   assert.deepEqual([...coverage.readFiles], ["src/a.ts"]);
+});
+
+test("replaying a multibyte ranged read_file grants coverage on the final page (#1353)", async () => {
+  // The ranged path records file byte size in totalBytes, which exceeds the
+  // character count on multibyte UTF-8 files. Replaying all pages through
+  // EOF must still grant full-file coverage.
+  const coverage = { readFiles: new Set(), openedFiles: new Set(), readAll: false };
+  const text = "ééééabcd"; // 8 chars, 12 bytes
+  const totalBytes = Buffer.byteLength(text, "utf8");
+  const pages = [
+    { path: "/work/repo/src/u.ts", content: "éééé", offset: 0, nextOffset: 4, truncated: true, totalBytes },
+    { path: "/work/repo/src/u.ts", content: "abcd", offset: 4, nextOffset: null, truncated: false, totalBytes },
+  ];
+  const replay = {
+    tool: async (_name, args) => {
+      const offset = args?.offset ?? 0;
+      return pages.find((p) => p.offset === offset) ?? pages[0];
+    },
+  };
+  const tools = buildAgentTools(
+    { diffRange: "main...abc" },
+    {
+      paths: { repoDir: "/work/repo" },
+      execFile: makeExecFileFake().fn,
+      fs: makeFsFake({}),
+      readCoverage: coverage,
+      replay,
+    },
+  );
+  const read = findTool(tools, "read_file");
+  await read.execute({ path: "src/u.ts" });
+  assert.deepEqual([...coverage.readFiles], [], "first page alone does not grant coverage");
+  await read.execute({ path: "src/u.ts", offset: 4 });
+  assert.deepEqual([...coverage.readFiles], ["src/u.ts"], "final page grants coverage despite totalBytes > totalChars");
 });
 
 // --- BOOP-300: the chunk-scoped diff ---------------------------------
