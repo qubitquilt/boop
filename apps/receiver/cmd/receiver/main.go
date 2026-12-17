@@ -291,6 +291,13 @@ func main() {
 		// default keeps OpenRouter; "opencode" switches the runner's
 		// embedded host to the OpenCode provider.
 		LLMProvider: getenv("BOOP_LLM_PROVIDER", "openrouter"),
+		// BOOP-551: "shared" (the default) checks out into the
+		// tenant PVC's shared directory and takes the per-repo
+		// Lease. "isolated" gives each review its own directory and
+		// borrows objects from a git cache on the PVC, so several
+		// reviews of one repository may run at once. An unknown
+		// value falls back to the shared mode.
+		RepoMode: webhook.ParseRepoMode(getenv("BOOP_REPO_MODE", webhook.RepoModeShared)),
 		// QUB-106: model id forwarded to every runner Job as
 		// OPENROUTER_MODEL. Sourced from the receiver's own
 		// env (typically set in the receiver Deployment
@@ -1253,6 +1260,12 @@ func main() {
 
 	go func() {
 		logger.Info("receiver starting", "port", cfg.Port)
+		// The boot line an operator reads to confirm how a review
+		// obtains its working tree. The mode decides whether the
+		// tenant PVC holds a shared working tree (and the review
+		// takes the per-repo Lease) or a git cache the review
+		// borrows objects from.
+		logger.Info("the review working tree mode is set", "mode", cfg.RepoMode)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logger.Error("server failed", "err", err)
 			stop()

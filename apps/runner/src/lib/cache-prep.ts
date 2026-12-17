@@ -143,6 +143,23 @@ export function parseCacheCapMb(env: Record<string, string | undefined>): number
 
 type FileEntry = { path: string; size: number; mtimeMs: number };
 
+/**
+ * BOOP-551: how recent an entry has to be for the prune to leave it
+ * alone.
+ *
+ * The toolchain caches are shared: every review of a repository
+ * mounts the same volume and writes the same cache homes. A prune
+ * that removed an entry another review had just written would pull
+ * the ground out from under that review's build — Go's build cache
+ * would recompute it, but npm, pip and cargo would re-download.
+ *
+ * Ten minutes is longer than a toolchain build takes and shorter
+ * than the interval between reviews, so the cap still comes back
+ * into range. The cap is a target, not a quota: a cache that stays
+ * over it because every entry is young is the correct outcome.
+ */
+const PRUNE_GRACE_MS = 10 * 60 * 1000;
+
 async function walkFiles(dir: string, fs: CacheFs, out: FileEntry[]): Promise<void> {
   let names: string[];
   try {
@@ -175,9 +192,14 @@ async function pruneCacheDir(
   await walkFiles(dir, fs, entries);
   let total = entries.reduce((sum, e) => sum + e.size, 0);
   const oldestFirst = [...entries].sort((a, b) => a.mtimeMs - b.mtimeMs);
+  const graceCutoff = Date.now() - PRUNE_GRACE_MS;
   let evicted = 0;
   for (const entry of oldestFirst) {
     if (total <= capBytes) break;
+    if (entry.mtimeMs > graceCutoff) {
+      // Another review wrote this recently; it may be reading it.
+      continue;
+    }
     try {
       await fs.rm(entry.path, { force: true });
     } catch {

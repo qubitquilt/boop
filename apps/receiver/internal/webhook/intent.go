@@ -126,6 +126,14 @@ type ReviewIntent struct {
 	// because a re-run is operator-initiated and may legitimately
 	// run while the review it re-runs is still going.
 	LeaseName string `json:"lease_name,omitempty"`
+	// Isolated marks the BOOP-551 mode: the review's checkout is
+	// its own directory and the tenant PVC holds a git cache the
+	// review borrows objects from, instead of a working tree every
+	// review of the repository shares.
+	Isolated bool `json:"isolated,omitempty"`
+	// StorageQuotaGB is the tenant's storage quota. It sizes the
+	// private work volume in the isolated mode.
+	StorageQuotaGB int `json:"storage_quota_gb,omitempty"`
 	// PVCName and PVCSubPath are the tenant's work volume
 	// (BOOP-15). Empty means the legacy EmptyDir work volume.
 	PVCName    string `json:"pvc_name,omitempty"`

@@ -90,8 +90,31 @@ describe("prepareToolchainCaches", () => {
     assert.ok(!files.has("/cache/mid.obj"));
   });
 
-  it("an under-cap dir is untouched (no evictions)", async () => {
+  // BOOP-551: the cache is shared, so a concurrent review may be
+  // reading an entry another review just wrote. The prune leaves
+  // recent entries alone.
+  it("the prune leaves an entry another review just wrote", async () => {
+    const now = Date.now();
     const files = new Map<string, { size: number; mtimeMs: number }>([
+      ["/cache/old.obj", { size: 6 * MB, mtimeMs: now - 60 * 60 * 1000 }],
+      ["/cache/fresh.obj", { size: 6 * MB, mtimeMs: now - 60 * 1000 }],
+      ["/cache/newer.obj", { size: 6 * MB, mtimeMs: now - 30 * 1000 }],
+    ]);
+    const { fs } = fakeFs(files);
+    const rows = await prepareToolchainCaches({
+      fs,
+      env: { GOCACHE: "/cache" },
+      capMb: 10,
+    });
+    // The old entry goes; the two written in the last ten minutes
+    // stay, because a concurrent review may be reading them.
+    assert.equal(rows[0]!.evicted, 1);
+    assert.ok(files.has("/cache/fresh.obj"));
+    assert.ok(files.has("/cache/newer.obj"));
+    assert.ok(!files.has("/cache/old.obj"));
+  });
+
+  it("an under-cap dir is untouched (no evictions)", async () => {    const files = new Map<string, { size: number; mtimeMs: number }>([
       ["/cache/a", { size: 1 * MB, mtimeMs: 100 }],
     ]);
     const { fs } = fakeFs(files);

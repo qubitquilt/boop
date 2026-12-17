@@ -232,6 +232,17 @@ type Config struct {
 	// (the default) or "opencode". Forwarded to every runner Job as
 	// BOOP_LLM_PROVIDER.
 	LLMProvider string
+	// RepoMode is how a review obtains its working tree:
+	// RepoModeShared (the default) checks out into the tenant
+	// PVC's shared directory and takes the per-repo Lease, or
+	// RepoModeIsolated gives each review its own directory and
+	// borrows objects from a git cache on the PVC (BOOP-551).
+	//
+	// The shared mode is the default until the operator flips the
+	// flag: it is the behaviour every existing review was written
+	// against, and the isolated mode changes what the tenant PVC
+	// holds.
+	RepoMode string
 	// QUB-106: model id forwarded to every runner Job as
 	// OPENROUTER_MODEL. Sourced from the receiver's own
 	// OPENROUTER_MODEL env var (typically pinned in the
@@ -2318,9 +2329,18 @@ type templateVars struct {
 	// repoMountPath (e.g. "acme/alpha/boop"). When
 	// PVCName is empty, the legacy EmptyDir work
 	// volume applies.
-	PVCName     string
-	PVCSubPath  string
-	LLMProvider string // BOOP_LLM_PROVIDER: openrouter | opencode
+	PVCName    string
+	PVCSubPath string
+	// BOOP-551: the isolated mode. When set, the review's
+	// checkout is its own directory on its own emptyDir and the
+	// tenant PVC holds a git cache the review borrows objects
+	// from, instead of a working tree every review of the
+	// repository shares.
+	Isolated bool
+	// StorageQuotaGB is the tenant's storage quota. It sizes the
+	// private work volume in the isolated mode.
+	StorageQuotaGB int
+	LLMProvider    string // BOOP_LLM_PROVIDER: openrouter | opencode
 	// BOOP-329: the deepest review depth the tenant's plan buys,
 	// forwarded as BOOP_REVIEW_MAX_DEPTH. The runner caps its
 	// auto-selected depth with it. Empty = base, the tight end:
@@ -3024,19 +3044,38 @@ func (h *Handler) publicPRURL(tenantID, owner, repo string, number int) string {
 //
 // A nil store (data layer disabled) returns ("", "", nil): the
 // legacy pre-BOOP-10 behaviour, unchanged.
-func (h *Handler) resolveTenantForJob(ctx context.Context, installationID int64) (tenantID, priorityClass, reviewMaxDepth string, err error) {
+func (h *Handler) resolveTenantForJob(ctx context.Context, installationID int64) (tenantID, priorityClass, reviewMaxDepth string, storageQuotaGB int, err error) {
 	if h.store == nil {
-		return "", "", "", nil
+		return "", "", "", 0, nil
 	}
 	tenant, err := h.store.LookupTenantByInstallation(ctx, installationID)
 	if err != nil {
 		if errors.Is(err, store.ErrUnknownTenant) {
-			return "", "", "", err
+			return "", "", "", 0, err
 		}
 		h.logger.Warn("tenant lookup for submit failed (transient; proceeding unattributed)", "installation", installationID, "err", err)
-		return "", "", "", nil
+		return "", "", "", 0, nil
 	}
-	return tenant.ID, tenant.PriorityClass, reviewMaxDepthForPlan(tenant.Plan), nil
+	return tenant.ID, tenant.PriorityClass, reviewMaxDepthForPlan(tenant.Plan), int(tenant.StorageQuotaGB), nil
+}
+
+// storageQuotaForTenant returns the tenant's storage quota in
+// gigabytes, or 0 when it cannot be read.
+//
+// The quota sizes the private work volume in the isolated mode
+// (BOOP-551). A tenant that cannot be resolved gets 0, and the
+// volume then has no size limit — a review that runs out of disk
+// fails loudly on the write rather than silently on a limit that
+// was never set.
+func (h *Handler) storageQuotaForTenant(ctx context.Context, tenantID string) int {
+	if h.store == nil || tenantID == "" {
+		return 0
+	}
+	tenant, err := h.store.GetTenant(ctx, tenantID)
+	if err != nil {
+		return 0
+	}
+	return int(tenant.StorageQuotaGB)
 }
 
 // reviewMaxDepthForPlan is the deepest review depth the tenant's

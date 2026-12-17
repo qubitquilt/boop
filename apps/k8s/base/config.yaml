@@ -45,3 +45,12 @@ data:
   # the shim. It is a label, not a taint: a node that cannot run the
   # runner is excluded rather than tried.
   BOOP_RUNNER_NODE_SELECTOR: "boop.qubitquilt.dev/gvisor=true"
+  # BOOP-551: how a review obtains its working tree.
+  #
+  # "shared" (the default) checks out into the tenant PVC's shared
+  # directory and takes the per-repo Lease, so a tenant runs one
+  # review of a repository at a time. "isolated" gives each review its
+  # own directory on its own emptyDir and borrows objects from a git
+  # cache on the PVC, so several reviews of one repository may run at
+  # once. An unknown value falls back to "shared".
+  BOOP_REPO_MODE: "shared"

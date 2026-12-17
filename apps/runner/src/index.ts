@@ -32,6 +32,7 @@ import {
 import { configurePRTypeExperts } from "./lib/experts/pr_type_pools.ts";
 
 import { loadConfig } from "./lib/config.ts";
+import { useTokenadeDir } from "./lib/tokenade_cli.ts";
 import { resolveCeiling } from "./lib/range_partition.ts";
 import { makeLogger, type LogWriter } from "./lib/log.ts";
 import { OctokitSlot, StatusCommentSlot } from "./lib/slots.ts";
@@ -309,6 +310,11 @@ async function runMode(env: NodeJS.ProcessEnv, overrides: RunOverrides): Promise
   }
 
   const ctx: Ctx = loadConfig(env);
+  // BOOP-551: the structural index belongs to this review alone.
+  // The image pins it under the shared volume, so the override
+  // has to happen before the first index build — which the fetch
+  // stage runs, right after the checkout.
+  if (ctx.tokenadeDir) useTokenadeDir(ctx.tokenadeDir);
   // BOOP-65: the caller may pin the run id (the local review CLI
   // mints one up-front so the artifact manifest and the stream
   // dirs reference the same id).

@@ -394,15 +394,17 @@ spec the receiver submits; everything after that is a clean pod start.
 - **Receiver:** a single replica handles all webhooks. Each request reads
   and writes the K8s API and the GitHub API; both are external services
   and the receiver is naturally sharded by event delivery.
-- **Runner:** N concurrent Jobs across repos; a per-repo Lease still
-  serializes reviews of the same repo because they share one checkout.
-  Cluster resources are the only ceiling. Typical resource request per
-  Job: 1 CPU / 2 GiB memory.
-- **Per-repo queue:** a same-repo submission that loses the Lease race is
-  parked in `pr_pending_reviews` and acked 202 `queued`; the reconciler
-  starts one queued PR per Lease release, oldest first. This replaces the
-  old 500 + GitHub-redelivery backlog. A later BOOP-50 design (git
-  worktree per run, per-repo cap) will lift the serialization.
+- **Runner:** N concurrent Jobs across repos. Cluster resources are the
+  only ceiling. Typical resource request per Job: 1 CPU / 2 GiB memory.
+- **Per-repo queue:** in the shared mode, a same-repo submission that
+  loses the Lease race is parked in `pr_pending_reviews` and acked 202
+  `queued`; the reconciler starts one queued PR per Lease release,
+  oldest first. This replaces the old 500 + GitHub-redelivery backlog.
+- **Isolated mode (BOOP-551):** `BOOP_REPO_MODE=isolated` gives every
+  review its own git directory and its own working tree, and the tenant
+  PVC keeps a git cache the review borrows objects from. Nothing two
+  reviews of one repository share needs a lock, which is what makes a
+  tenant's concurrency possible.
 - **GitHub App:** each Job mints its own installation token. Token cache
   is per-pod (so no cross-pod contention).
 

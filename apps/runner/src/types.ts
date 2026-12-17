@@ -1051,6 +1051,19 @@ export type Ctx = {
   // onboarded).
   tenantRepo?: string | null;
   repoMountPath?: string | null;
+  // BOOP-551: the shared git cache on the tenant PVC, when the
+  // receiver runs the review in isolated mode. The cache is a
+  // read-only object source: the review fetches the pull
+  // request's head into it and then clones its own private
+  // repository that borrows the cache's objects. Absent = the
+  // shared-working-tree path, where every review of a
+  // repository checks out into the same directory.
+  tenantCacheDir?: string | null;
+  // BOOP-551: where this review's structural index lives. The
+  // image pins it under the shared volume; the receiver points it
+  // at the review's own directory, so two concurrent reviews of one
+  // repository do not build their index into the same databases.
+  tokenadeDir?: string | null;
   // BOOP-44 D1: feature flags the receiver resolved for this
   // tenant at Job-submit time (BOOP_FEATURE_FLAGS_JSON, parsed
   // once in loadConfig). Absent in tests and in the local flow —

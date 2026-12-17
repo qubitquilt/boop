@@ -1610,6 +1610,7 @@ Required env vars (provided by the Job template, see [receiver.md](./receiver.md
 | `BOOP_MAX_OUTPUT_TOKENS`                                                                                                                  | Job template                                     | Per-call output-token cap (default 100k).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `BOOP_TOOLS_ENABLED`                                                                                                                      | Job template                                     | `0` disables the agent tool set fleet-wide (narrator gets the no-tools prompt variant). Unset/other = tools on.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `BOOP_TENANT_REPO` / `BOOP_REPO_MOUNT_PATH`                                                                                               | Job template                                     | BOOP-15: when both are set, `cloneRepo` takes the tenant-PVC path (scoped fetch + checkout into the per-tenant PVC, `acme/alpha/boop`-style subpath).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `BOOP_TENANT_CACHE_DIR` / `BOOP_REPO_DIR` / `BOOP_TOKENADE_DIR`                                                                           | Job template                                     | BOOP-551: the isolated mode's three paths — the shared git cache on the tenant PVC, this review's private checkout, and this review's structural index. Set together on a Job in the isolated mode; all empty in the shared mode, where the runner's own defaults apply.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `BOOP_CACHE_CAP_MB`                                                                                                                       | Image env + Job override                         | BOOP-156: per-directory cap for the toolchain caches under `/work/.boop-cache/` (default `256`). The fetch stage's cache-prep pass prunes oldest-first to it; `0` disables pruning.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `BOOP_STREAMS_DIR`                                                                                                                        | Local run                                        | BOOP-65 stream-sink root. Unset in production K8s — sinks disable themselves.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `BOOP_REVIEW_ID`                                                                                                                          | Local run                                        | Run id for stream dirs + dedup markers. K8s derives it from `BOOP_JOB_NAME` instead (stable across pod restarts, so the marker lets a resumed pod recognize the dead pod's comments); a plain caller with neither gets a fresh UUID.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
@@ -2163,6 +2164,45 @@ fetched-base and bare-name probes have their own lines so the two
 cannot be confused. Only the line that names the write claims a write
 was attempted. These lines are the only signal the run gives that the
 diff may be wrong, and none of them fails the review.
+
+**BOOP-551 isolated checkout.** When the receiver runs in the isolated
+mode, the tenant PVC holds a git **cache** rather than a working tree,
+and every review gets its own git directory and its own working tree on
+its own emptyDir (`BOOP_TENANT_CACHE_DIR` names the cache,
+`BOOP_REPO_DIR` names the private checkout). The checkout is:
+
+```js
+git -C ${cacheDir} fetch --no-tags --no-write-fetch-head origin ${headSHA}
+git clone --reference ${cacheDir} --no-checkout https://github.com/${owner}/${repo}.git ${repoDir}
+git -C ${repoDir} checkout -B boop-review ${headSHA}
+git update-ref refs/heads/${baseRef} refs/remotes/origin/${baseRef}
+```
+
+The refresh fetches the head **by SHA**, so it writes objects and
+nothing else: no ref is created and `FETCH_HEAD` is not written, which
+is what lets two reviews refresh the same cache at the same time
+without a lock. Objects are content-addressed and written atomically.
+The clone then borrows the cache's objects through git's alternates
+(`--reference`): its own object store stays empty and it downloads
+nothing the cache already holds. The borrow is live rather than a
+snapshot, so a clone made before a refresh still resolves the objects
+the refresh added. Measured against `qubitquilt/boop`: a reference
+clone takes 0.38 s against 10.4 s for a full clone, and 4 KB of
+private objects against 241 MB.
+
+Nothing two reviews of one repository share needs a lock: the private
+clone owns its config, its index, its refs and its object store, and
+the cache only ever receives content-addressed object appends. The
+structural index moves with the review (`BOOP_TOKENADE_DIR`): the image
+pins it under the shared volume, and two reviews building their index
+into the same SQLite databases would read each other's half-written
+index. The toolchain caches stay shared — they are content-addressed
+and worth keeping warm — but their prune leaves entries another review
+wrote in the last ten minutes alone.
+
+A cache the init Job has not populated answers the `git rev-parse
+--git-dir` probe false, and the review clones its own repository from
+the remote into its private directory.
 
 **BOOP-15 tenant-PVC checkout.** When the receiver provisions a
 per-tenant PVC (`BOOP_TENANT_REPO` + `BOOP_REPO_MOUNT_PATH`), the
