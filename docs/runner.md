@@ -523,6 +523,47 @@ expert and the narrator safely. When `stack_seams` is off or the PR has no
 resolved stack plan (including default-branch PRs), no seam computation
 runs and every prompt stays byte-identical.
 
+### Stack ownership and cumulative judgement scope (#1366)
+
+When `BOOP_STACK_PLAN_JSON` resolved (`status: "resolved"`), `resolveDiffScope`
+(`lib/diff_scope.ts`) also builds an **additive** `stack: StackScope | null`
+alongside the PR's anchoring scope without altering `scope.range`,
+`scope.changedFiles`, or `scope.crossChecked` (the anchoring scope keeps its
+ADR-RETRO-C-01 refusal):
+
+- Each ancestor member carries its own three-dot range (`<baseCommit>...<headSha>`),
+  changed-file list, and `pulls.listFiles` cross-check against that member PR.
+- If **any** member's file list cannot be fetched, is truncated, or disagrees
+  with git, `scope.stack` resolves to `null` with `stackUnverifiedReason`
+  logged on the scope stage — stack evidence is absent and the run continues
+  on the anchoring scope alone without refusing the run.
+- When `scope.stack` is verified, the `git_diff` tool (`lib/tools.ts`) accepts
+  `scope: "stack"` to serve `scope.stack.cumulativeRange` (`stackRoot...head`)
+  restricted strictly to this PR's already-selected files (never widening the
+  file set).
+- `lib/stack_ownership.ts` maps candidate finding lines to their owning stack
+  member using `git blame --line-porcelain` against each member's commit range
+  (`git rev-list <baseCommit>..<headSha>`), enforcing the asymmetric rule:
+  1. A line changed by this PR's own anchoring diff stays on this PR and
+     remains inline-eligible whatever blame says, with a cheap self-check
+     logged if blame maps that line to an ancestor commit.
+  2. Only a positively identified ancestor member stamps
+     `stackOrigin: { kind: "ancestor", prNumber, ... }`, moving the finding off
+     this PR.
+  3. An unknown owner outside this PR's anchoring diff stamps
+     `stackOrigin: { kind: "unknown", ... }` and folds to a summary row rather
+     than claiming an ancestor PR or guessing an inline line.
+- Ancestor-line findings pass `lib/validate.ts` with the distinct reason
+  `"path in the stack's cumulative scope, not in this PR's diff"`, survive
+  `lib/kill_filter.ts` without an inline anchor, and are refused by
+  `lib/line_anchor.ts` (`lineGuessed` fallback disabled for stack-scope /
+  out-of-postable lines).
+- `lib/summary_reconcile.ts` and `summaryStage` render ancestor-attributed
+  findings in the runner-owned **`Findings in earlier stack PRs`** section
+  naming the owning ancestor PR (`#N`), while `inlinesStage` posts **no**
+  inline comment for them. Non-stacked PRs and runs with zero
+  ancestor-attributed findings omit the section completely.
+
 ### Deterministic file selection (BOOP-297)
 
 The `select` sub-stage decides, per changed file, whether the review
@@ -1289,12 +1330,15 @@ finding:
 
 - the summary stage moves its row out of the Findings table into a
   labeled section — `## Pre-existing code (unchanged at the base
-commit; this PR may still worsen its behavior)` — appended after the
-  STE polisher, so the label survives every summary path. A stamped
-  finding whose inline the anchor resolver already folded (BOOP-438)
-  renders in the fold section instead and is not rendered twice; a
-  table row the surgery cannot attribute to a kept finding is left
-  alone (doubt keeps).
+commit; this PR may still worsen its behavior)` on non-stacked PRs, or
+  `## Pre-existing code (unchanged before this stack; this PR may still
+worsen its behavior)` when a verified `StackScope` moves the gate's base
+  commit to `scope.stack.baseCommit` (#1366) so ancestor-introduced code
+  no longer reads as pre-existing — appended after the STE polisher, so
+  the label survives every summary path. A stamped finding whose inline
+  the anchor resolver already folded (BOOP-438) renders in the fold
+  section instead and is not rendered twice; a table row the surgery
+  cannot attribute to a kept finding is left alone (doubt keeps).
 - the inlines stage does not post the stamped finding's inline
   comment — the labeled note is the author's surface. The review's own
   `inlineComments` list is untouched, which is what keeps the

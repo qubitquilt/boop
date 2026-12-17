@@ -279,6 +279,13 @@ export type PreExistingReaders = {
   readBase: (path: string) => Promise<string | null>;
   /** Short base sha for the demote's reason text; optional. */
   baseLabel?: string;
+  /**
+   * #1366: true when the gate compared against the stack base commit
+   * (`scope.stack.baseCommit`) rather than this PR's direct base.
+   * Updates the reason wording to name the stack base ("unchanged
+   * before this stack") while keeping non-stacked PRs byte-identical.
+   */
+  isStackBase?: boolean;
 };
 
 export type PreExistingGateResult = {
@@ -307,7 +314,16 @@ function stampPreExisting(
   f: Finding,
   matchedBaseLine: number,
   baseLabel?: string,
+  isStackBase?: boolean,
 ): Finding {
+  if (isStackBase) {
+    const where = baseLabel ? ` at stack base ${baseLabel}` : " at stack base";
+    return {
+      ...f,
+      preExisting: true,
+      preExistingReason: `flagged code unchanged before this stack${where} (matched base line ${matchedBaseLine})`,
+    };
+  }
   const where = baseLabel ? ` at base ${baseLabel}` : " at base";
   return {
     ...f,
@@ -367,7 +383,12 @@ export async function gatePreExistingFindings(
       continue;
     }
     if (verdict.preExisting) {
-      const stamped = stampPreExisting(f, verdict.matchedBaseLine ?? 0, readers.baseLabel);
+      const stamped = stampPreExisting(
+        f,
+        verdict.matchedBaseLine ?? 0,
+        readers.baseLabel,
+        readers.isStackBase,
+      );
       demoted.push(stamped);
       out.push(stamped);
       continue;

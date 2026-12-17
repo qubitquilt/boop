@@ -91,6 +91,7 @@
 
 import type { DedupeRecordEntry, Finding } from "../types.ts";
 import { parseFindingsRow, TIER_WORD } from "./table_row.ts";
+import { ancestorAttributedFindings } from "./stack_ownership.ts";
 import {
   isCountedBlockerAt,
   reconcileSeverityClaims,
@@ -746,6 +747,110 @@ export function appendAdjacentObservations(
   return out.join("\n");
 }
 
+// --- the Findings in earlier stack PRs section (#1366) -------------------
+
+export const EARLIER_STACK_PRS_HEADING = "Findings in earlier stack PRs";
+
+const EARLIER_STACK_PRS_EXPLAINER =
+  "These findings point at lines introduced by earlier pull requests in this stack, " +
+  "not by this pull request's diff. They are listed here with their owning ancestor PR " +
+  "and are not posted as inline comments on this PR.";
+
+export type EarlierStackEntry = {
+  prNumber: number;
+  headRef?: string;
+  title?: string;
+  path?: string;
+  id?: string;
+  body: string;
+};
+
+function earlierStackEntryFromFinding(f: Finding): EarlierStackEntry | null {
+  if (f?.stackOrigin?.kind !== "ancestor" || typeof f.stackOrigin.prNumber !== "number") {
+    return null;
+  }
+  const text = (
+    (f.title || "").trim() ||
+    ((f.body || "").split("\n")[0] ?? "").trim()
+  );
+  return {
+    prNumber: f.stackOrigin.prNumber,
+    ...(f.stackOrigin.headRef ? { headRef: f.stackOrigin.headRef } : {}),
+    ...(f.stackOrigin.title ? { title: f.stackOrigin.title } : {}),
+    ...(f.path ? { path: f.path } : {}),
+    ...(f.id ? { id: f.id } : {}),
+    body: text,
+  };
+}
+
+function earlierStackBullet(entry: EarlierStackEntry): string {
+  const prPart = `**PR #${entry.prNumber}**`;
+  const idPart = entry.id ? ` \`${entry.id}\`` : "";
+  // Never emit `path:line` here so postReview's placement check leaves
+  // the section intact (same rule as Adjacent observations / Pre-existing).
+  const pathPart = entry.path ? ` (\`${entry.path}\`)` : "";
+  const body = ((entry.body || "").split("\n")[0] ?? "").trim().slice(0, 300);
+  return `- ${prPart}${idPart}${pathPart} — ${body}`;
+}
+
+function placeEarlierStackSection(
+  out: string[],
+  entries: EarlierStackEntry[],
+): void {
+  if (entries.length === 0) return;
+  const headingLine = `## ${EARLIER_STACK_PRS_HEADING}`;
+  const headingAt = out.findIndex((l) => l.trim() === headingLine);
+  if (headingAt >= 0) {
+    let end = headingAt + 1;
+    while (end < out.length && !/^##\s/.test(out[end] ?? "")) end += 1;
+    out.splice(end, 0, "", ...entries.map(earlierStackBullet));
+    return;
+  }
+  const at =
+    afterLastFindingsTable(out) ?? fallbackInsertPoint(out) ?? out.length;
+  out.splice(
+    at,
+    0,
+    "",
+    headingLine,
+    "",
+    EARLIER_STACK_PRS_EXPLAINER,
+    "",
+    ...entries.map(earlierStackBullet),
+  );
+}
+
+/**
+ * renderEarlierStackSection renders ancestor-attributed findings as the
+ * standalone runner-owned "Findings in earlier stack PRs" section (#1366).
+ * Returns "" when there are zero ancestor-attributed findings.
+ */
+export function renderEarlierStackSection(
+  findings: Finding[] | undefined,
+): string {
+  const entries = ancestorAttributedFindings(findings)
+    .map(earlierStackEntryFromFinding)
+    .filter((e): e is EarlierStackEntry => e !== null);
+  if (entries.length === 0) return "";
+  return [
+    `## ${EARLIER_STACK_PRS_HEADING}`,
+    "",
+    EARLIER_STACK_PRS_EXPLAINER,
+    "",
+    ...entries.map(earlierStackBullet),
+  ].join("\n");
+}
+
+/**
+ * hasEarlierStackSection reports whether the summary already carries the
+ * "Findings in earlier stack PRs" heading (dedupe guard for retried stages).
+ */
+export function hasEarlierStackSection(summary: string | undefined): boolean {
+  if (!summary) return false;
+  const headingLine = `## ${EARLIER_STACK_PRS_HEADING}`;
+  return summary.split("\n").some((l) => l.trim() === headingLine);
+}
+
 // --- the Non-Issues section (BOOP-360, ADR-RETRO-C-04) ---------------------
 
 // NonIssueEntry is one verified non-issue the reconciler renders under
@@ -1168,6 +1273,12 @@ function synthesizeRowsFromInlines(
         // never a path guess, two findings can share a path — skips the
         // re-render the backfill would otherwise add beside it
         // (BOOP-361 review round 2, the O1 twin fixture).
+        // #1366: never synthesize a Findings table row for a finding
+        // positively attributed to an earlier stack PR (it renders under
+        // "Findings in earlier stack PRs").
+        if (earlierStackEntryFromFinding(matched.finding)) {
+          continue;
+        }
         const anchorPath = adjacentAnchorPath(matched.finding, matched.inline);
         if (scopeSet && !scopeSet.has(anchorPath)) {
           if (!alreadyAdjacent?.has(matched.finding)) {
@@ -1424,6 +1535,9 @@ export type ReconcileLedger = {
   // The Finding objects the posted summary represents under the
   // "Adjacent observations" section, by object identity (BOOP-361).
   adjacentFindings: Set<Finding>;
+  // The Finding objects the posted summary represents under the
+  // "Findings in earlier stack PRs" section, by object identity (#1366).
+  earlierStackFindings?: Set<Finding>;
 };
 
 // recordKept records a kept row and the canonical finding it represents,
@@ -1484,9 +1598,13 @@ function backfillFromInlines(args: {
     findings,
     inlineComments,
     args.changedFiles,
-    // The walk's adjacent ledger: a finding it already demoted has its
-    // bullet, so the backfill must not re-render it from the inline.
-    args.ledger.adjacentFindings,
+    // The walk's adjacent + earlier-stack ledger: a finding already
+    // demoted to a runner-owned section must not be re-rendered here.
+    new Set([
+      ...args.ledger.adjacentFindings,
+      ...(args.ledger.earlierStackFindings ?? []),
+      ...ancestorAttributedFindings(findings),
+    ]),
   );
   if (synth.rows.length === 0 && synth.adjacent.length === 0) return 0;
   if (synth.rows.length > 0) placeSynthesizedRows(out, synth.rows, emptyTable);
@@ -1580,6 +1698,7 @@ export function computeCanonicalFolded(
     for (const f of index[tier] || []) {
       if (!f || ledger.keptCanonicalFindings.has(f)) continue;
       if (ledger.adjacentFindings.has(f)) continue;
+      if (ledger.earlierStackFindings?.has(f)) continue;
       const siblingIds = new Set(
         ledger.keptRowList.filter((r) => r.path === f.path).map((r) => r.narratorId),
       );
@@ -1769,12 +1888,21 @@ export function reconcileSummary(
     index.blocking.length + index["follow-up"].length + index.optional.length + index.info.length;
   if (totalIndexed === 0) {
     // No tiered findings — but the run may still have verified
-    // non-issues (BOOP-360): indexBySeverity excludes them on purpose,
-    // so an otherwise-empty run must not swallow the section. This is
-    // exactly the run shape whose verified non-issues must not vanish.
+    // non-issues (BOOP-360) or ancestor-attributed stack findings (#1366):
+    // indexBySeverity excludes non-issues and line-less ancestor findings
+    // on purpose, so an otherwise-empty run must not swallow those sections.
     const nonIssues = collectNonIssues(findings);
-    const rendered =
+    let rendered =
       nonIssues.length > 0 ? renderNonIssuesSection(summary, nonIssues) : summary;
+    const earlierBlock = renderEarlierStackSection(findings);
+    if (earlierBlock && !hasEarlierStackSection(rendered)) {
+      const outLines = rendered.split("\n");
+      const entries = ancestorAttributedFindings(findings)
+        .map(earlierStackEntryFromFinding)
+        .filter((e): e is EarlierStackEntry => e !== null);
+      placeEarlierStackSection(outLines, entries);
+      rendered = outLines.join("\n");
+    }
     const claims = severityClaimPass(rendered, findings, index, null);
     return {
       summary: claims.summary,
@@ -1818,6 +1946,8 @@ export function reconcileSummary(
   // section placement reads. See AdjacentEntry for the shape.
   const adjacent: AdjacentEntry[] = [];
   const adjacentRows: Array<{ narratorId: string; path: string }> = [];
+  const earlierStack: EarlierStackEntry[] = [];
+  let earlierStackRowCount = 0;
   // The ledger the walk and the synthesis pass accumulate, and the fold
   // computation reads. See ReconcileLedger for what each set owes the
   // dedupe record.
@@ -1827,6 +1957,7 @@ export function reconcileSummary(
     droppedPathLines: new Set<string>(),
     reconcilerDroppedIds: new Set<string>(),
     adjacentFindings: new Set<Finding>(),
+    earlierStackFindings: new Set<Finding>(),
   };
   // Position in `out` just after the first table that kept zero
   // rows — where synthesized rows go when the whole table came
@@ -1913,6 +2044,18 @@ export function reconcileSummary(
       // would post an inline on a changed line beside a bullet calling
       // the file unchanged. Without a judged anchor the canonical pin
       // is the only membership signal.
+      // #1366: a finding positively attributed to an earlier PR in the
+      // stack leaves the Findings table and renders under the runner-owned
+      // "Findings in earlier stack PRs" section naming the owning PR.
+      const earlierEntry = earlierStackEntryFromFinding(matched.finding);
+      if (earlierEntry) {
+        if (!ledger.earlierStackFindings!.has(matched.finding)) {
+          ledger.earlierStackFindings!.add(matched.finding);
+          earlierStack.push(earlierEntry);
+        }
+        earlierStackRowCount += 1;
+        continue;
+      }
       const anchorPath = adjacentAnchorPath(matched.finding, matched.inline);
       if (scopeSet && !scopeSet.has(anchorPath)) {
         ledger.adjacentFindings.add(matched.finding);
@@ -1967,7 +2110,7 @@ export function reconcileSummary(
   // the walk moved to the adjacent bucket: a table whose every row moved
   // (or dropped) is still empty as far as the posted table is concerned,
   // so the inline comments still backfill it.
-  const keptRowCount = rowsSeen - rowsDropped - adjacent.length;
+  const keptRowCount = rowsSeen - rowsDropped - adjacent.length - earlierStackRowCount;
   const rowsSynthesized = backfillFromInlines({
     findings,
     inlineComments,
@@ -1978,6 +2121,21 @@ export function reconcileSummary(
     changedFiles,
     adjacent,
   });
+
+  // #1366: collect any ancestor-attributed findings not yet added from a
+  // table row (e.g. line-less or narrator-omitted ancestor findings) and
+  // render "Findings in earlier stack PRs" only when non-empty.
+  for (const f of ancestorAttributedFindings(findings)) {
+    if (ledger.earlierStackFindings!.has(f)) continue;
+    const entry = earlierStackEntryFromFinding(f);
+    if (entry) {
+      ledger.earlierStackFindings!.add(f);
+      earlierStack.push(entry);
+    }
+  }
+  if (earlierStack.length > 0) {
+    placeEarlierStackSection(out, earlierStack);
+  }
 
   // Step 7: the Adjacent observations section (BOOP-361). Rendered only
   // when the move collected something, merged into the narrator's own
@@ -2027,10 +2185,14 @@ export function reconcileSummary(
     anchor: claimAnchor(index, entry.finding, inlineById),
   }));
   const tableEntries = anchoredEntries.filter(
-    ({ anchor }) => !scopeSet || scopeSet.has(anchor.path),
+    ({ entry, anchor }) =>
+      entry.finding.stackOrigin?.kind !== "ancestor" &&
+      (!scopeSet || scopeSet.has(anchor.path)),
   );
   const adjacentEntries = anchoredEntries.filter(
-    ({ anchor }) => scopeSet && !scopeSet.has(anchor.path),
+    ({ entry, anchor }) =>
+      entry.finding.stackOrigin?.kind !== "ancestor" &&
+      Boolean(scopeSet && !scopeSet.has(anchor.path)),
   );
   if (tableEntries.length > 0) {
     appendClaimRows(

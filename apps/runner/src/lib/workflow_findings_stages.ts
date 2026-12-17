@@ -23,6 +23,7 @@ import {
 import { detectTestGapClusters, killFilter } from "./kill_filter.ts";
 import { runAnswerOrchestrator } from "./answer_orchestrator.ts";
 import { gatePreExistingFindings, reportIdlessFindings } from "./preexisting.ts";
+import { attributeStackOwnership } from "./stack_ownership.ts";
 import { readRepoFileText } from "./line_anchor.ts";
 import { assertSafeRef, assertSafeSha } from "./security.ts";
 import {
@@ -392,7 +393,13 @@ export async function preExistingGateSubStage(
       deps.log(TAG_PRE_EXISTING, "skipped (fail-soft)", { reason: "no scope" });
       return;
     }
-    const baseCommit = await resolveGateBaseCommit(deps, repoDir, scope.range);
+    // #1366: under a verified StackScope, compare against the stack base
+    // commit (`scope.stack.baseCommit`) so ancestor-introduced code no
+    // longer reads as pre-existing. Non-stacked PRs keep the PR merge-base.
+    const usingStackBase = Boolean(scope.stack?.baseCommit);
+    const baseCommit = usingStackBase
+      ? scope.stack!.baseCommit
+      : await resolveGateBaseCommit(deps, repoDir, scope.range);
     if (!baseCommit) {
       record(false, 0, 0, "the base commit could not be resolved");
       deps.log(TAG_PRE_EXISTING, "skipped (fail-soft)", { reason: "no base commit" });
@@ -413,19 +420,35 @@ export async function preExistingGateSubStage(
       readHead,
       readBase,
       baseLabel,
+      isStackBase: usingStackBase,
     });
     // The stamped findings stay in the kept list, in order — the demotion
     // is presentational (the summary stage + the inlines stage own it),
     // and the narrator still sees them so the benchmark's serialization
     // carries them. Re-runs are naturally idempotent: stamping the same
     // finding twice stamps the same copy.
-    state.findings = result.findings;
+    let updatedFindings = result.findings;
+    // #1366: attribute stack ownership for findings outside this PR's
+    // anchoring diff under a verified StackScope (no new workflow stage).
+    if (scope.stack && ctx.prHeadSha) {
+      const owned = await attributeStackOwnership(updatedFindings, {
+        scope,
+        headSha: ctx.prHeadSha,
+        repoDir,
+        execFile: deps.execFile,
+        log: deps.log,
+        errlog: deps.errlog,
+      });
+      updatedFindings = owned.findings;
+    }
+    state.findings = updatedFindings;
     record(true, result.checked, result.demoted.length);
     deps.log(TAG_PRE_EXISTING, "applied pre-existing gate", {
       checked: result.checked,
       demoted: result.demoted.length,
       kept: state.findings.length,
       base: baseLabel,
+      ...(usingStackBase ? { stackBase: true } : {}),
       read_failures: result.readFailures,
       unevaluable: result.unevaluable,
     });

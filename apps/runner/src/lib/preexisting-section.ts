@@ -17,6 +17,13 @@ import type { Finding } from "../types.ts";
 export const PREEXISTING_HEADING =
   "Pre-existing code (unchanged at the base commit; this PR may still worsen its behavior)";
 
+// #1366: stack-aware heading and explainer when the pre-existing gate
+// compared against the stack base commit (`scope.stack.baseCommit`).
+// Non-stacked PRs keep PREEXISTING_HEADING / PREEXISTING_EXPLAINER
+// byte-identical.
+export const PREEXISTING_STACK_HEADING =
+  "Pre-existing code (unchanged before this stack; this PR may still worsen its behavior)";
+
 // The explainer under a created heading. Same discipline as the
 // heading: mechanism facts only. The gate matched text; the code is
 // unchanged at base; the match is not a semantic proof; the PR may
@@ -25,6 +32,13 @@ export const PREEXISTING_HEADING =
 const PREEXISTING_EXPLAINER =
   "The mechanical gate matched the flagged code against the file at the base commit. " +
   "The code is unchanged at base. " +
+  "The match is a text comparison, not a semantic proof. " +
+  "The PR may still worsen the behavior of the unchanged code. " +
+  "Each finding below is a note under that label.";
+
+const PREEXISTING_STACK_EXPLAINER =
+  "The mechanical gate matched the flagged code against the file at the stack base commit. " +
+  "The code is unchanged before this stack. " +
   "The match is a text comparison, not a semantic proof. " +
   "The PR may still worsen the behavior of the unchanged code. " +
   "Each finding below is a note under that label.";
@@ -54,12 +68,15 @@ function preExistingBullet(f: Finding): string {
  */
 export function renderPreExistingSection(
   findings: Finding[] | undefined,
+  opts?: { stackBase?: boolean },
 ): string {
   if (!findings || findings.length === 0) return "";
+  const heading = opts?.stackBase ? PREEXISTING_STACK_HEADING : PREEXISTING_HEADING;
+  const explainer = opts?.stackBase ? PREEXISTING_STACK_EXPLAINER : PREEXISTING_EXPLAINER;
   return [
-    `## ${PREEXISTING_HEADING}`,
+    `## ${heading}`,
     "",
-    PREEXISTING_EXPLAINER,
+    explainer,
     "",
     ...findings.map(preExistingBullet),
   ].join("\n");
@@ -74,5 +91,9 @@ export function hasPreExistingSection(summary: string | undefined): boolean {
   if (!summary) return false;
   return summary
     .split("\n")
-    .some((l) => l.trim() === `## ${PREEXISTING_HEADING}`);
+    .some(
+      (l) =>
+        l.trim() === `## ${PREEXISTING_HEADING}` ||
+        l.trim() === `## ${PREEXISTING_STACK_HEADING}`,
+    );
 }

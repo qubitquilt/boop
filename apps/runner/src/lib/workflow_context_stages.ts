@@ -192,6 +192,18 @@ export async function scopeSubStage(
     range: scope.range,
     files: scope.changedFiles.length,
     crossChecked: scope.crossChecked,
+    ...(scope.stack
+      ? {
+          stackVerified: true,
+          stackMembers: scope.stack.members.map((m) => m.prNumber),
+          stackBaseCommit: scope.stack.baseCommit.slice(0, 12),
+        }
+      : scope.stackUnverifiedReason
+        ? {
+            stackVerified: false,
+            stackUnverifiedReason: scope.stackUnverifiedReason,
+          }
+        : {}),
   });
   // BOOP-358: the diff shape the fetch stage measured describes the
   // PR's full range, which is not the range the review read when the

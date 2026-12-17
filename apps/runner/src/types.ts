@@ -2249,6 +2249,28 @@ export type Finding = {
   // pass, the adversary traps), so a decision never judges a finding
   // on a question it was never asked.
   assignment?: FindingAssignment;
+  // #1366: stack ownership attribution for stacked PRs. Set when the
+  // finding's line lies outside this PR's anchoring diff under a
+  // verified StackScope:
+  //   - kind === "ancestor": positively attributed via git blame to an
+  //     earlier PR in the stack. Moves off this PR into the runner-owned
+  //     "Findings in earlier stack PRs" summary section and posts no
+  //     inline comment.
+  //   - kind === "unknown": line is outside this PR's anchoring diff and
+  //     blame could not positively attribute it to a specific ancestor
+  //     member. Folds to a summary row rather than guessing an inline.
+  // Absent on non-stacked PRs and on lines this PR's anchoring diff
+  // changed.
+  stackOrigin?: StackOrigin;
+};
+
+export type StackOrigin = {
+  kind: "ancestor" | "unknown";
+  prNumber?: number;
+  headRef?: string;
+  title?: string;
+  commitSha?: string;
+  reason?: string;
 };
 
 export type RetroValidatorVerdict =

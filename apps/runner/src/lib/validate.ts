@@ -95,6 +95,8 @@ const VALIDATE_EVIDENCE_CHARS = 2_000;
 const VALIDATE_EVIDENCE_MAX_EXPERTS = 3;
 
 export const VALIDATOR_FALLBACK_REASON = "validator unavailable";
+export const STACK_CUMULATIVE_SCOPE_REASON =
+  "path in the stack's cumulative scope, not in this PR's diff";
 
 // validateFindings is the production validator. Mechanical
 // pass first, then the LLM challenge on the survivors.
@@ -104,8 +106,12 @@ export async function defaultValidateFindings(
   deps: Deps,
 ): Promise<FindingVerdict[]> {
   if (!Array.isArray(findings) || findings.length === 0) return [];
-  const { kept, mechanicallyRejected } = await mechanicalPass(findings, ctx, deps);
-  const verdicts: FindingVerdict[] = mechanicallyRejected;
+  const { kept, mechanicallyRejected, stackScopeConfirmed } = await mechanicalPass(
+    findings,
+    ctx,
+    deps,
+  );
+  const verdicts: FindingVerdict[] = [...mechanicallyRejected, ...stackScopeConfirmed];
   if (kept.length === 0) return verdicts;
   const llmVerdicts = await llmPass(kept, ctx, deps);
   return [...verdicts, ...llmVerdicts];
@@ -125,23 +131,42 @@ async function mechanicalPass(
   findings: Finding[],
   ctx: Ctx,
   deps: Deps,
-): Promise<{ kept: Finding[]; mechanicallyRejected: FindingVerdict[] }> {
+): Promise<{
+  kept: Finding[];
+  mechanicallyRejected: FindingVerdict[];
+  stackScopeConfirmed: FindingVerdict[];
+}> {
   const scope = await scopeForRun(ctx, scopeDepsFrom(deps, ctx));
   if (!scope) {
-    return { kept: findings, mechanicallyRejected: [] };
+    return { kept: findings, mechanicallyRejected: [], stackScopeConfirmed: [] };
   }
   const files = new Set(scope.changedFiles);
+  const stackAncestorFiles = new Set(scope.stack?.ancestorFiles ?? []);
   // An empty set names no files, so it says nothing about whether a
   // finding's path belongs to the PR. The repo's invariant is that
   // doubt reviews MORE, never less, so the pass no-ops rather than
   // rejecting every finding on the strength of an empty list.
   if (files.size === 0) {
-    return { kept: findings, mechanicallyRejected: [] };
+    return { kept: findings, mechanicallyRejected: [], stackScopeConfirmed: [] };
   }
   const kept: Finding[] = [];
   const mechanicallyRejected: FindingVerdict[] = [];
+  const stackScopeConfirmed: FindingVerdict[] = [];
   for (const f of findings) {
-    if (f?.path && !files.has(f.path)) {
+    // #1366: a finding attributed to an ancestor PR, or citing a path in
+    // the verified stack's cumulative scope (not this PR's own diff),
+    // passes the validator with its distinct reason rather than being
+    // rejected as "path not in diff".
+    const inCumulativeStackScope =
+      f?.stackOrigin?.kind === "ancestor" ||
+      (Boolean(f?.path) && !files.has(f.path!) && stackAncestorFiles.has(f.path!));
+    if (inCumulativeStackScope) {
+      stackScopeConfirmed.push({
+        id: f.id,
+        verdict: "confirmed",
+        reason: STACK_CUMULATIVE_SCOPE_REASON,
+      });
+    } else if (f?.path && !files.has(f.path)) {
       mechanicallyRejected.push({
         id: f.id,
         verdict: "rejected",
@@ -151,7 +176,7 @@ async function mechanicalPass(
       kept.push(f);
     }
   }
-  return { kept, mechanicallyRejected };
+  return { kept, mechanicallyRejected, stackScopeConfirmed };
 }
 
 // loadExpertEvidence reads the dispatched experts' stream digests

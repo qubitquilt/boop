@@ -38,6 +38,52 @@
 import type { Ctx, Deps, ExecFileLike, FsLike, LogFn, OctokitLike } from "../types.ts";
 import { assertSafeRef, assertSafeSha, reviewRange } from "./security.ts";
 import { gitEnvNoPrompt } from "./git.ts";
+import type { StackRung } from "./stack_plan.ts";
+
+/**
+ * StackScopeMember is one verified ancestor PR in a stacked PR's
+ * cumulative judgement scope (#1366). Each member carries its own
+ * range and its own `pulls.listFiles` cross-check result.
+ */
+export type StackScopeMember = {
+  /** Ancestor PR number. */
+  prNumber: number;
+  /** Ancestor PR head ref. */
+  headRef: string;
+  /** Ancestor PR head SHA. */
+  headSha: string;
+  /** Ancestor PR base ref. */
+  baseRef: string;
+  /** Ancestor PR title when available (untrusted author text). */
+  title?: string;
+  /** The three-dot git range for this ancestor member. */
+  range: string;
+  /** Resolved merge-base commit for this member. */
+  baseCommit: string;
+  /** Paths changed by this ancestor member. */
+  changedFiles: string[];
+  /** True when GitHub API `pulls.listFiles` confirmed this member's file set. */
+  crossChecked: boolean;
+};
+
+/**
+ * StackScope is the additive cumulative judgement scope for a stacked
+ * PR (#1366). Present only when every ancestor member in the resolved
+ * stack plan was verified against its own PR file list; an unverifiable
+ * stack yields `stack: null` without refusing the run.
+ */
+export type StackScope = {
+  /** Base ref of the bottom-most ancestor PR in the stack. */
+  baseRef: string;
+  /** Resolved merge-base commit of the stack root (`merge-base(baseRef, headSha)`). */
+  baseCommit: string;
+  /** Cumulative range from stack base to this PR's head (`<baseCommit>...<headSha>`). */
+  cumulativeRange: string;
+  /** Ancestor members ordered bottom-to-top (matching `StackPlan.rungs`). */
+  members: StackScopeMember[];
+  /** Sorted, deduplicated union of paths changed across all ancestor members. */
+  ancestorFiles: string[];
+};
 
 /**
  * DiffScope is the resolved answer: the range to walk and the files
@@ -59,6 +105,19 @@ export type DiffScope = {
    * not a failed check.
    */
   crossChecked: boolean;
+  /**
+   * #1366: additive cumulative stack scope when this PR is stacked and
+   * every ancestor member verified against its own PR file list. Null
+   * on non-stacked PRs or when any ancestor member could not be
+   * verified (never refuses the run).
+   */
+  stack?: StackScope | null;
+  /**
+   * Present when `ctx.stackPlan` was resolved but stack scope
+   * verification could not complete, so the run can report why stack
+   * evidence is absent.
+   */
+  stackUnverifiedReason?: string;
 };
 
 /**
@@ -122,6 +181,12 @@ export type DiffScopeDeps = {
    * failed.
    */
   listPrFiles?: (ctx: Ctx) => Promise<string[] | null>;
+  /**
+   * #1366: reads one ancestor stack member's changed-file list when
+   * the run has no Octokit client (tests / local review seam). Returns
+   * null when the list cannot be trusted for that rung's head SHA.
+   */
+  listStackMemberFiles?: (ctx: Ctx, rung: StackRung) => Promise<string[] | null>;
   log?: LogFn;
   errlog?: LogFn;
 };
@@ -156,7 +221,14 @@ export async function resolveDiffScope(
   }
   const changedFiles = await readChangedFiles(ctx, deps, range);
   const crossChecked = await crossCheckAgainstPr(ctx, deps, changedFiles);
-  return { range, changedFiles, crossChecked };
+  const { stack, reason } = await resolveStackScope(ctx, deps);
+  return {
+    range,
+    changedFiles,
+    crossChecked,
+    stack,
+    ...(reason ? { stackUnverifiedReason: reason } : {}),
+  };
 }
 
 /**
@@ -603,6 +675,358 @@ async function ensureMergeBase(
       err: errText(fetchErr),
     });
     return false;
+  }
+}
+
+// --- additive cumulative stack scope (#1366) -----------------------------
+
+const STACK_SHA_RE = /^[0-9a-f]{40}$/i;
+
+async function buildStackGitEnv(
+  ctx: Pick<Ctx, "home">,
+  deps: Pick<DiffScopeDeps, "gitconfig" | "fs">,
+): Promise<NodeJS.ProcessEnv> {
+  const gitEnv: NodeJS.ProcessEnv = gitEnvNoPrompt();
+  if (deps.gitconfig && (await fileExists(deps.fs, deps.gitconfig))) {
+    gitEnv.GIT_CONFIG_GLOBAL = deps.gitconfig;
+    gitEnv.GIT_CONFIG_NOSYSTEM = "1";
+  }
+  if (ctx.home) {
+    gitEnv.HOME = ctx.home;
+  }
+  return gitEnv;
+}
+
+async function revParseCommit(
+  deps: Pick<DiffScopeDeps, "execFile" | "repoDir">,
+  rev: string,
+  env: NodeJS.ProcessEnv,
+): Promise<string | null> {
+  try {
+    const res = await deps.execFile(
+      "git",
+      ["rev-parse", "--verify", "--quiet", `${rev}^{commit}`],
+      { cwd: deps.repoDir, timeout: SCOPE_TIMEOUT_MS, env },
+    );
+    if (typeof res?.exitCode === "number" && res.exitCode !== 0) {
+      return null;
+    }
+    const sha = String(res?.stdout ?? "").trim();
+    return sha || null;
+  } catch {
+    return null;
+  }
+}
+
+async function resolveBranchOrCommit(
+  deps: Pick<DiffScopeDeps, "execFile" | "repoDir">,
+  ref: string,
+  env: NodeJS.ProcessEnv,
+): Promise<string | null> {
+  const direct = await revParseCommit(deps, ref, env);
+  if (direct) return direct;
+  return revParseCommit(deps, `refs/remotes/origin/${ref}`, env);
+}
+
+async function fetchStackRefs(
+  deps: Pick<DiffScopeDeps, "execFile" | "repoDir" | "log" | "errlog">,
+  refs: readonly string[],
+  env: NodeJS.ProcessEnv,
+): Promise<boolean> {
+  const unique = [...new Set(refs.filter(Boolean))].map((r) =>
+    STACK_SHA_RE.test(r) ? r : `+refs/heads/${r}:refs/remotes/origin/${r}`,
+  );
+  if (unique.length === 0) return false;
+  try {
+    const res = await deps.execFile(
+      "git",
+      ["fetch", "--depth", String(MERGE_BASE_FETCH_DEPTH), "origin", "--", ...unique],
+      { cwd: deps.repoDir, timeout: MERGE_BASE_FETCH_TIMEOUT_MS, env },
+    );
+    if (typeof res?.exitCode === "number" && res.exitCode !== 0) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function computeMergeBase(
+  deps: Pick<DiffScopeDeps, "execFile" | "repoDir" | "log" | "errlog">,
+  leftRev: string,
+  rightRev: string,
+  fetchCandidates: readonly string[],
+  env: NodeJS.ProcessEnv,
+): Promise<string | null> {
+  const runOnce = async (l: string, r: string): Promise<string | null> => {
+    try {
+      const res = await deps.execFile("git", ["merge-base", l, r], {
+        cwd: deps.repoDir,
+        timeout: SCOPE_TIMEOUT_MS,
+        env,
+      });
+      if (typeof res?.exitCode === "number" && res.exitCode !== 0) return null;
+      const sha = String(res?.stdout ?? "").trim();
+      return sha ? assertSafeSha("merge-base", sha) : null;
+    } catch {
+      return null;
+    }
+  };
+  const first = await runOnce(leftRev, rightRev);
+  if (first) return first;
+  if (!(await fetchStackRefs(deps, fetchCandidates, env))) return null;
+  const retryLeft = (await resolveBranchOrCommit(deps, leftRev, env)) ?? leftRev;
+  const retryRight = (await resolveBranchOrCommit(deps, rightRev, env)) ?? rightRev;
+  return runOnce(retryLeft, retryRight);
+}
+
+async function readStackMemberFileList(
+  ctx: Ctx,
+  deps: DiffScopeDeps,
+  rung: StackRung,
+): Promise<{ files: string[] | null; reason?: string }> {
+  if (deps.listStackMemberFiles) {
+    try {
+      const files = await deps.listStackMemberFiles(ctx, rung);
+      if (!files) {
+        return {
+          files: null,
+          reason: `stack member PR #${rung.number} file list unavailable`,
+        };
+      }
+      return { files };
+    } catch (err) {
+      return {
+        files: null,
+        reason: `stack member PR #${rung.number} file list failed: ${errText(err)}`,
+      };
+    }
+  }
+  const octokit = deps.octokit;
+  if (
+    !octokit ||
+    typeof octokit.rest?.pulls?.listFiles !== "function" ||
+    !ctx.prOwner ||
+    !ctx.prRepo
+  ) {
+    return {
+      files: null,
+      reason: `stack member PR #${rung.number} cannot be cross-checked without a GitHub API client`,
+    };
+  }
+  try {
+    if (typeof octokit.rest?.pulls?.get === "function") {
+      const { data } = await octokit.rest.pulls.get({
+        owner: ctx.prOwner,
+        repo: ctx.prRepo,
+        pull_number: rung.number,
+      });
+      const apiHead = data?.head?.sha;
+      if (typeof apiHead === "string" && apiHead !== "" && apiHead !== rung.head_sha) {
+        return {
+          files: null,
+          reason: `stack member PR #${rung.number} head moved (${apiHead.slice(0, 12)} != ${rung.head_sha.slice(0, 12)})`,
+        };
+      }
+    }
+    const files: string[] = [];
+    for (let page = 1; ; page++) {
+      const { data } = await octokit.rest.pulls.listFiles({
+        owner: ctx.prOwner,
+        repo: ctx.prRepo,
+        pull_number: rung.number,
+        per_page: API_FILES_PAGE_SIZE,
+        page,
+      });
+      const batch = Array.isArray(data) ? data : [];
+      for (const entry of batch) {
+        const name = entry?.filename;
+        if (typeof name === "string" && name) files.push(name);
+      }
+      if (batch.length < API_FILES_PAGE_SIZE) break;
+      if (files.length >= API_FILES_MAX) break;
+    }
+    return { files };
+  } catch (err) {
+    return {
+      files: null,
+      reason: `stack member PR #${rung.number} API file list failed: ${errText(err)}`,
+    };
+  }
+}
+
+/**
+ * resolveStackScope builds the additive cumulative stack scope (#1366).
+ *
+ * Every ancestor member is verified against its own PR's `pulls.listFiles`
+ * result. If ANY member cannot be resolved in git, cannot have its file
+ * list fetched, has a truncated file list, or reports a path outside its
+ * PR's file list, this function returns `{ stack: null, reason }` and
+ * NEVER refuses the run — the anchoring scope stands unchanged.
+ */
+async function resolveStackScope(
+  ctx: Ctx,
+  deps: DiffScopeDeps,
+): Promise<{ stack: StackScope | null; reason?: string }> {
+  const plan = ctx.stackPlan;
+  if (!plan || plan.status !== "resolved" || plan.rungs.length === 0) {
+    return { stack: null };
+  }
+  const fail = (reason: string): { stack: null; reason: string } => {
+    deps.errlog?.("scope", "stack scope unverified; stack evidence omitted", { reason });
+    return { stack: null, reason };
+  };
+
+  let headSha: string;
+  try {
+    headSha = assertSafeSha("PR_HEAD_SHA", ctx.prHeadSha);
+    for (const rung of plan.rungs) {
+      assertSafeRef("STACK_RUNG_BASE_REF", rung.base_ref);
+      assertSafeRef("STACK_RUNG_HEAD_REF", rung.head_ref);
+      assertSafeSha("STACK_RUNG_HEAD_SHA", rung.head_sha);
+    }
+  } catch (err) {
+    return fail(`invalid stack reference: ${errText(err)}`);
+  }
+
+  try {
+    const env = await buildStackGitEnv(ctx, deps);
+
+    // Ensure ancestor commits and base refs are available in the clone.
+    const missingRefs: string[] = [];
+    for (const rung of plan.rungs) {
+      if (!(await revParseCommit(deps, rung.head_sha, env))) {
+        missingRefs.push(rung.head_ref, rung.head_sha);
+      }
+      if (!(await resolveBranchOrCommit(deps, rung.base_ref, env))) {
+        missingRefs.push(rung.base_ref);
+      }
+    }
+    if (missingRefs.length > 0) {
+      const branchRefs = missingRefs.filter((r) => !STACK_SHA_RE.test(r));
+      if (branchRefs.length > 0) await fetchStackRefs(deps, branchRefs, env);
+      const stillMissingShas: string[] = [];
+      for (const rung of plan.rungs) {
+        if (!(await revParseCommit(deps, rung.head_sha, env))) {
+          stillMissingShas.push(rung.head_sha);
+        }
+      }
+      if (stillMissingShas.length > 0) {
+        await fetchStackRefs(deps, stillMissingShas, env);
+      }
+    }
+
+    const members: StackScopeMember[] = [];
+    const ancestorFileSet = new Set<string>();
+
+    for (const rung of plan.rungs) {
+      const rungHead = await revParseCommit(deps, rung.head_sha, env);
+      if (!rungHead) {
+        return fail(
+          `ancestor PR #${rung.number} commit ${rung.head_sha.slice(0, 12)} is not in the clone`,
+        );
+      }
+      const rungBaseResolved = await resolveBranchOrCommit(deps, rung.base_ref, env);
+      if (!rungBaseResolved) {
+        return fail(
+          `ancestor PR #${rung.number} base ref ${rung.base_ref} could not be resolved`,
+        );
+      }
+      const memberBaseCommit = await computeMergeBase(
+        deps,
+        rungBaseResolved,
+        rungHead,
+        [rung.base_ref, rung.head_ref, rung.head_sha],
+        env,
+      );
+      if (!memberBaseCommit) {
+        return fail(
+          `could not compute merge-base for ancestor PR #${rung.number} (${rung.base_ref}...${rung.head_sha.slice(0, 12)})`,
+        );
+      }
+      const memberRange = `${memberBaseCommit}...${rungHead}`;
+      let memberFiles: string[];
+      try {
+        memberFiles = await gitChangedFiles(deps, memberRange);
+      } catch (err) {
+        return fail(
+          `could not read changed files for ancestor PR #${rung.number}: ${errText(err)}`,
+        );
+      }
+
+      // Cross-check every member against its own PR file list.
+      const apiResult = await readStackMemberFileList(ctx, deps, rung);
+      if (!apiResult.files) {
+        return fail(apiResult.reason ?? `ancestor PR #${rung.number} file list unavailable`);
+      }
+      if (apiResult.files.length >= API_FILES_MAX) {
+        return fail(
+          `ancestor PR #${rung.number} API file list is truncated (${apiResult.files.length} files)`,
+        );
+      }
+      const apiSet = new Set(apiResult.files);
+      const outside = memberFiles.filter((p) => !apiSet.has(p));
+      if (outside.length > 0) {
+        return fail(
+          `ancestor PR #${rung.number} clone diff disagrees with its PR file list (${outside.slice(0, 5).join(", ")})`,
+        );
+      }
+
+      for (const f of memberFiles) ancestorFileSet.add(f);
+      const title =
+        rung.number === plan.bottom.number && plan.bottom.title.trim()
+          ? plan.bottom.title.trim()
+          : undefined;
+      members.push({
+        prNumber: rung.number,
+        headRef: rung.head_ref,
+        headSha: rungHead,
+        baseRef: rung.base_ref,
+        ...(title ? { title } : {}),
+        range: memberRange,
+        baseCommit: memberBaseCommit,
+        changedFiles: memberFiles,
+        crossChecked: true,
+      });
+    }
+
+    const bottomRung = plan.rungs[0]!;
+    const bottomBaseResolved = await resolveBranchOrCommit(deps, bottomRung.base_ref, env);
+    if (!bottomBaseResolved) {
+      return fail(`stack base ref ${bottomRung.base_ref} could not be resolved`);
+    }
+    const stackBaseCommit = await computeMergeBase(
+      deps,
+      bottomBaseResolved,
+      headSha,
+      [bottomRung.base_ref, headSha],
+      env,
+    );
+    if (!stackBaseCommit) {
+      return fail(
+        `could not compute stack base merge-base(${bottomRung.base_ref}, ${headSha.slice(0, 12)})`,
+      );
+    }
+
+    const cumulativeRange = `${stackBaseCommit}...${headSha}`;
+    const ancestorFiles = [...ancestorFileSet].sort();
+    deps.log?.("scope", "stack scope verified", {
+      members: members.map((m) => m.prNumber),
+      baseCommit: stackBaseCommit.slice(0, 12),
+      ancestorFiles: ancestorFiles.length,
+    });
+    return {
+      stack: {
+        baseRef: bottomRung.base_ref,
+        baseCommit: stackBaseCommit,
+        cumulativeRange,
+        members,
+        ancestorFiles,
+      },
+    };
+  } catch (err) {
+    return fail(`stack scope verification failed: ${errText(err)}`);
   }
 }
 

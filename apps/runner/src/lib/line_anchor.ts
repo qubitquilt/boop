@@ -45,7 +45,7 @@
 // a file with no postable line) or outside it (`false`).
 
 import path from "node:path";
-import type { ExecFileLike, FsLike, InlineComment, LogFn } from "../types.ts";
+import type { ExecFileLike, FsLike, InlineComment, LogFn, StackOrigin } from "../types.ts";
 
 // One line inside a hunk, marker-stripped. `content` is the raw text;
 // normalisation happens at match time. `deleted` lines are parsed for
@@ -77,6 +77,8 @@ export type AnchorCandidate = Pick<InlineComment, "path" | "body"> & {
   line?: number;
   existingCode?: string;
   narratorId?: string;
+  /** #1366: stack ownership stamp when the finding targets a non-PR line. */
+  stackOrigin?: StackOrigin;
 };
 
 export type ResolvedAnchor = {
@@ -393,6 +395,12 @@ export async function resolveInlineAnchor(
     diffs: ParsedFileDiff[];
     readFile: (p: string) => Promise<string | null>;
     changedFiles: string[];
+    /**
+     * #1366: when true (stacked PR with verified StackScope), refuse the
+     * `lineGuessed` fallback so a finding on an ancestor or out-of-diff
+     * line can never be pinned to an unrelated line in this PR's diff.
+     */
+    disallowLineGuess?: boolean;
   },
 ): Promise<ResolvedAnchor> {
   // BOOP-356: resolve the path-in-diff marker once, up front, so every
@@ -404,8 +412,19 @@ export async function resolveInlineAnchor(
   const effectivePath = own ? pickPath(own) : comment.path;
   const pathInDiff = opts.changedFiles.includes(effectivePath);
 
+  // #1366: a finding positively attributed to an ancestor PR posts NO
+  // inline comment on this PR — never anchor, relocate, or guess it.
+  if (comment.stackOrigin?.kind === "ancestor") {
+    return unanchorable(effectivePath, pathInDiff);
+  }
+
   const existing = (comment.existingCode ?? "").trim();
   if (!existing) {
+    // #1366: when ownership is unknown (outside this PR's anchoring diff),
+    // refuse to pin a raw line outside the postable set.
+    if (comment.stackOrigin?.kind === "unknown") {
+      return unanchorable(effectivePath, pathInDiff);
+    }
     const line =
       typeof comment.line === "number" && Number.isInteger(comment.line) && comment.line > 0
         ? comment.line
@@ -465,7 +484,12 @@ export async function resolveInlineAnchor(
   // not match), and carries the line-guessed marker so the resolver can
   // keep it in the postable bucket. Membership is the `pathInDiff`
   // resolved above.
-  if (pathInDiff) {
+  //
+  // #1366: refuse to guess when `disallowLineGuess` is set (stacked PR
+  // with verified StackScope) or `comment.stackOrigin` is present — a
+  // line outside the postable set must fold rather than pin to an
+  // unrelated line in this PR's diff.
+  if (pathInDiff && !opts.disallowLineGuess && !comment.stackOrigin) {
     // Derive the guess from the first actual new-side line across the
     // file's hunks, not the first hunk's header newStart: a
     // deletion-only hunk has no postable line, and a leading blank is
@@ -520,6 +544,7 @@ export async function resolveReviewAnchors<T extends AnchorCandidate>(
     diffs: ParsedFileDiff[];
     readFile: (p: string) => Promise<string | null>;
     changedFiles: string[];
+    disallowLineGuess?: boolean;
   },
 ): Promise<{ postable: Array<T & ResolvedAnchor>; folded: Array<T & ResolvedAnchor> }> {
   const cache = new Map<string, Promise<string | null>>();
@@ -537,6 +562,7 @@ export async function resolveReviewAnchors<T extends AnchorCandidate>(
       diffs: opts.diffs,
       readFile,
       changedFiles: opts.changedFiles,
+      disallowLineGuess: opts.disallowLineGuess,
     });
     const merged = { ...c, ...resolved } as T & ResolvedAnchor;
     // BOOP-357: a line-guessed finding (snippet did not match, but the
