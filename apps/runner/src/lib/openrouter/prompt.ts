@@ -714,6 +714,10 @@ export async function buildBoopPrompt(ctx: Ctx, deps: Deps): Promise<string> {
     // #1364: stacked PR chain and bottom PR intent, behind the prompt's
     // shared untrusted marker pair. Empty when flag is off or not resolved.
     ...(ctx.stackPlanBlock ? [ctx.stackPlanBlock, ""] : []),
+    // #1363: stacked PR seam regions (or skew / unavailable notice), behind
+    // the prompt's shared untrusted marker pair. Empty when stack_seams is
+    // off or the PR has no resolved stack plan.
+    ...(ctx.stackSeamsBlock ? [ctx.stackSeamsBlock, ""] : []),
     multiExpertMode
       ? [
           // When the walkthrough is the placeholder (LLM call failed,

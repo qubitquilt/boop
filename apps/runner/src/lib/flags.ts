@@ -146,6 +146,13 @@ export const FLAG_OBLIGATIONS = "obligations";
 // pair (and surfaces unresolved status + reason in the review's DATA
 // section). Flag off → prompts are byte-identical to today's.
 export const FLAG_STACK_PLAN = "stack_plan";
+// #1363: stacked-PR seam pass. Flag on → when BOOP_STACK_PLAN_JSON is
+// resolved, the scope sub-stage computes regions written by ancestor
+// PRs and rewritten by this PR in fork-point coordinates, and injects
+// the bounded seam list (or coordinate-skew / unavailable notice) into
+// every expert prompt and the narrator. Flag off → prompts are
+// byte-identical to today's.
+export const FLAG_STACK_SEAMS = "stack_seams";
 
 /** Every key the runner reads. Add new flags here. */
 export const RUNNER_FEATURE_FLAG_KEYS: readonly string[] = [
@@ -163,4 +170,5 @@ export const RUNNER_FEATURE_FLAG_KEYS: readonly string[] = [
   FLAG_VERIFICATION,
   FLAG_OBLIGATIONS,
   FLAG_STACK_PLAN,
+  FLAG_STACK_SEAMS,
 ];

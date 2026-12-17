@@ -478,6 +478,10 @@ export function buildExpertPrompt(
     // #1364: stacked PR chain and bottom PR intent, behind the prompt's
     // shared untrusted marker pair. Empty when flag is off or not resolved.
     ...(ctx.stackPlanBlock ? [ctx.stackPlanBlock, ""] : []),
+    // #1363: stacked PR seam regions (or skew / unavailable notice), behind
+    // the prompt's shared untrusted marker pair. Empty when stack_seams is
+    // off or the PR has no resolved stack plan.
+    ...(ctx.stackSeamsBlock ? [ctx.stackSeamsBlock, ""] : []),
     // BOOP-108: structural context for the changed symbols.
     // Counts and paths only — no source — because this block is
     // prepended to EVERY expert prompt. Use read_file (or the
