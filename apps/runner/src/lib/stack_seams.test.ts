@@ -513,6 +513,86 @@ describe("resolveStackSeams against real temp git repos (#1363)", () => {
     }
   });
 
+  it("reports mixed coordinate skew with partial regions from exact ancestors (F1)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "boop-seams-mixed-skew-"));
+    try {
+      await gitIn(dir, "init", "-b", "main");
+      await writeFile(join(dir, "shared.ts"), "line1\nline2\nline3\n");
+      await gitIn(dir, "add", ".");
+      await gitIn(dir, "commit", "-m", "init");
+
+      // Rung 1 (#10, exact): modifies line 2 of shared.ts.
+      await gitIn(dir, "checkout", "-b", "feat/1");
+      await writeFile(join(dir, "shared.ts"), "line1\nline2-from-10\nline3\n");
+      await gitIn(dir, "commit", "-am", "feat/1");
+      const sha10 = await gitIn(dir, "rev-parse", "HEAD");
+
+      // Rung 2 (#11): adds extra.ts, then current PR (#12) forks here.
+      await gitIn(dir, "checkout", "-b", "feat/2");
+      await writeFile(join(dir, "extra.ts"), "extra-v1\n");
+      await gitIn(dir, "add", ".");
+      await gitIn(dir, "commit", "-m", "feat/2 initial");
+
+      // Current PR (#12, feat/3 -> feat/2): rewrites line 2 of shared.ts (from #10).
+      await gitIn(dir, "checkout", "-b", "feat/3");
+      await writeFile(join(dir, "shared.ts"), "line1\nline2-rewritten-by-12\nline3\n");
+      await gitIn(dir, "commit", "-am", "feat/3");
+      const sha12 = await gitIn(dir, "rev-parse", "HEAD");
+
+      // Rung 2 (#11) moves forward AFTER #12 forked! Rung 1 (#10) stays exact.
+      await gitIn(dir, "checkout", "feat/2");
+      await writeFile(join(dir, "extra.ts"), "extra-v2\n");
+      await gitIn(dir, "commit", "-am", "feat/2 moved after fork");
+      const sha11Moved = await gitIn(dir, "rev-parse", "HEAD");
+
+      await gitIn(dir, "checkout", sha12);
+
+      const plan: ResolvedStackPlan = {
+        status: "resolved",
+        rungs: [
+          { number: 10, head_ref: "feat/1", head_sha: sha10, base_ref: "main" },
+          { number: 11, head_ref: "feat/2", head_sha: sha11Moved, base_ref: "feat/1" },
+        ],
+        bottom: { number: 10, title: "Exact bottom rung", body: "" },
+      };
+
+      const ctx = makeMinimalCtx({
+        prBaseRef: "feat/2",
+        prHeadSha: sha12,
+        featureFlags: { [FLAG_STACK_SEAMS]: true },
+        stackPlan: plan,
+      });
+
+      const res = await resolveStackSeams(ctx, {
+        execFile: realExecFile,
+        repoDir: dir,
+      });
+
+      assert.equal(res.status, "skew");
+      assert.equal(res.skewedAncestors.length, 1);
+      assert.equal(res.skewedAncestors[0]!.prNumber, 11);
+      assert.equal(res.skewedAncestors[0]!.headSha, sha11Moved);
+      assert.deepEqual(res.regions, [
+        {
+          path: "shared.ts",
+          base: { start: 2, end: 2 },
+          head: { start: 2, end: 2 },
+          ancestorPrNumber: 10,
+          ancestorTitle: "Exact bottom rung",
+        },
+      ]);
+
+      const block = renderStackSeamsBlock(res, untrustedDelimiters(stackSeamsUntrustedText(res)));
+      assert.match(block, /coordinate skew/i);
+      assert.match(block, /PR #11 \(feat\/2/);
+      assert.match(block, /Partial seam regions \(non-skewed ancestors only\):/);
+      assert.match(block, /shared\.ts: base L2 -> head L2 \(ancestor PR #10 — Exact bottom rung\)/);
+      assert.doesNotMatch(block, /No regions written by ancestor PRs/);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("recovers missing ancestor commits via shallow-clone fetch from origin", async () => {
     const base = await mkdtemp(join(tmpdir(), "boop-seams-shallow-"));
     const originDir = join(base, "origin.git");
@@ -796,11 +876,25 @@ describe("scope sub-stage fold, prompt wiring, and flag gating (#1363)", () => {
       assert.deepEqual(ctx.scope?.changedFiles, ["x.ts"]);
       assert.equal(ctx.scope?.crossChecked, false);
 
-      // Separate seam output is populated; no findings created.
+      // Separate seam output is populated on both ctx and state; no findings created (O1).
       assert.equal(state.stackSeams?.status, "ok");
+      assert.equal(ctx.stackSeams?.status, "ok");
+      assert.deepEqual(ctx.stackSeams, state.stackSeams);
       assert.equal(state.stackSeams?.regions.length, 1);
       assert.equal(state.stackSeams?.regions[0]!.ancestorPrNumber, 1);
       assert.equal(state.findings, undefined);
+
+      // Render the narrator block from the same ctx/state to guard the handoff.
+      await walkthroughSubStage(
+        ctx,
+        deps,
+        { generateWalkthrough: async () => ({ walkthrough: "ok", telemetry: null }) } as never,
+        state,
+      );
+      assert.ok(ctx.stackSeamsBlock, "walkthroughSubStage must render ctx.stackSeamsBlock from scope output");
+      const narratorPrompt = await buildBoopPrompt(ctx, deps);
+      assert.ok(narratorPrompt.includes(ctx.stackSeamsBlock), "narrator prompt must include ctx.stackSeamsBlock");
+      assert.match(narratorPrompt, /x\.ts: base L2 -> head L2 \(ancestor PR #1 — Base rung\)/);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
