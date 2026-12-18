@@ -220,16 +220,17 @@ var _ interface {
 
 // The budget's setter honours its documented contract.
 //
-// A missing tenant is ErrUnknownTenant, so the admin surface can tell
-// "the tenant is gone" from "the write failed". The write is a bare
-// UPDATE, which matches no row for a tenant that is not there, so the
-// row count is what tells the two apart.
-func TestSetMaxConcurrentReviews_AMissingTenantIsErrUnknownTenant(t *testing.T) {
+// A missing tenant is a NO-OP, not an error: the same race
+// PauseTenant handles. The operator's page is open, they delete the
+// tenant, and the page's save lands after the row is gone. That is a
+// race the operator won either way, and surfacing it as a failure
+// would turn a successful deletion into a red page.
+func TestSetMaxConcurrentReviews_AMissingTenantIsANoOp(t *testing.T) {
 	ctx := context.Background()
 	s := budgetTestStore(t)
 
-	if err := s.SetMaxConcurrentReviews(ctx, "no-such-tenant", 3); !errors.Is(err, ErrUnknownTenant) {
-		t.Errorf("err = %v, want ErrUnknownTenant", err)
+	if err := s.SetMaxConcurrentReviews(ctx, "no-such-tenant", 3); err != nil {
+		t.Errorf("err = %v, want no error for a missing tenant", err)
 	}
 	if err := s.SetMaxConcurrentReviews(ctx, "", 3); err == nil {
 		t.Errorf("an empty tenant id was accepted")

@@ -376,3 +376,54 @@ func seedQueuedPRForRepo(t *testing.T, h *Handler, tenantID, repo string, number
 		t.Fatalf("seed pending review: %v", err)
 	}
 }
+
+// A parked run whose head moved is closed when the drain starts the
+// new head.
+//
+// The parked submission already had a run row, written when the
+// delivery was acknowledged. When the pull request's head moved in
+// the meantime, that row belongs to a SHA nothing will ever review.
+// In the isolated mode a PENDING row holds the tenant's budget slot,
+// so a row left pending holds that slot for ever - the tenant would
+// lose a slot to a review that already ran.
+func TestBOOP551_TheTenantDrainClosesTheSupersededParkedRun(t *testing.T) {
+	ctx := context.Background()
+	// The pull request's head has moved since the row was parked.
+	h := tenantQueueHandler(t, map[int]string{8: queueSHA8New})
+	seedQueuedPR(t, h, 8, queueSHA8)
+	// The tenant has room for the parked run AND the new one: the
+	// parked run holds a slot of its own, so a budget of one would
+	// refuse the dispatch and the test would prove nothing.
+	if err := h.store.SetMaxConcurrentReviews(ctx, "acme", 2); err != nil {
+		t.Fatalf("SetMaxConcurrentReviews: %v", err)
+	}
+
+	// The parked submission's run row, written when the delivery was
+	// acknowledged.
+	parked := queueJobName(8, queueSHA8)
+	if _, err := h.store.UpsertRun(ctx, store.Run{
+		ID:       parked,
+		Owner:    "acme",
+		Repo:     "boop",
+		PRNumber: 8,
+		TenantID: "acme",
+		Facet:    store.ProfileReview,
+		Attempt:  0,
+		Status:   store.StatusPending,
+	}); err != nil {
+		t.Fatalf("seed the parked run: %v", err)
+	}
+
+	h.drainQueuedReviewForTenant(ctx, "acme", map[string]bool{})
+
+	run, err := h.store.GetRun(ctx, parked)
+	if err != nil {
+		t.Fatalf("GetRun: %v", err)
+	}
+	if run.Status == store.StatusPending {
+		t.Errorf("the superseded parked run is still pending: it holds the tenant's budget slot")
+	}
+	if run.Status != store.StatusCanceled {
+		t.Errorf("the superseded parked run is %q, want %q", run.Status, store.StatusCanceled)
+	}
+}

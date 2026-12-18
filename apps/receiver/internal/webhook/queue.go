@@ -279,7 +279,16 @@ func (h *Handler) closeSupersededParkedRun(ctx context.Context, tenantID, owner,
 // drifted: the tenant drain left all four empty, so every review it
 // started ran without the pull request's title, body, default branch
 // or author. One builder is the fix.
-func queuedSubmitArgs(p store.PendingReview, current *github.PullRequest, head, base string) submitJobArgs {
+func queuedSubmitArgs(p store.PendingReview, current *github.PullRequest) submitJobArgs {
+	// The head is the pull request's CURRENT head, not the head the
+	// row was parked with: the row's head may have moved. The base
+	// is the pull request's own base ref when it has one, and the
+	// parked row's base otherwise.
+	head := current.HeadSHA
+	base := p.BaseRef
+	if current.BaseRef != "" {
+		base = current.BaseRef
+	}
 	return submitJobArgs{
 		delivery:         fmt.Sprintf("queued-%s-%d", p.HeadSHA, p.PRNumber),
 		owner:            p.Owner,
@@ -374,11 +383,7 @@ func (h *Handler) drainQueuedReviewForTenant(ctx context.Context, tenantID strin
 				"owner", p.Owner, "repo", p.Repo, "pr", p.PRNumber, "err", err)
 			continue
 		}
-		head, base := current.HeadSHA, p.BaseRef
-		if current.BaseRef != "" {
-			base = current.BaseRef
-		}
-		res, err := h.submitJobCore(ctx, queuedSubmitArgs(p, current, head, base))
+		res, err := h.submitJobCore(ctx, queuedSubmitArgs(p, current))
 		if err != nil {
 			h.logger.Warn("queue: tenant dispatch failed", "tenant", tenantID, "owner", p.Owner, "repo", p.Repo, "pr", p.PRNumber, "err", err)
 			return
@@ -390,9 +395,20 @@ func (h *Handler) drainQueuedReviewForTenant(ctx context.Context, tenantID strin
 			if err := h.store.DeletePendingReview(ctx, p.Owner, p.Repo, p.PRNumber, p.HeadSHA); err != nil {
 				h.logger.Warn("queue: clear dispatched head", "owner", p.Owner, "repo", p.Repo, "pr", p.PRNumber, "err", err)
 			}
+			// The parked submission already had a run row, written
+			// when the delivery was acknowledged. When the pull
+			// request's head moved in the meantime, that row
+			// belongs to a SHA nothing will ever review - and in the
+			// isolated mode a PENDING row holds the tenant's
+			// budget slot, so a row left pending holds the slot for
+			// ever. Close it and point it at the run that replaced
+			// it, exactly as the per-repo drain does.
+			if current.HeadSHA != p.HeadSHA {
+				h.closeSupersededParkedRun(ctx, p.TenantID, p.Owner, p.Repo, p.PRNumber, p.HeadSHA, res.JobName)
+			}
 			h.logger.Info("dispatched queued review",
 				"tenant", tenantID, "owner", p.Owner, "repo", p.Repo, "pr", p.PRNumber,
-				"job", res.JobName, "queued_sha", p.HeadSHA, "sha", head)
+				"job", res.JobName, "queued_sha", p.HeadSHA, "sha", current.HeadSHA)
 			return
 		case outcomeQueued:
 			// Another review took the last slot inside the submit.
@@ -455,14 +471,10 @@ func (h *Handler) drainQueuedReviewForRepo(ctx context.Context, job *batchv1.Job
 				"owner", owner, "repo", repo, "pr", p.PRNumber, "err", err)
 			return
 		}
-		head, base := current.HeadSHA, p.BaseRef
-		if current.BaseRef != "" {
-			base = current.BaseRef
-		}
 		// The review number is not computed here. The submit path
 		// resolves it from the coordinate, so the queued dispatch and
 		// the webhook path agree on one number.
-		res, err := h.submitJobCore(ctx, queuedSubmitArgs(p, current, head, base))
+		res, err := h.submitJobCore(ctx, queuedSubmitArgs(p, current))
 		if err != nil {
 			h.logger.Warn("queue: dispatch failed", "owner", owner, "repo", repo, "pr", p.PRNumber, "err", err)
 			return
@@ -480,12 +492,12 @@ func (h *Handler) drainQueuedReviewForRepo(ctx context.Context, job *batchv1.Job
 			// meantime, that row belongs to a SHA nothing will ever
 			// review, so it would sit pending forever. Close it and
 			// point it at the run that replaces it.
-			if head != p.HeadSHA {
+			if current.HeadSHA != p.HeadSHA {
 				h.closeSupersededParkedRun(ctx, p.TenantID, owner, repo, p.PRNumber, p.HeadSHA, res.JobName)
 			}
 			h.logger.Info("dispatched queued review",
 				"owner", owner, "repo", repo, "pr", p.PRNumber,
-				"job", res.JobName, "queued_sha", p.HeadSHA, "sha", head)
+				"job", res.JobName, "queued_sha", p.HeadSHA, "sha", current.HeadSHA)
 			return
 		case outcomeQueued:
 			// Another review took the Lease inside the submit.

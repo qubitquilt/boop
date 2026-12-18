@@ -447,7 +447,10 @@ seconds, and one tenant's whole drain gets five. The walk stops when
 the tenant's budget is spent, so a tenant with a queue of dead heads
 cannot spend the reconciler's tick — which every other tenant's drain
 shares — and every later tenant's drain still runs against a live
-context.
+context. The budget bounds the drain's remote work, not its
+submission: a submission is a row write and a Job create, and
+abandoning one half way would leave a run row that holds a slot for
+ever.
 
 The tenant drain is the isolated mode's drain. The budget is only
 consulted in the isolated mode, and the budget counts a tenant's runs
@@ -467,9 +470,23 @@ been acknowledged. Parking rather than closing matters — a closed row
 is terminal, and a terminal row is read as a duplicate by the next
 delivery of the same pull request, which would swallow the retry.
 
+The same applies when the drain starts a head the parked row did not
+name: the parked run row belongs to a SHA nothing will ever review,
+and a pending row holds the tenant's slot, so the drain closes it and
+points it at the run that replaced it — the same thing the per-repo
+drain does.
+
 The budget is only consulted in the isolated mode. In the shared mode
 the per-repo Lease is the serialiser, and the budget would be a new
 restriction on behaviour every tenant already has.
+
+**Writing the budget.** `store.SetMaxConcurrentReviews` is the write
+path: it sets the tenant's column, and zero restores the plan's
+default. A missing tenant is a no-op, the same race `PauseTenant`
+handles — the operator's page is open, they delete the tenant, and
+the save lands after the row is gone. The admin console does not
+expose the budget yet, so the column is written through the store and
+the console surface is a separate slice.
 
 ## Configuration
 

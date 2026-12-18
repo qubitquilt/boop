@@ -65,8 +65,15 @@ func (s *Store) MaxConcurrentReviewsForTenant(ctx context.Context, tenantID stri
 // SetMaxConcurrentReviews sets the tenant's own budget. Zero
 // restores the plan's default.
 //
-// A missing tenant is ErrUnknownTenant, so the admin surface can
-// tell "the tenant is gone" from "the write failed".
+// A missing tenant is a NO-OP, not an error: the same race
+// PauseTenant handles. The operator's page is open, they delete the
+// tenant, and the page's save lands after the row is gone. That is a
+// race the operator won either way, and surfacing it as a failure
+// would turn a successful deletion into a red page.
+//
+// The write path today is this method. The admin console does not
+// expose the budget yet, so the column is written by an operator
+// through the store; the console surface is a separate slice.
 func (s *Store) SetMaxConcurrentReviews(ctx context.Context, tenantID string, n int) error {
 	if s == nil {
 		return errors.New("store: set max concurrent reviews: nil store")
@@ -85,16 +92,11 @@ func (s *Store) SetMaxConcurrentReviews(ctx context.Context, tenantID string, n 
 	if err != nil {
 		return fmt.Errorf("store: set max concurrent reviews: %w", err)
 	}
-	// An UPDATE that matches no row is a missing tenant, not a write
-	// that happened to change nothing. The distinction is the
-	// difference between "the tenant is gone" and "the write
-	// failed", and the admin surface needs it.
-	affected, err := res.RowsAffected()
-	if err != nil {
+	// An UPDATE that matches no row is a missing tenant. The row
+	// count is read so the race is decided rather than ignored, and
+	// the outcome is the same no-op PauseTenant gives.
+	if _, err := res.RowsAffected(); err != nil {
 		return fmt.Errorf("store: set max concurrent reviews rows: %w", err)
-	}
-	if affected == 0 {
-		return ErrUnknownTenant
 	}
 	return nil
 }
