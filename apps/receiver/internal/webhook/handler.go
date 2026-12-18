@@ -3052,7 +3052,7 @@ type jobTenant struct {
 //     work (no cap, no run row, the platform OpenRouter key
 //     would pay), so it does not do the work.
 //   - any other store error keeps the fail-open contract —
-//     ("", "", nil) and a Warn naming the error transient — so
+//     the zero jobTenant and a Warn naming the error transient — so
 //     a KMS or Postgres blip does not 500 every delivery.
 //     Operators spot a sustained backend failure from the
 //     receiver logs and recover via the existing tenant
@@ -3177,10 +3177,10 @@ const (
 //   - a non-empty tenant whose GetTenant errors is an outage at
 //     the gate itself;
 //   - an EMPTY tenant id is the same outage one step earlier —
-//     resolveTenantForJob's documented fail-open lands ("", "", nil)
-//     here, and the verified-tenant reconciliation lookup fails the
-//     same way, so the empty id is the outage's fingerprint, not a
-//     legacy shape. The earlier code returned "not paused" for it,
+//     resolveTenantForJob's documented fail-open lands a zero
+//     jobTenant here, and the verified-tenant reconciliation lookup
+//     fails the same way, so the empty id is the outage's
+//     fingerprint, not a legacy shape. The earlier code returned "not paused" for it,
 //     which let an outage bypass the gate entirely.
 //
 // The arms that stay pauseClear:
