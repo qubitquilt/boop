@@ -104,6 +104,12 @@ func TestResolveRepoMode_AnUnknownModeFallsBackAndSaysSo(t *testing.T) {
 	// are read, not matched as substrings: the rejected value
 	// "isolatedd" CONTAINS the mode "isolated", so a substring
 	// check would have passed with the field deleted.
+	//
+	// The message names the env var, which is the only place an
+	// operator learns WHICH setting to fix.
+	if msg := stringField(t, warns[0], "msg"); !strings.Contains(msg, "BOOP_REPO_MODE") {
+		t.Errorf("the warning does not name the env var: %q", msg)
+	}
 	if got := stringField(t, warns[0], "value"); got != "isolatedd" {
 		t.Errorf("the warning names the rejected value %q, want %q", got, "isolatedd")
 	}

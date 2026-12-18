@@ -130,8 +130,6 @@ func TestBOOP551_TheSharedJobHasNoPrivateVolume(t *testing.T) {
 	}
 }
 
-// The mode is read once, at boot, and an unknown value falls back to
-// the shared mode.
 // The vocabulary: which mode values the receiver knows.
 //
 // This is the vocabulary the boot warning is built from. The
@@ -142,6 +140,19 @@ func TestBOOP551_TheSharedJobHasNoPrivateVolume(t *testing.T) {
 func TestBOOP551_TheKnownModeVocabulary(t *testing.T) {
 	if KnownRepoMode("isolatedd") {
 		t.Errorf("a typo'd mode was accepted as known")
+	}
+	// The list is handed out as a copy on purpose: an exported
+	// mutable slice would let a caller change what the receiver
+	// accepts. The copy has to be a copy.
+	names := RepoModeNames()
+	if len(names) == 0 {
+		t.Fatalf("the receiver knows no mode")
+	}
+	names[0] = "tampered"
+	for _, mode := range RepoModeNames() {
+		if mode == "tampered" {
+			t.Fatalf("a caller changed the vocabulary the receiver accepts")
+		}
 	}
 	if !KnownRepoMode("") {
 		t.Errorf("the empty value names the default mode and must be known")
@@ -171,9 +182,6 @@ func TestBOOP551_AModeParsesToItselfOrFallsBackToTheDefault(t *testing.T) {
 		t.Errorf("ParseRepoMode(cow) = %q, want the default %q", got, RepoModeDefault)
 	}
 }
-
-// The budget: the tenant's own column wins over the plan's default,
-// and the plan's default is what an untouched tenant gets.
 
 // The private work volume is an emptyDir, not a claim: it belongs to
 // one review and disappears with the pod.
