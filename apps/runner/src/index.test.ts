@@ -310,10 +310,14 @@ test("run: the structural index points at this review's own directory", async ()
   // stage runs, right after the checkout.
   //
   // The override's seven variables have their own test; this one is
-  // for the glue. Deleting the line, or moving it after the first
-  // index build, leaves every other suite green while two
-  // concurrent reviews write the same SQLite databases and then
-  // read each other's half-written index.
+  // for the glue: DELETING the line leaves every other suite green
+  // while two concurrent reviews write the same SQLite databases and
+  // then read each other's half-written index, and this test fails.
+  //
+  // The ORDERING is not observable here: the assertions read the
+  // variables after run() returns, so a line moved after the first
+  // index build would still pass. What pins that is the index
+  // build's own read of the paths.
   const dir = join(tmpdir(), "boop-tokenade-override");
   const saved = { ...process.env };
   try {

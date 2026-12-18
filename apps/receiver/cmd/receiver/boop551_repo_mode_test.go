@@ -147,7 +147,7 @@ func TestResolveRepoMode_AnUnknownModeFallsBackAndSaysSo(t *testing.T) {
 // impossible by construction. Spelling the set out makes growing the
 // vocabulary a two-place edit - the list and this test - and a
 // reviewer sees the new mode in both.
-func TestResolveRepoMode_TheVocabularyIsOneList(t *testing.T) {
+func TestRepoModeVocabulary_TheVocabularyIsOneList(t *testing.T) {
 	want := []string{webhook.RepoModeShared, webhook.RepoModeIsolated}
 	got := webhook.RepoModeNames()
 	if len(got) != len(want) {
