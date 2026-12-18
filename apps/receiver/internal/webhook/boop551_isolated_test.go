@@ -125,6 +125,32 @@ func TestBOOP551_TheSharedJobHasNoPrivateVolume(t *testing.T) {
 
 // The mode is read once, at boot, and an unknown value falls back to
 // the shared mode.
+// A typo in the env var must not disable the isolated mode SILENTLY.
+//
+// Falling back to the shared mode is the right direction - a typo
+// must not put a tenant on a path nobody has reviewed - but the
+// fallback has to be visible: otherwise a typo leaves the operator
+// watching reviews that still serialise, with nothing in the logs to
+// say why. The boot logs the rejected value, and this test pins the
+// two halves of that: what counts as a known mode, and what the
+// parse does with the rest.
+func TestBOOP551_AnUnknownRepoModeIsNamedSoTheOperatorSeesIt(t *testing.T) {
+	if KnownRepoMode("isolatedd") {
+		t.Errorf("a typo'd mode was accepted as known")
+	}
+	if !KnownRepoMode("") {
+		t.Errorf("the empty value names the default mode and must be known")
+	}
+	for _, known := range []string{RepoModeShared, RepoModeIsolated} {
+		if !KnownRepoMode(known) {
+			t.Errorf("the mode %q was not recognised as known", known)
+		}
+	}
+	if got := ParseRepoMode("isolatedd"); got != RepoModeShared {
+		t.Errorf("a typo'd mode resolved to %q, want the shared mode", got)
+	}
+}
+
 func TestBOOP551_AnUnknownRepoModeFallsBackToShared(t *testing.T) {
 	if got := ParseRepoMode("isolated"); got != RepoModeIsolated {
 		t.Errorf("ParseRepoMode(isolated) = %q", got)

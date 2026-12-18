@@ -168,6 +168,19 @@ func main() {
 			"node_selector", isolation.NodeSelector)
 	}
 
+	// The working-tree mode is read once, here, where the logger
+	// exists. An unknown value falls back to the shared mode, and
+	// the fallback is logged: a typo would otherwise disable the
+	// isolated mode with nothing to say why the reviews still
+	// serialise.
+	rawRepoMode := os.Getenv("BOOP_REPO_MODE")
+	if !webhook.KnownRepoMode(rawRepoMode) {
+		logger.Warn("BOOP_REPO_MODE names no known mode; falling back to the shared mode",
+			"value", rawRepoMode,
+			"known_modes", []string{webhook.RepoModeShared, webhook.RepoModeIsolated})
+	}
+	repoMode := webhook.ParseRepoMode(rawRepoMode)
+
 	cfg := webhook.Config{
 		Port:            getenv("PORT", "8080"),
 		WebhookSecret:   os.Getenv("WEBHOOK_SECRET"),
@@ -296,8 +309,8 @@ func main() {
 		// Lease. "isolated" gives each review its own directory and
 		// borrows objects from a git cache on the PVC, so several
 		// reviews of one repository may run at once. An unknown
-		// value falls back to the shared mode.
-		RepoMode: webhook.ParseRepoMode(getenv("BOOP_REPO_MODE", webhook.RepoModeShared)),
+		// value falls back to the shared mode, with a warning above.
+		RepoMode: repoMode,
 		// QUB-106: model id forwarded to every runner Job as
 		// OPENROUTER_MODEL. Sourced from the receiver's own
 		// env (typically set in the receiver Deployment

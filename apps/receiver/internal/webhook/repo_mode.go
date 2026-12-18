@@ -56,11 +56,27 @@ const (
 // direction every other unknown setting in this package falls: a
 // typo must not silently put the tenant on a path whose behaviour
 // nobody has reviewed.
+//
+// The fallback is silent HERE, and the caller logs it: a typo in
+// the env var would otherwise disable the isolated mode with
+// nothing in the logs to say why the reviews still serialise.
 func ParseRepoMode(raw string) string {
 	switch raw {
 	case RepoModeIsolated:
 		return RepoModeIsolated
 	default:
 		return RepoModeShared
+	}
+}
+
+// KnownRepoMode reports whether the configured value names a mode
+// this receiver knows. The empty value is known: it means the
+// default, the shared mode.
+func KnownRepoMode(raw string) bool {
+	switch raw {
+	case "", RepoModeShared, RepoModeIsolated:
+		return true
+	default:
+		return false
 	}
 }
