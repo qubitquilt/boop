@@ -140,9 +140,10 @@ func warnStaleAdminOIDCEnv(logger *slog.Logger) {
 // deleted.
 func resolveRepoMode(raw string, logger *slog.Logger) string {
 	if !webhook.KnownRepoMode(raw) {
-		logger.Warn("BOOP_REPO_MODE names no known mode; falling back to the shared mode",
+		logger.Warn("BOOP_REPO_MODE names no known mode; falling back to the default mode",
 			"value", raw,
-			"known_modes", webhook.RepoModes)
+			"fallback", webhook.RepoModeDefault,
+			"known_modes", webhook.RepoModeNames())
 	}
 	return webhook.ParseRepoMode(raw)
 }

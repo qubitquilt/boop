@@ -50,15 +50,26 @@ const (
 	RepoModeIsolated = "isolated"
 )
 
-// RepoModes is every mode this receiver knows, and the ONE place the
-// vocabulary is written down.
+// repoModes is every mode this receiver knows, and the ONE place
+// the vocabulary is written down.
 //
 // Both mode functions and the boot warning read this list. The
 // vocabulary used to be written out in four places, and one of the
-// drift directions - a mode added to the parse but not to the
-// "is this known" check - silently restored the fallback: the mode
-// would work and the warning would say it was unknown.
-var RepoModes = []string{RepoModeShared, RepoModeIsolated}
+// drift directions - a mode added to the parse but not to the "is
+// this known" check - silently restored the fallback: the mode would
+// work and the warning would say it was unknown.
+//
+// The list is unexported and handed out as a copy: an exported
+// slice is a mutable global, and a caller that appended to it would
+// have changed what the receiver accepts.
+var repoModes = []string{RepoModeShared, RepoModeIsolated}
+
+// RepoModeNames returns every mode the receiver knows.
+func RepoModeNames() []string {
+	out := make([]string, len(repoModes))
+	copy(out, repoModes)
+	return out
+}
 
 // RepoModeDefault is the mode an unset value means.
 const RepoModeDefault = RepoModeShared
@@ -74,7 +85,7 @@ const RepoModeDefault = RepoModeShared
 // the env var would otherwise disable the isolated mode with
 // nothing in the logs to say why the reviews still serialise.
 func ParseRepoMode(raw string) string {
-	for _, mode := range RepoModes {
+	for _, mode := range repoModes {
 		if raw == mode {
 			return mode
 		}
@@ -90,7 +101,7 @@ func KnownRepoMode(raw string) bool {
 		// The empty value means the default, which is known.
 		return true
 	}
-	for _, mode := range RepoModes {
+	for _, mode := range repoModes {
 		if raw == mode {
 			return true
 		}

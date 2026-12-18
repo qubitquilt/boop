@@ -10,13 +10,14 @@ package webhook
 //   - the mode's vocabulary: an unknown value falls back to the shared
 //     mode, and the receiver knows which values are known.
 //
-// The tenant's concurrency budget is a separate contract, and it
-// lives in its own file (boop551_budget_test.go) — it is not part of
-// this one. The mode's own composition — the two intent-resolution
-// surfaces and the fields the Job builder consumes — is in
-// boop551_composition_test.go, and the drain is in
-// boop551_drain_test.go. The boot warning that names a rejected mode
-// lives where the boot happens: cmd/receiver.
+// The mode's own composition — the two intent-resolution surfaces
+// and the fields the Job builder consumes — is in
+// boop551_composition_test.go, beside this one.
+//
+// The tenant's concurrency budget and the tenant-scoped drain are
+// separate contracts, in the follow-up PR (#1452). The boot warning
+// that names a rejected mode lives where the boot happens:
+// cmd/receiver.
 
 import (
 	"strings"
@@ -131,16 +132,14 @@ func TestBOOP551_TheSharedJobHasNoPrivateVolume(t *testing.T) {
 
 // The mode is read once, at boot, and an unknown value falls back to
 // the shared mode.
-// A typo in the env var must not disable the isolated mode SILENTLY.
+// The vocabulary: which mode values the receiver knows.
 //
-// Falling back to the shared mode is the right direction - a typo
-// must not put a tenant on a path nobody has reviewed - but the
-// fallback has to be visible: otherwise a typo leaves the operator
-// watching reviews that still serialise, with nothing in the logs to
-// say why. The boot logs the rejected value, and this test pins the
-// two halves of that: what counts as a known mode, and what the
-// parse does with the rest.
-func TestBOOP551_AnUnknownRepoModeIsNamedSoTheOperatorSeesIt(t *testing.T) {
+// This is the vocabulary the boot warning is built from. The
+// warning itself is tested where the boot happens, in
+// cmd/receiver - a test in this package could not reach the log, and
+// a name that promised the operator would SEE the rejection would
+// have been a name this body does not keep.
+func TestBOOP551_TheKnownModeVocabulary(t *testing.T) {
 	if KnownRepoMode("isolatedd") {
 		t.Errorf("a typo'd mode was accepted as known")
 	}
@@ -157,15 +156,19 @@ func TestBOOP551_AnUnknownRepoModeIsNamedSoTheOperatorSeesIt(t *testing.T) {
 	}
 }
 
-func TestBOOP551_AnUnknownRepoModeFallsBackToShared(t *testing.T) {
-	if got := ParseRepoMode("isolated"); got != RepoModeIsolated {
-		t.Errorf("ParseRepoMode(isolated) = %q", got)
+// A mode the receiver knows parses to itself, and a value it does
+// not know falls back to the default.
+func TestBOOP551_AModeParsesToItselfOrFallsBackToTheDefault(t *testing.T) {
+	for _, mode := range RepoModeNames() {
+		if got := ParseRepoMode(mode); got != mode {
+			t.Errorf("ParseRepoMode(%q) = %q, want the mode itself", mode, got)
+		}
 	}
-	if got := ParseRepoMode(""); got != RepoModeShared {
-		t.Errorf("ParseRepoMode(\"\") = %q, want the shared mode", got)
+	if got := ParseRepoMode(""); got != RepoModeDefault {
+		t.Errorf("ParseRepoMode(\"\") = %q, want the default %q", got, RepoModeDefault)
 	}
-	if got := ParseRepoMode("cow"); got != RepoModeShared {
-		t.Errorf("ParseRepoMode(cow) = %q, want the shared mode", got)
+	if got := ParseRepoMode("cow"); got != RepoModeDefault {
+		t.Errorf("ParseRepoMode(cow) = %q, want the default %q", got, RepoModeDefault)
 	}
 }
 
