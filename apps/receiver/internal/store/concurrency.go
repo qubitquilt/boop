@@ -1,0 +1,245 @@
+package store
+
+// BOOP-551: the per-tenant concurrency budget.
+//
+// A tenant's budget is how many reviews it may have in flight at
+// once. It replaces the per-repo Lease as the admission control: in
+// the isolated mode each review has its own working tree, so nothing
+// two reviews of one repository share needs a lock, and the only
+// question left is how many of them run at the same time.
+//
+// The budget is enforced at submit time, and the check has to be
+// race-free. Two submissions that arrive together must not both see
+// the last free slot and both take it, so the count and the write
+// that reserves the slot happen in one transaction under a
+// per-tenant advisory lock.
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"hash/fnv"
+	"time"
+)
+
+// BudgetUnlimited is the budget that admits every review: the tenant
+// has no limit of its own, or the limit could not be read.
+//
+// It is a named value rather than a zero because zero already means
+// something else in this feature: the tenants.max_concurrent_reviews
+// COLUMN reads zero as "use the plan's default". Two meanings for one
+// number in one feature is how a caller ends up passing an
+// error-zero as a real limit.
+//
+// A budget of zero is never a limit: every plan's default is at
+// least one, and a tenant's own column of zero means the plan's
+// default, not "no reviews".
+const BudgetUnlimited = -1
+
+// MaxConcurrentReviewsForTenant resolves the tenant's concurrency
+// budget: the tenant's own column when it is set, the plan's default
+// otherwise.
+//
+// The returned budget is never zero. A tenant that cannot be read
+// resolves to BudgetUnlimited with the error, so the caller decides
+// what an unreadable tenant means instead of inheriting a silent
+// zero.
+func (s *Store) MaxConcurrentReviewsForTenant(ctx context.Context, tenantID string) (int, error) {
+	if s == nil || tenantID == "" {
+		return BudgetUnlimited, nil
+	}
+	tenant, err := s.GetTenant(ctx, tenantID)
+	if err != nil {
+		if errors.Is(err, ErrUnknownTenant) {
+			return BudgetUnlimited, err
+		}
+		return BudgetUnlimited, fmt.Errorf("store: max concurrent reviews: %w", err)
+	}
+	if tenant.MaxConcurrentReviews > 0 {
+		return tenant.MaxConcurrentReviews, nil
+	}
+	return PlanSpecFor(tenant.Plan).MaxConcurrentReviews, nil
+}
+
+// SetMaxConcurrentReviews sets the tenant's own budget. Zero
+// restores the plan's default.
+//
+// A missing tenant is ErrUnknownTenant, so the admin surface can
+// tell "the tenant is gone" from "the write failed".
+func (s *Store) SetMaxConcurrentReviews(ctx context.Context, tenantID string, n int) error {
+	if s == nil {
+		return errors.New("store: set max concurrent reviews: nil store")
+	}
+	if tenantID == "" {
+		return errors.New("store: set max concurrent reviews: empty tenant id")
+	}
+	if n < 0 {
+		n = 0
+	}
+	if _, err := s.db.ExecContext(ctx, `
+		UPDATE tenants
+		SET max_concurrent_reviews = $2, updated_at = now()
+		WHERE id = $1
+	`, tenantID, n); err != nil {
+		return fmt.Errorf("store: set max concurrent reviews: %w", err)
+	}
+	return nil
+}
+
+// CountActiveRunsForTenant counts the tenant's runs that are
+// pending or running — the ones holding a slot.
+//
+// A pending row holds a slot because it is the reservation: the
+// submit path writes the row before it creates the Job, so a
+// submission that is between the two has already claimed its place.
+func (s *Store) CountActiveRunsForTenant(ctx context.Context, tenantID string) (int, error) {
+	if s == nil || tenantID == "" {
+		return 0, nil
+	}
+	var n int
+	if err := s.db.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM runs
+		WHERE tenant_id = $1
+		  AND status IN ($2, $3)
+	`, tenantID, string(StatusPending), string(StatusRunning)).Scan(&n); err != nil {
+		return 0, fmt.Errorf("store: count active runs for tenant: %w", err)
+	}
+	return n, nil
+}
+
+// tenantLockKey is the advisory lock key for a tenant's admission
+// check. The hash is FNV-1a over the tenant id: the key only has
+// to be stable within one database and distinct between tenants,
+// and the advisory lock namespace is per database.
+func tenantLockKey(tenantID string) int64 {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(tenantID))
+	return int64(h.Sum64())
+}
+
+// ReserveRunWithinBudget writes the run row when the tenant is
+// under its concurrency budget, and reports false when it is not.
+//
+// The whole check is one transaction under the tenant's advisory
+// lock, so two submissions arriving together cannot both take the
+// last free slot: the second one waits for the first to commit and
+// then sees the row the first wrote.
+//
+// The budget is resolved INSIDE the transaction, not by the caller.
+// Resolving it outside meant the number could be read a moment before
+// the transaction that relies on it began, so a read failure in
+// between silently turned a bounded tenant into an unbounded one. The
+// same transaction that reads the budget is the one that enforces
+// it.
+//
+// The count excludes the row this call is about to write, so a
+// redelivery that resumes a run already counted as active is
+// admitted rather than counted twice.
+//
+// A run with no tenant (the legacy tenant-less shape) has no budget
+// and no lock: the row is written and the call reports admitted.
+//
+// The row is written exactly as UpsertRun writes it — the same
+// helper, inside the same transaction shape — so a migration that
+// adds a runs column cannot under-write a row on this path.
+func (s *Store) ReserveRunWithinBudget(ctx context.Context, r Run) (Run, bool, error) {
+	if s == nil {
+		return Run{}, false, errors.New("store: reserve run: nil store")
+	}
+	if r.ID == "" {
+		return Run{}, false, errors.New("store: reserve run: empty id")
+	}
+	now := time.Now().UTC()
+	if r.CreatedAt.IsZero() {
+		r.CreatedAt = now
+	}
+	if r.StartedAt.IsZero() && r.EnqueuedAt == nil {
+		createdAt := r.CreatedAt
+		r.EnqueuedAt = &createdAt
+	}
+	r.UpdatedAt = now
+	if err := normalizeAnchor(&r); err != nil {
+		return Run{}, false, err
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Run{}, false, fmt.Errorf("store: begin reserve run tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	if r.TenantID != "" {
+		// The lock is held to the end of the transaction, so the
+		// count below and the insert after it see one another.
+		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, tenantLockKey(r.TenantID)); err != nil {
+			return Run{}, false, fmt.Errorf("store: reserve run: lock tenant: %w", err)
+		}
+		budget, err := s.maxConcurrentReviewsTx(ctx, tx, r.TenantID)
+		if err != nil {
+			return Run{}, false, err
+		}
+		if budget != BudgetUnlimited {
+			var active int
+			if err := tx.QueryRowContext(ctx, `
+				SELECT COUNT(*) FROM runs
+				WHERE tenant_id = $1
+				  AND status IN ($2, $3)
+				  AND id <> $4
+			`, r.TenantID, string(StatusPending), string(StatusRunning), r.ID).Scan(&active); err != nil {
+				return Run{}, false, fmt.Errorf("store: reserve run: count active: %w", err)
+			}
+			if active >= budget {
+				return Run{}, false, nil
+			}
+		}
+	}
+
+	if r.TenantID != "" {
+		if err := ensurePR(ctx, tx, r.TenantID, r.Owner, r.Repo, r.PRNumber); err != nil {
+			return Run{}, false, err
+		}
+	}
+
+	if err := upsertRunTx(ctx, tx, r); err != nil {
+		return Run{}, false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Run{}, false, fmt.Errorf("store: commit reserve run tx: %w", err)
+	}
+	stored, err := s.GetRun(ctx, r.ID)
+	if err != nil {
+		return Run{}, false, err
+	}
+	return stored, true, nil
+}
+
+// maxConcurrentReviewsTx resolves the tenant's budget inside the
+// caller's transaction.
+//
+// The tenant's own column wins when it is set; otherwise the plan's
+// default applies. A tenant that cannot be read resolves to
+// BudgetUnlimited: an unreadable tenant must not stop its reviews,
+// and the run row's own tenant foreign key means the write would
+// fail anyway.
+func (s *Store) maxConcurrentReviewsTx(ctx context.Context, tx *sql.Tx, tenantID string) (int, error) {
+	var column int64
+	var plan string
+	err := tx.QueryRowContext(ctx, `
+		SELECT max_concurrent_reviews, plan FROM tenants WHERE id = $1
+	`, tenantID).Scan(&column, &plan)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return BudgetUnlimited, nil
+		}
+		return BudgetUnlimited, fmt.Errorf("store: resolve concurrency budget: %w", err)
+	}
+	if column > 0 {
+		return int(column), nil
+	}
+	budget := PlanSpecFor(TenantPlan(plan)).MaxConcurrentReviews
+	if budget <= 0 {
+		return BudgetUnlimited, nil
+	}
+	return budget, nil
+}

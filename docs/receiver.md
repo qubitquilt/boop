@@ -390,7 +390,7 @@ retries are deliberately not queued — their `-r{N}` name and
 parent-run identity cannot be reconstructed from a PR-keyed row, so
 they keep the old 500 + GitHub-redelivery path.
 
-### The isolated working tree
+### The isolated mode and the per-tenant concurrency budget
 
 `BOOP_REPO_MODE` picks how a review obtains its working tree.
 `shared` (the default) checks out into the tenant PVC's shared
@@ -406,10 +406,58 @@ statement of the mode; this section restates it.
 
 The mode ships off. A receiver that has never heard of the flag keeps
 the behaviour every existing review was written against, and an
-operator who wants the isolated mode flips one env var. Several reviews
-of one repository may then run at once: what bounds them is the
-tenant's concurrency budget (#1452), and before that budget lands, the
-cluster's own resources.
+operator who wants the isolated mode flips one env var. In the isolated mode the per-repo Lease leaves the review path
+entirely, and the tenant's **concurrency budget** becomes the
+admission control. `tenants.max_concurrent_reviews` is how many
+reviews a tenant may have in flight at once; 0 reads as the plan's
+default (solo 1, power solo 3, team 6, enterprise 12). A submission
+that would exceed the budget is parked in the same
+`pr_pending_reviews` table and acknowledged HTTP 202 `queued`.
+
+The budget check and the run row's write are one transaction under a
+per-tenant advisory lock, so two submissions arriving together cannot
+both take the last free slot: the second waits for the first to
+commit and then sees the row the first wrote. The count covers
+`pending` and `running` rows, because a pending row is the
+reservation — the submit path writes it before it creates the Job.
+The budget is resolved **inside** that transaction, not by the
+caller: resolving it outside meant the number could be read a moment
+before the transaction that relies on it began, so a read failure in
+between silently turned a bounded tenant into an unbounded one.
+
+The drain is tenant-scoped, not repo-scoped: a tenant's work waits
+for a tenant's slot, not for one repository's Lease. The reconciler
+wakes the tenants whose runs terminated in the tick and the tenants
+that have work queued — a tenant blocked by its budget has no live
+Job of its own, so nothing else would ever wake it — and starts one
+queued review for each tenant with a free slot. The tenants are
+drained in a stable order, so the tenant that gets the tick's
+remaining budget is the same one every time.
+
+A queued pull request whose head cannot be read does not hold up the
+ones behind it: the drain skips it, keeps the row, and tries the
+next. A head that can never be read — a deleted pull request, a
+revoked installation — would otherwise sit at the front of the queue
+and starve everything behind it. The head read also has a budget of
+its own, so one hung GitHub call cannot consume the reconciler's
+tick and delay every other tenant's work.
+
+Both drains build the submission's arguments the same way, so a
+review the drain starts carries the pull request's title, body,
+default branch and author. The tenant drain used to leave all four
+empty, which meant every review it started — the only drain the
+isolated mode uses — ran with an empty prompt context.
+
+A submission whose Job cannot be created **parks** its run row. The
+row was the tenant's reservation, and nothing else would release it:
+the orphan pass only marks running rows, and the delivery had already
+been acknowledged. Parking rather than closing matters — a closed row
+is terminal, and a terminal row is read as a duplicate by the next
+delivery of the same pull request, which would swallow the retry.
+
+The budget is only consulted in the isolated mode. In the shared mode
+the per-repo Lease is the serialiser, and the budget would be a new
+restriction on behaviour every tenant already has.
 
 ## Configuration
 
@@ -963,11 +1011,14 @@ In the isolated mode the middle step is gone: nothing two reviews of
 one repository share needs a Lease, so the order is
 
 ```
-the runs row is written  ->  the Job is created
+the runs row is written  ->  the tenant's budget is checked  ->  the Job is created
 ```
 
-and a submission for a repository whose Lease another holder has
-starts the review instead of parking it.
+and the budget's check and the row's write are one transaction, so
+the slot is reserved by the same write that creates the row. A
+submission for a repository whose Lease another holder has starts the
+review instead of parking it, because the isolated mode takes no
+Lease.
 
 **The predicate gates** are one named step (`checkReviewGates`), and
 they run before anything is submitted: a refused review writes no run

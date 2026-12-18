@@ -158,6 +158,82 @@ func (s *Store) ListPendingReviewsForRepo(ctx context.Context, owner, repo strin
 	return out, nil
 }
 
+// ListPendingReviewsForTenant returns the PRs with work waiting for
+// this tenant, across every one of its repositories, oldest request
+// first.
+//
+// The per-tenant drain uses it: a tenant's budget is a property of
+// the tenant, so the work that waits for a slot is the tenant's
+// work, not one repository's. The order makes the longest-waiting
+// request go first, which is what an operator watching a queue
+// expects. An empty result means nothing is queued.
+func (s *Store) ListPendingReviewsForTenant(ctx context.Context, tenantID string) ([]PendingReview, error) {
+	if tenantID == "" {
+		return nil, ErrEmptyPendingReviewKey
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT COALESCE(tenant_id, ''), owner, repo, pr_number, head_sha,
+			base_ref, installation_id, requested_at
+		FROM pr_pending_reviews
+		WHERE tenant_id = $1
+		ORDER BY requested_at ASC
+	`, tenantID)
+	if err != nil {
+		return nil, fmt.Errorf("store: list pending reviews for tenant: %w", err)
+	}
+	defer rows.Close()
+	out := make([]PendingReview, 0)
+	for rows.Next() {
+		var p PendingReview
+		var requestedAt sql.NullTime
+		if err := rows.Scan(
+			&p.TenantID, &p.Owner, &p.Repo, &p.PRNumber, &p.HeadSHA,
+			&p.BaseRef, &p.InstallationID, &requestedAt,
+		); err != nil {
+			return nil, fmt.Errorf("store: list pending reviews for tenant scan: %w", err)
+		}
+		if requestedAt.Valid {
+			p.RequestedAt = requestedAt.Time
+		}
+		out = append(out, p)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: list pending reviews for tenant rows: %w", err)
+	}
+	return out, nil
+}
+
+// ListTenantIDsWithPendingReviews returns the tenants that have work
+// waiting, without duplicates.
+//
+// The tenant drain needs this because a tenant whose submissions were
+// parked on its concurrency budget has no live Job of its own: its
+// work would wait for some other tenant's review to end before
+// anything woke it.
+func (s *Store) ListTenantIDsWithPendingReviews(ctx context.Context) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT DISTINCT tenant_id
+		FROM pr_pending_reviews
+		WHERE tenant_id <> ''
+	`)
+	if err != nil {
+		return nil, fmt.Errorf("store: list tenants with pending reviews: %w", err)
+	}
+	defer rows.Close()
+	out := make([]string, 0)
+	for rows.Next() {
+		var tenantID string
+		if err := rows.Scan(&tenantID); err != nil {
+			return nil, fmt.Errorf("store: list tenants with pending reviews scan: %w", err)
+		}
+		out = append(out, tenantID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: list tenants with pending reviews rows: %w", err)
+	}
+	return out, nil
+}
+
 // DeletePendingReview removes the PR's pending head ONLY when it still
 // matches headSHA. The compare is the concurrency guard: a newer push
 // that replaced the row between the read and the delete must survive,

@@ -25,6 +25,7 @@ import (
 
 	batchv1 "k8s.io/api/batch/v1"
 
+	"github.com/michaelruelas/boop-receiver/internal/github"
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
 
@@ -34,13 +35,31 @@ import (
 // the caller's own budget is normally already spent.
 const queueParkTimeout = 5 * time.Second
 
-// queueContendedSubmission parks a submission whose Lease acquire
-// failed. It returns true only when the work is durably queued (or was
+// queueHeadFetchTimeout bounds the GitHub read that resolves a
+// queued pull request's current head.
+//
+// The drain runs on the reconciler's tick context, which every
+// tenant's drain shares. Without a bound of its own, one hung
+// GitHub call would consume the rest of the tick and delay every
+// other tenant's queued work — and the tick's interval only resets
+// once the tick returns.
+//
+// Ten seconds is long enough for a healthy read and short enough
+// that a hung call cannot eat a thirty second tick.
+const queueHeadFetchTimeout = 10 * time.Second
+
+// queueContendedSubmission parks a submission that could not start
+// now. It returns true only when the work is durably queued (or was
 // already queued at this head), so the caller can ack instead of 500.
 // A failed presence read is unknown, not empty: returning the error
 // keeps the old 500 surface rather than writing through it and moving
 // a pending head backwards.
-func (h *Handler) queueContendedSubmission(ctx context.Context, intent ReviewIntent, tenantID, leaseName string) (bool, error) {
+//
+// reason names what the submission was waiting for: the repository's
+// Lease, or the tenant's concurrency budget. It rides the ack and
+// the log line, so an operator reading either can tell which
+// admission control held the review.
+func (h *Handler) queueContendedSubmission(ctx context.Context, intent ReviewIntent, tenantID, reason string) (bool, error) {
 	// An explicit re-run is never queued: it names its own run and its
 	// identity is the prior run's, so parking it under a PR key would
 	// lose the lineage.
@@ -90,8 +109,8 @@ func (h *Handler) queueContendedSubmission(ctx context.Context, intent ReviewInt
 		h.logger.Warn("queue: record pending head", "delivery", intent.DeliveryID, "err", err)
 		return false, err
 	}
-	h.logger.Info("queued review on lease contention",
-		"delivery", intent.DeliveryID, "lease", leaseName, "job", intent.JobName(),
+	h.logger.Info("queued review",
+		"delivery", intent.DeliveryID, "waiting_on", reason, "job", intent.JobName(),
 		"pr", fmt.Sprintf("%s/%s#%d", intent.Owner, intent.Repo, intent.PRNumber), "sha", intent.HeadSHA)
 	return true, nil
 }
@@ -120,6 +139,41 @@ func (h *Handler) closePendingRunIfPending(ctx context.Context, runID, reason st
 	if _, err := h.store.UpdateRunStatus(ctx, runID, store.StatusCanceled, &now, nil, reason); err != nil {
 		if !errors.Is(err, store.ErrUnknownRun) {
 			h.logger.Warn("queue: close pending run", "run", runID, "err", err)
+		}
+		return false
+	}
+	return true
+}
+
+// parkPendingRunIfPending parks a run row, but only if it is still
+// pending.
+//
+// Parking releases the tenant's concurrency budget without ending the
+// run: a parked row is not terminal, so the next delivery of the same
+// pull request is not read as a duplicate and still runs (BOOP-536),
+// and a parked row does not hold a budget slot.
+//
+// Those two properties are why the failed reservation is parked rather
+// than closed. A closed row is terminal, and a terminal row swallows
+// the retry; a pending row holds the slot, and a slot held by a row
+// whose Job will never exist is a slot the tenant never gets back.
+func (h *Handler) parkPendingRunIfPending(ctx context.Context, runID, reason string) bool {
+	if h.store == nil {
+		return false
+	}
+	run, err := h.store.GetRun(ctx, runID)
+	if err != nil {
+		if !errors.Is(err, store.ErrUnknownRun) {
+			h.logger.Warn("queue: read run to park", "run", runID, "err", err)
+		}
+		return false
+	}
+	if run.Status != store.StatusPending {
+		return false
+	}
+	if _, err := h.store.UpdateRunStatus(ctx, runID, store.StatusParked, nil, nil, reason); err != nil {
+		if !errors.Is(err, store.ErrUnknownRun) {
+			h.logger.Warn("queue: park run", "run", runID, "err", err)
 		}
 		return false
 	}
@@ -194,6 +248,144 @@ func (h *Handler) closeSupersededParkedRun(ctx context.Context, tenantID, owner,
 		"parked_sha", parkedSHA, "superseded_by", newRunID)
 }
 
+// queuedSubmitArgs builds the submit arguments for a queued review
+// from the pull request's current state.
+//
+// Both drains use it: the per-repo drain of the shared mode and the
+// per-tenant drain of the isolated mode. The pull request's title,
+// body, default branch and author are not decoration — the title and
+// the body become the Job's PR_TITLE and PR_BODY, which the runner
+// reads as prompt inputs, and the default branch and the reviewed
+// author feed the stack plan. A drain that omitted them would review
+// the pull request with an empty prompt context.
+//
+// The two drains used to build their arguments separately, and they
+// drifted: the tenant drain left all four empty, so every review it
+// started ran without the pull request's title, body, default branch
+// or author. One builder is the fix.
+func queuedSubmitArgs(p store.PendingReview, current *github.PullRequest, head, base string) submitJobArgs {
+	return submitJobArgs{
+		delivery:         fmt.Sprintf("queued-%s-%d", p.HeadSHA, p.PRNumber),
+		owner:            p.Owner,
+		repo:             p.Repo,
+		number:           p.PRNumber,
+		headSHA:          head,
+		baseRef:          base,
+		defaultBranch:    current.DefaultBranch,
+		prTitle:          current.Title,
+		prBody:           current.Body,
+		prAuthorLogin:    current.AuthorLogin,
+		reason:           "pull_request.queued",
+		triggeredBy:      "BoopPr (queued)",
+		installationID:   p.InstallationID,
+		verifiedTenantID: p.TenantID,
+	}
+}
+
+// drainQueuedReviewForTenant starts at most one queued PR for a
+// tenant whose concurrency budget has a free slot.
+//
+// The budget is a property of the tenant, so the work that waits for
+// a slot is the tenant's work across all of its repositories — not
+// one repository's. The drain runs when a run of that tenant reaches
+// a terminal state, and it starts one review: a burst must not turn
+// into N concurrent Jobs against a tenant that bought N slots and is
+// already using them.
+//
+// A PR with a live Job is skipped: that review already holds a slot,
+// and the coalesced dispatch owns that PR's follow-up.
+func (h *Handler) drainQueuedReviewForTenant(ctx context.Context, tenantID string, activePRs map[string]bool) {
+	if h.store == nil || h.kube == nil || h.ghClient == nil || tenantID == "" {
+		return
+	}
+	pending, err := h.store.ListPendingReviewsForTenant(ctx, tenantID)
+	if err != nil {
+		h.logger.Warn("queue: list pending reviews for tenant", "tenant", tenantID, "err", err)
+		return
+	}
+	if len(pending) == 0 {
+		return
+	}
+	budget, err := h.store.MaxConcurrentReviewsForTenant(ctx, tenantID)
+	if err != nil {
+		h.logger.Warn("queue: resolve concurrency budget", "tenant", tenantID, "err", err)
+	}
+	if budget == store.BudgetUnlimited {
+		// No limit: nothing is waiting for a slot.
+		return
+	}
+	active, err := h.store.CountActiveRunsForTenant(ctx, tenantID)
+	if err != nil {
+		h.logger.Warn("queue: count active runs for tenant", "tenant", tenantID, "err", err)
+		return
+	}
+	for _, p := range pending {
+		if active >= budget {
+			return
+		}
+		if activePRs[reviewPRCoordinate(p.Owner, p.Repo, p.PRNumber)] {
+			continue
+		}
+		client := h.ghClient.ClientFor(p.InstallationID)
+		// The head read gets its own short budget. The drain runs
+		// on the reconciler's tick context, and a hung GitHub call
+		// would otherwise consume the whole tick and delay every
+		// other tenant's drain.
+		fetchCtx, cancel := context.WithTimeout(ctx, queueHeadFetchTimeout)
+		current, err := client.FetchPullRequest(fetchCtx, p.Owner, p.Repo, p.PRNumber)
+		cancel()
+		if err != nil || current == nil || current.HeadSHA == "" {
+			// Fail closed: a stale head is worse than a late
+			// review. The row survives for the next release or tick
+			// — and the walk CONTINUES to the next queued pull
+			// request, because a head that can never be read
+			// (a deleted pull request, a revoked installation)
+			// would otherwise sit at the front of the queue and
+			// starve every pull request behind it, forever.
+			h.logger.Warn("queue: current-head read failed; keeping queued head",
+				"owner", p.Owner, "repo", p.Repo, "pr", p.PRNumber, "err", err)
+			continue
+		}
+		head, base := current.HeadSHA, p.BaseRef
+		if current.BaseRef != "" {
+			base = current.BaseRef
+		}
+		res, err := h.submitJobCore(ctx, queuedSubmitArgs(p, current, head, base))
+		if err != nil {
+			h.logger.Warn("queue: tenant dispatch failed", "tenant", tenantID, "owner", p.Owner, "repo", p.Repo, "pr", p.PRNumber, "err", err)
+			return
+		}
+		switch res.Outcome {
+		case outcomeAccepted, outcomeDuplicate:
+			// Head-guarded: a push that replaced this row during the
+			// submit survives for the next drain.
+			if err := h.store.DeletePendingReview(ctx, p.Owner, p.Repo, p.PRNumber, p.HeadSHA); err != nil {
+				h.logger.Warn("queue: clear dispatched head", "owner", p.Owner, "repo", p.Repo, "pr", p.PRNumber, "err", err)
+			}
+			h.logger.Info("dispatched queued review",
+				"tenant", tenantID, "owner", p.Owner, "repo", p.Repo, "pr", p.PRNumber,
+				"job", res.JobName, "queued_sha", p.HeadSHA, "sha", head)
+			return
+		case outcomeQueued:
+			// Another review took the last slot inside the submit.
+			// submitJobCore re-parked the head; keep it.
+			h.logger.Info("queued review re-parked; the tenant is at its budget",
+				"tenant", tenantID, "owner", p.Owner, "repo", p.Repo, "pr", p.PRNumber)
+			return
+		case outcomeRateLimited:
+			h.logger.Info("queued review rate-limited; keeping head", "tenant", tenantID, "pr", p.PRNumber, "reason", res.ResetReason)
+			return
+		case outcomeRefused:
+			// A policy refusal cannot succeed on retry.
+			h.logger.Warn("queued review refused; dropping head", "tenant", tenantID, "pr", p.PRNumber, "reason", res.ResetReason)
+			if err := h.store.DeletePendingReview(ctx, p.Owner, p.Repo, p.PRNumber, p.HeadSHA); err != nil {
+				h.logger.Warn("queue: clear refused head", "owner", p.Owner, "repo", p.Repo, "pr", p.PRNumber, "err", err)
+			}
+			return
+		}
+	}
+}
+
 // drainQueuedReviewForRepo starts at most one queued PR for a repo
 // whose Lease just freed. It is called from the reconciler's
 // terminal-Job pass after every terminal Lease release in the tick,
@@ -237,22 +429,7 @@ func (h *Handler) drainQueuedReviewForRepo(ctx context.Context, job *batchv1.Job
 		// The review number is not computed here. The submit path
 		// resolves it from the coordinate, so the queued dispatch and
 		// the webhook path agree on one number.
-		res, err := h.submitJobCore(ctx, submitJobArgs{
-			delivery:         fmt.Sprintf("queued-%s-%d", p.HeadSHA, p.PRNumber),
-			owner:            owner,
-			repo:             repo,
-			number:           p.PRNumber,
-			headSHA:          head,
-			baseRef:          base,
-			defaultBranch:    current.DefaultBranch,
-			prTitle:          current.Title,
-			prBody:           current.Body,
-			prAuthorLogin:    current.AuthorLogin,
-			reason:           "pull_request.queued",
-			triggeredBy:      "BoopPr (queued)",
-			installationID:   p.InstallationID,
-			verifiedTenantID: p.TenantID,
-		})
+		res, err := h.submitJobCore(ctx, queuedSubmitArgs(p, current, head, base))
 		if err != nil {
 			h.logger.Warn("queue: dispatch failed", "owner", owner, "repo", repo, "pr", p.PRNumber, "err", err)
 			return
