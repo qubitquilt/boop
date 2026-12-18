@@ -210,12 +210,99 @@ func TestMaxConcurrentReviewsForTenant_NeverResolvesToZero(t *testing.T) {
 	}
 }
 
+// The tenant's queue state comes back in ONE read: the queued work,
+// the budget that bounds it, and the runs already holding a slot.
+//
+// The drain asked three questions of the store, once per queued
+// tenant per tick, on the reconciler's tick context that every
+// tenant's drain shares. Three round trips for one answer is three
+// times the latency the loop pays.
+func TestTenantQueueState_OneReadAnswersTheDrain(t *testing.T) {
+	ctx := context.Background()
+	s := budgetTestStore(t)
+	if _, err := s.db.ExecContext(ctx, `
+		INSERT INTO tenants (id, display_name, plan, max_concurrent_reviews, created_at, updated_at)
+		VALUES ('acme', 'acme', 'solo', 3, now(), now())
+	`); err != nil {
+		t.Fatalf("seed tenant: %v", err)
+	}
+	if err := s.UpsertPendingReview(ctx, PendingReview{
+		TenantID:       "acme",
+		Owner:          "qubitquilt",
+		Repo:           "boop",
+		PRNumber:       7,
+		HeadSHA:        "aaaaaaa",
+		BaseRef:        "main",
+		InstallationID: 42,
+	}); err != nil {
+		t.Fatalf("seed the queued head: %v", err)
+	}
+	// One run holds a slot: a pending row is the reservation.
+	if _, err := s.UpsertRun(ctx, budgetTestRun("run-1", "acme", 7)); err != nil {
+		t.Fatalf("seed the active run: %v", err)
+	}
+
+	state, err := s.TenantQueueState(ctx, "acme")
+	if err != nil {
+		t.Fatalf("TenantQueueState: %v", err)
+	}
+	if len(state.Pending) != 1 {
+		t.Fatalf("the queue holds %d rows, want 1", len(state.Pending))
+	}
+	if state.Pending[0].PRNumber != 7 {
+		t.Errorf("the queued row is PR %d, want 7", state.Pending[0].PRNumber)
+	}
+	if state.Budget != 3 {
+		t.Errorf("budget = %d, want the tenant's own 3", state.Budget)
+	}
+	if state.Active != 1 {
+		t.Errorf("active = %d, want the one pending run", state.Active)
+	}
+}
+
+// A tenant that cannot be read is no limit, and says so: the drain
+// treats it as unlimited and stops, exactly as the three-query path
+// did.
+//
+// The queued row outlives the tenant: pr_pending_reviews has no
+// foreign key on tenant_id, so a tenant that was deleted leaves its
+// queued work behind, and that work has no budget to wait for.
+func TestTenantQueueState_AMissingTenantIsUnknown(t *testing.T) {
+	ctx := context.Background()
+	s := budgetTestStore(t)
+	if _, err := s.db.ExecContext(ctx, `
+		INSERT INTO tenants (id, display_name, plan, max_concurrent_reviews, created_at, updated_at)
+		VALUES ('acme', 'acme', 'solo', 3, now(), now())
+	`); err != nil {
+		t.Fatalf("seed tenant: %v", err)
+	}
+	if err := s.UpsertPendingReview(ctx, PendingReview{
+		TenantID:       "acme",
+		Owner:          "qubitquilt",
+		Repo:           "boop",
+		PRNumber:       7,
+		HeadSHA:        "aaaaaaa",
+		BaseRef:        "main",
+		InstallationID: 42,
+	}); err != nil {
+		t.Fatalf("seed the queued head: %v", err)
+	}
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM tenants WHERE id = $1`, "acme"); err != nil {
+		t.Fatalf("delete the tenant: %v", err)
+	}
+	_, err := s.TenantQueueState(ctx, "acme")
+	if !errors.Is(err, ErrUnknownTenant) {
+		t.Errorf("err = %v, want ErrUnknownTenant", err)
+	}
+}
+
 // The interface the concurrency tests need, spelled out so the
 // compiler keeps the store honest about it.
 var _ interface {
 	ReserveRunWithinBudget(ctx context.Context, r Run) (Run, bool, error)
 	MaxConcurrentReviewsForTenant(ctx context.Context, tenantID string) (int, error)
 	CountActiveRunsForTenant(ctx context.Context, tenantID string) (int, error)
+	TenantQueueState(ctx context.Context, tenantID string) (TenantQueueState, error)
 } = (*Store)(nil)
 
 // The budget's setter honours its documented contract.
@@ -225,14 +312,22 @@ var _ interface {
 // tenant, and the page's save lands after the row is gone. That is a
 // race the operator won either way, and surfacing it as a failure
 // would turn a successful deletion into a red page.
+//
+// The no-op is REPORTED: the method says it wrote no row, so a
+// caller can tell a tenant that was never there from one that took
+// the new budget.
 func TestSetMaxConcurrentReviews_AMissingTenantIsANoOp(t *testing.T) {
 	ctx := context.Background()
 	s := budgetTestStore(t)
 
-	if err := s.SetMaxConcurrentReviews(ctx, "no-such-tenant", 3); err != nil {
+	written, err := s.SetMaxConcurrentReviews(ctx, "no-such-tenant", 3)
+	if err != nil {
 		t.Errorf("err = %v, want no error for a missing tenant", err)
 	}
-	if err := s.SetMaxConcurrentReviews(ctx, "", 3); err == nil {
+	if written {
+		t.Errorf("a missing tenant was reported as written")
+	}
+	if _, err := s.SetMaxConcurrentReviews(ctx, "", 3); err == nil {
 		t.Errorf("an empty tenant id was accepted")
 	}
 
@@ -242,8 +337,12 @@ func TestSetMaxConcurrentReviews_AMissingTenantIsANoOp(t *testing.T) {
 	`); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
-	if err := s.SetMaxConcurrentReviews(ctx, "acme", 4); err != nil {
+	written, err = s.SetMaxConcurrentReviews(ctx, "acme", 4)
+	if err != nil {
 		t.Errorf("setting the budget of a live tenant: %v", err)
+	}
+	if !written {
+		t.Errorf("a live tenant was reported as not written")
 	}
 	got, err := s.MaxConcurrentReviewsForTenant(ctx, "acme")
 	if err != nil {
@@ -251,5 +350,76 @@ func TestSetMaxConcurrentReviews_AMissingTenantIsANoOp(t *testing.T) {
 	}
 	if got != 4 {
 		t.Errorf("budget = %d, want 4", got)
+	}
+}
+
+// The three budget values are three values, and each survives the
+// round trip through the column.
+//
+// The unlimited value is the one that used to disappear: the setter
+// clamped every negative number to zero, and zero means the plan's
+// default. So "no limit" became "the plan's limit" without a word,
+// and an operator had no way to say what they meant.
+func TestSetMaxConcurrentReviews_TheThreeValuesSurviveTheColumn(t *testing.T) {
+	ctx := context.Background()
+	s := budgetTestStore(t)
+	if _, err := s.db.ExecContext(ctx, `
+		INSERT INTO tenants (id, display_name, plan, max_concurrent_reviews, created_at, updated_at)
+		VALUES ('acme', 'acme', 'solo', 0, now(), now())
+	`); err != nil {
+		t.Fatalf("seed tenant: %v", err)
+	}
+
+	// A positive number is the tenant's own limit.
+	if _, err := s.SetMaxConcurrentReviews(ctx, "acme", 7); err != nil {
+		t.Fatalf("set 7: %v", err)
+	}
+	if got, _ := s.MaxConcurrentReviewsForTenant(ctx, "acme"); got != 7 {
+		t.Errorf("budget = %d, want 7", got)
+	}
+
+	// Zero restores the plan's default.
+	if _, err := s.SetMaxConcurrentReviews(ctx, "acme", 0); err != nil {
+		t.Fatalf("set 0: %v", err)
+	}
+	if got, _ := s.MaxConcurrentReviewsForTenant(ctx, "acme"); got != PlanSpecFor(PlanSolo).MaxConcurrentReviews {
+		t.Errorf("budget = %d, want the solo plan's %d", got, PlanSpecFor(PlanSolo).MaxConcurrentReviews)
+	}
+
+	// BudgetUnlimited is no limit at all, and it is STORED as such.
+	if _, err := s.SetMaxConcurrentReviews(ctx, "acme", BudgetUnlimited); err != nil {
+		t.Fatalf("set unlimited: %v", err)
+	}
+	var column int64
+	if err := s.db.QueryRowContext(ctx, `
+		SELECT max_concurrent_reviews FROM tenants WHERE id = $1
+	`, "acme").Scan(&column); err != nil {
+		t.Fatalf("read the column: %v", err)
+	}
+	if column != BudgetUnlimited {
+		t.Errorf("the stored column = %d, want the unlimited value %d", column, BudgetUnlimited)
+	}
+	if got, _ := s.MaxConcurrentReviewsForTenant(ctx, "acme"); got != BudgetUnlimited {
+		t.Errorf("budget = %d, want the unlimited value %d", got, BudgetUnlimited)
+	}
+}
+
+// A value below the unlimited sentinel is rejected, not clamped. A
+// clamp would turn a mistake into a limit without saying so.
+func TestSetMaxConcurrentReviews_ABelowTheSentinelIsRejected(t *testing.T) {
+	ctx := context.Background()
+	s := budgetTestStore(t)
+	if _, err := s.db.ExecContext(ctx, `
+		INSERT INTO tenants (id, display_name, plan, max_concurrent_reviews, created_at, updated_at)
+		VALUES ('acme', 'acme', 'solo', 0, now(), now())
+	`); err != nil {
+		t.Fatalf("seed tenant: %v", err)
+	}
+	if _, err := s.SetMaxConcurrentReviews(ctx, "acme", BudgetUnlimited-1); err == nil {
+		t.Errorf("a value below the unlimited sentinel was accepted")
+	}
+	// The rejected write changed nothing.
+	if got, _ := s.MaxConcurrentReviewsForTenant(ctx, "acme"); got != PlanSpecFor(PlanSolo).MaxConcurrentReviews {
+		t.Errorf("budget = %d, want the plan's default %d", got, PlanSpecFor(PlanSolo).MaxConcurrentReviews)
 	}
 }

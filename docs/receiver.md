@@ -431,8 +431,11 @@ wakes the tenants whose runs terminated in the tick and the tenants
 that have work queued — a tenant blocked by its budget has no live
 Job of its own, so nothing else would ever wake it — and starts one
 queued review for each tenant with a free slot. The tenants are
-drained in a stable order, so the tenant that gets the tick's
-remaining budget is the same one every time.
+drained in a stable order, and the order **rotates** from one tick
+to the next: a stable order alone made the starvation deterministic,
+because the tenant at the back of the order was the same one every
+tick and, under load, waited for ever. With the rotation every
+tenant is first once.
 
 A queued pull request whose head cannot be read does not hold up the
 ones behind it: the drain skips it, keeps the row, and tries the
@@ -442,15 +445,18 @@ and starve everything behind it.
 
 The skipping has a cost, because those reads are remote and serial:
 a queue of unreadable heads would cost one read per head per tick.
-So the reads are bounded twice over. One head read gets three
-seconds, and one tenant's whole drain gets five. The walk stops when
-the tenant's budget is spent, so a tenant with a queue of dead heads
-cannot spend the reconciler's tick — which every other tenant's drain
-shares — and every later tenant's drain still runs against a live
-context. The budget bounds the drain's remote work, not its
-submission: a submission is a row write and a Job create, and
-abandoning one half way would leave a run row that holds a slot for
-ever.
+So the reads are bounded three times over. One head read gets three
+seconds, one tenant's whole drain gets five, and the drain as a
+whole gets twenty — a fifth of the reconciler's thirty second tick,
+so the tenants share a budget the rest of the tick never has to
+share. The walk stops when the tenant's budget is spent, so a tenant
+with a queue of dead heads cannot spend the reconciler's tick — which
+every other tenant's drain shares — and every later tenant's drain
+still runs against a live context.
+
+The budget bounds the drain's remote work, not its submission: a
+submission is a row write and a Job create, and abandoning one half
+way would leave a run row that holds a slot for ever.
 
 The tenant drain is the isolated mode's drain. The budget is only
 consulted in the isolated mode, and the budget counts a tenant's runs
@@ -474,19 +480,42 @@ The same applies when the drain starts a head the parked row did not
 name: the parked run row belongs to a SHA nothing will ever review,
 and a pending row holds the tenant's slot, so the drain closes it and
 points it at the run that replaced it — the same thing the per-repo
-drain does.
+drain does. The close comes **before** the queued row is deleted. A
+close that failed must leave the row behind, so the next tick tries
+again: a parked run left pending holds the tenant's slot for ever,
+and nothing else revisits a queued row whose coordinate is gone.
 
 The budget is only consulted in the isolated mode. In the shared mode
 the per-repo Lease is the serialiser, and the budget would be a new
 restriction on behaviour every tenant already has.
 
 **Writing the budget.** `store.SetMaxConcurrentReviews` is the write
-path: it sets the tenant's column, and zero restores the plan's
-default. A missing tenant is a no-op, the same race `PauseTenant`
-handles — the operator's page is open, they delete the tenant, and
-the save lands after the row is gone. The admin console does not
-expose the budget yet, so the column is written through the store and
-the console surface is a separate slice.
+path, and it takes one of three values:
+
+| Value                          | Meaning                                           |
+| ------------------------------ | ------------------------------------------------- |
+| a positive number              | the tenant's own limit                            |
+| `0`                            | the plan's default applies (the column's default) |
+| `store.BudgetUnlimited` (`-1`) | no limit at all                                   |
+
+A value below `BudgetUnlimited` is **rejected**, not clamped. A
+clamp would turn a mistake into a limit without saying so, which is
+how the unlimited value used to disappear: every negative number
+became zero, and zero means the plan's default — so "no limit"
+silently became "the plan's limit", and an operator had no way to say
+what they meant.
+
+A missing tenant is a no-op, the same race `PauseTenant` handles —
+the operator's page is open, they delete the tenant, and the save
+lands after the row is gone. The no-op is **reported**: the method
+returns false when it wrote no row, so a caller can tell a tenant
+that was never there from one that took the new budget. An empty
+tenant id is an error, not a no-op.
+
+There is no production caller yet. The admin console does not expose
+the budget, so the column is written through the store by an
+operator; the setter remains the column's only writer until the
+console ships.
 
 ## Configuration
 

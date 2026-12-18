@@ -203,6 +203,88 @@ func (s *Store) ListPendingReviewsForTenant(ctx context.Context, tenantID string
 	return out, nil
 }
 
+// TenantQueueState is one tenant's queue state: the work waiting for
+// a slot, the budget that bounds it, and the runs already holding
+// one.
+type TenantQueueState struct {
+	// Pending is the tenant's queued work, oldest request first.
+	Pending []PendingReview
+	// Budget is the tenant's concurrency budget: a number of reviews,
+	// or BudgetUnlimited.
+	Budget int
+	// Active is how many of the tenant's runs hold a slot now.
+	Active int
+}
+
+// TenantQueueState reads the tenant's queue state in ONE round trip.
+//
+// The tenant drain asks three questions of the store - what is
+// queued, what the budget is, and how many runs hold a slot - once
+// per queued tenant per tick. Three queries meant three round trips
+// for one answer, on the reconciler's tick context, where every
+// tenant's drain shares the same budget.
+//
+// A tenant that cannot be read returns ErrUnknownTenant. The drain
+// treats that as no limit, which is the answer the three-query path
+// gave it: a tenant that cannot be read must not stop its reviews.
+func (s *Store) TenantQueueState(ctx context.Context, tenantID string) (TenantQueueState, error) {
+	if tenantID == "" {
+		return TenantQueueState{}, ErrEmptyPendingReviewKey
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT COALESCE(p.tenant_id, ''), p.owner, p.repo, p.pr_number,
+			p.head_sha, p.base_ref, p.installation_id, p.requested_at,
+			t.budget_col, t.plan, a.active
+		FROM pr_pending_reviews p
+		LEFT JOIN (
+			SELECT max_concurrent_reviews AS budget_col, plan
+			FROM tenants WHERE id = $1
+		) t ON true
+		CROSS JOIN (
+			SELECT COUNT(*) AS active FROM runs
+			WHERE tenant_id = $1 AND status IN ($2, $3)
+		) a
+		WHERE p.tenant_id = $1
+		ORDER BY p.requested_at ASC
+	`, tenantID, string(StatusPending), string(StatusRunning))
+	if err != nil {
+		return TenantQueueState{}, fmt.Errorf("store: tenant queue state: %w", err)
+	}
+	defer rows.Close()
+	// The zero value is not a budget: a resolved budget is a number
+	// of reviews or BudgetUnlimited, never zero.
+	out := TenantQueueState{Budget: BudgetUnlimited}
+	for rows.Next() {
+		var p PendingReview
+		var requestedAt sql.NullTime
+		var column sql.NullInt64
+		var plan sql.NullString
+		var active int
+		if err := rows.Scan(
+			&p.TenantID, &p.Owner, &p.Repo, &p.PRNumber, &p.HeadSHA,
+			&p.BaseRef, &p.InstallationID, &requestedAt,
+			&column, &plan, &active,
+		); err != nil {
+			return TenantQueueState{}, fmt.Errorf("store: tenant queue state scan: %w", err)
+		}
+		if !column.Valid || !plan.Valid {
+			// The tenant row is gone. There is no budget to
+			// resolve and nothing the drain can dispatch.
+			return TenantQueueState{}, ErrUnknownTenant
+		}
+		if requestedAt.Valid {
+			p.RequestedAt = requestedAt.Time
+		}
+		out.Pending = append(out.Pending, p)
+		out.Budget = budgetFromColumn(column.Int64, plan.String)
+		out.Active = active
+	}
+	if err := rows.Err(); err != nil {
+		return TenantQueueState{}, fmt.Errorf("store: tenant queue state rows: %w", err)
+	}
+	return out, nil
+}
+
 // ListTenantIDsWithPendingReviews returns the tenants that have work
 // waiting, without duplicates.
 //

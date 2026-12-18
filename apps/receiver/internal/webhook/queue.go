@@ -48,8 +48,8 @@ const queueParkTimeout = 5 * time.Second
 // that three of them cannot eat a thirty second tick.
 const queueHeadFetchTimeout = 3 * time.Second
 
-// queueTenantDrainBudget bounds ONE tenant's drain: every head read
-// it makes and every submission it starts.
+// queueTenantDrainBudget bounds ONE tenant's drain: the head reads
+// it makes while walking the tenant's queue.
 //
 // The tenant drain walks the tenant's whole queue, and a head it
 // cannot read does not stop the walk - it is skipped, so one dead
@@ -59,10 +59,29 @@ const queueHeadFetchTimeout = 3 * time.Second
 // tenant with a queue of dead heads would spend the tick on them,
 // every tick, forever.
 //
+// It does NOT bound the submission the drain starts. A submission
+// that is abandoned half way through leaves a run row with no Job,
+// and a run row with no Job holds the tenant's budget slot for ever.
+// So the submission runs on the tick's own context, and this budget
+// covers the reads around it.
+//
 // Five seconds is long enough for a healthy drain to start its one
 // review, and short enough that six tenants with hung reads cannot
 // exhaust the tick.
 const queueTenantDrainBudget = 5 * time.Second
+
+// queueTickDrainBudget bounds the tenant drain for ONE reconciler
+// tick, across every tenant.
+//
+// The per-tenant budget bounds one tenant's walk. On its own it is
+// not a bound on the tick: six tenants at five seconds each is the
+// whole thirty second tick, and the tenants after that would run
+// against an expired context.
+//
+// The tick's own budget is what makes the loop's cost predictable:
+// the drain spends what is left of it and stops, so the reconciler
+// keeps the rest of the tick for the work that is not the drain.
+const queueTickDrainBudget = 20 * time.Second
 
 // queueContendedSubmission parks a submission that could not start
 // now. It returns true only when the work is durably queued (or was
@@ -71,10 +90,11 @@ const queueTenantDrainBudget = 5 * time.Second
 // keeps the old 500 surface rather than writing through it and moving
 // a pending head backwards.
 //
-// reason names what the submission was waiting for: the repository's
-// Lease, or the tenant's concurrency budget. It rides the ack and
-// the log line, so an operator reading either can tell which
-// admission control held the review.
+// reason names what the submission was waiting for, in words: "lease"
+// for the repository's Lease, "budget" for the tenant's concurrency
+// budget. It rides the log line, so an operator reading it can tell
+// which admission control held the review without parsing an object
+// name. The Lease's own name rides the log line beside it.
 func (h *Handler) queueContendedSubmission(ctx context.Context, intent ReviewIntent, tenantID, reason string) (bool, error) {
 	// An explicit re-run is never queued: it names its own run and its
 	// identity is the prior run's, so parking it under a PR key would
@@ -125,10 +145,27 @@ func (h *Handler) queueContendedSubmission(ctx context.Context, intent ReviewInt
 		h.logger.Warn("queue: record pending head", "delivery", intent.DeliveryID, "err", err)
 		return false, err
 	}
-	h.logger.Info("queued review",
-		"delivery", intent.DeliveryID, "waiting_on", reason, "job", intent.JobName(),
-		"pr", fmt.Sprintf("%s/%s#%d", intent.Owner, intent.Repo, intent.PRNumber), "sha", intent.HeadSHA)
+	attrs := []any{
+		"delivery", intent.DeliveryID,
+		"waiting_on", reason,
+		"job", intent.JobName(),
+		"pr", fmt.Sprintf("%s/%s#%d", intent.Owner, intent.Repo, intent.PRNumber),
+		"sha", intent.HeadSHA,
+	}
+	if intent.LeaseName != "" {
+		attrs = append(attrs, "lease", intent.LeaseName)
+	}
+	h.logger.Info("queued review", attrs...)
 	return true, nil
+}
+
+// parkedRunCloser resolves the store the parked-run close writes
+// through. Production leaves the override nil.
+func (h *Handler) parkedRunCloser() parkedRunCloser {
+	if h.parkedRunCloserOverride != nil {
+		return h.parkedRunCloserOverride
+	}
+	return h.store
 }
 
 // closePendingRunIfPending closes a run row, but only if it is still
@@ -138,27 +175,45 @@ func (h *Handler) queueContendedSubmission(ctx context.Context, intent ReviewInt
 // A run in any other state is left alone — it reached a terminal state
 // and rewriting it as canceled would clobber a real outcome.
 func (h *Handler) closePendingRunIfPending(ctx context.Context, runID, reason string) bool {
-	if h.store == nil {
-		return false
-	}
-	run, err := h.store.GetRun(ctx, runID)
+	closed, err := h.closePendingRunIfPendingErr(ctx, runID, reason)
 	if err != nil {
-		if !errors.Is(err, store.ErrUnknownRun) {
-			h.logger.Warn("queue: read run to close", "run", runID, "err", err)
+		h.logger.Warn("queue: close pending run", "run", runID, "err", err)
+	}
+	return closed
+}
+
+// closePendingRunIfPendingErr is closePendingRunIfPending with the
+// store's failure REPORTED.
+//
+// The two callers want different things from the same close. Most of
+// them only need to know whether the row was closed. The drain needs
+// to know whether the close FAILED, because it deletes the queued row
+// afterwards: a close that failed must leave the row queued, so the
+// next tick tries again.
+func (h *Handler) closePendingRunIfPendingErr(ctx context.Context, runID, reason string) (bool, error) {
+	closer := h.parkedRunCloser()
+	if closer == nil {
+		return false, nil
+	}
+	run, err := closer.GetRun(ctx, runID)
+	if err != nil {
+		if errors.Is(err, store.ErrUnknownRun) {
+			// The row is gone: nothing to close.
+			return false, nil
 		}
-		return false
+		return false, fmt.Errorf("queue: read run to close: %w", err)
 	}
 	if run.Status != store.StatusPending {
-		return false
+		return false, nil
 	}
 	now := time.Now().UTC()
-	if _, err := h.store.UpdateRunStatus(ctx, runID, store.StatusCanceled, &now, nil, reason); err != nil {
-		if !errors.Is(err, store.ErrUnknownRun) {
-			h.logger.Warn("queue: close pending run", "run", runID, "err", err)
+	if _, err := closer.UpdateRunStatus(ctx, runID, store.StatusCanceled, &now, nil, reason); err != nil {
+		if errors.Is(err, store.ErrUnknownRun) {
+			return false, nil
 		}
-		return false
+		return false, fmt.Errorf("queue: close pending run: %w", err)
 	}
-	return true
+	return true, nil
 }
 
 // parkPendingRunIfPending parks a run row, but only if it is still
@@ -245,23 +300,29 @@ func (h *Handler) closeRolledBackRun(ctx context.Context, runID, reason string) 
 // The row is closed with the repo's existing vocabulary: the status
 // becomes canceled, the error says why, and the lineage pointer
 // names the run that replaced it.
-func (h *Handler) closeSupersededParkedRun(ctx context.Context, tenantID, owner, repo string, prNumber int, parkedSHA, newRunID string) {
-	if h.store == nil {
-		return
+func (h *Handler) closeSupersededParkedRun(ctx context.Context, tenantID, owner, repo string, prNumber int, parkedSHA, newRunID string) error {
+	closer := h.parkedRunCloser()
+	if closer == nil {
+		return nil
 	}
 	priorID := store.BuildJobName(reviewIdentity(tenantID, owner, repo, prNumber, parkedSHA, 0))
-	if !h.closePendingRunIfPending(ctx, priorID,
-		"canceled: the pull request moved to a newer head before the queued review started") {
+	closed, err := h.closePendingRunIfPendingErr(ctx, priorID,
+		"canceled: the pull request moved to a newer head before the queued review started")
+	if err != nil {
+		return err
+	}
+	if !closed {
 		// Not pending (terminal, or already gone): nothing to
 		// close, and linking a completed run is misleading.
-		return
+		return nil
 	}
-	if err := h.store.SetSupersededBy(ctx, priorID, newRunID); err != nil && !errors.Is(err, store.ErrUnknownRun) {
+	if err := closer.SetSupersededBy(ctx, priorID, newRunID); err != nil && !errors.Is(err, store.ErrUnknownRun) {
 		h.logger.Warn("queue: link superseded parked run", "owner", owner, "repo", repo, "pr", prNumber, "run", priorID, "superseded_by", newRunID, "err", err)
 	}
 	h.logger.Info("closed superseded parked run",
 		"owner", owner, "repo", repo, "pr", prNumber, "run", priorID,
 		"parked_sha", parkedSHA, "superseded_by", newRunID)
+	return nil
 }
 
 // queuedSubmitArgs builds the submit arguments for a queued review
@@ -319,38 +380,35 @@ func queuedSubmitArgs(p store.PendingReview, current *github.PullRequest) submit
 //
 // A PR with a live Job is skipped: that review already holds a slot,
 // and the coalesced dispatch owns that PR's follow-up.
-func (h *Handler) drainQueuedReviewForTenant(ctx context.Context, tenantID string, activePRs map[string]bool) {
+func (h *Handler) drainQueuedReviewForTenant(ctx context.Context, tenantID string, activePRs map[string]bool, drainBudget time.Duration) {
 	if h.store == nil || h.kube == nil || h.ghClient == nil || tenantID == "" {
 		return
 	}
-	pending, err := h.store.ListPendingReviewsForTenant(ctx, tenantID)
+	// The tenant's queued work, its budget and its active runs come
+	// from ONE read. They were three round trips, once per queued
+	// tenant per tick, on the reconciler's tick context.
+	state, err := h.store.TenantQueueState(ctx, tenantID)
 	if err != nil {
-		h.logger.Warn("queue: list pending reviews for tenant", "tenant", tenantID, "err", err)
+		h.logger.Warn("queue: tenant queue state", "tenant", tenantID, "err", err)
 		return
 	}
-	if len(pending) == 0 {
+	if len(state.Pending) == 0 {
 		return
 	}
-	budget, err := h.store.MaxConcurrentReviewsForTenant(ctx, tenantID)
-	if err != nil {
-		h.logger.Warn("queue: resolve concurrency budget", "tenant", tenantID, "err", err)
-	}
-	if budget == store.BudgetUnlimited {
+	if state.Budget == store.BudgetUnlimited {
 		// No limit: nothing is waiting for a slot.
 		return
 	}
-	active, err := h.store.CountActiveRunsForTenant(ctx, tenantID)
-	if err != nil {
-		h.logger.Warn("queue: count active runs for tenant", "tenant", tenantID, "err", err)
-		return
-	}
+	pending := state.Pending
+	active := state.Active
+	budget := state.Budget
 	// The tenant's drain gets its own budget. The walk below can
 	// make several remote reads - one per head it cannot read -
 	// and they are serial. Without a budget, a tenant with a queue
 	// of unreadable heads would spend the reconciler's tick on them
 	// and every other tenant's drain would then run against an
 	// expired context.
-	drainCtx, cancelDrain := context.WithTimeout(ctx, queueTenantDrainBudget)
+	drainCtx, cancelDrain := context.WithTimeout(ctx, drainBudget)
 	defer cancelDrain()
 	for _, p := range pending {
 		if active >= budget {
@@ -390,11 +448,6 @@ func (h *Handler) drainQueuedReviewForTenant(ctx context.Context, tenantID strin
 		}
 		switch res.Outcome {
 		case outcomeAccepted, outcomeDuplicate:
-			// Head-guarded: a push that replaced this row during the
-			// submit survives for the next drain.
-			if err := h.store.DeletePendingReview(ctx, p.Owner, p.Repo, p.PRNumber, p.HeadSHA); err != nil {
-				h.logger.Warn("queue: clear dispatched head", "owner", p.Owner, "repo", p.Repo, "pr", p.PRNumber, "err", err)
-			}
 			// The parked submission already had a run row, written
 			// when the delivery was acknowledged. When the pull
 			// request's head moved in the meantime, that row
@@ -403,8 +456,23 @@ func (h *Handler) drainQueuedReviewForTenant(ctx context.Context, tenantID strin
 			// budget slot, so a row left pending holds the slot for
 			// ever. Close it and point it at the run that replaced
 			// it, exactly as the per-repo drain does.
+			//
+			// The close comes BEFORE the delete. A close that
+			// failed must leave the queued row behind, so the next
+			// tick tries again: a parked run left PENDING holds
+			// the tenant's budget slot for ever, and nothing else
+			// revisits a queued row whose coordinate is gone.
 			if current.HeadSHA != p.HeadSHA {
-				h.closeSupersededParkedRun(ctx, p.TenantID, p.Owner, p.Repo, p.PRNumber, p.HeadSHA, res.JobName)
+				if err := h.closeSupersededParkedRun(ctx, p.TenantID, p.Owner, p.Repo, p.PRNumber, p.HeadSHA, res.JobName); err != nil {
+					h.logger.Warn("queue: close superseded parked run failed; keeping the queued head",
+						"owner", p.Owner, "repo", p.Repo, "pr", p.PRNumber, "err", err)
+					return
+				}
+			}
+			// Head-guarded: a push that replaced this row during the
+			// submit survives for the next drain.
+			if err := h.store.DeletePendingReview(ctx, p.Owner, p.Repo, p.PRNumber, p.HeadSHA); err != nil {
+				h.logger.Warn("queue: clear dispatched head", "owner", p.Owner, "repo", p.Repo, "pr", p.PRNumber, "err", err)
 			}
 			h.logger.Info("dispatched queued review",
 				"tenant", tenantID, "owner", p.Owner, "repo", p.Repo, "pr", p.PRNumber,
@@ -481,19 +549,27 @@ func (h *Handler) drainQueuedReviewForRepo(ctx context.Context, job *batchv1.Job
 		}
 		switch res.Outcome {
 		case outcomeAccepted, outcomeDuplicate:
-			// Head-guarded: a push that replaced this row during the
-			// submit survives for the next drain.
-			if err := h.store.DeletePendingReview(ctx, owner, repo, p.PRNumber, p.HeadSHA); err != nil {
-				h.logger.Warn("queue: clear dispatched head", "owner", owner, "repo", repo, "pr", p.PRNumber, "err", err)
-			}
 			// The parked submission already had a run row: it was
 			// written when the delivery was acknowledged, before the
 			// Lease was found busy. When the PR's head moved in the
 			// meantime, that row belongs to a SHA nothing will ever
 			// review, so it would sit pending forever. Close it and
 			// point it at the run that replaces it.
+			//
+			// The close comes BEFORE the delete, as in the tenant
+			// drain: a close that failed must leave the queued row
+			// behind, so the next tick tries again.
 			if current.HeadSHA != p.HeadSHA {
-				h.closeSupersededParkedRun(ctx, p.TenantID, owner, repo, p.PRNumber, p.HeadSHA, res.JobName)
+				if err := h.closeSupersededParkedRun(ctx, p.TenantID, owner, repo, p.PRNumber, p.HeadSHA, res.JobName); err != nil {
+					h.logger.Warn("queue: close superseded parked run failed; keeping the queued head",
+						"owner", owner, "repo", repo, "pr", p.PRNumber, "err", err)
+					return
+				}
+			}
+			// Head-guarded: a push that replaced this row during the
+			// submit survives for the next drain.
+			if err := h.store.DeletePendingReview(ctx, owner, repo, p.PRNumber, p.HeadSHA); err != nil {
+				h.logger.Warn("queue: clear dispatched head", "owner", owner, "repo", repo, "pr", p.PRNumber, "err", err)
 			}
 			h.logger.Info("dispatched queued review",
 				"owner", owner, "repo", repo, "pr", p.PRNumber,

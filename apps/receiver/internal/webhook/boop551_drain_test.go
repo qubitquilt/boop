@@ -17,10 +17,15 @@ package webhook
 //   - the shared mode does NOT run the tenant drain at all, because
 //     the budget is only consulted in the isolated mode and a
 //     budget-gated drain would be more restrictive than the Lease.
+//
+// Two more, both about the drain's cost: it shares the tick's
+// budget with every other tenant, and it rotates the tenant order so
+// the tenant that loses the tick is a different one every time.
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -31,6 +36,22 @@ import (
 
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
+
+// faultingCloser is the parked-run close that refuses to cancel.
+//
+// It embeds the real store, so the read and the supersede link are
+// the production ones and only the cancel write fails.
+type faultingCloser struct {
+	*store.Store
+	fail bool
+}
+
+func (c faultingCloser) UpdateRunStatus(ctx context.Context, id string, status store.RunStatus, endedAt *time.Time, durationMS *int64, errMsg string) (store.Run, error) {
+	if c.fail {
+		return store.Run{}, errors.New("the store refused the cancel")
+	}
+	return c.Store.UpdateRunStatus(ctx, id, status, endedAt, durationMS, errMsg)
+}
 
 // tenantQueueHandler wires a handler for the tenant drain: the
 // shared-mode queue fixtures, plus the isolated mode.
@@ -52,7 +73,7 @@ func TestBOOP551_TheTenantDrainStartsOneQueuedReview(t *testing.T) {
 	time.Sleep(time.Millisecond)
 	seedQueuedPR(t, h, 9, queueSHA9)
 
-	h.drainQueuedReviewForTenant(ctx, "acme", map[string]bool{})
+	h.drainQueuedReviewForTenant(ctx, "acme", map[string]bool{}, queueTenantDrainBudget)
 
 	jobs, err := h.kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{})
 	if err != nil {
@@ -84,7 +105,7 @@ func TestBOOP551_TheTenantDrainCarriesThePullRequestsContext(t *testing.T) {
 	h := tenantQueueHandler(t, map[int]string{8: queueSHA8})
 	seedQueuedPR(t, h, 8, queueSHA8)
 
-	h.drainQueuedReviewForTenant(ctx, "acme", map[string]bool{})
+	h.drainQueuedReviewForTenant(ctx, "acme", map[string]bool{}, queueTenantDrainBudget)
 
 	jobs, err := h.kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{})
 	if err != nil {
@@ -305,7 +326,7 @@ func TestBOOP551_TheTenantDrainRespectsTheBudget(t *testing.T) {
 		t.Fatalf("seed the busy run: %v", err)
 	}
 
-	h.drainQueuedReviewForTenant(ctx, "acme", map[string]bool{})
+	h.drainQueuedReviewForTenant(ctx, "acme", map[string]bool{}, queueTenantDrainBudget)
 
 	jobs, err := h.kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{})
 	if err != nil {
@@ -327,7 +348,7 @@ func TestBOOP551_TheTenantDrainSkipsAHeadItCannotRead(t *testing.T) {
 	time.Sleep(time.Millisecond)
 	seedQueuedPR(t, h, 9, queueSHA9)
 
-	h.drainQueuedReviewForTenant(ctx, "acme", map[string]bool{})
+	h.drainQueuedReviewForTenant(ctx, "acme", map[string]bool{}, queueTenantDrainBudget)
 
 	jobs, err := h.kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{})
 	if err != nil {
@@ -386,6 +407,136 @@ func seedQueuedPRForRepo(t *testing.T, h *Handler, tenantID, repo string, number
 // In the isolated mode a PENDING row holds the tenant's budget slot,
 // so a row left pending holds that slot for ever - the tenant would
 // lose a slot to a review that already ran.
+// A close that FAILED must leave the queued row behind.
+//
+// The parked run holds the tenant's budget slot while it is pending,
+// and nothing else revisits a queued row whose coordinate is gone.
+// So the close comes before the delete: a failed close keeps the row,
+// and the next tick tries the close again.
+//
+// The failure is injected through the close's write seam: a store
+// that refuses the cancel.
+func TestBOOP551_AFailedCloseKeepsTheQueuedRow(t *testing.T) {
+	ctx := context.Background()
+	// The pull request's head has moved since the row was parked.
+	h := tenantQueueHandler(t, map[int]string{8: queueSHA8New})
+	seedQueuedPR(t, h, 8, queueSHA8)
+	if _, err := h.store.SetMaxConcurrentReviews(ctx, "acme", 2); err != nil {
+		t.Fatalf("SetMaxConcurrentReviews: %v", err)
+	}
+
+	parked := queueJobName(8, queueSHA8)
+	if _, err := h.store.UpsertRun(ctx, store.Run{
+		ID:       parked,
+		Owner:    "acme",
+		Repo:     "boop",
+		PRNumber: 8,
+		TenantID: "acme",
+		Facet:    store.ProfileReview,
+		Attempt:  0,
+		Status:   store.StatusPending,
+	}); err != nil {
+		t.Fatalf("seed the parked run: %v", err)
+	}
+	// The cancel fails. The read and the supersede link still work,
+	// so only the one write the close needs is broken.
+	h.parkedRunCloserOverride = faultingCloser{Store: h.store, fail: true}
+
+	h.drainQueuedReviewForTenant(ctx, "acme", map[string]bool{}, queueTenantDrainBudget)
+
+	// The queued row survived the failed close.
+	pending, err := h.store.GetPendingReview(ctx, "acme", "boop", 8)
+	if err != nil {
+		t.Fatalf("the queued row was deleted after a failed close: %v", err)
+	}
+	if pending.HeadSHA != queueSHA8 {
+		t.Errorf("the queued row holds %q, want %q", pending.HeadSHA, queueSHA8)
+	}
+	// The parked run is still pending, which is why the row had to
+	// survive: it holds the tenant's budget slot.
+	run, err := h.store.GetRun(ctx, parked)
+	if err != nil {
+		t.Fatalf("GetRun: %v", err)
+	}
+	if run.Status != store.StatusPending {
+		t.Errorf("the parked run is %q, want it left pending", run.Status)
+	}
+}
+
+// The drain rotates the tenant order.
+//
+// The sort alone made the starvation deterministic: the tenant at
+// the back of the order was the same one every tick, so under load
+// it waited for ever. The rotation is what breaks that - every
+// tenant is first once.
+func TestBOOP551_TheTenantDrainRotatesTheOrder(t *testing.T) {
+	h := &Handler{}
+	sorted := []string{"alpha", "bravo", "charlie"}
+
+	// The rotation is relative to the order it is given: it is the
+	// same cyclic shift every turn, so the tenant at the front is
+	// each of the tenants once per turn.
+	want := [][]string{
+		{"alpha", "bravo", "charlie"},
+		{"bravo", "charlie", "alpha"},
+		{"charlie", "alpha", "bravo"},
+	}
+	fronts := map[string]bool{}
+	for turn, expected := range want {
+		order := h.rotateTenantDrain(sorted)
+		fronts[order[0]] = true
+		if len(order) != len(expected) {
+			t.Fatalf("turn %d: the order has %d tenants, want %d", turn+1, len(order), len(expected))
+		}
+		for i := range order {
+			if order[i] != expected[i] {
+				t.Errorf("turn %d: the order is %v, want %v", turn+1, order, expected)
+				break
+			}
+		}
+	}
+	if len(fronts) != len(sorted) {
+		t.Errorf("the tenant at the front was %d of the %d tenants over %d turns", len(fronts), len(sorted), len(want))
+	}
+}
+
+// The drain shares the tick's budget.
+//
+// Six tenants at five seconds each is the whole thirty second tick,
+// and the tenants after that would run against an expired context.
+// The tick's own budget is what makes the loop's cost predictable:
+// the drain spends what is left of it and stops.
+func TestBOOP551_TheTickDrainBudgetBoundsTheLoop(t *testing.T) {
+	now := time.Now()
+
+	// Without a deadline of its own, the tick's budget is the cap.
+	deadline := tickDrainDeadline(context.Background(), now)
+	if got := deadline.Sub(now); got != queueTickDrainBudget {
+		t.Errorf("the tick's drain budget = %v, want %v", got, queueTickDrainBudget)
+	}
+
+	// A context deadline that is sooner wins: the drain can never
+	// spend the tick the reconciler needs.
+	bounded, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	ctxDeadline, ok := bounded.Deadline()
+	if !ok {
+		t.Fatalf("the bounded context has no deadline")
+	}
+	if got := tickDrainDeadline(bounded, now); !got.Equal(ctxDeadline) {
+		t.Errorf("the drain's deadline %v is not the context's own deadline %v", got, ctxDeadline)
+	}
+
+	// A tenant gets its own budget, and never more than what is
+	// left of the tick.
+	if got := tenantDrainBudget(queueTickDrainBudget + time.Hour); got != queueTenantDrainBudget {
+		t.Errorf("a tenant with the whole tick got %v, want the tenant budget %v", got, queueTenantDrainBudget)
+	}
+	if got := tenantDrainBudget(time.Second); got != time.Second {
+		t.Errorf("a tenant with a second left got %v, want the second", got)
+	}
+}
+
 func TestBOOP551_TheTenantDrainClosesTheSupersededParkedRun(t *testing.T) {
 	ctx := context.Background()
 	// The pull request's head has moved since the row was parked.
@@ -394,7 +545,7 @@ func TestBOOP551_TheTenantDrainClosesTheSupersededParkedRun(t *testing.T) {
 	// The tenant has room for the parked run AND the new one: the
 	// parked run holds a slot of its own, so a budget of one would
 	// refuse the dispatch and the test would prove nothing.
-	if err := h.store.SetMaxConcurrentReviews(ctx, "acme", 2); err != nil {
+	if _, err := h.store.SetMaxConcurrentReviews(ctx, "acme", 2); err != nil {
 		t.Fatalf("SetMaxConcurrentReviews: %v", err)
 	}
 
@@ -414,7 +565,7 @@ func TestBOOP551_TheTenantDrainClosesTheSupersededParkedRun(t *testing.T) {
 		t.Fatalf("seed the parked run: %v", err)
 	}
 
-	h.drainQueuedReviewForTenant(ctx, "acme", map[string]bool{})
+	h.drainQueuedReviewForTenant(ctx, "acme", map[string]bool{}, queueTenantDrainBudget)
 
 	run, err := h.store.GetRun(ctx, parked)
 	if err != nil {

@@ -328,6 +328,22 @@ type pendingReviewReader interface {
 	GetPendingReview(ctx context.Context, owner, repo string, prNumber int) (store.PendingReview, error)
 }
 
+// parkedRunCloser is the store surface the superseded-parked-run
+// close owns. Same shape as pendingReviewReader: *store.Store
+// satisfies it directly, production leaves the Handler field nil and
+// writes through store, and a test injects a faulting closer to reach
+// the failed-close arm - a transient store failure the concrete type
+// cannot produce on demand.
+//
+// The close is the one write the drain cannot skip: a parked run
+// left PENDING holds the tenant's budget slot for ever, and nothing
+// else revisits a queued row whose coordinate is gone.
+type parkedRunCloser interface {
+	GetRun(ctx context.Context, id string) (store.Run, error)
+	UpdateRunStatus(ctx context.Context, id string, status store.RunStatus, endedAt *time.Time, durationMS *int64, errMsg string) (store.Run, error)
+	SetSupersededBy(ctx context.Context, priorID, newID string) error
+}
+
 // tenantRepoReader is the read half of the tenant_repo store the
 // onboarding branch fallback consumes (BOOP-394). Same shape as
 // pendingReviewReader: *store.Store satisfies it directly,
@@ -417,6 +433,19 @@ type Handler struct {
 	// injects a faulting writer to pin what a failed store write does to
 	// the settle gate.
 	runStatusStoreOverride runStatusStore
+	// parkedRunCloserOverride is the write seam over the three store
+	// calls the superseded-parked-run close owns (the run read, the
+	// cancel write and the supersede link). nil falls back to
+	// store, so hand-built test Handlers keep working; the drain
+	// test injects a faulting closer to pin what a failed close
+	// does to the queued row.
+	parkedRunCloserOverride parkedRunCloser
+	// tenantDrainCursor rotates the tenant drain's order from one
+	// tick to the next, so the tenant that loses the tick's
+	// remaining budget is a different one every tick. Only the
+	// reconciler goroutine writes it, and the reconciler is the only
+	// caller of the drain.
+	tenantDrainCursor int
 	// pendingReads is the read seam over pr_pending_reviews. nil
 	// falls back to store, so hand-built test Handlers keep working;
 	// the coalesce tests inject a faulting reader to pin the

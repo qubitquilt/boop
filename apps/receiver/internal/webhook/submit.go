@@ -1011,7 +1011,7 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 				// Lease, so no terminal Job will ever release it
 				// and the parked row would never drain. That
 				// failure has to stay a 500 so GitHub retries.
-				queued, qerr := h.queueContendedSubmission(ctx, intent, intent.TenantID, intent.LeaseName)
+				queued, qerr := h.queueContendedSubmission(ctx, intent, intent.TenantID, "lease")
 				if qerr == nil && queued {
 					res.Outcome = outcomeQueued
 					res.JobName = intent.JobName()

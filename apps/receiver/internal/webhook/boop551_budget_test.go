@@ -50,7 +50,7 @@ func TestBOOP551_TheBudgetComesFromTheTenantThenThePlan(t *testing.T) {
 		t.Errorf("the resolved budget is zero, which is the column's 'use the plan default', not a budget")
 	}
 
-	if err := s.SetMaxConcurrentReviews(ctx, "acme", 7); err != nil {
+	if _, err := s.SetMaxConcurrentReviews(ctx, "acme", 7); err != nil {
 		t.Fatalf("SetMaxConcurrentReviews: %v", err)
 	}
 	got, err = s.MaxConcurrentReviewsForTenant(ctx, "acme")
@@ -83,7 +83,7 @@ func TestBOOP551_TheBudgetAdmitsUpToTheLimit(t *testing.T) {
 	ctx := context.Background()
 	s := openTestStore(t)
 	seedTenant(t, s, "acme")
-	if err := s.SetMaxConcurrentReviews(ctx, "acme", 2); err != nil {
+	if _, err := s.SetMaxConcurrentReviews(ctx, "acme", 2); err != nil {
 		t.Fatalf("SetMaxConcurrentReviews: %v", err)
 	}
 
@@ -147,7 +147,7 @@ func TestBOOP551_ConcurrentSubmissionsAdmitExactlyOne(t *testing.T) {
 	ctx := context.Background()
 	s := openTestStore(t)
 	seedTenant(t, s, "acme")
-	if err := s.SetMaxConcurrentReviews(ctx, "acme", 1); err != nil {
+	if _, err := s.SetMaxConcurrentReviews(ctx, "acme", 1); err != nil {
 		t.Fatalf("SetMaxConcurrentReviews: %v", err)
 	}
 
@@ -309,7 +309,7 @@ func TestBOOP551_AFailedJobCreationReleasesTheSlot(t *testing.T) {
 	ctx := context.Background()
 	st := openTestStore(t)
 	seedTenant(t, st, "acme")
-	if err := st.SetMaxConcurrentReviews(ctx, "acme", 1); err != nil {
+	if _, err := st.SetMaxConcurrentReviews(ctx, "acme", 1); err != nil {
 		t.Fatalf("SetMaxConcurrentReviews: %v", err)
 	}
 	seedReadyTenantRepo(t, st, "acme", "acme", "boop")

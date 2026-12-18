@@ -35,6 +35,18 @@ import (
 // A budget of zero is never a limit: every plan's default is at
 // least one, and a tenant's own column of zero means the plan's
 // default, not "no reviews".
+//
+// The same value is the COLUMN's encoding for "no limit". The
+// column reads three things:
+//
+//	-1  no limit at all (BudgetUnlimited);
+//	 0  the plan's default applies;
+//	> 0  the tenant's own limit.
+//
+// Without a stored value for the first of those, an operator could
+// only ever replace a limit with a different limit: the setter
+// clamped every negative number to zero, so a request for "no
+// limit" silently became the plan's default.
 const BudgetUnlimited = -1
 
 // MaxConcurrentReviewsForTenant resolves the tenant's concurrency
@@ -56,14 +68,22 @@ func (s *Store) MaxConcurrentReviewsForTenant(ctx context.Context, tenantID stri
 		}
 		return BudgetUnlimited, fmt.Errorf("store: max concurrent reviews: %w", err)
 	}
-	if tenant.MaxConcurrentReviews > 0 {
-		return tenant.MaxConcurrentReviews, nil
-	}
-	return PlanSpecFor(tenant.Plan).MaxConcurrentReviews, nil
+	return budgetFromColumn(int64(tenant.MaxConcurrentReviews), string(tenant.Plan)), nil
 }
 
-// SetMaxConcurrentReviews sets the tenant's own budget. Zero
-// restores the plan's default.
+// SetMaxConcurrentReviews sets the tenant's own budget, and reports
+// whether a tenant row was written.
+//
+// The budget is one of three things:
+//
+//   - a positive number: the tenant's own limit;
+//   - zero: the plan's default applies;
+//   - BudgetUnlimited: no limit at all.
+//
+// A value below BudgetUnlimited is REJECTED, not clamped. A clamp
+// would turn a mistake into a limit without saying so, which is how
+// the unlimited value used to disappear: every negative number
+// became zero, and zero means the plan's default.
 //
 // A missing tenant is a NO-OP, not an error: the same race
 // PauseTenant handles. The operator's page is open, they delete the
@@ -71,18 +91,25 @@ func (s *Store) MaxConcurrentReviewsForTenant(ctx context.Context, tenantID stri
 // race the operator won either way, and surfacing it as a failure
 // would turn a successful deletion into a red page.
 //
-// The write path today is this method. The admin console does not
-// expose the budget yet, so the column is written by an operator
-// through the store; the console surface is a separate slice.
-func (s *Store) SetMaxConcurrentReviews(ctx context.Context, tenantID string, n int) error {
+// The no-op is REPORTED, not swallowed: the method returns false
+// when it wrote no row, so a caller can tell a tenant that was
+// never there from one that took the new budget. The console
+// surface, when it lands, needs that distinction - a mistyped
+// tenant id would otherwise look exactly like a saved budget.
+//
+// There is no production caller yet. The admin console does not
+// expose the budget, so the column is written through the store by
+// an operator; this method remains the column's only writer until
+// the console ships.
+func (s *Store) SetMaxConcurrentReviews(ctx context.Context, tenantID string, n int) (bool, error) {
 	if s == nil {
-		return errors.New("store: set max concurrent reviews: nil store")
+		return false, errors.New("store: set max concurrent reviews: nil store")
 	}
 	if tenantID == "" {
-		return errors.New("store: set max concurrent reviews: empty tenant id")
+		return false, errors.New("store: set max concurrent reviews: empty tenant id")
 	}
-	if n < 0 {
-		n = 0
+	if n < BudgetUnlimited {
+		return false, fmt.Errorf("store: set max concurrent reviews: %d is below the unlimited sentinel %d", n, BudgetUnlimited)
 	}
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE tenants
@@ -90,15 +117,16 @@ func (s *Store) SetMaxConcurrentReviews(ctx context.Context, tenantID string, n 
 		WHERE id = $1
 	`, tenantID, n)
 	if err != nil {
-		return fmt.Errorf("store: set max concurrent reviews: %w", err)
+		return false, fmt.Errorf("store: set max concurrent reviews: %w", err)
 	}
 	// An UPDATE that matches no row is a missing tenant. The row
-	// count is read so the race is decided rather than ignored, and
-	// the outcome is the same no-op PauseTenant gives.
-	if _, err := res.RowsAffected(); err != nil {
-		return fmt.Errorf("store: set max concurrent reviews rows: %w", err)
+	// count is read to say so, and the outcome is the same no-op
+	// PauseTenant gives.
+	written, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("store: set max concurrent reviews rows: %w", err)
 	}
-	return nil
+	return written > 0, nil
 }
 
 // CountActiveRunsForTenant counts the tenant's runs that are
@@ -248,12 +276,30 @@ func (s *Store) maxConcurrentReviewsTx(ctx context.Context, tx *sql.Tx, tenantID
 		}
 		return BudgetUnlimited, fmt.Errorf("store: resolve concurrency budget: %w", err)
 	}
+	return budgetFromColumn(column, plan), nil
+}
+
+// budgetFromColumn resolves a budget from the tenant's own column and
+// the plan's default.
+//
+// The column carries three values:
+//
+//	-1  no limit at all (BudgetUnlimited);
+//	 0  the plan's default applies;
+//	> 0  the tenant's own limit.
+//
+// A plan whose own default is not a positive number means no limit:
+// there is no budget to enforce, so every review is admitted.
+func budgetFromColumn(column int64, plan string) int {
+	if column == BudgetUnlimited {
+		return BudgetUnlimited
+	}
 	if column > 0 {
-		return int(column), nil
+		return int(column)
 	}
 	budget := PlanSpecFor(TenantPlan(plan)).MaxConcurrentReviews
 	if budget <= 0 {
-		return BudgetUnlimited, nil
+		return BudgetUnlimited
 	}
-	return budget, nil
+	return budget
 }

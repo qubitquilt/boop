@@ -570,18 +570,80 @@ func (h *Handler) drainQueuedReviewsForTenants(ctx context.Context, activePRs ma
 		tenants[tenantID] = true
 	}
 	// The tenants are drained in a stable order. A map iteration is
-	// randomised, so without this the tenant that gets the tick's
-	// remaining budget is different every time, and a tenant at the
-	// back of the queue can wait several ticks under load for no
-	// reason other than the order the map happened to produce.
+	// randomised, so without the sort the tenant that gets the
+	// tick's remaining budget is different every time, and a tenant
+	// at the back of the queue can wait several ticks under load
+	// for no reason other than the order the map happened to
+	// produce.
 	ids := make([]string, 0, len(tenants))
 	for tenantID := range tenants {
 		ids = append(ids, tenantID)
 	}
 	sort.Strings(ids)
+	// The sort alone makes the starvation deterministic: the tenant
+	// at the back of the order is the same one every tick, so under
+	// load it waits for ever. The rotation is what breaks that -
+	// each tick starts at a different tenant, so every tenant is
+	// first once.
+	ids = h.rotateTenantDrain(ids)
+	// The tick's own budget for the drain. The tenants share it, so
+	// the loop cannot spend the tick the reconciler needs for the
+	// work that is not the drain.
+	deadline := tickDrainDeadline(ctx, time.Now())
 	for _, tenantID := range ids {
-		h.drainQueuedReviewForTenant(ctx, tenantID, activePRs)
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			h.logger.Debug("queue: tick drain budget spent", "tenants", len(ids))
+			return
+		}
+		h.drainQueuedReviewForTenant(ctx, tenantID, activePRs, tenantDrainBudget(remaining))
 	}
+}
+
+// tickDrainDeadline is the point in time the tenant drain stops
+// spending this tick.
+//
+// It is the drain's own budget for the tick, capped by the context's
+// deadline: the drain can never spend the tick the reconciler needs
+// for the work that is not the drain.
+func tickDrainDeadline(ctx context.Context, now time.Time) time.Time {
+	deadline := now.Add(queueTickDrainBudget)
+	if ctxDeadline, ok := ctx.Deadline(); ok && ctxDeadline.Before(deadline) {
+		return ctxDeadline
+	}
+	return deadline
+}
+
+// tenantDrainBudget is what one tenant gets of the tick's drain
+// budget: its own budget, or what is left of the tick.
+func tenantDrainBudget(remaining time.Duration) time.Duration {
+	if remaining < queueTenantDrainBudget {
+		return remaining
+	}
+	return queueTenantDrainBudget
+}
+
+// rotateTenantDrain returns the tenant order rotated so the tenant
+// that loses the tick's remaining budget is a different one every
+// tick.
+//
+// The rotation is relative to the order it is given, and it returns
+// a new slice: rotating a list that was already rotated would turn
+// the rotation into a shuffle, and the tenant at the front would
+// come back after two ticks instead of after a full turn.
+//
+// The cursor belongs to the reconciler goroutine: the drain runs on
+// the reconciler's tick and nowhere else, so nothing else writes it.
+func (h *Handler) rotateTenantDrain(ids []string) []string {
+	if len(ids) < 2 {
+		return ids
+	}
+	start := h.tenantDrainCursor % len(ids)
+	h.tenantDrainCursor = (start + 1) % len(ids)
+	rotated := make([]string, 0, len(ids))
+	rotated = append(rotated, ids[start:]...)
+	rotated = append(rotated, ids[:start]...)
+	return rotated
 }
 
 // settledJobKey names a settled entry by object identity, not by Job
