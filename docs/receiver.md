@@ -392,18 +392,24 @@ they keep the old 500 + GitHub-redelivery path.
 
 ### The isolated working tree
 
-`BOOP_REPO_MODE` picks how a review obtains its working tree:
+`BOOP_REPO_MODE` picks how a review obtains its working tree.
 `shared` (the default) checks out into the tenant PVC's shared
-directory and takes the per-repo Lease, so a tenant runs one review
-of a repository at a time. `isolated` gives each review its own
-directory on its own emptyDir and borrows objects from a git cache
-on the PVC (`BOOP_TENANT_CACHE_DIR`), so nothing two reviews of one
-repository shares. The receiver logs the mode at boot: `the review
-working tree mode is set`.
+directory and takes the per-repo Lease, so a tenant runs one review of
+a repository at a time. `isolated` gives each review its own directory
+on its own emptyDir and borrows objects from a git cache on the PVC
+(`BOOP_TENANT_CACHE_DIR`), so nothing two reviews of one repository
+shares — and the review path therefore takes **no Lease**: the submit
+path clears the intent's Lease name, and a submission for a repository
+whose Lease another holder has starts the review instead of parking
+it. `apps/receiver/internal/webhook/repo_mode.go` is the canonical
+statement of the mode; this section restates it.
 
-The mode ships off. A receiver that has never heard of the flag
-keeps the behaviour every existing review was written against, and an
-operator who wants the isolated mode flips one env var.
+The mode ships off. A receiver that has never heard of the flag keeps
+the behaviour every existing review was written against, and an
+operator who wants the isolated mode flips one env var. Several reviews
+of one repository may then run at once: what bounds them is the
+tenant's concurrency budget (#1452), and before that budget lands, the
+cluster's own resources.
 
 ## Configuration
 
@@ -953,10 +959,15 @@ The order is load-bearing. The runner's first telemetry POST has to
 find the run row (QUB-101), and the Lease has to be held before the
 pod starts (BOOP-16).
 
-The isolated mode does not change the order: the Lease is still taken,
-so a repository's reviews still serialise. What changes is what the
-Lease protects — nothing, once every review has its own working
-tree.
+In the isolated mode the middle step is gone: nothing two reviews of
+one repository share needs a Lease, so the order is
+
+```
+the runs row is written  ->  the Job is created
+```
+
+and a submission for a repository whose Lease another holder has
+starts the review instead of parking it.
 
 **The predicate gates** are one named step (`checkReviewGates`), and
 they run before anything is submitted: a refused review writes no run

@@ -198,7 +198,10 @@ async function pruneCacheDir(
     if (total <= capBytes) break;
     if (entry.mtimeMs > graceCutoff) {
       // Another review wrote this recently; it may be reading it.
-      continue;
+      // The entries are sorted oldest-first, so every entry after
+      // this one is younger still — nothing further is eligible,
+      // and the walk stops here rather than testing each one.
+      break;
     }
     try {
       await fs.rm(entry.path, { force: true });

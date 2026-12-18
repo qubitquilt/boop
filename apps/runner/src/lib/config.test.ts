@@ -257,6 +257,28 @@ test("loadConfig reads BOOP_REPO_DIR into repoDir", () => {
   assert.equal(ctx.repoDir, "/tmp/repo");
 });
 
+// BOOP-551: the isolated mode's two path env vars. The runner half
+// of the contract the receiver stamps: the shared git cache the
+// review borrows objects from, and the directory this review's
+// structural index lives in. A typo in either would fail nothing
+// here and would leave concurrent reviews sharing the image-pinned
+// index directory.
+test("loadConfig leaves the isolated paths unset by default", () => {
+  const ctx = loadConfig(validEnv);
+  assert.equal(ctx.tenantCacheDir, null);
+  assert.equal(ctx.tokenadeDir, null);
+});
+
+test("loadConfig reads BOOP_TENANT_CACHE_DIR and BOOP_TOKENADE_DIR", () => {
+  const ctx = loadConfig({
+    ...validEnv,
+    BOOP_TENANT_CACHE_DIR: "/work/repo",
+    BOOP_TOKENADE_DIR: "/job/.tokenade",
+  });
+  assert.equal(ctx.tenantCacheDir, "/work/repo");
+  assert.equal(ctx.tokenadeDir, "/job/.tokenade");
+});
+
 test("loadConfig defaults configSrc to /home/runner/.config/runner", () => {
   const ctx = loadConfig(validEnv);
   assert.equal(ctx.configSrc, "/home/runner/.config/runner");

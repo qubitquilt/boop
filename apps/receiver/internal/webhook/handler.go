@@ -2526,11 +2526,11 @@ func (h *Handler) resolveFeatureFlagsForSubmit(ctx context.Context, tenantID, ow
 }
 
 type prMeta struct {
-	Action  string
-	Owner   string
-	Repo    string
-	Number  int
-	HeadSHA string
+	Action        string
+	Owner         string
+	Repo          string
+	Number        int
+	HeadSHA       string
 	BaseRef       string
 	DefaultBranch string // repository.default_branch when present in the webhook payload
 	// BOOP-29: the fields the prs upsert needs.
@@ -3019,6 +3019,26 @@ func (h *Handler) publicPRURL(tenantID, owner, repo string, number int) string {
 		url.PathEscape(strconv.Itoa(number))
 }
 
+// jobTenant is what the tenant lookup yields for a Job: the
+// identities the submit path stamps, and the quota that sizes the
+// private work volume.
+//
+// It is a struct rather than a list of returns because the list grew
+// to five values, three of them strings, and the one integer among
+// them was impossible to tell from the strings at the call site.
+type jobTenant struct {
+	// ID is the tenant's slug. Empty on the legacy tenant-less path.
+	ID string
+	// PriorityClass is the tenant's tier class (BOOP-20).
+	PriorityClass string
+	// ReviewMaxDepth is the deepest review the tenant's plan buys
+	// (BOOP-329).
+	ReviewMaxDepth string
+	// StorageQuotaGB is the tenant's storage quota. It sizes the
+	// private work volume in the isolated mode (BOOP-551).
+	StorageQuotaGB int
+}
+
 // resolveTenantForJob returns the (tenantID, priorityClass)
 // pair the BOOP-20 + BOOP-21 paths need at submit time.
 //
@@ -3042,37 +3062,48 @@ func (h *Handler) publicPRURL(tenantID, owner, repo string, number int) string {
 //     B1), so the fail-open here only shapes the return
 //     value, not the outcome.
 //
-// A nil store (data layer disabled) returns ("", "", nil): the
+// A nil store (data layer disabled) returns the zero value: the
 // legacy pre-BOOP-10 behaviour, unchanged.
-func (h *Handler) resolveTenantForJob(ctx context.Context, installationID int64) (tenantID, priorityClass, reviewMaxDepth string, storageQuotaGB int, err error) {
+func (h *Handler) resolveTenantForJob(ctx context.Context, installationID int64) (jobTenant, error) {
 	if h.store == nil {
-		return "", "", "", 0, nil
+		return jobTenant{}, nil
 	}
 	tenant, err := h.store.LookupTenantByInstallation(ctx, installationID)
 	if err != nil {
 		if errors.Is(err, store.ErrUnknownTenant) {
-			return "", "", "", 0, err
+			return jobTenant{}, err
 		}
 		h.logger.Warn("tenant lookup for submit failed (transient; proceeding unattributed)", "installation", installationID, "err", err)
-		return "", "", "", 0, nil
+		return jobTenant{}, nil
 	}
-	return tenant.ID, tenant.PriorityClass, reviewMaxDepthForPlan(tenant.Plan), int(tenant.StorageQuotaGB), nil
+	return jobTenant{
+		ID:             tenant.ID,
+		PriorityClass:  tenant.PriorityClass,
+		ReviewMaxDepth: reviewMaxDepthForPlan(tenant.Plan),
+		StorageQuotaGB: int(tenant.StorageQuotaGB),
+	}, nil
 }
 
-// storageQuotaForTenant returns the tenant's storage quota in
+// tenantStorageQuotaGB returns the tenant's storage quota in
 // gigabytes, or 0 when it cannot be read.
 //
 // The quota sizes the private work volume in the isolated mode
-// (BOOP-551). A tenant that cannot be resolved gets 0, and the
-// volume then has no size limit — a review that runs out of disk
-// fails loudly on the write rather than silently on a limit that
-// was never set.
-func (h *Handler) storageQuotaForTenant(ctx context.Context, tenantID string) int {
+// (BOOP-551). A tenant that cannot be read gets 0, and the volume
+// then carries no size limit — a review that runs out of disk fails
+// loudly on the write rather than silently on a limit that was never
+// set.
+//
+// The name says what 0 means, and a read failure is logged rather
+// than swallowed: a tenant whose quota silently became 0 would get
+// an unlimited volume, and an operator reading the logs should be
+// able to see that happen.
+func (h *Handler) tenantStorageQuotaGB(ctx context.Context, tenantID string) int {
 	if h.store == nil || tenantID == "" {
 		return 0
 	}
 	tenant, err := h.store.GetTenant(ctx, tenantID)
 	if err != nil {
+		h.logger.Warn("tenant storage quota read failed; the private work volume gets no size limit", "tenant", tenantID, "err", err)
 		return 0
 	}
 	return int(tenant.StorageQuotaGB)

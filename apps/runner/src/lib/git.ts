@@ -406,17 +406,48 @@ export async function cloneRepo(
   const headSha = assertSafeSha("PR_HEAD_SHA", ctx.prHeadSha);
   const repoUrl = deps.repoUrl ?? `https://github.com/${ctx.prOwner}/${ctx.prRepo}.git`;
 
-  // BOOP-551: the isolated checkout. When the receiver runs a
-  // review in isolated mode, the tenant PVC holds a shared git
-  // CACHE rather than a shared working tree: the review refreshes
-  // the cache with the pull request's head and then clones its own
-  // repository that borrows the cache's objects. Nothing two
-  // reviews of one repository share, so no Lease is needed and
-  // they may run at the same time.
+  // Three checkout paths, each one ending the checkout. The order is
+  // the order the receiver's env decides them:
   //
-  // A cache the init Job has not populated yet answers the probe
-  // false, and the review falls through to the legacy clone into
-  // its own directory — the same path, with no reference to borrow.
+  //   1. the shared tenant-PVC checkout (BOOP-15), in the shared
+  //      mode only;
+  //   2. the isolated checkout (BOOP-551), when a cache path is set;
+  //   3. the plain clone, when there is no cache to borrow and no
+  //      PVC to reuse.
+  //
+  // The isolated mode sets BOTH env vars: the PVC is still mounted
+  // (it carries the cache and the toolchain caches), so the shared
+  // path has to be excluded explicitly rather than by fall-through.
+  // An isolated review that fell into the shared path would check
+  // out into the shared directory and undo the isolation.
+
+  // BOOP-15: tenant-PVC checkout. When the receiver has
+  // provisioned a per-tenant PVC (BOOP-14), the .git/
+  // directory already exists; skip the clone and run a
+  // scoped fetch + checkout instead. The first review of
+  // a freshly onboarded PVC hits the empty-PVC fallback
+  // (the BOOP-14 init Job ran but the receiver's
+  // onboarding helper did not write the .git into the
+  // PVC yet — the init Job does; the runner's checkout
+  // runs after the next review's clone, which is
+  // detected via the git rev-parse probe below).
+  if (ctx.tenantRepo && !ctx.tenantCacheDir) {
+    log("clone", "tenant PVC checkout", {
+      tenant: ctx.tenantRepo,
+      mount: ctx.repoMountPath,
+      dir: paths.repoDir,
+    });
+    await tenantPVCFetchAndCheckout(paths.repoDir, ctx, baseRef, headSha, repoUrl, gitEnv, execFile, log);
+    await runLfsScopedPull(paths.repoDir, ctx, baseRef, headSha, gitEnv, execFile, log);
+    return;
+  }
+
+  // BOOP-551: the isolated checkout. The tenant PVC holds a shared
+  // git CACHE rather than a shared working tree: the review refreshes
+  // the cache with the pull request's head and then clones its own
+  // repository that borrows the cache's objects. Nothing two reviews
+  // of one repository share, so no Lease is needed and they may run
+  // at the same time.
   if (ctx.tenantCacheDir) {
     if (await cacheHasGitDir(ctx.tenantCacheDir, gitEnv, execFile)) {
       log("clone", "isolated checkout", {
@@ -438,31 +469,13 @@ export async function cloneRepo(
     // The cache the init Job was supposed to populate is not there.
     // The review clones its own repository from the remote, into its
     // own directory — never into the cache, which belongs to the
-    // next review.
+    // next review. That is the plain clone below, so this case ends
+    // here and the plain clone runs.
     log("clone", "shared cache empty; cloning a private repo from the remote", {
       tenant: ctx.tenantRepo,
       cache: ctx.tenantCacheDir,
       dir: paths.repoDir,
     });
-  } else if (ctx.tenantRepo) {
-    // BOOP-15: tenant-PVC checkout. When the receiver has
-    // provisioned a per-tenant PVC (BOOP-14), the .git/
-    // directory already exists; skip the clone and run a
-    // scoped fetch + checkout instead. The first review of
-    // a freshly onboarded PVC hits the empty-PVC fallback
-    // (the BOOP-14 init Job ran but the receiver's
-    // onboarding helper did not write the .git into the
-    // PVC yet — the init Job does; the runner's checkout
-    // runs after the next review's clone, which is
-    // detected via the git rev-parse probe below).
-    log("clone", "tenant PVC checkout", {
-      tenant: ctx.tenantRepo,
-      mount: ctx.repoMountPath,
-      dir: paths.repoDir,
-    });
-    await tenantPVCFetchAndCheckout(paths.repoDir, ctx, baseRef, headSha, repoUrl, gitEnv, execFile, log);
-    await runLfsScopedPull(paths.repoDir, ctx, baseRef, headSha, gitEnv, execFile, log);
-    return;
   }
 
   log("clone", "cloning repo", { dir: paths.repoDir });

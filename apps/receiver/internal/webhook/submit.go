@@ -79,7 +79,9 @@ func (h *Handler) resolveIntentFromDelivery(ctx context.Context, args submitJobA
 	// keeps the pre-tenant behaviour intact: no per-tenant
 	// PriorityClass, no tenant_id on the run row, and no
 	// tenant gate to enforce.
-	tenantID, priorityClass, reviewMaxDepth, storageQuotaGB, resolveErr := h.resolveTenantForJob(ctx, args.installationID)
+	tenantFacts, resolveErr := h.resolveTenantForJob(ctx, args.installationID)
+	tenantID, priorityClass, reviewMaxDepth, storageQuotaGB :=
+		tenantFacts.ID, tenantFacts.PriorityClass, tenantFacts.ReviewMaxDepth, tenantFacts.StorageQuotaGB
 
 	// BOOP-112: a delivery whose installation.id resolves to no
 	// tenant row is refused, not run unattributed. The old ("",
@@ -299,12 +301,17 @@ func (h *Handler) resolveIntentFromDelivery(ctx context.Context, args submitJobA
 	intent.PVCSubPath = pvcSubPath
 	intent.LeaseName = leaseName
 
-	// BOOP-551: the isolated mode. Each review gets its own
-	// checkout on its own emptyDir and the tenant PVC keeps a git
-	// cache rather than a working tree, so nothing two reviews of
-	// one repository share needs a serialisation Lease. The mode
-	// reaches the runner through the Job's env vars.
+	// BOOP-551: the isolated mode. See repo_mode.go for the
+	// canonical statement of the two modes. The short version: each
+	// review gets its own checkout on its own emptyDir, so nothing
+	// two reviews of one repository share needs a serialisation
+	// Lease — and the intent's Lease name goes empty here so the
+	// submit service takes none. The mode reaches the runner
+	// through the Job's env vars.
 	intent.Isolated = h.cfg.RepoMode == RepoModeIsolated
+	if intent.Isolated {
+		intent.LeaseName = ""
+	}
 	intent.StorageQuotaGB = storageQuotaGB
 
 	// BOOP-510 + BOOP-511: a same-SHA submit whose prior Job TTL-reaped.
@@ -537,7 +544,7 @@ func (h *Handler) resolveIntentFromPriorRun(ctx context.Context, prior store.Run
 		intent.Isolated = true
 		intent.PVCName = pvcName
 		intent.PVCSubPath = pvcSubPath
-		intent.StorageQuotaGB = h.storageQuotaForTenant(ctx, prior.TenantID)
+		intent.StorageQuotaGB = h.tenantStorageQuotaGB(ctx, prior.TenantID)
 	}
 
 	// BOOP-524: the review number is resolved once, from the

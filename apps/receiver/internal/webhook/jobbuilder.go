@@ -949,13 +949,23 @@ func isolatedWorkMount() corev1.VolumeMount {
 // because the volume's whole job is to be private to one review and
 // to disappear with the pod: a review that crashes leaves nothing
 // behind for the next one to trip over.
+//
+// The size limit is the tenant's storage quota. A quota of zero means
+// the tenant's quota could not be read, and the volume then carries
+// NO limit at all: an explicit zero quantity is not the same thing as
+// an absent limit, and the kubelet's treatment of a zero size limit
+// is not something this repository can verify. A review that runs out
+// of disk fails loudly on the write, which is the honest outcome
+// when no limit was ever set.
 func isolatedWorkVolume(quotaGB int) corev1.Volume {
+	emptyDir := &corev1.EmptyDirVolumeSource{}
+	if quotaGB > 0 {
+		emptyDir.SizeLimit = resource.NewQuantity(int64(quotaGB)*1024*1024*1024, resource.BinarySI)
+	}
 	return corev1.Volume{
 		Name: isolatedWorkVolumeName,
 		VolumeSource: corev1.VolumeSource{
-			EmptyDir: &corev1.EmptyDirVolumeSource{
-				SizeLimit: resource.NewQuantity(int64(quotaGB)*1024*1024*1024, resource.BinarySI),
-			},
+			EmptyDir: emptyDir,
 		},
 	}
 }

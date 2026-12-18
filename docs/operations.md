@@ -210,6 +210,13 @@ The receiver's `MarkOrphanedRuns` reconciler pass (QUB-135) marks the
 run row orphaned once the Job TTL (1h after completion) has passed and
 the Job is gone — that is the operator breadcrumb, not the unblock.
 
+**The isolated mode has no Lease to get stuck.** With
+`BOOP_REPO_MODE=isolated` the review path takes no Lease at all: each
+review has its own working tree and the tenant PVC holds a git cache
+the review borrows objects from. A repository stuck behind a stale
+Lease in that mode is a different fault, and the recovery above does
+not apply to it.
+
 **Related tickets.** BOOP-14 (Lease + PVC provisioning),
 BOOP-15 (cached-path checkout), BOOP-16 (this runbook
 section), BOOP-50 (the CoW-clone strategy, superseded by the

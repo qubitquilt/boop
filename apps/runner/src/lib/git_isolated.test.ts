@@ -1,11 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { execFile, execFileSync } from "node:child_process";
+import { promisify } from "node:util";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
+import * as fsPromises from "node:fs/promises";
 import { tmpdir } from "node:os";
 
 import { createCleanupRegistry, cloneRepo } from "./git.ts";
+import type { ExecFileLike } from "../types.ts";
+
+const execFileAsync = promisify(execFile);
 import { useTokenadeDir } from "./tokenade_cli.ts";
 
 const PATHS = {
@@ -212,6 +217,36 @@ test("the tokenade index moves to the review's own directory", () => {
 
 // --- against a real git ------------------------------------------------
 
+// gitEnv is the environment the test's own git commands run under: an
+// identity to commit with, and no prompt for a missing credential.
+function gitEnv(): NodeJS.ProcessEnv {
+  return {
+    ...process.env,
+    GIT_AUTHOR_NAME: "t",
+    GIT_AUTHOR_EMAIL: "t@example.com",
+    GIT_COMMITTER_NAME: "t",
+    GIT_COMMITTER_EMAIL: "t@example.com",
+    GIT_TERMINAL_PROMPT: "0",
+  };
+}
+
+// gitType is the object type of a SHA in a repository, or "" when the
+// repository does not have it. The probe has to tolerate the miss:
+// "the head is absent" is the state the test asserts before the run.
+function gitType(cwd: string, sha: string): string {
+  try {
+    return execFileSync("git", ["cat-file", "-t", sha], { cwd, encoding: "utf8" }).trim();
+  } catch {
+    return "";
+  }
+}
+
+// duOf is the on-disk size of a directory, in KiB.
+function duOf(dir: string): number {
+  const out = execFileSync("sh", ["-c", `du -sk ${dir} | cut -f1`], { encoding: "utf8" }).trim();
+  return Number(out) || 0;
+}
+
 // The real-git test needs git on PATH. It is skipped, not failed,
 // when git is absent.
 function gitAvailable() {
@@ -257,4 +292,91 @@ test("a private clone borrows the cache's objects and leaves it unchanged", { sk
   // borrowed, not copied.
   const privBytes = Number(execFileSync("sh", ["-c", `du -sk ${privateDir}/.git/objects | cut -f1`], { encoding: "utf8" }).trim());
   assert.ok(privBytes < 64, `the private object store should stay tiny, got ${privBytes} KiB`);
+});
+
+// --- the shipped composition, against real git -------------------------
+
+// The isolated checkout against a local bare origin, through the real
+// `cloneRepo` and the real git.
+//
+// The argv tests above pin the command sequence against a mocked
+// execFile. This one runs the shipped code end to end, so the three
+// claims the mode rests on are checked against git itself rather than
+// against the test's idea of git:
+//
+//   - the cache gained the head's objects and NO ref (the refresh
+//     fetches by SHA, so it takes no lock);
+//   - the private clone BORROWED those objects (its own object store
+//     stays empty; the alternates file points at the cache);
+//   - the private tree is at the head SHA.
+test("the isolated checkout borrows the cache and leaves it ref-free", { skip: !gitAvailable() }, async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "boop-isolated-real-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  const origin = join(root, "origin");
+  const cache = join(root, "cache");
+  const repoDir = join(root, "private");
+  mkdirSync(origin, { recursive: true });
+  const git = (cwd: string, ...args: string[]): string =>
+    execFileSync("git", args, { cwd, encoding: "utf8", env: gitEnv() }).trim();
+
+  git(origin, "init", "-q", "--bare");
+  const work = join(root, "work");
+  git(root, "clone", "-q", `file://${origin}`, work);
+  git(work, "config", "user.name", "t");
+  git(work, "config", "user.email", "t@example.com");
+  writeFileSync(join(work, "a.txt"), "one\n");
+  git(work, "add", "-A");
+  git(work, "commit", "-qm", "base");
+  git(work, "branch", "-M", "main");
+  git(work, "push", "-q", "origin", "main");
+  git(work, "checkout", "-q", "-b", "topic");
+  writeFileSync(join(work, "b.txt"), "two\n");
+  git(work, "add", "-A");
+  git(work, "commit", "-qm", "pr head");
+  const head = git(work, "rev-parse", "HEAD");
+  git(work, "push", "-q", "origin", "HEAD:topic");
+
+  // The cache holds main only: the PR head is absent, so the review
+  // has to fetch it.
+  git(root, "clone", "-q", "--single-branch", "--branch", "main", "--no-checkout", `file://${origin}`, cache);
+  git(cache, "checkout", "-q", "-B", "main", "origin/main");
+  assert.equal(gitType(cache, head), "", "the PR head must start absent from the cache");
+
+  const refsBefore = git(cache, "for-each-ref", "--format=%(refname)").split("\n").filter(Boolean).sort();
+  const objectsBefore = duOf(join(cache, ".git/objects"));
+
+  const deps = {
+    fs: fsPromises,
+    execFile: execFileAsync as unknown as ExecFileLike,
+    paths: { repoDir, netrc: join(root, "netrc"), gitconfig: join(root, "gitconfig") },
+    cleanup: createCleanupRegistry({ errlog: () => {} }),
+    log: () => {},
+    repoUrl: `file://${origin}`,
+  };
+  const ctx = {
+    ...makeCtx(),
+    prBaseRef: "main",
+    prHeadSha: head,
+    tenantRepo: "qubitquilt/qubitquilt-boop",
+    tenantCacheDir: cache,
+    home: root,
+  };
+  await cloneRepo(ctx.installationToken, ctx, deps);
+
+  // 1. The cache gained the head's OBJECTS and no ref.
+  assert.equal(gitType(cache, head), "commit", "the refresh must fetch the head into the cache");
+  const refsAfter = git(cache, "for-each-ref", "--format=%(refname)").split("\n").filter(Boolean).sort();
+  assert.deepEqual(refsAfter, refsBefore, "the refresh must create no ref in the shared cache");
+  assert.ok(duOf(join(cache, ".git/objects")) > objectsBefore, "the refresh must add objects to the cache");
+
+  // 2. The private clone BORROWED them: its own object store is
+  // empty and its alternates point at the cache.
+  const alternates = readFileSync(join(repoDir, ".git/objects/info/alternates"), "utf8");
+  assert.ok(alternates.includes(join(cache, ".git/objects")), "the private clone must borrow the cache's objects");
+  assert.ok(duOf(join(repoDir, ".git/objects")) < 64, "the private clone must not copy the cache's objects");
+
+  // 3. The private tree is at the head SHA, and the diff is real.
+  assert.equal(git(repoDir, "rev-parse", "HEAD"), head);
+  assert.equal(git(repoDir, "diff", "--name-only", "main...HEAD"), "b.txt");
 });

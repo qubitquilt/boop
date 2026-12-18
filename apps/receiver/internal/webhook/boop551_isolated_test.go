@@ -1,16 +1,16 @@
 package webhook
 
-// BOOP-551: the isolated working tree and the per-tenant
-// concurrency budget.
+// BOOP-551: the isolated working tree.
 //
-// Two contracts are under test here:
+// One contract is under test here: the isolated mode's Job carries a
+// private work volume and the env vars that point the runner at it,
+// and the tenant PVC keeps a git cache rather than a working tree.
 //
-//   - the isolated mode's Job carries a private work volume and the
-//     env vars that point the runner at it, and the tenant PVC keeps
-//     a git cache rather than a working tree;
-//   - the budget admits a tenant's reviews up to its limit and parks
-//     the next one, and the tenant's drain starts it when a slot
-//     frees.
+// The tenant's concurrency budget is a separate contract, and it
+// lives in its own file (boop551_budget_test.go) — it is not part of
+// this one. The mode's own composition — the two intent-resolution
+// surfaces and the fields the Job builder consumes — is in
+// boop551_composition_test.go.
 
 import (
 	"strings"
