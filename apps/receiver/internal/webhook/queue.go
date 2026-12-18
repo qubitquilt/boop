@@ -35,18 +35,34 @@ import (
 // the caller's own budget is normally already spent.
 const queueParkTimeout = 5 * time.Second
 
-// queueHeadFetchTimeout bounds the GitHub read that resolves a
-// queued pull request's current head.
+// queueHeadFetchTimeout bounds ONE GitHub read of a queued pull
+// request's current head.
 //
 // The drain runs on the reconciler's tick context, which every
 // tenant's drain shares. Without a bound of its own, one hung
 // GitHub call would consume the rest of the tick and delay every
-// other tenant's queued work — and the tick's interval only resets
+// other tenant's queued work - and the tick's interval only resets
 // once the tick returns.
 //
-// Ten seconds is long enough for a healthy read and short enough
-// that a hung call cannot eat a thirty second tick.
-const queueHeadFetchTimeout = 10 * time.Second
+// Three seconds is long enough for a healthy read and short enough
+// that three of them cannot eat a thirty second tick.
+const queueHeadFetchTimeout = 3 * time.Second
+
+// queueTenantDrainBudget bounds ONE tenant's drain: every head read
+// it makes and every submission it starts.
+//
+// The tenant drain walks the tenant's whole queue, and a head it
+// cannot read does not stop the walk - it is skipped, so one dead
+// head cannot starve the queue behind it. That skip is what makes
+// the walk's cost proportional to the number of UNREADABLE heads,
+// and those reads are serial remote calls. Without a budget, a
+// tenant with a queue of dead heads would spend the tick on them,
+// every tick, forever.
+//
+// Five seconds is long enough for a healthy drain to start its one
+// review, and short enough that six tenants with hung reads cannot
+// exhaust the tick.
+const queueTenantDrainBudget = 5 * time.Second
 
 // queueContendedSubmission parks a submission that could not start
 // now. It returns true only when the work is durably queued (or was
@@ -319,19 +335,31 @@ func (h *Handler) drainQueuedReviewForTenant(ctx context.Context, tenantID strin
 		h.logger.Warn("queue: count active runs for tenant", "tenant", tenantID, "err", err)
 		return
 	}
+	// The tenant's drain gets its own budget. The walk below can
+	// make several remote reads - one per head it cannot read -
+	// and they are serial. Without a budget, a tenant with a queue
+	// of unreadable heads would spend the reconciler's tick on them
+	// and every other tenant's drain would then run against an
+	// expired context.
+	drainCtx, cancelDrain := context.WithTimeout(ctx, queueTenantDrainBudget)
+	defer cancelDrain()
 	for _, p := range pending {
 		if active >= budget {
+			return
+		}
+		if drainCtx.Err() != nil {
+			// This tenant's budget is spent. The rest of its queue
+			// waits for the next tick.
+			h.logger.Debug("queue: tenant drain budget spent", "tenant", tenantID)
 			return
 		}
 		if activePRs[reviewPRCoordinate(p.Owner, p.Repo, p.PRNumber)] {
 			continue
 		}
 		client := h.ghClient.ClientFor(p.InstallationID)
-		// The head read gets its own short budget. The drain runs
-		// on the reconciler's tick context, and a hung GitHub call
-		// would otherwise consume the whole tick and delay every
-		// other tenant's drain.
-		fetchCtx, cancel := context.WithTimeout(ctx, queueHeadFetchTimeout)
+		// The head read gets its own short budget inside the
+		// tenant's budget.
+		fetchCtx, cancel := context.WithTimeout(drainCtx, queueHeadFetchTimeout)
 		current, err := client.FetchPullRequest(fetchCtx, p.Owner, p.Repo, p.PRNumber)
 		cancel()
 		if err != nil || current == nil || current.HeadSHA == "" {
@@ -414,7 +442,12 @@ func (h *Handler) drainQueuedReviewForRepo(ctx context.Context, job *batchv1.Job
 			continue
 		}
 		client := h.ghClient.ClientFor(p.InstallationID)
-		current, err := client.FetchPullRequest(ctx, owner, repo, p.PRNumber)
+		// The head read is bounded, for the same reason the tenant
+		// drain bounds its own: the read runs on the reconciler's
+		// tick context, and a hung call would hold the tick.
+		fetchCtx, cancel := context.WithTimeout(ctx, queueHeadFetchTimeout)
+		current, err := client.FetchPullRequest(fetchCtx, owner, repo, p.PRNumber)
+		cancel()
 		if err != nil || current == nil || current.HeadSHA == "" {
 			// Fail closed: a stale head is worse than a late
 			// review. The row survives for the next release or tick.

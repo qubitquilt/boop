@@ -285,16 +285,20 @@ func queueGHManager(t *testing.T, heads map[int]string) *boopgithub.Manager {
 			return jsonResp(200, `{"slug":"booppr"}`), nil
 		case req.URL.Path == "/app/installations/12345/access_tokens":
 			return jsonResp(200, `{"token":"ghs_test","expires_at":"2030-01-01T00:00:00Z"}`), nil
-		case strings.HasPrefix(req.URL.Path, "/repos/acme/boop/pulls/"):
+		case strings.HasPrefix(req.URL.Path, "/repos/acme/") && strings.Contains(req.URL.Path, "/pulls/"):
+			// Any repository of the tenant, so a test can park a
+			// review in a second repository.
 			var number int
-			if _, err := fmt.Sscanf(req.URL.Path, "/repos/acme/boop/pulls/%d", &number); err != nil {
+			if _, err := fmt.Sscanf(req.URL.Path[strings.LastIndex(req.URL.Path, "/pulls/"):], "/pulls/%d", &number); err != nil {
 				return jsonResp(404, `{"message":"not found"}`), nil
 			}
 			sha, ok := heads[number]
 			if !ok {
 				return jsonResp(404, `{"message":"not found"}`), nil
 			}
-			return jsonResp(200, fmt.Sprintf(`{"number":%d,"head":{"sha":%q},"base":{"ref":"main"}}`, number, sha)), nil
+			return jsonResp(200, fmt.Sprintf(
+				`{"number":%d,"title":%q,"body":%q,"head":{"sha":%q},"base":{"ref":"main"},"base_repo":{"default_branch":"main"},"user":{"login":"alice"}}`,
+				number, fmt.Sprintf("pull request %d", number), fmt.Sprintf("body of pull request %d", number), sha)), nil
 		case strings.HasSuffix(req.URL.Path, "/comments"):
 			return jsonResp(200, `[]`), nil
 		}

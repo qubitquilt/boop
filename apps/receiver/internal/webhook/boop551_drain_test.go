@@ -1,0 +1,378 @@
+package webhook
+
+// BOOP-551: the tenant-scoped drain.
+//
+// The tenant drain is the budget's release valve: a review the
+// tenant's budget refused waits in pr_pending_reviews, and this
+// drain starts it when a slot frees. Its sibling, the per-repo
+// drain of the shared mode, has a suite of its own; this file is the
+// tenant drain's.
+//
+// Three things have to hold together, and each one is a separate
+// way the feature could silently stop working:
+//
+//   - the drain starts a queued review and clears the row;
+//   - the RECONCILER calls the drain, and calls it for the right
+//     tenant;
+//   - the shared mode does NOT run the tenant drain at all, because
+//     the budget is only consulted in the isolated mode and a
+//     budget-gated drain would be more restrictive than the Lease.
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	batchv1 "k8s.io/api/batch/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/michaelruelas/boop-receiver/internal/store"
+)
+
+// tenantQueueHandler wires a handler for the tenant drain: the
+// shared-mode queue fixtures, plus the isolated mode.
+func tenantQueueHandler(t *testing.T, heads map[int]string) *Handler {
+	t.Helper()
+	h := newTestHandlerWithStoreAndKube(t)
+	h.cfg.JobImage = "ghcr.io/qubitquilt/boop-runner:dev"
+	h.cfg.RepoMode = RepoModeIsolated
+	seedQueueTenant(t, h)
+	h.ghClient = queueGHManager(t, heads)
+	return h
+}
+
+// The drain starts one queued review: the oldest, and only one.
+func TestBOOP551_TheTenantDrainStartsOneQueuedReview(t *testing.T) {
+	ctx := context.Background()
+	h := tenantQueueHandler(t, map[int]string{8: queueSHA8, 9: queueSHA9})
+	seedQueuedPR(t, h, 8, queueSHA8)
+	time.Sleep(time.Millisecond)
+	seedQueuedPR(t, h, 9, queueSHA9)
+
+	h.drainQueuedReviewForTenant(ctx, "acme", map[string]bool{})
+
+	jobs, err := h.kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("list jobs: %v", err)
+	}
+	if len(jobs.Items) != 1 {
+		t.Fatalf("jobs = %d, want exactly one dispatch", len(jobs.Items))
+	}
+	if want := queueJobName(8, queueSHA8); jobs.Items[0].Name != want {
+		t.Errorf("job = %q, want %q (the oldest queued review)", jobs.Items[0].Name, want)
+	}
+	if _, err := h.store.GetPendingReview(ctx, "acme", "boop", 8); err == nil {
+		t.Error("the dispatched row must be cleared")
+	}
+	if _, err := h.store.GetPendingReview(ctx, "acme", "boop", 9); err != nil {
+		t.Errorf("the next queued review must survive for the next tick: %v", err)
+	}
+}
+
+// The drain reviews the pull request's CURRENT head, and it carries
+// the pull request's context: the title, the body, the default branch
+// and the author. Those are not decoration - the title and the body
+// become the Job's PR_TITLE and PR_BODY, which the runner reads as
+// prompt inputs, and the default branch and the reviewed author feed
+// the stack plan. A drain that omitted them ran every review with an
+// empty prompt context.
+func TestBOOP551_TheTenantDrainCarriesThePullRequestsContext(t *testing.T) {
+	ctx := context.Background()
+	h := tenantQueueHandler(t, map[int]string{8: queueSHA8})
+	seedQueuedPR(t, h, 8, queueSHA8)
+
+	h.drainQueuedReviewForTenant(ctx, "acme", map[string]bool{})
+
+	jobs, err := h.kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("list jobs: %v", err)
+	}
+	if len(jobs.Items) != 1 {
+		t.Fatalf("jobs = %d, want 1", len(jobs.Items))
+	}
+	env := map[string]string{}
+	for _, e := range jobs.Items[0].Spec.Template.Spec.Containers[0].Env {
+		env[e.Name] = e.Value
+	}
+	if env["PR_TITLE"] == "" {
+		t.Errorf("the dispatched Job carries no PR_TITLE: the drain dropped the pull request's title")
+	}
+	if env["PR_BODY"] == "" {
+		t.Errorf("the dispatched Job carries no PR_BODY: the drain dropped the pull request's body")
+	}
+}
+
+// The reconciler calls the drain, for the tenant whose run ended.
+//
+// This is the wiring the feature lives or dies by: without it, a
+// review the budget refused waits for ever. The Job carries its
+// tenant in an annotation, and the reconciler reads it.
+func TestBOOP551_TheReconcilerDrainsTheTenantsQueue(t *testing.T) {
+	ctx := context.Background()
+	h := tenantQueueHandler(t, map[int]string{8: queueSHA8})
+	// The queued review belongs to a SECOND repository of the tenant,
+	// so the shared mode's per-repo drain cannot start it - only the
+	// tenant drain can. A test that used the finished job's own
+	// repository would pass on the per-repo drain and prove nothing
+	// about the tenant one.
+	seedQueuedPRForRepo(t, h, "acme", "other", 8, queueSHA8)
+
+	// A finished review for the tenant, carrying the tenant in its
+	// annotation the way the job builder stamps it.
+	job := settledQueueJob()
+	job.Annotations["boop/tenant"] = "acme"
+	if _, err := h.kube.BatchV1().Jobs("dev-tools").Create(ctx, job, metav1.CreateOptions{}); err != nil {
+		t.Fatalf("seed the finished job: %v", err)
+	}
+
+	h.reconcileJobsOnce(ctx)
+
+	jobs, err := h.kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("list jobs: %v", err)
+	}
+	dispatched := 0
+	for _, j := range jobs.Items {
+		if j.Annotations["boop/repo"] == "other" {
+			dispatched++
+		}
+	}
+	if dispatched != 1 {
+		t.Errorf("the reconciler dispatched the tenant's queued review %d times, want 1", dispatched)
+	}
+}
+
+// The shared mode does not run the tenant drain.
+//
+// The budget is only consulted in the isolated mode. In the shared
+// mode the per-repo Lease is the limiter, and a budget-gated drain
+// would be MORE restrictive than it: the budget counts the tenant's
+// runs across all of its repositories, so a solo tenant with two
+// repositories would lose the second repository's concurrent review.
+//
+// The discriminator is a queued review in a DIFFERENT repository. The
+// shared mode's own per-repo drain dispatches the finished
+// repository's queued review - that is its job - but it never reaches
+// across repositories, so only the tenant drain could start the other
+// repository's review.
+func TestBOOP551_TheSharedModeDoesNotRunTheTenantDrain(t *testing.T) {
+	ctx := context.Background()
+	h := newTestHandlerWithStoreAndKube(t)
+	h.cfg.JobImage = "ghcr.io/qubitquilt/boop-runner:dev"
+	seedQueueTenant(t, h)
+	h.ghClient = queueGHManager(t, map[int]string{8: queueSHA8})
+	// The queued review belongs to another repository of the same
+	// tenant.
+	seedQueuedPRForRepo(t, h, "acme", "other", 8, queueSHA8)
+
+	job := settledQueueJob()
+	job.Annotations["boop/tenant"] = "acme"
+	if _, err := h.kube.BatchV1().Jobs("dev-tools").Create(ctx, job, metav1.CreateOptions{}); err != nil {
+		t.Fatalf("seed the finished job: %v", err)
+	}
+
+	h.reconcileJobsOnce(ctx)
+
+	jobs, err := h.kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("list jobs: %v", err)
+	}
+	for _, j := range jobs.Items {
+		if j.Annotations["boop/repo"] == "other" {
+			t.Errorf("the shared mode dispatched another repository's review through the tenant drain: %q", j.Name)
+		}
+	}
+}
+
+// The isolated mode DOES reach across repositories: the tenant drain
+// is the one that starts a queued review in a repository whose own
+// Lease was never released.
+func TestBOOP551_TheIsolatedModeDrainsAcrossRepositories(t *testing.T) {
+	ctx := context.Background()
+	h := tenantQueueHandler(t, map[int]string{8: queueSHA8})
+	seedQueuedPRForRepo(t, h, "acme", "other", 8, queueSHA8)
+
+	job := settledQueueJob()
+	job.Annotations["boop/tenant"] = "acme"
+	if _, err := h.kube.BatchV1().Jobs("dev-tools").Create(ctx, job, metav1.CreateOptions{}); err != nil {
+		t.Fatalf("seed the finished job: %v", err)
+	}
+
+	h.reconcileJobsOnce(ctx)
+
+	jobs, err := h.kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("list jobs: %v", err)
+	}
+	dispatched := 0
+	for _, j := range jobs.Items {
+		if j.Annotations["boop/repo"] == "other" {
+			dispatched++
+		}
+	}
+	if dispatched != 1 {
+		t.Errorf("the isolated mode dispatched %d reviews for the other repository, want 1", dispatched)
+	}
+}
+
+// A submission the tenant's budget refuses is parked.
+//
+// The budget is the admission control, so a submission over it has
+// to wait rather than run: the review is not lost, GitHub stops
+// redelivering, and the tenant's drain starts it when a slot frees.
+func TestBOOP551_ABudgetRefusalParksTheSubmission(t *testing.T) {
+	ctx := context.Background()
+	h := tenantQueueHandler(t, map[int]string{8: queueSHA8})
+	seedQueueLease(t, h, "")
+
+	// The tenant's only slot is taken by a run that is already
+	// in flight.
+	if _, err := h.store.UpsertRun(ctx, store.Run{
+		ID:       "boop-review-acme-boop-busy",
+		Owner:    "acme",
+		Repo:     "boop",
+		PRNumber: 7,
+		TenantID: "acme",
+		Facet:    store.ProfileReview,
+		Status:   store.StatusRunning,
+	}); err != nil {
+		t.Fatalf("seed the busy run: %v", err)
+	}
+
+	submitCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	w := httptest.NewRecorder()
+	accepted, err := h.submitJob(submitCtx, w, queueArgs(8, queueSHA8))
+	if err != nil {
+		t.Fatalf("submitJob: %v", err)
+	}
+	if accepted {
+		t.Fatal("a parked submission must not run user-visible side effects")
+	}
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("status = %d, want 202; body=%s", w.Code, w.Body.String())
+	}
+	var ack struct {
+		Status string `json:"status"`
+		Detail string `json:"detail"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &ack); err != nil {
+		t.Fatalf("decode ack: %v", err)
+	}
+	if ack.Status != "queued" {
+		t.Errorf("ack status = %q, want queued", ack.Status)
+	}
+	if ack.Detail != "budget" {
+		t.Errorf("ack detail = %q, want budget", ack.Detail)
+	}
+
+	jobs, err := h.kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("list jobs: %v", err)
+	}
+	if len(jobs.Items) != 0 {
+		t.Errorf("jobs = %d, want 0: the budget refused the submission", len(jobs.Items))
+	}
+	pending, err := h.store.GetPendingReview(ctx, "acme", "boop", 8)
+	if err != nil {
+		t.Fatalf("the refused submission was not parked: %v", err)
+	}
+	if pending.HeadSHA != queueSHA8 {
+		t.Errorf("parked head = %q, want %q", pending.HeadSHA, queueSHA8)
+	}
+}
+
+// The tenant's drain must not start a second review while the tenant
+// is at its budget.
+func TestBOOP551_TheTenantDrainRespectsTheBudget(t *testing.T) {
+	ctx := context.Background()
+	h := tenantQueueHandler(t, map[int]string{8: queueSHA8, 9: queueSHA9})
+	seedQueuedPR(t, h, 8, queueSHA8)
+
+	// The tenant's only slot is taken.
+	if _, err := h.store.UpsertRun(ctx, store.Run{
+		ID:       "boop-review-acme-boop-busy",
+		Owner:    "acme",
+		Repo:     "boop",
+		PRNumber: 7,
+		TenantID: "acme",
+		Facet:    store.ProfileReview,
+		Status:   store.StatusRunning,
+	}); err != nil {
+		t.Fatalf("seed the busy run: %v", err)
+	}
+
+	h.drainQueuedReviewForTenant(ctx, "acme", map[string]bool{})
+
+	jobs, err := h.kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("list jobs: %v", err)
+	}
+	if len(jobs.Items) != 0 {
+		t.Errorf("jobs = %d, want 0: the tenant is at its budget", len(jobs.Items))
+	}
+}
+
+// A queued head that cannot be read does not starve the queue behind
+// it, and it does not cost the tick either: the drain skips it and
+// moves on, within the tenant's budget.
+func TestBOOP551_TheTenantDrainSkipsAHeadItCannotRead(t *testing.T) {
+	ctx := context.Background()
+	// PR 8 has no head in the fake GitHub, so its read fails.
+	h := tenantQueueHandler(t, map[int]string{9: queueSHA9})
+	seedQueuedPR(t, h, 8, queueSHA8)
+	time.Sleep(time.Millisecond)
+	seedQueuedPR(t, h, 9, queueSHA9)
+
+	h.drainQueuedReviewForTenant(ctx, "acme", map[string]bool{})
+
+	jobs, err := h.kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("list jobs: %v", err)
+	}
+	if len(jobs.Items) != 1 {
+		t.Fatalf("jobs = %d, want 1: the unreadable head must not starve the queue", len(jobs.Items))
+	}
+	if want := queueJobName(9, queueSHA9); jobs.Items[0].Name != want {
+		t.Errorf("job = %q, want %q", jobs.Items[0].Name, want)
+	}
+	// The unreadable row survives: the review is not lost.
+	if _, err := h.store.GetPendingReview(ctx, "acme", "boop", 8); err != nil {
+		t.Errorf("the unreadable row must survive for a later tick: %v", err)
+	}
+}
+
+// The terminal Job's tenant annotation is what the reconciler reads.
+// A Job without one is not a tenant's job, and the drain must not
+// be woken for a tenant that does not exist.
+func TestBOOP551_AJobWithoutATenantWakesNoTenant(t *testing.T) {
+	job := &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:        "boop-review-qubitquilt-boop-abc",
+			Annotations: map[string]string{"boop/owner": "qubitquilt", "boop/repo": "boop"},
+		},
+	}
+	if _, ok := reviewTenantKey(job); ok {
+		t.Errorf("a Job without a tenant annotation produced one")
+	}
+}
+
+// seedQueuedPRForRepo parks a review for one of the tenant's
+// repositories.
+func seedQueuedPRForRepo(t *testing.T, h *Handler, tenantID, repo string, number int, sha string) {
+	t.Helper()
+	if err := h.store.UpsertPendingReview(context.Background(), store.PendingReview{
+		TenantID:       tenantID,
+		Owner:          tenantID,
+		Repo:           repo,
+		PRNumber:       number,
+		HeadSHA:        sha,
+		BaseRef:        "main",
+		InstallationID: 12345,
+	}); err != nil {
+		t.Fatalf("seed pending review: %v", err)
+	}
+}

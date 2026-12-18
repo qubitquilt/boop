@@ -4190,5 +4190,13 @@ func migrateV71(ctx context.Context, tx *sql.Tx) error {
 		m.exec(`ALTER TABLE tenants
 			ADD COLUMN max_concurrent_reviews BIGINT NOT NULL DEFAULT 0`)
 	}
+	// The tenant's queue is read two ways, and the table's only key is
+	// the pull request coordinate: every tenant's parked reviews
+	// (WHERE tenant_id = $1 ORDER BY requested_at) and the distinct
+	// tenants that have any (SELECT DISTINCT tenant_id). Both were a
+	// seq scan plus a sort, once per tick and once per drained
+	// tenant. The composite index answers both.
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_pr_pending_reviews_tenant_requested
+		ON pr_pending_reviews (tenant_id, requested_at)`)
 	return m.migrationError()
 }

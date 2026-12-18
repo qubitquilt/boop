@@ -438,9 +438,21 @@ A queued pull request whose head cannot be read does not hold up the
 ones behind it: the drain skips it, keeps the row, and tries the
 next. A head that can never be read — a deleted pull request, a
 revoked installation — would otherwise sit at the front of the queue
-and starve everything behind it. The head read also has a budget of
-its own, so one hung GitHub call cannot consume the reconciler's
-tick and delay every other tenant's work.
+and starve everything behind it.
+
+The skipping has a cost, because those reads are remote and serial:
+a queue of unreadable heads would cost one read per head per tick.
+So the reads are bounded twice over. One head read gets three
+seconds, and one tenant's whole drain gets five. The walk stops when
+the tenant's budget is spent, so a tenant with a queue of dead heads
+cannot spend the reconciler's tick — which every other tenant's drain
+shares — and every later tenant's drain still runs against a live
+context.
+
+The tenant drain is the isolated mode's drain. The budget is only
+consulted in the isolated mode, and the budget counts a tenant's runs
+across all of its repositories, so a tenant drain in the shared mode
+would be more restrictive than the per-repo Lease it would replace.
 
 Both drains build the submission's arguments the same way, so a
 review the drain starts carries the pull request's title, body,

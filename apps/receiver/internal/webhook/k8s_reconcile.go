@@ -540,6 +540,15 @@ func (h *Handler) drainQueuedReviewsForTenants(ctx context.Context, activePRs ma
 	if h.store == nil || h.kube == nil {
 		return
 	}
+	// The tenant drain is the budget's drain, and the budget is only
+	// consulted in the isolated mode. In the shared mode the per-repo
+	// Lease is the limiter, and a budget-gated drain would be MORE
+	// restrictive than it: a solo tenant with two repositories would
+	// lose the second repository's concurrent review, because the
+	// budget counts the tenant's runs across repositories.
+	if h.cfg.RepoMode != RepoModeIsolated {
+		return
+	}
 	tenants := map[string]bool{}
 	for i := range jobs {
 		job := &jobs[i]

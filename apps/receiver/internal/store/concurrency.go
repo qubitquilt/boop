@@ -77,12 +77,24 @@ func (s *Store) SetMaxConcurrentReviews(ctx context.Context, tenantID string, n 
 	if n < 0 {
 		n = 0
 	}
-	if _, err := s.db.ExecContext(ctx, `
+	res, err := s.db.ExecContext(ctx, `
 		UPDATE tenants
 		SET max_concurrent_reviews = $2, updated_at = now()
 		WHERE id = $1
-	`, tenantID, n); err != nil {
+	`, tenantID, n)
+	if err != nil {
 		return fmt.Errorf("store: set max concurrent reviews: %w", err)
+	}
+	// An UPDATE that matches no row is a missing tenant, not a write
+	// that happened to change nothing. The distinction is the
+	// difference between "the tenant is gone" and "the write
+	// failed", and the admin surface needs it.
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("store: set max concurrent reviews rows: %w", err)
+	}
+	if affected == 0 {
+		return ErrUnknownTenant
 	}
 	return nil
 }

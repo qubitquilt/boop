@@ -217,3 +217,38 @@ var _ interface {
 	MaxConcurrentReviewsForTenant(ctx context.Context, tenantID string) (int, error)
 	CountActiveRunsForTenant(ctx context.Context, tenantID string) (int, error)
 } = (*Store)(nil)
+
+// The budget's setter honours its documented contract.
+//
+// A missing tenant is ErrUnknownTenant, so the admin surface can tell
+// "the tenant is gone" from "the write failed". The write is a bare
+// UPDATE, which matches no row for a tenant that is not there, so the
+// row count is what tells the two apart.
+func TestSetMaxConcurrentReviews_AMissingTenantIsErrUnknownTenant(t *testing.T) {
+	ctx := context.Background()
+	s := budgetTestStore(t)
+
+	if err := s.SetMaxConcurrentReviews(ctx, "no-such-tenant", 3); !errors.Is(err, ErrUnknownTenant) {
+		t.Errorf("err = %v, want ErrUnknownTenant", err)
+	}
+	if err := s.SetMaxConcurrentReviews(ctx, "", 3); err == nil {
+		t.Errorf("an empty tenant id was accepted")
+	}
+
+	if _, err := s.db.ExecContext(ctx, `
+		INSERT INTO tenants (id, display_name, plan, max_concurrent_reviews, created_at, updated_at)
+		VALUES ('acme', 'acme', 'solo', 0, now(), now())
+	`); err != nil {
+		t.Fatalf("seed tenant: %v", err)
+	}
+	if err := s.SetMaxConcurrentReviews(ctx, "acme", 4); err != nil {
+		t.Errorf("setting the budget of a live tenant: %v", err)
+	}
+	got, err := s.MaxConcurrentReviewsForTenant(ctx, "acme")
+	if err != nil {
+		t.Fatalf("MaxConcurrentReviewsForTenant: %v", err)
+	}
+	if got != 4 {
+		t.Errorf("budget = %d, want 4", got)
+	}
+}
