@@ -174,8 +174,8 @@ type TenantQueueState struct {
 	// Budget is the tenant's concurrency budget: a number of reviews,
 	// or BudgetUnlimited.
 	Budget int
-	// Active is how many of the tenant's runs hold a slot now.
-	Active int
+	// ActiveRuns is how many of the tenant's runs hold a slot now.
+	ActiveRuns int
 }
 
 // TenantQueueState reads the tenant's queue state in ONE round trip.
@@ -234,7 +234,7 @@ func (s *Store) TenantQueueState(ctx context.Context, tenantID string) (TenantQu
 		}
 		seen = true
 		out.Budget = budgetFromColumn(column, plan)
-		out.Active = active
+		out.ActiveRuns = active
 		if !hasPending {
 			// The tenant's own row with nothing queued: the LEFT
 			// JOIN's empty side. The budget and the count are

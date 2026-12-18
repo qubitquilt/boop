@@ -61,9 +61,13 @@ func TestBOOP551_TheBudgetComesFromTheTenantThenThePlan(t *testing.T) {
 	}
 }
 
-// A tenant that cannot be read is unlimited, and says so with the
-// named value rather than a zero.
-func TestBOOP551_AnUnreadableTenantIsUnlimited(t *testing.T) {
+// A tenant that cannot be read is UNKNOWN to the store.
+//
+// The store does not resolve it to a budget at all: it says the
+// tenant is gone. The unlimited reading of that is one layer up -
+// the drain warns and stops, because a tenant that cannot be read
+// must not stop its reviews.
+func TestBOOP551_AnUnreadableTenantIsUnknown(t *testing.T) {
 	ctx := context.Background()
 	s := openTestStore(t)
 
@@ -123,8 +127,8 @@ func TestBOOP551_TheBudgetAdmitsUpToTheLimit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("TenantQueueState: %v", err)
 	}
-	if state.Active != 2 {
-		t.Errorf("active runs = %d, want 2", state.Active)
+	if state.ActiveRuns != 2 {
+		t.Errorf("active runs = %d, want 2", state.ActiveRuns)
 	}
 }
 
@@ -190,8 +194,8 @@ func TestBOOP551_ConcurrentSubmissionsAdmitExactlyOne(t *testing.T) {
 	if err != nil {
 		t.Fatalf("TenantQueueState: %v", err)
 	}
-	if state.Active != 1 {
-		t.Errorf("active runs = %d, want 1", state.Active)
+	if state.ActiveRuns != 1 {
+		t.Errorf("active runs = %d, want 1", state.ActiveRuns)
 	}
 }
 
@@ -347,7 +351,7 @@ func TestBOOP551_AFailedJobCreationReleasesTheSlot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("TenantQueueState: %v", err)
 	}
-	if state.Active != 0 {
-		t.Errorf("active runs = %d, want 0: the failed reservation still holds the tenant's slot", state.Active)
+	if state.ActiveRuns != 0 {
+		t.Errorf("active runs = %d, want 0: the failed reservation still holds the tenant's slot", state.ActiveRuns)
 	}
 }

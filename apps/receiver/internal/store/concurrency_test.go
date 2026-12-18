@@ -267,8 +267,8 @@ func TestTenantQueueState_OneReadAnswersTheDrain(t *testing.T) {
 	if state.Budget != 3 {
 		t.Errorf("budget = %d, want the tenant's own 3", state.Budget)
 	}
-	if state.Active != 1 {
-		t.Errorf("active = %d, want the one pending run", state.Active)
+	if state.ActiveRuns != 1 {
+		t.Errorf("active = %d, want the one pending run", state.ActiveRuns)
 	}
 }
 

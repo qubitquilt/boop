@@ -431,7 +431,7 @@ func (h *Handler) drainQueuedReviewForTenant(ctx context.Context, tenantID strin
 		return
 	}
 	pending := state.Pending
-	active := state.Active
+	active := state.ActiveRuns
 	budget := state.Budget
 	// A tenant with no limit still has a queue to walk. A row parked
 	// under a finite limit stays queued after the column is raised to
