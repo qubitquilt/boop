@@ -117,6 +117,12 @@ func TestBOOP551_TheSharedDeliveryKeepsTheLease(t *testing.T) {
 	if !strings.HasSuffix(intent.LeaseName, "-lock") {
 		t.Errorf("the shared mode lost the repo Lease: %q", intent.LeaseName)
 	}
+	// The shared mode carries no quota: the quota sizes the private
+	// work volume, and the shared mode has no private work volume.
+	// The re-run path stamps it the same way, so both paths agree.
+	if intent.StorageQuotaGB != 0 {
+		t.Errorf("the shared mode carries the quota %d; nothing reads it there", intent.StorageQuotaGB)
+	}
 }
 
 // The re-run path resolves its own intent, so the mode has to reach

@@ -306,11 +306,15 @@ func (h *Handler) resolveIntentFromDelivery(ctx context.Context, args submitJobA
 	// mode's Lease name goes empty here, because nothing two reviews
 	// of one repository share needs a serialisation lock. The mode
 	// reaches the runner through the Job's env vars.
-	intent.Isolated = h.cfg.RepoMode == RepoModeIsolated
+	intent.Isolated = IsIsolatedMode(h.cfg.RepoMode)
 	if intent.Isolated {
 		intent.LeaseName = ""
+		// The quota sizes the private work volume, and the private
+		// work volume only exists in the isolated mode. The re-run
+		// path stamps it the same way, so a shared-mode intent
+		// carries no field nothing reads.
+		intent.StorageQuotaGB = storageQuotaGB
 	}
-	intent.StorageQuotaGB = storageQuotaGB
 
 	// BOOP-510 + BOOP-511: a same-SHA submit whose prior Job TTL-reaped.
 	// claimJobSlot and checkJobSlot probe the K8s namespace, where a
@@ -535,7 +539,7 @@ func (h *Handler) resolveIntentFromPriorRun(ctx context.Context, prior store.Run
 	// no Lease either way: it is operator-initiated and may
 	// legitimately run while the review it re-runs is still going.
 	// See repo_mode.go for the mode.
-	if h.cfg.RepoMode == RepoModeIsolated {
+	if IsIsolatedMode(h.cfg.RepoMode) {
 		pvcName, pvcSubPath, _ := h.resolveTenantPVCLease(ctx, prior.InstallationID, prior.Owner, prior.Repo)
 		intent.Isolated = true
 		intent.PVCName = pvcName

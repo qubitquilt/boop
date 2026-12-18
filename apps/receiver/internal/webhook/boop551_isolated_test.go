@@ -20,6 +20,8 @@ package webhook
 // cmd/receiver.
 
 import (
+	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 
@@ -92,6 +94,60 @@ func TestBOOP551_TheIsolatedJobCarriesAPrivateWorkVolume(t *testing.T) {
 	}
 	if got := jobEnv(t, job, "BOOP_TOKENADE_DIR"); got != isolatedRepoMountPath+"/.tokenade" {
 		t.Errorf("BOOP_TOKENADE_DIR = %q, want %q", got, isolatedRepoMountPath+"/.tokenade")
+	}
+}
+
+// The isolated mode's two path env vars are stamped here as Go
+// literals and read by the runner as TypeScript. Each side's test
+// holding its own copy means a one-sided rename leaves every suite
+// green while isolated reviews lose the cache borrow and share the
+// image-pinned index directory.
+//
+// The contract is one file, read by both suites - the same pattern
+// the OpenRouter key uses (boop443-openrouter-env-contract.json).
+// This test requires a full checkout containing both receiver and
+// runner.
+func TestBOOP551_TheIsolatedEnvContractIsSharedWithTheRunner(t *testing.T) {
+	data, err := os.ReadFile("../../../runner/src/lib/testdata/boop551-isolated-env-contract.json")
+	if err != nil {
+		t.Fatalf("read the isolated env contract fixture: %v", err)
+	}
+	var contract struct {
+		CacheDirEnvName    string `json:"cacheDirEnvName"`
+		TokenadeDirEnvName string `json:"tokenadeDirEnvName"`
+	}
+	if err := json.Unmarshal(data, &contract); err != nil {
+		t.Fatalf("parse the isolated env contract fixture: %v", err)
+	}
+	if contract.CacheDirEnvName == "" || contract.TokenadeDirEnvName == "" {
+		t.Fatal("the isolated env contract must name both env vars")
+	}
+
+	v := templateVars{
+		Owner:          "qubitquilt",
+		Repo:           "boop",
+		Number:         "1",
+		SHA:            "0123456789abcdef",
+		SHA7:           "0123456",
+		BaseRef:        "main",
+		InstallationID: "1",
+		ReviewNumber:   "1",
+		Image:          "img",
+		JobTokenSecret: "test-job-token-secret",
+		PVCName:        "boop-qubitquilt-qubitquilt-boop",
+		PVCSubPath:     "qubitquilt/qubitquilt-boop",
+		Isolated:       true,
+		StorageQuotaGB: 30,
+	}
+	job, err := buildJob(v, "dev-tools")
+	if err != nil {
+		t.Fatalf("buildJob: %v", err)
+	}
+	if got := jobEnv(t, job, contract.CacheDirEnvName); got != workMountPath+"/repo" {
+		t.Errorf("%s = %q, want %q", contract.CacheDirEnvName, got, workMountPath+"/repo")
+	}
+	if got := jobEnv(t, job, contract.TokenadeDirEnvName); got != isolatedRepoMountPath+"/.tokenade" {
+		t.Errorf("%s = %q, want %q", contract.TokenadeDirEnvName, got, isolatedRepoMountPath+"/.tokenade")
 	}
 }
 

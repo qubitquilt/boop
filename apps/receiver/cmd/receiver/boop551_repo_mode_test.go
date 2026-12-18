@@ -140,16 +140,30 @@ func TestResolveRepoMode_AnUnknownModeFallsBackAndSaysSo(t *testing.T) {
 // but the "is this known" check does not would silently restore the
 // fallback: the mode would work and the warning would say it was
 // unknown.
+//
+// The expected set is spelled out here, not walked. Walking the
+// receiver's own list against the receiver's own functions cannot
+// fail: they share one list, so the drift the test names is
+// impossible by construction. Spelling the set out makes growing the
+// vocabulary a two-place edit - the list and this test - and a
+// reviewer sees the new mode in both.
 func TestResolveRepoMode_TheVocabularyIsOneList(t *testing.T) {
-	if len(webhook.RepoModeNames()) == 0 {
-		t.Fatalf("the receiver knows no mode")
+	want := []string{webhook.RepoModeShared, webhook.RepoModeIsolated}
+	got := webhook.RepoModeNames()
+	if len(got) != len(want) {
+		t.Fatalf("the receiver knows %d modes (%v), want %d", len(got), got, len(want))
 	}
-	for _, mode := range webhook.RepoModeNames() {
+	for i, mode := range want {
+		if got[i] != mode {
+			t.Errorf("the mode at %d is %q, want %q", i, got[i], mode)
+		}
+	}
+	for _, mode := range got {
 		if !webhook.KnownRepoMode(mode) {
 			t.Errorf("the mode %q is in the vocabulary but not known", mode)
 		}
-		if got := webhook.ParseRepoMode(mode); got != mode {
-			t.Errorf("the mode %q does not parse to itself: %q", mode, got)
+		if parsed := webhook.ParseRepoMode(mode); parsed != mode {
+			t.Errorf("the mode %q does not parse to itself: %q", mode, parsed)
 		}
 	}
 	// The default has to be one of the known modes.

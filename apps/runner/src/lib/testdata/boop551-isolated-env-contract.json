@@ -1,0 +1,4 @@
+{
+  "cacheDirEnvName": "BOOP_TENANT_CACHE_DIR",
+  "tokenadeDirEnvName": "BOOP_TOKENADE_DIR"
+}

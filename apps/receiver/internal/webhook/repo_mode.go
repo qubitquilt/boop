@@ -93,6 +93,15 @@ func ParseRepoMode(raw string) string {
 	return RepoModeDefault
 }
 
+// IsIsolatedMode reports whether the mode is the isolated one.
+//
+// The consume sites ask this question instead of comparing against
+// the constant, so the comparison lives beside the vocabulary it
+// compares and the two cannot drift apart.
+func IsIsolatedMode(mode string) bool {
+	return mode == RepoModeIsolated
+}
+
 // KnownRepoMode reports whether the configured value names a mode
 // this receiver knows. The empty value is known: it means the
 // default, the shared mode.

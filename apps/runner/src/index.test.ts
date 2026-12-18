@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 
 import { run, buildOrchestratorLensRow } from "./index.ts";
+import { readFileSync } from "node:fs";
 import { createCleanupRegistry, writeCredentialFile, writeGitconfig } from "./lib/git.ts";
 import { getEngine, closeEngine } from "./lib/llm/host.ts";
 import type { Ctx, FetchLike } from "./types.ts";
@@ -40,6 +41,13 @@ const env = {
   BOOP_REVIEW_NUMBER: "1",
   BOOP_BOT_LOGIN: "booppr[bot]",
 };
+
+// The isolated mode's two path env vars, named by the contract the
+// receiver and the runner share. The runner stamps the index
+// directory on the Job; the receiver reads it here.
+const isolatedContract = JSON.parse(
+  readFileSync(new URL("./lib/testdata/boop551-isolated-env-contract.json", import.meta.url), "utf8"),
+) as { cacheDirEnvName: string; tokenadeDirEnvName: string };
 
 const fakeSecrets = {
   "/fake/github-token": "ghs_narrowed_job_token",
@@ -291,6 +299,40 @@ test("run: the chat deps the narrator receives carry the run's Broadcast session
   assert.ok(captured.length >= 1, "the narrator reached deps.callOpenRouter");
   for (const deps of captured) {
     assert.equal(deps.sessionId, "boop-acme-boop-7-abc1234");
+  }
+});
+
+test("run: the structural index points at this review's own directory", async () => {
+  // The image pins the index under the shared volume every review of
+  // a repository mounts. The receiver stamps the isolated mode's
+  // index directory on the Job, and the runner has to point the
+  // index there before the first index build - which the fetch
+  // stage runs, right after the checkout.
+  //
+  // The override's seven variables have their own test; this one is
+  // for the glue. Deleting the line, or moving it after the first
+  // index build, leaves every other suite green while two
+  // concurrent reviews write the same SQLite databases and then
+  // read each other's half-written index.
+  const dir = join(tmpdir(), "boop-tokenade-override");
+  const saved = { ...process.env };
+  try {
+    await run(
+      { ...env, [isolatedContract.tokenadeDirEnvName]: dir },
+      standardOverrides({}),
+    ).catch(() => {});
+    assert.equal(process.env.TOKENADE_CONFIG_DIR, dir);
+    assert.equal(process.env.TOKENADE_INDEX_DB, `${dir}/index.db`);
+    assert.equal(process.env.TOKENADE_SEMANTIC_DB, `${dir}/semantic.db`);
+    assert.equal(process.env.TOKENADE_DEDUP_DB, `${dir}/dedup.db`);
+    assert.equal(process.env.TOKENADE_FOLD_STORE_DB, `${dir}/fold_store.db`);
+    assert.equal(process.env.TOKENADE_FILE_SEARCH_DB, `${dir}/file_search.db`);
+    assert.equal(process.env.TOKENADE_STASH_DIR, `${dir}/stash`);
+  } finally {
+    for (const key of Object.keys(process.env)) {
+      if (!(key in saved)) delete process.env[key];
+    }
+    Object.assign(process.env, saved);
   }
 });
 

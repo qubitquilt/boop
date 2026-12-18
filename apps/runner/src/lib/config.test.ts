@@ -18,6 +18,16 @@ const openrouterContract = JSON.parse(
   readFileSync(new URL("./testdata/boop443-openrouter-env-contract.json", import.meta.url), "utf8"),
 ) as { envName: string; platformPath: string; tenantPath: string };
 
+// The isolated mode's two path env vars are stamped by the receiver
+// as Go literals and read here as TypeScript. Each side's test
+// holding its own copy means a one-sided rename leaves every suite
+// green while isolated reviews lose the cache borrow and share the
+// image-pinned index directory. The contract is one file, read by
+// both suites - the same pattern the OpenRouter key uses.
+const isolatedContract = JSON.parse(
+  readFileSync(new URL("./testdata/boop551-isolated-env-contract.json", import.meta.url), "utf8"),
+) as { cacheDirEnvName: string; tokenadeDirEnvName: string };
+
 const validEnv = {
   PR_OWNER: "qubitquilt",
   PR_REPO: "boop",
@@ -269,11 +279,11 @@ test("loadConfig leaves the isolated paths unset by default", () => {
   assert.equal(ctx.tokenadeDir, null);
 });
 
-test("loadConfig reads BOOP_TENANT_CACHE_DIR and BOOP_TOKENADE_DIR", () => {
+test("loadConfig reads the isolated mode's two path env vars", () => {
   const ctx = loadConfig({
     ...validEnv,
-    BOOP_TENANT_CACHE_DIR: "/work/repo",
-    BOOP_TOKENADE_DIR: "/job/.tokenade",
+    [isolatedContract.cacheDirEnvName]: "/work/repo",
+    [isolatedContract.tokenadeDirEnvName]: "/job/.tokenade",
   });
   assert.equal(ctx.tenantCacheDir, "/work/repo");
   assert.equal(ctx.tokenadeDir, "/job/.tokenade");
