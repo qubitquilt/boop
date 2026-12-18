@@ -302,12 +302,10 @@ func (h *Handler) resolveIntentFromDelivery(ctx context.Context, args submitJobA
 	intent.LeaseName = leaseName
 
 	// BOOP-551: the isolated mode. See repo_mode.go for the
-	// canonical statement of the two modes. The short version: each
-	// review gets its own checkout on its own emptyDir, so nothing
-	// two reviews of one repository share needs a serialisation
-	// Lease — and the intent's Lease name goes empty here so the
-	// submit service takes none. The mode reaches the runner
-	// through the Job's env vars.
+	// canonical statement of the two modes. The short version: the
+	// mode's Lease name goes empty here, because nothing two reviews
+	// of one repository share needs a serialisation lock. The mode
+	// reaches the runner through the Job's env vars.
 	intent.Isolated = h.cfg.RepoMode == RepoModeIsolated
 	if intent.Isolated {
 		intent.LeaseName = ""
@@ -532,13 +530,11 @@ func (h *Handler) resolveIntentFromPriorRun(ctx context.Context, prior store.Run
 	}
 
 	// BOOP-551: the re-run gets the same working tree the original
-	// review had. In the isolated mode that is a private directory
-	// and a git cache on the tenant PVC, so the re-run borrows the
-	// cache's objects instead of cloning the whole history again.
-	// The re-run takes no Lease either way: it is operator-initiated
-	// and may legitimately run while the review it re-runs is still
-	// going, and in the isolated mode nothing two reviews share
-	// needs one.
+	// review had, in the mode the receiver runs in: a private
+	// directory and a git cache on the tenant PVC. The re-run takes
+	// no Lease either way: it is operator-initiated and may
+	// legitimately run while the review it re-runs is still going.
+	// See repo_mode.go for the mode.
 	if h.cfg.RepoMode == RepoModeIsolated {
 		pvcName, pvcSubPath, _ := h.resolveTenantPVCLease(ctx, prior.InstallationID, prior.Owner, prior.Repo)
 		intent.Isolated = true

@@ -233,15 +233,9 @@ type Config struct {
 	// BOOP_LLM_PROVIDER.
 	LLMProvider string
 	// RepoMode is how a review obtains its working tree:
-	// RepoModeShared (the default) checks out into the tenant
-	// PVC's shared directory and takes the per-repo Lease, or
-	// RepoModeIsolated gives each review its own directory and
-	// borrows objects from a git cache on the PVC (BOOP-551).
-	//
-	// The shared mode is the default until the operator flips the
-	// flag: it is the behaviour every existing review was written
-	// against, and the isolated mode changes what the tenant PVC
-	// holds.
+	// RepoModeShared or RepoModeIsolated. See repo_mode.go for the
+	// canonical statement of the two modes; this field only carries
+	// which one the receiver runs in.
 	RepoMode string
 	// QUB-106: model id forwarded to every runner Job as
 	// OPENROUTER_MODEL. Sourced from the receiver's own
@@ -2331,11 +2325,7 @@ type templateVars struct {
 	// volume applies.
 	PVCName    string
 	PVCSubPath string
-	// BOOP-551: the isolated mode. When set, the review's
-	// checkout is its own directory on its own emptyDir and the
-	// tenant PVC holds a git cache the review borrows objects
-	// from, instead of a working tree every review of the
-	// repository shares.
+	// Isolated marks the BOOP-551 mode. See repo_mode.go.
 	Isolated bool
 	// StorageQuotaGB is the tenant's storage quota. It sizes the
 	// private work volume in the isolated mode.

@@ -86,9 +86,9 @@ const (
 	tmpMountPath          = "/tmp"
 	// BOOP-551: the private work volume. Each review gets its own
 	// emptyDir here, so two reviews of one repository never share a
-	// working tree. It is a sibling of the tenant PVC's mount, not
-	// a path inside it: Kubernetes does not support a volume
-	// mounted under another volume.
+	// working tree. It is a sibling of the tenant PVC's mount, not a
+	// path inside it: Kubernetes does not support a volume mounted
+	// under another volume. See repo_mode.go for the mode.
 	isolatedRepoMountPath     = "/job"
 	isolatedWorkVolumeName    = "job-work"
 	boopRunnerConfigConfigMap = "boop-runner-config"

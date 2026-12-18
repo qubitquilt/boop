@@ -448,12 +448,10 @@ export async function cloneRepo(
     return;
   }
 
-  // BOOP-551: the isolated checkout. The tenant PVC holds a shared
-  // git CACHE rather than a shared working tree: the review refreshes
-  // the cache with the pull request's head and then clones its own
-  // repository that borrows the cache's objects. Nothing two reviews
-  // of one repository share, so no Lease is needed and they may run
-  // at the same time.
+  // BOOP-551: the isolated checkout. The tenant PVC holds a git
+  // cache the review borrows objects from, and nothing two reviews
+  // of one repository share. See the receiver's repo_mode.go for the
+  // mode.
   if (ctx.tenantCacheDir) {
     if (await cacheHasGitDir(ctx.tenantCacheDir, gitEnv, execFile)) {
       log("clone", "isolated checkout", {

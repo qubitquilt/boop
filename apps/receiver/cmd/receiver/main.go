@@ -1285,10 +1285,8 @@ func main() {
 	go func() {
 		logger.Info("receiver starting", "port", cfg.Port)
 		// The boot line an operator reads to confirm how a review
-		// obtains its working tree. The mode decides whether the
-		// tenant PVC holds a shared working tree (and the review
-		// takes the per-repo Lease) or a git cache the review
-		// borrows objects from.
+		// obtains its working tree. See repo_mode.go for the two
+		// modes.
 		logger.Info("the review working tree mode is set", "mode", cfg.RepoMode)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logger.Error("server failed", "err", err)

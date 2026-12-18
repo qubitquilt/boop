@@ -201,12 +201,10 @@ spec:
                   name: boop-config
                   key: BOOP_RUNNER_NODE_SELECTOR
                   optional: true
-            # BOOP-551: how a review obtains its working tree.
-            # "shared" checks out into the tenant PVC's shared
-            # directory and takes the per-repo Lease; "isolated"
-            # gives each review its own directory and borrows objects
-            # from a git cache on the PVC. Optional so a boop-config
-            # that predates the key does not hold the receiver in
+            # BOOP-551: how a review obtains its working tree. See
+            # apps/receiver/internal/webhook/repo_mode.go for the
+            # two modes. Optional so a boop-config that predates the
+            # key does not hold the receiver in
             # CreateContainerConfigError; an unset value is the
             # shared mode.
             - name: BOOP_REPO_MODE
