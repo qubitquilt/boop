@@ -406,14 +406,20 @@ export async function cloneRepo(
   const headSha = assertSafeSha("PR_HEAD_SHA", ctx.prHeadSha);
   const repoUrl = deps.repoUrl ?? `https://github.com/${ctx.prOwner}/${ctx.prRepo}.git`;
 
-  // Three checkout paths, each one ending the checkout. The order is
-  // the order the receiver's env decides them:
+  // Three checkout paths. The order is the order the receiver's env
+  // decides them:
   //
   //   1. the shared tenant-PVC checkout (BOOP-15), in the shared
   //      mode only;
   //   2. the isolated checkout (BOOP-551), when a cache path is set;
   //   3. the plain clone, when there is no cache to borrow and no
   //      PVC to reuse.
+  //
+  // The first two end the checkout: they return once their work is
+  // done. The third is the code BELOW this point - the clone, the
+  // fetch of the base ref and the head, the checkout and the LFS
+  // pull - and it falls through into it rather than being a branch
+  // of its own.
   //
   // The isolated mode sets BOTH env vars: the PVC is still mounted
   // (it carries the cache and the toolchain caches), so the shared

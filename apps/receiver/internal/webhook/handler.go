@@ -3039,8 +3039,9 @@ type jobTenant struct {
 	StorageQuotaGB int
 }
 
-// resolveTenantForJob returns the (tenantID, priorityClass)
-// pair the BOOP-20 + BOOP-21 paths need at submit time.
+// resolveTenantForJob returns the tenant facts a Job needs at submit
+// time: the tenant id, the priority class, the review depth and the
+// storage quota (a jobTenant).
 //
 // BOOP-112 splits the old silent ("", "") fall-through into
 // its two causes:
