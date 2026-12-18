@@ -2,15 +2,21 @@ package webhook
 
 // BOOP-551: the isolated working tree.
 //
-// One contract is under test here: the isolated mode's Job carries a
-// private work volume and the env vars that point the runner at it,
-// and the tenant PVC keeps a git cache rather than a working tree.
+// Two contracts are under test here:
+//
+//   - the isolated mode's Job carries a private work volume and the
+//     env vars that point the runner at it, and the tenant PVC keeps
+//     a git cache rather than a working tree;
+//   - the mode's vocabulary: an unknown value falls back to the shared
+//     mode, and the receiver knows which values are known.
 //
 // The tenant's concurrency budget is a separate contract, and it
 // lives in its own file (boop551_budget_test.go) — it is not part of
 // this one. The mode's own composition — the two intent-resolution
 // surfaces and the fields the Job builder consumes — is in
-// boop551_composition_test.go.
+// boop551_composition_test.go, and the drain is in
+// boop551_drain_test.go. The boot warning that names a rejected mode
+// lives where the boot happens: cmd/receiver.
 
 import (
 	"strings"

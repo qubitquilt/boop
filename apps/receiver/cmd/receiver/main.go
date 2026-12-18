@@ -128,6 +128,25 @@ func warnStaleAdminOIDCEnv(logger *slog.Logger) {
 		"stale_vars", strings.Join(stale, ","))
 }
 
+// resolveRepoMode reads the configured working-tree mode and says
+// so when the value names no mode this receiver knows.
+//
+// The warning IS the observable behaviour: an unknown value falls
+// back to the shared mode, and without the warning a typo in the
+// env var would disable the isolated mode with nothing to say why
+// the reviews still serialise. The function exists so the warning
+// can be tested - the warning was the whole change, and a test that
+// only pinned the parse left the suite green with the warning
+// deleted.
+func resolveRepoMode(raw string, logger *slog.Logger) string {
+	if !webhook.KnownRepoMode(raw) {
+		logger.Warn("BOOP_REPO_MODE names no known mode; falling back to the shared mode",
+			"value", raw,
+			"known_modes", webhook.RepoModes)
+	}
+	return webhook.ParseRepoMode(raw)
+}
+
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
 		Level: parseLevel(os.Getenv("LOG_LEVEL")),
@@ -169,17 +188,8 @@ func main() {
 	}
 
 	// The working-tree mode is read once, here, where the logger
-	// exists. An unknown value falls back to the shared mode, and
-	// the fallback is logged: a typo would otherwise disable the
-	// isolated mode with nothing to say why the reviews still
-	// serialise.
-	rawRepoMode := os.Getenv("BOOP_REPO_MODE")
-	if !webhook.KnownRepoMode(rawRepoMode) {
-		logger.Warn("BOOP_REPO_MODE names no known mode; falling back to the shared mode",
-			"value", rawRepoMode,
-			"known_modes", []string{webhook.RepoModeShared, webhook.RepoModeIsolated})
-	}
-	repoMode := webhook.ParseRepoMode(rawRepoMode)
+	// exists.
+	repoMode := resolveRepoMode(os.Getenv("BOOP_REPO_MODE"), logger)
 
 	cfg := webhook.Config{
 		Port:            getenv("PORT", "8080"),

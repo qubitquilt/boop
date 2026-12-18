@@ -50,6 +50,19 @@ const (
 	RepoModeIsolated = "isolated"
 )
 
+// RepoModes is every mode this receiver knows, and the ONE place the
+// vocabulary is written down.
+//
+// Both mode functions and the boot warning read this list. The
+// vocabulary used to be written out in four places, and one of the
+// drift directions - a mode added to the parse but not to the
+// "is this known" check - silently restored the fallback: the mode
+// would work and the warning would say it was unknown.
+var RepoModes = []string{RepoModeShared, RepoModeIsolated}
+
+// RepoModeDefault is the mode an unset value means.
+const RepoModeDefault = RepoModeShared
+
 // ParseRepoMode reads the mode from its configured value.
 //
 // An unknown value falls back to the shared mode, the same
@@ -61,22 +74,26 @@ const (
 // the env var would otherwise disable the isolated mode with
 // nothing in the logs to say why the reviews still serialise.
 func ParseRepoMode(raw string) string {
-	switch raw {
-	case RepoModeIsolated:
-		return RepoModeIsolated
-	default:
-		return RepoModeShared
+	for _, mode := range RepoModes {
+		if raw == mode {
+			return mode
+		}
 	}
+	return RepoModeDefault
 }
 
 // KnownRepoMode reports whether the configured value names a mode
 // this receiver knows. The empty value is known: it means the
 // default, the shared mode.
 func KnownRepoMode(raw string) bool {
-	switch raw {
-	case "", RepoModeShared, RepoModeIsolated:
+	if raw == "" {
+		// The empty value means the default, which is known.
 		return true
-	default:
-		return false
 	}
+	for _, mode := range RepoModes {
+		if raw == mode {
+			return true
+		}
+	}
+	return false
 }
