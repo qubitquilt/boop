@@ -4198,5 +4198,12 @@ func migrateV71(ctx context.Context, tx *sql.Tx) error {
 	// tenant. The composite index answers both.
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_pr_pending_reviews_tenant_requested
 		ON pr_pending_reviews (tenant_id, requested_at)`)
+	// The tenant's active runs are counted on every drain tick, and
+	// the runs table has no index that narrows the count: it scans
+	// the tenant's whole run history, which grows without bound. The
+	// partial index answers the count in O(active) instead of
+	// O(history), and it is small: only the rows that hold a slot.
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_runs_tenant_active
+		ON runs (tenant_id) WHERE status IN ('pending', 'running')`)
 	return m.migrationError()
 }

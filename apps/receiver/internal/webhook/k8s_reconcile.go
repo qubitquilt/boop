@@ -523,11 +523,15 @@ func (h *Handler) reconcileJobsOnce(ctx context.Context) {
 	// terminal Jobs have released their leases, so a slot freed by a
 	// finished review is filled in the same tick.
 	//
-	// The tenants are the ones whose runs just terminated, plus the
-	// ones with work queued: a tenant whose budget blocked a
-	// submission has no live Job to trigger the drain, and its work
-	// would otherwise sit until some other tenant's review ended.
-	h.drainQueuedReviewsForTenants(ctx, activePRs, jobs.Items)
+	// The tenants are the ones with work queued: a tenant whose
+	// budget blocked a submission has no live Job to trigger the
+	// drain, and its work would otherwise sit until some other
+	// tenant's review ended.
+	//
+	// A tenant whose run just terminated is in that set too - it has
+	// queued work precisely because it was busy - so the terminal
+	// Jobs' own tenant annotations add nothing to it.
+	h.drainQueuedReviewsForTenants(ctx, activePRs)
 }
 
 // drainQueuedReviewsForTenants starts at most one queued review for
@@ -536,7 +540,7 @@ func (h *Handler) reconcileJobsOnce(ctx context.Context) {
 // The tenants considered are the ones whose runs terminated in this
 // pass and the ones with work queued. A tenant in the second set has
 // no live Job of its own, so nothing else would ever wake it.
-func (h *Handler) drainQueuedReviewsForTenants(ctx context.Context, activePRs map[string]bool, jobs []batchv1.Job) {
+func (h *Handler) drainQueuedReviewsForTenants(ctx context.Context, activePRs map[string]bool) {
 	if h.store == nil || h.kube == nil {
 		return
 	}
@@ -549,16 +553,6 @@ func (h *Handler) drainQueuedReviewsForTenants(ctx context.Context, activePRs ma
 	if h.cfg.RepoMode != RepoModeIsolated {
 		return
 	}
-	tenants := map[string]bool{}
-	for i := range jobs {
-		job := &jobs[i]
-		if !jobIsTerminal(job) {
-			continue
-		}
-		if tenantID, ok := reviewTenantKey(job); ok {
-			tenants[tenantID] = true
-		}
-	}
 	// A tenant whose submissions were parked has no Job at all, so
 	// it has to be found by the queue itself.
 	queued, err := h.store.ListTenantIDsWithPendingReviews(ctx)
@@ -566,19 +560,14 @@ func (h *Handler) drainQueuedReviewsForTenants(ctx context.Context, activePRs ma
 		h.logger.Warn("queue: list tenants with pending reviews", "err", err)
 		return
 	}
-	for _, tenantID := range queued {
-		tenants[tenantID] = true
-	}
-	// The tenants are drained in a stable order. A map iteration is
-	// randomised, so without the sort the tenant that gets the
-	// tick's remaining budget is different every time, and a tenant
-	// at the back of the queue can wait several ticks under load
-	// for no reason other than the order the map happened to
-	// produce.
-	ids := make([]string, 0, len(tenants))
-	for tenantID := range tenants {
-		ids = append(ids, tenantID)
-	}
+	// The tenants are drained in a stable order. The list arrives
+	// in whatever order the query returned, so without the sort the
+	// tenant that gets the tick's remaining budget is different
+	// every time, and a tenant at the back of the queue can wait
+	// several ticks under load for no reason other than the order
+	// the query happened to produce.
+	ids := make([]string, 0, len(queued))
+	ids = append(ids, queued...)
 	sort.Strings(ids)
 	// The sort alone makes the starvation deterministic: the tenant
 	// at the back of the order is the same one every tick, so under
@@ -1071,14 +1060,6 @@ func reviewPRKey(job *batchv1.Job) (string, bool) {
 // the Lease backstop instead of deferring.
 func reviewPRCoordinate(owner, repo string, number int) string {
 	return strings.ToLower(owner) + "/" + strings.ToLower(repo) + "#" + strconv.Itoa(number)
-}
-
-// reviewTenantKey names the tenant a review Job belongs to. The
-// BOOP-551 tenant drain uses it: the tenant's concurrency budget is
-// a tenant's, so the drain wakes when one of the tenant's runs ends.
-func reviewTenantKey(job *batchv1.Job) (string, bool) {
-	tenantID := job.Annotations["boop/tenant"]
-	return tenantID, tenantID != ""
 }
 
 // reviewRepoKey names the repository a review Job belongs to. The

@@ -49,28 +49,6 @@ import (
 // limit" silently became the plan's default.
 const BudgetUnlimited = -1
 
-// MaxConcurrentReviewsForTenant resolves the tenant's concurrency
-// budget: the tenant's own column when it is set, the plan's default
-// otherwise.
-//
-// The returned budget is never zero. A tenant that cannot be read
-// resolves to BudgetUnlimited with the error, so the caller decides
-// what an unreadable tenant means instead of inheriting a silent
-// zero.
-func (s *Store) MaxConcurrentReviewsForTenant(ctx context.Context, tenantID string) (int, error) {
-	if s == nil || tenantID == "" {
-		return BudgetUnlimited, nil
-	}
-	tenant, err := s.GetTenant(ctx, tenantID)
-	if err != nil {
-		if errors.Is(err, ErrUnknownTenant) {
-			return BudgetUnlimited, err
-		}
-		return BudgetUnlimited, fmt.Errorf("store: max concurrent reviews: %w", err)
-	}
-	return budgetFromColumn(int64(tenant.MaxConcurrentReviews), string(tenant.Plan)), nil
-}
-
 // SetMaxConcurrentReviews sets the tenant's own budget, and reports
 // whether a tenant row was written.
 //
@@ -127,27 +105,6 @@ func (s *Store) SetMaxConcurrentReviews(ctx context.Context, tenantID string, n 
 		return false, fmt.Errorf("store: set max concurrent reviews rows: %w", err)
 	}
 	return written > 0, nil
-}
-
-// CountActiveRunsForTenant counts the tenant's runs that are
-// pending or running — the ones holding a slot.
-//
-// A pending row holds a slot because it is the reservation: the
-// submit path writes the row before it creates the Job, so a
-// submission that is between the two has already claimed its place.
-func (s *Store) CountActiveRunsForTenant(ctx context.Context, tenantID string) (int, error) {
-	if s == nil || tenantID == "" {
-		return 0, nil
-	}
-	var n int
-	if err := s.db.QueryRowContext(ctx, `
-		SELECT COUNT(*) FROM runs
-		WHERE tenant_id = $1
-		  AND status IN ($2, $3)
-	`, tenantID, string(StatusPending), string(StatusRunning)).Scan(&n); err != nil {
-		return 0, fmt.Errorf("store: count active runs for tenant: %w", err)
-	}
-	return n, nil
 }
 
 // tenantLockKey is the advisory lock key for a tenant's admission

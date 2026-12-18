@@ -158,56 +158,18 @@ func (s *Store) ListPendingReviewsForRepo(ctx context.Context, owner, repo strin
 	return out, nil
 }
 
-// ListPendingReviewsForTenant returns the PRs with work waiting for
-// this tenant, across every one of its repositories, oldest request
-// first.
-//
-// The per-tenant drain uses it: a tenant's budget is a property of
-// the tenant, so the work that waits for a slot is the tenant's
-// work, not one repository's. The order makes the longest-waiting
-// request go first, which is what an operator watching a queue
-// expects. An empty result means nothing is queued.
-func (s *Store) ListPendingReviewsForTenant(ctx context.Context, tenantID string) ([]PendingReview, error) {
-	if tenantID == "" {
-		return nil, ErrEmptyPendingReviewKey
-	}
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT COALESCE(tenant_id, ''), owner, repo, pr_number, head_sha,
-			base_ref, installation_id, requested_at
-		FROM pr_pending_reviews
-		WHERE tenant_id = $1
-		ORDER BY requested_at ASC
-	`, tenantID)
-	if err != nil {
-		return nil, fmt.Errorf("store: list pending reviews for tenant: %w", err)
-	}
-	defer rows.Close()
-	out := make([]PendingReview, 0)
-	for rows.Next() {
-		var p PendingReview
-		var requestedAt sql.NullTime
-		if err := rows.Scan(
-			&p.TenantID, &p.Owner, &p.Repo, &p.PRNumber, &p.HeadSHA,
-			&p.BaseRef, &p.InstallationID, &requestedAt,
-		); err != nil {
-			return nil, fmt.Errorf("store: list pending reviews for tenant scan: %w", err)
-		}
-		if requestedAt.Valid {
-			p.RequestedAt = requestedAt.Time
-		}
-		out = append(out, p)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("store: list pending reviews for tenant rows: %w", err)
-	}
-	return out, nil
-}
-
 // TenantQueueState is one tenant's queue state: the work waiting for
 // a slot, the budget that bounds it, and the runs already holding
 // one.
+//
+// The budget and the active count are resolved for EVERY tenant,
+// queued work or not. They used to come out of the queued rows, so
+// a tenant with nothing queued read as unlimited - and a consumer
+// that read the budget without checking the list first would have
+// read "no limit" for a bounded tenant.
 type TenantQueueState struct {
 	// Pending is the tenant's queued work, oldest request first.
+	// Empty when the tenant has nothing queued.
 	Pending []PendingReview
 	// Budget is the tenant's concurrency budget: a number of reviews,
 	// or BudgetUnlimited.
@@ -231,56 +193,66 @@ func (s *Store) TenantQueueState(ctx context.Context, tenantID string) (TenantQu
 	if tenantID == "" {
 		return TenantQueueState{}, ErrEmptyPendingReviewKey
 	}
+	// The query is driven by the TENANT, not by the queued rows: the
+	// budget and the active count are the tenant's whatever it has
+	// queued, and a query driven by the rows would answer them only
+	// for a tenant that has some.
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT COALESCE(p.tenant_id, ''), p.owner, p.repo, p.pr_number,
-			p.head_sha, p.base_ref, p.installation_id, p.requested_at,
-			t.budget_col, t.plan, a.active
-		FROM pr_pending_reviews p
-		LEFT JOIN (
-			SELECT max_concurrent_reviews AS budget_col, plan
-			FROM tenants WHERE id = $1
-		) t ON true
+		SELECT t.max_concurrent_reviews, t.plan, a.active,
+			(p.owner IS NOT NULL) AS has_pending,
+			COALESCE(p.tenant_id, ''), COALESCE(p.owner, ''), COALESCE(p.repo, ''),
+			COALESCE(p.pr_number, 0), COALESCE(p.head_sha, ''), COALESCE(p.base_ref, ''),
+			COALESCE(p.installation_id, 0), p.requested_at
+		FROM tenants t
+		LEFT JOIN pr_pending_reviews p ON p.tenant_id = t.id
 		CROSS JOIN (
 			SELECT COUNT(*) AS active FROM runs
 			WHERE tenant_id = $1 AND status IN ($2, $3)
 		) a
-		WHERE p.tenant_id = $1
-		ORDER BY p.requested_at ASC
+		WHERE t.id = $1
+		ORDER BY p.requested_at ASC NULLS LAST
 	`, tenantID, string(StatusPending), string(StatusRunning))
 	if err != nil {
 		return TenantQueueState{}, fmt.Errorf("store: tenant queue state: %w", err)
 	}
 	defer rows.Close()
-	// The zero value is not a budget: a resolved budget is a number
-	// of reviews or BudgetUnlimited, never zero.
 	out := TenantQueueState{Budget: BudgetUnlimited}
+	var seen bool
 	for rows.Next() {
+		var column int64
+		var plan string
+		var active int
+		var hasPending bool
 		var p PendingReview
 		var requestedAt sql.NullTime
-		var column sql.NullInt64
-		var plan sql.NullString
-		var active int
 		if err := rows.Scan(
+			&column, &plan, &active, &hasPending,
 			&p.TenantID, &p.Owner, &p.Repo, &p.PRNumber, &p.HeadSHA,
 			&p.BaseRef, &p.InstallationID, &requestedAt,
-			&column, &plan, &active,
 		); err != nil {
 			return TenantQueueState{}, fmt.Errorf("store: tenant queue state scan: %w", err)
 		}
-		if !column.Valid || !plan.Valid {
-			// The tenant row is gone. There is no budget to
-			// resolve and nothing the drain can dispatch.
-			return TenantQueueState{}, ErrUnknownTenant
+		seen = true
+		out.Budget = budgetFromColumn(column, plan)
+		out.Active = active
+		if !hasPending {
+			// The tenant's own row with nothing queued: the LEFT
+			// JOIN's empty side. The budget and the count are
+			// already read; the queue is empty.
+			continue
 		}
 		if requestedAt.Valid {
 			p.RequestedAt = requestedAt.Time
 		}
 		out.Pending = append(out.Pending, p)
-		out.Budget = budgetFromColumn(column.Int64, plan.String)
-		out.Active = active
 	}
 	if err := rows.Err(); err != nil {
 		return TenantQueueState{}, fmt.Errorf("store: tenant queue state rows: %w", err)
+	}
+	if !seen {
+		// The tenant row is gone. There is no budget to resolve
+		// and nothing the drain can dispatch.
+		return TenantQueueState{}, ErrUnknownTenant
 	}
 	return out, nil
 }

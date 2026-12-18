@@ -427,15 +427,17 @@ between silently turned a bounded tenant into an unbounded one.
 
 The drain is tenant-scoped, not repo-scoped: a tenant's work waits
 for a tenant's slot, not for one repository's Lease. The reconciler
-wakes the tenants whose runs terminated in the tick and the tenants
-that have work queued — a tenant blocked by its budget has no live
-Job of its own, so nothing else would ever wake it — and starts one
-queued review for each tenant with a free slot. The tenants are
-drained in a stable order, and the order **rotates** from one tick
-to the next: a stable order alone made the starvation deterministic,
-because the tenant at the back of the order was the same one every
-tick and, under load, waited for ever. With the rotation every
-tenant is first once.
+wakes the tenants that have work queued — a tenant blocked by its
+budget has no live Job of its own, so nothing else would ever wake
+it — and starts one queued review for each tenant with a free slot. A
+tenant whose run just terminated is in that set too: it has queued
+work precisely because it was busy.
+
+The tenants are drained in a stable order, and the order **rotates**
+from one tick to the next: a stable order alone made the starvation
+deterministic, because the tenant at the back of the order was the
+same one every tick and, under load, waited for ever. With the
+rotation every tenant is first once.
 
 A queued pull request whose head cannot be read does not hold up the
 ones behind it: the drain skips it, keeps the row, and tries the

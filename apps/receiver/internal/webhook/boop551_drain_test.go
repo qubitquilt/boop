@@ -31,7 +31,6 @@ import (
 	"testing"
 	"time"
 
-	batchv1 "k8s.io/api/batch/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/michaelruelas/boop-receiver/internal/store"
@@ -126,11 +125,12 @@ func TestBOOP551_TheTenantDrainCarriesThePullRequestsContext(t *testing.T) {
 	}
 }
 
-// The reconciler calls the drain, for the tenant whose run ended.
+// The reconciler calls the drain.
 //
 // This is the wiring the feature lives or dies by: without it, a
-// review the budget refused waits for ever. The Job carries its
-// tenant in an annotation, and the reconciler reads it.
+// review the budget refused waits for ever. The drain finds the
+// tenant in the queue - a tenant whose budget blocked a submission
+// has no Job of its own, so nothing else would ever wake it.
 func TestBOOP551_TheReconcilerDrainsTheTenantsQueue(t *testing.T) {
 	ctx := context.Background()
 	h := tenantQueueHandler(t, map[int]string{8: queueSHA8})
@@ -363,21 +363,6 @@ func TestBOOP551_TheTenantDrainSkipsAHeadItCannotRead(t *testing.T) {
 	// The unreadable row survives: the review is not lost.
 	if _, err := h.store.GetPendingReview(ctx, "acme", "boop", 8); err != nil {
 		t.Errorf("the unreadable row must survive for a later tick: %v", err)
-	}
-}
-
-// The terminal Job's tenant annotation is what the reconciler reads.
-// A Job without one is not a tenant's job, and the drain must not
-// be woken for a tenant that does not exist.
-func TestBOOP551_AJobWithoutATenantWakesNoTenant(t *testing.T) {
-	job := &batchv1.Job{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:        "boop-review-qubitquilt-boop-abc",
-			Annotations: map[string]string{"boop/owner": "qubitquilt", "boop/repo": "boop"},
-		},
-	}
-	if _, ok := reviewTenantKey(job); ok {
-		t.Errorf("a Job without a tenant annotation produced one")
 	}
 }
 

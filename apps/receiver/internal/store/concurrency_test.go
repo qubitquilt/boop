@@ -27,6 +27,17 @@ func budgetTestStore(t *testing.T) *Store {
 	return newTestStore(t)
 }
 
+// budgetOf reads a tenant's resolved budget through the one public
+// read that resolves it.
+func budgetOf(t *testing.T, s *Store, tenantID string) int {
+	t.Helper()
+	state, err := s.TenantQueueState(context.Background(), tenantID)
+	if err != nil {
+		t.Fatalf("TenantQueueState(%q): %v", tenantID, err)
+	}
+	return state.Budget
+}
+
 // A run row for one pull request of one tenant.
 func budgetTestRun(id, tenantID string, pr int) Run {
 	return Run{
@@ -179,7 +190,11 @@ func TestReserveRunWithinBudget_ATenantlessRunIsAdmitted(t *testing.T) {
 // The budget never resolves to zero: zero is the column's "use the
 // plan's default", and the resolved budget is a number of reviews or
 // the named unlimited value.
-func TestMaxConcurrentReviewsForTenant_NeverResolvesToZero(t *testing.T) {
+//
+// The budget is read through the one public read that resolves it, so
+// the read the drain uses and the read the admission transaction
+// uses resolve the same column the same way.
+func TestTenantQueueState_TheBudgetNeverResolvesToZero(t *testing.T) {
 	ctx := context.Background()
 	s := budgetTestStore(t)
 	if _, err := s.db.ExecContext(ctx, `
@@ -189,24 +204,21 @@ func TestMaxConcurrentReviewsForTenant_NeverResolvesToZero(t *testing.T) {
 		t.Fatalf("seed tenant: %v", err)
 	}
 
-	got, err := s.MaxConcurrentReviewsForTenant(ctx, "acme")
+	state, err := s.TenantQueueState(ctx, "acme")
 	if err != nil {
-		t.Fatalf("MaxConcurrentReviewsForTenant: %v", err)
+		t.Fatalf("TenantQueueState: %v", err)
 	}
-	if got == 0 {
+	if state.Budget == 0 {
 		t.Errorf("the resolved budget is zero, which means two things at once")
 	}
-	if got != PlanSpecFor(PlanSolo).MaxConcurrentReviews {
-		t.Errorf("budget = %d, want the solo plan's %d", got, PlanSpecFor(PlanSolo).MaxConcurrentReviews)
+	if state.Budget != PlanSpecFor(PlanSolo).MaxConcurrentReviews {
+		t.Errorf("budget = %d, want the solo plan's %d", state.Budget, PlanSpecFor(PlanSolo).MaxConcurrentReviews)
 	}
 
-	// A tenant that cannot be read is unlimited and says so.
-	got, err = s.MaxConcurrentReviewsForTenant(ctx, "no-such-tenant")
+	// A tenant that cannot be read is unknown and says so.
+	_, err = s.TenantQueueState(ctx, "no-such-tenant")
 	if !errors.Is(err, ErrUnknownTenant) {
 		t.Errorf("err = %v, want ErrUnknownTenant", err)
-	}
-	if got != BudgetUnlimited {
-		t.Errorf("budget = %d, want the named unlimited value %d", got, BudgetUnlimited)
 	}
 }
 
@@ -260,6 +272,35 @@ func TestTenantQueueState_OneReadAnswersTheDrain(t *testing.T) {
 	}
 }
 
+// The budget resolves for a tenant with NOTHING queued.
+//
+// The read used to be driven by the queued rows, so a tenant whose
+// queue was empty read as unlimited - and a consumer that read the
+// budget without checking the queue first would have read "no
+// limit" for a bounded tenant. The budget is the tenant's, queued
+// work or not.
+func TestTenantQueueState_TheBudgetResolvesWithoutQueuedWork(t *testing.T) {
+	ctx := context.Background()
+	s := budgetTestStore(t)
+	if _, err := s.db.ExecContext(ctx, `
+		INSERT INTO tenants (id, display_name, plan, max_concurrent_reviews, created_at, updated_at)
+		VALUES ('acme', 'acme', 'solo', 0, now(), now())
+	`); err != nil {
+		t.Fatalf("seed tenant: %v", err)
+	}
+
+	state, err := s.TenantQueueState(ctx, "acme")
+	if err != nil {
+		t.Fatalf("TenantQueueState: %v", err)
+	}
+	if len(state.Pending) != 0 {
+		t.Fatalf("the queue holds %d rows, want none", len(state.Pending))
+	}
+	if state.Budget != PlanSpecFor(PlanSolo).MaxConcurrentReviews {
+		t.Errorf("budget = %d, want the solo plan's %d", state.Budget, PlanSpecFor(PlanSolo).MaxConcurrentReviews)
+	}
+}
+
 // A tenant that cannot be read is no limit, and says so: the drain
 // treats it as unlimited and stops, exactly as the three-query path
 // did.
@@ -300,8 +341,6 @@ func TestTenantQueueState_AMissingTenantIsUnknown(t *testing.T) {
 // compiler keeps the store honest about it.
 var _ interface {
 	ReserveRunWithinBudget(ctx context.Context, r Run) (Run, bool, error)
-	MaxConcurrentReviewsForTenant(ctx context.Context, tenantID string) (int, error)
-	CountActiveRunsForTenant(ctx context.Context, tenantID string) (int, error)
 	TenantQueueState(ctx context.Context, tenantID string) (TenantQueueState, error)
 } = (*Store)(nil)
 
@@ -344,11 +383,7 @@ func TestSetMaxConcurrentReviews_AMissingTenantIsANoOp(t *testing.T) {
 	if !written {
 		t.Errorf("a live tenant was reported as not written")
 	}
-	got, err := s.MaxConcurrentReviewsForTenant(ctx, "acme")
-	if err != nil {
-		t.Fatalf("MaxConcurrentReviewsForTenant: %v", err)
-	}
-	if got != 4 {
+	if got := budgetOf(t, s, "acme"); got != 4 {
 		t.Errorf("budget = %d, want 4", got)
 	}
 }
@@ -374,7 +409,7 @@ func TestSetMaxConcurrentReviews_TheThreeValuesSurviveTheColumn(t *testing.T) {
 	if _, err := s.SetMaxConcurrentReviews(ctx, "acme", 7); err != nil {
 		t.Fatalf("set 7: %v", err)
 	}
-	if got, _ := s.MaxConcurrentReviewsForTenant(ctx, "acme"); got != 7 {
+	if got := budgetOf(t, s, "acme"); got != 7 {
 		t.Errorf("budget = %d, want 7", got)
 	}
 
@@ -382,7 +417,7 @@ func TestSetMaxConcurrentReviews_TheThreeValuesSurviveTheColumn(t *testing.T) {
 	if _, err := s.SetMaxConcurrentReviews(ctx, "acme", 0); err != nil {
 		t.Fatalf("set 0: %v", err)
 	}
-	if got, _ := s.MaxConcurrentReviewsForTenant(ctx, "acme"); got != PlanSpecFor(PlanSolo).MaxConcurrentReviews {
+	if got := budgetOf(t, s, "acme"); got != PlanSpecFor(PlanSolo).MaxConcurrentReviews {
 		t.Errorf("budget = %d, want the solo plan's %d", got, PlanSpecFor(PlanSolo).MaxConcurrentReviews)
 	}
 
@@ -399,7 +434,7 @@ func TestSetMaxConcurrentReviews_TheThreeValuesSurviveTheColumn(t *testing.T) {
 	if column != BudgetUnlimited {
 		t.Errorf("the stored column = %d, want the unlimited value %d", column, BudgetUnlimited)
 	}
-	if got, _ := s.MaxConcurrentReviewsForTenant(ctx, "acme"); got != BudgetUnlimited {
+	if got := budgetOf(t, s, "acme"); got != BudgetUnlimited {
 		t.Errorf("budget = %d, want the unlimited value %d", got, BudgetUnlimited)
 	}
 }
@@ -419,7 +454,7 @@ func TestSetMaxConcurrentReviews_ABelowTheSentinelIsRejected(t *testing.T) {
 		t.Errorf("a value below the unlimited sentinel was accepted")
 	}
 	// The rejected write changed nothing.
-	if got, _ := s.MaxConcurrentReviewsForTenant(ctx, "acme"); got != PlanSpecFor(PlanSolo).MaxConcurrentReviews {
+	if got := budgetOf(t, s, "acme"); got != PlanSpecFor(PlanSolo).MaxConcurrentReviews {
 		t.Errorf("budget = %d, want the plan's default %d", got, PlanSpecFor(PlanSolo).MaxConcurrentReviews)
 	}
 }

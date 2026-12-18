@@ -29,6 +29,19 @@ import (
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
 
+// The two words the log line's waiting_on field carries.
+//
+// The vocabulary is two words on purpose: an operator greps
+// `waiting_on=lease` and `waiting_on=budget` to see which admission
+// control held a review. The Lease's own name rides beside the word
+// rather than in place of it.
+const (
+	// waitReasonLease names the repository's Lease.
+	waitReasonLease = "lease"
+	// waitReasonBudget names the tenant's concurrency budget.
+	waitReasonBudget = "budget"
+)
+
 // queueParkTimeout is the budget for the durable park write: the
 // presence read and the upsert that records the queued head. It is
 // short because the write is a single row, and it exists because
@@ -66,8 +79,9 @@ const queueHeadFetchTimeout = 3 * time.Second
 // covers the reads around it.
 //
 // Five seconds is long enough for a healthy drain to start its one
-// review, and short enough that six tenants with hung reads cannot
-// exhaust the tick.
+// review. It is NOT what keeps the drain off the tick: six tenants
+// at five seconds each is the whole thirty second tick. The tick's
+// own budget (queueTickDrainBudget) is what bounds the loop.
 const queueTenantDrainBudget = 5 * time.Second
 
 // queueTickDrainBudget bounds the tenant drain for ONE reconciler
@@ -90,11 +104,12 @@ const queueTickDrainBudget = 20 * time.Second
 // keeps the old 500 surface rather than writing through it and moving
 // a pending head backwards.
 //
-// reason names what the submission was waiting for, in words: "lease"
-// for the repository's Lease, "budget" for the tenant's concurrency
-// budget. It rides the log line, so an operator reading it can tell
-// which admission control held the review without parsing an object
-// name. The Lease's own name rides the log line beside it.
+// reason names what the submission was waiting for, in words:
+// waitReasonLease for the repository's Lease, waitReasonBudget for
+// the tenant's concurrency budget. It rides the log line, so an
+// operator reading it can tell which admission control held the
+// review without parsing an object name. The Lease's own name rides
+// the log line beside it.
 func (h *Handler) queueContendedSubmission(ctx context.Context, intent ReviewIntent, tenantID, reason string) (bool, error) {
 	// An explicit re-run is never queued: it names its own run and its
 	// identity is the prior run's, so parking it under a PR key would
@@ -161,9 +176,16 @@ func (h *Handler) queueContendedSubmission(ctx context.Context, intent ReviewInt
 
 // parkedRunCloser resolves the store the parked-run close writes
 // through. Production leaves the override nil.
+//
+// The nil store is checked BEFORE the interface is built: a typed
+// nil pointer in a non-nil interface passes the `closer == nil`
+// check at the call site, and the call then dereferences it.
 func (h *Handler) parkedRunCloser() parkedRunCloser {
 	if h.parkedRunCloserOverride != nil {
 		return h.parkedRunCloserOverride
+	}
+	if h.store == nil {
+		return nil
 	}
 	return h.store
 }
@@ -229,10 +251,11 @@ func (h *Handler) closePendingRunIfPendingErr(ctx context.Context, runID, reason
 // the retry; a pending row holds the slot, and a slot held by a row
 // whose Job will never exist is a slot the tenant never gets back.
 func (h *Handler) parkPendingRunIfPending(ctx context.Context, runID, reason string) bool {
-	if h.store == nil {
+	closer := h.parkedRunCloser()
+	if closer == nil {
 		return false
 	}
-	run, err := h.store.GetRun(ctx, runID)
+	run, err := closer.GetRun(ctx, runID)
 	if err != nil {
 		if !errors.Is(err, store.ErrUnknownRun) {
 			h.logger.Warn("queue: read run to park", "run", runID, "err", err)
@@ -242,7 +265,7 @@ func (h *Handler) parkPendingRunIfPending(ctx context.Context, runID, reason str
 	if run.Status != store.StatusPending {
 		return false
 	}
-	if _, err := h.store.UpdateRunStatus(ctx, runID, store.StatusParked, nil, nil, reason); err != nil {
+	if _, err := closer.UpdateRunStatus(ctx, runID, store.StatusParked, nil, nil, reason); err != nil {
 		if !errors.Is(err, store.ErrUnknownRun) {
 			h.logger.Warn("queue: park run", "run", runID, "err", err)
 		}
@@ -335,6 +358,12 @@ func (h *Handler) closeSupersededParkedRun(ctx context.Context, tenantID, owner,
 // reads as prompt inputs, and the default branch and the reviewed
 // author feed the stack plan. A drain that omitted them would review
 // the pull request with an empty prompt context.
+//
+// The title and the body are pinned by the drain's own test. The
+// default branch and the author are the stack plan's inputs, and the
+// stack plan's tests cover that leg: it only resolves when the
+// tenant's stack-plan flag is on, which the drain's test does not
+// turn on.
 //
 // The two drains used to build their arguments separately, and they
 // drifted: the tenant drain left all four empty, so every review it

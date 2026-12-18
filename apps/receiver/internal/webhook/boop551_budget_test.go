@@ -21,8 +21,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	batchv1 "k8s.io/api/batch/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	kubefake "k8s.io/client-go/kubernetes/fake"
 	ktesting "k8s.io/client-go/testing"
@@ -39,10 +37,11 @@ func TestBOOP551_TheBudgetComesFromTheTenantThenThePlan(t *testing.T) {
 	s := openTestStore(t)
 	seedTenant(t, s, "acme")
 
-	got, err := s.MaxConcurrentReviewsForTenant(ctx, "acme")
+	state, err := s.TenantQueueState(ctx, "acme")
 	if err != nil {
-		t.Fatalf("MaxConcurrentReviewsForTenant: %v", err)
+		t.Fatalf("TenantQueueState: %v", err)
 	}
+	got := state.Budget
 	if got != store.PlanSpecFor(store.PlanSolo).MaxConcurrentReviews {
 		t.Errorf("budget = %d, want the solo plan's %d", got, store.PlanSpecFor(store.PlanSolo).MaxConcurrentReviews)
 	}
@@ -53,12 +52,12 @@ func TestBOOP551_TheBudgetComesFromTheTenantThenThePlan(t *testing.T) {
 	if _, err := s.SetMaxConcurrentReviews(ctx, "acme", 7); err != nil {
 		t.Fatalf("SetMaxConcurrentReviews: %v", err)
 	}
-	got, err = s.MaxConcurrentReviewsForTenant(ctx, "acme")
+	state, err = s.TenantQueueState(ctx, "acme")
 	if err != nil {
-		t.Fatalf("MaxConcurrentReviewsForTenant: %v", err)
+		t.Fatalf("TenantQueueState: %v", err)
 	}
-	if got != 7 {
-		t.Errorf("budget after the override = %d, want 7", got)
+	if state.Budget != 7 {
+		t.Errorf("budget after the override = %d, want 7", state.Budget)
 	}
 }
 
@@ -68,12 +67,9 @@ func TestBOOP551_AnUnreadableTenantIsUnlimited(t *testing.T) {
 	ctx := context.Background()
 	s := openTestStore(t)
 
-	got, err := s.MaxConcurrentReviewsForTenant(ctx, "no-such-tenant")
+	_, err := s.TenantQueueState(ctx, "no-such-tenant")
 	if !errors.Is(err, store.ErrUnknownTenant) {
 		t.Errorf("err = %v, want ErrUnknownTenant", err)
-	}
-	if got != store.BudgetUnlimited {
-		t.Errorf("budget = %d, want the named unlimited value %d", got, store.BudgetUnlimited)
 	}
 }
 
@@ -123,12 +119,12 @@ func TestBOOP551_TheBudgetAdmitsUpToTheLimit(t *testing.T) {
 		t.Errorf("the refused run row exists: %v", err)
 	}
 	// The admitted rows hold the slots.
-	active, err := s.CountActiveRunsForTenant(ctx, "acme")
+	state, err := s.TenantQueueState(ctx, "acme")
 	if err != nil {
-		t.Fatalf("CountActiveRunsForTenant: %v", err)
+		t.Fatalf("TenantQueueState: %v", err)
 	}
-	if active != 2 {
-		t.Errorf("active runs = %d, want 2", active)
+	if state.Active != 2 {
+		t.Errorf("active runs = %d, want 2", state.Active)
 	}
 }
 
@@ -190,12 +186,12 @@ func TestBOOP551_ConcurrentSubmissionsAdmitExactlyOne(t *testing.T) {
 	}
 	// The slots the refusals did not take are still free for the
 	// tenant: exactly one row exists.
-	active, err := s.CountActiveRunsForTenant(ctx, "acme")
+	state, err := s.TenantQueueState(ctx, "acme")
 	if err != nil {
-		t.Fatalf("CountActiveRunsForTenant: %v", err)
+		t.Fatalf("TenantQueueState: %v", err)
 	}
-	if active != 1 {
-		t.Errorf("active runs = %d, want 1", active)
+	if state.Active != 1 {
+		t.Errorf("active runs = %d, want 1", state.Active)
 	}
 }
 
@@ -237,6 +233,10 @@ func TestBOOP551_TheBudgetCountsOnlyTheTenant(t *testing.T) {
 func TestBOOP551_ThePendingQueueIsTenantScoped(t *testing.T) {
 	ctx := context.Background()
 	s := openTestStore(t)
+	// The queue read is driven by the tenant, so both tenants have
+	// to exist for the read to answer.
+	seedTenant(t, s, "acme")
+	seedTenant(t, s, "other")
 
 	if err := s.UpsertPendingReview(ctx, store.PendingReview{
 		TenantID:       "acme",
@@ -250,19 +250,19 @@ func TestBOOP551_ThePendingQueueIsTenantScoped(t *testing.T) {
 		t.Fatalf("UpsertPendingReview: %v", err)
 	}
 
-	mine, err := s.ListPendingReviewsForTenant(ctx, "acme")
+	mine, err := s.TenantQueueState(ctx, "acme")
 	if err != nil {
-		t.Fatalf("ListPendingReviewsForTenant: %v", err)
+		t.Fatalf("TenantQueueState: %v", err)
 	}
-	if len(mine) != 1 || mine[0].PRNumber != 42 {
-		t.Fatalf("the tenant's queued reviews = %+v", mine)
+	if len(mine.Pending) != 1 || mine.Pending[0].PRNumber != 42 {
+		t.Fatalf("the tenant's queued reviews = %+v", mine.Pending)
 	}
-	other, err := s.ListPendingReviewsForTenant(ctx, "other")
+	other, err := s.TenantQueueState(ctx, "other")
 	if err != nil {
-		t.Fatalf("ListPendingReviewsForTenant: %v", err)
+		t.Fatalf("TenantQueueState: %v", err)
 	}
-	if len(other) != 0 {
-		t.Errorf("another tenant's queue is not empty: %+v", other)
+	if len(other.Pending) != 0 {
+		t.Errorf("another tenant's queue is not empty: %+v", other.Pending)
 	}
 
 	tenants, err := s.ListTenantIDsWithPendingReviews(ctx)
@@ -271,25 +271,6 @@ func TestBOOP551_ThePendingQueueIsTenantScoped(t *testing.T) {
 	}
 	if len(tenants) != 1 || tenants[0] != "acme" {
 		t.Errorf("the tenants with queued work = %+v, want [acme]", tenants)
-	}
-}
-
-// The reconciler wakes the tenant whose slot freed. The Job carries
-// its tenant in an annotation.
-func TestBOOP551_TheTenantDrainIsWokenByATerminalJob(t *testing.T) {
-	job := &batchv1.Job{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:        "boop-review-qubitquilt-boop-abc",
-			Annotations: map[string]string{"boop/tenant": "acme", "boop/owner": "qubitquilt", "boop/repo": "boop"},
-		},
-	}
-	tenant, ok := reviewTenantKey(job)
-	if !ok || tenant != "acme" {
-		t.Errorf("reviewTenantKey = %q, %v", tenant, ok)
-	}
-	empty := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: "x"}}
-	if _, ok := reviewTenantKey(empty); ok {
-		t.Errorf("a Job without a tenant annotation produced one")
 	}
 }
 
@@ -362,11 +343,11 @@ func TestBOOP551_AFailedJobCreationReleasesTheSlot(t *testing.T) {
 
 	// The slot is free: the tenant is not charged for a review that
 	// never started.
-	active, err := st.CountActiveRunsForTenant(ctx, "acme")
+	state, err := st.TenantQueueState(ctx, "acme")
 	if err != nil {
-		t.Fatalf("CountActiveRunsForTenant: %v", err)
+		t.Fatalf("TenantQueueState: %v", err)
 	}
-	if active != 0 {
-		t.Errorf("active runs = %d, want 0: the failed reservation still holds the tenant's slot", active)
+	if state.Active != 0 {
+		t.Errorf("active runs = %d, want 0: the failed reservation still holds the tenant's slot", state.Active)
 	}
 }
