@@ -17,6 +17,7 @@ import {
   readRepoFileText,
   resolveReviewAnchors,
 } from "./line_anchor.ts";
+import { ancestorAttributedIds } from "./stack_ownership.ts";
 import { scopeDepsFrom, scopeForRun, scopeRange } from "./diff_scope.ts";
 import {
   runNarrator as defaultRunNarrator,
@@ -474,7 +475,7 @@ async function anchorNarrateReview(
     state.failureReason = "narrate returned no Review";
     return null;
   }
-  const anchoredReview = await anchorReviewInlines(preAnchorReview, ctx, deps);
+  const anchoredReview = await anchorReviewInlines(preAnchorReview, ctx, deps, state.findings);
   state.review = anchoredReview.review;
   state.unanchoredInlineCount = anchoredReview.unanchored.length;
   // BOOP-356: the folded rows themselves, with the resolved
@@ -649,13 +650,25 @@ function partitionUnanchored(
     const tag = parseNarratorTag(c.narratorId);
     return tag != null && adjacentIds.has(tag);
   };
+  // #1366: ancestor-attributed findings are owned by the runner-owned
+  // "Findings in earlier stack PRs" section; do not duplicate them in
+  // Adjacent observations or Findings without a resolved anchor.
+  const ancestorIds = ancestorAttributedIds(state.findings);
+  const isAncestorAttributed = (c: { narratorId?: string }): boolean => {
+    if (ancestorIds.size === 0) return false;
+    const canonicalId = narratorTagToCanonicalId(c.narratorId, state.findings || []);
+    return Boolean(canonicalId && ancestorIds.has(canonicalId));
+  };
   const adjacentRouted = scopeUsable
     ? anchoredReview.unanchored.filter(
-        (c) => c.pathInDiff === false && !alreadyAdjacent(c),
+        (c) => c.pathInDiff === false && !alreadyAdjacent(c) && !isAncestorAttributed(c),
       )
     : [];
   const foldable = anchoredReview.unanchored.filter(
-    (c) => !(scopeUsable && c.pathInDiff === false) && !alreadyAdjacent(c),
+    (c) =>
+      !(scopeUsable && c.pathInDiff === false) &&
+      !alreadyAdjacent(c) &&
+      !isAncestorAttributed(c),
   );
   // BOOP-82: canonical findings the fold section renders. A foldable
   // comment's narrator tag names the finding whose row dropFindingsRows
@@ -980,13 +993,17 @@ function foldSnippetComments(
 // snippet (so legacy reviews pay nothing). A failed fetch yields an
 // empty diff list, which folds the snippet comments to the line-0
 // sentinel rather than posting lines outside the diff.
-async function anchorReviewInlines(
+export async function anchorReviewInlines(
   review: Review,
   ctx: Ctx,
   deps: Deps,
+  findings?: Finding[],
 ): Promise<{ review: Review; unanchored: FoldedInline[] }> {
   const comments = review.inlineComments || [];
-  if (!comments.some((c) => c && c.existingCode)) {
+  const findingList = findings || [];
+  const findingsById = new Map(findingList.map((f) => [f.id, f]));
+  const hasStackOrigin = findingList.some((f) => Boolean(f?.stackOrigin));
+  if (!comments.some((c) => c && c.existingCode) && !hasStackOrigin) {
     return { review, unanchored: [] };
   }
   const repoDir = deps.paths?.repoDir;
@@ -1018,10 +1035,16 @@ async function anchorReviewInlines(
     [];
   const readFile = (p: string): Promise<string | null> =>
     readRepoFileText(deps.fs, repoDir, p);
-  const { postable, folded } = await resolveReviewAnchors(comments, {
+  const candidates = comments.map((c) => {
+    const canonicalId = narratorTagToCanonicalId(c.narratorId, findingList);
+    const finding = canonicalId ? findingsById.get(canonicalId) : undefined;
+    return finding?.stackOrigin ? { ...c, stackOrigin: finding.stackOrigin } : c;
+  });
+  const { postable, folded } = await resolveReviewAnchors(candidates, {
     diffs,
     readFile,
     changedFiles: scope.changedFiles,
+    disallowLineGuess: Boolean(scope.stack),
   });
   deps.log("narrate", "resolved inline snippet anchors", {
     inspected: comments.length,

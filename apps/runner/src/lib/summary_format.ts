@@ -32,6 +32,7 @@ import {
 import { ALSO_FLAGGED_HEADING } from "./summary_reconcile.ts";
 import { parseAlsoFlaggedRow, parseFindingsRow } from "./table_row.ts";
 import { preExistingStampedIds } from "./preexisting.ts";
+import { ancestorAttributedIds } from "./stack_ownership.ts";
 import { stripLeadingChars, stripTrailingChars } from "./strings.ts";
 import type { Finding, Review, State } from "../types.ts";
 
@@ -280,8 +281,10 @@ export function signalBlockers(state: State): {
   excludeIds: ReadonlySet<string>;
   carried: Array<Pick<Finding, "path" | "line" | "title">>;
 } {
-  const excludeIds = preExistingStampedIds(state.findings);
-  const stamped = (state.findings || []).filter((f) => excludeIds.has(f.id));
+  const preExistingIds = preExistingStampedIds(state.findings);
+  const ancestorIds = ancestorAttributedIds(state.findings);
+  const excludeIds = new Set([...preExistingIds, ...ancestorIds]);
+  const stamped = (state.findings || []).filter((f) => preExistingIds.has(f.id));
   const carried = carriedBlockingFindings(state.priorFindings).filter(
     (c) => !stamped.some((f) => sameConcern(c, f)),
   );

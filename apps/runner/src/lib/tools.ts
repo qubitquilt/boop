@@ -1699,6 +1699,35 @@ export function buildAgentTools(
   const execFile = deps.execFile!;
   const fs = deps.fs!;
   const range = scopeRange(ctx as Partial<Ctx>, deps.diffRange);
+  const stackCumulativeRange = ctx?.scope?.stack?.cumulativeRange ?? null;
+  const selectedPrFiles =
+    pathScope ??
+    (Array.isArray(ctx?.scope?.changedFiles) && ctx.scope.changedFiles.length > 0
+      ? ctx.scope.changedFiles
+      : null);
+  const gitDiffInputSchema = stackCumulativeRange
+    ? z.object({
+        path: z
+          .string()
+          .optional()
+          .describe(
+            "Optional file path (relative to the repo root) to limit the diff to. Omit to see the whole range.",
+          ),
+        scope: z
+          .enum(["pr", "stack"])
+          .optional()
+          .describe(
+            'Optional diff scope: "pr" (default) shows this PR\'s anchoring diff; "stack" shows the cumulative stack diff (stackRoot...head) limited to this PR\'s already-selected files.',
+          ),
+      })
+    : z.object({
+        path: z
+          .string()
+          .optional()
+          .describe(
+            "Optional file path (relative to the repo root) to limit the diff to. Omit to see the whole range.",
+          ),
+      });
   const caps = capsForDeps(deps as { caps?: { runCommand?: Partial<RunCommandCaps>; readFile?: Partial<ReadFileCaps>; gitDiff?: Partial<GitDiffCaps>; codeSearch?: Partial<CodeSearchCaps> } });
   // BOOP-109: the graph tool is registered only when the repo
   // actually has an index. `buildAgentTools` is sync and the
@@ -1877,15 +1906,11 @@ export function buildAgentTools(
         "Run `git diff <range>` for a path (or the whole range) inside the PR. Read-only. Use this to verify a finding's line numbers against the actual post-diff state of the file." +
         (rangeScope
           ? " This pass is scoped to the changed line ranges it owns: the diff shows those ranges and nothing else, and a path outside them is refused."
+          : "") +
+        (stackCumulativeRange
+          ? ' Pass `scope: "stack"` to view the cumulative stack diff (`stackRoot...head`) for this PR\'s already-selected files only.'
           : ""),
-      inputSchema: z.object({
-        path: z
-          .string()
-          .optional()
-          .describe(
-            "Optional file path (relative to the repo root) to limit the diff to. Omit to see the whole range.",
-          ),
-      }),
+      inputSchema: gitDiffInputSchema,
       // BOOP-61: mirrors GIT_DIFF_TIMEOUT_MS at the SDK
       // layer. execFile already times out at
       // GIT_DIFF_TIMEOUT_MS; this is defense in depth so a
@@ -1895,11 +1920,12 @@ export function buildAgentTools(
       // reads (the model walks a wider file surface). 2
       // matches run_command's parallel ceiling.
       maxConcurrency: 2,
-      execute: async ({ path: p }: { path?: string }) => {
+      execute: async ({ path: p, scope: diffScope }: { path?: string; scope?: "pr" | "stack" }) => {
         if (deps.replay) {
+          const replayArgs = diffScope ? { path: p, scope: diffScope } : { path: p };
           const out = await deps.replay.tool<Awaited<ReturnType<typeof runGitDiff>>>(
             "git_diff",
-            { path: p },
+            replayArgs,
           );
           if (!out.error && !out.truncated && deps.readCoverage) {
             if (p) markPathRead(deps.readCoverage, p, repoDir);
@@ -1907,6 +1933,36 @@ export function buildAgentTools(
               for (const scoped of pathScope) markPathRead(deps.readCoverage, scoped, repoDir);
             } else markAllRead(deps.readCoverage);
           }
+          return out;
+        }
+        if (diffScope === "stack") {
+          if (!stackCumulativeRange) {
+            return {
+              diff: "",
+              truncated: false,
+              totalBytes: 0,
+              error: "no verified stack scope is available for this PR",
+              errorName: "no_stack_scope",
+            };
+          }
+          if (!selectedPrFiles || selectedPrFiles.length === 0) {
+            return {
+              diff: "",
+              truncated: false,
+              totalBytes: 0,
+              error: "no selected files available for cumulative stack diff",
+              errorName: "no_selected_files",
+            };
+          }
+          const out = await runGitDiff(
+            execFile,
+            repoDir,
+            stackCumulativeRange,
+            p,
+            caps.gitDiff,
+            selectedPrFiles,
+            null,
+          );
           return out;
         }
         if (!range) {

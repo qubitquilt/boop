@@ -58,8 +58,11 @@ import {
 import {
   appendCoverageSection,
   dropFindingsRows,
+  hasEarlierStackSection,
   narratorTagToCanonicalId,
+  renderEarlierStackSection,
 } from "./summary_reconcile.ts";
+import { ancestorAttributedFindings, ancestorAttributedIds } from "./stack_ownership.ts";
 import { renderCoverageReport } from "./reading_coverage.ts";
 import { parseFindingsRow } from "./table_row.ts";
 import { withStreamSink } from "./streams.ts";
@@ -614,7 +617,7 @@ function applyChunkCoverage(state: State): void {
 //   - a table row that does not resolve to a kept finding (the
 //     boop-210-5 patched-row shape) is left alone — the surgery only
 //     drops rows it can attribute, never a row it cannot.
-function applyPreExistingDemotion(state: State): void {
+function applyPreExistingDemotion(ctx: Ctx, state: State): void {
   const review = state.review;
   if (!review?.summary) return;
   const stamped = stampedWithIdFindings(state.findings);
@@ -653,8 +656,43 @@ function applyPreExistingDemotion(state: State): void {
       anchored: [],
     }).summary;
   }
-  const block = renderPreExistingSection(sectionFindings);
+  const block = renderPreExistingSection(sectionFindings, {
+    stackBase: Boolean(ctx.scope?.stack),
+  });
   if (block && !hasPreExistingSection(summary)) {
+    summary = `${summary.trimEnd()}\n\n${block}`;
+  }
+  if (summary !== review.summary) {
+    state.review = { ...review, summary };
+  }
+}
+
+// #1366: ensure the runner-owned "Findings in earlier stack PRs" section
+// survives placeholder summaries and the STE polisher (dedupe-guarded so
+// a section already rendered by reconcileSummary is not stacked).
+function applyEarlierStackSection(state: State): void {
+  const review = state.review;
+  if (!review?.summary) return;
+  const ancestorFindings = ancestorAttributedFindings(state.findings);
+  if (ancestorFindings.length === 0) return;
+  const ancestorIds = ancestorAttributedIds(state.findings);
+  const labels: string[] = [];
+  for (const line of review.summary.split("\n")) {
+    const row = parseFindingsRow(line);
+    if (!row) continue;
+    const label = `${row.idPrefix}${row.idNumber}`;
+    const canonical = narratorTagToCanonicalId(label, state.findings || []);
+    if (canonical && ancestorIds.has(canonical)) labels.push(label);
+  }
+  let summary = review.summary;
+  if (labels.length > 0) {
+    summary = dropFindingsRows(summary, {
+      unanchored: labels.map((narratorId) => ({ path: "", line: 0, body: "", narratorId })),
+      anchored: [],
+    }).summary;
+  }
+  const block = renderEarlierStackSection(ancestorFindings);
+  if (block && !hasEarlierStackSection(summary)) {
     summary = `${summary.trimEnd()}\n\n${block}`;
   }
   if (summary !== review.summary) {
@@ -794,7 +832,8 @@ export async function summaryStage(ctx: Ctx, deps: Deps, _overrides: Overrides, 
     consequence: "the presentation demotion skips it",
     findings: state.findings,
   });
-  applyPreExistingDemotion(state);
+  applyPreExistingDemotion(ctx, state);
+  applyEarlierStackSection(state);
   // The narrator's CONFIDENCE line is recorded for comparison only;
   // the posted badge and verdict come from the derived merge signal.
   const narratorConfidence = state.review.confidence;
@@ -924,6 +963,8 @@ export async function inlinesStage(ctx: Ctx, deps: Deps, _overrides: Overrides, 
   // that names no finding (untagged, legacy output) posts — doubt
   // keeps.
   const stampedIds = preExistingStampedIds(state.findings);
+  const ancestorIds = ancestorAttributedIds(state.findings);
+  const withheldIds = new Set([...stampedIds, ...ancestorIds]);
   // The id requirement's visibility half (PR #835 review sf-idless): a
   // stamped finding without an id posts its inline (the fail-open
   // answer, decided deliberate in round 4 — the runner's own code
@@ -935,14 +976,14 @@ export async function inlinesStage(ctx: Ctx, deps: Deps, _overrides: Overrides, 
     consequence: "its inline posts (fail open)",
     findings: state.findings,
   });
-  const postable = stampedIds.size
+  const postable = withheldIds.size
     ? inlineComments.filter((c) => {
         const canonical = narratorTagToCanonicalId(c.narratorId, state.findings || []);
-        return !(canonical && stampedIds.has(canonical));
+        return !(canonical && withheldIds.has(canonical));
       })
     : inlineComments;
   if (postable.length < inlineComments.length) {
-    deps.log("inlines", "pre-existing findings' inlines not posted (summary note only)", {
+    deps.log("inlines", "pre-existing or ancestor-stack findings' inlines not posted (summary note only)", {
       withheld: inlineComments.length - postable.length,
     });
   }

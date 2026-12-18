@@ -142,14 +142,14 @@ export function killFilter(findings: Finding[]): KillFilterResult {
       // No id = not even worth logging; silently drop.
       continue;
     }
-    // BOOP-360 / ADR-RETRO-C-04: the no-anchor rule gains exactly one
-    // exemption — a verified non-issue, whose anchor is the file it
-    // verifies (or nothing at all, when it verifies a whole-run
-    // property). It is never promoted to Findings, and the word-count
-    // rule below still applies to it: a stub body is noise whatever
-    // kind it claims.
+    // BOOP-360 / ADR-RETRO-C-04: the no-anchor rule gains an exemption
+    // for a verified non-issue, whose anchor is the file it verifies.
+    // #1366: a finding positively attributed to an earlier stack PR also
+    // survives without an inline anchor — it renders in the runner-owned
+    // "Findings in earlier stack PRs" summary section and posts no
+    // inline comment.
     const unanchored = !f.path || !Number.isInteger(f.line);
-    if (unanchored && f.kind !== "non-issue") {
+    if (unanchored && f.kind !== "non-issue" && f.stackOrigin?.kind !== "ancestor") {
       rejected.push(tagRejected(f, "no path:line", "kill_filter.no_anchor"));
       continue;
     }

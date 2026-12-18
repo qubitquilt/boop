@@ -120,7 +120,14 @@ behavior, and both derive from the same facts:
   non-issue) never counts, whatever severity it carries. A Blocking
   finding from a previous review still counts while the current head
   leaves it open. A finding the pre-existing gate labeled as a note
-  does not count; the note stays visible in the body.
+  (labeled `unchanged at the base commit` on standalone PRs, or
+  `unchanged before this stack` when a verified stack base is used)
+  does not count; the note stays visible in the body. On stacked pull
+  requests, findings positively attributed to lines introduced by an
+  earlier PR in the stack render in the runner-owned **Findings in
+  earlier stack PRs** section naming the owning ancestor PR (`#N`),
+  post no inline comment on the current PR, and do not count against
+  the current PR's merge signal.
 - **Coverage.** The run covered the change → **High** and **Approved**
   (when nothing is blocking). The run covered it in part (an expert or
   chunk failed but substantive findings came back, classification
