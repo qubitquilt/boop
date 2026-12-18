@@ -278,6 +278,15 @@ func TestBOOPQueue_AdmittedRunFlipsToRunning(t *testing.T) {
 // needs, for every PR in heads, through the real GitHub client stack.
 func queueGHManager(t *testing.T, heads map[int]string) *boopgithub.Manager {
 	t.Helper()
+	return queueGHManagerWith(t, heads, nil)
+}
+
+// queueGHManagerWith adds the pull requests whose read FAILS for a
+// reason that is not "the pull request is gone": a server error. The
+// drain must keep such a row, because the read says nothing about
+// the pull request.
+func queueGHManagerWith(t *testing.T, heads map[int]string, failing map[int]bool) *boopgithub.Manager {
+	t.Helper()
 	rt := &recordingRoundTripper{}
 	rt.handler = func(req *http.Request) (*http.Response, error) {
 		switch {
@@ -291,6 +300,9 @@ func queueGHManager(t *testing.T, heads map[int]string) *boopgithub.Manager {
 			var number int
 			if _, err := fmt.Sscanf(req.URL.Path[strings.LastIndex(req.URL.Path, "/pulls/"):], "/pulls/%d", &number); err != nil {
 				return jsonResp(404, `{"message":"not found"}`), nil
+			}
+			if failing[number] {
+				return jsonResp(500, `{"message":"server error"}`), nil
 			}
 			sha, ok := heads[number]
 			if !ok {

@@ -29,17 +29,24 @@ import (
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
 
-// The two words the log line's waiting_on field carries.
+// waitReason names the admission control that held a review.
 //
 // The vocabulary is two words on purpose: an operator greps
 // `waiting_on=lease` and `waiting_on=budget` to see which admission
 // control held a review. The Lease's own name rides beside the word
 // rather than in place of it.
+//
+// The TYPE is what makes the vocabulary enforced: the parameter is a
+// waitReason, so a call site that passes a plain string does not
+// compile. The vocabulary had already drifted once, when the lease
+// site passed the Lease's object name where the word was promised.
+type waitReason string
+
 const (
 	// waitReasonLease names the repository's Lease.
-	waitReasonLease = "lease"
+	waitReasonLease waitReason = "lease"
 	// waitReasonBudget names the tenant's concurrency budget.
-	waitReasonBudget = "budget"
+	waitReasonBudget waitReason = "budget"
 )
 
 // queueParkTimeout is the budget for the durable park write: the
@@ -79,9 +86,8 @@ const queueHeadFetchTimeout = 3 * time.Second
 // covers the reads around it.
 //
 // Five seconds is long enough for a healthy drain to start its one
-// review. It is NOT what keeps the drain off the tick: six tenants
-// at five seconds each is the whole thirty second tick. The tick's
-// own budget (queueTickDrainBudget) is what bounds the loop.
+// review. The tick's own budget (queueTickDrainBudget) is what
+// keeps the drain off the tick.
 const queueTenantDrainBudget = 5 * time.Second
 
 // queueTickDrainBudget bounds the tenant drain for ONE reconciler
@@ -110,7 +116,7 @@ const queueTickDrainBudget = 20 * time.Second
 // operator reading it can tell which admission control held the
 // review without parsing an object name. The Lease's own name rides
 // the log line beside it.
-func (h *Handler) queueContendedSubmission(ctx context.Context, intent ReviewIntent, tenantID, reason string) (bool, error) {
+func (h *Handler) queueContendedSubmission(ctx context.Context, intent ReviewIntent, reason waitReason) (bool, error) {
 	// An explicit re-run is never queued: it names its own run and its
 	// identity is the prior run's, so parking it under a PR key would
 	// lose the lineage.
@@ -149,7 +155,7 @@ func (h *Handler) queueContendedSubmission(ctx context.Context, intent ReviewInt
 		}
 	}
 	if err := h.store.UpsertPendingReview(parkCtx, store.PendingReview{
-		TenantID:       tenantID,
+		TenantID:       intent.TenantID,
 		Owner:          intent.Owner,
 		Repo:           intent.Repo,
 		PRNumber:       intent.PRNumber,
@@ -424,13 +430,16 @@ func (h *Handler) drainQueuedReviewForTenant(ctx context.Context, tenantID strin
 	if len(state.Pending) == 0 {
 		return
 	}
-	if state.Budget == store.BudgetUnlimited {
-		// No limit: nothing is waiting for a slot.
-		return
-	}
 	pending := state.Pending
 	active := state.Active
 	budget := state.Budget
+	// A tenant with no limit still has a queue to walk. A row parked
+	// under a finite limit stays queued after the column is raised to
+	// unlimited, and nothing else revisits a queued row whose
+	// coordinate is gone: the acknowledged review would be never
+	// started and never cleaned. The walk starts one review, exactly
+	// as it does under a limit.
+	unlimited := budget == store.BudgetUnlimited
 	// The tenant's drain gets its own budget. The walk below can
 	// make several remote reads - one per head it cannot read -
 	// and they are serial. Without a budget, a tenant with a queue
@@ -440,7 +449,7 @@ func (h *Handler) drainQueuedReviewForTenant(ctx context.Context, tenantID strin
 	drainCtx, cancelDrain := context.WithTimeout(ctx, drainBudget)
 	defer cancelDrain()
 	for _, p := range pending {
-		if active >= budget {
+		if !unlimited && active >= budget {
 			return
 		}
 		if drainCtx.Err() != nil {
@@ -459,13 +468,32 @@ func (h *Handler) drainQueuedReviewForTenant(ctx context.Context, tenantID strin
 		current, err := client.FetchPullRequest(fetchCtx, p.Owner, p.Repo, p.PRNumber)
 		cancel()
 		if err != nil || current == nil || current.HeadSHA == "" {
+			if github.IsNotFound(err) {
+				// The pull request is gone: GitHub answered
+				// 404, so it is no longer visible to this
+				// installation and it can never be reviewed. The
+				// row is dropped.
+				//
+				// A row that stayed would sit at the front of
+				// the queue for ever: the walk skips it, but it
+				// is re-read every tick, and a growing dead
+				// prefix spends the tenant's drain budget before
+				// the walk reaches the live rows behind it.
+				h.logger.Warn("queue: the pull request is gone; dropping the queued head",
+					"owner", p.Owner, "repo", p.Repo, "pr", p.PRNumber)
+				if delErr := h.store.DeletePendingReview(ctx, p.Owner, p.Repo, p.PRNumber, p.HeadSHA); delErr != nil {
+					h.logger.Warn("queue: drop the queued head of a deleted pull request",
+						"owner", p.Owner, "repo", p.Repo, "pr", p.PRNumber, "err", delErr)
+				}
+				continue
+			}
 			// Fail closed: a stale head is worse than a late
 			// review. The row survives for the next release or tick
 			// — and the walk CONTINUES to the next queued pull
-			// request, because a head that can never be read
-			// (a deleted pull request, a revoked installation)
-			// would otherwise sit at the front of the queue and
-			// starve every pull request behind it, forever.
+			// request, because a head that cannot be read now (a
+			// network failure, a rate limit) would otherwise sit
+			// at the front of the queue and starve every pull
+			// request behind it, forever.
 			h.logger.Warn("queue: current-head read failed; keeping queued head",
 				"owner", p.Owner, "repo", p.Repo, "pr", p.PRNumber, "err", err)
 			continue
@@ -562,8 +590,28 @@ func (h *Handler) drainQueuedReviewForRepo(ctx context.Context, job *batchv1.Job
 		current, err := client.FetchPullRequest(fetchCtx, owner, repo, p.PRNumber)
 		cancel()
 		if err != nil || current == nil || current.HeadSHA == "" {
+			if github.IsNotFound(err) {
+				// The pull request is gone, the same reading the
+				// tenant drain takes: it can never be reviewed, so
+				// its row is dropped rather than left to spend the
+				// queue's budget on every tick.
+				h.logger.Warn("queue: the pull request is gone; dropping the queued head",
+					"owner", owner, "repo", repo, "pr", p.PRNumber)
+				if delErr := h.store.DeletePendingReview(ctx, owner, repo, p.PRNumber, p.HeadSHA); delErr != nil {
+					h.logger.Warn("queue: drop the queued head of a deleted pull request",
+						"owner", owner, "repo", repo, "pr", p.PRNumber, "err", delErr)
+				}
+				continue
+			}
 			// Fail closed: a stale head is worse than a late
 			// review. The row survives for the next release or tick.
+			//
+			// Unlike the tenant drain, this walk STOPS here rather
+			// than moving on: the shared mode's queue is one
+			// repository's, and the per-repo Lease that will free it
+			// is the next drain's business. The tenant drain's queue
+			// is a tenant's, so a head that cannot be read must not
+			// sit at the front of it.
 			h.logger.Warn("queue: current-head read failed; keeping queued head",
 				"owner", owner, "repo", repo, "pr", p.PRNumber, "err", err)
 			return

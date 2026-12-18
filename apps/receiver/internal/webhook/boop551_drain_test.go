@@ -56,11 +56,18 @@ func (c faultingCloser) UpdateRunStatus(ctx context.Context, id string, status s
 // shared-mode queue fixtures, plus the isolated mode.
 func tenantQueueHandler(t *testing.T, heads map[int]string) *Handler {
 	t.Helper()
+	return tenantQueueHandlerWith(t, heads, nil)
+}
+
+// tenantQueueHandlerWith adds the pull requests whose read fails for
+// a reason that is not "the pull request is gone".
+func tenantQueueHandlerWith(t *testing.T, heads map[int]string, failing map[int]bool) *Handler {
+	t.Helper()
 	h := newTestHandlerWithStoreAndKube(t)
 	h.cfg.JobImage = "ghcr.io/qubitquilt/boop-runner:dev"
 	h.cfg.RepoMode = RepoModeIsolated
 	seedQueueTenant(t, h)
-	h.ghClient = queueGHManager(t, heads)
+	h.ghClient = queueGHManagerWith(t, heads, failing)
 	return h
 }
 
@@ -340,10 +347,14 @@ func TestBOOP551_TheTenantDrainRespectsTheBudget(t *testing.T) {
 // A queued head that cannot be read does not starve the queue behind
 // it, and it does not cost the tick either: the drain skips it and
 // moves on, within the tenant's budget.
+//
+// A read that FAILS for a reason that says nothing about the pull
+// request - a server error - keeps its row: the review is not lost,
+// and a later tick reads it again.
 func TestBOOP551_TheTenantDrainSkipsAHeadItCannotRead(t *testing.T) {
 	ctx := context.Background()
-	// PR 8 has no head in the fake GitHub, so its read fails.
-	h := tenantQueueHandler(t, map[int]string{9: queueSHA9})
+	// PR 8's read fails with a server error.
+	h := tenantQueueHandlerWith(t, map[int]string{9: queueSHA9}, map[int]bool{8: true})
 	seedQueuedPR(t, h, 8, queueSHA8)
 	time.Sleep(time.Millisecond)
 	seedQueuedPR(t, h, 9, queueSHA9)
@@ -360,9 +371,71 @@ func TestBOOP551_TheTenantDrainSkipsAHeadItCannotRead(t *testing.T) {
 	if want := queueJobName(9, queueSHA9); jobs.Items[0].Name != want {
 		t.Errorf("job = %q, want %q", jobs.Items[0].Name, want)
 	}
-	// The unreadable row survives: the review is not lost.
+	// The row survives: the read says nothing about the pull
+	// request, so the review is not lost.
 	if _, err := h.store.GetPendingReview(ctx, "acme", "boop", 8); err != nil {
 		t.Errorf("the unreadable row must survive for a later tick: %v", err)
+	}
+}
+
+// A pull request GitHub answers 404 for is GONE: it is no longer
+// visible to the installation and can never be reviewed, so its row
+// is dropped.
+//
+// A row that stayed would sit at the front of the queue for ever: the
+// walk skips it, but it is re-read every tick, and a growing dead
+// prefix spends the tenant's drain budget before the walk reaches the
+// live rows behind it.
+func TestBOOP551_TheTenantDrainDropsAGonePullRequest(t *testing.T) {
+	ctx := context.Background()
+	// PR 8 has no head in the fake GitHub, so its read answers 404.
+	h := tenantQueueHandler(t, map[int]string{9: queueSHA9})
+	seedQueuedPR(t, h, 8, queueSHA8)
+	time.Sleep(time.Millisecond)
+	seedQueuedPR(t, h, 9, queueSHA9)
+
+	h.drainQueuedReviewForTenant(ctx, "acme", map[string]bool{}, queueTenantDrainBudget)
+
+	jobs, err := h.kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("list jobs: %v", err)
+	}
+	if len(jobs.Items) != 1 {
+		t.Fatalf("jobs = %d, want 1: the gone pull request must not starve the queue", len(jobs.Items))
+	}
+	if want := queueJobName(9, queueSHA9); jobs.Items[0].Name != want {
+		t.Errorf("job = %q, want %q", jobs.Items[0].Name, want)
+	}
+	// The gone pull request's row is dropped: it can never be
+	// reviewed, and a dead row spends the tenant's drain budget
+	// every tick.
+	if _, err := h.store.GetPendingReview(ctx, "acme", "boop", 8); !errors.Is(err, store.ErrUnknownPendingReview) {
+		t.Errorf("the gone pull request's row survived: %v", err)
+	}
+}
+
+// A tenant with NO limit still walks its queue.
+//
+// A row parked under a finite limit stays queued after the column is
+// raised to unlimited, and nothing else revisits a queued row whose
+// coordinate is gone: the acknowledged review would be never started
+// and never cleaned.
+func TestBOOP551_TheTenantDrainWalksAnUnlimitedTenantsQueue(t *testing.T) {
+	ctx := context.Background()
+	h := tenantQueueHandler(t, map[int]string{8: queueSHA8})
+	seedQueuedPR(t, h, 8, queueSHA8)
+	if _, err := h.store.SetMaxConcurrentReviews(ctx, "acme", store.BudgetUnlimited); err != nil {
+		t.Fatalf("SetMaxConcurrentReviews: %v", err)
+	}
+
+	h.drainQueuedReviewForTenant(ctx, "acme", map[string]bool{}, queueTenantDrainBudget)
+
+	jobs, err := h.kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("list jobs: %v", err)
+	}
+	if len(jobs.Items) != 1 {
+		t.Fatalf("jobs = %d, want 1: an unlimited tenant's queue still has to drain", len(jobs.Items))
 	}
 }
 

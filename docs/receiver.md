@@ -449,12 +449,26 @@ The skipping has a cost, because those reads are remote and serial:
 a queue of unreadable heads would cost one read per head per tick.
 So the reads are bounded three times over. One head read gets three
 seconds, one tenant's whole drain gets five, and the drain as a
-whole gets twenty — a fifth of the reconciler's thirty second tick,
-so the tenants share a budget the rest of the tick never has to
-share. The walk stops when the tenant's budget is spent, so a tenant
-with a queue of dead heads cannot spend the reconciler's tick — which
-every other tenant's drain shares — and every later tenant's drain
-still runs against a live context.
+whole gets twenty of the reconciler's thirty second tick. The walk
+stops when the tenant's budget is spent, so a tenant with a queue of
+dead heads cannot spend the reconciler's tick — which every other
+tenant's drain shares — and every later tenant's drain still runs
+against a live context.
+
+A head GitHub answers 404 for is gone: the pull request is no longer
+visible to the installation and can never be reviewed, so its queued
+row is dropped. A row that stayed would sit at the front of the queue
+for ever — the walk skips it, but it is re-read every tick, and a
+growing dead prefix spends the tenant's drain budget before the walk
+reaches the live rows behind it. A read that fails any other way (a
+network failure, a rate limit) says nothing about the pull request,
+so its row survives for the next tick.
+
+A tenant with no limit still has a queue to walk. A row parked under
+a finite limit stays queued after the column is raised to unlimited,
+and nothing else revisits a queued row whose coordinate is gone, so
+the drain starts one review from it — exactly as it does under a
+limit.
 
 The budget bounds the drain's remote work, not its submission: a
 submission is a row write and a Job create, and abandoning one half
