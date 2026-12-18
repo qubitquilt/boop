@@ -440,6 +440,19 @@ export async function preExistingGateSubStage(
         errlog: deps.errlog,
       });
       updatedFindings = owned.findings;
+      deps.log("stack-ownership", "applied stack ownership attribution", {
+        ran: true,
+        attributedToAncestor: owned.attributedToAncestor,
+        unknownOwner: owned.unknownOwner,
+        selfCheckMismatches: owned.selfCheckMismatches.length,
+      });
+    } else {
+      deps.log("stack-ownership", "skipped stack ownership attribution", {
+        ran: false,
+        reason: scope.stack
+          ? "missing PR head SHA"
+          : (scope.stackUnverifiedReason ?? "no verified stack scope"),
+      });
     }
     state.findings = updatedFindings;
     record(true, result.checked, result.demoted.length);

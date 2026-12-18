@@ -39,7 +39,8 @@ import {
 } from "./summary_reconcile.ts";
 import { preExistingGateSubStage } from "./workflow_findings_stages.ts";
 import { inlinesStage, summaryStage } from "./workflow_macro_stages.ts";
-import type { Ctx, Deps, ExecFileLike, Finding, State } from "../types.ts";
+import { anchorReviewInlines } from "./workflow_narrate_stages.ts";
+import type { Ctx, Deps, ExecFileLike, Finding, OctokitLike, Review, State } from "../types.ts";
 
 const execFileAsync = promisify(execFileCb);
 
@@ -268,6 +269,269 @@ describe("diff_scope additive StackScope (#1366)", () => {
       assert.match(scopeNoClient.stackUnverifiedReason ?? "", /GitHub API client/);
     } finally {
       await repo.cleanup();
+    }
+  });
+
+  it("enforces head-moved and truncation guards via fake octokit (F3)", async () => {
+    const repo = await createTwoPrStackRepo();
+    try {
+      const ctx = makeStackCtx({ pr1Sha: repo.pr1Sha, pr2Sha: repo.pr2Sha });
+
+      // 1. Head moved on ancestor PR #101 -> stack: null, anchoring scope still succeeds.
+      const headMovedOctokit = {
+        rest: {
+          pulls: {
+            get: async ({ pull_number }: { pull_number: number }) => ({
+              data: {
+                head: {
+                  sha: pull_number === 101 ? "f".repeat(40) : repo.pr2Sha,
+                },
+              },
+            }),
+            listFiles: async ({ pull_number }: { pull_number: number }) => ({
+              data:
+                pull_number === 102
+                  ? [{ filename: "src/shared.ts" }]
+                  : [{ filename: "src/shared.ts" }, { filename: "src/anc.ts" }],
+            }),
+          },
+        },
+      } as unknown as OctokitLike;
+
+      const scopeMoved = await resolveDiffScope(ctx, {
+        execFile: realExecFile,
+        repoDir: repo.dir,
+        octokit: headMovedOctokit,
+      });
+      assert.deepEqual(scopeMoved.changedFiles, ["src/shared.ts"]);
+      assert.equal(scopeMoved.crossChecked, true);
+      assert.equal(scopeMoved.stack, null);
+      assert.match(scopeMoved.stackUnverifiedReason ?? "", /head moved/);
+
+      // 2. Truncated file list (>= 3000 files) on ancestor PR #101 -> stack: null.
+      const truncatedOctokit = {
+        rest: {
+          pulls: {
+            get: async ({ pull_number }: { pull_number: number }) => ({
+              data: {
+                head: {
+                  sha: pull_number === 101 ? repo.pr1Sha : repo.pr2Sha,
+                },
+              },
+            }),
+            listFiles: async ({
+              pull_number,
+              page = 1,
+            }: {
+              pull_number: number;
+              page?: number;
+            }) => {
+              if (pull_number === 102) {
+                return { data: [{ filename: "src/shared.ts" }] };
+              }
+              const batch = Array.from({ length: 100 }, (_, i) => ({
+                filename:
+                  page === 1 && i === 0
+                    ? "src/shared.ts"
+                    : page === 1 && i === 1
+                      ? "src/anc.ts"
+                      : `src/gen-${page}-${i}.ts`,
+              }));
+              return { data: batch };
+            },
+          },
+        },
+      } as unknown as OctokitLike;
+
+      const scopeTruncated = await resolveDiffScope(ctx, {
+        execFile: realExecFile,
+        repoDir: repo.dir,
+        octokit: truncatedOctokit,
+      });
+      assert.deepEqual(scopeTruncated.changedFiles, ["src/shared.ts"]);
+      assert.equal(scopeTruncated.crossChecked, true);
+      assert.equal(scopeTruncated.stack, null);
+      assert.match(scopeTruncated.stackUnverifiedReason ?? "", /truncated/);
+
+      // 3. Matching head + complete file list via octokit -> verified StackScope.
+      const okOctokit = {
+        rest: {
+          pulls: {
+            get: async ({ pull_number }: { pull_number: number }) => ({
+              data: {
+                head: {
+                  sha: pull_number === 101 ? repo.pr1Sha : repo.pr2Sha,
+                },
+              },
+            }),
+            listFiles: async ({ pull_number }: { pull_number: number }) => ({
+              data:
+                pull_number === 102
+                  ? [{ filename: "src/shared.ts" }]
+                  : [{ filename: "src/shared.ts" }, { filename: "src/anc.ts" }],
+            }),
+          },
+        },
+      } as unknown as OctokitLike;
+
+      const scopeOk = await resolveDiffScope(ctx, {
+        execFile: realExecFile,
+        repoDir: repo.dir,
+        octokit: okOctokit,
+      });
+      assert.ok(scopeOk.stack);
+      assert.equal(scopeOk.stack.members.length, 1);
+      assert.equal(scopeOk.stack.members[0]!.crossChecked, true);
+    } finally {
+      await repo.cleanup();
+    }
+  });
+
+  it("maps multi-member commits and preserves first-wins attribution across a 3-PR (2-ancestor) stack (F3)", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "boop-stack-3pr-"));
+    try {
+      await git(dir, "init", "-b", "main");
+      await mkdir(path.join(dir, "src"), { recursive: true });
+      await writeFile(
+        path.join(dir, "src/chain.ts"),
+        "export const baseLine = 1;\n",
+        "utf8",
+      );
+      await git(dir, "add", ".");
+      await git(dir, "commit", "-m", "main: base");
+      const mainSha = await git(dir, "rev-parse", "HEAD");
+
+      await git(dir, "checkout", "-b", "feat/pr1");
+      await writeFile(
+        path.join(dir, "src/chain.ts"),
+        [
+          "export const baseLine = 1;",
+          "export const pr1Line = 101;",
+          "",
+        ].join("\n"),
+        "utf8",
+      );
+      await git(dir, "add", ".");
+      await git(dir, "commit", "-m", "pr1: add pr1Line");
+      const pr1Sha = await git(dir, "rev-parse", "HEAD");
+
+      await git(dir, "checkout", "-b", "feat/pr2");
+      await writeFile(
+        path.join(dir, "src/chain.ts"),
+        [
+          "export const baseLine = 1;",
+          "export const pr1Line = 101;",
+          "export const pr2Line = 102;",
+          "",
+        ].join("\n"),
+        "utf8",
+      );
+      await git(dir, "add", ".");
+      await git(dir, "commit", "-m", "pr2: add pr2Line");
+      const pr2Sha = await git(dir, "rev-parse", "HEAD");
+
+      await git(dir, "checkout", "-b", "feat/pr3");
+      await writeFile(
+        path.join(dir, "src/chain.ts"),
+        [
+          "export const baseLine = 1;",
+          "export const pr1Line = 101;",
+          "export const pr2Line = 102;",
+          "export const pr3Line = 103;",
+          "",
+        ].join("\n"),
+        "utf8",
+      );
+      await git(dir, "add", ".");
+      await git(dir, "commit", "-m", "pr3: add pr3Line");
+      const pr3Sha = await git(dir, "rev-parse", "HEAD");
+
+      const ctx = {
+        prOwner: "acme",
+        prRepo: "widgets",
+        prNumber: 103,
+        prBaseRef: "feat/pr2",
+        prHeadSha: pr3Sha,
+        stackPlan: {
+          status: "resolved",
+          rungs: [
+            { number: 101, head_ref: "feat/pr1", head_sha: pr1Sha, base_ref: "main" },
+            { number: 102, head_ref: "feat/pr2", head_sha: pr2Sha, base_ref: "feat/pr1" },
+          ],
+          bottom: { number: 101, title: "PR 1", body: "Bottom PR" },
+        },
+      } as unknown as Ctx;
+
+      const scope = await resolveDiffScope(ctx, {
+        execFile: realExecFile,
+        repoDir: dir,
+        listPrFiles: async () => ["src/chain.ts"],
+        listStackMemberFiles: async () => ["src/chain.ts"],
+      });
+
+      assert.ok(scope.stack);
+      assert.equal(scope.stack.baseCommit, mainSha);
+      assert.equal(scope.stack.members.length, 2);
+      assert.equal(scope.stack.members[0]!.prNumber, 101);
+      assert.equal(scope.stack.members[1]!.prNumber, 102);
+
+      // Force overlapping commit ranges by setting member 2's baseCommit back to mainSha
+      // to pin first-wins (bottom-to-top) attribution when both ranges contain pr1Sha.
+      const overlappingScope: DiffScope = {
+        ...scope,
+        stack: {
+          ...scope.stack,
+          members: [
+            scope.stack.members[0]!,
+            { ...scope.stack.members[1]!, baseCommit: mainSha },
+          ],
+        },
+      };
+
+      const owned = await attributeStackOwnership(
+        [
+          {
+            id: "F-pr1",
+            expert: "correctness",
+            severity: "blocking",
+            title: "PR1 line",
+            body: "Defect on line introduced by PR #101.",
+            path: "src/chain.ts",
+            line: 2,
+          },
+          {
+            id: "F-pr2",
+            expert: "correctness",
+            severity: "follow-up",
+            title: "PR2 line",
+            body: "Defect on line introduced by PR #102.",
+            path: "src/chain.ts",
+            line: 3,
+          },
+          {
+            id: "F-pr3",
+            expert: "correctness",
+            severity: "optional",
+            title: "PR3 line",
+            body: "Defect on line introduced by current PR #103.",
+            path: "src/chain.ts",
+            line: 4,
+          },
+        ],
+        {
+          scope: overlappingScope,
+          headSha: pr3Sha,
+          repoDir: dir,
+          execFile: realExecFile,
+        },
+      );
+
+      assert.equal(owned.attributedToAncestor, 2);
+      assert.equal(owned.findings.find((f) => f.id === "F-pr1")?.stackOrigin?.prNumber, 101);
+      assert.equal(owned.findings.find((f) => f.id === "F-pr2")?.stackOrigin?.prNumber, 102);
+      assert.equal(owned.findings.find((f) => f.id === "F-pr3")?.stackOrigin, undefined);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
     }
   });
 });
@@ -594,6 +858,115 @@ describe("validator, kill-filter, and line_anchor under stack ownership (#1366)"
     assert.equal(folded.length, 1);
     assert.equal(folded[0]!.lineGuessed, false);
   });
+
+  it("threads stackOrigin and disallowLineGuess through anchorReviewInlines including snippetless unknown-owner early return (F2)", async () => {
+    const repo = await createTwoPrStackRepo();
+    try {
+      const ctx = makeStackCtx({ pr1Sha: repo.pr1Sha, pr2Sha: repo.pr2Sha });
+      const scope = await resolveDiffScope(ctx, {
+        execFile: realExecFile,
+        repoDir: repo.dir,
+        listPrFiles: async () => ["src/shared.ts"],
+        listStackMemberFiles: async () => ["src/shared.ts", "src/anc.ts"],
+      });
+      ctx.scope = scope;
+
+      const findings: Finding[] = [
+        {
+          id: "B-1",
+          expert: "correctness",
+          severity: "blocking",
+          title: "Ancestor bug",
+          body: "Introduced in PR #101.",
+          path: "src/shared.ts",
+          line: 6,
+          stackOrigin: { kind: "ancestor", prNumber: 101 },
+        },
+        {
+          id: "F-1",
+          expert: "correctness",
+          severity: "follow-up",
+          title: "Unknown owner bug without snippet",
+          body: "Line outside anchoring diff with unknown owner.",
+          path: "src/shared.ts",
+          line: 2,
+          stackOrigin: { kind: "unknown", reason: "commit outside verified ancestor member ranges" },
+        },
+        {
+          id: "F-2",
+          expert: "correctness",
+          severity: "follow-up",
+          title: "Own PR bug",
+          body: "Bug in topPrHelper.",
+          path: "src/shared.ts",
+          line: 10,
+        },
+        {
+          id: "O-1",
+          expert: "correctness",
+          severity: "optional",
+          title: "Unmatched snippet under stack",
+          body: "Snippet does not match this PR's hunk.",
+          path: "src/shared.ts",
+          line: 10,
+        },
+      ];
+
+      const review: Review = {
+        summary: "## TL;DR\n\nTest.",
+        confidence: "medium",
+        inlineComments: [
+          {
+            path: "src/shared.ts",
+            line: 6,
+            body: "Ancestor inline",
+            narratorId: "B1",
+            existingCode: "const trimmed = input.trim();",
+          },
+          {
+            // Snippetless unknown-owner comment: must hit dedicated early return and fold.
+            path: "src/shared.ts",
+            line: 2,
+            body: "Unknown owner inline without snippet",
+            narratorId: "F1",
+          },
+          {
+            path: "src/shared.ts",
+            line: 10,
+            body: "Own PR inline",
+            narratorId: "F2",
+            existingCode: "const safeCount = Math.max(0, count);",
+          },
+          {
+            path: "src/shared.ts",
+            line: 10,
+            body: "Unmatched snippet must not guess under stack",
+            narratorId: "O1",
+            existingCode: "const definitelyNotInHunk = true;",
+          },
+        ],
+      };
+
+      const deps = {
+        execFile: realExecFile,
+        fs: { readFile, stat },
+        paths: { repoDir: repo.dir },
+        log: () => {},
+        errlog: () => {},
+      } as unknown as Deps;
+
+      const anchored = await anchorReviewInlines(review, ctx, deps, findings);
+
+      assert.equal(anchored.review.inlineComments.length, 1);
+      assert.equal(anchored.review.inlineComments[0]!.narratorId, "F2");
+      assert.equal(anchored.review.inlineComments[0]!.line, 10);
+
+      const foldedIds = anchored.unanchored.map((c) => c.narratorId).sort();
+      assert.deepEqual(foldedIds, ["B1", "F1", "O1"]);
+    } finally {
+      await repo.cleanup();
+    }
+  });
 });
 
 describe("pre-existing gate stack base and summary/inlines rendering (#1366)", () => {
@@ -641,11 +1014,14 @@ describe("pre-existing gate stack base and summary/inlines rendering (#1366)", (
         ],
       } as unknown as State;
 
+      const logs: Array<{ stage: string; msg: string; extra?: Record<string, unknown> }> = [];
       const deps = {
         execFile: realExecFile,
         fs: { readFile, stat },
         paths: { repoDir: repo.dir },
-        log: () => {},
+        log: (stage: string, msg: string, extra?: Record<string, unknown>) => {
+          logs.push({ stage, msg, extra });
+        },
         errlog: () => {},
       } as unknown as Deps;
 
@@ -662,6 +1038,51 @@ describe("pre-existing gate stack base and summary/inlines rendering (#1366)", (
       assert.equal(fAnc.stackOrigin?.prNumber, 101);
       assert.equal(fTop.preExisting, undefined);
       assert.equal(fTop.stackOrigin, undefined);
+
+      // O1: dedicated structured log line when stack ownership attribution runs.
+      const ownershipLog = logs.find(
+        (l) => l.stage === "stack-ownership" && l.msg === "applied stack ownership attribution",
+      );
+      assert.ok(ownershipLog);
+      assert.equal(ownershipLog.extra?.ran, true);
+      assert.equal(ownershipLog.extra?.attributedToAncestor, 1);
+
+      // O1: dedicated structured skip log line when stack scope is absent.
+      const skipLogs: Array<{ stage: string; msg: string; extra?: Record<string, unknown> }> = [];
+      const nonStackCtx = {
+        ...ctx,
+        scope: { ...scope, stack: null, stackUnverifiedReason: "member check unavailable" },
+      } as unknown as Ctx;
+      const nonStackState = {
+        findings: [
+          {
+            id: "F-top",
+            expert: "correctness",
+            severity: "follow-up",
+            title: "Top PR helper issue",
+            body: "Introduced in this PR in topPrHelper.",
+            path: "src/shared.ts",
+            line: 10,
+          },
+        ],
+      } as unknown as State;
+      await preExistingGateSubStage(
+        nonStackCtx,
+        {
+          ...deps,
+          log: (stage: string, msg: string, extra?: Record<string, unknown>) => {
+            skipLogs.push({ stage, msg, extra });
+          },
+        } as unknown as Deps,
+        {} as never,
+        nonStackState,
+      );
+      const skipLog = skipLogs.find(
+        (l) => l.stage === "stack-ownership" && l.msg === "skipped stack ownership attribution",
+      );
+      assert.ok(skipLog);
+      assert.equal(skipLog.extra?.ran, false);
+      assert.equal(skipLog.extra?.reason, "member check unavailable");
     } finally {
       await repo.cleanup();
     }
@@ -871,5 +1292,14 @@ describe("pre-existing gate stack base and summary/inlines rendering (#1366)", (
     await summaryStage(ctx, deps, {} as never, state);
     assert.ok(postedSummary.includes(`## ${EARLIER_STACK_PRS_HEADING}`));
     assert.ok(postedSummary.includes("**PR #101**"));
+
+    // O2: second pass over a summary that already carries the heading must
+    // exercise hasEarlierStackSection's dedupe branch and never stack it.
+    postedSummary = "";
+    await summaryStage(ctx, deps, {} as never, state);
+    const headingCount = postedSummary
+      .split("\n")
+      .filter((l) => l.trim() === `## ${EARLIER_STACK_PRS_HEADING}`).length;
+    assert.equal(headingCount, 1);
   });
 });

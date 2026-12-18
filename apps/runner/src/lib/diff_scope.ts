@@ -490,36 +490,49 @@ export function fileListDescribesHead(
 }
 
 /**
- * readApiChangedFiles returns the PR's file list, or null when the
- * list cannot be trusted as a description of THIS clone's head.
+ * readApiPrFileList reads a pull request's changed-file list through
+ * Octokit, verifying that the PR's head SHA still matches `expectedHeadSha`
+ * when `pulls.get` is available. Shared by the anchoring scope cross-check
+ * and each stacked-PR ancestor member cross-check (#1366).
  */
-async function readApiChangedFiles(
+async function readApiPrFileList(
   octokit: OctokitLike,
-  ctx: Ctx,
-): Promise<string[] | null> {
-  const pullNumber = Number(ctx.prNumber);
-  if (!Number.isInteger(pullNumber) || pullNumber <= 0) {
-    return null;
-  }
+  params: {
+    owner: string;
+    repo: string;
+    pullNumber: number;
+    expectedHeadSha: string;
+  },
+): Promise<
+  | { ok: true; files: string[] }
+  | { ok: false; headMoved: { apiHead: string; expectedHead: string } }
+> {
   // The list describes the PR's current head. When the head has moved
   // past the clone's, the two answer different questions and the
   // comparison would be meaningless.
   if (typeof octokit.rest?.pulls?.get === "function") {
     const { data } = await octokit.rest.pulls.get({
-      owner: ctx.prOwner,
-      repo: ctx.prRepo,
-      pull_number: pullNumber,
+      owner: params.owner,
+      repo: params.repo,
+      pull_number: params.pullNumber,
     });
-    if (!fileListDescribesHead(ctx, data?.head?.sha)) {
-      return null;
+    const apiHead = data?.head?.sha;
+    if (!fileListDescribesHead({ prHeadSha: params.expectedHeadSha }, apiHead)) {
+      return {
+        ok: false,
+        headMoved: {
+          apiHead: String(apiHead),
+          expectedHead: params.expectedHeadSha,
+        },
+      };
     }
   }
   const files: string[] = [];
   for (let page = 1; ; page++) {
     const { data } = await octokit.rest.pulls.listFiles({
-      owner: ctx.prOwner,
-      repo: ctx.prRepo,
-      pull_number: pullNumber,
+      owner: params.owner,
+      repo: params.repo,
+      pull_number: params.pullNumber,
       per_page: API_FILES_PAGE_SIZE,
       page,
     });
@@ -531,7 +544,28 @@ async function readApiChangedFiles(
     if (batch.length < API_FILES_PAGE_SIZE) break;
     if (files.length >= API_FILES_MAX) break;
   }
-  return files;
+  return { ok: true, files };
+}
+
+/**
+ * readApiChangedFiles returns the PR's file list, or null when the
+ * list cannot be trusted as a description of THIS clone's head.
+ */
+async function readApiChangedFiles(
+  octokit: OctokitLike,
+  ctx: Ctx,
+): Promise<string[] | null> {
+  const pullNumber = Number(ctx.prNumber);
+  if (!Number.isInteger(pullNumber) || pullNumber <= 0) {
+    return null;
+  }
+  const res = await readApiPrFileList(octokit, {
+    owner: ctx.prOwner,
+    repo: ctx.prRepo,
+    pullNumber,
+    expectedHeadSha: ctx.prHeadSha,
+  });
+  return res.ok ? res.files : null;
 }
 
 // --- the merge-base recovery ---------------------------------------------
@@ -574,6 +608,30 @@ async function fileExists(
     return false;
   }
 }
+/**
+ * buildGitEnv builds the non-interactive git environment carrying the
+ * clone's credential config (BOOP-344) when the file actually exists.
+ *
+ * GIT_CONFIG_GLOBAL REPLACES the global config, so pointing it at a path
+ * that does not exist discards the caller's whole git configuration —
+ * including the credential helper that made the fetch work. Shared by
+ * `ensureMergeBase` and `resolveStackScope`.
+ */
+async function buildGitEnv(
+  ctx: Pick<Ctx, "home">,
+  deps: Pick<DiffScopeDeps, "gitconfig" | "fs">,
+): Promise<NodeJS.ProcessEnv> {
+  const gitEnv: NodeJS.ProcessEnv = gitEnvNoPrompt();
+  if (deps.gitconfig && (await fileExists(deps.fs, deps.gitconfig))) {
+    gitEnv.GIT_CONFIG_GLOBAL = deps.gitconfig;
+    gitEnv.GIT_CONFIG_NOSYSTEM = "1";
+  }
+  if (ctx.home) {
+    gitEnv.HOME = ctx.home;
+  }
+  return gitEnv;
+}
+
 const MERGE_BASE_FETCH_TIMEOUT_MS = 60_000;
 
 /**
@@ -629,31 +687,8 @@ async function ensureMergeBase(
     // Fetching the head SHA at the same depth brings its history up
     // to meet the base.
     //
-    // BOOP-344: carry the clone's git credential config. cloneRepo
-    // authenticates through a `credential.helper = store` file
-    // registered in a repo-local gitconfig (GIT_CONFIG_GLOBAL). This
-    // fetch omitted that env, so any base ref not already in the
-    // object store — the stacked-PR case, whose base is another
-    // branch — failed with "could not read Username for
-    // 'https://github.com'" and the scope was never established.
-    // The guards keep a test fixture without it working unchanged.
-    const gitEnv: NodeJS.ProcessEnv = gitEnvNoPrompt();
-    // The override applies ONLY when the file is actually there.
-    // GIT_CONFIG_GLOBAL REPLACES the global config, so pointing it
-    // at a path that does not exist discards the caller's whole git
-    // configuration — including the credential helper that made the
-    // fetch work. In local review mode the path is the pod's
-    // (/tmp/boop-gitconfig) and the file is absent, so the override
-    // dropped the operator's working `gh auth` helper and the fetch
-    // could not authenticate at all. When the file is missing, the
-    // caller's own git config stays in effect.
-    if (deps.gitconfig && (await fileExists(deps.fs, deps.gitconfig))) {
-      gitEnv.GIT_CONFIG_GLOBAL = deps.gitconfig;
-      gitEnv.GIT_CONFIG_NOSYSTEM = "1";
-    }
-    if (ctx.home) {
-      gitEnv.HOME = ctx.home;
-    }
+    // BOOP-344: carry the clone's git credential config when present.
+    const gitEnv = await buildGitEnv(ctx, deps);
     await deps.execFile(
       "git",
       [
@@ -681,21 +716,6 @@ async function ensureMergeBase(
 // --- additive cumulative stack scope (#1366) -----------------------------
 
 const STACK_SHA_RE = /^[0-9a-f]{40}$/i;
-
-async function buildStackGitEnv(
-  ctx: Pick<Ctx, "home">,
-  deps: Pick<DiffScopeDeps, "gitconfig" | "fs">,
-): Promise<NodeJS.ProcessEnv> {
-  const gitEnv: NodeJS.ProcessEnv = gitEnvNoPrompt();
-  if (deps.gitconfig && (await fileExists(deps.fs, deps.gitconfig))) {
-    gitEnv.GIT_CONFIG_GLOBAL = deps.gitconfig;
-    gitEnv.GIT_CONFIG_NOSYSTEM = "1";
-  }
-  if (ctx.home) {
-    gitEnv.HOME = ctx.home;
-  }
-  return gitEnv;
-}
 
 async function revParseCommit(
   deps: Pick<DiffScopeDeps, "execFile" | "repoDir">,
@@ -816,38 +836,19 @@ async function readStackMemberFileList(
     };
   }
   try {
-    if (typeof octokit.rest?.pulls?.get === "function") {
-      const { data } = await octokit.rest.pulls.get({
-        owner: ctx.prOwner,
-        repo: ctx.prRepo,
-        pull_number: rung.number,
-      });
-      const apiHead = data?.head?.sha;
-      if (typeof apiHead === "string" && apiHead !== "" && apiHead !== rung.head_sha) {
-        return {
-          files: null,
-          reason: `stack member PR #${rung.number} head moved (${apiHead.slice(0, 12)} != ${rung.head_sha.slice(0, 12)})`,
-        };
-      }
+    const res = await readApiPrFileList(octokit, {
+      owner: ctx.prOwner,
+      repo: ctx.prRepo,
+      pullNumber: rung.number,
+      expectedHeadSha: rung.head_sha,
+    });
+    if (!res.ok) {
+      return {
+        files: null,
+        reason: `stack member PR #${rung.number} head moved (${res.headMoved.apiHead.slice(0, 12)} != ${res.headMoved.expectedHead.slice(0, 12)})`,
+      };
     }
-    const files: string[] = [];
-    for (let page = 1; ; page++) {
-      const { data } = await octokit.rest.pulls.listFiles({
-        owner: ctx.prOwner,
-        repo: ctx.prRepo,
-        pull_number: rung.number,
-        per_page: API_FILES_PAGE_SIZE,
-        page,
-      });
-      const batch = Array.isArray(data) ? data : [];
-      for (const entry of batch) {
-        const name = entry?.filename;
-        if (typeof name === "string" && name) files.push(name);
-      }
-      if (batch.length < API_FILES_PAGE_SIZE) break;
-      if (files.length >= API_FILES_MAX) break;
-    }
-    return { files };
+    return { files: res.files };
   } catch (err) {
     return {
       files: null,
@@ -891,7 +892,7 @@ async function resolveStackScope(
   }
 
   try {
-    const env = await buildStackGitEnv(ctx, deps);
+    const env = await buildGitEnv(ctx, deps);
 
     // Ensure ancestor commits and base refs are available in the clone.
     const missingRefs: string[] = [];

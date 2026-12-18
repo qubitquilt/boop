@@ -993,7 +993,7 @@ function foldSnippetComments(
 // snippet (so legacy reviews pay nothing). A failed fetch yields an
 // empty diff list, which folds the snippet comments to the line-0
 // sentinel rather than posting lines outside the diff.
-async function anchorReviewInlines(
+export async function anchorReviewInlines(
   review: Review,
   ctx: Ctx,
   deps: Deps,
