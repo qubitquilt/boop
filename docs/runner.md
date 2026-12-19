@@ -4169,6 +4169,32 @@ key. The full-screen view has its own smoke test (`make tui-smoke`, or
 `bun run smoke:tui`): the Node suite cannot load OpenTUI's native
 renderer, so CI runs the smoke to prove the view still composes.
 
+### Two local reviews of one repository at once
+
+Two `boop-local review` runs of the same repository can overlap. Each
+review gets its own working tree, and the shared object store is
+mutated under a lock: a file beside the store, held only for the
+store-mutating git steps (`ensureSharedRepo`, `fetchSha`, `fetchRef`,
+`bindRef`, `deepenSha`, `addWorktree`).
+
+The lock is a FILE because two runs are two processes: the in-process
+keyed lock cannot see the other one. It has to be there at all,
+because the store's fetch writes the store's config file - every
+`--filter=blob:none` fetch records a promisor remote there - and two
+concurrent fetches into one store collide on it. The loser fails with
+`could not lock config file config`; on this checkout, 12 of 12
+concurrent fetch pairs lost one fetch before the lock existed.
+
+The review itself runs outside the lock, so the two reviews overlap
+rather than queue. The lock is taken over when its holder died - a
+review killed mid-fetch leaves it behind - and it is released when the
+work ends, including when the work throws.
+
+Two reviews of the SAME pull request at the same head share one
+working tree and one artifact directory. That is the resume
+convention, not a race: the local paths key on the head SHA, so a
+re-run lands where the previous run did.
+
 ## Tests
 
 ```
