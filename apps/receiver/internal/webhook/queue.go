@@ -694,7 +694,23 @@ func (h *Handler) drainQueuedReviewForTenant(ctx context.Context, tenantID strin
 // live Job is skipped too. Starting one per tick is intentional: a
 // burst must not turn into N concurrent Jobs against one checkout.
 func (h *Handler) drainQueuedReviewForRepo(ctx context.Context, job *batchv1.Job, owner, repo string, activePRs map[string]bool) {
-	if h.store == nil || h.kube == nil || h.ghClient == nil || job == nil {
+	if job == nil {
+		return
+	}
+	settledPR := 0
+	if n, err := strconv.Atoi(job.Labels["pr-number"]); err == nil && n > 0 {
+		settledPR = n
+	}
+	h.drainQueuedReviewForRepoExcluding(ctx, owner, repo, settledPR, activePRs)
+}
+
+// drainQueuedReviewForRepoExcluding starts at most one queued PR for
+// a repo whose Lease just freed, skipping excludePR (when > 0) and
+// any PR in activePRs. Used both by the terminal-Job pass (excluding
+// the settled PR) and by cancel / orphaned-Lease releases (#1447,
+// where no terminal Job exists to run coalesced-head dispatch).
+func (h *Handler) drainQueuedReviewForRepoExcluding(ctx context.Context, owner, repo string, excludePR int, activePRs map[string]bool) {
+	if h.store == nil || h.kube == nil || h.ghClient == nil || owner == "" || repo == "" {
 		return
 	}
 	pending, err := h.store.ListPendingReviewsForRepo(ctx, owner, repo)
@@ -702,12 +718,8 @@ func (h *Handler) drainQueuedReviewForRepo(ctx context.Context, job *batchv1.Job
 		h.logger.Warn("queue: list pending reviews", "owner", owner, "repo", repo, "err", err)
 		return
 	}
-	settledPR := 0
-	if n, err := strconv.Atoi(job.Labels["pr-number"]); err == nil && n > 0 {
-		settledPR = n
-	}
 	for _, p := range pending {
-		if p.PRNumber == settledPR || activePRs[reviewPRCoordinate(owner, repo, p.PRNumber)] {
+		if (excludePR > 0 && p.PRNumber == excludePR) || activePRs[reviewPRCoordinate(owner, repo, p.PRNumber)] {
 			continue
 		}
 		// The head read is bounded, for the same reason the tenant

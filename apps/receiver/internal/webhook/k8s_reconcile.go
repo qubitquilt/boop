@@ -28,6 +28,7 @@ import (
 	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
+	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -148,6 +149,20 @@ const orphanGraceSeconds = 3600
 // past it the concern closes so the Job settles instead of re-walking
 // for its whole TTL with nothing to write.
 const terminalPodGoneGrace = 2 * time.Minute
+
+// orphanedLeaseGrace bounds how long a held per-repo Lease whose
+// holder Job is absent from the namespace is left alone before the
+// reconciler reaps it (#1447). AcquireLease stamps acquireTime and
+// renewTime right before createJob (bounded by webhookTimeout = 8s),
+// so a 1-minute window prevents racing a Job currently being created
+// while recovering crashed receivers or failed cancel releases on
+// the next tick after the window elapses.
+const orphanedLeaseGrace = 1 * time.Minute
+
+// boopLeaseLabelSelector matches the per-tenant-repo lock Leases
+// created by createLeaseForTenantRepo (onboarding.go), keeping the
+// orphaned-Lease sweep off unrelated Leases in the namespace.
+const boopLeaseLabelSelector = "app=boop,boop.qubit/role=tenant-repo-lock"
 
 func (h *Handler) StartJobReconciler(ctx context.Context, interval time.Duration) func() {
 	if h.store == nil || h.kube == nil {
@@ -435,9 +450,14 @@ func (h *Handler) reconcileJobsOnce(ctx context.Context) {
 	// settled set can drop entries for Jobs the namespace no longer
 	// has.
 	listed := make(map[string]bool, len(jobs.Items))
+	// #1447: every Job name in the namespace (active or terminal),
+	// used by the orphaned-Lease sweep to tell a Lease whose holder
+	// Job still exists from one whose Job was deleted or TTL'd out.
+	listedJobNames := make(map[string]bool, len(jobs.Items))
 	for i := range jobs.Items {
 		j := &jobs.Items[i]
 		listed[settledJobKey(j)] = true
+		listedJobNames[j.Name] = true
 		if jobIsTerminal(j) {
 			continue
 		}
@@ -514,8 +534,26 @@ func (h *Handler) reconcileJobsOnce(ctx context.Context) {
 	// lists (the K8s TTL reaped them). A Job that somehow
 	// re-appears simply re-reconciles once.
 	h.pruneSettledJobs(listed)
+	// #1447: reap Boop tenant-repo Leases whose holder Job no longer
+	// exists in the namespace (past orphanedLeaseGrace so we never
+	// race a Job currently being created). Runs before pendingDispatch
+	// so any terminal-Job follow-up for the same repo sees the freed
+	// Lease immediately.
+	freedOrphanRepos := h.reapOrphanedLeases(ctx, listedJobNames)
+	drainedRepos := make(map[string]bool, len(pendingDispatch))
 	for _, job := range pendingDispatch {
 		h.dispatchPendingHeadIfIdle(ctx, job, activePRs, activeRepos)
+		if owner, repo, ok := reviewRepoKey(job); ok {
+			drainedRepos[owner+"/"+repo] = true
+		}
+	}
+	for _, r := range freedOrphanRepos {
+		key := r.owner + "/" + r.repo
+		if activeRepos[key] || drainedRepos[key] {
+			continue
+		}
+		drainedRepos[key] = true
+		h.drainQueuedReviewForRepoExcluding(ctx, r.owner, r.repo, 0, activePRs)
 	}
 	// BOOP-551: the tenant's concurrency budget. A tenant's work
 	// waits for a tenant's slot, not for one repository's Lease, so
@@ -935,6 +973,86 @@ func (h *Handler) releaseLeaseForJob(ctx context.Context, jobName string, job *b
 		h.logger.Info("released lease", "job", jobName, "lease", repoRow.LeaseName)
 	}
 	return true
+}
+
+type orphanLeaseRepo struct {
+	owner string
+	repo  string
+}
+
+// reapOrphanedLeases lists Boop tenant-repo Leases in the target
+// namespace and releases any held Lease whose holder Job is absent
+// from listedJobNames and whose acquire/renew timestamp is older
+// than orphanedLeaseGrace (#1447). ReleaseLease's CAS on
+// holderIdentity preserves any live holder that acquired the Lease
+// between the List and the Update. Returns the (owner, repo) pairs
+// whose Leases were freed so the caller can drain queued reviews.
+func (h *Handler) reapOrphanedLeases(ctx context.Context, listedJobNames map[string]bool) []orphanLeaseRepo {
+	leases, err := h.kube.CoordinationV1().Leases(h.cfg.TargetNamespace).List(ctx, metav1.ListOptions{
+		LabelSelector: boopLeaseLabelSelector,
+	})
+	if err != nil {
+		h.logger.Warn("reconcile list leases", "err", err)
+		return nil
+	}
+	now := time.Now()
+	var freed []orphanLeaseRepo
+	for i := range leases.Items {
+		lease := &leases.Items[i]
+		if lease.Spec.HolderIdentity == nil || *lease.Spec.HolderIdentity == "" {
+			continue
+		}
+		holder := *lease.Spec.HolderIdentity
+		if listedJobNames[holder] {
+			continue
+		}
+		if leaseWithinOrphanGrace(lease, now) {
+			continue
+		}
+		released, err := ReleaseLease(ctx, h.kube, h.cfg.TargetNamespace, lease.Name, holder)
+		if err != nil {
+			if !errors.Is(err, errLeaseNotProvisioned) {
+				h.logger.Warn("reconcile release orphaned lease", "lease", lease.Name, "holder", holder, "err", err)
+			}
+			continue
+		}
+		if !released {
+			continue
+		}
+		h.logger.Info("released orphaned lease", "lease", lease.Name, "holder", holder)
+		if owner, repo, ok := h.resolveRepoForLease(ctx, holder, lease.Name); ok {
+			freed = append(freed, orphanLeaseRepo{owner: owner, repo: repo})
+		}
+	}
+	return freed
+}
+
+// leaseWithinOrphanGrace reports whether the Lease was acquired or
+// renewed within orphanedLeaseGrace of now, protecting a Job that is
+// still being created right after AcquireLease succeeded.
+func leaseWithinOrphanGrace(lease *coordinationv1.Lease, now time.Time) bool {
+	if lease.Spec.RenewTime != nil && !lease.Spec.RenewTime.Time.IsZero() {
+		return now.Sub(lease.Spec.RenewTime.Time) < orphanedLeaseGrace
+	}
+	if lease.Spec.AcquireTime != nil && !lease.Spec.AcquireTime.Time.IsZero() {
+		return now.Sub(lease.Spec.AcquireTime.Time) < orphanedLeaseGrace
+	}
+	return false
+}
+
+// resolveRepoForLease maps a released orphaned Lease back to its
+// (owner, repo) so queued reviews for that repository can drain.
+func (h *Handler) resolveRepoForLease(ctx context.Context, holder, leaseName string) (string, string, bool) {
+	if h.store == nil {
+		return "", "", false
+	}
+	if run, err := h.store.GetRun(ctx, holder); err == nil && run.Owner != "" && run.Repo != "" {
+		return run.Owner, run.Repo, true
+	}
+	if repoRow, err := h.store.GetTenantRepoByLeaseName(ctx, leaseName); err == nil && repoRow.Owner != "" && repoRow.Name != "" {
+		return repoRow.Owner, repoRow.Name, true
+	}
+	return "", "", false
 }
 
 // deriveTerminalState maps a terminal K8s Job to the

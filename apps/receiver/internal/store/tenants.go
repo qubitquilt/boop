@@ -688,6 +688,28 @@ func (s *Store) GetTenantRepo(ctx context.Context, tenantID, owner, name string)
 	return r, nil
 }
 
+// GetTenantRepoByLeaseName returns the tenant_repo row matching the
+// given K8s Lease name, or ErrUnknownTenantRepo if no such row
+// exists. Used by the reconciler's orphaned-Lease sweep (#1447) to
+// resolve (owner, repo) for queue draining when the holder's run row
+// has been pruned or was never written.
+func (s *Store) GetTenantRepoByLeaseName(ctx context.Context, leaseName string) (TenantRepo, error) {
+	row := s.db.QueryRowContext(ctx, `
+		SELECT `+tenantRepoColumns+`
+		FROM tenant_repos
+		WHERE lease_name = $1
+		LIMIT 1
+	`, leaseName)
+	r, err := scanTenantRepo(row)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return TenantRepo{}, ErrUnknownTenantRepo
+		}
+		return TenantRepo{}, fmt.Errorf("store: get tenant_repo by lease: %w", err)
+	}
+	return r, nil
+}
+
 // ListTenantRepos returns every tenant_repo row for the
 // given tenant, ordered by (owner, name). Used by the
 // tenant detail page (BOOP-39) and by the repos settings

@@ -12,12 +12,16 @@ package webhook
 //      separate decision.
 //
 // Mechanics: the handler deletes the K8s Job (the run id IS
-// the Job name) and records the cancel request on the run row
-// — it deliberately does NOT write status. The reconciler owns
-// terminal classification; MarkCanceledRuns transitions the
-// row on its next tick (≤30s), releases the tracked-PR anchor,
-// and the orphan pass skips cancel-requested rows so a deleted
-// Job's run is never labeled a failure.
+// the Job name), records the cancel request on the run row
+// (deliberately NOT writing status), and releases the
+// repository's per-repo Lease using CAS on holderIdentity == id
+// so a deleted Job cannot leave the repo locked forever (#1447)
+// — draining any queued review for that repo when the Lease is
+// freed. The reconciler owns terminal classification;
+// MarkCanceledRuns transitions the row on its next tick (≤30s),
+// releases the tracked-PR anchor, and the orphan pass skips
+// cancel-requested rows so a deleted Job's run is never labeled
+// a failure.
 //
 // Race, written down per the discipline doc's "what remains
 // valid after the first failure": if the Job COMPLETED between
@@ -150,6 +154,17 @@ func (h *Handler) AdminCancelRun(w http.ResponseWriter, r *http.Request) {
 		// is done.
 		h.logger.Warn("admin cancel audit", "run", id, "err", err)
 	}
+	// #1447: the Job was just deleted, so the reconciler's
+	// terminal-Job pass will never see it again. Release the
+	// repo's Lease with CAS on holderIdentity == id (preserving
+	// any other live holder) and drain queued work if we freed
+	// it. Best-effort with a detached timeout so a client
+	// disconnect after the cancel does not strand the Lease;
+	// the reconciler's orphaned-Lease sweep is the backstop if
+	// this call fails.
+	releaseCtx, releaseCancel := context.WithTimeout(context.WithoutCancel(r.Context()), storeQueryTimeout)
+	defer releaseCancel()
+	h.releaseLeaseForCanceledRun(releaseCtx, run)
 	h.logger.Info("run cancel requested", "run", id, "actor", actor, "reason", body.Reason)
 	// The 202 body carries only what the status code does not:
 	// the run it landed on and the actor it recorded (also in
@@ -161,4 +176,62 @@ func (h *Handler) AdminCancelRun(w http.ResponseWriter, r *http.Request) {
 		"run_id":       id,
 		"requested_by": actor,
 	})
+}
+
+// resolveLeaseNameForRun looks up the K8s Lease name for a run's
+// repository, returning "" when the repo has no provisioned Lease.
+func (h *Handler) resolveLeaseNameForRun(ctx context.Context, run store.Run) (string, error) {
+	if run.Owner == "" || run.Repo == "" {
+		return "", nil
+	}
+	tenantID := run.TenantID
+	if tenantID == "" && run.InstallationID != 0 {
+		tenant, err := h.store.LookupTenantByInstallation(ctx, run.InstallationID)
+		if err != nil {
+			if errors.Is(err, store.ErrUnknownTenant) {
+				return "", nil
+			}
+			return "", err
+		}
+		tenantID = tenant.ID
+	}
+	if tenantID == "" {
+		return "", nil
+	}
+	repoRow, err := h.store.GetTenantRepo(ctx, tenantID, run.Owner, run.Repo)
+	if err != nil {
+		if errors.Is(err, store.ErrUnknownTenantRepo) {
+			return "", nil
+		}
+		return "", err
+	}
+	return repoRow.LeaseName, nil
+}
+
+// releaseLeaseForCanceledRun frees the repository's Lease if the
+// canceled run still holds it (CAS on holderIdentity == run.ID) and
+// drains any queued review for that repository.
+func (h *Handler) releaseLeaseForCanceledRun(ctx context.Context, run store.Run) {
+	leaseName, err := h.resolveLeaseNameForRun(ctx, run)
+	if err != nil {
+		h.logger.Warn("admin cancel release lease: resolve lease", "run", run.ID, "err", err)
+		return
+	}
+	if leaseName == "" {
+		return
+	}
+	released, err := ReleaseLease(ctx, h.kube, h.cfg.TargetNamespace, leaseName, run.ID)
+	if err != nil {
+		if errors.Is(err, errLeaseNotProvisioned) {
+			h.logger.Debug("admin cancel release lease: lease not provisioned", "run", run.ID, "lease", leaseName)
+			return
+		}
+		h.logger.Warn("admin cancel release lease", "run", run.ID, "lease", leaseName, "err", err)
+		return
+	}
+	if !released {
+		return
+	}
+	h.logger.Info("released lease on cancel", "run", run.ID, "lease", leaseName)
+	h.drainQueuedReviewForRepoExcluding(ctx, run.Owner, run.Repo, 0, nil)
 }
