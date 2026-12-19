@@ -422,21 +422,37 @@ func ensurePR(ctx context.Context, q execer, tenantID, owner, repo string, prNum
 // shape.
 func (s *Store) UpdateRunStatus(ctx context.Context, id string, status RunStatus, endedAt *time.Time, durationMS *int64, errMsg string) (Run, error) {
 	now := time.Now().UTC()
-	// A queued row has no start. The runner's first "running"
-	// transition is when it starts, so stamp started_at then and
-	// leave an existing start untouched.
+	// A queued row has no start, and a pending/parked row resumed after
+	// waiting on a Lease or budget slot carries an old started_at from
+	// when it was first parked (#1449). Refresh started_at when
+	// transitioning into "running" from a non-running state (or when
+	// unset) so the newly started Job gets a full orphan-grace window,
+	// while leaving an already-running row's started_at untouched.
 	var startedAt any
 	if status == StatusRunning {
 		startedAt = now.UTC().Format(time.RFC3339Nano)
 	}
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE runs SET
-			status      = $1,
-			started_at  = COALESCE(started_at, $6),
-			ended_at    = COALESCE($2, ended_at),
-			duration_ms = COALESCE($3, duration_ms),
-			error       = COALESCE(NULLIF($4, ''), error),
-			updated_at  = $5
+			status        = $1,
+			started_at    = CASE
+				WHEN $1 = 'running' AND (started_at IS NULL OR status <> 'running') THEN $6
+				ELSE started_at
+			END,
+			ended_at      = CASE
+				WHEN $1 = 'running' THEN $2
+				ELSE COALESCE($2, ended_at)
+			END,
+			duration_ms   = COALESCE($3, duration_ms),
+			error         = CASE
+				WHEN $1 IN ('succeeded', 'running') THEN NULLIF($4, '')
+				ELSE COALESCE(NULLIF($4, ''), error)
+			END,
+			failure_class = CASE
+				WHEN $1 IN ('succeeded', 'running') THEN NULL
+				ELSE failure_class
+			END,
+			updated_at    = $5
 		WHERE id = $7
 	`,
 		string(status),
@@ -740,6 +756,14 @@ func (s *Store) SetSupersededBy(ctx context.Context, priorID, newID string) erro
 	return nil
 }
 
+const (
+	// orphanedRunErrorPrefix identifies synthetic orphan-pass errors
+	// written by MarkOrphanedRuns so TouchRunHeartbeat can distinguish
+	// a transient orphan marking from a legitimate terminal failure.
+	orphanedRunErrorPrefix = "orphaned:"
+	orphanedRunError       = orphanedRunErrorPrefix + " K8s Job no longer exists; runner never recorded final status"
+)
+
 // MarkOrphanedRuns bulk-marks every "running" row whose
 // runner never heartbeated as "failed" with a synthetic
 // "orphaned" error. Used by the dashboard's admin endpoint
@@ -765,7 +789,6 @@ func (s *Store) MarkOrphanedRuns(ctx context.Context, grace time.Duration) (int6
 	now := time.Now().UTC()
 	cutoff := now.Add(-grace).UTC().Format(time.RFC3339Nano)
 	endedAt := now.UTC().Format(time.RFC3339Nano)
-	errMsg := "orphaned: K8s Job no longer exists; runner never recorded final status"
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE runs SET
 			status      = $1,
@@ -782,7 +805,7 @@ func (s *Store) MarkOrphanedRuns(ctx context.Context, grace time.Duration) (int6
 	`,
 		string(StatusFailed),
 		endedAt,
-		errMsg,
+		orphanedRunError,
 		endedAt,
 		string(StatusRunning),
 		cutoff,

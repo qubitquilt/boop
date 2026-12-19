@@ -285,6 +285,110 @@ func TestReconcileJobsOnce_YoungOrHeartbeatingRunLeftAlone(t *testing.T) {
 	}
 }
 
+// #1449: resuming a run that sat pending longer than the orphan grace (1h)
+// with a live Job must NOT be marked orphaned on the next reconciler tick,
+// while a genuine orphan (old running row with no Job and no heartbeat) is
+// still marked failed.
+func TestReconcileRunLifecycleOnce_ResumedOldPendingRunNotOrphaned(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+	seedTenant(t, st, "acme")
+	kube := fake.NewSimpleClientset()
+	h := newSubmitCoreTestHandler(st, kube)
+
+	// Resolve the canonical intent to get its exact run ID.
+	resolved, _, err := h.resolveIntentFromDelivery(ctx, submitJobArgs{
+		delivery:         "delivery-1449-resume",
+		owner:            "acme",
+		repo:             "boop",
+		number:           1446,
+		headSHA:          "9ce58f29f9000000000000000000000000000000",
+		baseRef:          "main",
+		reason:           "pull_request.opened",
+		installationID:   67890,
+		verifiedTenantID: "acme",
+	})
+	if err != nil {
+		t.Fatalf("resolveIntentFromDelivery: %v", err)
+	}
+	resumedID := resolved.Intent.JobName()
+
+	// Seed the parked/pending row as if it waited on a Lease for >1 hour
+	// with no heartbeat.
+	oldStart := time.Now().UTC().Add(-2 * time.Hour)
+	if _, err := st.UpsertRun(ctx, store.Run{
+		ID:             resumedID,
+		TenantID:       "acme",
+		Owner:          "acme",
+		Repo:           "boop",
+		PRNumber:       1446,
+		CommitSHA:      resolved.Intent.HeadSHA,
+		BaseRef:        "main",
+		ReviewNumber:   1,
+		InstallationID: 67890,
+		Status:         store.StatusPending,
+		StartedAt:      oldStart,
+	}); err != nil {
+		t.Fatalf("seed old pending run: %v", err)
+	}
+
+	// Also seed a genuine orphan (old running run, no Job, no heartbeat).
+	orphanID := "boop-acme-boop-999-deadbee"
+	if _, err := st.UpsertRun(ctx, store.Run{
+		ID:             orphanID,
+		TenantID:       "acme",
+		Owner:          "acme",
+		Repo:           "boop",
+		PRNumber:       999,
+		CommitSHA:      "deadbeef",
+		BaseRef:        "main",
+		ReviewNumber:   1,
+		InstallationID: 67890,
+		Status:         store.StatusRunning,
+		StartedAt:      oldStart,
+	}); err != nil {
+		t.Fatalf("seed genuine orphan: %v", err)
+	}
+
+	// Resume the parked run: submitIntent creates the live Job and flips
+	// the row from pending to running.
+	if _, err := h.submitIntent(ctx, resolved); err != nil {
+		t.Fatalf("submitIntent: %v", err)
+	}
+	if _, err := kube.BatchV1().Jobs(h.cfg.TargetNamespace).Get(ctx, resumedID, metav1.GetOptions{}); err != nil {
+		t.Fatalf("expected live K8s Job %q: %v", resumedID, err)
+	}
+
+	// Next reconciler tick runs BEFORE the runner's first heartbeat.
+	h.reconcileRunLifecycleOnce(ctx)
+
+	resumed, err := st.GetRun(ctx, resumedID)
+	if err != nil {
+		t.Fatalf("get resumed run: %v", err)
+	}
+	if resumed.Status != store.StatusRunning {
+		t.Errorf("resumed run status = %q (error=%q), want running", resumed.Status, resumed.Error)
+	}
+	if resumed.Error != "" {
+		t.Errorf("resumed run error = %q, want empty", resumed.Error)
+	}
+	if resumed.EndedAt != nil {
+		t.Errorf("resumed run ended_at = %v, want nil", resumed.EndedAt)
+	}
+
+	// Genuine orphan must still be marked failed.
+	orphan, err := st.GetRun(ctx, orphanID)
+	if err != nil {
+		t.Fatalf("get genuine orphan: %v", err)
+	}
+	if orphan.Status != store.StatusFailed {
+		t.Errorf("genuine orphan status = %q, want failed", orphan.Status)
+	}
+	if !strings.Contains(orphan.Error, "orphaned") {
+		t.Errorf("genuine orphan error = %q, want to contain 'orphaned'", orphan.Error)
+	}
+}
+
 func openTestStore(t *testing.T) *store.Store {
 	t.Helper()
 	return storetest.Open(t)

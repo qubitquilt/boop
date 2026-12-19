@@ -514,6 +514,175 @@ func TestMarkOrphanedRuns_NoMatches(t *testing.T) {
 	}
 }
 
+// #1449: a pending run resumed after sitting longer than the orphan grace
+// must refresh started_at when flipping to running so MarkOrphanedRuns gives
+// the newly started Job its full grace window. A subsequent running->running
+// update must not move started_at again.
+func TestUpdateRunStatus_RefreshesStartedAtOnResumeFromPending(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	oldStart := time.Now().UTC().Add(-2 * time.Hour)
+	in := sampleRun("boop-a-b-1-resumee", "a", "b", 1, "resumee", StatusPending, oldStart)
+	if _, err := s.UpsertRun(ctx, in); err != nil {
+		t.Fatalf("seed old pending run: %v", err)
+	}
+
+	before := time.Now().UTC().Add(-time.Second)
+	got, err := s.UpdateRunStatus(ctx, in.ID, StatusRunning, nil, nil, "")
+	if err != nil {
+		t.Fatalf("resume to running: %v", err)
+	}
+	after := time.Now().UTC().Add(time.Second)
+	if got.Status != StatusRunning {
+		t.Fatalf("status = %q, want running", got.Status)
+	}
+	if got.StartedAt.Before(before) || got.StartedAt.After(after) {
+		t.Fatalf("started_at = %v, want refreshed near now [%v, %v] (old was %v)", got.StartedAt, before, after, oldStart)
+	}
+
+	// Orphan pass must NOT mark the freshly resumed run.
+	n, err := s.MarkOrphanedRuns(ctx, time.Hour)
+	if err != nil {
+		t.Fatalf("MarkOrphanedRuns: %v", err)
+	}
+	if n != 0 {
+		t.Fatalf("MarkOrphanedRuns marked = %d, want 0 for freshly resumed run", n)
+	}
+
+	// A second running->running write must leave started_at intact.
+	resumedStart := got.StartedAt
+	time.Sleep(10 * time.Millisecond)
+	got2, err := s.UpdateRunStatus(ctx, in.ID, StatusRunning, nil, nil, "")
+	if err != nil {
+		t.Fatalf("second running update: %v", err)
+	}
+	if !got2.StartedAt.Equal(resumedStart) {
+		t.Errorf("started_at moved on running->running: got %v, want %v", got2.StartedAt, resumedStart)
+	}
+}
+
+// #1449: a later successful terminal UpdateRunStatus with an empty error
+// string must clear any prior orphaned error text and failure_class.
+func TestUpdateRunStatus_SucceededClearsOrphanedError(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	oldStart := time.Now().UTC().Add(-2 * time.Hour)
+	id := "boop-a-b-1-orphsuc"
+	if _, err := s.UpsertRun(ctx, sampleRun(id, "a", "b", 1, "orphsuc", StatusRunning, oldStart)); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	if n, err := s.MarkOrphanedRuns(ctx, time.Hour); err != nil || n != 1 {
+		t.Fatalf("MarkOrphanedRuns = (%d, %v), want (1, nil)", n, err)
+	}
+	if err := s.SetRunFailureClass(ctx, id, "oom"); err != nil {
+		t.Fatalf("SetRunFailureClass: %v", err)
+	}
+
+	ended := time.Now().UTC()
+	dur := int64(42_000)
+	got, err := s.UpdateRunStatus(ctx, id, StatusSucceeded, &ended, &dur, "")
+	if err != nil {
+		t.Fatalf("UpdateRunStatus succeeded: %v", err)
+	}
+	if got.Status != StatusSucceeded {
+		t.Errorf("status = %q, want succeeded", got.Status)
+	}
+	if got.Error != "" {
+		t.Errorf("error = %q, want empty (orphaned error must not survive succeeded)", got.Error)
+	}
+	if got.FailureClass != "" {
+		t.Errorf("failure_class = %q, want empty", got.FailureClass)
+	}
+}
+
+// #1449: a live heartbeat must recover a transiently orphaned run (and move
+// non-running pending/queued/parked runs to running), while never reviving
+// canceled, cancel-requested, succeeded, or legitimately failed runs.
+func TestTouchRunHeartbeat_RecoversOrphanedAndPreservesTerminal(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	oldStart := time.Now().UTC().Add(-2 * time.Hour)
+
+	// 1. Transiently orphaned run recovers to running with error/ended_at cleared.
+	orphID := "boop-a-b-1-hb-orph"
+	if _, err := s.UpsertRun(ctx, sampleRun(orphID, "a", "b", 1, "hborph1", StatusRunning, oldStart)); err != nil {
+		t.Fatalf("seed orphaned: %v", err)
+	}
+	if n, err := s.MarkOrphanedRuns(ctx, time.Hour); err != nil || n != 1 {
+		t.Fatalf("MarkOrphanedRuns = (%d, %v), want (1, nil)", n, err)
+	}
+	if err := s.TouchRunHeartbeat(ctx, orphID); err != nil {
+		t.Fatalf("TouchRunHeartbeat orphaned: %v", err)
+	}
+	got, err := s.GetRun(ctx, orphID)
+	if err != nil {
+		t.Fatalf("get orphaned: %v", err)
+	}
+	if got.Status != StatusRunning {
+		t.Errorf("orphaned after heartbeat: status = %q, want running", got.Status)
+	}
+	if got.Error != "" {
+		t.Errorf("orphaned after heartbeat: error = %q, want empty", got.Error)
+	}
+	if got.EndedAt != nil {
+		t.Errorf("orphaned after heartbeat: ended_at = %v, want nil", got.EndedAt)
+	}
+	if got.LastHeartbeatAt == nil {
+		t.Errorf("orphaned after heartbeat: last_heartbeat_at = nil, want non-nil")
+	}
+
+	// 2. Pending run moves to running on first heartbeat.
+	pendID := "boop-a-b-2-hb-pend"
+	if _, err := s.UpsertRun(ctx, sampleRun(pendID, "a", "b", 2, "hbpend2", StatusPending, oldStart)); err != nil {
+		t.Fatalf("seed pending: %v", err)
+	}
+	if err := s.TouchRunHeartbeat(ctx, pendID); err != nil {
+		t.Fatalf("TouchRunHeartbeat pending: %v", err)
+	}
+	got, err = s.GetRun(ctx, pendID)
+	if err != nil {
+		t.Fatalf("get pending: %v", err)
+	}
+	if got.Status != StatusRunning {
+		t.Errorf("pending after heartbeat: status = %q, want running", got.Status)
+	}
+
+	// 3. Canceled, succeeded, and legitimately failed runs must NOT be revived.
+	ended := time.Now().UTC()
+	for _, tc := range []struct {
+		id     string
+		status RunStatus
+		errMsg string
+	}{
+		{"boop-a-b-3-hb-canc", StatusCanceled, "canceled: admin"},
+		{"boop-a-b-4-hb-succ", StatusSucceeded, ""},
+		{"boop-a-b-5-hb-fail", StatusFailed, "model timeout"},
+	} {
+		r := sampleRun(tc.id, "a", "b", 3, tc.id[len(tc.id)-7:], tc.status, oldStart)
+		r.EndedAt = &ended
+		r.Error = tc.errMsg
+		if _, err := s.UpsertRun(ctx, r); err != nil {
+			t.Fatalf("seed %s: %v", tc.id, err)
+		}
+		if err := s.TouchRunHeartbeat(ctx, tc.id); err != nil {
+			t.Fatalf("TouchRunHeartbeat %s: %v", tc.id, err)
+		}
+		got, err := s.GetRun(ctx, tc.id)
+		if err != nil {
+			t.Fatalf("get %s: %v", tc.id, err)
+		}
+		if got.Status != tc.status {
+			t.Errorf("%s after heartbeat: status = %q, want %q", tc.id, got.Status, tc.status)
+		}
+		if got.Error != tc.errMsg {
+			t.Errorf("%s after heartbeat: error = %q, want %q", tc.id, got.Error, tc.errMsg)
+		}
+		if got.EndedAt == nil {
+			t.Errorf("%s after heartbeat: ended_at = nil, want preserved", tc.id)
+		}
+	}
+}
+
 func TestListRuns_FilterByOwnerRepo(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
