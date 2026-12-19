@@ -37,16 +37,28 @@
 // retuning one side cannot silently diverge from the other.
 //
 // Concurrency: `git worktree add` and `git fetch` take locks in
-// the shared store. The review-all batch runs sequentially. The
-// bench loop (scripts/bench-local.ts) runs reviews concurrently and
-// holds this module's store under a keyed per-store lock
-// (scripts/concurrency.ts) around every store-mutating step — the
-// ensureSharedRepo, ensureCommits and addWorktree calls — so parallel
-// reviews of the SAME repo queue there instead of racing git's
-// index.lock. The adapter subprocess reads its linked worktree
-// outside that lock; cloneRepo is stubbed and it adds no worktrees or
-// refs to the store. review-all stays sequential, and parallelizing
-// it needs the same lock around its store-mutating git phase.
+// the shared store, and this store's fetch also writes the store's
+// CONFIG file — every `--filter=blob:none` fetch records a promisor
+// remote there. Two concurrent reviews of the SAME repository
+// therefore race on the store's own files, and the loser fails.
+//
+// The lock is a file beside the store (store-lock.ts), and every
+// store-mutating step here takes it: the ensureSharedRepo, the
+// fetchSha, the fetchRef, the bindRef, the deepenSha, the
+// addWorktree and the pruneWorktree. It is a FILE lock because two
+// `boop-local review` invocations are two processes, and the
+// in-process keyed lock cannot see the other one.
+//
+// The review itself runs outside the lock: it reads the worktree and
+// takes minutes, and holding the store for that long would serialise
+// the very reviews this makes concurrent. Two reviews of one
+// repository therefore overlap — each with its own working tree.
+//
+// The bench loop (scripts/bench-local.ts) keeps its own stores under
+// $BOOP_HOME/bench/repos and its own keyed per-store lock
+// (scripts/concurrency.ts) for the steps this module does not own:
+// its own fetches. review-all stays sequential — the OpenRouter
+// in-flight budget, not the store, is what bounds it.
 
 import { execFile as execFileCb } from "node:child_process";
 import { promisify } from "node:util";
@@ -54,6 +66,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 
 import { REVIEW_CLONE_DEPTH } from "../src/lib/git.ts";
+import { withStoreLock } from "./store-lock.ts";
 
 const execFile = promisify(execFileCb);
 
@@ -95,6 +108,17 @@ async function git(cwd: string, args: string[]): Promise<string> {
 
 // Idempotently ensure the bare partial clone exists at cachePath.
 export async function ensureSharedRepo(
+  remote: string,
+  cachePath: string,
+): Promise<SharedRepoResult> {
+  // The store is created under its lock: two reviews of the same
+  // repository would otherwise both find it missing, both clone it,
+  // and the second one's rename would delete the first one's fresh
+  // store from under it.
+  return withStoreLock(cachePath, () => ensureSharedRepoLocked(remote, cachePath));
+}
+
+async function ensureSharedRepoLocked(
   remote: string,
   cachePath: string,
 ): Promise<SharedRepoResult> {
@@ -216,6 +240,19 @@ export async function fetchSha(
   sha: string,
   depth: number = LOCAL_CLONE_DEPTH,
 ): Promise<FetchShaResult> {
+  // The fetch writes the store's config file - every
+  // `--filter=blob:none` fetch records a promisor remote there - so
+  // two concurrent fetches into one store collide and one of them
+  // fails. The lock serialises them.
+  return withStoreLock(gitDir, () => fetchShaLocked(gitDir, remote, sha, depth));
+}
+
+async function fetchShaLocked(
+  gitDir: string,
+  remote: string,
+  sha: string,
+  depth: number,
+): Promise<FetchShaResult> {
   if ((await hasSha(gitDir, sha)) && !(await isShallowRoot(gitDir, sha))) {
     return "cached";
   }
@@ -263,6 +300,17 @@ export async function fetchRef(
   ref: string,
   depth: number = LOCAL_CLONE_DEPTH,
 ): Promise<void> {
+  // The fetch writes the store's config file, and the update-ref
+  // after it writes the store's refs. Both are shared state.
+  await withStoreLock(gitDir, () => fetchRefLocked(gitDir, remote, ref, depth));
+}
+
+async function fetchRefLocked(
+  gitDir: string,
+  remote: string,
+  ref: string,
+  depth: number,
+): Promise<void> {
   await git(gitDir, [
     "fetch",
     `--depth=${depth}`,
@@ -303,6 +351,11 @@ export async function bindRef(
   ref: string,
   sha: string,
 ): Promise<void> {
+  // The ref lives in the store, and the store is shared.
+  await withStoreLock(gitDir, () => bindRefLocked(gitDir, ref, sha));
+}
+
+async function bindRefLocked(gitDir: string, ref: string, sha: string): Promise<void> {
   await git(gitDir, ["update-ref", `refs/heads/${ref}`, sha]);
 }
 
@@ -311,6 +364,16 @@ export async function bindRef(
 // this is the retry for the ones it does not (a long-lived
 // branch that fell far behind its base).
 export async function deepenSha(
+  gitDir: string,
+  remote: string,
+  sha: string,
+  depth: number,
+): Promise<void> {
+  // The fetch writes the store's config file, so it takes the lock.
+  await withStoreLock(gitDir, () => deepenShaLocked(gitDir, remote, sha, depth));
+}
+
+async function deepenShaLocked(
   gitDir: string,
   remote: string,
   sha: string,
@@ -330,6 +393,17 @@ export async function deepenSha(
 // (idempotent re-run), prunes stale registrations first, and
 // forces the checkout so a dirty tree from a crashed run resets.
 export async function addWorktree(
+  cachePath: string,
+  sha: string,
+  worktreePath: string,
+): Promise<"added" | "reused"> {
+  // The prune and the add are one step under the lock: a prune that
+  // ran while another review was adding its worktree could drop the
+  // registration the other review is about to use.
+  return withStoreLock(cachePath, () => addWorktreeLocked(cachePath, sha, worktreePath));
+}
+
+async function addWorktreeLocked(
   cachePath: string,
   sha: string,
   worktreePath: string,
@@ -367,6 +441,11 @@ export async function addWorktree(
 // review workdir. Non-fatal on failure (prune is bookkeeping — a
 // failed call costs a stale entry, not a broken store).
 export async function pruneWorktree(cachePath: string): Promise<void> {
+  // The prune writes the store's worktree registrations.
+  await withStoreLock(cachePath, () => pruneWorktreeLocked(cachePath));
+}
+
+async function pruneWorktreeLocked(cachePath: string): Promise<void> {
   try {
     await git(cachePath, ["worktree", "prune"]);
   } catch {
