@@ -875,7 +875,7 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 			// serialiser and the budget would be a new
 			// restriction on behaviour every tenant already has.
 			var admitted bool
-			_, admitted, err = h.store.ReserveRunWithinBudget(ctx, run)
+			admitted, err = h.store.ReserveRunWithinBudget(ctx, run)
 			if err == nil && !admitted {
 				// The tenant is at its budget. The submission is
 				// parked durably and acknowledged, so the review

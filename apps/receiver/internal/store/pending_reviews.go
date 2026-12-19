@@ -178,7 +178,7 @@ type TenantQueueState struct {
 	ActiveRuns int
 }
 
-// TenantQueueState reads the tenant's queue state in ONE round trip.
+// GetTenantQueueState reads the tenant's queue state in ONE round trip.
 //
 // The tenant drain asks three questions of the store - what is
 // queued, what the budget is, and how many runs hold a slot - once
@@ -186,10 +186,10 @@ type TenantQueueState struct {
 // for one answer, on the reconciler's tick context, where every
 // tenant's drain shares the same budget.
 //
-// A tenant that cannot be read returns ErrUnknownTenant. The drain
-// treats that as no limit, which is the answer the three-query path
-// gave it: a tenant that cannot be read must not stop its reviews.
-func (s *Store) TenantQueueState(ctx context.Context, tenantID string) (TenantQueueState, error) {
+// A tenant whose row is gone returns ErrUnknownTenant. The drain
+// drops that tenant's queued heads: the rows outlive the tenant, and
+// nothing else revisits them.
+func (s *Store) GetTenantQueueState(ctx context.Context, tenantID string) (TenantQueueState, error) {
 	if tenantID == "" {
 		return TenantQueueState{}, ErrEmptyPendingReviewKey
 	}
@@ -255,6 +255,25 @@ func (s *Store) TenantQueueState(ctx context.Context, tenantID string) (TenantQu
 		return TenantQueueState{}, ErrUnknownTenant
 	}
 	return out, nil
+}
+
+// DeletePendingReviewsForTenant drops every queued head of a tenant.
+//
+// The rows outlive the tenant: pr_pending_reviews has no foreign key
+// on tenant_id, so a deleted tenant leaves its queued work behind.
+// Nothing else revisits it - the drain cannot, because the tenant's
+// row is what it reads - so the rows are dropped when the drain finds
+// the tenant gone.
+func (s *Store) DeletePendingReviewsForTenant(ctx context.Context, tenantID string) error {
+	if tenantID == "" {
+		return ErrEmptyPendingReviewKey
+	}
+	if _, err := s.db.ExecContext(ctx, `
+		DELETE FROM pr_pending_reviews WHERE tenant_id = $1
+	`, tenantID); err != nil {
+		return fmt.Errorf("store: delete pending reviews for tenant: %w", err)
+	}
+	return nil
 }
 
 // ListTenantIDsWithPendingReviews returns the tenants that have work

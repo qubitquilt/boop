@@ -142,12 +142,17 @@ func tenantLockKey(tenantID string) int64 {
 // The row is written exactly as UpsertRun writes it — the same
 // helper, inside the same transaction shape — so a migration that
 // adds a runs column cannot under-write a row on this path.
-func (s *Store) ReserveRunWithinBudget(ctx context.Context, r Run) (Run, bool, error) {
+//
+// The stored row is not read back. It used to be, and a read that
+// failed after the commit turned a committed reservation into a
+// caller-visible error: the row was written, and the caller saw a
+// failure. The call reports whether the reservation was admitted.
+func (s *Store) ReserveRunWithinBudget(ctx context.Context, r Run) (bool, error) {
 	if s == nil {
-		return Run{}, false, errors.New("store: reserve run: nil store")
+		return false, errors.New("store: reserve run: nil store")
 	}
 	if r.ID == "" {
-		return Run{}, false, errors.New("store: reserve run: empty id")
+		return false, errors.New("store: reserve run: empty id")
 	}
 	now := time.Now().UTC()
 	if r.CreatedAt.IsZero() {
@@ -159,12 +164,12 @@ func (s *Store) ReserveRunWithinBudget(ctx context.Context, r Run) (Run, bool, e
 	}
 	r.UpdatedAt = now
 	if err := normalizeAnchor(&r); err != nil {
-		return Run{}, false, err
+		return false, err
 	}
 
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return Run{}, false, fmt.Errorf("store: begin reserve run tx: %w", err)
+		return false, fmt.Errorf("store: begin reserve run tx: %w", err)
 	}
 	defer tx.Rollback()
 
@@ -172,11 +177,11 @@ func (s *Store) ReserveRunWithinBudget(ctx context.Context, r Run) (Run, bool, e
 		// The lock is held to the end of the transaction, so the
 		// count below and the insert after it see one another.
 		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, tenantLockKey(r.TenantID)); err != nil {
-			return Run{}, false, fmt.Errorf("store: reserve run: lock tenant: %w", err)
+			return false, fmt.Errorf("store: reserve run: lock tenant: %w", err)
 		}
 		budget, err := s.maxConcurrentReviewsTx(ctx, tx, r.TenantID)
 		if err != nil {
-			return Run{}, false, err
+			return false, err
 		}
 		if budget != BudgetUnlimited {
 			var active int
@@ -186,31 +191,27 @@ func (s *Store) ReserveRunWithinBudget(ctx context.Context, r Run) (Run, bool, e
 				  AND status IN ($2, $3)
 				  AND id <> $4
 			`, r.TenantID, string(StatusPending), string(StatusRunning), r.ID).Scan(&active); err != nil {
-				return Run{}, false, fmt.Errorf("store: reserve run: count active: %w", err)
+				return false, fmt.Errorf("store: reserve run: count active: %w", err)
 			}
 			if active >= budget {
-				return Run{}, false, nil
+				return false, nil
 			}
 		}
 	}
 
 	if r.TenantID != "" {
 		if err := ensurePR(ctx, tx, r.TenantID, r.Owner, r.Repo, r.PRNumber); err != nil {
-			return Run{}, false, err
+			return false, err
 		}
 	}
 
 	if err := upsertRunTx(ctx, tx, r); err != nil {
-		return Run{}, false, err
+		return false, err
 	}
 	if err := tx.Commit(); err != nil {
-		return Run{}, false, fmt.Errorf("store: commit reserve run tx: %w", err)
+		return false, fmt.Errorf("store: commit reserve run tx: %w", err)
 	}
-	stored, err := s.GetRun(ctx, r.ID)
-	if err != nil {
-		return Run{}, false, err
-	}
-	return stored, true, nil
+	return true, nil
 }
 
 // maxConcurrentReviewsTx resolves the tenant's budget inside the

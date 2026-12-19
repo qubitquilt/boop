@@ -278,7 +278,8 @@ func TestBOOPQueue_AdmittedRunFlipsToRunning(t *testing.T) {
 // needs, for every PR in heads, through the real GitHub client stack.
 func queueGHManager(t *testing.T, heads map[int]string) *boopgithub.Manager {
 	t.Helper()
-	return queueGHManagerWithServerErrors(t, heads, nil)
+	mgr, _ := queueGHManagerWithServerErrors(t, heads, nil)
+	return mgr
 }
 
 // queueGHManagerWithServerErrors adds the pull requests whose read
@@ -288,7 +289,7 @@ func queueGHManager(t *testing.T, heads map[int]string) *boopgithub.Manager {
 //
 // The set is a map so a pull request can be listed without a value;
 // only the key presence is read.
-func queueGHManagerWithServerErrors(t *testing.T, heads map[int]string, serverErrorPRs map[int]bool) *boopgithub.Manager {
+func queueGHManagerWithServerErrors(t *testing.T, heads map[int]string, serverErrorPRs map[int]bool) (*boopgithub.Manager, *recordingRoundTripper) {
 	t.Helper()
 	rt := &recordingRoundTripper{}
 	rt.handler = func(req *http.Request) (*http.Response, error) {
@@ -327,12 +328,13 @@ func queueGHManagerWithServerErrors(t *testing.T, heads map[int]string, serverEr
 	if err != nil {
 		t.Fatalf("endpoints: %v", err)
 	}
-	return boopgithub.NewManager(boopgithub.AppConfig{
+	mgr := boopgithub.NewManager(boopgithub.AppConfig{
 		AppID:      1,
 		PrivateKey: priv,
 		Endpoints:  endpoints,
 		HTTPClient: &http.Client{Transport: rt},
 	})
+	return mgr, rt
 }
 
 func seedQueuedPR(t *testing.T, h *Handler, number int, sha string) {

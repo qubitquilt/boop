@@ -470,6 +470,19 @@ and nothing else revisits a queued row whose coordinate is gone, so
 the drain starts one review from it — exactly as it does under a
 limit.
 
+The time budgets bound the walk's CLOCK, not its CALL COUNT: a queue
+of heads that fail fast would be walked in full on every tick, and
+every one of those reads spends the installation's rate budget
+against an API that is already refusing it. So the tenant drain stops
+after five rows in a row that it could not read. A healthy queue
+skips nothing, so the cap costs a healthy tenant nothing.
+
+A tenant whose row is GONE is a different case from a tenant that
+cannot be read: its queued rows outlive it, because the queue table
+has no foreign key on the tenant, and nothing else revisits them —
+the drain reads the tenant's own row, and that row is what is
+missing. So the drain drops them.
+
 The budget bounds the drain's remote work, not its submission: a
 submission is a row write and a Job create, and abandoning one half
 way would leave a run row that holds a slot for ever.

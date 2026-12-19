@@ -26,8 +26,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -68,7 +70,8 @@ func tenantQueueHandlerWithServerErrors(t *testing.T, heads map[int]string, serv
 	h.cfg.JobImage = "ghcr.io/qubitquilt/boop-runner:dev"
 	h.cfg.RepoMode = RepoModeIsolated
 	seedQueueTenant(t, h)
-	h.ghClient = queueGHManagerWithServerErrors(t, heads, serverErrorPRs)
+	mgr, _ := queueGHManagerWithServerErrors(t, heads, serverErrorPRs)
+	h.ghClient = mgr
 	return h
 }
 
@@ -469,6 +472,81 @@ func TestBOOP551_TheTenantDrainDropsAGonePullRequest(t *testing.T) {
 	// every tick.
 	if _, err := h.store.GetPendingReview(ctx, "acme", "boop", 8); !errors.Is(err, store.ErrUnknownPendingReview) {
 		t.Errorf("the gone pull request's row survived: %v", err)
+	}
+}
+
+// The drain's skips are capped.
+//
+// The time budgets bound the walk's CLOCK, not its CALL COUNT: a
+// queue of heads that fail fast is walked in full on every tick, and
+// every one of those reads spends the installation's rate budget
+// against an API that is already refusing it.
+func TestBOOP551_TheTenantDrainCapsItsConsecutiveSkips(t *testing.T) {
+	ctx := context.Background()
+	// Eight queued rows, every pull request's read failing with a
+	// server error, so the walk skips every row it reaches.
+	const queued = 8
+	failing := map[int]bool{}
+	for number := 8; number < 8+queued; number++ {
+		failing[number] = true
+	}
+	h := newTestHandlerWithStoreAndKube(t)
+	h.cfg.JobImage = "ghcr.io/qubitquilt/boop-runner:dev"
+	h.cfg.RepoMode = RepoModeIsolated
+	seedQueueTenant(t, h)
+	mgr, rt := queueGHManagerWithServerErrors(t, map[int]string{}, failing)
+	h.ghClient = mgr
+	for number := 8; number < 8+queued; number++ {
+		seedQueuedPR(t, h, number, fmt.Sprintf("%040d", number))
+	}
+
+	h.drainQueuedReviewForTenant(ctx, "acme", map[string]bool{}, queueTenantDrainBudget)
+
+	reads := 0
+	for _, call := range rt.snapshot() {
+		if strings.Contains(call.Path, "/pulls/") {
+			reads++
+		}
+	}
+	if reads == 0 {
+		t.Fatalf("the drain made no head reads at all")
+	}
+	if reads > drainMaxConsecutiveSkips {
+		t.Errorf("the drain made %d head reads; the cap is %d", reads, drainMaxConsecutiveSkips)
+	}
+	// The walk stopped before the queue was exhausted: that is the
+	// cap doing its work, and it is what a cap of a thousand would
+	// fail.
+	if reads >= queued {
+		t.Errorf("the drain read %d of %d queued rows; the cap did not stop the walk", reads, queued)
+	}
+}
+
+// A deleted tenant's queued work is dropped.
+//
+// The rows outlive the tenant - the queue table has no foreign key on
+// the tenant - and nothing else revisits them: the drain reads the
+// tenant's own row, and that row is what is missing.
+func TestBOOP551_TheDrainDropsADeletedTenantsQueue(t *testing.T) {
+	ctx := context.Background()
+	h := tenantQueueHandler(t, map[int]string{8: queueSHA8})
+	// A queued review whose tenant row is gone.
+	if err := h.store.UpsertPendingReview(ctx, store.PendingReview{
+		TenantID:       "gone",
+		Owner:          "gone",
+		Repo:           "boop",
+		PRNumber:       8,
+		HeadSHA:        queueSHA8,
+		BaseRef:        "main",
+		InstallationID: 12345,
+	}); err != nil {
+		t.Fatalf("seed the queued review: %v", err)
+	}
+
+	h.drainQueuedReviewForTenant(ctx, "gone", map[string]bool{}, queueTenantDrainBudget)
+
+	if _, err := h.store.GetPendingReview(ctx, "gone", "boop", 8); !errors.Is(err, store.ErrUnknownPendingReview) {
+		t.Errorf("the deleted tenant's queued row survived: %v", err)
 	}
 }
 

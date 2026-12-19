@@ -404,6 +404,37 @@ func queuedSubmitArgs(p store.PendingReview, current *github.PullRequest) submit
 	}
 }
 
+// drainRowResult is what one queued row did to the walk.
+type drainRowResult int
+
+const (
+	// drainRowHandled: the row was dispatched, re-parked, rate-limited
+	// or refused. The walk stops: one queued review per tenant per
+	// tick is the shape of both drains.
+	drainRowHandled drainRowResult = iota
+	// drainRowDropped: the pull request is gone and the row was
+	// dropped with it. The walk moves on.
+	drainRowDropped
+	// drainRowUnreadable: the head could not be read now and the row
+	// survives for a later tick. Whether the walk moves on is the
+	// caller's policy.
+	drainRowUnreadable
+)
+
+// drainMaxConsecutiveSkips bounds how many rows in a row the tenant
+// drain may skip.
+//
+// The time budgets bound the walk's CLOCK, not its CALL COUNT: a
+// queue of heads that fail fast is walked in full on every tick, and
+// every one of those reads spends the installation's rate budget
+// against an API that is already refusing it - and competes with
+// live submissions' reads. The cap bounds the calls the same way the
+// budgets bound the time.
+//
+// A healthy queue skips nothing, so the cap costs a healthy tenant
+// nothing.
+const drainMaxConsecutiveSkips = 5
+
 // drainPolicy is how one queued row is handled.
 //
 // The two drains share the row contract: the bounded head read, the
@@ -426,13 +457,6 @@ type drainPolicy struct {
 	// submitCtx carries the submission and every store write the
 	// row's outcome needs.
 	submitCtx context.Context
-	// stopOnUnreadableHead ends the walk when a head cannot be
-	// read. The tenant drain's queue is a tenant's, so a head that
-	// cannot be read must not sit at the front of it and starve
-	// every pull request behind it; the shared mode's queue is one
-	// repository's, and the per-repo Lease that will free it is the
-	// next drain's business.
-	stopOnUnreadableHead bool
 	// tenant names the tenant in the log lines. Empty for the shared
 	// mode's per-repo drain.
 	tenant string
@@ -442,11 +466,8 @@ type drainPolicy struct {
 // read the pull request's current head, submit the review, and
 // reconcile the outcome.
 //
-// It reports whether the walk should stop. A row that is dropped (a
-// pull request that is gone) or skipped (a head that cannot be read
-// now) does not stop the walk; a row that was dispatched, re-parked,
-// rate-limited or refused does.
-func (h *Handler) drainQueuedRow(p store.PendingReview, policy drainPolicy) (stop bool) {
+// It reports what the row did to the walk.
+func (h *Handler) drainQueuedRow(p store.PendingReview, policy drainPolicy) drainRowResult {
 	client := h.ghClient.ClientFor(p.InstallationID)
 	fetchCtx, cancel := context.WithTimeout(policy.readCtx, queueHeadFetchTimeout)
 	current, err := client.FetchPullRequest(fetchCtx, p.Owner, p.Repo, p.PRNumber)
@@ -468,13 +489,13 @@ func (h *Handler) drainQueuedRow(p store.PendingReview, policy drainPolicy) (sto
 				h.logger.Warn("queue: drop the queued head of a deleted pull request",
 					"owner", p.Owner, "repo", p.Repo, "pr", p.PRNumber, "err", delErr)
 			}
-			return false
+			return drainRowDropped
 		}
 		// Fail closed: a stale head is worse than a late review. The
 		// row survives for the next release or tick.
 		h.logger.Warn("queue: current-head read failed; keeping queued head",
 			"tenant", policy.tenant, "owner", p.Owner, "repo", p.Repo, "pr", p.PRNumber, "err", err)
-		return policy.stopOnUnreadableHead
+		return drainRowUnreadable
 	}
 	// The review number is not computed here. The submit path
 	// resolves it from the coordinate, so the queued dispatch and
@@ -483,7 +504,7 @@ func (h *Handler) drainQueuedRow(p store.PendingReview, policy drainPolicy) (sto
 	if err != nil {
 		h.logger.Warn("queue: dispatch failed",
 			"tenant", policy.tenant, "owner", p.Owner, "repo", p.Repo, "pr", p.PRNumber, "err", err)
-		return true
+		return drainRowHandled
 	}
 	switch res.Outcome {
 	case outcomeAccepted, outcomeDuplicate:
@@ -504,7 +525,7 @@ func (h *Handler) drainQueuedRow(p store.PendingReview, policy drainPolicy) (sto
 			if err := h.closeSupersededParkedRun(policy.submitCtx, p.TenantID, p.Owner, p.Repo, p.PRNumber, p.HeadSHA, res.JobName); err != nil {
 				h.logger.Warn("queue: close superseded parked run failed; keeping the queued head",
 					"owner", p.Owner, "repo", p.Repo, "pr", p.PRNumber, "err", err)
-				return true
+				return drainRowHandled
 			}
 		}
 		// Head-guarded: a push that replaced this row during the
@@ -515,17 +536,17 @@ func (h *Handler) drainQueuedRow(p store.PendingReview, policy drainPolicy) (sto
 		h.logger.Info("dispatched queued review",
 			"tenant", policy.tenant, "owner", p.Owner, "repo", p.Repo, "pr", p.PRNumber,
 			"job", res.JobName, "queued_sha", p.HeadSHA, "sha", current.HeadSHA)
-		return true
+		return drainRowHandled
 	case outcomeQueued:
 		// Another review took the last slot inside the submit.
 		// submitJobCore re-parked the head; keep it.
 		h.logger.Info("queued review re-parked; the tenant is at its budget or the repo's Lease is held",
 			"tenant", policy.tenant, "owner", p.Owner, "repo", p.Repo, "pr", p.PRNumber)
-		return true
+		return drainRowHandled
 	case outcomeRateLimited:
 		h.logger.Info("queued review rate-limited; keeping head",
 			"tenant", policy.tenant, "owner", p.Owner, "repo", p.Repo, "pr", p.PRNumber, "reason", res.ResetReason)
-		return true
+		return drainRowHandled
 	case outcomeRefused:
 		// A policy refusal cannot succeed on retry.
 		h.logger.Warn("queued review refused; dropping head",
@@ -533,9 +554,9 @@ func (h *Handler) drainQueuedRow(p store.PendingReview, policy drainPolicy) (sto
 		if err := h.store.DeletePendingReview(policy.submitCtx, p.Owner, p.Repo, p.PRNumber, p.HeadSHA); err != nil {
 			h.logger.Warn("queue: clear refused head", "owner", p.Owner, "repo", p.Repo, "pr", p.PRNumber, "err", err)
 		}
-		return true
+		return drainRowHandled
 	}
-	return false
+	return drainRowHandled
 }
 
 // drainQueuedReviewForTenant starts at most one queued PR for a
@@ -557,8 +578,20 @@ func (h *Handler) drainQueuedReviewForTenant(ctx context.Context, tenantID strin
 	// The tenant's queued work, its budget and its active runs come
 	// from ONE read. They were three round trips, once per queued
 	// tenant per tick, on the reconciler's tick context.
-	state, err := h.store.TenantQueueState(ctx, tenantID)
+	state, err := h.store.GetTenantQueueState(ctx, tenantID)
 	if err != nil {
+		if errors.Is(err, store.ErrUnknownTenant) {
+			// The tenant is gone. Its queued rows outlive it - the
+			// queue table has no foreign key on the tenant - and
+			// nothing else revisits them: the drain reads the
+			// tenant's own row, and that row is what is missing. So
+			// the drain drops them.
+			h.logger.Warn("queue: the tenant is gone; dropping its queued heads", "tenant", tenantID)
+			if delErr := h.store.DeletePendingReviewsForTenant(ctx, tenantID); delErr != nil {
+				h.logger.Warn("queue: drop the queued heads of a deleted tenant", "tenant", tenantID, "err", delErr)
+			}
+			return
+		}
 		h.logger.Warn("queue: tenant queue state", "tenant", tenantID, "err", err)
 		return
 	}
@@ -583,6 +616,7 @@ func (h *Handler) drainQueuedReviewForTenant(ctx context.Context, tenantID strin
 	// expired context.
 	drainCtx, cancelDrain := context.WithTimeout(ctx, drainBudget)
 	defer cancelDrain()
+	skips := 0
 	for _, p := range pending {
 		if !unlimited && active >= budget {
 			return
@@ -598,20 +632,30 @@ func (h *Handler) drainQueuedReviewForTenant(ctx context.Context, tenantID strin
 		}
 		// The head read gets its own short budget inside the
 		// tenant's budget.
-		if h.drainQueuedRow(p, drainPolicy{
+		switch h.drainQueuedRow(p, drainPolicy{
 			readCtx: drainCtx,
 			// The submission and the store writes run on the
 			// reconciler's tick context, NOT on the tenant's drain
 			// budget: a submission abandoned half way would leave a
 			// run row holding the tenant's slot for ever.
 			submitCtx: ctx,
-			// The tenant drain's queue is a tenant's: a head that
-			// cannot be read must not sit at the front of it and
-			// starve every pull request behind it.
-			stopOnUnreadableHead: false,
-			tenant:               tenantID,
+			tenant:    tenantID,
 		}) {
+		case drainRowHandled:
 			return
+		case drainRowDropped, drainRowUnreadable:
+			// The tenant drain's queue is a tenant's, so a head
+			// that cannot be read must not sit at the front of it
+			// and starve every pull request behind it: the walk
+			// moves on. The cap on consecutive skips is what stops
+			// it from walking a queue of dead heads in full on
+			// every tick.
+			skips++
+			if skips >= drainMaxConsecutiveSkips {
+				h.logger.Debug("queue: tenant drain skipped too many rows in a row",
+					"tenant", tenantID, "skips", skips)
+				return
+			}
 		}
 	}
 }
@@ -646,15 +690,22 @@ func (h *Handler) drainQueuedReviewForRepo(ctx context.Context, job *batchv1.Job
 		// The head read is bounded, for the same reason the tenant
 		// drain bounds its own: the read runs on the reconciler's
 		// tick context, and a hung call would hold the tick.
-		if h.drainQueuedRow(p, drainPolicy{
+		switch h.drainQueuedRow(p, drainPolicy{
 			readCtx:   ctx,
 			submitCtx: ctx,
+		}) {
+		case drainRowHandled:
+			return
+		case drainRowUnreadable:
 			// The shared mode's queue is one repository's, and the
 			// per-repo Lease that will free it is the next drain's
-			// business: an unreadable head STOPS this walk.
-			stopOnUnreadableHead: true,
-		}) {
+			// business: an unreadable head STOPS this walk. (The
+			// tenant drain's queue is a tenant's, so there the walk
+			// moves on instead.)
 			return
+		case drainRowDropped:
+			// The pull request is gone and its row is dropped; the
+			// walk moves on to the next queued pull request.
 		}
 	}
 }

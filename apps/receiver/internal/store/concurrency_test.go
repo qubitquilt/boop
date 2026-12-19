@@ -31,9 +31,9 @@ func budgetTestStore(t *testing.T) *Store {
 // read that resolves it.
 func budgetOf(t *testing.T, s *Store, tenantID string) int {
 	t.Helper()
-	state, err := s.TenantQueueState(context.Background(), tenantID)
+	state, err := s.GetTenantQueueState(context.Background(), tenantID)
 	if err != nil {
-		t.Fatalf("TenantQueueState(%q): %v", tenantID, err)
+		t.Fatalf("GetTenantQueueState(%q): %v", tenantID, err)
 	}
 	return state.Budget
 }
@@ -109,7 +109,7 @@ func TestReserveRunWithinBudget_WaitsForTheTenantsLock(t *testing.T) {
 	var reserveErr error
 	go func() {
 		defer close(done)
-		_, admitted, reserveErr = s.ReserveRunWithinBudget(ctx, budgetTestRun("late-run", "acme", 2))
+		admitted, reserveErr = s.ReserveRunWithinBudget(ctx, budgetTestRun("late-run", "acme", 2))
 	}()
 
 	// Give the submission time to reach the lock and block on it.
@@ -156,14 +156,14 @@ func TestReserveRunWithinBudget_ExcludesItsOwnRow(t *testing.T) {
 	}
 
 	run := budgetTestRun("resume-me", "acme", 7)
-	if _, admitted, err := s.ReserveRunWithinBudget(ctx, run); err != nil {
+	if admitted, err := s.ReserveRunWithinBudget(ctx, run); err != nil {
 		t.Fatalf("ReserveRunWithinBudget: %v", err)
 	} else if !admitted {
 		t.Fatalf("the first submission was not admitted")
 	}
 
 	// The same run again: a redelivery of the same delivery.
-	if _, admitted, err := s.ReserveRunWithinBudget(ctx, run); err != nil {
+	if admitted, err := s.ReserveRunWithinBudget(ctx, run); err != nil {
 		t.Fatalf("ReserveRunWithinBudget: %v", err)
 	} else if !admitted {
 		t.Errorf("the redelivery was refused: the run counted itself against the tenant's budget")
@@ -177,7 +177,7 @@ func TestReserveRunWithinBudget_ATenantlessRunIsAdmitted(t *testing.T) {
 	s := budgetTestStore(t)
 
 	run := budgetTestRun("no-tenant-run", "", 3)
-	if _, admitted, err := s.ReserveRunWithinBudget(ctx, run); err != nil {
+	if admitted, err := s.ReserveRunWithinBudget(ctx, run); err != nil {
 		t.Fatalf("ReserveRunWithinBudget: %v", err)
 	} else if !admitted {
 		t.Errorf("a run with no tenant was not admitted")
@@ -194,7 +194,7 @@ func TestReserveRunWithinBudget_ATenantlessRunIsAdmitted(t *testing.T) {
 // The budget is read through the one public read that resolves it, so
 // the read the drain uses and the read the admission transaction
 // uses resolve the same column the same way.
-func TestTenantQueueState_TheBudgetNeverResolvesToZero(t *testing.T) {
+func TestGetTenantQueueState_TheBudgetNeverResolvesToZero(t *testing.T) {
 	ctx := context.Background()
 	s := budgetTestStore(t)
 	if _, err := s.db.ExecContext(ctx, `
@@ -204,9 +204,9 @@ func TestTenantQueueState_TheBudgetNeverResolvesToZero(t *testing.T) {
 		t.Fatalf("seed tenant: %v", err)
 	}
 
-	state, err := s.TenantQueueState(ctx, "acme")
+	state, err := s.GetTenantQueueState(ctx, "acme")
 	if err != nil {
-		t.Fatalf("TenantQueueState: %v", err)
+		t.Fatalf("GetTenantQueueState: %v", err)
 	}
 	if state.Budget == 0 {
 		t.Errorf("the resolved budget is zero, which means two things at once")
@@ -216,7 +216,7 @@ func TestTenantQueueState_TheBudgetNeverResolvesToZero(t *testing.T) {
 	}
 
 	// A tenant that cannot be read is unknown and says so.
-	_, err = s.TenantQueueState(ctx, "no-such-tenant")
+	_, err = s.GetTenantQueueState(ctx, "no-such-tenant")
 	if !errors.Is(err, ErrUnknownTenant) {
 		t.Errorf("err = %v, want ErrUnknownTenant", err)
 	}
@@ -233,7 +233,7 @@ func TestTenantQueueState_TheBudgetNeverResolvesToZero(t *testing.T) {
 // pin the round trips inside that call: the store could answer the
 // three questions with three queries behind one method and every
 // assertion here would still pass.
-func TestTenantQueueState_OneCallAnswersAllThree(t *testing.T) {
+func TestGetTenantQueueState_OneCallAnswersAllThree(t *testing.T) {
 	ctx := context.Background()
 	s := budgetTestStore(t)
 	if _, err := s.db.ExecContext(ctx, `
@@ -258,9 +258,9 @@ func TestTenantQueueState_OneCallAnswersAllThree(t *testing.T) {
 		t.Fatalf("seed the active run: %v", err)
 	}
 
-	state, err := s.TenantQueueState(ctx, "acme")
+	state, err := s.GetTenantQueueState(ctx, "acme")
 	if err != nil {
-		t.Fatalf("TenantQueueState: %v", err)
+		t.Fatalf("GetTenantQueueState: %v", err)
 	}
 	if len(state.Pending) != 1 {
 		t.Fatalf("the queue holds %d rows, want 1", len(state.Pending))
@@ -283,7 +283,7 @@ func TestTenantQueueState_OneCallAnswersAllThree(t *testing.T) {
 // budget without checking the queue first would have read "no
 // limit" for a bounded tenant. The budget is the tenant's, queued
 // work or not.
-func TestTenantQueueState_TheBudgetResolvesWithoutQueuedWork(t *testing.T) {
+func TestGetTenantQueueState_TheBudgetResolvesWithoutQueuedWork(t *testing.T) {
 	ctx := context.Background()
 	s := budgetTestStore(t)
 	if _, err := s.db.ExecContext(ctx, `
@@ -293,9 +293,9 @@ func TestTenantQueueState_TheBudgetResolvesWithoutQueuedWork(t *testing.T) {
 		t.Fatalf("seed tenant: %v", err)
 	}
 
-	state, err := s.TenantQueueState(ctx, "acme")
+	state, err := s.GetTenantQueueState(ctx, "acme")
 	if err != nil {
-		t.Fatalf("TenantQueueState: %v", err)
+		t.Fatalf("GetTenantQueueState: %v", err)
 	}
 	if len(state.Pending) != 0 {
 		t.Fatalf("the queue holds %d rows, want none", len(state.Pending))
@@ -315,7 +315,7 @@ func TestTenantQueueState_TheBudgetResolvesWithoutQueuedWork(t *testing.T) {
 // The queued row outlives the tenant: pr_pending_reviews has no
 // foreign key on tenant_id, so a tenant that was deleted leaves its
 // queued work behind, and that work has no budget to wait for.
-func TestTenantQueueState_AMissingTenantIsUnknown(t *testing.T) {
+func TestGetTenantQueueState_AMissingTenantIsUnknown(t *testing.T) {
 	ctx := context.Background()
 	s := budgetTestStore(t)
 	if _, err := s.db.ExecContext(ctx, `
@@ -338,7 +338,7 @@ func TestTenantQueueState_AMissingTenantIsUnknown(t *testing.T) {
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM tenants WHERE id = $1`, "acme"); err != nil {
 		t.Fatalf("delete the tenant: %v", err)
 	}
-	_, err := s.TenantQueueState(ctx, "acme")
+	_, err := s.GetTenantQueueState(ctx, "acme")
 	if !errors.Is(err, ErrUnknownTenant) {
 		t.Errorf("err = %v, want ErrUnknownTenant", err)
 	}
@@ -347,8 +347,8 @@ func TestTenantQueueState_AMissingTenantIsUnknown(t *testing.T) {
 // The interface the concurrency tests need, spelled out so the
 // compiler keeps the store honest about it.
 var _ interface {
-	ReserveRunWithinBudget(ctx context.Context, r Run) (Run, bool, error)
-	TenantQueueState(ctx context.Context, tenantID string) (TenantQueueState, error)
+	ReserveRunWithinBudget(ctx context.Context, r Run) (bool, error)
+	GetTenantQueueState(ctx context.Context, tenantID string) (TenantQueueState, error)
 } = (*Store)(nil)
 
 // The budget's setter honours its documented contract.

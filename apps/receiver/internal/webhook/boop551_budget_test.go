@@ -37,9 +37,9 @@ func TestBOOP551_TheBudgetComesFromTheTenantThenThePlan(t *testing.T) {
 	s := openTestStore(t)
 	seedTenant(t, s, "acme")
 
-	state, err := s.TenantQueueState(ctx, "acme")
+	state, err := s.GetTenantQueueState(ctx, "acme")
 	if err != nil {
-		t.Fatalf("TenantQueueState: %v", err)
+		t.Fatalf("GetTenantQueueState: %v", err)
 	}
 	got := state.Budget
 	if got != store.PlanSpecFor(store.PlanSolo).MaxConcurrentReviews {
@@ -52,9 +52,9 @@ func TestBOOP551_TheBudgetComesFromTheTenantThenThePlan(t *testing.T) {
 	if _, err := s.SetMaxConcurrentReviews(ctx, "acme", 7); err != nil {
 		t.Fatalf("SetMaxConcurrentReviews: %v", err)
 	}
-	state, err = s.TenantQueueState(ctx, "acme")
+	state, err = s.GetTenantQueueState(ctx, "acme")
 	if err != nil {
-		t.Fatalf("TenantQueueState: %v", err)
+		t.Fatalf("GetTenantQueueState: %v", err)
 	}
 	if state.Budget != 7 {
 		t.Errorf("budget after the override = %d, want 7", state.Budget)
@@ -71,7 +71,7 @@ func TestBOOP551_AnUnreadableTenantIsUnknown(t *testing.T) {
 	ctx := context.Background()
 	s := openTestStore(t)
 
-	_, err := s.TenantQueueState(ctx, "no-such-tenant")
+	_, err := s.GetTenantQueueState(ctx, "no-such-tenant")
 	if !errors.Is(err, store.ErrUnknownTenant) {
 		t.Errorf("err = %v, want ErrUnknownTenant", err)
 	}
@@ -101,18 +101,18 @@ func TestBOOP551_TheBudgetAdmitsUpToTheLimit(t *testing.T) {
 		}
 	}
 
-	if _, admitted, err := s.ReserveRunWithinBudget(ctx, run("run-a", 1)); err != nil {
+	if admitted, err := s.ReserveRunWithinBudget(ctx, run("run-a", 1)); err != nil {
 		t.Fatalf("ReserveRunWithinBudget: %v", err)
 	} else if !admitted {
 		t.Fatalf("the first review was not admitted")
 	}
-	if _, admitted, err := s.ReserveRunWithinBudget(ctx, run("run-b", 2)); err != nil {
+	if admitted, err := s.ReserveRunWithinBudget(ctx, run("run-b", 2)); err != nil {
 		t.Fatalf("ReserveRunWithinBudget: %v", err)
 	} else if !admitted {
 		t.Fatalf("the second review was not admitted")
 	}
 	// The third exceeds the budget of two.
-	if _, admitted, err := s.ReserveRunWithinBudget(ctx, run("run-c", 3)); err != nil {
+	if admitted, err := s.ReserveRunWithinBudget(ctx, run("run-c", 3)); err != nil {
 		t.Fatalf("ReserveRunWithinBudget: %v", err)
 	} else if admitted {
 		t.Fatalf("the third review was admitted past a budget of two")
@@ -123,9 +123,9 @@ func TestBOOP551_TheBudgetAdmitsUpToTheLimit(t *testing.T) {
 		t.Errorf("the refused run row exists: %v", err)
 	}
 	// The admitted rows hold the slots.
-	state, err := s.TenantQueueState(ctx, "acme")
+	state, err := s.GetTenantQueueState(ctx, "acme")
 	if err != nil {
-		t.Fatalf("TenantQueueState: %v", err)
+		t.Fatalf("GetTenantQueueState: %v", err)
 	}
 	if state.ActiveRuns != 2 {
 		t.Errorf("active runs = %d, want 2", state.ActiveRuns)
@@ -159,7 +159,7 @@ func TestBOOP551_ConcurrentSubmissionsAdmitExactlyOne(t *testing.T) {
 	for i := 0; i < n; i++ {
 		go func(i int) {
 			defer wg.Done()
-			_, ok, err := s.ReserveRunWithinBudget(ctx, store.Run{
+			ok, err := s.ReserveRunWithinBudget(ctx, store.Run{
 				ID:       fmt.Sprintf("race-run-%d", i),
 				Owner:    "qubitquilt",
 				Repo:     "boop",
@@ -190,9 +190,9 @@ func TestBOOP551_ConcurrentSubmissionsAdmitExactlyOne(t *testing.T) {
 	}
 	// The slots the refusals did not take are still free for the
 	// tenant: exactly one row exists.
-	state, err := s.TenantQueueState(ctx, "acme")
+	state, err := s.GetTenantQueueState(ctx, "acme")
 	if err != nil {
-		t.Fatalf("TenantQueueState: %v", err)
+		t.Fatalf("GetTenantQueueState: %v", err)
 	}
 	if state.ActiveRuns != 1 {
 		t.Errorf("active runs = %d, want 1", state.ActiveRuns)
@@ -206,7 +206,7 @@ func TestBOOP551_TheBudgetCountsOnlyTheTenant(t *testing.T) {
 	seedTenant(t, s, "acme")
 	seedTenant(t, s, "other")
 
-	if _, admitted, err := s.ReserveRunWithinBudget(ctx, store.Run{
+	if admitted, err := s.ReserveRunWithinBudget(ctx, store.Run{
 		ID:       "run-a",
 		Owner:    "qubitquilt",
 		Repo:     "boop",
@@ -222,7 +222,7 @@ func TestBOOP551_TheBudgetCountsOnlyTheTenant(t *testing.T) {
 		// test proves nothing about the tenant scoping.
 		t.Fatal("the other tenant's reservation was refused")
 	}
-	if _, admitted, err := s.ReserveRunWithinBudget(ctx, store.Run{
+	if admitted, err := s.ReserveRunWithinBudget(ctx, store.Run{
 		ID:       "run-b",
 		Owner:    "qubitquilt",
 		Repo:     "boop",
@@ -259,16 +259,16 @@ func TestBOOP551_ThePendingQueueIsTenantScoped(t *testing.T) {
 		t.Fatalf("UpsertPendingReview: %v", err)
 	}
 
-	mine, err := s.TenantQueueState(ctx, "acme")
+	mine, err := s.GetTenantQueueState(ctx, "acme")
 	if err != nil {
-		t.Fatalf("TenantQueueState: %v", err)
+		t.Fatalf("GetTenantQueueState: %v", err)
 	}
 	if len(mine.Pending) != 1 || mine.Pending[0].PRNumber != 42 {
 		t.Fatalf("the tenant's queued reviews = %+v", mine.Pending)
 	}
-	other, err := s.TenantQueueState(ctx, "other")
+	other, err := s.GetTenantQueueState(ctx, "other")
 	if err != nil {
-		t.Fatalf("TenantQueueState: %v", err)
+		t.Fatalf("GetTenantQueueState: %v", err)
 	}
 	if len(other.Pending) != 0 {
 		t.Errorf("another tenant's queue is not empty: %+v", other.Pending)
@@ -352,9 +352,9 @@ func TestBOOP551_AFailedJobCreationReleasesTheSlot(t *testing.T) {
 
 	// The slot is free: the tenant is not charged for a review that
 	// never started.
-	state, err := st.TenantQueueState(ctx, "acme")
+	state, err := st.GetTenantQueueState(ctx, "acme")
 	if err != nil {
-		t.Fatalf("TenantQueueState: %v", err)
+		t.Fatalf("GetTenantQueueState: %v", err)
 	}
 	if state.ActiveRuns != 0 {
 		t.Errorf("active runs = %d, want 0: the failed reservation still holds the tenant's slot", state.ActiveRuns)
