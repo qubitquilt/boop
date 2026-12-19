@@ -44,10 +44,10 @@
 //
 // The lock is a file beside the store (store-lock.ts), and every
 // store-mutating step here takes it: the ensureSharedRepo, the
-// fetchSha, the fetchRef, the bindRef, the deepenSha and the
-// addWorktree. It is a FILE lock because two `boop-local review`
-// invocations are two processes, and the in-process keyed lock
-// cannot see the other one.
+// fetchSha, the fetchRef, the bindRef, the deepenSha, the
+// addWorktree and the pruneWorktree. It is a FILE lock because two
+// `boop-local review` invocations are two processes, and the
+// in-process keyed lock cannot see the other one.
 //
 // The review itself runs outside the lock: it reads the worktree and
 // takes minutes, and holding the store for that long would serialise

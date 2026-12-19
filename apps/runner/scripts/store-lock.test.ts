@@ -8,6 +8,8 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -71,6 +73,107 @@ test("withStoreLock: a throwing work still releases the lock", async () => {
   );
   await assert.rejects(() => fs.stat(lockPathFor(store)));
   await fs.rm(dir, { recursive: true, force: true });
+});
+
+// Two concurrent callers in ONE process are two callers.
+//
+// The re-entrancy check keys on the call chain, not the process: a
+// second call that starts while the first holds the lock must queue
+// for the file lock like any other waiter, not walk past it.
+test("withStoreLock: a concurrent caller in this process queues for the lock", async () => {
+  const dir = await tmp("concurrent");
+  const store = path.join(dir, "acme-demo");
+  const order: string[] = [];
+  let entered!: () => void;
+  const inside = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+
+  const first = withStoreLock(store, async () => {
+    order.push("first in");
+    entered();
+    await gate;
+    order.push("first out");
+  });
+  // The second call starts while the first HOLDS the lock.
+  await inside;
+  const second = withStoreLock(store, async () => {
+    order.push("second in");
+    order.push("second out");
+  });
+
+  release();
+  await Promise.all([first, second]);
+  assert.deepEqual(
+    order,
+    ["first in", "first out", "second in", "second out"],
+    "the second caller walked past the lock the first one held",
+  );
+
+  await fs.rm(dir, { recursive: true, force: true });
+});
+
+// A child process holds the lock against this one.
+//
+// This is the story the docs tell: two `boop-local review`
+// processes, one store. The pid liveness and the takeover are the
+// mechanisms, and only a real second process drives them - a
+// synthetic pid in a file says nothing about what a live holder does.
+test("withStoreLock: a child process holds the lock against this one", async () => {
+  const dir = await tmp("child");
+  const store = path.join(dir, "acme-demo");
+  const heldFile = path.join(dir, "held");
+  const releaseFile = path.join(dir, "release");
+  const lockModule = new URL("./store-lock.ts", import.meta.url).href;
+  const childScript = path.join(dir, "child.mjs");
+  await fs.writeFile(
+    childScript,
+    `import fs from "node:fs";
+import { withStoreLock } from ${JSON.stringify(lockModule)};
+await withStoreLock(process.argv[2], async () => {
+  fs.writeFileSync(process.argv[3], "held");
+  for (;;) {
+    if (fs.existsSync(process.argv[4])) break;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+});
+`,
+  );
+  const child = spawn(
+    process.execPath,
+    ["--experimental-strip-types", "--no-warnings", childScript, store, heldFile, releaseFile],
+    { stdio: ["ignore", "ignore", "ignore"] },
+  );
+  try {
+    // Wait for the child to take the lock.
+    for (let i = 0; i < 200 && !existsSync(heldFile); i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    assert.ok(existsSync(heldFile), "the child never took the lock");
+
+    // This process must NOT get the lock while the child holds it.
+    let acquired = false;
+    await withStoreLock(store, async () => {
+      acquired = true;
+    }, { timeoutMs: 400, pollMs: 20 }).catch(() => {});
+    assert.equal(acquired, false, "the lock was taken from a live holder in another process");
+
+    // Once the child lets go, the lock is free again.
+    await fs.writeFile(releaseFile, "go");
+    await new Promise<void>((resolve) => child.once("close", () => resolve()));
+    acquired = false;
+    await withStoreLock(store, async () => {
+      acquired = true;
+    }, { timeoutMs: 5_000, pollMs: 20 });
+    assert.equal(acquired, true, "the lock was not free after the holder let go");
+  } finally {
+    child.kill("SIGKILL");
+    await fs.rm(dir, { recursive: true, force: true });
+  }
 });
 
 // A review killed mid-fetch leaves its lock behind. The next review

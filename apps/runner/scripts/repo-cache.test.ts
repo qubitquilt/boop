@@ -97,6 +97,40 @@ test("fetchSha: fetched on first sight, cached afterwards, errors on unknown sha
   await fs.rm(src.dir, { recursive: true, force: true });
 });
 
+test("ensureSharedRepo: two concurrent creators of one store, one clone", async () => {
+  // The creation race the module's comment describes: two reviews of
+  // the same repository find no store, both clone it, and the second
+  // one's rm and rename deletes the first one's fresh store - while
+  // the first one is about to fetch into it.
+  //
+  // The lock makes the second creator WAIT: one call clones, the
+  // other finds the store it cloned.
+  const src = await makeSourceRepo();
+  const cache = path.join(await tmp("create"), "acme-demo");
+  const results = await Promise.all([
+    ensureSharedRepo(src.dir, cache),
+    ensureSharedRepo(src.dir, cache),
+  ]);
+  const created = results.filter((r) => r === "created").length;
+  if (created !== 1) {
+    t.Errorf(
+      "%d of the two callers cloned the store, want 1: the second clone deletes the first one's store",
+      created,
+    );
+  }
+  // The store is intact: it is a bare repo holding the source's
+  // commit.
+  const { stdout: head } = await run(cache, "rev-parse", "HEAD");
+  if (!head.trim()) {
+    t.Errorf("the store has no HEAD: %q", head)
+  }
+  const { stdout: sha } = await run(src.dir, "rev-parse", "HEAD");
+  await run(cache, "cat-file", "-e", `${sha.trim()}^{commit}`);
+
+  await fs.rm(cache, { recursive: true, force: true });
+  await fs.rm(src.dir, { recursive: true, force: true });
+});
+
 test("fetchSha: two concurrent fetches into one store both land", async () => {
   // The store's fetch writes the store's config file: a
   // `--filter=blob:none` fetch records a promisor remote there, and
@@ -130,7 +164,16 @@ test("fetchSha: two concurrent fetches into one store both land", async () => {
         `the concurrent fetch of ${shas[i]?.slice(0, 12)} failed: ${result.reason}`,
       );
     }
-    assert.equal(result.value, "fetched");
+    // Either answer is right: the lock serialises the two fetches,
+    // and the second one brings the first one's commit along with
+    // it (they are two commits of one branch), so the first can find
+    // its commit already cached. What matters is that neither fetch
+    // FAILED - without the lock, the loser of the pair collides on
+    // the store's config file and fails.
+    assert.ok(
+      result.value === "fetched" || result.value === "cached",
+      `the concurrent fetch of ${shas[i]?.slice(0, 12)} answered ${result.value}`,
+    );
   }
   for (const sha of shas) {
     assert.equal(await hasSha(cache, sha), true, `the store is missing ${sha.slice(0, 12)}`);

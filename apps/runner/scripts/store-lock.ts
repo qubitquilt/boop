@@ -18,14 +18,20 @@
 // store for that long would serialise the very reviews this makes
 // concurrent.
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import fs from "node:fs/promises";
 import path from "node:path";
 
-// How long a waiter waits for the lock before giving up. A
-// store-mutating step is a git call against a remote: seconds. The
-// long holder is the bare clone of a fresh store, which can take
-// minutes on a large repository, so the wait is generous.
-const DEFAULT_TIMEOUT_MS = 120_000;
+// How long a waiter waits for the lock before giving up.
+//
+// The long holder is the bare clone of a fresh store, which can take
+// minutes on a large repository. The wait has to outlast it: a
+// waiter that gives up first falls back to a full per-PR clone, and
+// that is the cost the shared store exists to avoid.
+//
+// A holder that DIED is taken over at once, so this ceiling only
+// bites a holder that is alive and stuck.
+const DEFAULT_TIMEOUT_MS = 600_000;
 
 // How long to wait between attempts.
 const DEFAULT_POLL_MS = 50;
@@ -35,11 +41,14 @@ const DEFAULT_POLL_MS = 50;
 // that a live holder is never mistaken for a dead one.
 const ABANDONED_AFTER_MS = 5_000;
 
-// The locks this process holds, so a nested acquisition of the same
-// store runs the work instead of waiting for itself. The lock is a
-// file, so a process that took it over cannot tell it apart from
-// this one - and this one must not wait for itself.
-const held = new Map<string, number>();
+// The locks this CALL CHAIN holds, so a nested acquisition of the
+// same store runs the work instead of waiting for itself.
+//
+// The chain, not the process: two concurrent callers in one process
+// are two callers, and the second must queue for the file lock like
+// any other waiter. Keying on the process would let it walk straight
+// past the lock the first one holds.
+const held = new AsyncLocalStorage<Set<string>>();
 
 export type StoreLockOptions = {
   /** How long a waiter waits for the lock before giving up. */
@@ -59,24 +68,19 @@ export async function withStoreLock<T>(
   options: StoreLockOptions = {},
 ): Promise<T> {
   const lockPath = lockPathFor(storePath);
-  const depth = held.get(lockPath) ?? 0;
-  if (depth > 0) {
-    // This process already holds the lock. Running the work is the
-    // point of a re-entrant lock: a nested acquisition must not
+  const chain = held.getStore();
+  if (chain?.has(lockPath)) {
+    // This call chain already holds the lock. Running the work is
+    // the point of a re-entrant lock: a nested acquisition must not
     // wait for itself.
-    held.set(lockPath, depth + 1);
-    try {
-      return await fn();
-    } finally {
-      held.set(lockPath, depth);
-    }
+    return await fn();
   }
   await acquire(lockPath, options);
-  held.set(lockPath, 1);
+  const next = new Set(chain ?? []);
+  next.add(lockPath);
   try {
-    return await fn();
+    return await held.run(next, fn);
   } finally {
-    held.delete(lockPath);
     await release(lockPath);
   }
 }

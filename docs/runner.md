@@ -4175,7 +4175,7 @@ Two `boop-local review` runs of the same repository can overlap. Each
 review gets its own working tree, and the shared object store is
 mutated under a lock: a file beside the store, held only for the
 store-mutating git steps (`ensureSharedRepo`, `fetchSha`, `fetchRef`,
-`bindRef`, `deepenSha`, `addWorktree`).
+`bindRef`, `deepenSha`, `addWorktree`, `pruneWorktree`).
 
 The lock is a FILE because two runs are two processes: the in-process
 keyed lock cannot see the other one. It has to be there at all,
