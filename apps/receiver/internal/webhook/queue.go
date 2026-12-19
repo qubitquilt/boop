@@ -403,6 +403,129 @@ func queuedSubmitArgs(p store.PendingReview, current *github.PullRequest) submit
 	}
 }
 
+// drainPolicy is how one queued row is handled.
+//
+// The two drains share the row contract: the bounded head read, the
+// gone-pull-request drop, the submission and the four-outcome
+// reconcile. They drifted once - the tenant drain dispatched with an
+// empty title, body, branch and author - and had to be fixed in
+// both, so the contract has one home now.
+//
+// The policy carries the three places where the drains deliberately
+// differ.
+type drainPolicy struct {
+	// readCtx bounds the head read. The tenant drain passes its own
+	// budget context; the shared mode's drain passes the tick's.
+	readCtx context.Context
+	// stopOnUnreadableHead ends the walk when a head cannot be
+	// read. The tenant drain's queue is a tenant's, so a head that
+	// cannot be read must not sit at the front of it and starve
+	// every pull request behind it; the shared mode's queue is one
+	// repository's, and the per-repo Lease that will free it is the
+	// next drain's business.
+	stopOnUnreadableHead bool
+	// tenant names the tenant in the log lines. Empty for the shared
+	// mode's per-repo drain.
+	tenant string
+}
+
+// drainQueuedRow runs one queued row through the dispatch contract:
+// read the pull request's current head, submit the review, and
+// reconcile the outcome.
+//
+// It reports whether the walk should stop.
+func (h *Handler) drainQueuedRow(ctx context.Context, p store.PendingReview, policy drainPolicy) bool {
+	client := h.ghClient.ClientFor(p.InstallationID)
+	fetchCtx, cancel := context.WithTimeout(policy.readCtx, queueHeadFetchTimeout)
+	current, err := client.FetchPullRequest(fetchCtx, p.Owner, p.Repo, p.PRNumber)
+	cancel()
+	if err != nil || current == nil || current.HeadSHA == "" {
+		if github.IsNotFound(err) {
+			// The pull request is gone: GitHub answered 404, so it
+			// is no longer visible to this installation and it can
+			// never be reviewed. The row is dropped.
+			//
+			// A row that stayed would sit at the front of the queue
+			// for ever: the walk skips it, but it is re-read every
+			// tick, and a growing dead prefix spends the queue's
+			// budget before the walk reaches the live rows behind
+			// it.
+			h.logger.Warn("queue: the pull request is gone; dropping the queued head",
+				"tenant", policy.tenant, "owner", p.Owner, "repo", p.Repo, "pr", p.PRNumber)
+			if delErr := h.store.DeletePendingReview(ctx, p.Owner, p.Repo, p.PRNumber, p.HeadSHA); delErr != nil {
+				h.logger.Warn("queue: drop the queued head of a deleted pull request",
+					"owner", p.Owner, "repo", p.Repo, "pr", p.PRNumber, "err", delErr)
+			}
+			return false
+		}
+		// Fail closed: a stale head is worse than a late review. The
+		// row survives for the next release or tick.
+		h.logger.Warn("queue: current-head read failed; keeping queued head",
+			"tenant", policy.tenant, "owner", p.Owner, "repo", p.Repo, "pr", p.PRNumber, "err", err)
+		return policy.stopOnUnreadableHead
+	}
+	// The review number is not computed here. The submit path
+	// resolves it from the coordinate, so the queued dispatch and
+	// the webhook path agree on one number.
+	res, err := h.submitJobCore(ctx, queuedSubmitArgs(p, current))
+	if err != nil {
+		h.logger.Warn("queue: dispatch failed",
+			"tenant", policy.tenant, "owner", p.Owner, "repo", p.Repo, "pr", p.PRNumber, "err", err)
+		return true
+	}
+	switch res.Outcome {
+	case outcomeAccepted, outcomeDuplicate:
+		// The parked submission already had a run row, written when
+		// the delivery was acknowledged. When the pull request's
+		// head moved in the meantime, that row belongs to a SHA
+		// nothing will ever review - and in the isolated mode a
+		// PENDING row holds the tenant's budget slot, so a row left
+		// pending holds the slot for ever. Close it and point it at
+		// the run that replaced it.
+		//
+		// The close comes BEFORE the delete. A close that failed
+		// must leave the queued row behind, so the next tick tries
+		// again: a parked run left PENDING holds the tenant's
+		// budget slot for ever, and nothing else revisits a queued
+		// row whose coordinate is gone.
+		if current.HeadSHA != p.HeadSHA {
+			if err := h.closeSupersededParkedRun(ctx, p.TenantID, p.Owner, p.Repo, p.PRNumber, p.HeadSHA, res.JobName); err != nil {
+				h.logger.Warn("queue: close superseded parked run failed; keeping the queued head",
+					"owner", p.Owner, "repo", p.Repo, "pr", p.PRNumber, "err", err)
+				return true
+			}
+		}
+		// Head-guarded: a push that replaced this row during the
+		// submit survives for the next drain.
+		if err := h.store.DeletePendingReview(ctx, p.Owner, p.Repo, p.PRNumber, p.HeadSHA); err != nil {
+			h.logger.Warn("queue: clear dispatched head", "owner", p.Owner, "repo", p.Repo, "pr", p.PRNumber, "err", err)
+		}
+		h.logger.Info("dispatched queued review",
+			"tenant", policy.tenant, "owner", p.Owner, "repo", p.Repo, "pr", p.PRNumber,
+			"job", res.JobName, "queued_sha", p.HeadSHA, "sha", current.HeadSHA)
+		return true
+	case outcomeQueued:
+		// Another review took the last slot inside the submit.
+		// submitJobCore re-parked the head; keep it.
+		h.logger.Info("queued review re-parked; the tenant is at its budget or the repo's Lease is held",
+			"tenant", policy.tenant, "owner", p.Owner, "repo", p.Repo, "pr", p.PRNumber)
+		return true
+	case outcomeRateLimited:
+		h.logger.Info("queued review rate-limited; keeping head",
+			"tenant", policy.tenant, "owner", p.Owner, "repo", p.Repo, "pr", p.PRNumber, "reason", res.ResetReason)
+		return true
+	case outcomeRefused:
+		// A policy refusal cannot succeed on retry.
+		h.logger.Warn("queued review refused; dropping head",
+			"tenant", policy.tenant, "owner", p.Owner, "repo", p.Repo, "pr", p.PRNumber, "reason", res.ResetReason)
+		if err := h.store.DeletePendingReview(ctx, p.Owner, p.Repo, p.PRNumber, p.HeadSHA); err != nil {
+			h.logger.Warn("queue: clear refused head", "owner", p.Owner, "repo", p.Repo, "pr", p.PRNumber, "err", err)
+		}
+		return true
+	}
+	return false
+}
+
 // drainQueuedReviewForTenant starts at most one queued PR for a
 // tenant whose concurrency budget has a free slot.
 //
@@ -461,95 +584,16 @@ func (h *Handler) drainQueuedReviewForTenant(ctx context.Context, tenantID strin
 		if activePRs[reviewPRCoordinate(p.Owner, p.Repo, p.PRNumber)] {
 			continue
 		}
-		client := h.ghClient.ClientFor(p.InstallationID)
 		// The head read gets its own short budget inside the
 		// tenant's budget.
-		fetchCtx, cancel := context.WithTimeout(drainCtx, queueHeadFetchTimeout)
-		current, err := client.FetchPullRequest(fetchCtx, p.Owner, p.Repo, p.PRNumber)
-		cancel()
-		if err != nil || current == nil || current.HeadSHA == "" {
-			if github.IsNotFound(err) {
-				// The pull request is gone: GitHub answered
-				// 404, so it is no longer visible to this
-				// installation and it can never be reviewed. The
-				// row is dropped.
-				//
-				// A row that stayed would sit at the front of
-				// the queue for ever: the walk skips it, but it
-				// is re-read every tick, and a growing dead
-				// prefix spends the tenant's drain budget before
-				// the walk reaches the live rows behind it.
-				h.logger.Warn("queue: the pull request is gone; dropping the queued head",
-					"owner", p.Owner, "repo", p.Repo, "pr", p.PRNumber)
-				if delErr := h.store.DeletePendingReview(ctx, p.Owner, p.Repo, p.PRNumber, p.HeadSHA); delErr != nil {
-					h.logger.Warn("queue: drop the queued head of a deleted pull request",
-						"owner", p.Owner, "repo", p.Repo, "pr", p.PRNumber, "err", delErr)
-				}
-				continue
-			}
-			// Fail closed: a stale head is worse than a late
-			// review. The row survives for the next release or tick
-			// — and the walk CONTINUES to the next queued pull
-			// request, because a head that cannot be read now (a
-			// network failure, a rate limit) would otherwise sit
-			// at the front of the queue and starve every pull
-			// request behind it, forever.
-			h.logger.Warn("queue: current-head read failed; keeping queued head",
-				"owner", p.Owner, "repo", p.Repo, "pr", p.PRNumber, "err", err)
-			continue
-		}
-		res, err := h.submitJobCore(ctx, queuedSubmitArgs(p, current))
-		if err != nil {
-			h.logger.Warn("queue: tenant dispatch failed", "tenant", tenantID, "owner", p.Owner, "repo", p.Repo, "pr", p.PRNumber, "err", err)
-			return
-		}
-		switch res.Outcome {
-		case outcomeAccepted, outcomeDuplicate:
-			// The parked submission already had a run row, written
-			// when the delivery was acknowledged. When the pull
-			// request's head moved in the meantime, that row
-			// belongs to a SHA nothing will ever review - and in the
-			// isolated mode a PENDING row holds the tenant's
-			// budget slot, so a row left pending holds the slot for
-			// ever. Close it and point it at the run that replaced
-			// it, exactly as the per-repo drain does.
-			//
-			// The close comes BEFORE the delete. A close that
-			// failed must leave the queued row behind, so the next
-			// tick tries again: a parked run left PENDING holds
-			// the tenant's budget slot for ever, and nothing else
-			// revisits a queued row whose coordinate is gone.
-			if current.HeadSHA != p.HeadSHA {
-				if err := h.closeSupersededParkedRun(ctx, p.TenantID, p.Owner, p.Repo, p.PRNumber, p.HeadSHA, res.JobName); err != nil {
-					h.logger.Warn("queue: close superseded parked run failed; keeping the queued head",
-						"owner", p.Owner, "repo", p.Repo, "pr", p.PRNumber, "err", err)
-					return
-				}
-			}
-			// Head-guarded: a push that replaced this row during the
-			// submit survives for the next drain.
-			if err := h.store.DeletePendingReview(ctx, p.Owner, p.Repo, p.PRNumber, p.HeadSHA); err != nil {
-				h.logger.Warn("queue: clear dispatched head", "owner", p.Owner, "repo", p.Repo, "pr", p.PRNumber, "err", err)
-			}
-			h.logger.Info("dispatched queued review",
-				"tenant", tenantID, "owner", p.Owner, "repo", p.Repo, "pr", p.PRNumber,
-				"job", res.JobName, "queued_sha", p.HeadSHA, "sha", current.HeadSHA)
-			return
-		case outcomeQueued:
-			// Another review took the last slot inside the submit.
-			// submitJobCore re-parked the head; keep it.
-			h.logger.Info("queued review re-parked; the tenant is at its budget",
-				"tenant", tenantID, "owner", p.Owner, "repo", p.Repo, "pr", p.PRNumber)
-			return
-		case outcomeRateLimited:
-			h.logger.Info("queued review rate-limited; keeping head", "tenant", tenantID, "pr", p.PRNumber, "reason", res.ResetReason)
-			return
-		case outcomeRefused:
-			// A policy refusal cannot succeed on retry.
-			h.logger.Warn("queued review refused; dropping head", "tenant", tenantID, "pr", p.PRNumber, "reason", res.ResetReason)
-			if err := h.store.DeletePendingReview(ctx, p.Owner, p.Repo, p.PRNumber, p.HeadSHA); err != nil {
-				h.logger.Warn("queue: clear refused head", "owner", p.Owner, "repo", p.Repo, "pr", p.PRNumber, "err", err)
-			}
+		if h.drainQueuedRow(ctx, p, drainPolicy{
+			readCtx: drainCtx,
+			// The tenant drain's queue is a tenant's: a head that
+			// cannot be read must not sit at the front of it and
+			// starve every pull request behind it.
+			stopOnUnreadableHead: false,
+			tenant:               tenantID,
+		}) {
 			return
 		}
 	}
@@ -582,90 +626,16 @@ func (h *Handler) drainQueuedReviewForRepo(ctx context.Context, job *batchv1.Job
 		if p.PRNumber == settledPR || activePRs[reviewPRCoordinate(owner, repo, p.PRNumber)] {
 			continue
 		}
-		client := h.ghClient.ClientFor(p.InstallationID)
 		// The head read is bounded, for the same reason the tenant
 		// drain bounds its own: the read runs on the reconciler's
 		// tick context, and a hung call would hold the tick.
-		fetchCtx, cancel := context.WithTimeout(ctx, queueHeadFetchTimeout)
-		current, err := client.FetchPullRequest(fetchCtx, owner, repo, p.PRNumber)
-		cancel()
-		if err != nil || current == nil || current.HeadSHA == "" {
-			if github.IsNotFound(err) {
-				// The pull request is gone, the same reading the
-				// tenant drain takes: it can never be reviewed, so
-				// its row is dropped rather than left to spend the
-				// queue's budget on every tick.
-				h.logger.Warn("queue: the pull request is gone; dropping the queued head",
-					"owner", owner, "repo", repo, "pr", p.PRNumber)
-				if delErr := h.store.DeletePendingReview(ctx, owner, repo, p.PRNumber, p.HeadSHA); delErr != nil {
-					h.logger.Warn("queue: drop the queued head of a deleted pull request",
-						"owner", owner, "repo", repo, "pr", p.PRNumber, "err", delErr)
-				}
-				continue
-			}
-			// Fail closed: a stale head is worse than a late
-			// review. The row survives for the next release or tick.
-			//
-			// Unlike the tenant drain, this walk STOPS here rather
-			// than moving on: the shared mode's queue is one
-			// repository's, and the per-repo Lease that will free it
-			// is the next drain's business. The tenant drain's queue
-			// is a tenant's, so a head that cannot be read must not
-			// sit at the front of it.
-			h.logger.Warn("queue: current-head read failed; keeping queued head",
-				"owner", owner, "repo", repo, "pr", p.PRNumber, "err", err)
-			return
-		}
-		// The review number is not computed here. The submit path
-		// resolves it from the coordinate, so the queued dispatch and
-		// the webhook path agree on one number.
-		res, err := h.submitJobCore(ctx, queuedSubmitArgs(p, current))
-		if err != nil {
-			h.logger.Warn("queue: dispatch failed", "owner", owner, "repo", repo, "pr", p.PRNumber, "err", err)
-			return
-		}
-		switch res.Outcome {
-		case outcomeAccepted, outcomeDuplicate:
-			// The parked submission already had a run row: it was
-			// written when the delivery was acknowledged, before the
-			// Lease was found busy. When the PR's head moved in the
-			// meantime, that row belongs to a SHA nothing will ever
-			// review, so it would sit pending forever. Close it and
-			// point it at the run that replaces it.
-			//
-			// The close comes BEFORE the delete, as in the tenant
-			// drain: a close that failed must leave the queued row
-			// behind, so the next tick tries again.
-			if current.HeadSHA != p.HeadSHA {
-				if err := h.closeSupersededParkedRun(ctx, p.TenantID, owner, repo, p.PRNumber, p.HeadSHA, res.JobName); err != nil {
-					h.logger.Warn("queue: close superseded parked run failed; keeping the queued head",
-						"owner", owner, "repo", repo, "pr", p.PRNumber, "err", err)
-					return
-				}
-			}
-			// Head-guarded: a push that replaced this row during the
-			// submit survives for the next drain.
-			if err := h.store.DeletePendingReview(ctx, owner, repo, p.PRNumber, p.HeadSHA); err != nil {
-				h.logger.Warn("queue: clear dispatched head", "owner", owner, "repo", repo, "pr", p.PRNumber, "err", err)
-			}
-			h.logger.Info("dispatched queued review",
-				"owner", owner, "repo", repo, "pr", p.PRNumber,
-				"job", res.JobName, "queued_sha", p.HeadSHA, "sha", current.HeadSHA)
-			return
-		case outcomeQueued:
-			// Another review took the Lease inside the submit.
-			// submitJobCore re-parked the head; keep it.
-			h.logger.Info("queued review re-parked on lease contention", "owner", owner, "repo", repo, "pr", p.PRNumber)
-			return
-		case outcomeRateLimited:
-			h.logger.Info("queued review rate-limited; keeping head", "owner", owner, "repo", repo, "pr", p.PRNumber, "reason", res.ResetReason)
-			return
-		case outcomeRefused:
-			// A policy refusal cannot succeed on retry.
-			h.logger.Warn("queued review refused; dropping head", "owner", owner, "repo", repo, "pr", p.PRNumber, "reason", res.ResetReason)
-			if err := h.store.DeletePendingReview(ctx, owner, repo, p.PRNumber, p.HeadSHA); err != nil {
-				h.logger.Warn("queue: clear refused head", "owner", owner, "repo", repo, "pr", p.PRNumber, "err", err)
-			}
+		if h.drainQueuedRow(ctx, p, drainPolicy{
+			readCtx: ctx,
+			// The shared mode's queue is one repository's, and the
+			// per-repo Lease that will free it is the next drain's
+			// business: an unreadable head STOPS this walk.
+			stopOnUnreadableHead: true,
+		}) {
 			return
 		}
 	}

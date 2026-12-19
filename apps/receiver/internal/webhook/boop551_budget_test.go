@@ -206,7 +206,7 @@ func TestBOOP551_TheBudgetCountsOnlyTheTenant(t *testing.T) {
 	seedTenant(t, s, "acme")
 	seedTenant(t, s, "other")
 
-	if _, _, err := s.ReserveRunWithinBudget(ctx, store.Run{
+	if _, admitted, err := s.ReserveRunWithinBudget(ctx, store.Run{
 		ID:       "run-a",
 		Owner:    "qubitquilt",
 		Repo:     "boop",
@@ -216,6 +216,11 @@ func TestBOOP551_TheBudgetCountsOnlyTheTenant(t *testing.T) {
 		Status:   store.StatusPending,
 	}); err != nil {
 		t.Fatalf("ReserveRunWithinBudget: %v", err)
+	} else if !admitted {
+		// The other tenant's own reservation has to hold its slot:
+		// without it, acme's run below is admitted trivially and the
+		// test proves nothing about the tenant scoping.
+		t.Fatal("the other tenant's reservation was refused")
 	}
 	if _, admitted, err := s.ReserveRunWithinBudget(ctx, store.Run{
 		ID:       "run-b",

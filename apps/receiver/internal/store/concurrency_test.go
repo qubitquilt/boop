@@ -222,14 +222,18 @@ func TestTenantQueueState_TheBudgetNeverResolvesToZero(t *testing.T) {
 	}
 }
 
-// The tenant's queue state comes back in ONE read: the queued work,
+// One call answers the drain's three questions: the queued work,
 // the budget that bounds it, and the runs already holding a slot.
 //
-// The drain asked three questions of the store, once per queued
+// The drain used to ask the store three questions, once per queued
 // tenant per tick, on the reconciler's tick context that every
-// tenant's drain shares. Three round trips for one answer is three
-// times the latency the loop pays.
-func TestTenantQueueState_OneReadAnswersTheDrain(t *testing.T) {
+// tenant's drain shares.
+//
+// What this test pins is that ONE call answers all three. It does not
+// pin the round trips inside that call: the store could answer the
+// three questions with three queries behind one method and every
+// assertion here would still pass.
+func TestTenantQueueState_OneCallAnswersAllThree(t *testing.T) {
 	ctx := context.Background()
 	s := budgetTestStore(t)
 	if _, err := s.db.ExecContext(ctx, `
@@ -301,9 +305,12 @@ func TestTenantQueueState_TheBudgetResolvesWithoutQueuedWork(t *testing.T) {
 	}
 }
 
-// A tenant that cannot be read is no limit, and says so: the drain
-// treats it as unlimited and stops, exactly as the three-query path
-// did.
+// A tenant that cannot be read is UNKNOWN to the store.
+//
+// The store resolves no budget for it: it says the tenant is gone.
+// The unlimited reading of that lives one layer up - the drain warns
+// and stops, because a tenant that cannot be read must not stop its
+// reviews.
 //
 // The queued row outlives the tenant: pr_pending_reviews has no
 // foreign key on tenant_id, so a tenant that was deleted leaves its

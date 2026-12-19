@@ -881,6 +881,15 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 				// parked durably and acknowledged, so the review
 				// is not lost and GitHub stops retrying. The
 				// tenant's drain starts it when a slot frees.
+				//
+				// A failed park leaves the run row PENDING, where
+				// the lease branch below CLOSES it. The two
+				// settle differently on purpose: a closed row is
+				// terminal, and the isolated mode's retry has to
+				// run again (BOOP-536), so the row stays pending
+				// and the delivery's redelivery re-reserves it
+				// over the same run id. The lease branch closes
+				// because its retry writes a new row.
 				queued, qerr := h.queueContendedSubmission(ctx, intent, waitReasonBudget)
 				if qerr == nil && queued {
 					res.Outcome = outcomeQueued

@@ -33,6 +33,7 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	boopgithub "github.com/michaelruelas/boop-receiver/internal/github"
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
 
@@ -56,18 +57,18 @@ func (c faultingCloser) UpdateRunStatus(ctx context.Context, id string, status s
 // shared-mode queue fixtures, plus the isolated mode.
 func tenantQueueHandler(t *testing.T, heads map[int]string) *Handler {
 	t.Helper()
-	return tenantQueueHandlerWith(t, heads, nil)
+	return tenantQueueHandlerWithServerErrors(t, heads, nil)
 }
 
-// tenantQueueHandlerWith adds the pull requests whose read fails for
-// a reason that is not "the pull request is gone".
-func tenantQueueHandlerWith(t *testing.T, heads map[int]string, failing map[int]bool) *Handler {
+// tenantQueueHandlerWithServerErrors adds the pull requests whose
+// read fails for a reason that is not "the pull request is gone".
+func tenantQueueHandlerWithServerErrors(t *testing.T, heads map[int]string, serverErrorPRs map[int]bool) *Handler {
 	t.Helper()
 	h := newTestHandlerWithStoreAndKube(t)
 	h.cfg.JobImage = "ghcr.io/qubitquilt/boop-runner:dev"
 	h.cfg.RepoMode = RepoModeIsolated
 	seedQueueTenant(t, h)
-	h.ghClient = queueGHManagerWith(t, heads, failing)
+	h.ghClient = queueGHManagerWithServerErrors(t, heads, serverErrorPRs)
 	return h
 }
 
@@ -99,13 +100,16 @@ func TestBOOP551_TheTenantDrainStartsOneQueuedReview(t *testing.T) {
 	}
 }
 
-// The drain reviews the pull request's CURRENT head, and it carries
-// the pull request's context: the title, the body, the default branch
-// and the author. Those are not decoration - the title and the body
-// become the Job's PR_TITLE and PR_BODY, which the runner reads as
-// prompt inputs, and the default branch and the reviewed author feed
-// the stack plan. A drain that omitted them ran every review with an
-// empty prompt context.
+// The drain reviews the pull request's CURRENT head, and the Job it
+// dispatches carries the pull request's title and body: they become
+// the Job's PR_TITLE and PR_BODY, which the runner reads as prompt
+// inputs. A drain that omitted them ran every review with an empty
+// prompt context.
+//
+// The other two fields of the pull request's context - the default
+// branch and the reviewed author - feed the stack plan instead, and
+// they are pinned where the drain builds them:
+// TestBOOP551_TheQueuedSubmitArgsCarryThePullRequestsContext.
 func TestBOOP551_TheTenantDrainCarriesThePullRequestsContext(t *testing.T) {
 	ctx := context.Background()
 	h := tenantQueueHandler(t, map[int]string{8: queueSHA8})
@@ -132,6 +136,55 @@ func TestBOOP551_TheTenantDrainCarriesThePullRequestsContext(t *testing.T) {
 	}
 }
 
+// The drain's submission carries the pull request's whole context.
+//
+// The title and the body become the Job's PR_TITLE and PR_BODY, and
+// the default branch and the reviewed author feed the stack plan.
+// A drain that dropped any of them ran every review with an empty
+// prompt context - or with a stack plan resolved from the wrong
+// branch.
+//
+// This is where the drain builds the arguments, so this is where
+// they are pinned.
+func TestBOOP551_TheQueuedSubmitArgsCarryThePullRequestsContext(t *testing.T) {
+	pending := store.PendingReview{
+		TenantID:       "acme",
+		Owner:          "acme",
+		Repo:           "boop",
+		PRNumber:       42,
+		HeadSHA:        "0123456789abcdef0123456789abcdef01234567",
+		BaseRef:        "feature",
+		InstallationID: 7,
+	}
+	current := &boopgithub.PullRequest{
+		Number:        42,
+		HeadSHA:       "fedcba9876543210fedcba9876543210fedcba98",
+		BaseRef:       "feature",
+		DefaultBranch: "main",
+		Title:         "the title",
+		Body:          "the body",
+		AuthorLogin:   "alice",
+	}
+	args := queuedSubmitArgs(pending, current)
+	if args.prTitle != "the title" {
+		t.Errorf("the title = %q, want %q", args.prTitle, "the title")
+	}
+	if args.prBody != "the body" {
+		t.Errorf("the body = %q, want %q", args.prBody, "the body")
+	}
+	if args.defaultBranch != "main" {
+		t.Errorf("the default branch = %q, want %q", args.defaultBranch, "main")
+	}
+	if args.prAuthorLogin != "alice" {
+		t.Errorf("the reviewed author = %q, want %q", args.prAuthorLogin, "alice")
+	}
+	// The head is the pull request's CURRENT head, not the queued
+	// row's: a superseded SHA is never reviewed.
+	if args.headSHA != current.HeadSHA {
+		t.Errorf("the head = %q, want the pull request's current head %q", args.headSHA, current.HeadSHA)
+	}
+}
+
 // The reconciler calls the drain.
 //
 // This is the wiring the feature lives or dies by: without it, a
@@ -148,8 +201,10 @@ func TestBOOP551_TheReconcilerDrainsTheTenantsQueue(t *testing.T) {
 	// about the tenant one.
 	seedQueuedPRForRepo(t, h, "acme", "other", 8, queueSHA8)
 
-	// A finished review for the tenant, carrying the tenant in its
-	// annotation the way the job builder stamps it.
+	// A finished review for the tenant. The drain finds the tenant
+	// in the queue, so the Job's own annotations are not what wakes
+	// it - but the reconciler still has to run the drain, and this
+	// is the Job it runs it for.
 	job := settledQueueJob()
 	job.Annotations["boop/tenant"] = "acme"
 	if _, err := h.kube.BatchV1().Jobs("dev-tools").Create(ctx, job, metav1.CreateOptions{}); err != nil {
@@ -190,6 +245,10 @@ func TestBOOP551_TheSharedModeDoesNotRunTheTenantDrain(t *testing.T) {
 	ctx := context.Background()
 	h := newTestHandlerWithStoreAndKube(t)
 	h.cfg.JobImage = "ghcr.io/qubitquilt/boop-runner:dev"
+	// The shared mode, named as the test names it. The empty value
+	// behaves the same today, but a default that normalises to the
+	// shared mode would silently change what this test covers.
+	h.cfg.RepoMode = RepoModeShared
 	seedQueueTenant(t, h)
 	h.ghClient = queueGHManager(t, map[int]string{8: queueSHA8})
 	// The queued review belongs to another repository of the same
@@ -218,18 +277,17 @@ func TestBOOP551_TheSharedModeDoesNotRunTheTenantDrain(t *testing.T) {
 // The isolated mode DOES reach across repositories: the tenant drain
 // is the one that starts a queued review in a repository whose own
 // Lease was never released.
+//
+// This one drives the DRAIN, not the reconciler: the reconciler's own
+// call is the subject of the test above, and a test that only ever
+// asserted the two together would let either of them break without
+// the other noticing.
 func TestBOOP551_TheIsolatedModeDrainsAcrossRepositories(t *testing.T) {
 	ctx := context.Background()
 	h := tenantQueueHandler(t, map[int]string{8: queueSHA8})
 	seedQueuedPRForRepo(t, h, "acme", "other", 8, queueSHA8)
 
-	job := settledQueueJob()
-	job.Annotations["boop/tenant"] = "acme"
-	if _, err := h.kube.BatchV1().Jobs("dev-tools").Create(ctx, job, metav1.CreateOptions{}); err != nil {
-		t.Fatalf("seed the finished job: %v", err)
-	}
-
-	h.reconcileJobsOnce(ctx)
+	h.drainQueuedReviewForTenant(ctx, "acme", map[string]bool{}, queueTenantDrainBudget)
 
 	jobs, err := h.kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{})
 	if err != nil {
@@ -354,7 +412,7 @@ func TestBOOP551_TheTenantDrainRespectsTheBudget(t *testing.T) {
 func TestBOOP551_TheTenantDrainSkipsAHeadItCannotRead(t *testing.T) {
 	ctx := context.Background()
 	// PR 8's read fails with a server error.
-	h := tenantQueueHandlerWith(t, map[int]string{9: queueSHA9}, map[int]bool{8: true})
+	h := tenantQueueHandlerWithServerErrors(t, map[int]string{9: queueSHA9}, map[int]bool{8: true})
 	seedQueuedPR(t, h, 8, queueSHA8)
 	time.Sleep(time.Millisecond)
 	seedQueuedPR(t, h, 9, queueSHA9)
