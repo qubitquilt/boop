@@ -150,19 +150,18 @@ const orphanGraceSeconds = 3600
 // for its whole TTL with nothing to write.
 const terminalPodGoneGrace = 2 * time.Minute
 
+// reconcileTickTimeout bounds one reconciler tick.
+const reconcileTickTimeout = 30 * time.Second
+
 // orphanedLeaseGrace bounds how long a held per-repo Lease whose
 // holder Job is absent from the namespace is left alone before the
 // reconciler reaps it (#1447). AcquireLease stamps acquireTime and
 // renewTime right before createJob (bounded by webhookTimeout = 8s),
-// so a 1-minute window prevents racing a Job currently being created
-// while recovering crashed receivers or failed cancel releases on
-// the next tick after the window elapses.
+// and a reconciler tick runs within reconcileTickTimeout (30s);
+// keeping orphanedLeaseGrace strictly above both prevents racing a
+// Job currently being created while recovering crashed receivers or
+// failed cancel releases on the next tick after the window elapses.
 const orphanedLeaseGrace = 1 * time.Minute
-
-// boopLeaseLabelSelector matches the per-tenant-repo lock Leases
-// created by createLeaseForTenantRepo (onboarding.go), keeping the
-// orphaned-Lease sweep off unrelated Leases in the namespace.
-const boopLeaseLabelSelector = "app=boop,boop.qubit/role=tenant-repo-lock"
 
 func (h *Handler) StartJobReconciler(ctx context.Context, interval time.Duration) func() {
 	if h.store == nil || h.kube == nil {
@@ -185,7 +184,7 @@ func (h *Handler) StartJobReconciler(ctx context.Context, interval time.Duration
 				return
 			case <-t.C:
 			}
-			tickCtx, tickCancel := context.WithTimeout(pollerCtx, 30*time.Second)
+			tickCtx, tickCancel := context.WithTimeout(pollerCtx, reconcileTickTimeout)
 			h.reconcileRunLifecycleOnce(tickCtx)
 			h.reconcileOnboardingsOnce(tickCtx)
 			h.reconcileJobsOnce(tickCtx)
@@ -926,26 +925,15 @@ func (h *Handler) releaseLeaseForJob(ctx context.Context, jobName string, job *b
 		h.logger.Warn("reconcile release lease: run lookup", "job", jobName, "err", err)
 		return false
 	}
-	tenant, err := h.store.LookupTenantByInstallation(ctx, run.InstallationID)
+	leaseName, err := h.resolveTenantRepoLeaseName(ctx, run.TenantID, run.InstallationID, owner, repo)
 	if err != nil {
-		if !errors.Is(err, store.ErrUnknownTenant) {
-			h.logger.Warn("reconcile release lease: tenant lookup", "job", jobName, "installation", run.InstallationID, "err", err)
-			return false
-		}
+		h.logger.Warn("reconcile release lease: tenant_repo lookup", "job", jobName, "owner", owner, "repo", repo, "err", err)
+		return false
+	}
+	if leaseName == "" {
 		return true
 	}
-	repoRow, err := h.store.GetTenantRepo(ctx, tenant.ID, owner, repo)
-	if err != nil {
-		if !errors.Is(err, store.ErrUnknownTenantRepo) {
-			h.logger.Warn("reconcile release lease: tenant_repo lookup", "job", jobName, "tenant", tenant.ID, "owner", owner, "repo", repo, "err", err)
-			return false
-		}
-		return true
-	}
-	if repoRow.LeaseName == "" {
-		return true
-	}
-	released, err := ReleaseLease(ctx, h.kube, h.cfg.TargetNamespace, repoRow.LeaseName, jobName)
+	released, err := ReleaseLease(ctx, h.kube, h.cfg.TargetNamespace, leaseName, jobName)
 	if err != nil {
 		// errLeaseNotProvisioned is the "repo was
 		// offboarded between submit and reconcile"
@@ -960,19 +948,53 @@ func (h *Handler) releaseLeaseForJob(ctx context.Context, jobName string, job *b
 		// and is logged at Warn so a later tick
 		// retries.
 		if !errors.Is(err, errLeaseNotProvisioned) && !errors.Is(err, errLeaseStaleRelease) {
-			h.logger.Warn("reconcile release lease", "job", jobName, "lease", repoRow.LeaseName, "err", err)
+			h.logger.Warn("reconcile release lease", "job", jobName, "lease", leaseName, "err", err)
 			return false
 		}
-		h.logger.Warn("reconcile release lease", "job", jobName, "lease", repoRow.LeaseName, "err", err)
+		h.logger.Warn("reconcile release lease", "job", jobName, "lease", leaseName, "err", err)
 		return true
 	}
 	// BOOP-438: the Info line fires only when the release
 	// actually cleared a holder, and at most once per Job —
 	// a settled Job never re-enters this path.
 	if released {
-		h.logger.Info("released lease", "job", jobName, "lease", repoRow.LeaseName)
+		h.logger.Info("released lease", "job", jobName, "lease", leaseName)
 	}
 	return true
+}
+
+// resolveTenantRepoLeaseName resolves the provisioned K8s Lease name
+// for (owner, repo) using tenantID when present or falling back to
+// installationID for legacy runs. Returns ("", nil) when the tenant
+// or tenant_repo row does not exist or has no Lease configured.
+// Shared by releaseLeaseForJob (which reads owner/repo from Job
+// annotations) and releaseLeaseForCanceledRun (which reads owner/repo
+// from the run row after the Job has been deleted).
+func (h *Handler) resolveTenantRepoLeaseName(ctx context.Context, tenantID string, installationID int64, owner, repo string) (string, error) {
+	if owner == "" || repo == "" {
+		return "", nil
+	}
+	if tenantID == "" && installationID != 0 {
+		tenant, err := h.store.LookupTenantByInstallation(ctx, installationID)
+		if err != nil {
+			if errors.Is(err, store.ErrUnknownTenant) {
+				return "", nil
+			}
+			return "", err
+		}
+		tenantID = tenant.ID
+	}
+	if tenantID == "" {
+		return "", nil
+	}
+	repoRow, err := h.store.GetTenantRepo(ctx, tenantID, owner, repo)
+	if err != nil {
+		if errors.Is(err, store.ErrUnknownTenantRepo) {
+			return "", nil
+		}
+		return "", err
+	}
+	return repoRow.LeaseName, nil
 }
 
 type orphanLeaseRepo struct {
@@ -989,7 +1011,7 @@ type orphanLeaseRepo struct {
 // whose Leases were freed so the caller can drain queued reviews.
 func (h *Handler) reapOrphanedLeases(ctx context.Context, listedJobNames map[string]bool) []orphanLeaseRepo {
 	leases, err := h.kube.CoordinationV1().Leases(h.cfg.TargetNamespace).List(ctx, metav1.ListOptions{
-		LabelSelector: boopLeaseLabelSelector,
+		LabelSelector: tenantRepoLeaseSelector,
 	})
 	if err != nil {
 		h.logger.Warn("reconcile list leases", "err", err)
@@ -1009,6 +1031,16 @@ func (h *Handler) reapOrphanedLeases(ctx context.Context, listedJobNames map[str
 		if leaseWithinOrphanGrace(lease, now) {
 			continue
 		}
+		// Confirm the holder Job is genuinely absent with an unfiltered
+		// Get before releasing: a live Job missing the `app=boop` label
+		// would be omitted from listedJobNames, and a transient Get error
+		// must fail closed rather than dropping a live holder's Lease.
+		if _, err := h.kube.BatchV1().Jobs(h.cfg.TargetNamespace).Get(ctx, holder, metav1.GetOptions{}); err == nil {
+			continue
+		} else if !isNotFound(err) {
+			h.logger.Warn("reconcile verify orphaned lease holder", "lease", lease.Name, "holder", holder, "err", err)
+			continue
+		}
 		released, err := ReleaseLease(ctx, h.kube, h.cfg.TargetNamespace, lease.Name, holder)
 		if err != nil {
 			if !errors.Is(err, errLeaseNotProvisioned) {
@@ -1020,8 +1052,13 @@ func (h *Handler) reapOrphanedLeases(ctx context.Context, listedJobNames map[str
 			continue
 		}
 		h.logger.Info("released orphaned lease", "lease", lease.Name, "holder", holder)
-		if owner, repo, ok := h.resolveRepoForLease(ctx, holder, lease.Name); ok {
-			freed = append(freed, orphanLeaseRepo{owner: owner, repo: repo})
+		if h.store != nil {
+			if owner, repo, ok := h.resolveRepoForLease(ctx, holder, lease.Name); ok {
+				freed = append(freed, orphanLeaseRepo{owner: owner, repo: repo})
+			} else {
+				h.logger.Warn("released orphaned lease but could not resolve repo for queue drain",
+					"lease", lease.Name, "holder", holder)
+			}
 		}
 	}
 	return freed

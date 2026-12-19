@@ -192,9 +192,9 @@ func createLeaseForTenantRepo(ctx context.Context, kube kubernetes.Interface, na
 			Name:      names.LeaseName,
 			Namespace: namespace,
 			Labels: map[string]string{
-				"app":               "boop",
-				"boop.qubit/role":   "tenant-repo-lock",
-				"boop.qubit/tenant": tenantLabel,
+				tenantRepoLeaseAppLabelKey:  tenantRepoLeaseAppLabelValue,
+				tenantRepoLeaseRoleLabelKey: tenantRepoLeaseRoleLabelVal,
+				"boop.qubit/tenant":         tenantLabel,
 			},
 		},
 	}

@@ -37,6 +37,19 @@ import (
 	"k8s.io/client-go/kubernetes"
 )
 
+// Shared labels applied to every per-tenant-repo Lease created by
+// createLeaseForTenantRepo (onboarding.go) and matched by the
+// reconciler's orphaned-Lease sweep (k8s_reconcile.go). Keeping the
+// producer and consumer on the same constants prevents label drift.
+const (
+	tenantRepoLeaseAppLabelKey   = "app"
+	tenantRepoLeaseAppLabelValue = "boop"
+	tenantRepoLeaseRoleLabelKey  = "boop.qubit/role"
+	tenantRepoLeaseRoleLabelVal  = "tenant-repo-lock"
+	tenantRepoLeaseSelector      = tenantRepoLeaseAppLabelKey + "=" + tenantRepoLeaseAppLabelValue + "," +
+		tenantRepoLeaseRoleLabelKey + "=" + tenantRepoLeaseRoleLabelVal
+)
+
 // leaseAcquireBackoff is the polling cadence for
 // AcquireLease. 5 s keeps the K8s API QPS low (the receiver
 // is one replica with a steady webhook stream) while

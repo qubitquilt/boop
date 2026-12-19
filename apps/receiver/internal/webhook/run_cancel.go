@@ -178,41 +178,11 @@ func (h *Handler) AdminCancelRun(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// resolveLeaseNameForRun looks up the K8s Lease name for a run's
-// repository, returning "" when the repo has no provisioned Lease.
-func (h *Handler) resolveLeaseNameForRun(ctx context.Context, run store.Run) (string, error) {
-	if run.Owner == "" || run.Repo == "" {
-		return "", nil
-	}
-	tenantID := run.TenantID
-	if tenantID == "" && run.InstallationID != 0 {
-		tenant, err := h.store.LookupTenantByInstallation(ctx, run.InstallationID)
-		if err != nil {
-			if errors.Is(err, store.ErrUnknownTenant) {
-				return "", nil
-			}
-			return "", err
-		}
-		tenantID = tenant.ID
-	}
-	if tenantID == "" {
-		return "", nil
-	}
-	repoRow, err := h.store.GetTenantRepo(ctx, tenantID, run.Owner, run.Repo)
-	if err != nil {
-		if errors.Is(err, store.ErrUnknownTenantRepo) {
-			return "", nil
-		}
-		return "", err
-	}
-	return repoRow.LeaseName, nil
-}
-
 // releaseLeaseForCanceledRun frees the repository's Lease if the
 // canceled run still holds it (CAS on holderIdentity == run.ID) and
 // drains any queued review for that repository.
 func (h *Handler) releaseLeaseForCanceledRun(ctx context.Context, run store.Run) {
-	leaseName, err := h.resolveLeaseNameForRun(ctx, run)
+	leaseName, err := h.resolveTenantRepoLeaseName(ctx, run.TenantID, run.InstallationID, run.Owner, run.Repo)
 	if err != nil {
 		h.logger.Warn("admin cancel release lease: resolve lease", "run", run.ID, "err", err)
 		return
