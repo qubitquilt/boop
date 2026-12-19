@@ -18,6 +18,11 @@ import (
 	"testing"
 	"time"
 
+	batchv1 "k8s.io/api/batch/v1"
+	coordinationv1 "k8s.io/api/coordination/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
 
 	"github.com/michaelruelas/boop-receiver/internal/auth"
@@ -25,7 +30,7 @@ import (
 	"github.com/michaelruelas/boop-receiver/internal/store/storetest"
 )
 
-func newRunCancelFixture(t *testing.T) (*httptest.Server, *store.Store) {
+func newRunCancelFixture(t *testing.T, objs ...runtime.Object) (*httptest.Server, *store.Store, *fake.Clientset) {
 	t.Helper()
 	st := storetest.Open(t)
 	t.Cleanup(func() { _ = st.Close() })
@@ -47,11 +52,12 @@ func newRunCancelFixture(t *testing.T) (*httptest.Server, *store.Store) {
 		t.Fatalf("seed done: %v", err)
 	}
 
+	kube := fake.NewSimpleClientset(objs...)
 	wh := &Handler{
 		cfg:    Config{JobTokenSecret: "test-job-token-secret", TargetNamespace: "dev-tools"},
 		store:  st,
 		logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
-		kube:   fake.NewSimpleClientset(),
+		kube:   kube,
 	}
 	sessions, err := auth.NewSessionManager("test-session-jwt-secret")
 	if err != nil {
@@ -66,11 +72,11 @@ func newRunCancelFixture(t *testing.T) (*httptest.Server, *store.Store) {
 	mux.HandleFunc("POST /api/admin/runs/{id}/cancel", authH.RequireSession(authH.RequirePlatformAdmin(wh.AdminCancelRun)))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	return srv, st
+	return srv, st, kube
 }
 
 func TestAdminCancelRun(t *testing.T) {
-	srv, st := newRunCancelFixture(t)
+	srv, st, _ := newRunCancelFixture(t)
 	pa := adminRunsFixtureToken(t)
 
 	// Anonymous → 401; member → 403.
@@ -162,7 +168,7 @@ func TestAdminCancelRun(t *testing.T) {
 // label it a failure), and the un-requested orphan past the
 // grace still lands as failed.
 func TestReconcileRunLifecycleOnce_CancelTransition(t *testing.T) {
-	srv, st := newRunCancelFixture(t)
+	srv, st, _ := newRunCancelFixture(t)
 	_ = srv
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -201,5 +207,135 @@ func TestReconcileRunLifecycleOnce_CancelTransition(t *testing.T) {
 	}
 	if orph.Status != store.StatusFailed {
 		t.Errorf("orphan status = %q, want failed", orph.Status)
+	}
+}
+
+// #1447: cancelling a running review that holds the repository's Lease
+// deletes the Job AND releases the Lease so a subsequent submission
+// for the same repository can immediately acquire it.
+func TestAdminCancelRun_ReleasesLeaseAndAllowsNextSubmission(t *testing.T) {
+	const leaseName = "boop-acme-acme-boop-lock"
+	const runID = "boop-acme-live-aaaaaaa"
+	holder := runID
+	acquiredAt := metav1.NewMicroTime(time.Now().UTC().Add(-2 * time.Minute))
+
+	job := &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      runID,
+			Namespace: "dev-tools",
+			Labels:    map[string]string{"app": "boop"},
+		},
+		Status: batchv1.JobStatus{Active: 1},
+	}
+	lease := &coordinationv1.Lease{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      leaseName,
+			Namespace: "dev-tools",
+			Labels: map[string]string{
+				"app":               "boop",
+				"boop.qubit/role":   "tenant-repo-lock",
+				"boop.qubit/tenant": "acme",
+			},
+		},
+		Spec: coordinationv1.LeaseSpec{
+			HolderIdentity: &holder,
+			AcquireTime:    &acquiredAt,
+			RenewTime:      &acquiredAt,
+		},
+	}
+
+	srv, st, kube := newRunCancelFixture(t, job, lease)
+	ctx := context.Background()
+	if _, err := st.UpsertTenantRepo(ctx, store.TenantRepo{
+		TenantID:        "acme",
+		Owner:           "acme",
+		Name:            "boop",
+		LeaseName:       leaseName,
+		OnboardingState: store.OnboardingReady,
+	}); err != nil {
+		t.Fatalf("seed tenant_repo: %v", err)
+	}
+
+	pa := adminRunsFixtureToken(t)
+	code, body := adminAPIPost(t, srv, pa, "/api/admin/runs/"+runID+"/cancel", `{"confirm":true,"reason":"not needed"}`)
+	if code != http.StatusAccepted {
+		t.Fatalf("cancel status = %d, want 202; body=%s", code, body)
+	}
+
+	// Job was deleted.
+	if _, err := kube.BatchV1().Jobs("dev-tools").Get(ctx, runID, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Errorf("canceled Job still exists or unexpected err: %v", err)
+	}
+
+	// Lease was freed.
+	gotLease, err := kube.CoordinationV1().Leases("dev-tools").Get(ctx, leaseName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get lease: %v", err)
+	}
+	if gotLease.Spec.HolderIdentity != nil && *gotLease.Spec.HolderIdentity != "" {
+		t.Fatalf("lease holder = %q, want cleared after cancel", *gotLease.Spec.HolderIdentity)
+	}
+
+	// A subsequent submission for the same repo can immediately acquire the Lease.
+	acquireCtx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	next, err := AcquireLease(acquireCtx, kube, "dev-tools", leaseName, "boop-acme-next-ccccccc")
+	if err != nil {
+		t.Fatalf("subsequent AcquireLease failed after cancel: %v", err)
+	}
+	if next.Spec.HolderIdentity == nil || *next.Spec.HolderIdentity != "boop-acme-next-ccccccc" {
+		t.Errorf("next holder = %v, want boop-acme-next-ccccccc", next.Spec.HolderIdentity)
+	}
+}
+
+// #1447: cancelling a run that does NOT hold the repository's Lease
+// must preserve the live holder (CAS on holderIdentity).
+func TestAdminCancelRun_PreservesForeignLeaseHolder(t *testing.T) {
+	const leaseName = "boop-acme-acme-boop-lock"
+	const runID = "boop-acme-live-aaaaaaa"
+	foreignHolder := "boop-acme-other-running"
+	acquiredAt := metav1.NewMicroTime(time.Now().UTC().Add(-2 * time.Minute))
+
+	lease := &coordinationv1.Lease{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      leaseName,
+			Namespace: "dev-tools",
+			Labels: map[string]string{
+				"app":               "boop",
+				"boop.qubit/role":   "tenant-repo-lock",
+				"boop.qubit/tenant": "acme",
+			},
+		},
+		Spec: coordinationv1.LeaseSpec{
+			HolderIdentity: &foreignHolder,
+			AcquireTime:    &acquiredAt,
+			RenewTime:      &acquiredAt,
+		},
+	}
+
+	srv, st, kube := newRunCancelFixture(t, lease)
+	ctx := context.Background()
+	if _, err := st.UpsertTenantRepo(ctx, store.TenantRepo{
+		TenantID:        "acme",
+		Owner:           "acme",
+		Name:            "boop",
+		LeaseName:       leaseName,
+		OnboardingState: store.OnboardingReady,
+	}); err != nil {
+		t.Fatalf("seed tenant_repo: %v", err)
+	}
+
+	pa := adminRunsFixtureToken(t)
+	code, body := adminAPIPost(t, srv, pa, "/api/admin/runs/"+runID+"/cancel", `{"confirm":true,"reason":"cancel stale run"}`)
+	if code != http.StatusAccepted {
+		t.Fatalf("cancel status = %d, want 202; body=%s", code, body)
+	}
+
+	gotLease, err := kube.CoordinationV1().Leases("dev-tools").Get(ctx, leaseName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get lease: %v", err)
+	}
+	if gotLease.Spec.HolderIdentity == nil || *gotLease.Spec.HolderIdentity != foreignHolder {
+		t.Fatalf("lease holder = %v, want %q preserved (CAS)", gotLease.Spec.HolderIdentity, foreignHolder)
 	}
 }

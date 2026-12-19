@@ -126,10 +126,13 @@ criterion is written before it does:
 K8s `coordination.k8s.io/v1` Lease. The receiver acquires
 the Lease (`boop-<tenant>-<owner>-<name>-lock`) at submitJob
 time and releases it from `k8s_reconcile.go`'s
-terminal-Job handler. The holder identity is the Job name;
-the release uses a compare-and-set on `holderIdentity` so a
-stale release cannot drop the lock out from under a live
-runner pod.
+terminal-Job handler, from `AdminCancelRun` when a running
+review is cancelled (#1447), and from `k8s_reconcile.go`'s
+orphaned-Lease sweep when a holder Job is absent past the
+startup grace window (#1447). The holder identity is the Job
+name; every release uses a compare-and-set on
+`holderIdentity` so a stale release cannot drop the lock out
+from under a live runner pod.
 
 **Symptoms.**
 
@@ -147,13 +150,19 @@ dev-tools -o yaml` shows a non-empty `holderIdentity`
    the parent row) and the reconciler's terminal-Job release
    pass. The Lease is still held by the (now-gone) holder's Job
    name.
-2. A run that held the Lease was **cancelled** (BOOP-143). The
-   cancel handler deletes the K8s Job and records the cancel on
-   the run row; it never released the Lease, and the deleted Job
-   is never listed again, so the reconciler's release pass never
-   sees it. This is what happened on 2026-12-16, when a review
-   of `qubitquilt/boop#1445` was cancelled with "Not needed" and
-   the repository stopped taking reviews for 22 hours.
+2. A run that held the Lease was **cancelled** (BOOP-143). Before
+   #1447, `AdminCancelRun` deleted the K8s Job and recorded the
+   cancel on the run row without releasing the Lease, and the
+   deleted Job was never listed again so the reconciler's
+   terminal-Job release pass never saw it. This is what happened
+   on 2026-12-16, when a review of `qubitquilt/boop#1445` was
+   cancelled with "Not needed" and the repository stopped taking
+   reviews for 22 hours. Since #1447, `AdminCancelRun` releases
+   the Lease with CAS on `holderIdentity` and drains queued work,
+   and `reconcileJobsOnce` sweeps orphaned Boop Leases whose
+   holder Job is gone past the 1-minute startup grace window —
+   so a stuck Lease now only persists if the receiver itself is
+   down or cannot reach the Lease API.
 
 K8s never expires Lease objects server-side — `leaseDurationSeconds`
 is a contract between clients, not an API-server GC — and
@@ -195,16 +204,17 @@ runner pod is still alive.
    kicks in and the reconciler releases the Lease on the
    next pass.
 
-**Prevention.** Two windows, both real.
+**Prevention.** Both windows are now covered by the receiver (#1447).
 
-- A process crash between the receiver acquiring and the reconciler
-  releasing is an inherent window. The unblock is always the
-  reconciler's release (where it can fire) or the manual patch
-  above; there is no server-side expiry.
-- A cancelled run that held the Lease orphans it, because the
-  cancel handler deletes the Job the reconciler would have
-  released it for. Fixed in #1447; until then, a cancel is a
-  reason to check the Lease.
+- A cancelled run that held the Lease releases it immediately in
+  `AdminCancelRun` (CAS on `holderIdentity`) and drains any queued
+  review for that repository.
+- A process crash between acquiring and releasing — or a transient
+  K8s error during cancel release — is reaped by the reconciler's
+  orphaned-Lease sweep once the holder Job is absent from the
+  namespace past the 1-minute startup grace window, draining queued
+  reviews for that repository. Manual `kubectl patch lease` is only
+  needed when the receiver itself is unavailable.
 
 The receiver's `MarkOrphanedRuns` reconciler pass (QUB-135) marks the
 run row orphaned once the Job TTL (1h after completion) has passed and

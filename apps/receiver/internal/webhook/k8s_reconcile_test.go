@@ -2317,3 +2317,364 @@ func TestReconcileOneOnboarding_ToleranceBoundary(t *testing.T) {
 		})
 	}
 }
+
+// #1447: reconcileJobsOnce sweeps Boop tenant-repo Leases whose holder
+// Job no longer exists in the namespace past orphanedLeaseGrace, while
+// preserving Leases held by running Jobs, freshly-acquiring Leases
+// inside the grace window, unrelated Leases, and concurrent new holders
+// (CAS on holderIdentity).
+func TestReconcileJobsOnce_OrphanedLeaseSweep(t *testing.T) {
+	boopLeaseLabels := map[string]string{
+		tenantRepoLeaseAppLabelKey:  tenantRepoLeaseAppLabelValue,
+		tenantRepoLeaseRoleLabelKey: tenantRepoLeaseRoleLabelVal,
+		"boop.qubit/tenant":         "acme",
+	}
+	oldTime := metav1.NewMicroTime(time.Now().UTC().Add(-2 * time.Minute))
+	freshTime := metav1.NewMicroTime(time.Now().UTC().Add(-10 * time.Second))
+
+	t.Run("releases orphaned lease when holder job is absent", func(t *testing.T) {
+		holder := "boop-acme-gone-1111111"
+		lease := &coordinationv1.Lease{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "boop-acme-alpha-boop-lock",
+				Namespace: "dev-tools",
+				Labels:    boopLeaseLabels,
+			},
+			Spec: coordinationv1.LeaseSpec{
+				HolderIdentity: &holder,
+				AcquireTime:    &oldTime,
+				RenewTime:      &oldTime,
+			},
+		}
+		kube := fake.NewSimpleClientset(lease)
+		h := &Handler{
+			cfg:    Config{TargetNamespace: "dev-tools"},
+			kube:   kube,
+			logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
+		}
+
+		h.reconcileJobsOnce(context.Background())
+
+		got, err := kube.CoordinationV1().Leases("dev-tools").Get(context.Background(), lease.Name, metav1.GetOptions{})
+		if err != nil {
+			t.Fatalf("get lease: %v", err)
+		}
+		if got.Spec.HolderIdentity != nil && *got.Spec.HolderIdentity != "" {
+			t.Fatalf("orphaned lease holder = %q, want cleared", *got.Spec.HolderIdentity)
+		}
+
+		// Subsequent submission can immediately acquire the freed Lease.
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		next, err := AcquireLease(ctx, kube, "dev-tools", lease.Name, "boop-acme-next-9999999")
+		if err != nil {
+			t.Fatalf("AcquireLease after orphan reap failed: %v", err)
+		}
+		if next.Spec.HolderIdentity == nil || *next.Spec.HolderIdentity != "boop-acme-next-9999999" {
+			t.Errorf("next holder = %v, want boop-acme-next-9999999", next.Spec.HolderIdentity)
+		}
+	})
+
+	t.Run("preserves lease when holder job is still running", func(t *testing.T) {
+		holder := "boop-acme-live-2222222"
+		lease := &coordinationv1.Lease{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "boop-acme-alpha-boop-lock",
+				Namespace: "dev-tools",
+				Labels:    boopLeaseLabels,
+			},
+			Spec: coordinationv1.LeaseSpec{
+				HolderIdentity: &holder,
+				AcquireTime:    &oldTime,
+				RenewTime:      &oldTime,
+			},
+		}
+		runningJob := &batchv1.Job{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      holder,
+				Namespace: "dev-tools",
+				Labels:    map[string]string{"app": "boop"},
+			},
+			Status: batchv1.JobStatus{Active: 1},
+		}
+		kube := fake.NewSimpleClientset(lease, runningJob)
+		h := &Handler{
+			cfg:    Config{TargetNamespace: "dev-tools"},
+			kube:   kube,
+			logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
+		}
+
+		h.reconcileJobsOnce(context.Background())
+
+		got, err := kube.CoordinationV1().Leases("dev-tools").Get(context.Background(), lease.Name, metav1.GetOptions{})
+		if err != nil {
+			t.Fatalf("get lease: %v", err)
+		}
+		if got.Spec.HolderIdentity == nil || *got.Spec.HolderIdentity != holder {
+			t.Fatalf("running job lease holder = %v, want %q preserved", got.Spec.HolderIdentity, holder)
+		}
+	})
+
+	t.Run("preserves freshly acquired lease inside grace window", func(t *testing.T) {
+		holder := "boop-acme-starting-3333333"
+		lease := &coordinationv1.Lease{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "boop-acme-alpha-boop-lock",
+				Namespace: "dev-tools",
+				Labels:    boopLeaseLabels,
+			},
+			Spec: coordinationv1.LeaseSpec{
+				HolderIdentity: &holder,
+				AcquireTime:    &freshTime,
+				RenewTime:      &freshTime,
+			},
+		}
+		kube := fake.NewSimpleClientset(lease)
+		h := &Handler{
+			cfg:    Config{TargetNamespace: "dev-tools"},
+			kube:   kube,
+			logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
+		}
+
+		h.reconcileJobsOnce(context.Background())
+
+		got, err := kube.CoordinationV1().Leases("dev-tools").Get(context.Background(), lease.Name, metav1.GetOptions{})
+		if err != nil {
+			t.Fatalf("get lease: %v", err)
+		}
+		if got.Spec.HolderIdentity == nil || *got.Spec.HolderIdentity != holder {
+			t.Fatalf("fresh lease holder = %v, want %q preserved during startup grace", got.Spec.HolderIdentity, holder)
+		}
+	})
+
+	t.Run("ignores non-boop leases in the namespace", func(t *testing.T) {
+		holder := "external-controller-leader"
+		lease := &coordinationv1.Lease{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "some-other-controller-lock",
+				Namespace: "dev-tools",
+			},
+			Spec: coordinationv1.LeaseSpec{
+				HolderIdentity: &holder,
+				AcquireTime:    &oldTime,
+				RenewTime:      &oldTime,
+			},
+		}
+		kube := fake.NewSimpleClientset(lease)
+		h := &Handler{
+			cfg:    Config{TargetNamespace: "dev-tools"},
+			kube:   kube,
+			logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
+		}
+
+		h.reconcileJobsOnce(context.Background())
+
+		got, err := kube.CoordinationV1().Leases("dev-tools").Get(context.Background(), lease.Name, metav1.GetOptions{})
+		if err != nil {
+			t.Fatalf("get lease: %v", err)
+		}
+		if got.Spec.HolderIdentity == nil || *got.Spec.HolderIdentity != holder {
+			t.Fatalf("non-boop lease holder = %v, want %q untouched", got.Spec.HolderIdentity, holder)
+		}
+	})
+
+	t.Run("preserves concurrent new holder via CAS", func(t *testing.T) {
+		staleHolder := "boop-acme-gone-4444444"
+		newHolder := "boop-acme-live-5555555"
+		lease := &coordinationv1.Lease{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "boop-acme-alpha-boop-lock",
+				Namespace: "dev-tools",
+				Labels:    boopLeaseLabels,
+			},
+			Spec: coordinationv1.LeaseSpec{
+				HolderIdentity: &staleHolder,
+				AcquireTime:    &oldTime,
+				RenewTime:      &oldTime,
+			},
+		}
+		kube := fake.NewSimpleClientset(lease)
+		swapped := false
+		kube.PrependReactor("get", "leases", func(action ktesting.Action) (bool, runtime.Object, error) {
+			if swapped {
+				return false, nil, nil
+			}
+			swapped = true
+			// Simulate a new Job acquiring the Lease between List and ReleaseLease's Get.
+			updated := lease.DeepCopy()
+			h := newHolder
+			updated.Spec.HolderIdentity = &h
+			updated.Spec.AcquireTime = &freshTime
+			updated.Spec.RenewTime = &freshTime
+			if err := kube.Tracker().Update(action.GetResource(), updated, action.GetNamespace()); err != nil {
+				return true, nil, err
+			}
+			return false, nil, nil
+		})
+		h := &Handler{
+			cfg:    Config{TargetNamespace: "dev-tools"},
+			kube:   kube,
+			logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
+		}
+
+		h.reconcileJobsOnce(context.Background())
+
+		got, err := kube.CoordinationV1().Leases("dev-tools").Get(context.Background(), lease.Name, metav1.GetOptions{})
+		if err != nil {
+			t.Fatalf("get lease: %v", err)
+		}
+		if got.Spec.HolderIdentity == nil || *got.Spec.HolderIdentity != newHolder {
+			t.Fatalf("concurrent lease holder = %v, want %q preserved by CAS", got.Spec.HolderIdentity, newHolder)
+		}
+	})
+
+	t.Run("preserves lease when unlabeled holder job still exists", func(t *testing.T) {
+		holder := "boop-acme-unlabeled-6666666"
+		lease := &coordinationv1.Lease{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "boop-acme-alpha-boop-lock",
+				Namespace: "dev-tools",
+				Labels:    boopLeaseLabels,
+			},
+			Spec: coordinationv1.LeaseSpec{
+				HolderIdentity: &holder,
+				AcquireTime:    &oldTime,
+				RenewTime:      &oldTime,
+			},
+		}
+		// Job exists in the namespace without the `app=boop` label, so
+		// the filtered Jobs().List omits it; the unfiltered Get must
+		// still find it and preserve the Lease.
+		unlabeledJob := &batchv1.Job{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      holder,
+				Namespace: "dev-tools",
+			},
+			Status: batchv1.JobStatus{Active: 1},
+		}
+		kube := fake.NewSimpleClientset(lease, unlabeledJob)
+		h := &Handler{
+			cfg:    Config{TargetNamespace: "dev-tools"},
+			kube:   kube,
+			logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
+		}
+
+		h.reconcileJobsOnce(context.Background())
+
+		got, err := kube.CoordinationV1().Leases("dev-tools").Get(context.Background(), lease.Name, metav1.GetOptions{})
+		if err != nil {
+			t.Fatalf("get lease: %v", err)
+		}
+		if got.Spec.HolderIdentity == nil || *got.Spec.HolderIdentity != holder {
+			t.Fatalf("unlabeled job lease holder = %v, want %q preserved", got.Spec.HolderIdentity, holder)
+		}
+	})
+
+	t.Run("preserves lease when holder job lookup fails", func(t *testing.T) {
+		holder := "boop-acme-apierr-7777777"
+		lease := &coordinationv1.Lease{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "boop-acme-alpha-boop-lock",
+				Namespace: "dev-tools",
+				Labels:    boopLeaseLabels,
+			},
+			Spec: coordinationv1.LeaseSpec{
+				HolderIdentity: &holder,
+				AcquireTime:    &oldTime,
+				RenewTime:      &oldTime,
+			},
+		}
+		kube := fake.NewSimpleClientset(lease)
+		kube.PrependReactor("get", "jobs", func(action ktesting.Action) (bool, runtime.Object, error) {
+			return true, nil, errors.New("apiserver timeout")
+		})
+		h := &Handler{
+			cfg:    Config{TargetNamespace: "dev-tools"},
+			kube:   kube,
+			logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
+		}
+
+		h.reconcileJobsOnce(context.Background())
+
+		got, err := kube.CoordinationV1().Leases("dev-tools").Get(context.Background(), lease.Name, metav1.GetOptions{})
+		if err != nil {
+			t.Fatalf("get lease: %v", err)
+		}
+		if got.Spec.HolderIdentity == nil || *got.Spec.HolderIdentity != holder {
+			t.Fatalf("lease holder after get error = %v, want %q preserved (fail closed)", got.Spec.HolderIdentity, holder)
+		}
+	})
+}
+
+// #1447: orphanedLeaseGrace must strictly exceed both webhookTimeout
+// (the window between AcquireLease and createJob) and
+// reconcileTickTimeout so a tick never races a Job being created.
+func TestOrphanedLeaseGraceInvariant(t *testing.T) {
+	if orphanedLeaseGrace <= webhookTimeout {
+		t.Errorf("orphanedLeaseGrace (%s) must exceed webhookTimeout (%s)", orphanedLeaseGrace, webhookTimeout)
+	}
+	if orphanedLeaseGrace <= reconcileTickTimeout {
+		t.Errorf("orphanedLeaseGrace (%s) must exceed reconcileTickTimeout (%s)", orphanedLeaseGrace, reconcileTickTimeout)
+	}
+}
+
+// #1447: when reconcileJobsOnce reaps an orphaned Lease for a
+// repository with a parked review in pr_pending_reviews, it drains the
+// queue and starts the queued PR's Job in the same tick.
+func TestReconcileJobsOnce_OrphanedLeaseDrainsQueuedReview(t *testing.T) {
+	h := newTestHandlerWithStoreAndKube(t)
+	h.cfg.JobImage = "ghcr.io/qubitquilt/boop-runner:dev"
+	h.ghClient = queueGHManager(t, map[int]string{8: queueSHA8})
+	ctx := context.Background()
+	seedQueueTenant(t, h)
+
+	holder := "boop-acme-gone-1111111"
+	oldTime := metav1.NewMicroTime(time.Now().UTC().Add(-2 * time.Minute))
+	lease := &coordinationv1.Lease{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      queueLeaseName,
+			Namespace: "dev-tools",
+			Labels: map[string]string{
+				tenantRepoLeaseAppLabelKey:  tenantRepoLeaseAppLabelValue,
+				tenantRepoLeaseRoleLabelKey: tenantRepoLeaseRoleLabelVal,
+				"boop.qubit/tenant":         "acme",
+			},
+		},
+		Spec: coordinationv1.LeaseSpec{
+			HolderIdentity: &holder,
+			AcquireTime:    &oldTime,
+			RenewTime:      &oldTime,
+		},
+	}
+	if _, err := h.kube.CoordinationV1().Leases("dev-tools").Create(ctx, lease, metav1.CreateOptions{}); err != nil {
+		t.Fatalf("seed orphaned lease: %v", err)
+	}
+	if err := h.store.UpsertPendingReview(ctx, store.PendingReview{
+		TenantID:       "acme",
+		Owner:          "acme",
+		Repo:           "boop",
+		PRNumber:       8,
+		HeadSHA:        queueSHA8,
+		BaseRef:        "main",
+		InstallationID: 12345,
+	}); err != nil {
+		t.Fatalf("seed pending review: %v", err)
+	}
+
+	h.reconcileJobsOnce(ctx)
+
+	wantJob := queueJobName(8, queueSHA8)
+	if _, err := h.kube.BatchV1().Jobs("dev-tools").Get(ctx, wantJob, metav1.GetOptions{}); err != nil {
+		t.Fatalf("queued review Job %q not created after orphaned Lease reap: %v", wantJob, err)
+	}
+	gotLease, err := h.kube.CoordinationV1().Leases("dev-tools").Get(ctx, queueLeaseName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get lease: %v", err)
+	}
+	if gotLease.Spec.HolderIdentity == nil || *gotLease.Spec.HolderIdentity != wantJob {
+		t.Errorf("lease holder = %v, want %q", gotLease.Spec.HolderIdentity, wantJob)
+	}
+	if _, err := h.store.GetPendingReview(ctx, "acme", "boop", 8); !errors.Is(err, store.ErrUnknownPendingReview) {
+		t.Errorf("pending review after drain = %v, want ErrUnknownPendingReview", err)
+	}
+}

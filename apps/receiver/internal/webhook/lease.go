@@ -37,6 +37,19 @@ import (
 	"k8s.io/client-go/kubernetes"
 )
 
+// Shared labels applied to every per-tenant-repo Lease created by
+// createLeaseForTenantRepo (onboarding.go) and matched by the
+// reconciler's orphaned-Lease sweep (k8s_reconcile.go). Keeping the
+// producer and consumer on the same constants prevents label drift.
+const (
+	tenantRepoLeaseAppLabelKey   = "app"
+	tenantRepoLeaseAppLabelValue = "boop"
+	tenantRepoLeaseRoleLabelKey  = "boop.qubit/role"
+	tenantRepoLeaseRoleLabelVal  = "tenant-repo-lock"
+	tenantRepoLeaseSelector      = tenantRepoLeaseAppLabelKey + "=" + tenantRepoLeaseAppLabelValue + "," +
+		tenantRepoLeaseRoleLabelKey + "=" + tenantRepoLeaseRoleLabelVal
+)
+
 // leaseAcquireBackoff is the polling cadence for
 // AcquireLease. 5 s keeps the K8s API QPS low (the receiver
 // is one replica with a steady webhook stream) while
@@ -56,17 +69,18 @@ const leaseAcquireBackoff = 5 * time.Second
 // retries — the next attempt either finds the Lease free
 // or hits the same wait.
 //
-// Note that this is NOT a Lease TTL. The K8s Lease API's
-// `leaseDurationSeconds` field (default ~15s after the
-// last renewTime) is a separate concept: it controls how
-// long an idle Lease's `holderIdentity` persists before
-// the API server expires it. The BOOP-16 Lease is held
-// by an actively-running Job that does not refresh
-// renewTime, so the API-server expiry does NOT clear it
-// automatically. The reconciler's terminal-Job pass owns
-// the release on the happy path; the submitJob error
-// paths own it on the unhappy path (handler.go B-1 fix).
-// Crash recovery is documented in docs/operations.md.
+// Note that this is NOT a Lease TTL. Kubernetes never
+// expires Lease objects server-side — `leaseDurationSeconds`
+// is a contract between cooperating clients, not API-server
+// GC — and AcquireLease has no staleness check for a foreign
+// holder. The BOOP-16 Lease stays held until explicitly
+// released by the reconciler's terminal-Job pass on normal
+// completion, AdminCancelRun when an operator cancels a
+// running review (#1447), submitJobCore's rollback paths
+// when Job creation fails after acquiring, or the
+// reconciler's orphaned-Lease sweep when the holder Job no
+// longer exists past orphanedLeaseGrace (#1447). Manual
+// recovery is documented in docs/operations.md.
 const leaseAcquireMaxWait = 5 * time.Minute
 
 // AcquireLease blocks until the Lease named `leaseName`
@@ -242,16 +256,15 @@ func AcquireLease(ctx context.Context, kube kubernetes.Interface, namespace, lea
 // by another runner" (which it should not race against —
 // the holder anchor prevents that anyway).
 //
-// The release writes acquireTime and renewTime to nil so
-// the K8s lease-duration timer starts counting from
-// "just released" rather than from "acquired N minutes
-// ago". BOOP-16 documents the crash-recovery path: a
-// crashed receiver leaves the Lease held until
-// leaseDurationSeconds expires; the K8s API server's
-// default lease-duration is 15s and we do not set it
-// explicitly, so the Lease effectively expires shortly
-// after the holder's last renewTime. A new review can
-// acquire after that.
+// The release clears acquireTime and renewTime alongside
+// holderIdentity so the Lease returns to its clean idle
+// state. Kubernetes never expires Lease objects server-side
+// (`leaseDurationSeconds` is a client-side convention, not
+// API-server GC). A Lease left held after a receiver crash
+// or a failed cancel release is reaped by the reconciler's
+// orphaned-Lease sweep once the holder Job is gone past
+// orphanedLeaseGrace (#1447); manual recovery is documented
+// in docs/operations.md.
 func ReleaseLease(ctx context.Context, kube kubernetes.Interface, namespace, leaseName, holder string) (bool, error) {
 	if kube == nil {
 		return false, errors.New("release lease: nil kube client")
