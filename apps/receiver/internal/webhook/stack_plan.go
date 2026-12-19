@@ -76,6 +76,7 @@ type StackPR struct {
 	HeadSHA           string
 	HeadRepoFullName  string // head.repo.full_name; empty for a deleted fork
 	BaseRef           string
+	BaseSHA           string
 	AuthorLogin       string
 	AuthorAssociation string // "OWNER" | "MEMBER" | "CONTRIBUTOR" | "NONE" | ...
 	Title             string
@@ -376,6 +377,33 @@ type resolveStackPlanArgs struct {
 	ReviewedAuthor string
 }
 
+// buildStackVector constructs the deterministic StackVector (#1367)
+// from a resolved StackPlan. Non-stack and unresolved plans yield an
+// empty StackVector.
+func buildStackVector(plan StackPlan) store.StackVector {
+	if plan.Status != StackPlanResolved || len(plan.Rungs) == 0 {
+		return store.StackVector{}
+	}
+	rungs := make([]store.StackVectorRung, len(plan.Rungs))
+	for i, r := range plan.Rungs {
+		rungs[i] = store.StackVectorRung{
+			Number:  r.Number,
+			HeadSHA: capUTF8Bytes(r.HeadSHA, 64),
+			HeadRef: capUTF8Bytes(r.HeadRef, 255),
+			BaseRef: capUTF8Bytes(r.BaseRef, 255),
+		}
+	}
+	var rootBaseSHA string
+	if plan.Bottom != nil {
+		rootBaseSHA = capUTF8Bytes(plan.Bottom.BaseSHA, 64)
+	}
+	return store.StackVector{
+		RootBaseRef: capUTF8Bytes(plan.Rungs[0].BaseRef, 255),
+		RootBaseSHA: rootBaseSHA,
+		Rungs:       rungs,
+	}
+}
+
 // resolveStackPlanJSON resolves a PR's ancestor stack chain and
 // serializes the capped BOOP_STACK_PLAN_JSON stamp. Returns "" when
 // the PR targets the default branch (skipping the GitHub list call)
@@ -385,8 +413,21 @@ func (h *Handler) resolveStackPlanJSON(
 	client openPRLister,
 	args resolveStackPlanArgs,
 ) string {
+	planJSON, _ := h.resolveStackPlanAndVector(ctx, client, args)
+	return planJSON
+}
+
+// resolveStackPlanAndVector resolves a PR's ancestor stack chain and
+// returns both the capped BOOP_STACK_PLAN_JSON stamp and the canonical
+// BOOP_STACK_VECTOR_JSON stamp (#1364, #1367). Both are "" for
+// default-branch and non-stack PRs; unresolved plans carry no vector.
+func (h *Handler) resolveStackPlanAndVector(
+	ctx context.Context,
+	client openPRLister,
+	args resolveStackPlanArgs,
+) (string, string) {
 	if args.BaseRef == "" {
-		return ""
+		return "", ""
 	}
 	defaultBranch := args.DefaultBranch
 	// tenantRepoRead() wraps a concrete nil *store.Store in a non-nil
@@ -403,7 +444,7 @@ func (h *Handler) resolveStackPlanJSON(
 				return marshalStackPlan(StackPlan{
 					Status: StackPlanUnresolved,
 					Reason: StackPlanReasonDefaultBranchLookupFailed,
-				})
+				}), ""
 			}
 		} else if tr.DefaultBranch != "" {
 			defaultBranch = tr.DefaultBranch
@@ -413,16 +454,16 @@ func (h *Handler) resolveStackPlanJSON(
 		return marshalStackPlan(StackPlan{
 			Status: StackPlanUnresolved,
 			Reason: StackPlanReasonMissingDefaultBranch,
-		})
+		}), ""
 	}
 	if args.BaseRef == defaultBranch {
-		return ""
+		return "", ""
 	}
 	if client == nil {
 		return marshalStackPlan(StackPlan{
 			Status: StackPlanUnresolved,
 			Reason: StackPlanReasonListFailed,
-		})
+		}), ""
 	}
 	openPRs, err := client.ListOpenPullRequests(ctx, args.Owner, args.Repo)
 	if err != nil {
@@ -433,7 +474,7 @@ func (h *Handler) resolveStackPlanJSON(
 		return marshalStackPlan(StackPlan{
 			Status: StackPlanUnresolved,
 			Reason: StackPlanReasonListFailed,
-		})
+		}), ""
 	}
 	stackPRs := make([]StackPR, len(openPRs))
 	for i, pr := range openPRs {
@@ -444,6 +485,7 @@ func (h *Handler) resolveStackPlanJSON(
 			HeadSHA:           pr.HeadSHA,
 			HeadRepoFullName:  pr.HeadRepoFullName,
 			BaseRef:           pr.BaseRef,
+			BaseSHA:           pr.BaseSHA,
 			AuthorLogin:       pr.AuthorLogin,
 			AuthorAssociation: pr.AuthorAssociation,
 			Title:             pr.Title,
@@ -455,5 +497,5 @@ func (h *Handler) resolveStackPlanJSON(
 		repoFullName = args.Owner + "/" + args.Repo
 	}
 	plan := resolveStackPlan(repoFullName, defaultBranch, args.BaseRef, args.ReviewedAuthor, stackPRs)
-	return marshalStackPlan(plan)
+	return marshalStackPlan(plan), buildStackVector(plan).CanonicalJSON()
 }

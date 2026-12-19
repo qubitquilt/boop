@@ -452,6 +452,8 @@ type Handler struct {
 	// refuse-to-write-through guards that keep a read outage from
 	// overwriting or erasing a pending head.
 	pendingReads pendingReviewReader
+	// stackStalenessOverride is the seam for #1367 staleness repair tests.
+	stackStalenessOverride stackStalenessStore
 	// tenantRepoReads is the read seam over tenant_repos for the
 	// onboarding default-branch fallback (BOOP-394). nil falls
 	// back to store, same contract as pendingReads; the onboarding
@@ -1504,11 +1506,25 @@ func (h *Handler) handlePullRequest(ctx context.Context, w http.ResponseWriter, 
 		h.writePausedAck(w, delivery, reason)
 		return
 	}
-	if humanPush {
+	if pr.Action == "synchronize" {
+		// #1367: mark descendant reviews whose recorded stack vector
+		// includes this PR stale, invalidate their dedupe fingerprints,
+		// and enqueue one delta follow-up per affected descendant.
+		// Non-stacked PRs with no descendants are a no-op.
+		repaired := h.repairStaleStackDescendants(ctx, delivery, installationID, tenantID, pr)
+		if humanPush {
+			// A push does not start a review. Coalesce when a review is
+			// in flight, ack ignored when not (or accepted if stale
+			// descendants were repaired). The shared gates (skip-label,
+			// pause) have already passed.
+			h.handleSynchronizeCoalesce(ctx, w, delivery, installationID, tenantID, pr, repaired)
+			return
+		}
+	} else if humanPush {
 		// A push does not start a review. Coalesce when a review is
 		// in flight, ack ignored when not. The shared gates
 		// (skip-label, pause) have already passed.
-		h.handleSynchronizeCoalesce(ctx, w, delivery, installationID, tenantID, pr)
+		h.handleSynchronizeCoalesce(ctx, w, delivery, installationID, tenantID, pr, 0)
 		return
 	}
 	client := h.ghClient.ClientFor(installationID)
@@ -2232,9 +2248,11 @@ type submitJobArgs struct {
 	previousHeadSHA   string
 	prTitle           string
 	prBody            string
-	prAuthorLogin     string
-	stackPlanJSON     string
-	reason            string
+	prAuthorLogin          string
+	stackPlanJSON          string
+	stackVectorJSON        string
+	stackAncestorDeltaJSON string
+	reason                 string
 	reactionCommentID int64
 	statusCommentID   int64
 	triggeredBy       string
@@ -2312,8 +2330,10 @@ type templateVars struct {
 	PreviousHeadSHA   string // head SHA of the most recent prior Boop summary; empty on first review
 	PRTitle           string // #1362: pull request title; capped before landing on the Job spec
 	PRBody            string // #1362: pull request description; capped before landing on the Job spec
-	StackPlanJSON     string // #1364: capped BOOP_STACK_PLAN_JSON stamp; empty for default-branch / non-stack PRs
-	Image             string
+	StackPlanJSON          string // #1364: capped BOOP_STACK_PLAN_JSON stamp; empty for default-branch / non-stack PRs
+	StackVectorJSON        string // #1367: canonical BOOP_STACK_VECTOR_JSON stamp; empty for non-stacked PRs
+	StackAncestorDeltaJSON string // #1367: moved ancestor before->after delta JSON; empty unless ancestor-triggered
+	Image                  string
 	StatusCommentID   string // GitHub comment id for live status updates (empty if none)
 	ReactionCommentID string // GitHub comment id that received the trigger reaction (empty if none)
 	ReviewNumber      string // 1-based review number for this run; runner uses it for headers
@@ -2550,6 +2570,8 @@ type prMeta struct {
 	Repo          string
 	Number        int
 	HeadSHA       string
+	BeforeSHA     string // synchronize payload's `before` SHA (#1367)
+	AfterSHA      string // synchronize payload's `after` SHA (#1367)
 	BaseRef       string
 	DefaultBranch string // repository.default_branch when present in the webhook payload
 	// BOOP-29: the fields the prs upsert needs.
@@ -2634,6 +2656,11 @@ func parsePullRequest(body []byte) (prMeta, error) {
 	out.Repo = *pr.Repo.Name
 	out.Number = pr.GetNumber()
 	out.HeadSHA = *pr.PullRequest.Head.SHA
+	out.BeforeSHA = pr.GetBefore()
+	out.AfterSHA = pr.GetAfter()
+	if out.AfterSHA == "" && out.Action == "synchronize" {
+		out.AfterSHA = out.HeadSHA
+	}
 	out.BaseRef = *pr.PullRequest.Base.Ref
 	out.DefaultBranch = pr.Repo.GetDefaultBranch()
 	// BOOP-29: the prs projection. All optional —

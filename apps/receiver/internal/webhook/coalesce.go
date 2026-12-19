@@ -120,6 +120,7 @@ func (h *Handler) handleSynchronizeCoalesce(
 	installationID int64,
 	tenantID string,
 	pr prMeta,
+	repairedDescendants int,
 ) {
 	// Resolve the PR's current head before recording anything. A
 	// delivery can arrive late (GitHub retries, or two pushes race),
@@ -202,6 +203,11 @@ func (h *Handler) handleSynchronizeCoalesce(
 			"pr", fmt.Sprintf("%s/%s#%d", pr.Owner, pr.Repo, pr.Number),
 			"sha", pr.HeadSHA)
 		writeAck(w, "accepted", "coalesced; the in-flight run will review the newest head next", delivery)
+		return
+	}
+
+	if repairedDescendants > 0 {
+		writeAck(w, "accepted", fmt.Sprintf("repaired %d stale stack descendant(s)", repairedDescendants), delivery)
 		return
 	}
 

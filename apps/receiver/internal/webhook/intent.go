@@ -71,6 +71,13 @@ type ReviewIntent struct {
 	// StackPlanJSON carries the capped BOOP_STACK_PLAN_JSON stamp for
 	// stacked PRs (#1364). Empty for default-branch or non-stack PRs.
 	StackPlanJSON string `json:"stack_plan_json,omitempty"`
+	// StackVectorJSON carries the canonical BOOP_STACK_VECTOR_JSON stamp
+	// (ordered ancestor head SHAs + root base SHA) for stacked PRs (#1367).
+	StackVectorJSON string `json:"stack_vector_json,omitempty"`
+	// StackAncestorDeltaJSON carries the moved ancestor's before->after
+	// SHA delta when a descendant review is re-enqueued after an ancestor
+	// synchronize (#1367).
+	StackAncestorDeltaJSON string `json:"stack_ancestor_delta_json,omitempty"`
 	// Profile is the runner profile's name (BOOP-538). It is also
 	// the facet the run identity hashes (BOOP-522), so one axis says
 	// both what runs and what the run is called.

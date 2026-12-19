@@ -63,6 +63,7 @@ import {
   renderEarlierStackSection,
 } from "./summary_reconcile.ts";
 import { ancestorAttributedFindings, ancestorAttributedIds } from "./stack_ownership.ts";
+import { formatMovedAncestors, verifyStackVectorBeforePost } from "./stack_vector.ts";
 import { renderCoverageReport } from "./reading_coverage.ts";
 import { parseFindingsRow } from "./table_row.ts";
 import { withStreamSink } from "./streams.ts";
@@ -881,6 +882,22 @@ export async function summaryStage(ctx: Ctx, deps: Deps, _overrides: Overrides, 
     }
   }
   const { artifacts, localMode } = buildReviewArtifacts(ctx, deps, state);
+  // #1367: pre-post head-SHA re-read for stacked PRs. Non-stacked PRs
+  // make zero extra GitHub API calls. If any ancestor moved mid-flight
+  // (after one retry inside the run deadline), withhold the summary and
+  // inline comments and report clearly on the status comment and logs.
+  const stackCheck = await verifyStackVectorBeforePost(ctx, deps, state);
+  if (!stackCheck.ok) {
+    state.stackVectorMoved = stackCheck;
+    const detail = `Withheld review: computed against a moved stack base (${formatMovedAncestors(stackCheck.moved)}).`;
+    deps.log("summary", "stack vector moved mid-flight; withholding review summary", {
+      reason: stackCheck.reason,
+      attempts: stackCheck.attempts,
+      moved: stackCheck.moved,
+    });
+    await deps.postStatus("done", detail);
+    return;
+  }
   // BOOP-301: stamp the facts the next re-review's gate reads. Best-
   // effort by construction: a repo/ref failure yields null, the comment
   // still posts, and the next re-review reviews full.
@@ -926,6 +943,24 @@ export async function summaryStage(ctx: Ctx, deps: Deps, _overrides: Overrides, 
 export async function inlinesStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: State): Promise<void> {
   if (!state.review || !state.octokit) {
     throw new Error("inlinesStage: missing review or octokit (gate should have caught this)");
+  }
+  // #1367: withhold inline comments when the stack vector moved mid-flight.
+  if (!state.stackVectorMoved) {
+    const stackCheck = await verifyStackVectorBeforePost(ctx, deps, state);
+    if (!stackCheck.ok) {
+      state.stackVectorMoved = stackCheck;
+      const detail = `Withheld review: computed against a moved stack base (${formatMovedAncestors(stackCheck.moved)}).`;
+      await deps.postStatus("done", detail);
+    }
+  }
+  if (state.stackVectorMoved) {
+    deps.log("inlines", "stack vector moved mid-flight; withholding inline comments", {
+      reason: state.stackVectorMoved.reason,
+      attempts: state.stackVectorMoved.attempts,
+      moved: state.stackVectorMoved.moved,
+    });
+    state.inlinePostCounts = { posted: 0, skipped: 0, attempted: 0, unanchored: 0 };
+    return;
   }
   // BOOP-94 decision 3: nothing today stops an expert from
   // copying a credential it read out of the diff into a posted
@@ -1015,6 +1050,10 @@ export async function inlinesStage(ctx: Ctx, deps: Deps, _overrides: Overrides, 
 }
 
 export async function cleanupStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
+  if (state.stackVectorMoved) {
+    state.cleanup = null;
+    return;
+  }
   // The live ctx carries the status comment id the run created. The
   // raw ctx still has 0 there, so passing it to cleanup let the run
   // minimize its own status comment (the #668 regression).
