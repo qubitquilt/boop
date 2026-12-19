@@ -196,6 +196,7 @@ type OpenPullRequest struct {
 	HeadSHA           string
 	HeadRepoFullName  string
 	BaseRef           string
+	BaseSHA           string
 	AuthorLogin       string
 	AuthorAssociation string
 	Title             string
@@ -232,6 +233,7 @@ func (c *Client) ListOpenPullRequests(ctx context.Context, owner, repo string) (
 				HeadSHA:           pr.GetHead().GetSHA(),
 				HeadRepoFullName:  pr.GetHead().GetRepo().GetFullName(),
 				BaseRef:           pr.GetBase().GetRef(),
+				BaseSHA:           pr.GetBase().GetSHA(),
 				AuthorLogin:       pr.GetUser().GetLogin(),
 				AuthorAssociation: pr.GetAuthorAssociation(),
 				Title:             pr.GetTitle(),

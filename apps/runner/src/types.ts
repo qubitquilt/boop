@@ -957,6 +957,12 @@ export type Ctx = {
   // #1364: parsed BOOP_STACK_PLAN_JSON from loadConfig (null for
   // default-branch or non-stack PRs).
   stackPlan?: import("./lib/stack_plan.ts").StackPlan | null;
+  // #1367: parsed BOOP_STACK_VECTOR_JSON from loadConfig (null for
+  // non-stacked PRs).
+  stackVector?: import("./lib/stack_vector.ts").StackVector | null;
+  // #1367: parsed BOOP_STACK_ANCESTOR_DELTA_JSON from loadConfig (null
+  // unless re-enqueued after an ancestor synchronize).
+  stackAncestorDelta?: import("./lib/stack_vector.ts").StackAncestorDelta | null;
   // #1364: resolved stack plan rendered behind the prompt's shared
   // untrusted marker pair by attachSharedUntrustedBlocks. Empty when
   // the stack_plan flag is off or the stack plan is not resolved.
@@ -1744,6 +1750,9 @@ export type State = {
   // deliberately carry no boop marker.
   summaryCommentId?: number | null;
   fixCommentIds?: number[];
+  // #1367: set when pre-post head-SHA verification detected a moved
+  // ancestor base so summary, inlines, and cleanup withhold posting.
+  stackVectorMoved?: Extract<import("./lib/stack_vector.ts").StackVectorCheckResult, { ok: false }> | null;
 
   // What the inlines stage actually landed (the postInlineComments
   // result). The status-comment checklist renders "N posted" from

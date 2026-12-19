@@ -47,6 +47,8 @@ const (
 	waitReasonLease waitReason = "lease"
 	// waitReasonBudget names the tenant's concurrency budget.
 	waitReasonBudget waitReason = "budget"
+	// waitReasonStack names same-stack serialization (#1367).
+	waitReasonStack waitReason = "stack"
 )
 
 // queueParkTimeout is the budget for the durable park write: the
@@ -154,14 +156,20 @@ func (h *Handler) queueContendedSubmission(ctx context.Context, intent ReviewInt
 			return false, err
 		}
 	}
+	pendingReason := ""
+	if intent.Reason == ancestorSynchronizeReason {
+		pendingReason = ancestorSynchronizeReason
+	}
 	if err := h.store.UpsertPendingReview(parkCtx, store.PendingReview{
-		TenantID:       intent.TenantID,
-		Owner:          intent.Owner,
-		Repo:           intent.Repo,
-		PRNumber:       intent.PRNumber,
-		HeadSHA:        intent.HeadSHA,
-		BaseRef:        intent.BaseRef,
-		InstallationID: intent.InstallationID,
+		TenantID:          intent.TenantID,
+		Owner:             intent.Owner,
+		Repo:              intent.Repo,
+		PRNumber:          intent.PRNumber,
+		HeadSHA:           intent.HeadSHA,
+		BaseRef:           intent.BaseRef,
+		InstallationID:    intent.InstallationID,
+		AncestorDeltaJSON: intent.StackAncestorDeltaJSON,
+		Reason:            pendingReason,
 	}); err != nil {
 		h.logger.Warn("queue: record pending head", "delivery", intent.DeliveryID, "err", err)
 		return false, err
@@ -388,21 +396,26 @@ func queuedSubmitArgs(p store.PendingReview, current *github.PullRequest) submit
 	if current.BaseRef != "" {
 		base = current.BaseRef
 	}
+	reason := "pull_request.queued"
+	if p.Reason != "" {
+		reason = p.Reason
+	}
 	return submitJobArgs{
-		delivery:         fmt.Sprintf("queued-%s-%d", p.HeadSHA, p.PRNumber),
-		owner:            p.Owner,
-		repo:             p.Repo,
-		number:           p.PRNumber,
-		headSHA:          head,
-		baseRef:          base,
-		defaultBranch:    current.DefaultBranch,
-		prTitle:          current.Title,
-		prBody:           current.Body,
-		prAuthorLogin:    current.AuthorLogin,
-		reason:           "pull_request.queued",
-		triggeredBy:      "BoopPr (queued)",
-		installationID:   p.InstallationID,
-		verifiedTenantID: p.TenantID,
+		delivery:               fmt.Sprintf("queued-%s-%d", p.HeadSHA, p.PRNumber),
+		owner:                  p.Owner,
+		repo:                   p.Repo,
+		number:                 p.PRNumber,
+		headSHA:                head,
+		baseRef:                base,
+		defaultBranch:          current.DefaultBranch,
+		prTitle:                current.Title,
+		prBody:                 current.Body,
+		prAuthorLogin:          current.AuthorLogin,
+		stackAncestorDeltaJSON: p.AncestorDeltaJSON,
+		reason:                 reason,
+		triggeredBy:            "BoopPr (queued)",
+		installationID:         p.InstallationID,
+		verifiedTenantID:       p.TenantID,
 	}
 }
 
@@ -421,6 +434,9 @@ const (
 	// survives for a later tick. Whether the walk moves on is the
 	// caller's policy.
 	drainRowUnreadable
+	// drainRowStackBusy: another member of the same stack is already in
+	// flight; the row stays queued while independent PRs may proceed.
+	drainRowStackBusy
 )
 
 // drainMaxConsecutiveSkips bounds how many rows in a row the tenant
@@ -540,6 +556,11 @@ func (h *Handler) drainQueuedRow(p store.PendingReview, policy drainPolicy) drai
 			"job", res.JobName, "queued_sha", p.HeadSHA, "sha", current.HeadSHA)
 		return drainRowHandled
 	case outcomeQueued:
+		if res.Detail == "stack" {
+			h.logger.Info("queued review re-parked; another member of the same stack is in flight",
+				"tenant", policy.tenant, "owner", p.Owner, "repo", p.Repo, "pr", p.PRNumber)
+			return drainRowStackBusy
+		}
 		// Another review took the last slot inside the submit.
 		// submitJobCore re-parked the head; keep it.
 		h.logger.Info("queued review re-parked; the tenant is at its budget or the repo's Lease is held",
@@ -645,7 +666,7 @@ func (h *Handler) drainQueuedReviewForTenant(ctx context.Context, tenantID strin
 		}) {
 		case drainRowHandled:
 			return
-		case drainRowDropped, drainRowUnreadable:
+		case drainRowDropped, drainRowUnreadable, drainRowStackBusy:
 			// The tenant drain's queue is a tenant's, so a head
 			// that cannot be read must not sit at the front of it
 			// and starve every pull request behind it: the walk
@@ -698,7 +719,7 @@ func (h *Handler) drainQueuedReviewForRepo(ctx context.Context, job *batchv1.Job
 		}) {
 		case drainRowHandled:
 			return
-		case drainRowUnreadable:
+		case drainRowUnreadable, drainRowStackBusy:
 			// The shared mode's queue is one repository's, and the
 			// per-repo Lease that will free it is the next drain's
 			// business: an unreadable head STOPS this walk. (The

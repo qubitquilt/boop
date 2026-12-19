@@ -340,6 +340,10 @@ type TenantRunResponse struct {
 	DurationMS   *int64          `json:"duration_ms,omitempty"`
 	Error        string          `json:"error,omitempty"`
 	TenantID     string          `json:"tenant_id,omitempty"`
+	StackVector  string          `json:"stack_vector,omitempty"`
+	Stale        bool            `json:"stale,omitempty"`
+	StaleAt      *time.Time      `json:"stale_at,omitempty"`
+	StaleReason  string          `json:"stale_reason,omitempty"`
 	// Telemetry slice — the member-facing spend/usage numbers.
 	Model        string  `json:"model"`
 	InputTokens  int64   `json:"input_tokens"`
@@ -380,6 +384,10 @@ func newTenantRunResponse(rt store.RunWithTelemetry) TenantRunResponse {
 		DurationMS:   rt.Run.DurationMS,
 		Error:        rt.Run.Error,
 		TenantID:     rt.Run.TenantID,
+		StackVector:  rt.Run.StackVector,
+		Stale:        rt.Run.Stale,
+		StaleAt:      rt.Run.StaleAt,
+		StaleReason:  rt.Run.StaleReason,
 		Model:        rt.Telemetry.Model,
 		InputTokens:  rt.Telemetry.InputTokens,
 		OutputTokens: rt.Telemetry.OutputTokens,

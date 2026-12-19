@@ -3194,6 +3194,10 @@ components:
         duration_ms: { type: integer }
         error: { type: string }
         tenant_id: { type: string }
+        stack_vector: { type: string, description: "Canonical JSON stack vector (ordered ancestor head SHAs + root base SHA) the review was computed against (#1367). Absent for non-stacked PRs." }
+        stale: { type: boolean, description: "True when an ancestor PR in stack_vector moved after this review was computed (#1367)." }
+        stale_at: { type: string, format: date-time, description: "When the run was marked stale (#1367)." }
+        stale_reason: { type: string, description: "Why the run was marked stale (#1367)." }
         model: { type: string }
         input_tokens: { type: integer }
         output_tokens: { type: integer }
@@ -4460,6 +4464,10 @@ components:
         last_heartbeat_at: { type: string, format: date-time }
         parent_run_id: { type: string }
         superseded_by_id: { type: string }
+        stack_vector: { type: string, description: "Canonical JSON stack vector the review was computed against (#1367). Absent for non-stacked PRs." }
+        stale: { type: boolean, description: "True when an ancestor PR in stack_vector moved after this review was computed (#1367)." }
+        stale_at: { type: string, format: date-time }
+        stale_reason: { type: string }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     AdminTelemetry:
@@ -4518,6 +4526,10 @@ components:
         last_heartbeat_at: { type: string, format: date-time }
         parent_run_id: { type: string }
         superseded_by_id: { type: string }
+        stack_vector: { type: string, description: "Canonical JSON stack vector the review was computed against (#1367). Absent for non-stacked PRs." }
+        stale: { type: boolean, description: "True when an ancestor PR in stack_vector moved after this review was computed (#1367)." }
+        stale_at: { type: string, format: date-time }
+        stale_reason: { type: string }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
         telemetry: { $ref: "#/components/schemas/AdminTelemetry" }
@@ -4559,6 +4571,10 @@ components:
         last_heartbeat_at: { type: string, format: date-time }
         parent_run_id: { type: string }
         superseded_by_id: { type: string }
+        stack_vector: { type: string, description: "Canonical JSON stack vector the review was computed against (#1367). Absent for non-stacked PRs." }
+        stale: { type: boolean, description: "True when an ancestor PR in stack_vector moved after this review was computed (#1367)." }
+        stale_at: { type: string, format: date-time }
+        stale_reason: { type: string }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
         telemetry: { $ref: "#/components/schemas/AdminTelemetry" }

@@ -40,6 +40,7 @@ import { stripFrontmatter } from "../prompt_parts.ts";
 import { toolsAvailable } from "../tools.ts";
 import { FLAG_CODE_HISTORY, isEnabled } from "../flags.ts";
 import { hasUnresolvedStackPlan } from "../stack_plan.ts";
+import { renderStackAncestorDeltaLine } from "../stack_vector.ts";
 import { readWithRetry } from "./read.ts";
 import type { Ctx, Deps, Finding } from "../../types.ts";
 
@@ -696,6 +697,9 @@ export async function buildBoopPrompt(ctx: Ctx, deps: Deps): Promise<string> {
           // JSON.stringify escapes newlines/quotes in the BOOP_STACK_PLAN_JSON reason inside the YAML DATA block (same as pr_title).
           `stack_plan_reason: ${JSON.stringify(ctx.stackPlan.reason)}`,
         ]
+      : []),
+    ...(ctx.stackAncestorDelta
+      ? [renderStackAncestorDeltaLine(ctx.stackAncestorDelta)]
       : []),
     "```",
     "",

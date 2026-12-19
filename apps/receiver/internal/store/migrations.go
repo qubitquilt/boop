@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 71
+const currentSchemaVersion = 72
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -1377,6 +1377,15 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 71: %w", err)
 		}
 		v = 71
+	}
+	// #1367: stack vector stamp, staleness tracking, and ancestor-delta
+	// queueing for stacked PR reviews. Additive with defaults so existing
+	// rows read as non-stacked and non-stale.
+	if v < 72 {
+		if err := applyBlock(ctx, db, 72, "migrateV72", migrateV72); err != nil {
+			return fmt.Errorf("migration 72: %w", err)
+		}
+		v = 72
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -4205,5 +4214,26 @@ func migrateV71(ctx context.Context, tx *sql.Tx) error {
 	// O(history), and it is small: only the rows that hold a slot.
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_runs_tenant_active
 		ON runs (tenant_id) WHERE status IN ('pending', 'running')`)
+	return m.migrationError()
+}
+
+// migrateV72 (#1367) adds stack-vector stamping and staleness columns
+// to runs, plus ancestor-delta metadata on pr_pending_reviews.
+//
+// Additive: every column has a default so existing rows read as
+// non-stacked and non-stale without rewriting history.
+func migrateV72(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v72")
+	m.addColumn("runs", "stack_vector", "TEXT NOT NULL DEFAULT ''")
+	m.addColumn("runs", "stack_root_key", "TEXT NOT NULL DEFAULT ''")
+	m.addColumn("runs", "stale", "BOOLEAN NOT NULL DEFAULT FALSE")
+	m.addColumn("runs", "stale_at", "TIMESTAMPTZ")
+	m.addColumn("runs", "stale_reason", "TEXT NOT NULL DEFAULT ''")
+	m.addColumn("pr_pending_reviews", "ancestor_delta_json", "TEXT NOT NULL DEFAULT ''")
+	m.addColumn("pr_pending_reviews", "reason", "TEXT NOT NULL DEFAULT ''")
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_runs_stack_root_active
+		ON runs (tenant_id, stack_root_key) WHERE status IN ('pending', 'running') AND stack_root_key <> ''`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_runs_repo_stack_vector
+		ON runs (owner, repo) WHERE stack_vector <> '' AND stale = FALSE`)
 	return m.migrationError()
 }

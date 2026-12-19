@@ -24,14 +24,16 @@ import (
 // PendingReview is the newest un-reviewed head observed while a review
 // was in flight.
 type PendingReview struct {
-	TenantID       string    `json:"tenant_id,omitempty"`
-	Owner          string    `json:"owner"`
-	Repo           string    `json:"repo"`
-	PRNumber       int       `json:"pr_number"`
-	HeadSHA        string    `json:"head_sha"`
-	BaseRef        string    `json:"base_ref"`
-	InstallationID int64     `json:"installation_id"`
-	RequestedAt    time.Time `json:"requested_at"`
+	TenantID          string    `json:"tenant_id,omitempty"`
+	Owner             string    `json:"owner"`
+	Repo              string    `json:"repo"`
+	PRNumber          int       `json:"pr_number"`
+	HeadSHA           string    `json:"head_sha"`
+	BaseRef           string    `json:"base_ref"`
+	InstallationID    int64     `json:"installation_id"`
+	RequestedAt       time.Time `json:"requested_at"`
+	AncestorDeltaJSON string    `json:"ancestor_delta_json,omitempty"`
+	Reason            string    `json:"reason,omitempty"`
 }
 
 var (
@@ -75,16 +77,19 @@ func (s *Store) UpsertPendingReview(ctx context.Context, p PendingReview) error 
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO pr_pending_reviews (
 			tenant_id, owner, repo, pr_number, head_sha, base_ref,
-			installation_id, requested_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+			installation_id, requested_at, ancestor_delta_json, reason
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 		ON CONFLICT (owner, repo, pr_number) DO UPDATE SET
-			tenant_id       = excluded.tenant_id,
-			head_sha        = excluded.head_sha,
-			base_ref        = excluded.base_ref,
-			installation_id = excluded.installation_id,
-			requested_at    = excluded.requested_at
+			tenant_id           = excluded.tenant_id,
+			head_sha            = excluded.head_sha,
+			base_ref            = excluded.base_ref,
+			installation_id     = excluded.installation_id,
+			requested_at        = excluded.requested_at,
+			ancestor_delta_json = excluded.ancestor_delta_json,
+			reason              = excluded.reason
 	`, p.TenantID, p.Owner, p.Repo, p.PRNumber, p.HeadSHA, p.BaseRef,
-		p.InstallationID, time.Now().UTC().Format(time.RFC3339Nano))
+		p.InstallationID, time.Now().UTC().Format(time.RFC3339Nano),
+		p.AncestorDeltaJSON, p.Reason)
 	if err != nil {
 		return fmt.Errorf("store: upsert pending review: %w", err)
 	}
@@ -98,12 +103,14 @@ func (s *Store) GetPendingReview(ctx context.Context, owner, repo string, prNumb
 	var requestedAt sql.NullTime
 	err := s.db.QueryRowContext(ctx, `
 		SELECT COALESCE(tenant_id, ''), owner, repo, pr_number, head_sha,
-			base_ref, installation_id, requested_at
+			base_ref, installation_id, requested_at,
+			COALESCE(ancestor_delta_json, ''), COALESCE(reason, '')
 		FROM pr_pending_reviews
 		WHERE owner = $1 AND repo = $2 AND pr_number = $3
 	`, owner, repo, prNumber).Scan(
 		&p.TenantID, &p.Owner, &p.Repo, &p.PRNumber, &p.HeadSHA,
 		&p.BaseRef, &p.InstallationID, &requestedAt,
+		&p.AncestorDeltaJSON, &p.Reason,
 	)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -128,7 +135,8 @@ func (s *Store) ListPendingReviewsForRepo(ctx context.Context, owner, repo strin
 	}
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT COALESCE(tenant_id, ''), owner, repo, pr_number, head_sha,
-			base_ref, installation_id, requested_at
+			base_ref, installation_id, requested_at,
+			COALESCE(ancestor_delta_json, ''), COALESCE(reason, '')
 		FROM pr_pending_reviews
 		WHERE owner = $1 AND repo = $2
 		ORDER BY requested_at ASC
@@ -144,6 +152,7 @@ func (s *Store) ListPendingReviewsForRepo(ctx context.Context, owner, repo strin
 		if err := rows.Scan(
 			&p.TenantID, &p.Owner, &p.Repo, &p.PRNumber, &p.HeadSHA,
 			&p.BaseRef, &p.InstallationID, &requestedAt,
+			&p.AncestorDeltaJSON, &p.Reason,
 		); err != nil {
 			return nil, fmt.Errorf("store: list pending reviews scan: %w", err)
 		}
@@ -202,7 +211,8 @@ func (s *Store) GetTenantQueueState(ctx context.Context, tenantID string) (Tenan
 			(p.owner IS NOT NULL) AS has_pending,
 			COALESCE(p.tenant_id, ''), COALESCE(p.owner, ''), COALESCE(p.repo, ''),
 			COALESCE(p.pr_number, 0), COALESCE(p.head_sha, ''), COALESCE(p.base_ref, ''),
-			COALESCE(p.installation_id, 0), p.requested_at
+			COALESCE(p.installation_id, 0), p.requested_at,
+			COALESCE(p.ancestor_delta_json, ''), COALESCE(p.reason, '')
 		FROM tenants t
 		LEFT JOIN pr_pending_reviews p ON p.tenant_id = t.id
 		CROSS JOIN (
@@ -229,6 +239,7 @@ func (s *Store) GetTenantQueueState(ctx context.Context, tenantID string) (Tenan
 			&column, &plan, &active, &hasPending,
 			&p.TenantID, &p.Owner, &p.Repo, &p.PRNumber, &p.HeadSHA,
 			&p.BaseRef, &p.InstallationID, &requestedAt,
+			&p.AncestorDeltaJSON, &p.Reason,
 		); err != nil {
 			return TenantQueueState{}, fmt.Errorf("store: tenant queue state scan: %w", err)
 		}

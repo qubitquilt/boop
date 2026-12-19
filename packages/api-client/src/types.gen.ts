@@ -2302,6 +2302,17 @@ export interface components {
             duration_ms?: number;
             error?: string;
             tenant_id?: string;
+            /** @description Canonical JSON stack vector (ordered ancestor head SHAs + root base SHA) the review was computed against (#1367). Absent for non-stacked PRs. */
+            stack_vector?: string;
+            /** @description True when an ancestor PR in stack_vector moved after this review was computed (#1367). */
+            stale?: boolean;
+            /**
+             * Format: date-time
+             * @description When the run was marked stale (#1367).
+             */
+            stale_at?: string;
+            /** @description Why the run was marked stale (#1367). */
+            stale_reason?: string;
             model: string;
             input_tokens: number;
             output_tokens: number;
@@ -3250,6 +3261,13 @@ export interface components {
             last_heartbeat_at?: string;
             parent_run_id?: string;
             superseded_by_id?: string;
+            /** @description Canonical JSON stack vector the review was computed against (#1367). Absent for non-stacked PRs. */
+            stack_vector?: string;
+            /** @description True when an ancestor PR in stack_vector moved after this review was computed (#1367). */
+            stale?: boolean;
+            /** Format: date-time */
+            stale_at?: string;
+            stale_reason?: string;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -3333,6 +3351,13 @@ export interface components {
             last_heartbeat_at?: string;
             parent_run_id?: string;
             superseded_by_id?: string;
+            /** @description Canonical JSON stack vector the review was computed against (#1367). Absent for non-stacked PRs. */
+            stack_vector?: string;
+            /** @description True when an ancestor PR in stack_vector moved after this review was computed (#1367). */
+            stale?: boolean;
+            /** Format: date-time */
+            stale_at?: string;
+            stale_reason?: string;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -3387,6 +3412,13 @@ export interface components {
             last_heartbeat_at?: string;
             parent_run_id?: string;
             superseded_by_id?: string;
+            /** @description Canonical JSON stack vector the review was computed against (#1367). Absent for non-stacked PRs. */
+            stack_vector?: string;
+            /** @description True when an ancestor PR in stack_vector moved after this review was computed (#1367). */
+            stale?: boolean;
+            /** Format: date-time */
+            stale_at?: string;
+            stale_reason?: string;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
