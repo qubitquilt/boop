@@ -715,7 +715,9 @@ async function ensureMergeBase(
 
 // --- additive cumulative stack scope (#1366) -----------------------------
 
-const STACK_SHA_RE = /^[0-9a-f]{40}$/i;
+// Exact full-length commit SHA (40-char SHA-1 or 64-char SHA-256) so fetch
+// refspec builders distinguish raw commit SHAs from short hex branch names.
+const FULL_STACK_SHA_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
 
 async function revParseCommit(
   deps: Pick<DiffScopeDeps, "execFile" | "repoDir">,
@@ -754,7 +756,7 @@ async function fetchStackRefs(
   env: NodeJS.ProcessEnv,
 ): Promise<boolean> {
   const unique = [...new Set(refs.filter(Boolean))].map((r) =>
-    STACK_SHA_RE.test(r) ? r : `+refs/heads/${r}:refs/remotes/origin/${r}`,
+    FULL_STACK_SHA_RE.test(r) ? r : `+refs/heads/${r}:refs/remotes/origin/${r}`,
   );
   if (unique.length === 0) return false;
   try {
@@ -905,7 +907,7 @@ async function resolveStackScope(
       }
     }
     if (missingRefs.length > 0) {
-      const branchRefs = missingRefs.filter((r) => !STACK_SHA_RE.test(r));
+      const branchRefs = missingRefs.filter((r) => !FULL_STACK_SHA_RE.test(r));
       if (branchRefs.length > 0) await fetchStackRefs(deps, branchRefs, env);
       const stillMissingShas: string[] = [];
       for (const rung of plan.rungs) {

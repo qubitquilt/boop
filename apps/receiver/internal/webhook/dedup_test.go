@@ -1,8 +1,11 @@
 package webhook
 
 import (
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/michaelruelas/boop-receiver/internal/store"
 )
 
 func TestDeliveryDedup_FirstSeenReturnsFalse(t *testing.T) {
@@ -144,7 +147,8 @@ func TestValidateInstallationIDString(t *testing.T) {
 }
 
 func TestValidatePreviousHeadSHA(t *testing.T) {
-	good := []string{"", "abc1234", "87bcc09abcdef0123456789abcdef0123456789a"}
+	sha256Head := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" // 64 hex
+	good := []string{"", "abc1234", "87bcc09abcdef0123456789abcdef0123456789a", sha256Head}
 	for _, in := range good {
 		if err := validatePreviousHeadSHA(in); err != nil {
 			t.Errorf("validatePreviousHeadSHA(%q) unexpected error: %v", in, err)
@@ -155,7 +159,8 @@ func TestValidatePreviousHeadSHA(t *testing.T) {
 		"not-a-sha",
 		"main",
 		"../etc/passwd",
-		"20cd521abcdef0123456789abcdef012345678900", // 42 hex
+		strings.Repeat("a", 65), // 65 hex (over SHA-256 length)
+		strings.Repeat("A", 64), // uppercase non-lowercase hex
 	}
 	for _, in := range bad {
 		if err := validatePreviousHeadSHA(in); err == nil {
@@ -168,7 +173,8 @@ func TestValidatePreviousHeadSHA(t *testing.T) {
 }
 
 func TestValidateHeadSHA(t *testing.T) {
-	good := []string{"abc1234", "87bcc09abcdef0123456789abcdef0123456789a"}
+	sha256Head := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" // 64 hex
+	good := []string{"abc1234", "87bcc09abcdef0123456789abcdef0123456789a", sha256Head}
 	for _, in := range good {
 		if err := validateHeadSHA(in); err != nil {
 			t.Errorf("validateHeadSHA(%q) unexpected error: %v", in, err)
@@ -180,11 +186,75 @@ func TestValidateHeadSHA(t *testing.T) {
 		"not-a-sha",
 		"main",
 		"../etc/passwd",
-		"20cd521abcdef0123456789abcdef012345678900", // 42 hex
+		strings.Repeat("a", 65), // 65 hex (over SHA-256 length)
+		strings.Repeat("A", 64), // uppercase non-lowercase hex
 	}
 	for _, in := range bad {
 		if err := validateHeadSHA(in); err == nil {
 			t.Errorf("validateHeadSHA(%q) accepted", in)
+		}
+	}
+}
+
+func TestBuildJobSHA256(t *testing.T) {
+	headSHA := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	prevSHA := "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+	job, err := buildJob(templateVars{
+		Owner:           "qubitquilt",
+		Repo:            "agent-effectiveness-evaluator",
+		Number:          "14",
+		SHA:             headSHA,
+		SHA7:            store.ShortSHA(headSHA),
+		BaseRef:         "main",
+		PreviousHeadSHA: prevSHA,
+		Image:           "ghcr.io/michaelruelas/boop-runner:dev",
+		ReviewNumber:    "2",
+		InstallationID:  "987654",
+		BotLogin:        "booppr[bot]",
+		JobTokenSecret:  "test-job-token-secret",
+	}, "dev-tools")
+	if err != nil {
+		t.Fatalf("buildJob with 64-char SHA-256: %v", err)
+	}
+	if len(job.Name) > 63 {
+		t.Errorf("job.Name = %q (%d chars), exceeds 63-char K8s limit", job.Name, len(job.Name))
+	}
+	wantName := reviewJobName("", "qubitquilt", "agent-effectiveness-evaluator", 14, headSHA, 0)
+	if job.Name != wantName {
+		t.Errorf("job.Name = %q, want %q", job.Name, wantName)
+	}
+	// Verify distinct 64-char SHAs with different 7-char prefixes produce distinct names.
+	otherName := reviewJobName("", "qubitquilt", "agent-effectiveness-evaluator", 14, prevSHA, 0)
+	if job.Name == otherName {
+		t.Errorf("distinct SHA-256 heads produced identical job name %q", job.Name)
+	}
+	envMap := map[string]string{}
+	for _, e := range job.Spec.Template.Spec.Containers[0].Env {
+		envMap[e.Name] = e.Value
+	}
+	if envMap["PR_HEAD_SHA"] != headSHA {
+		t.Errorf("PR_HEAD_SHA = %q, want %q", envMap["PR_HEAD_SHA"], headSHA)
+	}
+	if envMap["PR_PREVIOUS_HEAD_SHA"] != prevSHA {
+		t.Errorf("PR_PREVIOUS_HEAD_SHA = %q, want %q", envMap["PR_PREVIOUS_HEAD_SHA"], prevSHA)
+	}
+
+	// Reject 65-char and non-hex SHAs at buildJob boundary.
+	for _, badSHA := range []string{strings.Repeat("a", 65), "zzzzzzz"} {
+		if _, err := buildJob(templateVars{
+			Owner:          "qubitquilt",
+			Repo:           "agent-effectiveness-evaluator",
+			Number:         "14",
+			SHA:            badSHA,
+			SHA7:           store.ShortSHA(badSHA),
+			BaseRef:        "main",
+			Image:          "ghcr.io/michaelruelas/boop-runner:dev",
+			ReviewNumber:   "1",
+			InstallationID: "987654",
+			BotLogin:       "booppr[bot]",
+			JobTokenSecret: "test-job-token-secret",
+		}, "dev-tools"); err == nil {
+			t.Errorf("buildJob accepted invalid SHA %q", badSHA)
 		}
 	}
 }

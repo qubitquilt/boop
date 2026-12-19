@@ -214,7 +214,7 @@ async function mergeBase(
       { cwd: ctx.repoDir, timeout: 10_000 },
     );
     const sha = String(stdout ?? "").trim().split("\n")[0] ?? "";
-    return /^[0-9a-f]{7,40}$/.test(sha) ? sha : null;
+    return /^[0-9a-f]{7,64}$/.test(sha) ? sha : null;
   } catch (err) {
     deps.log?.("checkpoint", "merge-base failed; no marker", {
       err: String(err instanceof Error ? err.message : err),

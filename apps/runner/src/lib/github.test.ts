@@ -699,10 +699,14 @@ test("dropUnreferencedPathLineRefs: empty inline keys drop everything", () => {
 });
 
 test("postReview head marker contract (matches receiver regex)", () => {
-  const sha = "87bcc09abcdef0123456789abcdef0123456789";
-  const marker = `<!-- boop-head-sha: ${sha} -->`;
-  assert.match(marker, /^<!--\s*boop-head-sha:\s*[0-9a-f]{7,40}\s*-->$/);
-  assert.equal(marker.replace(/<!--\s*boop-head-sha:\s*([0-9a-f]{7,40})\s*-->/, "$1"), sha);
+  for (const sha of [
+    "87bcc09abcdef0123456789abcdef0123456789",
+    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  ]) {
+    const marker = `<!-- boop-head-sha: ${sha} -->`;
+    assert.match(marker, /^<!--\s*boop-head-sha:\s*[0-9a-f]{7,64}\s*-->$/);
+    assert.equal(marker.replace(/<!--\s*boop-head-sha:\s*([0-9a-f]{7,64})\s*-->/, "$1"), sha);
+  }
 });
 
 // --- postReview QUB-103 idempotency ------------------------------------

@@ -361,8 +361,8 @@ var priorReviewHeaderRegex = regexp.MustCompile(`(?m)^##\s+(?:🐾\s+Boop's\s+|B
 // instead of the full main..head range. Must stay in lockstep with
 // the footer emitted in apps/runner/src/index.mjs:postReview.
 //
-//	<!-- boop-head-sha: 87bcc09...full 40-char sha... -->
-var priorReviewHeadSHARegex = regexp.MustCompile(`<!--\s*boop-head-sha:\s*([0-9a-f]{7,40})\s*-->`)
+//	<!-- boop-head-sha: 87bcc09...full 40- or 64-char sha... -->
+var priorReviewHeadSHARegex = regexp.MustCompile(`<!--\s*boop-head-sha:\s*([0-9a-f]{7,64})\s*-->`)
 
 // ReviewSummaryHeader is the H2 the runner posts at the top of each
 // summary comment. n is 1-based; n <= 1 is the first review.

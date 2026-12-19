@@ -19,7 +19,7 @@ import {
 // all rejected; ordinary refs accepted unchanged.
 test("safeRefCharsRegex and safeShaRegex expose the exact patterns", () => {
   assert.equal(safeRefCharsRegex.source, "^[A-Za-z0-9._/-]+$");
-  assert.equal(safeShaRegex.source, "^[0-9a-f]{7,40}$");
+  assert.equal(safeShaRegex.source, "^[0-9a-f]{7,64}$");
 });
 
 test("assertSafeRef accepts ordinary refs", () => {
@@ -69,6 +69,7 @@ test("assertSafeSha accepts git SHAs only", () => {
     "abc1234",
     "87bcc09abcdef0123456789abcdef0123456789a",
     "0123456789abcdef0123456789abcdef01234567",
+    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
   ]) {
     assert.equal(assertSafeSha("sha", sha), sha);
   }
@@ -77,9 +78,11 @@ test("assertSafeSha accepts git SHAs only", () => {
 test("assertSafeSha rejects non-SHA input", () => {
   for (const sha of [
     "",
+    "abc123",
     "not-a-sha",
     "ZZZ1234",
-    "20cd521abcdef0123456789abcdef012345678900",
+    "a".repeat(65),
+    "A".repeat(64),
     "../etc/passwd",
     "main",
   ]) {

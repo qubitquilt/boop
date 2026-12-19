@@ -12,6 +12,7 @@ import {
   renderNarrativeBlock,
   buildAuthorPrompt,
   buildAmendPrompt,
+  shaGuard,
   NARRATIVE_FILENAME,
 } from "./pr_narrative.ts";
 import { untrustedDelimiters } from "./prompt_parts.ts";
@@ -225,4 +226,12 @@ test("renderNarrativeBlock: empty string without a narrative, sha prefix with on
   );
   assert.ok(block.includes(SHA_A.slice(0, 12)));
   assert.ok(block.includes("## Intent"));
+});
+
+test("shaGuard accepts 64-char SHA-256 PR_HEAD_SHA and rejects 65-char / non-hex (#1448)", () => {
+  const sha256 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+  assert.equal(shaGuard(sha256), sha256);
+  for (const bad of ["a".repeat(65), "not-a-sha", "A".repeat(64), ""]) {
+    assert.throws(() => shaGuard(bad), /unsafe PR_HEAD_SHA/);
+  }
 });

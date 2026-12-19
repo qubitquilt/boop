@@ -81,6 +81,17 @@ func TestExtractPriorReviewSHA(t *testing.T) {
 	if got := extractPriorReviewSHA(body); got != fullSHA {
 		t.Errorf("full-SHA extract = %q, want %q", got, fullSHA)
 	}
+	// Full 64-char SHA-256 (SHA-256 git repositories, #1448).
+	const sha256Full = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	bodySHA256 := ReviewSummaryHeader(2) + "\n\nbody\n\n" +
+		"<!-- boop-head-sha: " + sha256Full + " -->"
+	if got := extractPriorReviewSHA(bodySHA256); got != sha256Full {
+		t.Errorf("SHA-256 extract = %q, want %q", got, sha256Full)
+	}
+	// 65-char SHA must be rejected.
+	if got := extractPriorReviewSHA("## Boop review\n\n<!-- boop-head-sha: " + sha256Full + "a -->"); got != "" {
+		t.Errorf("65-char marker extract = %q, want empty", got)
+	}
 	// Short (7-char) SHA still extracts — older clients may emit this.
 	bodyShort := "## 🐾 Boop's review\n\nbody\n<!-- boop-head-sha: 87bcc09 -->"
 	if got := extractPriorReviewSHA(bodyShort); got != "87bcc09" {

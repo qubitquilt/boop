@@ -23,7 +23,7 @@ export async function fetchCurrentPRHead(
     });
     const head = (res as { data?: { head?: { sha?: unknown } } })?.data?.head;
     const sha = typeof head?.sha === "string" ? head.sha : "";
-    return /^[0-9a-f]{7,40}$/.test(sha) ? sha : null;
+    return /^[0-9a-f]{7,64}$/.test(sha) ? sha : null;
   } catch (err) {
     deps.log?.("github", "current head fetch failed", {
       err: String(err instanceof Error ? err.message : err),
