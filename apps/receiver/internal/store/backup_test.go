@@ -207,6 +207,11 @@ func TestBackupPgDumpDSNStripsTimeZoneAndPinsPGTZ(t *testing.T) {
 			wantDSN: "postgres://boop:boop@localhost:1/boop?sslmode=disable",
 		},
 		{
+			name:    "uri with trailing ampersand drops empty query segment",
+			input:   "postgres://boop:boop@localhost:1/boop?sslmode=disable&",
+			wantDSN: "postgres://boop:boop@localhost:1/boop?sslmode=disable",
+		},
+		{
 			name:    "uri already carrying TimeZone=UTC",
 			input:   "postgres://boop:boop@localhost:1/boop?sslmode=disable&TimeZone=UTC",
 			wantDSN: "postgres://boop:boop@localhost:1/boop?sslmode=disable",
@@ -352,5 +357,39 @@ exit 127`)
 	}
 	if len(entries) != 0 {
 		t.Errorf("dir entries = %d, want 0 (a failed dump writes nothing)", len(entries))
+	}
+}
+
+func TestBackupFakePgDumpCleansUpPartialTempFileOnFailure(t *testing.T) {
+	dsn := "postgres://boop:boop@localhost:1/boop?sslmode=disable"
+	bin := t.TempDir()
+	// Simulate a mid-dump failure: pg_dump writes partial output to
+	// --file ($3) and exits non-zero. Backup must remove the temp
+	// file and leave neither a .dump nor a .tmp artifact behind.
+	putFakePgDump(t, bin, `printf 'partial-bytes' > "$3"
+echo 'pg_dump: error: connection lost mid-copy' >&2
+exit 1`)
+
+	s := newBackupTestStore(t, dsn)
+	dir := t.TempDir()
+
+	_, err := s.Backup(context.Background(), dir, 5)
+	if err == nil {
+		t.Fatal("backup: expected mid-dump failure to return an error")
+	}
+	if !strings.Contains(err.Error(), "connection lost mid-copy") {
+		t.Errorf("err = %v, want stderr folded in", err)
+	}
+
+	entries, readErr := os.ReadDir(dir)
+	if readErr != nil {
+		t.Fatalf("read dir: %v", readErr)
+	}
+	if len(entries) != 0 {
+		names := make([]string, 0, len(entries))
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		t.Errorf("dir entries = %v, want empty (no partial .dump or .tmp left behind)", names)
 	}
 }

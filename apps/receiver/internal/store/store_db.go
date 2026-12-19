@@ -182,41 +182,58 @@ func splitConninfoTokens(dsn string) []conninfoToken {
 	return tokens
 }
 
+// pgxTimeZoneParam is the pgx runtime parameter Store.Open appends so
+// timestamptz scans match RFC3339. pgxOnlyDSNParams is the single
+// source of truth for pgx-only runtime parameters that pgDumpDSN
+// strips before invoking libpq's pg_dump.
+const pgxTimeZoneParam = "TimeZone"
+
+var pgxOnlyDSNParams = []string{pgxTimeZoneParam}
+
+func isPgxOnlyDSNParam(key string) bool {
+	for _, p := range pgxOnlyDSNParams {
+		if strings.EqualFold(key, p) {
+			return true
+		}
+	}
+	return false
+}
+
 // withTimeZoneUTC appends TimeZone=UTC to dsn for pgx when no
 // timezone parameter is already present, supporting both URI and
 // keyword/value DSNs.
 func withTimeZoneUTC(dsn string) string {
+	param := pgxTimeZoneParam + "=UTC"
 	if isPostgresURI(dsn) {
 		prefix, query, suffix, hasQuery := splitURIQuery(dsn)
 		if hasQuery {
 			for _, seg := range strings.Split(query, "&") {
-				if seg != "" && strings.EqualFold(uriQueryKey(seg), "timezone") {
+				if seg != "" && strings.EqualFold(uriQueryKey(seg), pgxTimeZoneParam) {
 					return dsn
 				}
 			}
 			if query == "" {
-				return prefix + "?TimeZone=UTC" + suffix
+				return prefix + "?" + param + suffix
 			}
-			return prefix + "?" + query + "&TimeZone=UTC" + suffix
+			return prefix + "?" + query + "&" + param + suffix
 		}
-		return prefix + "?TimeZone=UTC" + suffix
+		return prefix + "?" + param + suffix
 	}
 	for _, tok := range splitConninfoTokens(dsn) {
-		if strings.EqualFold(tok.key, "timezone") {
+		if strings.EqualFold(tok.key, pgxTimeZoneParam) {
 			return dsn
 		}
 	}
 	trimmed := strings.TrimRight(dsn, " \t\n\r\v\f")
 	if trimmed == "" {
-		return "TimeZone=UTC"
+		return param
 	}
-	return trimmed + " TimeZone=UTC"
+	return trimmed + " " + param
 }
 
-// pgDumpDSN returns a libpq-compatible DSN derived from dsn with any
-// TimeZone/timezone parameter removed. Store.Open appends TimeZone=UTC
-// for pgx, but libpq/pg_dump rejects TimeZone as an invalid URI query
-// parameter or connection option.
+// pgDumpDSN strips the pgx-only runtime parameters listed in
+// pgxOnlyDSNParams (notably TimeZone, which withTimeZoneUTC appends
+// for pgx) from dsn before handing it to libpq's pg_dump.
 func pgDumpDSN(dsn string) string {
 	if isPostgresURI(dsn) {
 		prefix, query, suffix, hasQuery := splitURIQuery(dsn)
@@ -229,7 +246,7 @@ func pgDumpDSN(dsn string) string {
 			if seg == "" {
 				continue
 			}
-			if strings.EqualFold(uriQueryKey(seg), "timezone") {
+			if isPgxOnlyDSNParam(uriQueryKey(seg)) {
 				continue
 			}
 			kept = append(kept, seg)
@@ -242,7 +259,7 @@ func pgDumpDSN(dsn string) string {
 	tokens := splitConninfoTokens(dsn)
 	kept := make([]string, 0, len(tokens))
 	for _, tok := range tokens {
-		if strings.EqualFold(tok.key, "timezone") {
+		if isPgxOnlyDSNParam(tok.key) {
 			continue
 		}
 		kept = append(kept, tok.raw)

@@ -69,15 +69,22 @@ func (s *Store) Backup(ctx context.Context, dir string, keep int) (BackupResult,
 	dest := filepath.Join(dir, filename)
 
 	start := time.Now()
-	// pg_dump overwrites an existing destination, so no
-	// stale-file removal is needed (the old VACUUM INTO
-	// required it). Strip pgx's TimeZone parameter before
-	// handing the DSN to pg_dump (libpq rejects TimeZone) and
-	// pin UTC via PGTZ on the child environment.
-	cmd := exec.CommandContext(ctx, "pg_dump", "--format=custom", "--file", dest, pgDumpDSN(s.dsn))
+	// Write into a sibling temp file and rename on success so a
+	// failed or killed pg_dump never leaves a truncated
+	// boop-YYYY-MM-DD.dump behind or clobbers an earlier valid
+	// snapshot for the same day. Strip pgx's TimeZone parameter
+	// before handing the DSN to pg_dump (libpq rejects TimeZone)
+	// and pin UTC via PGTZ on the child environment.
+	tmp := dest + ".tmp"
+	cmd := exec.CommandContext(ctx, "pg_dump", "--format=custom", "--file", tmp, pgDumpDSN(s.dsn))
 	cmd.Env = append(os.Environ(), "PGTZ=UTC")
 	if out, err := cmd.CombinedOutput(); err != nil {
+		_ = os.Remove(tmp)
 		return res, fmt.Errorf("store: pg_dump: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	if err := os.Rename(tmp, dest); err != nil {
+		_ = os.Remove(tmp)
+		return res, fmt.Errorf("store: backup rename: %w", err)
 	}
 	res.Path = dest
 	res.DurationMS = time.Since(start).Milliseconds()
