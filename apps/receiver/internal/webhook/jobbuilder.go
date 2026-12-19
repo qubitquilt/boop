@@ -27,7 +27,7 @@ import (
 // boundary also keeps the Job name and labels clean.
 var baseRefRegex = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
 
-var hexSHAFullRegex = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
+var hexSHAFullRegex = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
 
 const (
 	// Volume and mount names. Kept short and stable so a kubectl
@@ -234,9 +234,10 @@ func validateInstallationIDString(s string) error {
 	return nil
 }
 
-// validatePreviousHeadSHA accepts a hex SHA (7-40 chars) or the empty
-// string (no prior review marker). Other shapes are rejected so the
-// annotation is always either absent, empty, or a real SHA.
+// validatePreviousHeadSHA accepts a hex SHA (7-64 chars, covering
+// SHA-1 and SHA-256) or the empty string (no prior review marker).
+// Other shapes are rejected so the annotation is always either absent,
+// empty, or a real SHA.
 func validatePreviousHeadSHA(s string) error {
 	if s == "" {
 		return nil
@@ -247,10 +248,10 @@ func validatePreviousHeadSHA(s string) error {
 	return nil
 }
 
-// validateHeadSHA accepts a hex SHA (7-40 chars). Unlike the
-// previous-head SHA, the head SHA is mandatory; an empty string is
-// rejected so a future caller that mishandles a string field does
-// not get a silent green light.
+// validateHeadSHA accepts a hex SHA (7-64 chars, covering SHA-1 and
+// SHA-256). Unlike the previous-head SHA, the head SHA is mandatory;
+// an empty string is rejected so a future caller that mishandles a
+// string field does not get a silent green light.
 func validateHeadSHA(s string) error {
 	if s == "" {
 		return fmt.Errorf("head SHA is empty")

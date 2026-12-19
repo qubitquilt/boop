@@ -47,7 +47,7 @@ export type StackOwnershipResult = {
   selfCheckMismatches: SelfCheckMismatch[];
 };
 
-const BLAME_HEADER_RE = /^([0-9a-f]{40}) \d+ (\d+)(?: \d+)?$/;
+const BLAME_HEADER_RE = /^([0-9a-f]{40}|[0-9a-f]{64}) \d+ (\d+)(?: \d+)?$/;
 
 /**
  * parseBlameLinePorcelain parses `git blame --line-porcelain` output into
@@ -226,7 +226,7 @@ async function readMemberCommits(
     return String(res?.stdout ?? "")
       .split("\n")
       .map((s) => s.trim())
-      .filter((s) => /^[0-9a-f]{40}$/i.test(s));
+      .filter((s) => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(s));
   } catch {
     return [];
   }

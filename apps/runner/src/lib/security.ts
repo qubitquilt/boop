@@ -23,10 +23,10 @@ import type { Ctx, FsLike } from "../types.ts";
 // everything else.
 export const safeRefCharsRegex = /^[A-Za-z0-9._/-]+$/;
 
-// Hex SHA, 7 to 40 chars. Mirrors the receiver's validatePreviousHeadSHA
-// so a SHA in the 8-39 char range (legal git short SHAs) does not pass
-// the receiver and fail the runner.
-export const safeShaRegex = /^[0-9a-f]{7,40}$/;
+// Hex SHA, 7 to 64 chars (covering SHA-1 and SHA-256). Mirrors the
+// receiver's validatePreviousHeadSHA so a SHA in the 8-63 char range
+// (legal git short SHAs) does not pass the receiver and fail the runner.
+export const safeShaRegex = /^[0-9a-f]{7,64}$/;
 
 // assertSafeRef returns the ref unchanged if it matches the safe
 // character set and is at least one character long, otherwise it

@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-var stackVectorSHARe = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
+var stackVectorSHARe = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
 
 // StackVectorRung is one ancestor pull request in a review's stack vector,
 // ordered bottom-to-top (index 0 targets the repository's default branch).

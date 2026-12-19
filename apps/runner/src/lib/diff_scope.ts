@@ -715,7 +715,7 @@ async function ensureMergeBase(
 
 // --- additive cumulative stack scope (#1366) -----------------------------
 
-const STACK_SHA_RE = /^[0-9a-f]{40}$/i;
+const STACK_SHA_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
 
 async function revParseCommit(
   deps: Pick<DiffScopeDeps, "execFile" | "repoDir">,

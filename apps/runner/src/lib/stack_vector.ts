@@ -15,7 +15,7 @@
 import { remainingBudgetMs } from "./budget.ts";
 import type { Ctx, Deps, OctokitLike, State } from "../types.ts";
 
-const HEX_SHA_RE = /^[0-9a-f]{7,40}$/;
+const HEX_SHA_RE = /^[0-9a-f]{7,64}$/;
 
 /** Minimum remaining wall-clock budget (ms) required to attempt the single retry. */
 export const STACK_VECTOR_RETRY_MIN_BUDGET_MS = 5_000;

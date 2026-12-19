@@ -352,7 +352,7 @@ async function resolveBranchOrCommit(
   return revParseCommit(deps, `refs/remotes/origin/${ref}`, env);
 }
 
-const SHA_RE = /^[0-9a-f]{40}$/i;
+const SHA_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
 
 function toFetchRefspec(ref: string): string {
   if (SHA_RE.test(ref)) return ref;
