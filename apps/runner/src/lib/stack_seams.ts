@@ -352,10 +352,12 @@ async function resolveBranchOrCommit(
   return revParseCommit(deps, `refs/remotes/origin/${ref}`, env);
 }
 
-const SHA_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
+// Exact full-length commit SHA (40-char SHA-1 or 64-char SHA-256) so
+// toFetchRefspec never mistakes a short hex branch name for a raw commit SHA.
+const FULL_SHA_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
 
 function toFetchRefspec(ref: string): string {
-  if (SHA_RE.test(ref)) return ref;
+  if (FULL_SHA_RE.test(ref)) return ref;
   return `+refs/heads/${ref}:refs/remotes/origin/${ref}`;
 }
 
@@ -516,7 +518,7 @@ export async function resolveStackSeams(
       // Try branch refspecs first (works on every git remote, even when
       // uploadpack.allowAnySHA1InWant is disabled), then fall back to raw SHAs
       // if any head_sha is still missing (e.g. force-pushed/detached commit).
-      const branchRefs = missingRefs.filter((r) => !SHA_RE.test(r));
+      const branchRefs = missingRefs.filter((r) => !FULL_SHA_RE.test(r));
       if (branchRefs.length > 0) {
         await fetchOriginRefs(deps, branchRefs, env);
       }

@@ -47,6 +47,8 @@ export type StackOwnershipResult = {
   selfCheckMismatches: SelfCheckMismatch[];
 };
 
+// `git blame --line-porcelain` always emits a full 40-char (SHA-1) or 64-char
+// (SHA-256) object ID on each hunk header line.
 const BLAME_HEADER_RE = /^([0-9a-f]{40}|[0-9a-f]{64}) \d+ (\d+)(?: \d+)?$/;
 
 /**

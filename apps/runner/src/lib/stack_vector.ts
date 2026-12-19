@@ -15,6 +15,8 @@
 import { remainingBudgetMs } from "./budget.ts";
 import type { Ctx, Deps, OctokitLike, State } from "../types.ts";
 
+// Lowercase hex SHA, 7 to 64 chars (short SHAs plus full 40-char SHA-1 and
+// 64-char SHA-256). Mirrors safeShaRegex and receiver stackVectorSHARe.
 const HEX_SHA_RE = /^[0-9a-f]{7,64}$/;
 
 /** Minimum remaining wall-clock budget (ms) required to attempt the single retry. */

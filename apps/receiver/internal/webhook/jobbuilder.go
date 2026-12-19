@@ -27,7 +27,10 @@ import (
 // boundary also keeps the Job name and labels clean.
 var baseRefRegex = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
 
-var hexSHAFullRegex = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
+// hexSHARegex validates lowercase hex commit SHAs of 7 to 64 characters
+// (covering abbreviated SHAs plus full 40-char SHA-1 and 64-char SHA-256
+// object IDs). Short SHAs are accepted by design; mirrors runner safeShaRegex.
+var hexSHARegex = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
 
 const (
 	// Volume and mount names. Kept short and stable so a kubectl
@@ -242,7 +245,7 @@ func validatePreviousHeadSHA(s string) error {
 	if s == "" {
 		return nil
 	}
-	if !hexSHAFullRegex.MatchString(s) {
+	if !hexSHARegex.MatchString(s) {
 		return fmt.Errorf("previous head SHA is not a valid hex SHA: %q", s)
 	}
 	return nil
@@ -256,7 +259,7 @@ func validateHeadSHA(s string) error {
 	if s == "" {
 		return fmt.Errorf("head SHA is empty")
 	}
-	if !hexSHAFullRegex.MatchString(s) {
+	if !hexSHARegex.MatchString(s) {
 		return fmt.Errorf("head SHA is not a valid hex SHA: %q", s)
 	}
 	return nil
