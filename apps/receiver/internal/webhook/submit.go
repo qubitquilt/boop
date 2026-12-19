@@ -1150,8 +1150,17 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 		// budget slot. It also reads as what it is: a review
 		// waiting for an event, which is the admin console's
 		// "parked" section.
-		h.parkPendingRunIfPending(ctx, intent.JobName(),
+		// The park write gets its own short budget instead of the
+		// caller's: the caller's is normally already spent, and a
+		// park that failed on a spent context leaves the run row
+		// PENDING. In the isolated mode a PENDING row IS the
+		// tenant's budget slot, and nothing else releases it - the
+		// orphan pass only marks running rows - so a spent park
+		// would hold the tenant's only slot for ever.
+		parkCtx, cancelPark := context.WithTimeout(context.WithoutCancel(ctx), queueParkTimeout)
+		h.parkPendingRunIfPending(parkCtx, intent.JobName(),
 			"the Job could not be created; waiting for the delivery to be retried")
+		cancelPark()
 		h.logger.Error("create job", "delivery", intent.DeliveryID, "job", intent.JobName(), "err", err)
 		return res, fmt.Errorf("create job: %w", err)
 	}
