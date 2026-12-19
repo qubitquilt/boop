@@ -147,12 +147,144 @@ func tenantLockKey(tenantID string) int64 {
 // failed after the commit turned a committed reservation into a
 // caller-visible error: the row was written, and the caller saw a
 // failure. The call reports whether the reservation was admitted.
+// ReserveDenyReason explains why a run reservation was not admitted.
+type ReserveDenyReason string
+
+const (
+	ReserveDenyNone   ReserveDenyReason = ""
+	ReserveDenyBudget ReserveDenyReason = "budget"
+	ReserveDenyStack  ReserveDenyReason = "stack"
+)
+
+// stackLockKey is the advisory lock key for a tenantless stack's
+// serialization check.
+func stackLockKey(stackRootKey string) int64 {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte("stack:" + stackRootKey))
+	return int64(h.Sum64())
+}
+
 func (s *Store) ReserveRunWithinBudget(ctx context.Context, r Run) (bool, error) {
+	admitted, _, err := s.ReserveRunWithinBudgetWithReason(ctx, r)
+	return admitted, err
+}
+
+// ReserveRunWithinBudgetWithReason is ReserveRunWithinBudget with the
+// denial reason surfaced so callers can distinguish tenant concurrency
+// budget contention from same-stack serialization (#1367).
+func (s *Store) ReserveRunWithinBudgetWithReason(ctx context.Context, r Run) (bool, ReserveDenyReason, error) {
 	if s == nil {
-		return false, errors.New("store: reserve run: nil store")
+		return false, ReserveDenyNone, errors.New("store: reserve run: nil store")
 	}
 	if r.ID == "" {
-		return false, errors.New("store: reserve run: empty id")
+		return false, ReserveDenyNone, errors.New("store: reserve run: empty id")
+	}
+	now := time.Now().UTC()
+	if r.CreatedAt.IsZero() {
+		r.CreatedAt = now
+	}
+	if r.StartedAt.IsZero() && r.EnqueuedAt == nil {
+		createdAt := r.CreatedAt
+		r.EnqueuedAt = &createdAt
+	}
+	r.UpdatedAt = now
+	if err := normalizeAnchor(&r); err != nil {
+		return false, ReserveDenyNone, err
+	}
+	normalizeStackRootKey(&r)
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, ReserveDenyNone, fmt.Errorf("store: begin reserve run tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	if r.TenantID != "" {
+		// The lock is held to the end of the transaction, so the
+		// count below and the insert after it see one another.
+		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, tenantLockKey(r.TenantID)); err != nil {
+			return false, ReserveDenyNone, fmt.Errorf("store: reserve run: lock tenant: %w", err)
+		}
+		budget, err := s.maxConcurrentReviewsTx(ctx, tx, r.TenantID)
+		if err != nil {
+			return false, ReserveDenyNone, err
+		}
+		if budget != BudgetUnlimited {
+			var active int
+			if err := tx.QueryRowContext(ctx, `
+				SELECT COUNT(*) FROM runs
+				WHERE tenant_id = $1
+				  AND status IN ($2, $3)
+				  AND id <> $4
+			`, r.TenantID, string(StatusPending), string(StatusRunning), r.ID).Scan(&active); err != nil {
+				return false, ReserveDenyNone, fmt.Errorf("store: reserve run: count active: %w", err)
+			}
+			if active >= budget {
+				return false, ReserveDenyBudget, nil
+			}
+		}
+		if r.StackRootKey != "" {
+			var stackActive int
+			if err := tx.QueryRowContext(ctx, `
+				SELECT COUNT(*) FROM runs
+				WHERE tenant_id = $1
+				  AND stack_root_key = $2
+				  AND status IN ($3, $4)
+				  AND id <> $5
+			`, r.TenantID, r.StackRootKey, string(StatusPending), string(StatusRunning), r.ID).Scan(&stackActive); err != nil {
+				return false, ReserveDenyNone, fmt.Errorf("store: reserve run: count active stack: %w", err)
+			}
+			if stackActive > 0 {
+				return false, ReserveDenyStack, nil
+			}
+		}
+	} else if r.StackRootKey != "" {
+		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, stackLockKey(r.StackRootKey)); err != nil {
+			return false, ReserveDenyNone, fmt.Errorf("store: reserve run: lock stack: %w", err)
+		}
+		var stackActive int
+		if err := tx.QueryRowContext(ctx, `
+			SELECT COUNT(*) FROM runs
+			WHERE stack_root_key = $1
+			  AND status IN ($2, $3)
+			  AND id <> $4
+		`, r.StackRootKey, string(StatusPending), string(StatusRunning), r.ID).Scan(&stackActive); err != nil {
+			return false, ReserveDenyNone, fmt.Errorf("store: reserve run: count active stack: %w", err)
+		}
+		if stackActive > 0 {
+			return false, ReserveDenyStack, nil
+		}
+	}
+
+	if r.TenantID != "" {
+		if err := ensurePR(ctx, tx, r.TenantID, r.Owner, r.Repo, r.PRNumber); err != nil {
+			return false, ReserveDenyNone, err
+		}
+	}
+
+	if err := upsertRunTx(ctx, tx, r); err != nil {
+		return false, ReserveDenyNone, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, ReserveDenyNone, fmt.Errorf("store: commit reserve run tx: %w", err)
+	}
+	return true, ReserveDenyNone, nil
+}
+
+// ReserveRunForStack serializes same-stack submissions in legacy (shared)
+// mode without applying the per-tenant concurrency budget (#1367).
+// Non-stacked runs (empty StackRootKey) are written directly like UpsertRun.
+func (s *Store) ReserveRunForStack(ctx context.Context, r Run) (bool, error) {
+	if s == nil {
+		return false, errors.New("store: reserve run for stack: nil store")
+	}
+	if r.ID == "" {
+		return false, errors.New("store: reserve run for stack: empty id")
+	}
+	normalizeStackRootKey(&r)
+	if r.StackRootKey == "" {
+		_, err := s.UpsertRun(ctx, r)
+		return err == nil, err
 	}
 	now := time.Now().UTC()
 	if r.CreatedAt.IsZero() {
@@ -169,34 +301,40 @@ func (s *Store) ReserveRunWithinBudget(ctx context.Context, r Run) (bool, error)
 
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return false, fmt.Errorf("store: begin reserve run tx: %w", err)
+		return false, fmt.Errorf("store: begin reserve stack tx: %w", err)
 	}
 	defer tx.Rollback()
 
+	lockKey := stackLockKey(r.StackRootKey)
 	if r.TenantID != "" {
-		// The lock is held to the end of the transaction, so the
-		// count below and the insert after it see one another.
-		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, tenantLockKey(r.TenantID)); err != nil {
-			return false, fmt.Errorf("store: reserve run: lock tenant: %w", err)
-		}
-		budget, err := s.maxConcurrentReviewsTx(ctx, tx, r.TenantID)
-		if err != nil {
-			return false, err
-		}
-		if budget != BudgetUnlimited {
-			var active int
-			if err := tx.QueryRowContext(ctx, `
-				SELECT COUNT(*) FROM runs
-				WHERE tenant_id = $1
-				  AND status IN ($2, $3)
-				  AND id <> $4
-			`, r.TenantID, string(StatusPending), string(StatusRunning), r.ID).Scan(&active); err != nil {
-				return false, fmt.Errorf("store: reserve run: count active: %w", err)
-			}
-			if active >= budget {
-				return false, nil
-			}
-		}
+		lockKey = tenantLockKey(r.TenantID)
+	}
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, lockKey); err != nil {
+		return false, fmt.Errorf("store: reserve stack: lock: %w", err)
+	}
+
+	var stackActive int
+	if r.TenantID != "" {
+		err = tx.QueryRowContext(ctx, `
+			SELECT COUNT(*) FROM runs
+			WHERE tenant_id = $1
+			  AND stack_root_key = $2
+			  AND status IN ($3, $4)
+			  AND id <> $5
+		`, r.TenantID, r.StackRootKey, string(StatusPending), string(StatusRunning), r.ID).Scan(&stackActive)
+	} else {
+		err = tx.QueryRowContext(ctx, `
+			SELECT COUNT(*) FROM runs
+			WHERE stack_root_key = $1
+			  AND status IN ($2, $3)
+			  AND id <> $4
+		`, r.StackRootKey, string(StatusPending), string(StatusRunning), r.ID).Scan(&stackActive)
+	}
+	if err != nil {
+		return false, fmt.Errorf("store: reserve stack: count active: %w", err)
+	}
+	if stackActive > 0 {
+		return false, nil
 	}
 
 	if r.TenantID != "" {
@@ -204,12 +342,11 @@ func (s *Store) ReserveRunWithinBudget(ctx context.Context, r Run) (bool, error)
 			return false, err
 		}
 	}
-
 	if err := upsertRunTx(ctx, tx, r); err != nil {
 		return false, err
 	}
 	if err := tx.Commit(); err != nil {
-		return false, fmt.Errorf("store: commit reserve run tx: %w", err)
+		return false, fmt.Errorf("store: commit reserve stack tx: %w", err)
 	}
 	return true, nil
 }

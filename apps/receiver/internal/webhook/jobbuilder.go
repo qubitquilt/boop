@@ -1531,6 +1531,21 @@ func reviewJobEnvVars(v templateVars, jobToken string) []corev1.EnvVar {
 			Value: v.StackPlanJSON,
 		})
 	}
+	// #1367: deterministic stack vector (ordered ancestor head SHAs + root
+	// base SHA) and optional ancestor-delta context for stale-descendant
+	// follow-up reviews. Omitted entirely for non-stacked PRs.
+	if v.StackVectorJSON != "" {
+		env = append(env, corev1.EnvVar{
+			Name:  "BOOP_STACK_VECTOR_JSON",
+			Value: v.StackVectorJSON,
+		})
+	}
+	if v.StackAncestorDeltaJSON != "" {
+		env = append(env, corev1.EnvVar{
+			Name:  "BOOP_STACK_ANCESTOR_DELTA_JSON",
+			Value: v.StackAncestorDeltaJSON,
+		})
+	}
 	// BOOP-30: per-tenant config inline. Each env var
 	// carries the JSON document verbatim; the runner parses
 	// via json_loads and falls back to its built-in

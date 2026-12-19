@@ -1,6 +1,7 @@
 import type { ProviderPreferences } from "../types.ts";
 import { parseFeatureFlags } from "./flags.ts";
 import { parseStackPlan } from "./stack_plan.ts";
+import { parseStackAncestorDelta, parseStackVector } from "./stack_vector.ts";
 import { isReviewDepth } from "./review_depth.ts";
 
 // Path constants, defaults, and `loadConfig` for the runner.
@@ -330,6 +331,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   prBody?: string;
   // #1364: parsed BOOP_STACK_PLAN_JSON (null for default-branch or non-stack PRs).
   stackPlan: import("./stack_plan.ts").StackPlan | null;
+  // #1367: parsed BOOP_STACK_VECTOR_JSON (null for non-stacked PRs).
+  stackVector: import("./stack_vector.ts").StackVector | null;
+  // #1367: parsed BOOP_STACK_ANCESTOR_DELTA_JSON (null unless ancestor-triggered).
+  stackAncestorDelta: import("./stack_vector.ts").StackAncestorDelta | null;
   repoDir: string;
   configSrc: string;
   githubTokenPath: string;
@@ -558,6 +563,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
     prBody: capUtf8Bytes(env.PR_BODY, MAX_PR_BODY_BYTES),
     // #1364: stacked-PR chain and bottom PR intent, parsed once at config load.
     stackPlan: parseStackPlan(env.BOOP_STACK_PLAN_JSON),
+    // #1367: deterministic stack vector and optional ancestor-delta context.
+    stackVector: parseStackVector(env.BOOP_STACK_VECTOR_JSON),
+    stackAncestorDelta: parseStackAncestorDelta(env.BOOP_STACK_ANCESTOR_DELTA_JSON),
     // Local-run override (Option A): the clone mount and the
     // config mount are /work/repo and
     // /home/runner/.config/runner in production; the env

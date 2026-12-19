@@ -350,6 +350,7 @@ func (s *Store) PriorFindingsForPR(
 		  AND f.posted = 1
 		  AND (f.kind IS NULL OR f.kind <> 'non-issue')
 		  AND r.id != $4
+		  AND r.stale = FALSE
 		ORDER BY r.started_at DESC, f.severity ASC
 	`, owner, repo, prNumber, excludeRunID)
 	if err != nil {

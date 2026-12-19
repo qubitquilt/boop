@@ -739,6 +739,14 @@ type AdminRun struct {
 	Repo         string  `json:"repo"`
 	ReviewNumber int     `json:"review_number"`
 
+	// StackVector Canonical JSON stack vector the review was computed against (#1367). Absent for non-stacked PRs.
+	StackVector *string `json:"stack_vector,omitempty"`
+
+	// Stale True when an ancestor PR in stack_vector moved after this review was computed (#1367).
+	Stale       *bool      `json:"stale,omitempty"`
+	StaleAt     *time.Time `json:"stale_at,omitempty"`
+	StaleReason *string    `json:"stale_reason,omitempty"`
+
 	// StartedAt Absent while the run is queued.
 	StartedAt      *time.Time `json:"started_at,omitempty"`
 	Status         RunStatus  `json:"status"`
@@ -797,6 +805,14 @@ type AdminRunRow struct {
 	Reason       *string `json:"reason,omitempty"`
 	Repo         string  `json:"repo"`
 	ReviewNumber int     `json:"review_number"`
+
+	// StackVector Canonical JSON stack vector the review was computed against (#1367). Absent for non-stacked PRs.
+	StackVector *string `json:"stack_vector,omitempty"`
+
+	// Stale True when an ancestor PR in stack_vector moved after this review was computed (#1367).
+	Stale       *bool      `json:"stale,omitempty"`
+	StaleAt     *time.Time `json:"stale_at,omitempty"`
+	StaleReason *string    `json:"stale_reason,omitempty"`
 
 	// StartedAt Absent while the run is queued.
 	StartedAt      *time.Time `json:"started_at,omitempty"`
@@ -876,8 +892,16 @@ type AdminRunWithDiagnostics struct {
 	Repo         string  `json:"repo"`
 	ReviewNumber int     `json:"review_number"`
 
+	// StackVector Canonical JSON stack vector the review was computed against (#1367). Absent for non-stacked PRs.
+	StackVector *string `json:"stack_vector,omitempty"`
+
 	// Stages Receiver-stamped stage rows, ordered by started_at. meta is an opaque JSON string.
 	Stages []RunStage `json:"stages"`
+
+	// Stale True when an ancestor PR in stack_vector moved after this review was computed (#1367).
+	Stale       *bool      `json:"stale,omitempty"`
+	StaleAt     *time.Time `json:"stale_at,omitempty"`
+	StaleReason *string    `json:"stale_reason,omitempty"`
 
 	// StartedAt Absent while the run is queued.
 	StartedAt *time.Time `json:"started_at,omitempty"`
@@ -2474,8 +2498,20 @@ type TenantRun struct {
 	Repo         string  `json:"repo"`
 	ReviewNumber int     `json:"review_number"`
 
+	// StackVector Canonical JSON stack vector (ordered ancestor head SHAs + root base SHA) the review was computed against (#1367). Absent for non-stacked PRs.
+	StackVector *string `json:"stack_vector,omitempty"`
+
 	// Stages BOOP-375: the run's stages. The tenant console draws the same stage list the admin console does, so the two match. The member-facing shape, not the store's row: the persistence `meta` blob does not belong on this surface.
 	Stages *[]TenantRunStage `json:"stages,omitempty"`
+
+	// Stale True when an ancestor PR in stack_vector moved after this review was computed (#1367).
+	Stale *bool `json:"stale,omitempty"`
+
+	// StaleAt When the run was marked stale (#1367).
+	StaleAt *time.Time `json:"stale_at,omitempty"`
+
+	// StaleReason Why the run was marked stale (#1367).
+	StaleReason *string `json:"stale_reason,omitempty"`
 
 	// StartedAt Absent while the run is queued.
 	StartedAt   *time.Time `json:"started_at,omitempty"`

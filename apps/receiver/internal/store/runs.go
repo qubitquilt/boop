@@ -136,6 +136,15 @@ type Run struct {
 	// is about, and the identity hashes both of them.
 	AnchorType string `json:"anchor_type"`
 	AnchorRef  string `json:"anchor_ref"`
+
+	// #1367: the deterministic stack vector (ordered ancestor head SHAs
+	// + root base SHA) the review was computed against, plus staleness
+	// tracking when an ancestor moves. Empty/false for non-stacked PRs.
+	StackVector  string     `json:"stack_vector,omitempty"`
+	StackRootKey string     `json:"-"`
+	Stale        bool       `json:"stale,omitempty"`
+	StaleAt      *time.Time `json:"stale_at,omitempty"`
+	StaleReason  string     `json:"stale_reason,omitempty"`
 }
 
 // FacetOrDefault returns a run's facet, defaulting to the review
@@ -265,6 +274,7 @@ func (s *Store) UpsertRun(ctx context.Context, r Run) (Run, error) {
 	if err := normalizeAnchor(&r); err != nil {
 		return Run{}, err
 	}
+	normalizeStackRootKey(&r)
 
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -310,8 +320,9 @@ func upsertRunTx(ctx context.Context, tx *sql.Tx, r Run) error {
 			tenant_id,
 			workflow_id, facet, attempt,
 			anchor_type, anchor_ref,
+			stack_vector, stack_root_key, stale, stale_at, stale_reason,
 			created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26)
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31)
 		ON CONFLICT(id) DO UPDATE SET
 			status           = excluded.status,
 			started_at       = COALESCE(runs.started_at, excluded.started_at),
@@ -331,6 +342,7 @@ func upsertRunTx(ctx context.Context, tx *sql.Tx, r Run) error {
 		nullString(r.TenantID),
 		r.WorkflowID, FacetOrDefault(r.Facet), r.Attempt,
 		r.AnchorType, r.AnchorRef,
+		r.StackVector, r.StackRootKey, r.Stale, nullTimePtr(r.StaleAt), r.StaleReason,
 		r.CreatedAt.UTC().Format(time.RFC3339Nano), r.UpdatedAt.UTC().Format(time.RFC3339Nano),
 	); err != nil {
 		return fmt.Errorf("store: upsert run: %w", err)
@@ -587,6 +599,7 @@ func (s *Store) CreateRerun(ctx context.Context, next Run, priorID string) (Run,
 	if err := normalizeAnchor(&next); err != nil {
 		return Run{}, err
 	}
+	normalizeStackRootKey(&next)
 
 	// BOOP-121: the rerun and its PR row commit together, same
 	// as UpsertRun. Legacy runs with no tenant remain FK-exempt.
@@ -606,8 +619,9 @@ func (s *Store) CreateRerun(ctx context.Context, next Run, priorID string) (Run,
 			tenant_id,
 			workflow_id, facet, attempt,
 			anchor_type, anchor_ref,
+			stack_vector, stack_root_key, stale, stale_at, stale_reason,
 			created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26)
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31)
 	`,
 		next.ID, next.Owner, next.Repo, nullInt64(int64(next.PRNumber)), next.CommitSHA, next.BaseRef,
 		next.ReviewNumber, nullString(next.Reason), nullInt64(next.InstallationID), string(next.Status),
@@ -617,6 +631,7 @@ func (s *Store) CreateRerun(ctx context.Context, next Run, priorID string) (Run,
 		nullString(next.TenantID),
 		next.WorkflowID, FacetOrDefault(next.Facet), next.Attempt,
 		next.AnchorType, next.AnchorRef,
+		next.StackVector, next.StackRootKey, next.Stale, nullTimePtr(next.StaleAt), next.StaleReason,
 		next.CreatedAt.UTC().Format(time.RFC3339Nano), next.UpdatedAt.UTC().Format(time.RFC3339Nano),
 	); err != nil {
 		if isUniqueConstraintError(err) {
@@ -908,6 +923,8 @@ func (s *Store) GetRun(ctx context.Context, id string) (Run, error) {
 			COALESCE(parent_run_id, ''), COALESCE(superseded_by_id, ''),
 			COALESCE(tenant_id, ''),
 			COALESCE(workflow_id, ''), facet, attempt,
+			COALESCE(stack_vector, ''), COALESCE(stack_root_key, ''),
+			COALESCE(stale, FALSE), stale_at, COALESCE(stale_reason, ''),
 			created_at, updated_at
 		FROM runs WHERE id = $1
 	`, id)
@@ -1245,6 +1262,8 @@ func (s *Store) ListRuns(ctx context.Context, f ListRunsFilter) (ListRunsResult,
 			COALESCE(parent_run_id, ''), COALESCE(superseded_by_id, ''),
 			COALESCE(tenant_id, ''),
 			COALESCE(workflow_id, ''), facet, attempt,
+			COALESCE(stack_vector, ''), COALESCE(stack_root_key, ''),
+			COALESCE(stale, FALSE), stale_at, COALESCE(stale_reason, ''),
 			created_at, updated_at
 		FROM runs
 		%s
@@ -1337,6 +1356,7 @@ func scanRun(r rowScanner) (Run, error) {
 		supersededBy string
 		tenantID     string
 		prNumber     sql.NullInt64
+		staleAtPtr   sql.NullString
 		createdStr   string
 		updatedStr   string
 	)
@@ -1348,10 +1368,13 @@ func scanRun(r rowScanner) (Run, error) {
 		&parentID, &supersededBy,
 		&tenantID,
 		&rr.WorkflowID, &rr.Facet, &rr.Attempt,
+		&rr.StackVector, &rr.StackRootKey,
+		&rr.Stale, &staleAtPtr, &rr.StaleReason,
 		&createdStr, &updatedStr,
 	); err != nil {
 		return Run{}, err
 	}
+	rr.StaleAt = scanNullTime(staleAtPtr)
 	rr.Status = RunStatus(status)
 	rr.BaseRef = baseRef.String
 	rr.Reason = reason.String

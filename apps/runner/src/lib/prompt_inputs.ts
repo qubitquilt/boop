@@ -245,6 +245,7 @@ export const PROMPT_INPUTS: readonly PromptInput[] = [
   env("PR_TITLE", ["prompt"], true, "loadConfig", "PR context, walkthrough, classifier, and narrative"),
   env("PR_BODY", ["prompt"], true, "loadConfig", "PR narrative + intent signal"),
   env("BOOP_STACK_PLAN_JSON", ["prompt"], true, "loadConfig", "stacked PR chain and bottom PR intent"),
+  env("BOOP_STACK_ANCESTOR_DELTA_JSON", ["prompt"], true, "loadConfig", "moved ancestor before->after delta context"),
   env("BOOP_PARENT_RUN_ID", ["prompt"], true, "loadConfig", "PRIOR_RUN_CONTEXT block"),
   env("BOOP_REVIEW_NUMBER", ["prompt"], true, "loadConfig", "re-review header"),
   env("BOOP_PR_META_DIR", ["prompt"], true, "loadConfig", "local PR narrative source"),
@@ -443,6 +444,7 @@ export const NON_PROMPT_ENV: readonly NonPromptEnv[] = [
       "BOOP_REPO_MOUNT_PATH",
       "BOOP_RETRIGGER_SCOPE",
       "BOOP_RETRIGGER_STAGE",
+      "BOOP_STACK_VECTOR_JSON",
       "BOOP_TENANT_ID",
       "BOOP_TENANT_REPO",
       // BOOP-551: the shared git cache the review borrows objects

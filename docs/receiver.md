@@ -1185,6 +1185,25 @@ carries:
   `status: "resolved"`, the bottom-to-top rung chain, and the bottom PR's
   capped title/body when admitted, or `status: "unresolved"` with an
   explicit `reason` when the chain cannot be resolved or admitted);
+  `BOOP_STACK_VECTOR_JSON` (#1367 — canonical JSON stamp of the ordered
+  ancestor head SHAs plus root base ref/SHA that a stacked review was
+  computed against; also recorded on `runs.stack_vector` and exposed on
+  existing run reads alongside `stale`, `stale_at`, and `stale_reason`;
+  omitted for non-stacked PRs);
+  `BOOP_STACK_ANCESTOR_DELTA_JSON` (#1367 — optional `{ancestor_pr, before_sha, after_sha}`
+  stamp carried when a descendant review is re-enqueued after an ancestor
+  `synchronize` delivery);
+  **Stack serialization and staleness repair (#1367):** same-stack Job
+  submissions are serialized by stack root key (`<owner>/<repo>#<bottomPR>`)
+  in both isolated mode (inside the per-tenant concurrency transaction) and
+  legacy mode, parking colliding stack members in `pr_pending_reviews`
+  until the active stack run finishes (non-stacked PRs are unaffected).
+  When a `synchronize` webhook moves an ancestor PR (`before` → `after`),
+  the receiver marks descendant reviews whose recorded `stack_vector`
+  includes that ancestor stale, invalidates the `pr_findings` dedupe
+  fingerprints held by those stale runs, and enqueues one coalesced
+  follow-up per affected descendant carrying only the moved ancestor's
+  `before` → `after` delta;
   `BOOP_PROFILE` (the resolved profile's name);
   `BOOP_GITHUB_TOKEN_PATH` (a pointer to the mounted narrowed
   installation token); `BOOP_STATUS_COMMENT_ID`, `BOOP_REACTION_COMMENT_ID`,

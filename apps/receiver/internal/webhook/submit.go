@@ -213,9 +213,11 @@ func (h *Handler) resolveIntentFromDelivery(ctx context.Context, args submitJobA
 		HeadSHA:         args.headSHA,
 		PreviousHeadSHA: args.previousHeadSHA,
 		BaseRef:         args.baseRef,
-		PRTitle:         capUTF8Bytes(args.prTitle, maxPRTitleBytes),
-		PRBody:          capUTF8Bytes(args.prBody, maxPRBodyBytes),
-		StackPlanJSON:   args.stackPlanJSON,
+		PRTitle:                capUTF8Bytes(args.prTitle, maxPRTitleBytes),
+		PRBody:                 capUTF8Bytes(args.prBody, maxPRBodyBytes),
+		StackPlanJSON:          args.stackPlanJSON,
+		StackVectorJSON:        args.stackVectorJSON,
+		StackAncestorDeltaJSON: args.stackAncestorDeltaJSON,
 		// The profile is the facet (BOOP-522): one axis, so a
 		// Job's name and its run's profile agree by construction.
 		Profile: runProfile,
@@ -365,7 +367,7 @@ func (h *Handler) resolveIntentFromDelivery(ctx context.Context, args submitJobA
 			intent.ReviewNumber = prior.ReviewNumber
 		}
 		if err == nil && runAllowsRerun(prior.Status) {
-			if !intent.ExplicitRerun {
+			if !intent.ExplicitRerun && !prior.Stale {
 				h.logger.Info("duplicate submit, canonical run already terminal",
 					"delivery", args.delivery, "prior", prior.ID, "status", prior.Status)
 				res.Outcome = outcomeDuplicate
@@ -406,15 +408,16 @@ func (h *Handler) resolveIntentFromDelivery(ctx context.Context, args submitJobA
 		intent.ReviewNumber = reviewNumber
 	}
 
-	// #1364: resolve stacked-PR plan only when the stack_plan flag is
-	// enabled for this run (after all predicate and duplicate gates),
-	// so flag-off tenants never pay for a GitHub open-PR list call.
+	// #1364 + #1367: resolve stacked-PR plan and stack vector only when
+	// the stack_plan flag is enabled for this run (after all predicate
+	// and duplicate gates), so flag-off tenants never pay for a GitHub
+	// open-PR list call.
 	if intent.StackPlanJSON == "" && runFlags[flagStackPlan] {
 		var prLister openPRLister
 		if h.ghClient != nil && args.installationID > 0 {
 			prLister = h.ghClient.ClientFor(args.installationID)
 		}
-		intent.StackPlanJSON = h.resolveStackPlanJSON(ctx, prLister, resolveStackPlanArgs{
+		planJSON, vectorJSON := h.resolveStackPlanAndVector(ctx, prLister, resolveStackPlanArgs{
 			TenantID:       tenantID,
 			Owner:          args.owner,
 			Repo:           args.repo,
@@ -422,6 +425,10 @@ func (h *Handler) resolveIntentFromDelivery(ctx context.Context, args submitJobA
 			BaseRef:        args.baseRef,
 			ReviewedAuthor: args.prAuthorLogin,
 		})
+		intent.StackPlanJSON = planJSON
+		if intent.StackVectorJSON == "" {
+			intent.StackVectorJSON = vectorJSON
+		}
 	}
 
 	res.JobName = intent.JobName()
@@ -500,6 +507,7 @@ func (h *Handler) resolveIntentFromPriorRun(ctx context.Context, prior store.Run
 		PreviousHeadSHA: "",
 		BaseRef:         prior.BaseRef,
 		PRTitle:         prTitle,
+		StackVectorJSON: prior.StackVector,
 		// A re-run runs the profile the prior run ran under.
 		Profile:      store.FacetOrDefault(prior.Facet),
 		Attempt:      count,
@@ -658,10 +666,12 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 		SHA7:              store.ShortSHA(intent.HeadSHA),
 		BaseRef:           intent.BaseRef,
 		PreviousHeadSHA:   intent.PreviousHeadSHA,
-		PRTitle:           intent.PRTitle,
-		PRBody:            intent.PRBody,
-		StackPlanJSON:     intent.StackPlanJSON,
-		Image:             image,
+		PRTitle:                intent.PRTitle,
+		PRBody:                 intent.PRBody,
+		StackPlanJSON:          intent.StackPlanJSON,
+		StackVectorJSON:        intent.StackVectorJSON,
+		StackAncestorDeltaJSON: intent.StackAncestorDeltaJSON,
+		Image:                  image,
 		StatusCommentID:   strconv.FormatInt(intent.StatusCommentID, 10),
 		ReactionCommentID: strconv.FormatInt(intent.ReactionCommentID, 10),
 		ReviewNumber:      strconv.Itoa(intent.ReviewNumber),
@@ -854,8 +864,10 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 			// hashes. They are the run row's own columns, so a
 			// reader can ask what kind of run this was and
 			// which attempt of it this is.
-			Facet:   store.FacetOrDefault(intent.Profile),
-			Attempt: intent.Attempt,
+			Facet:        store.FacetOrDefault(intent.Profile),
+			Attempt:      intent.Attempt,
+			StackVector:  intent.StackVectorJSON,
+			StackRootKey: store.StackRootKeyFromJSON(intent.StackVectorJSON, intent.Owner, intent.Repo),
 		}
 		var err error
 		run.Status = store.StatusPending
@@ -864,48 +876,52 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 			// from its first POST.
 			_, err = h.store.CreateRerun(ctx, run, intent.ParentRunID)
 		} else if intent.Isolated {
-			// BOOP-551: the tenant's concurrency budget. The
-			// budget is resolved inside the store's transaction,
-			// and the check and the write share it under the
-			// tenant's advisory lock, so two submissions arriving
-			// together cannot both take the last free slot.
-			//
-			// The budget is only consulted in the isolated mode.
-			// In the shared mode the per-repo Lease is the
-			// serialiser and the budget would be a new
-			// restriction on behaviour every tenant already has.
+			// BOOP-551 + #1367: the tenant's concurrency budget and
+			// same-stack serialization. Both checks and the write share
+			// one transaction under the advisory lock, so two
+			// submissions arriving together cannot both take the last
+			// free slot or race on the same stack.
 			var admitted bool
-			admitted, err = h.store.ReserveRunWithinBudget(ctx, run)
+			var denyReason store.ReserveDenyReason
+			admitted, denyReason, err = h.store.ReserveRunWithinBudgetWithReason(ctx, run)
 			if err == nil && !admitted {
-				// The tenant is at its budget. The submission is
-				// parked durably and acknowledged, so the review
-				// is not lost and GitHub stops retrying. The
-				// tenant's drain starts it when a slot frees.
-				//
-				// This branch writes NO run row: the reservation
-				// refuses before any write, so a failed park
-				// leaves nothing behind and needs no cleanup. The
-				// lease branch below is the opposite - its
-				// UpsertRun wrote a pending row, so a failed park
-				// CLOSES it. A closed row is terminal and swallows
-				// the retry, which is right there: the lease
-				// branch's retry writes a new row.
-				queued, qerr := h.queueContendedSubmission(ctx, intent, waitReasonBudget)
+				reason := waitReasonBudget
+				detail := "budget"
+				if denyReason == store.ReserveDenyStack {
+					reason = waitReasonStack
+					detail = "stack"
+				}
+				queued, qerr := h.queueContendedSubmission(ctx, intent, reason)
 				if qerr == nil && queued {
 					res.Outcome = outcomeQueued
 					res.JobName = intent.JobName()
-					res.Detail = "budget"
+					res.Detail = detail
 					return res, nil
 				}
 				if qerr != nil {
-					err = fmt.Errorf("tenant %s is at its concurrency budget and the submission could not be parked: %w", intent.TenantID, qerr)
+					err = fmt.Errorf("submission deferred (%s) and could not be parked: %w", detail, qerr)
 				} else {
-					// The park was a no-op: an explicit re-review
-					// names its own run and cannot be parked under
-					// a PR key without losing its lineage. It stays
-					// a 500 so GitHub retries the delivery until a
-					// slot frees.
-					err = fmt.Errorf("tenant %s is at its concurrency budget and this submission cannot be parked", intent.TenantID)
+					err = fmt.Errorf("submission deferred (%s) and this submission cannot be parked", detail)
+				}
+			}
+		} else if run.StackRootKey != "" {
+			// #1367: serialize same-stack submissions in legacy mode as
+			// well so a second member of the same stack is parked rather
+			// than racing a moving ancestor even without a repo Lease.
+			var admitted bool
+			admitted, err = h.store.ReserveRunForStack(ctx, run)
+			if err == nil && !admitted {
+				queued, qerr := h.queueContendedSubmission(ctx, intent, waitReasonStack)
+				if qerr == nil && queued {
+					res.Outcome = outcomeQueued
+					res.JobName = intent.JobName()
+					res.Detail = "stack"
+					return res, nil
+				}
+				if qerr != nil {
+					err = fmt.Errorf("stack %s is busy and submission could not be parked: %w", run.StackRootKey, qerr)
+				} else {
+					err = fmt.Errorf("stack %s is busy and this submission cannot be parked", run.StackRootKey)
 				}
 			}
 		} else {
