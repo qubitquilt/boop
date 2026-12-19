@@ -257,6 +257,8 @@ func (h *Handler) closePendingRunIfPendingErr(ctx context.Context, runID, reason
 // than closed. A closed row is terminal, and a terminal row swallows
 // the retry; a pending row holds the slot, and a slot held by a row
 // whose Job will never exist is a slot the tenant never gets back.
+//
+// It returns true when the row was parked.
 func (h *Handler) parkPendingRunIfPending(ctx context.Context, runID, reason string) bool {
 	closer := h.parkedRunCloser()
 	if closer == nil {

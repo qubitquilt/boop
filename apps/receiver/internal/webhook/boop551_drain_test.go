@@ -405,6 +405,89 @@ func TestBOOP551_TheTenantDrainRespectsTheBudget(t *testing.T) {
 	}
 }
 
+// The isolated mode's two 500 shapes.
+//
+// An ack tells GitHub the delivery is done, and GitHub stops
+// retrying it - so an ack for a park that FAILED would lose the
+// review for good. The lease branch pins its counterpart; these are
+// the isolated mode's.
+func TestBOOP551_TheIsolatedModes500Shapes(t *testing.T) {
+	t.Run("a failed park", func(t *testing.T) {
+		ctx := context.Background()
+		h := tenantQueueHandler(t, map[int]string{8: queueSHA8})
+		seedQueueLease(t, h, "")
+		// The tenant's only slot is taken by a run that is already
+		// in flight, so the submission is refused.
+		if _, err := h.store.UpsertRun(ctx, store.Run{
+			ID:       "boop-review-acme-boop-busy",
+			Owner:    "acme",
+			Repo:     "boop",
+			PRNumber: 7,
+			TenantID: "acme",
+			Facet:    store.ProfileReview,
+			Status:   store.StatusRunning,
+		}); err != nil {
+			t.Fatalf("seed the busy run: %v", err)
+		}
+		// The park's presence read fails: the park cannot tell
+		// whether the head is already queued, so it must not write.
+		h.pendingReads = &failingPendingReviewReader{
+			inner: h.store, err: errors.New("injected pending-read failure"),
+		}
+
+		submitCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		w := httptest.NewRecorder()
+		accepted, err := h.submitJob(submitCtx, w, queueArgs(8, queueSHA8))
+		if err == nil {
+			t.Fatal("a failed park must fail the submission, not ack it")
+		}
+		if accepted {
+			t.Error("a failed park must not run user-visible side effects")
+		}
+		if w.Code != http.StatusInternalServerError {
+			t.Errorf("status = %d, want 500 so GitHub retries; body=%s", w.Code, w.Body.String())
+		}
+	})
+
+	t.Run("an explicit re-review cannot be parked", func(t *testing.T) {
+		ctx := context.Background()
+		h := tenantQueueHandler(t, map[int]string{8: queueSHA8})
+		seedQueueLease(t, h, "")
+		if _, err := h.store.UpsertRun(ctx, store.Run{
+			ID:       "boop-review-acme-boop-busy",
+			Owner:    "acme",
+			Repo:     "boop",
+			PRNumber: 7,
+			TenantID: "acme",
+			Facet:    store.ProfileReview,
+			Status:   store.StatusRunning,
+		}); err != nil {
+			t.Fatalf("seed the busy run: %v", err)
+		}
+		// An explicit re-review names its own run, so it cannot be
+		// parked under a pull request key without losing its
+		// lineage. The park is a no-op, and the refusal is a 500.
+		args := queueArgs(8, queueSHA8)
+		args.explicitRerun = true
+		args.delivery = "queue-delivery-rerun"
+
+		submitCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		w := httptest.NewRecorder()
+		accepted, err := h.submitJob(submitCtx, w, args)
+		if err == nil {
+			t.Fatal("an explicit re-review that cannot be parked must fail, not ack it")
+		}
+		if accepted {
+			t.Error("an explicit re-review that cannot be parked must not run user-visible side effects")
+		}
+		if w.Code != http.StatusInternalServerError {
+			t.Errorf("status = %d, want 500 so GitHub retries; body=%s", w.Code, w.Body.String())
+		}
+	})
+}
+
 // A queued head that cannot be read does not starve the queue behind
 // it, and it does not cost the tick either: the drain skips it and
 // moves on, within the tenant's budget.
