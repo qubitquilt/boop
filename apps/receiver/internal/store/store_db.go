@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -34,13 +36,7 @@ func Open(ctx context.Context, dsn string) (*Store, error) {
 	// TimeZone=UTC pins the wire text format for timestamptz
 	// columns (the store's RFC3339 contract); the rest of
 	// the DSN is the caller's.
-	if !containsParam(dsn, "TimeZone") {
-		sep := "?"
-		if hasQuery(dsn) {
-			sep = "&"
-		}
-		dsn += sep + "TimeZone=UTC"
-	}
+	dsn = withTimeZoneUTC(dsn)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("store: open: %w", err)
@@ -88,60 +84,187 @@ func DatabaseURLFromEnv() string { return envOrEmpty(EnvDatabaseURL) }
 
 func envOrEmpty(k string) string { return os.Getenv(k) }
 
-func hasQuery(dsn string) bool {
-	// Skip scheme:// — the first '?' after "://" is the
-	// query start.
-	for i := 0; i < len(dsn); i++ {
-		switch dsn[i] {
-		case '?':
-			return true
-		case '/':
-			if i+2 < len(dsn) && dsn[i+1] == '/' {
-				i += 2
-			}
-		}
-	}
-	return false
+func isPostgresURI(dsn string) bool {
+	return strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://")
 }
 
-func containsParam(dsn, key string) bool {
-	i := hasQueryIdx(dsn)
-	if i < 0 {
-		return false
-	}
-	for _, kv := range splitQuery(dsn[i+1:]) {
-		if len(kv) >= len(key) && kv[:len(key)] == key &&
-			(len(kv) == len(key) || kv[len(key)] == '=') {
-			return true
-		}
-	}
-	return false
-}
-
-func hasQueryIdx(dsn string) int {
-	for i := 0; i < len(dsn); i++ {
-		switch dsn[i] {
-		case '?':
-			return i
-		case '/':
-			if i+2 < len(dsn) && dsn[i+1] == '/' {
-				i += 2
-			}
-		}
-	}
-	return -1
-}
-
-func splitQuery(q string) []string {
-	var out []string
+func splitURIQuery(dsn string) (prefix, query, suffix string, hasQuery bool) {
 	start := 0
-	for i := 0; i < len(q); i++ {
-		if q[i] == '&' {
-			out = append(out, q[start:i])
-			start = i + 1
+	if idx := strings.Index(dsn, "://"); idx >= 0 {
+		start = idx + 3
+	}
+	end := len(dsn)
+	if fragIdx := strings.IndexByte(dsn[start:], '#'); fragIdx >= 0 {
+		end = start + fragIdx
+		suffix = dsn[end:]
+	}
+	qIdx := strings.IndexByte(dsn[start:end], '?')
+	if qIdx < 0 {
+		return dsn[:end], "", suffix, false
+	}
+	qPos := start + qIdx
+	return dsn[:qPos], dsn[qPos+1 : end], suffix, true
+}
+
+func uriQueryKey(seg string) string {
+	rawKey := seg
+	if eq := strings.IndexByte(seg, '='); eq >= 0 {
+		rawKey = seg[:eq]
+	}
+	if unescaped, err := url.PathUnescape(rawKey); err == nil {
+		return unescaped
+	}
+	return rawKey
+}
+
+type conninfoToken struct {
+	key string
+	raw string
+}
+
+func isConninfoSpace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\v' || b == '\f'
+}
+
+// splitConninfoTokens splits a libpq keyword/value connection string
+// into its individual tokens while preserving single-quoted values
+// and backslash escapes verbatim.
+func splitConninfoTokens(dsn string) []conninfoToken {
+	var tokens []conninfoToken
+	n := len(dsn)
+	i := 0
+	for i < n {
+		for i < n && isConninfoSpace(dsn[i]) {
+			i++
+		}
+		if i >= n {
+			break
+		}
+		start := i
+		keyStart := i
+		for i < n && !isConninfoSpace(dsn[i]) && dsn[i] != '=' {
+			i++
+		}
+		key := dsn[keyStart:i]
+		for i < n && isConninfoSpace(dsn[i]) {
+			i++
+		}
+		if i < n && dsn[i] == '=' {
+			i++
+			for i < n && isConninfoSpace(dsn[i]) {
+				i++
+			}
+			if i < n && dsn[i] == '\'' {
+				i++
+				for i < n {
+					if dsn[i] == '\\' && i+1 < n {
+						i += 2
+						continue
+					}
+					if dsn[i] == '\'' {
+						i++
+						break
+					}
+					i++
+				}
+			} else {
+				for i < n && !isConninfoSpace(dsn[i]) {
+					if dsn[i] == '\\' && i+1 < n {
+						i += 2
+						continue
+					}
+					i++
+				}
+			}
+		}
+		tokens = append(tokens, conninfoToken{key: key, raw: dsn[start:i]})
+	}
+	return tokens
+}
+
+// pgxTimeZoneParam is the pgx runtime parameter Store.Open appends so
+// timestamptz scans match RFC3339. pgxOnlyDSNParams is the single
+// source of truth for pgx-only runtime parameters that pgDumpDSN
+// strips before invoking libpq's pg_dump.
+const pgxTimeZoneParam = "TimeZone"
+
+var pgxOnlyDSNParams = []string{pgxTimeZoneParam}
+
+func isPgxOnlyDSNParam(key string) bool {
+	for _, p := range pgxOnlyDSNParams {
+		if strings.EqualFold(key, p) {
+			return true
 		}
 	}
-	return append(out, q[start:])
+	return false
+}
+
+// withTimeZoneUTC appends TimeZone=UTC to dsn for pgx when no
+// timezone parameter is already present, supporting both URI and
+// keyword/value DSNs.
+func withTimeZoneUTC(dsn string) string {
+	param := pgxTimeZoneParam + "=UTC"
+	if isPostgresURI(dsn) {
+		prefix, query, suffix, hasQuery := splitURIQuery(dsn)
+		if hasQuery {
+			for _, seg := range strings.Split(query, "&") {
+				if seg != "" && strings.EqualFold(uriQueryKey(seg), pgxTimeZoneParam) {
+					return dsn
+				}
+			}
+			if query == "" {
+				return prefix + "?" + param + suffix
+			}
+			return prefix + "?" + query + "&" + param + suffix
+		}
+		return prefix + "?" + param + suffix
+	}
+	for _, tok := range splitConninfoTokens(dsn) {
+		if strings.EqualFold(tok.key, pgxTimeZoneParam) {
+			return dsn
+		}
+	}
+	trimmed := strings.TrimRight(dsn, " \t\n\r\v\f")
+	if trimmed == "" {
+		return param
+	}
+	return trimmed + " " + param
+}
+
+// pgDumpDSN strips the pgx-only runtime parameters listed in
+// pgxOnlyDSNParams (notably TimeZone, which withTimeZoneUTC appends
+// for pgx) from dsn before handing it to libpq's pg_dump.
+func pgDumpDSN(dsn string) string {
+	if isPostgresURI(dsn) {
+		prefix, query, suffix, hasQuery := splitURIQuery(dsn)
+		if !hasQuery {
+			return dsn
+		}
+		parts := strings.Split(query, "&")
+		kept := make([]string, 0, len(parts))
+		for _, seg := range parts {
+			if seg == "" {
+				continue
+			}
+			if isPgxOnlyDSNParam(uriQueryKey(seg)) {
+				continue
+			}
+			kept = append(kept, seg)
+		}
+		if len(kept) == 0 {
+			return prefix + suffix
+		}
+		return prefix + "?" + strings.Join(kept, "&") + suffix
+	}
+	tokens := splitConninfoTokens(dsn)
+	kept := make([]string, 0, len(tokens))
+	for _, tok := range tokens {
+		if isPgxOnlyDSNParam(tok.key) {
+			continue
+		}
+		kept = append(kept, tok.raw)
+	}
+	return strings.Join(kept, " ")
 }
 
 // OpenAdmin returns a raw *sql.DB against the base DSN
