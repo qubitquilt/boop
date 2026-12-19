@@ -52,6 +52,31 @@ function childEnv(): NodeJS.ProcessEnv {
 }
 
 /**
+ * BOOP-551: point the tokenade index at this review's own
+ * directory.
+ *
+ * The image pins these paths under `/work/.tokenade`, which is the
+ * shared volume every review of a repository mounts. Two reviews
+ * building their structural index at the same time would write
+ * the same five SQLite databases and then read each other's
+ * half-written index. The runner calls this once, before the first
+ * index build, so the index belongs to one review.
+ *
+ * The paths are absolute and the CLI reads them from the
+ * environment, so the override is complete: nothing is left
+ * pointing at the shared volume.
+ */
+export function useTokenadeDir(dir: string): void {
+  process.env.TOKENADE_CONFIG_DIR = dir;
+  process.env.TOKENADE_INDEX_DB = `${dir}/index.db`;
+  process.env.TOKENADE_SEMANTIC_DB = `${dir}/semantic.db`;
+  process.env.TOKENADE_DEDUP_DB = `${dir}/dedup.db`;
+  process.env.TOKENADE_FOLD_STORE_DB = `${dir}/fold_store.db`;
+  process.env.TOKENADE_FILE_SEARCH_DB = `${dir}/file_search.db`;
+  process.env.TOKENADE_STASH_DIR = `${dir}/stash`;
+}
+
+/**
  * runTokenade is the single exec seam. Returns stdout, or null on any
  * failure: non-zero exit, spawn error, timeout.
  */

@@ -128,6 +128,26 @@ func warnStaleAdminOIDCEnv(logger *slog.Logger) {
 		"stale_vars", strings.Join(stale, ","))
 }
 
+// resolveRepoMode reads the configured working-tree mode and says
+// so when the value names no mode this receiver knows.
+//
+// The warning IS the observable behaviour: an unknown value falls
+// back to the shared mode, and without the warning a typo in the
+// env var would disable the isolated mode with nothing to say why
+// the reviews still serialise. The function exists so the warning
+// can be tested - the warning was the whole change, and a test that
+// only pinned the parse left the suite green with the warning
+// deleted.
+func resolveRepoMode(raw string, logger *slog.Logger) string {
+	if !webhook.KnownRepoMode(raw) {
+		logger.Warn("BOOP_REPO_MODE names no known mode; falling back to the default mode",
+			"value", raw,
+			"fallback", webhook.RepoModeDefault,
+			"known_modes", webhook.RepoModeNames())
+	}
+	return webhook.ParseRepoMode(raw)
+}
+
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
 		Level: parseLevel(os.Getenv("LOG_LEVEL")),
@@ -167,6 +187,10 @@ func main() {
 			"runtime_class", isolation.RuntimeClass,
 			"node_selector", isolation.NodeSelector)
 	}
+
+	// The working-tree mode is read once, here, where the logger
+	// exists.
+	repoMode := resolveRepoMode(os.Getenv("BOOP_REPO_MODE"), logger)
 
 	cfg := webhook.Config{
 		Port:            getenv("PORT", "8080"),
@@ -291,6 +315,13 @@ func main() {
 		// default keeps OpenRouter; "opencode" switches the runner's
 		// embedded host to the OpenCode provider.
 		LLMProvider: getenv("BOOP_LLM_PROVIDER", "openrouter"),
+		// BOOP-551: "shared" (the default) checks out into the
+		// tenant PVC's shared directory and takes the per-repo
+		// Lease. "isolated" gives each review its own directory and
+		// borrows objects from a git cache on the PVC, so several
+		// reviews of one repository may run at once. An unknown
+		// value falls back to the shared mode, with a warning above.
+		RepoMode: repoMode,
 		// QUB-106: model id forwarded to every runner Job as
 		// OPENROUTER_MODEL. Sourced from the receiver's own
 		// env (typically set in the receiver Deployment
@@ -1253,6 +1284,10 @@ func main() {
 
 	go func() {
 		logger.Info("receiver starting", "port", cfg.Port)
+		// The boot line an operator reads to confirm how a review
+		// obtains its working tree. See repo_mode.go for the two
+		// modes.
+		logger.Info("the review working tree mode is set", "mode", cfg.RepoMode)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logger.Error("server failed", "err", err)
 			stop()

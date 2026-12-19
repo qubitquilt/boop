@@ -18,6 +18,16 @@ const openrouterContract = JSON.parse(
   readFileSync(new URL("./testdata/boop443-openrouter-env-contract.json", import.meta.url), "utf8"),
 ) as { envName: string; platformPath: string; tenantPath: string };
 
+// The isolated mode's two path env vars are stamped by the receiver
+// as Go literals and read here as TypeScript. Each side's test
+// holding its own copy means a one-sided rename leaves every suite
+// green while isolated reviews lose the cache borrow and share the
+// image-pinned index directory. The contract is one file, read by
+// both suites - the same pattern the OpenRouter key uses.
+const isolatedContract = JSON.parse(
+  readFileSync(new URL("./testdata/boop551-isolated-env-contract.json", import.meta.url), "utf8"),
+) as { cacheDirEnvName: string; tokenadeDirEnvName: string };
+
 const validEnv = {
   PR_OWNER: "qubitquilt",
   PR_REPO: "boop",
@@ -255,6 +265,28 @@ test("loadConfig reads BOOP_REPO_DIR into repoDir", () => {
     BOOP_REPO_DIR: "/tmp/repo",
   });
   assert.equal(ctx.repoDir, "/tmp/repo");
+});
+
+// BOOP-551: the isolated mode's two path env vars. The runner half
+// of the contract the receiver stamps: the shared git cache the
+// review borrows objects from, and the directory this review's
+// structural index lives in. A typo in either would fail nothing
+// here and would leave concurrent reviews sharing the image-pinned
+// index directory.
+test("loadConfig leaves the isolated paths unset by default", () => {
+  const ctx = loadConfig(validEnv);
+  assert.equal(ctx.tenantCacheDir, null);
+  assert.equal(ctx.tokenadeDir, null);
+});
+
+test("loadConfig reads the isolated mode's two path env vars", () => {
+  const ctx = loadConfig({
+    ...validEnv,
+    [isolatedContract.cacheDirEnvName]: "/work/repo",
+    [isolatedContract.tokenadeDirEnvName]: "/job/.tokenade",
+  });
+  assert.equal(ctx.tenantCacheDir, "/work/repo");
+  assert.equal(ctx.tokenadeDir, "/job/.tokenade");
 });
 
 test("loadConfig defaults configSrc to /home/runner/.config/runner", () => {

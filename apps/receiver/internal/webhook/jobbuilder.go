@@ -80,10 +80,17 @@ const (
 	// Data key inside the per-Job Secret. Matches the key
 	// name in boop-secrets so the runner's readSecretFile
 	// label and the mount's subPath read the same either way.
-	tenantKeySecretKey        = "OPENROUTER_API_KEY"
-	runnerConfigMountPath     = "/home/runner/.config/runner"
-	workMountPath             = "/work"
-	tmpMountPath              = "/tmp"
+	tenantKeySecretKey    = "OPENROUTER_API_KEY"
+	runnerConfigMountPath = "/home/runner/.config/runner"
+	workMountPath         = "/work"
+	tmpMountPath          = "/tmp"
+	// BOOP-551: the private work volume. Each review gets its own
+	// emptyDir here, so two reviews of one repository never share a
+	// working tree. It is a sibling of the tenant PVC's mount, not a
+	// path inside it: Kubernetes does not support a volume mounted
+	// under another volume. See repo_mode.go for the mode.
+	isolatedRepoMountPath     = "/job"
+	isolatedWorkVolumeName    = "job-work"
 	boopRunnerConfigConfigMap = "boop-runner-config"
 	boopSecretsName           = "boop-secrets"
 	boopJobServiceAccount     = "boop-job"
@@ -629,6 +636,16 @@ func buildJob(v templateVars, namespace string) (*batchv1.Job, error) {
 			},
 		},
 	}
+	// BOOP-551: the private work volume. It is a separate append so
+	// the shared mode's volume list stays byte-for-byte what it was.
+	job.Spec.Template.Spec.Volumes = append(
+		job.Spec.Template.Spec.Volumes,
+		isolatedWorkVolumeIf(v.Isolated, v.StorageQuotaGB)...,
+	)
+	job.Spec.Template.Spec.Containers[0].VolumeMounts = append(
+		job.Spec.Template.Spec.Containers[0].VolumeMounts,
+		isolatedWorkMountIf(v.Isolated)...,
+	)
 	// A saved provider profile adds one Secret-backed directory. Done
 	// after the literal so the legacy mount list stays untouched.
 	if v.ProviderConfigJSON != "" {
@@ -911,6 +928,66 @@ func pvcWorkVolume(pvcName, pvcSubPath string) corev1.Volume {
 	}
 }
 
+// isolatedWorkMount is the private work volume's mount. It is a
+// sibling of the tenant PVC's mount rather than a path inside it:
+// Kubernetes does not support one volume mounted under another, so
+// the private checkout cannot live at /work/<something>.
+//
+// The size limit is the tenant's storage quota. The emptyDir
+// carries the review's checkout and its structural index, and the
+// kubelet enforces the limit against the node's disk — it does not
+// reserve the space, so the limit is a ceiling on one review rather
+// than a guarantee that N reviews fit.
+func isolatedWorkMount() corev1.VolumeMount {
+	return corev1.VolumeMount{
+		Name:      isolatedWorkVolumeName,
+		MountPath: isolatedRepoMountPath,
+	}
+}
+
+// isolatedWorkVolume is the private work volume. It is an emptyDir
+// because the volume's whole job is to be private to one review and
+// to disappear with the pod: a review that crashes leaves nothing
+// behind for the next one to trip over.
+//
+// The size limit is the tenant's storage quota. A quota of zero means
+// the tenant's quota could not be read, and the volume then carries
+// NO limit at all: an explicit zero quantity is not the same thing as
+// an absent limit, and the kubelet's treatment of a zero size limit
+// is not something this repository can verify. A review that runs out
+// of disk fails loudly on the write, which is the honest outcome
+// when no limit was ever set.
+func isolatedWorkVolume(quotaGB int) corev1.Volume {
+	emptyDir := &corev1.EmptyDirVolumeSource{}
+	if quotaGB > 0 {
+		emptyDir.SizeLimit = resource.NewQuantity(int64(quotaGB)*1024*1024*1024, resource.BinarySI)
+	}
+	return corev1.Volume{
+		Name: isolatedWorkVolumeName,
+		VolumeSource: corev1.VolumeSource{
+			EmptyDir: emptyDir,
+		},
+	}
+}
+
+// isolatedWorkMountIf returns the private work volume's mount in
+// the isolated mode and nothing otherwise, so the shared mode's Job
+// spec keeps exactly the volumes it had.
+func isolatedWorkMountIf(isolated bool) []corev1.VolumeMount {
+	if !isolated {
+		return nil
+	}
+	return []corev1.VolumeMount{isolatedWorkMount()}
+}
+
+// isolatedWorkVolumeIf is the matching volume declaration.
+func isolatedWorkVolumeIf(isolated bool, quotaGB int) []corev1.Volume {
+	if !isolated {
+		return nil
+	}
+	return []corev1.Volume{isolatedWorkVolume(quotaGB)}
+}
+
 // tenantPVCJobEnvVars returns the BOOP-15 env vars
 // the receiver stamps on the Job so the runner knows
 // it is on the cached path. BOOP_TENANT_REPO is the
@@ -950,6 +1027,45 @@ func tenantPVCJobEnvVars(pvcName, pvcSubPath string) []corev1.EnvVar {
 		// (e.g. multi-repo on a single PVC).
 		{Name: "BOOP_REPO_MOUNT_PATH", Value: workMountPath},
 	}
+}
+
+// isolatedRepoDirValue is the private checkout path in the
+// isolated mode, and empty in the shared mode so the runner's own
+// default applies.
+//
+// BOOP-551: in the isolated mode the review's checkout is its own
+// directory on its own emptyDir. The tenant PVC keeps a git CACHE
+// instead of a working tree: the review refreshes the cache with
+// the pull request's head and clones a private repository that
+// borrows the cache's objects. Nothing two reviews of one
+// repository share, so they may run at the same time.
+//
+// The paths are absolute and the runner reads them from the
+// environment, so the override is complete.
+func isolatedRepoDirValue(isolated bool) string {
+	if !isolated {
+		return ""
+	}
+	return isolatedRepoMountPath + "/repo"
+}
+
+// isolatedCacheDirValue is the shared git cache on the tenant PVC.
+func isolatedCacheDirValue(isolated bool) string {
+	if !isolated {
+		return ""
+	}
+	return workMountPath + "/repo"
+}
+
+// isolatedTokenadeDirValue is where this review's structural index
+// lives. The image pins the index under the shared volume, and two
+// reviews writing the same SQLite databases would read each other's
+// half-written index.
+func isolatedTokenadeDirValue(isolated bool) string {
+	if !isolated {
+		return ""
+	}
+	return isolatedRepoMountPath + "/.tokenade"
 }
 
 // inlineConfigEnvVars returns the BOOP-30 per-tenant
@@ -1316,6 +1432,13 @@ func reviewJobEnvVars(v templateVars, jobToken string) []corev1.EnvVar {
 		// Model provider for the runner's embedded OpenCode host.
 		// "openrouter" (default) or "opencode".
 		{Name: "BOOP_LLM_PROVIDER", Value: v.LLMProvider},
+		// BOOP-551: the isolated checkout. The three vars point
+		// the runner at this review's own directory and at the
+		// shared git cache it borrows from. Empty in the shared
+		// mode, where the runner's own defaults apply.
+		{Name: "BOOP_REPO_DIR", Value: isolatedRepoDirValue(v.Isolated)},
+		{Name: "BOOP_TENANT_CACHE_DIR", Value: isolatedCacheDirValue(v.Isolated)},
+		{Name: "BOOP_TOKENADE_DIR", Value: isolatedTokenadeDirValue(v.Isolated)},
 		// QUB-106: model id forwarded to the runner as
 		// OPENROUTER_MODEL. The runner reads it as
 		// ctx.openRouterModel and calls the OpenRouter SDK

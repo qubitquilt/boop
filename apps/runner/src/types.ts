@@ -1051,6 +1051,12 @@ export type Ctx = {
   // onboarded).
   tenantRepo?: string | null;
   repoMountPath?: string | null;
+  // BOOP-551: the isolated mode's paths. The shared git cache the
+  // review borrows objects from, and the directory this review's
+  // structural index lives in. Both absent in the shared mode. See
+  // the receiver's repo_mode.go for the mode.
+  tenantCacheDir?: string | null;
+  tokenadeDir?: string | null;
   // BOOP-44 D1: feature flags the receiver resolved for this
   // tenant at Job-submit time (BOOP_FEATURE_FLAGS_JSON, parsed
   // once in loadConfig). Absent in tests and in the local flow —

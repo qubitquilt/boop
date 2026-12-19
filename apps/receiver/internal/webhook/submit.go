@@ -79,7 +79,9 @@ func (h *Handler) resolveIntentFromDelivery(ctx context.Context, args submitJobA
 	// keeps the pre-tenant behaviour intact: no per-tenant
 	// PriorityClass, no tenant_id on the run row, and no
 	// tenant gate to enforce.
-	tenantID, priorityClass, reviewMaxDepth, resolveErr := h.resolveTenantForJob(ctx, args.installationID)
+	tenantFacts, resolveErr := h.resolveTenantForJob(ctx, args.installationID)
+	tenantID, priorityClass, reviewMaxDepth, storageQuotaGB :=
+		tenantFacts.ID, tenantFacts.PriorityClass, tenantFacts.ReviewMaxDepth, tenantFacts.StorageQuotaGB
 
 	// BOOP-112: a delivery whose installation.id resolves to no
 	// tenant row is refused, not run unattributed. The old ("",
@@ -299,6 +301,21 @@ func (h *Handler) resolveIntentFromDelivery(ctx context.Context, args submitJobA
 	intent.PVCSubPath = pvcSubPath
 	intent.LeaseName = leaseName
 
+	// BOOP-551: the isolated mode. See repo_mode.go for the
+	// canonical statement of the two modes. The short version: the
+	// mode's Lease name goes empty here, because nothing two reviews
+	// of one repository share needs a serialisation lock. The mode
+	// reaches the runner through the Job's env vars.
+	intent.Isolated = IsIsolatedMode(h.cfg.RepoMode)
+	if intent.Isolated {
+		intent.LeaseName = ""
+		// The quota sizes the private work volume, and the private
+		// work volume only exists in the isolated mode. The re-run
+		// path stamps it the same way, so a shared-mode intent
+		// carries no field nothing reads.
+		intent.StorageQuotaGB = storageQuotaGB
+	}
+
 	// BOOP-510 + BOOP-511: a same-SHA submit whose prior Job TTL-reaped.
 	// claimJobSlot and checkJobSlot probe the K8s namespace, where a
 	// Job lives exactly TTLSecondsAfterFinished (1h); the runs table
@@ -516,6 +533,20 @@ func (h *Handler) resolveIntentFromPriorRun(ctx context.Context, prior store.Run
 		NodeSelector: h.cfg.Isolation.NodeSelector,
 	}
 
+	// BOOP-551: the re-run gets the same working tree the original
+	// review had, in the mode the receiver runs in: a private
+	// directory and a git cache on the tenant PVC. The re-run takes
+	// no Lease either way: it is operator-initiated and may
+	// legitimately run while the review it re-runs is still going.
+	// See repo_mode.go for the mode.
+	if IsIsolatedMode(h.cfg.RepoMode) {
+		pvcName, pvcSubPath, _ := h.resolveTenantPVCLease(ctx, prior.InstallationID, prior.Owner, prior.Repo)
+		intent.Isolated = true
+		intent.PVCName = pvcName
+		intent.PVCSubPath = pvcSubPath
+		intent.StorageQuotaGB = h.tenantStorageQuotaGB(ctx, prior.TenantID)
+	}
+
 	// BOOP-524: the review number is resolved once, from the
 	// coordinate.
 	reviewNumber, rerr := h.resolveReviewNumber(ctx, h.issueClient(prior.InstallationID), prior.TenantID, prior.Owner, prior.Repo, prior.PRNumber, store.FacetOrDefault(prior.Facet))
@@ -677,6 +708,10 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 		// EmptyDir work volume automatically.
 		PVCName:    intent.PVCName,
 		PVCSubPath: intent.PVCSubPath,
+		// BOOP-551: the isolated mode and the tenant's storage
+		// quota, which sizes the private work volume.
+		Isolated:       intent.Isolated,
+		StorageQuotaGB: intent.StorageQuotaGB,
 		// BOOP-329: the plan's deepest review depth. Empty
 		// when the tenant could not be resolved, and then the
 		// runner applies the base tier — the tight end.

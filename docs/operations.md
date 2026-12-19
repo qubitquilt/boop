@@ -141,12 +141,22 @@ dev-tools -o yaml` shows a non-empty `holderIdentity`
 - A new review submitted against the same repo blocks at
   the receiver instead of scheduling.
 
-**Why it happens.** The receiver crashed between
-`UpsertRun` (which establishes the parent row) and the
-reconciler's terminal-Job release pass. The Lease is still
-held by the (now-gone) holder's Job name. K8s never expires
-Lease objects server-side — `leaseDurationSeconds` is a
-contract between clients, not an API-server GC — and
+**Why it happens.** Two paths, and only one of them is a crash.
+
+1. The receiver crashed between `UpsertRun` (which establishes
+   the parent row) and the reconciler's terminal-Job release
+   pass. The Lease is still held by the (now-gone) holder's Job
+   name.
+2. A run that held the Lease was **cancelled** (BOOP-143). The
+   cancel handler deletes the K8s Job and records the cancel on
+   the run row; it never released the Lease, and the deleted Job
+   is never listed again, so the reconciler's release pass never
+   sees it. This is what happened on 2026-12-16, when a review
+   of `qubitquilt/boop#1445` was cancelled with "Not needed" and
+   the repository stopped taking reviews for 22 hours.
+
+K8s never expires Lease objects server-side — `leaseDurationSeconds`
+is a contract between clients, not an API-server GC — and
 `AcquireLease` has no staleness check for a foreign holder
 (it polls until the deadline, then errors).
 
@@ -185,20 +195,33 @@ runner pod is still alive.
    kicks in and the reconciler releases the Lease on the
    next pass.
 
-**Prevention.** None — a process crash between the receiver
-acquiring and the reconciler releasing is an inherent
-window. The unblock is always the reconciler's release
-(where it can fire) or the manual patch above; there is no
-server-side expiry. The receiver's `MarkOrphanedRuns`
-reconciler pass (QUB-135) marks the run row orphaned once
-the Job TTL (1h after completion) has passed and the Job is
-gone — that is the operator breadcrumb, not the unblock.
+**Prevention.** Two windows, both real.
+
+- A process crash between the receiver acquiring and the reconciler
+  releasing is an inherent window. The unblock is always the
+  reconciler's release (where it can fire) or the manual patch
+  above; there is no server-side expiry.
+- A cancelled run that held the Lease orphans it, because the
+  cancel handler deletes the Job the reconciler would have
+  released it for. Fixed in #1447; until then, a cancel is a
+  reason to check the Lease.
+
+The receiver's `MarkOrphanedRuns` reconciler pass (QUB-135) marks the
+run row orphaned once the Job TTL (1h after completion) has passed and
+the Job is gone — that is the operator breadcrumb, not the unblock.
+
+**The isolated mode has no Lease to get stuck.** With
+`BOOP_REPO_MODE=isolated` the review path takes no Lease at all: each
+review has its own working tree and the tenant PVC holds a git cache
+the review borrows objects from. A repository stuck behind a stale
+Lease in that mode is a different fault, and the recovery above does
+not apply to it.
 
 **Related tickets.** BOOP-14 (Lease + PVC provisioning),
 BOOP-15 (cached-path checkout), BOOP-16 (this runbook
-section), BOOP-50 (CoW-clone strategy that supersedes
-Lease serialization once it becomes the throughput
-bottleneck).
+section), BOOP-50 (the CoW-clone strategy, superseded by the
+isolated mode in #1451), #1447 (a cancelled run orphans the
+Lease), #1451 (the isolated mode).
 
 ### SubmitJob contends on Lease (BOOP-16)
 
@@ -215,14 +238,14 @@ stops redelivering. The reconciler's terminal-Job pass
 starts exactly one queued PR when the Lease frees, resolving
 that PR's current head from GitHub first so a superseded SHA
 is never reviewed. It does NOT block the receiver for 30
-min. The submitJob path emits a structured `queued review on
-lease contention` log line so the queue is visible in logs.
+min. The submitJob path emits a structured `queued review` log
+line, so the queue is visible in logs.
 
 **Symptoms.**
 
 - `kubectl logs -n dev-tools deploy/boop-receiver` shows
-  `queued review on lease contention` with the PR and head
-  SHA, in place of the old `waiting on lease failed` + 500.
+  `queued review` with the PR and the head SHA, in place of
+  the old `waiting on lease failed` + 500.
 - The webhook delivery shows 202 (`queued`), not 500; GitHub
   does not retry it.
 - The queued run appears as `pending` in `boop runs list`,

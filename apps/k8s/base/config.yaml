@@ -45,3 +45,7 @@ data:
   # the shim. It is a label, not a taint: a node that cannot run the
   # runner is excluded rather than tried.
   BOOP_RUNNER_NODE_SELECTOR: "boop.qubitquilt.dev/gvisor=true"
+  # BOOP-551: how a review obtains its working tree. See
+  # apps/receiver/internal/webhook/repo_mode.go for the two modes.
+  # An unknown value falls back to "shared".
+  BOOP_REPO_MODE: "shared"

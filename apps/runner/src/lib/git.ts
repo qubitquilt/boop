@@ -406,6 +406,27 @@ export async function cloneRepo(
   const headSha = assertSafeSha("PR_HEAD_SHA", ctx.prHeadSha);
   const repoUrl = deps.repoUrl ?? `https://github.com/${ctx.prOwner}/${ctx.prRepo}.git`;
 
+  // Three checkout paths. The order is the order the receiver's env
+  // decides them:
+  //
+  //   1. the shared tenant-PVC checkout (BOOP-15), in the shared
+  //      mode only;
+  //   2. the isolated checkout (BOOP-551), when a cache path is set;
+  //   3. the plain clone, when there is no cache to borrow and no
+  //      PVC to reuse.
+  //
+  // The first two end the checkout: they return once their work is
+  // done. The third is the code BELOW this point - the clone, the
+  // fetch of the base ref and the head, the checkout and the LFS
+  // pull - and it falls through into it rather than being a branch
+  // of its own.
+  //
+  // The isolated mode sets BOTH env vars: the PVC is still mounted
+  // (it carries the cache and the toolchain caches), so the shared
+  // path has to be excluded explicitly rather than by fall-through.
+  // An isolated review that fell into the shared path would check
+  // out into the shared directory and undo the isolation.
+
   // BOOP-15: tenant-PVC checkout. When the receiver has
   // provisioned a per-tenant PVC (BOOP-14), the .git/
   // directory already exists; skip the clone and run a
@@ -416,7 +437,7 @@ export async function cloneRepo(
   // PVC yet — the init Job does; the runner's checkout
   // runs after the next review's clone, which is
   // detected via the git rev-parse probe below).
-  if (ctx.tenantRepo) {
+  if (ctx.tenantRepo && !ctx.tenantCacheDir) {
     log("clone", "tenant PVC checkout", {
       tenant: ctx.tenantRepo,
       mount: ctx.repoMountPath,
@@ -425,6 +446,40 @@ export async function cloneRepo(
     await tenantPVCFetchAndCheckout(paths.repoDir, ctx, baseRef, headSha, repoUrl, gitEnv, execFile, log);
     await runLfsScopedPull(paths.repoDir, ctx, baseRef, headSha, gitEnv, execFile, log);
     return;
+  }
+
+  // BOOP-551: the isolated checkout. The tenant PVC holds a git
+  // cache the review borrows objects from, and nothing two reviews
+  // of one repository share. See the receiver's repo_mode.go for the
+  // mode.
+  if (ctx.tenantCacheDir) {
+    if (await cacheHasGitDir(ctx.tenantCacheDir, gitEnv, execFile)) {
+      log("clone", "isolated checkout", {
+        tenant: ctx.tenantRepo,
+        cache: ctx.tenantCacheDir,
+        dir: paths.repoDir,
+      });
+      await isolatedCheckout(ctx, deps, {
+        cacheDir: ctx.tenantCacheDir,
+        repoDir: paths.repoDir,
+        baseRef,
+        headSha,
+        repoUrl,
+        gitEnv,
+      });
+      await runLfsScopedPull(paths.repoDir, ctx, baseRef, headSha, gitEnv, execFile, log);
+      return;
+    }
+    // The cache the init Job was supposed to populate is not there.
+    // The review clones its own repository from the remote, into its
+    // own directory — never into the cache, which belongs to the
+    // next review. That is the plain clone below, so this case ends
+    // here and the plain clone runs.
+    log("clone", "shared cache empty; cloning a private repo from the remote", {
+      tenant: ctx.tenantRepo,
+      cache: ctx.tenantCacheDir,
+      dir: paths.repoDir,
+    });
   }
 
   log("clone", "cloning repo", { dir: paths.repoDir });
@@ -461,19 +516,7 @@ export async function cloneRepo(
   // than abort the clone. We catch ENOENT-style failures and any
   // spawn error, log a warning, and let the lfsPathsFromDiff
   // fallback below decide whether to do a full pull.
-  log("clone", "registering LFS filters (--local)", { dir: paths.repoDir });
-  try {
-    await execFile(
-      "git",
-      ["lfs", "install", "--local"],
-      { env: gitEnv, cwd: paths.repoDir, timeout: 60_000 },
-    );
-  } catch (err) {
-    log("clone", "git lfs install --local failed (git-lfs likely missing); proceeding without LFS filters", {
-      dir: paths.repoDir,
-      err: String(err instanceof Error ? err.message : err),
-    });
-  }
+  await registerLfsFilters(paths.repoDir, gitEnv, execFile, log);
 
   const fetchRefs: string[] = [baseRef, headSha];
   if (ctx.previousHeadSha) {
@@ -1238,6 +1281,225 @@ async function tenantPVCFetchAndCheckout(
   // `boop-review` branch here, and the helper leaves the checked-out
   // branch alone.
   await ensureLocalBaseRef(repoDir, baseRef, gitEnv, execFile, log);
+}
+
+// isolatedCheckout is the BOOP-551 checkout path: every review
+// gets its own git directory and its own working tree, so two
+// reviews of one repository never touch the same files.
+//
+// The tenant PVC holds a shared git cache. It is not a working
+// tree any more: the review fetches the pull request's head INTO
+// the cache and then clones its own repository that borrows the
+// cache's objects through git's alternates. The clone owns its
+// config, its index, its refs and its object store; the cache
+// contributes only read-only objects.
+//
+// Two properties make the shared cache safe to write to:
+//
+//   - The refresh fetches by SHA, not by ref. A fetch of a raw
+//     object name writes the objects and FETCH_HEAD and creates
+//     no ref, so there is no ref to lock. `--no-write-fetch-head`
+//     removes even that scratch file.
+//   - Objects are content-addressed and written atomically, so two
+//     concurrent refreshes of the same or different heads write
+//     disjoint bytes. Eight concurrent fetches into one cache were
+//     measured clean under `git fsck`.
+//
+// The borrow is live rather than a snapshot: a private clone
+// resolves an object the cache gained after the clone was made.
+// That is what lets the refresh and the clone run in either order.
+//
+// The cache is read-only to the review after the refresh. The
+// private clone's `git checkout`, `git add`, `git commit` and
+// `git push` all land in the private tree, so the auto-fix path's
+// `git reset --hard` and `git clean -fd` cannot destroy another
+// review's checkout.
+export async function isolatedCheckout(
+  ctx: Ctx,
+  deps: CloneRepoDeps,
+  opts: {
+    cacheDir: string;
+    repoDir: string;
+    baseRef: string;
+    headSha: string;
+    repoUrl: string;
+    gitEnv: NodeJS.ProcessEnv;
+  },
+): Promise<void> {
+  const { execFile, log } = deps;
+  const { cacheDir, repoDir, baseRef, headSha, repoUrl, gitEnv } = opts;
+
+  // Refresh the cache with the pull request's head. A failure here
+  // is not fatal: the private clone fetches the head itself below.
+  // The fetch writes only objects, so it needs no lock.
+  log("clone", "refreshing the shared cache with the pull request head", {
+    tenant: ctx.tenantRepo,
+    cache: cacheDir,
+    sha: headSha,
+  });
+  try {
+    await execFile(
+      "git",
+      [
+        "-c",
+        "protocol.version=2",
+        "fetch",
+        "--no-tags",
+        "--no-write-fetch-head",
+        "origin",
+        "--",
+        headSha,
+      ],
+      { env: gitEnv, cwd: cacheDir, timeout: 5 * 60 * 1000 },
+    );
+  } catch (err) {
+    log("clone", "shared cache refresh failed; the private clone will fetch the head", {
+      tenant: ctx.tenantRepo,
+      cache: cacheDir,
+      err: String(err instanceof Error ? err.message : err),
+    });
+  }
+
+  // The private clone. `--reference` makes the clone borrow the
+  // cache's objects instead of downloading them: the clone's own
+  // object store stays empty and every object it reads comes from
+  // the cache. `--no-checkout` keeps the working tree empty until
+  // the head is checked out below.
+  log("clone", "cloning a private repo that borrows the shared cache", {
+    tenant: ctx.tenantRepo,
+    cache: cacheDir,
+    dir: repoDir,
+  });
+  await execFile(
+    "git",
+    [
+      "-c",
+      "protocol.version=2",
+      "clone",
+      "--reference",
+      cacheDir,
+      "--no-checkout",
+      repoUrl,
+      repoDir,
+    ],
+    { env: gitEnv, timeout: 5 * 60 * 1000 },
+  );
+
+  // The head is normally already visible through the borrow. It is
+  // not when the cache refresh failed, or when the head lives in a
+  // fork whose objects the cache never had, so the private clone
+  // fetches it itself — into its own object store, which is
+  // private and needs no lock.
+  if (!(await headIsVisible(repoDir, headSha, gitEnv, execFile))) {
+    log("clone", "head not visible through the cache; fetching it into the private clone", {
+      dir: repoDir,
+      sha: headSha,
+    });
+    await execFile(
+      "git",
+      [
+        "-c",
+        "protocol.version=2",
+        "fetch",
+        "--no-tags",
+        "origin",
+        "--",
+        headSha,
+      ],
+      { env: gitEnv, cwd: repoDir, timeout: 5 * 60 * 1000 },
+    );
+  }
+
+  await registerLfsFilters(repoDir, gitEnv, execFile, log);
+  await checkoutHead(repoDir, headSha, gitEnv, execFile);
+  await ensureLocalBaseRef(repoDir, baseRef, gitEnv, execFile, log);
+}
+
+// cacheHasGitDir reports whether the shared cache holds a git
+// directory. A repository whose init Job has not run yet answers
+// false, and the review falls back to a private clone of its own.
+export async function cacheHasGitDir(
+  cacheDir: string,
+  gitEnv: NodeJS.ProcessEnv,
+  execFile: ExecFileLike,
+): Promise<boolean> {
+  try {
+    await execFile(
+      "git",
+      ["rev-parse", "--git-dir"],
+      { env: gitEnv, cwd: cacheDir, timeout: 10_000 },
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// registerLfsFilters wires the LFS smudge and clean filters into
+// the clone's own config. `--local` writes the repo-local config
+// instead of the system or global one, so the filters cannot leak
+// into another review's clone.
+//
+// The runtime image does not ship git-lfs (the Dockerfile installs
+// `ca-certificates git libffi8 libssl3 zlib1g` and nothing else),
+// so the install exits with "git: 'lfs' is not a git command". That
+// is a warning, not a failure: the scoped pull below has its own
+// fallback, and a repository without LFS objects does not need the
+// filters at all.
+async function registerLfsFilters(
+  repoDir: string,
+  gitEnv: NodeJS.ProcessEnv,
+  execFile: ExecFileLike,
+  log: (stage: string, msg: string, extra?: Record<string, unknown>) => void,
+): Promise<void> {
+  log("clone", "registering LFS filters (--local)", { dir: repoDir });
+  try {
+    await execFile(
+      "git",
+      ["lfs", "install", "--local"],
+      { env: gitEnv, cwd: repoDir, timeout: 60_000 },
+    );
+  } catch (err) {
+    log("clone", "git lfs install --local failed (git-lfs likely missing); proceeding without LFS filters", {
+      dir: repoDir,
+      err: String(err instanceof Error ? err.message : err),
+    });
+  }
+}
+
+// checkoutHead points the private tree at the pull request's head.
+// The branch is the review's own: nothing else can move it.
+async function checkoutHead(
+  repoDir: string,
+  headSha: string,
+  gitEnv: NodeJS.ProcessEnv,
+  execFile: ExecFileLike,
+): Promise<void> {
+  await execFile(
+    "git",
+    ["checkout", "-B", "boop-review", headSha],
+    { env: gitEnv, cwd: repoDir, timeout: 60_000 },
+  );
+}
+
+// headIsVisible reports whether the private clone can already
+// resolve the head, which it can when the shared cache holds it.
+async function headIsVisible(
+  repoDir: string,
+  headSha: string,
+  gitEnv: NodeJS.ProcessEnv,
+  execFile: ExecFileLike,
+): Promise<boolean> {
+  try {
+    await execFile(
+      "git",
+      ["cat-file", "-e", headSha],
+      { env: gitEnv, cwd: repoDir, timeout: 30_000 },
+    );
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 // runLfsScopedPull is the shared BOOP-7 scoped-pull

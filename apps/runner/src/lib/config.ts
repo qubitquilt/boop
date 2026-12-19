@@ -514,6 +514,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   // never stages the script. Overridable so a local run can put it
   // somewhere writable on a workstation.
   verificationScratchDir: string;
+  // BOOP-551: the isolated mode's paths. The shared git cache the
+  // review borrows objects from, and the directory this review's
+  // structural index lives in. Both absent in the shared mode. See
+  // the receiver's repo_mode.go for the mode.
+  tenantCacheDir: string | null;
+  tokenadeDir: string | null;
 } {
   const required = env.BOOP_INIT_MODE === "1"
     ? ["PR_OWNER", "PR_REPO", "PR_BASE_REF"]
@@ -619,6 +625,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
     // runner `cd`s into before `git fetch`.
     tenantRepo: env.BOOP_TENANT_REPO || null,
     repoMountPath: env.BOOP_REPO_MOUNT_PATH || null,
+    // BOOP-551: the isolated mode's paths. Both absent in the
+    // shared-working-tree mode, where every review checks out into
+    // the same directory.
+    tenantCacheDir: env.BOOP_TENANT_CACHE_DIR || null,
+    tokenadeDir: env.BOOP_TOKENADE_DIR || null,
     // QUB-110: parent-run id. Set by the receiver's
     // re-run jobbuilder when this Job is a re-run
     // of an earlier run. The runner uses it to

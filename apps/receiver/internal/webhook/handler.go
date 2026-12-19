@@ -232,6 +232,11 @@ type Config struct {
 	// (the default) or "opencode". Forwarded to every runner Job as
 	// BOOP_LLM_PROVIDER.
 	LLMProvider string
+	// RepoMode is how a review obtains its working tree:
+	// RepoModeShared or RepoModeIsolated. See repo_mode.go for the
+	// canonical statement of the two modes; this field only carries
+	// which one the receiver runs in.
+	RepoMode string
 	// QUB-106: model id forwarded to every runner Job as
 	// OPENROUTER_MODEL. Sourced from the receiver's own
 	// OPENROUTER_MODEL env var (typically pinned in the
@@ -2318,9 +2323,14 @@ type templateVars struct {
 	// repoMountPath (e.g. "acme/alpha/boop"). When
 	// PVCName is empty, the legacy EmptyDir work
 	// volume applies.
-	PVCName     string
-	PVCSubPath  string
-	LLMProvider string // BOOP_LLM_PROVIDER: openrouter | opencode
+	PVCName    string
+	PVCSubPath string
+	// Isolated marks the BOOP-551 mode. See repo_mode.go.
+	Isolated bool
+	// StorageQuotaGB is the tenant's storage quota. It sizes the
+	// private work volume in the isolated mode.
+	StorageQuotaGB int
+	LLMProvider    string // BOOP_LLM_PROVIDER: openrouter | opencode
 	// BOOP-329: the deepest review depth the tenant's plan buys,
 	// forwarded as BOOP_REVIEW_MAX_DEPTH. The runner caps its
 	// auto-selected depth with it. Empty = base, the tight end:
@@ -2506,11 +2516,11 @@ func (h *Handler) resolveFeatureFlagsForSubmit(ctx context.Context, tenantID, ow
 }
 
 type prMeta struct {
-	Action  string
-	Owner   string
-	Repo    string
-	Number  int
-	HeadSHA string
+	Action        string
+	Owner         string
+	Repo          string
+	Number        int
+	HeadSHA       string
 	BaseRef       string
 	DefaultBranch string // repository.default_branch when present in the webhook payload
 	// BOOP-29: the fields the prs upsert needs.
@@ -2999,8 +3009,29 @@ func (h *Handler) publicPRURL(tenantID, owner, repo string, number int) string {
 		url.PathEscape(strconv.Itoa(number))
 }
 
-// resolveTenantForJob returns the (tenantID, priorityClass)
-// pair the BOOP-20 + BOOP-21 paths need at submit time.
+// jobTenant is what the tenant lookup yields for a Job: the
+// identities the submit path stamps, and the quota that sizes the
+// private work volume.
+//
+// It is a struct rather than a list of returns because the list grew
+// to five values, three of them strings, and the one integer among
+// them was impossible to tell from the strings at the call site.
+type jobTenant struct {
+	// ID is the tenant's slug. Empty on the legacy tenant-less path.
+	ID string
+	// PriorityClass is the tenant's tier class (BOOP-20).
+	PriorityClass string
+	// ReviewMaxDepth is the deepest review the tenant's plan buys
+	// (BOOP-329).
+	ReviewMaxDepth string
+	// StorageQuotaGB is the tenant's storage quota. It sizes the
+	// private work volume in the isolated mode (BOOP-551).
+	StorageQuotaGB int
+}
+
+// resolveTenantForJob returns the tenant facts a Job needs at submit
+// time: the tenant id, the priority class, the review depth and the
+// storage quota (a jobTenant).
 //
 // BOOP-112 splits the old silent ("", "") fall-through into
 // its two causes:
@@ -3011,7 +3042,7 @@ func (h *Handler) publicPRURL(tenantID, owner, repo string, number int) string {
 //     work (no cap, no run row, the platform OpenRouter key
 //     would pay), so it does not do the work.
 //   - any other store error keeps the fail-open contract —
-//     ("", "", nil) and a Warn naming the error transient — so
+//     the zero jobTenant and a Warn naming the error transient — so
 //     a KMS or Postgres blip does not 500 every delivery.
 //     Operators spot a sustained backend failure from the
 //     receiver logs and recover via the existing tenant
@@ -3022,21 +3053,51 @@ func (h *Handler) publicPRURL(tenantID, owner, repo string, number int) string {
 //     B1), so the fail-open here only shapes the return
 //     value, not the outcome.
 //
-// A nil store (data layer disabled) returns ("", "", nil): the
+// A nil store (data layer disabled) returns the zero value: the
 // legacy pre-BOOP-10 behaviour, unchanged.
-func (h *Handler) resolveTenantForJob(ctx context.Context, installationID int64) (tenantID, priorityClass, reviewMaxDepth string, err error) {
+func (h *Handler) resolveTenantForJob(ctx context.Context, installationID int64) (jobTenant, error) {
 	if h.store == nil {
-		return "", "", "", nil
+		return jobTenant{}, nil
 	}
 	tenant, err := h.store.LookupTenantByInstallation(ctx, installationID)
 	if err != nil {
 		if errors.Is(err, store.ErrUnknownTenant) {
-			return "", "", "", err
+			return jobTenant{}, err
 		}
 		h.logger.Warn("tenant lookup for submit failed (transient; proceeding unattributed)", "installation", installationID, "err", err)
-		return "", "", "", nil
+		return jobTenant{}, nil
 	}
-	return tenant.ID, tenant.PriorityClass, reviewMaxDepthForPlan(tenant.Plan), nil
+	return jobTenant{
+		ID:             tenant.ID,
+		PriorityClass:  tenant.PriorityClass,
+		ReviewMaxDepth: reviewMaxDepthForPlan(tenant.Plan),
+		StorageQuotaGB: int(tenant.StorageQuotaGB),
+	}, nil
+}
+
+// tenantStorageQuotaGB returns the tenant's storage quota in
+// gigabytes, or 0 when it cannot be read.
+//
+// The quota sizes the private work volume in the isolated mode
+// (BOOP-551). A tenant that cannot be read gets 0, and the volume
+// then carries no size limit — a review that runs out of disk fails
+// loudly on the write rather than silently on a limit that was never
+// set.
+//
+// The name says what 0 means, and a read failure is logged rather
+// than swallowed: a tenant whose quota silently became 0 would get
+// an unlimited volume, and an operator reading the logs should be
+// able to see that happen.
+func (h *Handler) tenantStorageQuotaGB(ctx context.Context, tenantID string) int {
+	if h.store == nil || tenantID == "" {
+		return 0
+	}
+	tenant, err := h.store.GetTenant(ctx, tenantID)
+	if err != nil {
+		h.logger.Warn("tenant storage quota read failed; the private work volume gets no size limit", "tenant", tenantID, "err", err)
+		return 0
+	}
+	return int(tenant.StorageQuotaGB)
 }
 
 // reviewMaxDepthForPlan is the deepest review depth the tenant's
@@ -3106,10 +3167,10 @@ const (
 //   - a non-empty tenant whose GetTenant errors is an outage at
 //     the gate itself;
 //   - an EMPTY tenant id is the same outage one step earlier —
-//     resolveTenantForJob's documented fail-open lands ("", "", nil)
-//     here, and the verified-tenant reconciliation lookup fails the
-//     same way, so the empty id is the outage's fingerprint, not a
-//     legacy shape. The earlier code returned "not paused" for it,
+//     resolveTenantForJob's documented fail-open lands a zero
+//     jobTenant here, and the verified-tenant reconciliation lookup
+//     fails the same way, so the empty id is the outage's
+//     fingerprint, not a legacy shape. The earlier code returned "not paused" for it,
 //     which let an outage bypass the gate entirely.
 //
 // The arms that stay pauseClear:

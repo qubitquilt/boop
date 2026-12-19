@@ -445,6 +445,12 @@ export const NON_PROMPT_ENV: readonly NonPromptEnv[] = [
       "BOOP_RETRIGGER_STAGE",
       "BOOP_TENANT_ID",
       "BOOP_TENANT_REPO",
+      // BOOP-551: the shared git cache the review borrows objects
+      // from and the directory its structural index lives in. Both
+      // are paths: they locate a mount, they cannot change what the
+      // reviewer is asked.
+      "BOOP_TENANT_CACHE_DIR",
+      "BOOP_TOKENADE_DIR",
       "BOOP_VERIFICATION_SCRATCH_DIR",
       "BOOP_WORKDIR",
       // BOOP-533: the definition's content address and mount path are
