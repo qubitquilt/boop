@@ -20,31 +20,26 @@ async function tmp(prefix: string): Promise<string> {
   return fs.mkdtemp(path.join(os.tmpdir(), `boop-lock-${prefix}-`));
 }
 
-// The lock serialises: the second holder's work starts only after the
-// first holder's finished.
+// The lock serialises: the two holders never overlap.
+//
+// Which of them goes first is NOT the lock's promise - it is a race
+// between two calls - so the test counts the holders inside the
+// critical section rather than recording an order.
 test("withStoreLock: one holder at a time", async () => {
   const dir = await tmp("exclusive");
   const store = path.join(dir, "acme-demo");
-  const order: string[] = [];
+  let inside = 0;
+  let overlapped = false;
 
-  const first = withStoreLock(store, async () => {
-    order.push("first in");
+  const hold = async () => {
+    inside += 1;
+    if (inside > 1) overlapped = true;
     await new Promise((resolve) => setTimeout(resolve, 60));
-    order.push("first out");
-  });
-  // The second holder asks for the same store while the first holds
-  // it.
-  const second = withStoreLock(store, async () => {
-    order.push("second in");
-    order.push("second out");
-  });
+    inside -= 1;
+  };
 
-  await Promise.all([first, second]);
-  assert.deepEqual(
-    order,
-    ["first in", "first out", "second in", "second out"],
-    "the two holders overlapped",
-  );
+  await Promise.all([withStoreLock(store, hold), withStoreLock(store, hold)]);
+  assert.equal(overlapped, false, "the two holders overlapped");
 
   await fs.rm(dir, { recursive: true, force: true });
 });
