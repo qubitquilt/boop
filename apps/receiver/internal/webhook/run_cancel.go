@@ -203,5 +203,7 @@ func (h *Handler) releaseLeaseForCanceledRun(ctx context.Context, run store.Run)
 		return
 	}
 	h.logger.Info("released lease on cancel", "run", run.ID, "lease", leaseName)
-	h.drainQueuedReviewForRepoExcluding(ctx, run.Owner, run.Repo, 0, nil)
+	drainCtx, drainCancel := context.WithTimeout(context.WithoutCancel(ctx), reconcileTickTimeout)
+	defer drainCancel()
+	h.drainQueuedReviewForRepoExcluding(drainCtx, run.Owner, run.Repo, 0, nil)
 }
