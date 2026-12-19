@@ -681,6 +681,25 @@ func TestTouchRunHeartbeat_RecoversOrphanedAndPreservesTerminal(t *testing.T) {
 			t.Errorf("%s after heartbeat: ended_at = nil, want preserved", tc.id)
 		}
 	}
+
+	// 4. Waiting run with cancel_requested_at set must NOT flip to running on heartbeat (F1).
+	cancReqID := "boop-a-b-6-hb-creq"
+	if _, err := s.UpsertRun(ctx, sampleRun(cancReqID, "a", "b", 6, "hbcreq6", StatusPending, oldStart)); err != nil {
+		t.Fatalf("seed cancel-requested pending: %v", err)
+	}
+	if _, err := s.RequestRunCancel(ctx, cancReqID, "admin:test"); err != nil {
+		t.Fatalf("RequestRunCancel: %v", err)
+	}
+	if err := s.TouchRunHeartbeat(ctx, cancReqID); err != nil {
+		t.Fatalf("TouchRunHeartbeat cancel-requested: %v", err)
+	}
+	got, err = s.GetRun(ctx, cancReqID)
+	if err != nil {
+		t.Fatalf("get cancel-requested: %v", err)
+	}
+	if got.Status != StatusPending {
+		t.Errorf("cancel-requested pending after heartbeat: status = %q, want pending", got.Status)
+	}
 }
 
 func TestListRuns_FilterByOwnerRepo(t *testing.T) {
