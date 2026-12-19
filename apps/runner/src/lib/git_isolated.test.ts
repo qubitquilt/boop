@@ -185,7 +185,10 @@ test("the isolated checkout falls back to a private clone when the cache is empt
   assert.equal(clone[clone.length - 1], PATHS.repoDir);
 });
 
-test("the shared mode still checks out in the tenant PVC's directory", async () => {
+// The shared mode borrows nothing and clones nothing: it reuses the
+// PVC's own clone. What the shared mode checks out INTO is the
+// BOOP-15 path's business, and those tests assert it.
+test("the shared mode borrows nothing and clones nothing", async () => {
   const deps = makeDeps();
   const ctx = makeCtx({ tenantCacheDir: null });
   await cloneRepo(ctx.installationToken, ctx, deps);

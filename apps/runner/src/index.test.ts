@@ -43,8 +43,8 @@ const env = {
 };
 
 // The isolated mode's two path env vars, named by the contract the
-// receiver and the runner share. The runner stamps the index
-// directory on the Job; the receiver reads it here.
+// receiver and the runner share. The receiver stamps the index
+// directory on the Job; the runner reads it here.
 const isolatedContract = JSON.parse(
   readFileSync(new URL("./lib/testdata/boop551-isolated-env-contract.json", import.meta.url), "utf8"),
 ) as { cacheDirEnvName: string; tokenadeDirEnvName: string };
