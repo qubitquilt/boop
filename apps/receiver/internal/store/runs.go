@@ -278,6 +278,28 @@ func (s *Store) UpsertRun(ctx context.Context, r Run) (Run, error) {
 		}
 	}
 
+	if err := upsertRunTx(ctx, tx, r); err != nil {
+		return Run{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Run{}, fmt.Errorf("store: commit run tx: %w", err)
+	}
+	return s.GetRun(ctx, r.ID)
+}
+
+// upsertRunTx writes the run row inside the caller's transaction.
+//
+// It is the one place the row's shape is written down, because two
+// paths write it: UpsertRun (every review) and ReserveRunWithinBudget
+// (a review admitted under the tenant's concurrency budget). A copy
+// of the INSERT in the second path would silently under-write the
+// row the next time a migration adds a runs column, and the two
+// paths would drift apart in exactly the way that is hardest to
+// notice.
+//
+// The caller owns the transaction, so the PR row's ensure and the run
+// row's write still commit or fail together.
+func upsertRunTx(ctx context.Context, tx *sql.Tx, r Run) error {
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO runs (
 			id, owner, repo, pr_number, commit_sha, base_ref,
@@ -311,12 +333,9 @@ func (s *Store) UpsertRun(ctx context.Context, r Run) (Run, error) {
 		r.AnchorType, r.AnchorRef,
 		r.CreatedAt.UTC().Format(time.RFC3339Nano), r.UpdatedAt.UTC().Format(time.RFC3339Nano),
 	); err != nil {
-		return Run{}, fmt.Errorf("store: upsert run: %w", err)
+		return fmt.Errorf("store: upsert run: %w", err)
 	}
-	if err := tx.Commit(); err != nil {
-		return Run{}, fmt.Errorf("store: commit run tx: %w", err)
-	}
-	return s.GetRun(ctx, r.ID)
+	return nil
 }
 
 // EnsurePR creates the PR's minimal prs row (state 'open', no

@@ -5,7 +5,9 @@ package github
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"reflect"
 	"regexp"
 	"strings"
@@ -14,6 +16,23 @@ import (
 
 	"github.com/google/go-github/v68/github"
 )
+
+// IsNotFound reports whether the error is GitHub's "no such
+// resource" answer.
+//
+// The difference matters to the callers that hold durable work: a
+// pull request that is gone will never be reviewable, while a
+// network failure or a rate limit says nothing about the pull
+// request and the work must survive. A revoked INSTALLATION fails
+// earlier, at the token, so a 404 here means the pull request (or
+// the repository) is no longer visible to this installation.
+func IsNotFound(err error) bool {
+	var resp *github.ErrorResponse
+	if errors.As(err, &resp) {
+		return resp.Response != nil && resp.Response.StatusCode == http.StatusNotFound
+	}
+	return false
+}
 
 // Client is bound to a single GitHub App installation. It mints and
 // caches its own installation token; safe for concurrent use.

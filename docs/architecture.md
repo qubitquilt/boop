@@ -403,11 +403,15 @@ spec the receiver submits; everything after that is a clean pod start.
 - **Isolated mode (BOOP-551):** `BOOP_REPO_MODE=isolated` gives every
   review its own git directory and its own working tree, and the tenant
   PVC keeps a git cache the review borrows objects from. Nothing two
-  reviews of one repository share needs a lock, so the review path takes
-  no per-repo Lease and several reviews of one repository may run at
-  once. What bounds them is the tenant's concurrency budget (#1452) and,
-  before that lands, the cluster's resources. `repo_mode.go` is the
-  canonical statement of the mode.
+  reviews of one repository share needs a lock, so the per-repo Lease
+  leaves the review path and several reviews of one repository may run
+  at once. What bounds them is the tenant's **concurrency budget**
+  (`tenants.max_concurrent_reviews`, else the plan's default): a
+  submission over the budget is parked and acked 202 `queued`, and the
+  tenant's drain starts it when a slot frees. The budget's check and
+  the run row's write are one transaction under a per-tenant lock, so
+  two submissions arriving together cannot both take the last slot.
+  `repo_mode.go` is the canonical statement of the mode.
 - **GitHub App:** each Job mints its own installation token. Token cache
   is per-pod (so no cross-pod contention).
 

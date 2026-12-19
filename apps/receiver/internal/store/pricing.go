@@ -51,6 +51,20 @@ type PlanSpec struct {
 	// costs, the depth says how deep it goes. A plan buys
 	// every depth up to this one.
 	MaxReviewDepth ReviewDepth
+	// MaxConcurrentReviews is how many reviews the plan's
+	// tenants may have in flight at once (BOOP-551). It is
+	// the third axis of the pricing story: what a review
+	// costs, how deep it goes, and how many run at the same
+	// time.
+	//
+	// The solo tier is one at a time, which is the behaviour
+	// every tenant had while the per-repo Lease serialised
+	// a repository's reviews, and the enterprise tier is the
+	// most a single cluster serves without one tenant's burst
+	// taking the nodes another tenant needs.
+	//
+	// A tenant's own max_concurrent_reviews overrides this.
+	MaxConcurrentReviews int
 }
 
 // ReviewDepth is the depth tier one review runs at (BOOP-329).
@@ -155,44 +169,48 @@ func (s PlanSpec) ReviewDepths() []ReviewDepth {
 // same commit.
 var planLadder = map[TenantPlan]PlanSpec{
 	PlanSolo: {
-		Plan:               PlanSolo,
-		DisplayName:        "Solo",
-		MonthlyPriceUSD:    15,
-		PriorityClass:      "boop-low",
-		StorageQuotaGB:     1,
-		MonthlyReviewLimit: 0,
-		MultiUser:          false,
-		MaxReviewDepth:     ReviewDepthBase,
+		Plan:                 PlanSolo,
+		DisplayName:          "Solo",
+		MonthlyPriceUSD:      15,
+		PriorityClass:        "boop-low",
+		StorageQuotaGB:       1,
+		MonthlyReviewLimit:   0,
+		MultiUser:            false,
+		MaxReviewDepth:       ReviewDepthBase,
+		MaxConcurrentReviews: 1,
 	},
 	PlanPowerSolo: {
-		Plan:               PlanPowerSolo,
-		DisplayName:        "Power Solo",
-		MonthlyPriceUSD:    100,
-		PriorityClass:      "boop-medium",
-		StorageQuotaGB:     30,
-		MonthlyReviewLimit: 0,
-		MultiUser:          false,
-		MaxReviewDepth:     ReviewDepthPlus,
+		Plan:                 PlanPowerSolo,
+		DisplayName:          "Power Solo",
+		MonthlyPriceUSD:      100,
+		PriorityClass:        "boop-medium",
+		StorageQuotaGB:       30,
+		MonthlyReviewLimit:   0,
+		MultiUser:            false,
+		MaxReviewDepth:       ReviewDepthPlus,
+		MaxConcurrentReviews: 3,
 	},
 	PlanTeam: {
-		Plan:               PlanTeam,
-		DisplayName:        "Team",
-		MonthlyPriceUSD:    400,
-		PriorityClass:      "boop-medium",
-		StorageQuotaGB:     100,
-		MonthlyReviewLimit: 0,
-		MultiUser:          true,
-		MaxReviewDepth:     ReviewDepthApex,
+		Plan:                 PlanTeam,
+		DisplayName:          "Team",
+		MonthlyPriceUSD:      400,
+		PriorityClass:        "boop-medium",
+		StorageQuotaGB:       100,
+		MonthlyReviewLimit:   0,
+		MultiUser:            true,
+		MaxReviewDepth:       ReviewDepthApex,
+		MaxConcurrentReviews: 6,
 	},
 	PlanEnterprise: {
-		Plan:               PlanEnterprise,
-		DisplayName:        "Enterprise",
-		MonthlyPriceUSD:    0, // custom pricing
-		PriorityClass:      "boop-high",
-		StorageQuotaGB:     0, // custom quotas; operator-set
-		MonthlyReviewLimit: 0,
-		MultiUser:          true,
-		MaxReviewDepth:     ReviewDepthApex,
+		Plan:                 PlanEnterprise,
+		DisplayName:          "Enterprise",
+		MonthlyPriceUSD:      0, // custom pricing
+		PriorityClass:        "boop-high",
+		StorageQuotaGB:       0, // custom quotas; operator-set
+		MonthlyReviewLimit:   0,
+		MultiUser:            true,
+		MaxReviewDepth:       ReviewDepthApex,
+		MaxConcurrentReviews: 12,
 	},
 }
 

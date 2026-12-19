@@ -22,6 +22,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -516,6 +517,122 @@ func (h *Handler) reconcileJobsOnce(ctx context.Context) {
 	for _, job := range pendingDispatch {
 		h.dispatchPendingHeadIfIdle(ctx, job, activePRs, activeRepos)
 	}
+	// BOOP-551: the tenant's concurrency budget. A tenant's work
+	// waits for a tenant's slot, not for one repository's Lease, so
+	// the drain is tenant-scoped. It runs once per tick, after the
+	// terminal Jobs have released their leases, so a slot freed by a
+	// finished review is filled in the same tick.
+	//
+	// The tenants are the ones with work queued: a tenant whose
+	// budget blocked a submission has no live Job to trigger the
+	// drain, and its work would otherwise sit until some other
+	// tenant's review ended.
+	//
+	// A tenant whose run just terminated is in that set too - it has
+	// queued work precisely because it was busy - so the terminal
+	// Jobs' own tenant annotations add nothing to it.
+	h.drainQueuedReviewsForTenants(ctx, activePRs)
+}
+
+// drainQueuedReviewsForTenants starts at most one queued review for
+// each tenant that has a free slot.
+//
+// The tenants considered are the ones whose runs terminated in this
+// pass and the ones with work queued. A tenant in the second set has
+// no live Job of its own, so nothing else would ever wake it.
+func (h *Handler) drainQueuedReviewsForTenants(ctx context.Context, activePRs map[string]bool) {
+	if h.store == nil || h.kube == nil {
+		return
+	}
+	// The tenant drain is the budget's drain, and the budget is only
+	// consulted in the isolated mode. In the shared mode the per-repo
+	// Lease is the limiter, and a budget-gated drain would be MORE
+	// restrictive than it: a solo tenant with two repositories would
+	// lose the second repository's concurrent review, because the
+	// budget counts the tenant's runs across repositories.
+	if h.cfg.RepoMode != RepoModeIsolated {
+		return
+	}
+	// A tenant whose submissions were parked has no Job at all, so
+	// it has to be found by the queue itself.
+	queued, err := h.store.ListTenantIDsWithPendingReviews(ctx)
+	if err != nil {
+		h.logger.Warn("queue: list tenants with pending reviews", "err", err)
+		return
+	}
+	// The tenants are drained in a stable order. The list arrives
+	// in whatever order the query returned, so without the sort the
+	// tenant that gets the tick's remaining budget is different
+	// every time, and a tenant at the back of the queue can wait
+	// several ticks under load for no reason other than the order
+	// the query happened to produce.
+	ids := make([]string, 0, len(queued))
+	ids = append(ids, queued...)
+	sort.Strings(ids)
+	// The sort alone makes the starvation deterministic: the tenant
+	// at the back of the order is the same one every tick, so under
+	// load it waits for ever. The rotation is what breaks that -
+	// each tick starts at a different tenant, so every tenant is
+	// first once.
+	ids = h.rotateTenantDrain(ids)
+	// The tick's own budget for the drain. The tenants share it, so
+	// the loop cannot spend the tick the reconciler needs for the
+	// work that is not the drain.
+	deadline := tickDrainDeadline(ctx, time.Now())
+	for _, tenantID := range ids {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			h.logger.Debug("queue: tick drain budget spent", "tenants", len(ids))
+			return
+		}
+		h.drainQueuedReviewForTenant(ctx, tenantID, activePRs, tenantDrainBudget(remaining))
+	}
+}
+
+// tickDrainDeadline is the point in time the tenant drain stops
+// spending this tick.
+//
+// It is the drain's own budget for the tick, capped by the context's
+// deadline: the drain can never spend the tick the reconciler needs
+// for the work that is not the drain.
+func tickDrainDeadline(ctx context.Context, now time.Time) time.Time {
+	deadline := now.Add(queueTickDrainBudget)
+	if ctxDeadline, ok := ctx.Deadline(); ok && ctxDeadline.Before(deadline) {
+		return ctxDeadline
+	}
+	return deadline
+}
+
+// tenantDrainBudget is what one tenant gets of the tick's drain
+// budget: its own budget, or what is left of the tick.
+func tenantDrainBudget(remaining time.Duration) time.Duration {
+	if remaining < queueTenantDrainBudget {
+		return remaining
+	}
+	return queueTenantDrainBudget
+}
+
+// rotateTenantDrain returns the tenant order rotated so the tenant
+// that loses the tick's remaining budget is a different one every
+// tick.
+//
+// The rotation is relative to the order it is given, and it returns
+// a new slice: rotating a list that was already rotated would turn
+// the rotation into a shuffle, and the tenant at the front would
+// come back after two ticks instead of after a full turn.
+//
+// The cursor belongs to the reconciler goroutine: the drain runs on
+// the reconciler's tick and nowhere else, so nothing else writes it.
+func (h *Handler) rotateTenantDrain(ids []string) []string {
+	if len(ids) < 2 {
+		return ids
+	}
+	start := h.tenantDrainCursor % len(ids)
+	h.tenantDrainCursor = (start + 1) % len(ids)
+	rotated := make([]string, 0, len(ids))
+	rotated = append(rotated, ids[start:]...)
+	rotated = append(rotated, ids[:start]...)
+	return rotated
 }
 
 // settledJobKey names a settled entry by object identity, not by Job

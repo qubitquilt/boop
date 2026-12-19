@@ -863,6 +863,51 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 			// A re-run's row starts pending: the runner owns it
 			// from its first POST.
 			_, err = h.store.CreateRerun(ctx, run, intent.ParentRunID)
+		} else if intent.Isolated {
+			// BOOP-551: the tenant's concurrency budget. The
+			// budget is resolved inside the store's transaction,
+			// and the check and the write share it under the
+			// tenant's advisory lock, so two submissions arriving
+			// together cannot both take the last free slot.
+			//
+			// The budget is only consulted in the isolated mode.
+			// In the shared mode the per-repo Lease is the
+			// serialiser and the budget would be a new
+			// restriction on behaviour every tenant already has.
+			var admitted bool
+			admitted, err = h.store.ReserveRunWithinBudget(ctx, run)
+			if err == nil && !admitted {
+				// The tenant is at its budget. The submission is
+				// parked durably and acknowledged, so the review
+				// is not lost and GitHub stops retrying. The
+				// tenant's drain starts it when a slot frees.
+				//
+				// This branch writes NO run row: the reservation
+				// refuses before any write, so a failed park
+				// leaves nothing behind and needs no cleanup. The
+				// lease branch below is the opposite - its
+				// UpsertRun wrote a pending row, so a failed park
+				// CLOSES it. A closed row is terminal and swallows
+				// the retry, which is right there: the lease
+				// branch's retry writes a new row.
+				queued, qerr := h.queueContendedSubmission(ctx, intent, waitReasonBudget)
+				if qerr == nil && queued {
+					res.Outcome = outcomeQueued
+					res.JobName = intent.JobName()
+					res.Detail = "budget"
+					return res, nil
+				}
+				if qerr != nil {
+					err = fmt.Errorf("tenant %s is at its concurrency budget and the submission could not be parked: %w", intent.TenantID, qerr)
+				} else {
+					// The park was a no-op: an explicit re-review
+					// names its own run and cannot be parked under
+					// a PR key without losing its lineage. It stays
+					// a 500 so GitHub retries the delivery until a
+					// slot frees.
+					err = fmt.Errorf("tenant %s is at its concurrency budget and this submission cannot be parked", intent.TenantID)
+				}
+			}
 		} else {
 			// BOOP-QUEUE: the row exists before the Job so the
 			// runner's first telemetry POST can find it. It stays
@@ -975,7 +1020,7 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 				// Lease, so no terminal Job will ever release it
 				// and the parked row would never drain. That
 				// failure has to stay a 500 so GitHub retries.
-				queued, qerr := h.queueContendedSubmission(ctx, intent, intent.TenantID, intent.LeaseName)
+				queued, qerr := h.queueContendedSubmission(ctx, intent, waitReasonLease)
 				if qerr == nil && queued {
 					res.Outcome = outcomeQueued
 					res.JobName = intent.JobName()
@@ -1088,6 +1133,34 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 			res.Detail = intent.JobName()
 			return res, nil
 		}
+		// BOOP-551: the run row was written pending, and in the
+		// isolated mode a pending row IS a budget reservation — the
+		// tenant's slot is held by a row that no Job will ever
+		// flip to running. Nothing else releases it: the orphan
+		// pass only marks running rows, and the delivery's
+		// redelivery was already acknowledged. A tenant whose
+		// budget is one would lose its only slot to a single
+		// transient createJob failure.
+		//
+		// The row is PARKED, not closed. A closed row is terminal,
+		// and a terminal row is read as a duplicate by the next
+		// delivery of the same pull request — which would swallow
+		// the retry (BOOP-536). Parked is not terminal, so the
+		// retry still runs, and a parked row does not hold a
+		// budget slot. It also reads as what it is: a review
+		// waiting for an event, which is the admin console's
+		// "parked" section.
+		// The park write gets its own short budget instead of the
+		// caller's: the caller's is normally already spent, and a
+		// park that failed on a spent context leaves the run row
+		// PENDING. In the isolated mode a PENDING row IS the
+		// tenant's budget slot, and nothing else releases it - the
+		// orphan pass only marks running rows - so a spent park
+		// would hold the tenant's only slot for ever.
+		parkCtx, cancelPark := context.WithTimeout(context.WithoutCancel(ctx), queueParkTimeout)
+		h.parkPendingRunIfPending(parkCtx, intent.JobName(),
+			"the Job could not be created; waiting for the delivery to be retried")
+		cancelPark()
 		h.logger.Error("create job", "delivery", intent.DeliveryID, "job", intent.JobName(), "err", err)
 		return res, fmt.Errorf("create job: %w", err)
 	}

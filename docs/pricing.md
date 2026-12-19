@@ -86,13 +86,14 @@ planned volumes documented above.
 
 ## How the ladder maps onto the tenants table
 
-| `tenants` column       | Solo → Enterprise source                                                                                 |
-| ---------------------- | -------------------------------------------------------------------------------------------------------- |
-| `plan`                 | `PlanSpecFor(plan)` — onboarding stamps `solo` (BOOP-23), the homelab seed stamps `power_solo` (BOOP-26) |
-| `priority_class`       | Stamped from the spec; read per-webhook by the BOOP-21 resolver onto the Job's `priorityClassName`       |
-| `daily_review_limit`   | Deprecated (BOOP-383); retained for schema compatibility with no receiver reader or writer               |
-| `monthly_review_limit` | Surfaced on the billing page; not enforced by the receiver                                               |
-| `storage_quota_gb`     | PVC size the BOOP-14 onboarding controller requests per repo                                             |
+| `tenants` column         | Solo → Enterprise source                                                                                                                                                                                                                                                                                                         |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `plan`                   | `PlanSpecFor(plan)` — onboarding stamps `solo` (BOOP-23), the homelab seed stamps `power_solo` (BOOP-26)                                                                                                                                                                                                                         |
+| `priority_class`         | Stamped from the spec; read per-webhook by the BOOP-21 resolver onto the Job's `priorityClassName`                                                                                                                                                                                                                               |
+| `daily_review_limit`     | Deprecated (BOOP-383); retained for schema compatibility with no receiver reader or writer                                                                                                                                                                                                                                       |
+| `monthly_review_limit`   | Surfaced on the billing page; not enforced by the receiver                                                                                                                                                                                                                                                                       |
+| `storage_quota_gb`       | PVC size the BOOP-14 onboarding controller requests per repo                                                                                                                                                                                                                                                                     |
+| `max_concurrent_reviews` | How many reviews the tenant may have in flight at once (BOOP-551). 0 reads as the plan's default: solo 1, power_solo 3, team 6, enterprise 12. -1 reads as no limit at all. Consulted only in the isolated mode, where it replaces the per-repo Lease as the admission control. Resolved inside the transaction that enforces it |
 
 The ladder source is
 `apps/receiver/internal/store/pricing.go`; the billing page

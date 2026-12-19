@@ -158,6 +158,155 @@ func (s *Store) ListPendingReviewsForRepo(ctx context.Context, owner, repo strin
 	return out, nil
 }
 
+// TenantQueueState is one tenant's queue state: the work waiting for
+// a slot, the budget that bounds it, and the runs already holding
+// one.
+//
+// The budget and the active count are resolved for EVERY tenant,
+// queued work or not. They used to come out of the queued rows, so
+// a tenant with nothing queued read as unlimited - and a consumer
+// that read the budget without checking the list first would have
+// read "no limit" for a bounded tenant.
+type TenantQueueState struct {
+	// Pending is the tenant's queued work, oldest request first.
+	// Empty when the tenant has nothing queued.
+	Pending []PendingReview
+	// Budget is the tenant's concurrency budget: a number of reviews,
+	// or BudgetUnlimited.
+	Budget int
+	// ActiveRuns is how many of the tenant's runs hold a slot now.
+	ActiveRuns int
+}
+
+// GetTenantQueueState reads the tenant's queue state in ONE round trip.
+//
+// The tenant drain asks three questions of the store - what is
+// queued, what the budget is, and how many runs hold a slot - once
+// per queued tenant per tick. Three queries meant three round trips
+// for one answer, on the reconciler's tick context, where every
+// tenant's drain shares the same budget.
+//
+// A tenant whose row is gone returns ErrUnknownTenant. The drain
+// drops that tenant's queued heads: the rows outlive the tenant, and
+// nothing else revisits them.
+func (s *Store) GetTenantQueueState(ctx context.Context, tenantID string) (TenantQueueState, error) {
+	if tenantID == "" {
+		return TenantQueueState{}, ErrEmptyPendingReviewKey
+	}
+	// The query is driven by the TENANT, not by the queued rows: the
+	// budget and the active count are the tenant's whatever it has
+	// queued, and a query driven by the rows would answer them only
+	// for a tenant that has some.
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT t.max_concurrent_reviews, t.plan, a.active,
+			(p.owner IS NOT NULL) AS has_pending,
+			COALESCE(p.tenant_id, ''), COALESCE(p.owner, ''), COALESCE(p.repo, ''),
+			COALESCE(p.pr_number, 0), COALESCE(p.head_sha, ''), COALESCE(p.base_ref, ''),
+			COALESCE(p.installation_id, 0), p.requested_at
+		FROM tenants t
+		LEFT JOIN pr_pending_reviews p ON p.tenant_id = t.id
+		CROSS JOIN (
+			SELECT COUNT(*) AS active FROM runs
+			WHERE tenant_id = $1 AND status IN ($2, $3)
+		) a
+		WHERE t.id = $1
+		ORDER BY p.requested_at ASC NULLS LAST
+	`, tenantID, string(StatusPending), string(StatusRunning))
+	if err != nil {
+		return TenantQueueState{}, fmt.Errorf("store: tenant queue state: %w", err)
+	}
+	defer rows.Close()
+	out := TenantQueueState{Budget: BudgetUnlimited}
+	var seen bool
+	for rows.Next() {
+		var column int64
+		var plan string
+		var active int
+		var hasPending bool
+		var p PendingReview
+		var requestedAt sql.NullTime
+		if err := rows.Scan(
+			&column, &plan, &active, &hasPending,
+			&p.TenantID, &p.Owner, &p.Repo, &p.PRNumber, &p.HeadSHA,
+			&p.BaseRef, &p.InstallationID, &requestedAt,
+		); err != nil {
+			return TenantQueueState{}, fmt.Errorf("store: tenant queue state scan: %w", err)
+		}
+		seen = true
+		out.Budget = budgetFromColumn(column, plan)
+		out.ActiveRuns = active
+		if !hasPending {
+			// The tenant's own row with nothing queued: the LEFT
+			// JOIN's empty side. The budget and the count are
+			// already read; the queue is empty.
+			continue
+		}
+		if requestedAt.Valid {
+			p.RequestedAt = requestedAt.Time
+		}
+		out.Pending = append(out.Pending, p)
+	}
+	if err := rows.Err(); err != nil {
+		return TenantQueueState{}, fmt.Errorf("store: tenant queue state rows: %w", err)
+	}
+	if !seen {
+		// The tenant row is gone. There is no budget to resolve
+		// and nothing the drain can dispatch.
+		return TenantQueueState{}, ErrUnknownTenant
+	}
+	return out, nil
+}
+
+// DeletePendingReviewsForTenant drops every queued head of a tenant.
+//
+// The rows outlive the tenant: pr_pending_reviews has no foreign key
+// on tenant_id, so a deleted tenant leaves its queued work behind.
+// Nothing else revisits it - the drain cannot, because the tenant's
+// row is what it reads - so the rows are dropped when the drain finds
+// the tenant gone.
+func (s *Store) DeletePendingReviewsForTenant(ctx context.Context, tenantID string) error {
+	if tenantID == "" {
+		return ErrEmptyPendingReviewKey
+	}
+	if _, err := s.db.ExecContext(ctx, `
+		DELETE FROM pr_pending_reviews WHERE tenant_id = $1
+	`, tenantID); err != nil {
+		return fmt.Errorf("store: delete pending reviews for tenant: %w", err)
+	}
+	return nil
+}
+
+// ListTenantIDsWithPendingReviews returns the tenants that have work
+// waiting, without duplicates.
+//
+// The tenant drain needs this because a tenant whose submissions were
+// parked on its concurrency budget has no live Job of its own: its
+// work would wait for some other tenant's review to end before
+// anything woke it.
+func (s *Store) ListTenantIDsWithPendingReviews(ctx context.Context) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT DISTINCT tenant_id
+		FROM pr_pending_reviews
+		WHERE tenant_id <> ''
+	`)
+	if err != nil {
+		return nil, fmt.Errorf("store: list tenants with pending reviews: %w", err)
+	}
+	defer rows.Close()
+	out := make([]string, 0)
+	for rows.Next() {
+		var tenantID string
+		if err := rows.Scan(&tenantID); err != nil {
+			return nil, fmt.Errorf("store: list tenants with pending reviews scan: %w", err)
+		}
+		out = append(out, tenantID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: list tenants with pending reviews rows: %w", err)
+	}
+	return out, nil
+}
+
 // DeletePendingReview removes the PR's pending head ONLY when it still
 // matches headSHA. The compare is the concurrency guard: a newer push
 // that replaced the row between the read and the delete must survive,

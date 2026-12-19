@@ -85,7 +85,16 @@ type Tenant struct {
 	MonthlyReviewLimit       int
 	PriorityClass            string
 	StorageQuotaGB           int
-	Paused                   bool
+	// MaxConcurrentReviews is the tenant's concurrency budget
+	// (BOOP-551): how many reviews it may have in flight at once.
+	// 0 reads as "use the plan's default", so a tenant that has
+	// never been tuned follows the ladder.
+	//
+	// The column is deliberately absent from UpsertTenant: it is a
+	// setting an operator sets, and the installation upsert would
+	// otherwise reset it to 0 on every install event.
+	MaxConcurrentReviews int
+	Paused               bool
 	// OffboardedAt / OffboardedBy are the BOOP-43
 	// offboarding stamp (migration v17). OffboardedAt nil =
 	// live tenant; non-nil = offboarded (webhooks ack
@@ -241,6 +250,7 @@ func (s *Store) GetTenant(ctx context.Context, id string) (Tenant, error) {
 			monthly_review_limit,
 			priority_class, storage_quota_gb, paused,
 			COALESCE(allowed_cli_client_ids, '[]'),
+			max_concurrent_reviews,
 			offboarded_at, COALESCE(offboarded_by, ''),
 			created_at, updated_at
 		FROM tenants WHERE id = $1
@@ -268,6 +278,7 @@ func (s *Store) GetTenant(ctx context.Context, id string) (Tenant, error) {
 		&t.MonthlyReviewLimit,
 		&t.PriorityClass, &t.StorageQuotaGB, &paused,
 		&cliIDs,
+		&t.MaxConcurrentReviews,
 		&offboardedAt, &offboardedBy,
 		&createdAt, &updatedAt,
 	); err != nil {

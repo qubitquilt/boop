@@ -239,13 +239,16 @@ starts exactly one queued PR when the Lease frees, resolving
 that PR's current head from GitHub first so a superseded SHA
 is never reviewed. It does NOT block the receiver for 30
 min. The submitJob path emits a structured `queued review` log
-line, so the queue is visible in logs.
+line — with `waiting_on` naming the admission control in words
+(`lease` or `budget`) and the Lease's own name beside it when there
+is one — so the queue is visible in logs.
 
 **Symptoms.**
 
 - `kubectl logs -n dev-tools deploy/boop-receiver` shows
-  `queued review` with the PR and the head SHA, in place of
-  the old `waiting on lease failed` + 500.
+  `queued review` with the PR, the head SHA and the
+  `waiting_on` reason — `lease` or `budget` — in place of the old
+  `waiting on lease failed` + 500.
 - The webhook delivery shows 202 (`queued`), not 500; GitHub
   does not retry it.
 - The queued run appears as `pending` in `boop runs list`,

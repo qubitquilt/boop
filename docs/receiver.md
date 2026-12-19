@@ -390,7 +390,7 @@ retries are deliberately not queued — their `-r{N}` name and
 parent-run identity cannot be reconstructed from a PR-keyed row, so
 they keep the old 500 + GitHub-redelivery path.
 
-### The isolated working tree
+### The isolated mode and the per-tenant concurrency budget
 
 `BOOP_REPO_MODE` picks how a review obtains its working tree.
 `shared` (the default) checks out into the tenant PVC's shared
@@ -406,10 +406,145 @@ statement of the mode; this section restates it.
 
 The mode ships off. A receiver that has never heard of the flag keeps
 the behaviour every existing review was written against, and an
-operator who wants the isolated mode flips one env var. Several reviews
-of one repository may then run at once: what bounds them is the
-tenant's concurrency budget (#1452), and before that budget lands, the
-cluster's own resources.
+operator who wants the isolated mode flips one env var. In the isolated mode the per-repo Lease leaves the review path
+entirely, and the tenant's **concurrency budget** becomes the
+admission control. `tenants.max_concurrent_reviews` is how many
+reviews a tenant may have in flight at once; 0 reads as the plan's
+default (solo 1, power solo 3, team 6, enterprise 12). A submission
+that would exceed the budget is parked in the same
+`pr_pending_reviews` table and acknowledged HTTP 202 `queued`.
+
+The budget check and the run row's write are one transaction under a
+per-tenant advisory lock, so two submissions arriving together cannot
+both take the last free slot: the second waits for the first to
+commit and then sees the row the first wrote. The count covers
+`pending` and `running` rows, because a pending row is the
+reservation — the submit path writes it before it creates the Job.
+The budget is resolved **inside** that transaction, not by the
+caller: resolving it outside meant the number could be read a moment
+before the transaction that relies on it began, so a read failure in
+between silently turned a bounded tenant into an unbounded one.
+
+The drain is tenant-scoped, not repo-scoped: a tenant's work waits
+for a tenant's slot, not for one repository's Lease. The reconciler
+wakes the tenants that have work queued — a tenant blocked by its
+budget has no live Job of its own, so nothing else would ever wake
+it — and starts one queued review for each tenant with a free slot. A
+tenant whose run just terminated is in that set too: it has queued
+work precisely because it was busy.
+
+The tenants are drained in a stable order, and the order **rotates**
+from one tick to the next: a stable order alone made the starvation
+deterministic, because the tenant at the back of the order was the
+same one every tick and, under load, waited for ever. With the
+rotation every tenant is first once.
+
+A queued pull request whose head cannot be read does not hold up the
+ones behind it: the drain skips it, keeps the row, and tries the
+next. A head that can never be read — a deleted pull request, a
+revoked installation — would otherwise sit at the front of the queue
+and starve everything behind it.
+
+The skipping has a cost, because those reads are remote and serial:
+a queue of unreadable heads would cost one read per head per tick.
+So the reads are bounded three times over. One head read gets three
+seconds, one tenant's whole drain gets five, and the drain as a
+whole gets twenty of the reconciler's thirty second tick. The walk
+stops when the tenant's budget is spent, so a tenant with a queue of
+dead heads cannot spend the reconciler's tick — which every other
+tenant's drain shares — and every later tenant's drain still runs
+against a live context.
+
+A head GitHub answers 404 for is gone: the pull request is no longer
+visible to the installation and can never be reviewed, so its queued
+row is dropped. A row that stayed would sit at the front of the queue
+for ever — the walk skips it, but it is re-read every tick, and a
+growing dead prefix spends the tenant's drain budget before the walk
+reaches the live rows behind it. A read that fails any other way (a
+network failure, a rate limit) says nothing about the pull request,
+so its row survives for the next tick.
+
+A tenant with no limit still has a queue to walk. A row parked under
+a finite limit stays queued after the column is raised to unlimited,
+and nothing else revisits a queued row whose coordinate is gone, so
+the drain starts one review from it — exactly as it does under a
+limit.
+
+The time budgets bound the walk's CLOCK, not its CALL COUNT: a queue
+of heads that fail fast would be walked in full on every tick, and
+every one of those reads spends the installation's rate budget
+against an API that is already refusing it. So the tenant drain stops
+after five rows in a row that it could not read. A healthy queue
+skips nothing, so the cap costs a healthy tenant nothing.
+
+A tenant whose row is GONE is a different case from a tenant that
+cannot be read: its queued rows outlive it, because the queue table
+has no foreign key on the tenant, and nothing else revisits them —
+the drain reads the tenant's own row, and that row is what is
+missing. So the drain drops them.
+
+The budget bounds the drain's remote work, not its submission: a
+submission is a row write and a Job create, and abandoning one half
+way would leave a run row that holds a slot for ever.
+
+The tenant drain is the isolated mode's drain. The budget is only
+consulted in the isolated mode, and the budget counts a tenant's runs
+across all of its repositories, so a tenant drain in the shared mode
+would be more restrictive than the per-repo Lease it would replace.
+
+Both drains build the submission's arguments the same way, so a
+review the drain starts carries the pull request's title, body,
+default branch and author. The tenant drain used to leave all four
+empty, which meant every review it started — the only drain the
+isolated mode uses — ran with an empty prompt context.
+
+A submission whose Job cannot be created **parks** its run row. The
+row was the tenant's reservation, and nothing else would release it:
+the orphan pass only marks running rows, and the delivery had already
+been acknowledged. Parking rather than closing matters — a closed row
+is terminal, and a terminal row is read as a duplicate by the next
+delivery of the same pull request, which would swallow the retry.
+
+The same applies when the drain starts a head the parked row did not
+name: the parked run row belongs to a SHA nothing will ever review,
+and a pending row holds the tenant's slot, so the drain closes it and
+points it at the run that replaced it — the same thing the per-repo
+drain does. The close comes **before** the queued row is deleted. A
+close that failed must leave the row behind, so the next tick tries
+again: a parked run left pending holds the tenant's slot for ever,
+and nothing else revisits a queued row whose coordinate is gone.
+
+The budget is only consulted in the isolated mode. In the shared mode
+the per-repo Lease is the serialiser, and the budget would be a new
+restriction on behaviour every tenant already has.
+
+**Writing the budget.** `store.SetMaxConcurrentReviews` is the write
+path, and it takes one of three values:
+
+| Value                          | Meaning                                           |
+| ------------------------------ | ------------------------------------------------- |
+| a positive number              | the tenant's own limit                            |
+| `0`                            | the plan's default applies (the column's default) |
+| `store.BudgetUnlimited` (`-1`) | no limit at all                                   |
+
+A value below `BudgetUnlimited` is **rejected**, not clamped. A
+clamp would turn a mistake into a limit without saying so, which is
+how the unlimited value used to disappear: every negative number
+became zero, and zero means the plan's default — so "no limit"
+silently became "the plan's limit", and an operator had no way to say
+what they meant.
+
+A missing tenant is a no-op, the same race `PauseTenant` handles —
+the operator's page is open, they delete the tenant, and the save
+lands after the row is gone. The no-op is **reported**: the method
+returns false when it wrote no row, so a caller can tell a tenant
+that was never there from one that took the new budget. An empty
+tenant id is an error, not a no-op.
+
+There is no production caller yet. The admin console does not expose
+the budget, so the column is written through the store by an
+operator; the setter remains the column's only writer until the
+console ships.
 
 ## Configuration
 
@@ -963,11 +1098,14 @@ In the isolated mode the middle step is gone: nothing two reviews of
 one repository share needs a Lease, so the order is
 
 ```
-the runs row is written  ->  the Job is created
+the runs row is written  ->  the tenant's budget is checked  ->  the Job is created
 ```
 
-and a submission for a repository whose Lease another holder has
-starts the review instead of parking it.
+and the budget's check and the row's write are one transaction, so
+the slot is reserved by the same write that creates the row. A
+submission for a repository whose Lease another holder has starts the
+review instead of parking it, because the isolated mode takes no
+Lease.
 
 **The predicate gates** are one named step (`checkReviewGates`), and
 they run before anything is submitted: a refused review writes no run

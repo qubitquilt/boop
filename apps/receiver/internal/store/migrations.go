@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 70
+const currentSchemaVersion = 71
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -1368,6 +1368,15 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 70: %w", err)
 		}
 		v = 70
+	}
+	// BOOP-551: the per-tenant concurrency budget. The column is
+	// additive and defaults to 0, which reads as "use the plan's
+	// default", so no existing tenant changes behaviour.
+	if v < 71 {
+		if err := applyBlock(ctx, db, 71, "migrateV71", migrateV71); err != nil {
+			return fmt.Errorf("migration 71: %w", err)
+		}
+		v = 71
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -4158,5 +4167,43 @@ func migrateV70(ctx context.Context, tx *sql.Tx) error {
 		WHERE tier = 'team' AND description = 'multi-team depth'`)
 	m.exec(`UPDATE tier_skill_quotas SET description = 'twelve packets per review'
 		WHERE tier = 'enterprise' AND description = 'the full catalog per review'`)
+	return m.migrationError()
+}
+
+// migrateV71 (BOOP-551) adds the per-tenant concurrency budget.
+//
+// The column is how many reviews a tenant may have in flight at once.
+// It defaults to 0, which reads as "use the plan's default", so no
+// existing tenant changes behaviour: the budget is only consulted
+// once the receiver runs in the isolated mode, where the per-repo
+// Lease no longer serialises a repository's reviews.
+//
+// Additive: one column with a default, no existing row is read or
+// rewritten.
+func migrateV71(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v71")
+	has, err := hasColumn(ctx, tx, "tenants", "max_concurrent_reviews")
+	if err != nil {
+		return fmt.Errorf("migration v71: read the tenant columns: %w", err)
+	}
+	if !has {
+		m.exec(`ALTER TABLE tenants
+			ADD COLUMN max_concurrent_reviews BIGINT NOT NULL DEFAULT 0`)
+	}
+	// The tenant's queue is read two ways, and the table's only key is
+	// the pull request coordinate: every tenant's parked reviews
+	// (WHERE tenant_id = $1 ORDER BY requested_at) and the distinct
+	// tenants that have any (SELECT DISTINCT tenant_id). Both were a
+	// seq scan plus a sort, once per tick and once per drained
+	// tenant. The composite index answers both.
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_pr_pending_reviews_tenant_requested
+		ON pr_pending_reviews (tenant_id, requested_at)`)
+	// The tenant's active runs are counted on every drain tick, and
+	// the runs table has no index that narrows the count: it scans
+	// the tenant's whole run history, which grows without bound. The
+	// partial index answers the count in O(active) instead of
+	// O(history), and it is small: only the rows that hold a slot.
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_runs_tenant_active
+		ON runs (tenant_id) WHERE status IN ('pending', 'running')`)
 	return m.migrationError()
 }

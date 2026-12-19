@@ -295,7 +295,9 @@ func TestBOOP551_TheIntentBecomesTheJobsPrivateWorkVolume(t *testing.T) {
 // The re-run path's mode gate needs a counterfactual too: in the
 // shared mode a re-run must NOT resolve the tenant's PVC, or it
 // would check out into the shared directory while the review it
-// re-runs checks out into a private one.
+// re-runs checks out into a private one. And it carries no quota:
+// the quota sizes the private work volume, and the shared mode has
+// none.
 func TestBOOP551_TheSharedRerunResolvesNoPVC(t *testing.T) {
 	ctx := context.Background()
 	st := openTestStore(t)
@@ -329,5 +331,13 @@ func TestBOOP551_TheSharedRerunResolvesNoPVC(t *testing.T) {
 	}
 	if resolved.Intent.PVCName != "" {
 		t.Errorf("the shared mode's re-run resolved the PVC %q", resolved.Intent.PVCName)
+	}
+	// The shared mode's re-run carries no quota either, the same way
+	// its delivery does: the quota sizes the private work volume,
+	// and the shared mode has none. Without this the quota stamp
+	// could be hoisted out of the isolated gate and the delivery
+	// test alone would not notice.
+	if resolved.Intent.StorageQuotaGB != 0 {
+		t.Errorf("the shared mode's re-run carries the quota %d; nothing reads it there", resolved.Intent.StorageQuotaGB)
 	}
 }

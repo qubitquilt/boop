@@ -278,6 +278,19 @@ func TestBOOPQueue_AdmittedRunFlipsToRunning(t *testing.T) {
 // needs, for every PR in heads, through the real GitHub client stack.
 func queueGHManager(t *testing.T, heads map[int]string) *boopgithub.Manager {
 	t.Helper()
+	mgr, _ := queueGHManagerWithServerErrors(t, heads, nil)
+	return mgr
+}
+
+// queueGHManagerWithServerErrors adds the pull requests whose read
+// FAILS for a reason that is not "the pull request is gone": a server
+// error. The drain must keep such a row, because the read says
+// nothing about the pull request.
+//
+// The set is a map so a pull request can be listed without a value;
+// only the key presence is read.
+func queueGHManagerWithServerErrors(t *testing.T, heads map[int]string, serverErrorPRs map[int]bool) (*boopgithub.Manager, *recordingRoundTripper) {
+	t.Helper()
 	rt := &recordingRoundTripper{}
 	rt.handler = func(req *http.Request) (*http.Response, error) {
 		switch {
@@ -285,16 +298,23 @@ func queueGHManager(t *testing.T, heads map[int]string) *boopgithub.Manager {
 			return jsonResp(200, `{"slug":"booppr"}`), nil
 		case req.URL.Path == "/app/installations/12345/access_tokens":
 			return jsonResp(200, `{"token":"ghs_test","expires_at":"2030-01-01T00:00:00Z"}`), nil
-		case strings.HasPrefix(req.URL.Path, "/repos/acme/boop/pulls/"):
+		case strings.HasPrefix(req.URL.Path, "/repos/acme/") && strings.Contains(req.URL.Path, "/pulls/"):
+			// Any repository of the tenant, so a test can park a
+			// review in a second repository.
 			var number int
-			if _, err := fmt.Sscanf(req.URL.Path, "/repos/acme/boop/pulls/%d", &number); err != nil {
+			if _, err := fmt.Sscanf(req.URL.Path[strings.LastIndex(req.URL.Path, "/pulls/"):], "/pulls/%d", &number); err != nil {
 				return jsonResp(404, `{"message":"not found"}`), nil
+			}
+			if serverErrorPRs[number] {
+				return jsonResp(500, `{"message":"server error"}`), nil
 			}
 			sha, ok := heads[number]
 			if !ok {
 				return jsonResp(404, `{"message":"not found"}`), nil
 			}
-			return jsonResp(200, fmt.Sprintf(`{"number":%d,"head":{"sha":%q},"base":{"ref":"main"}}`, number, sha)), nil
+			return jsonResp(200, fmt.Sprintf(
+				`{"number":%d,"title":%q,"body":%q,"head":{"sha":%q},"base":{"ref":"main"},"base_repo":{"default_branch":"main"},"user":{"login":"alice"}}`,
+				number, fmt.Sprintf("pull request %d", number), fmt.Sprintf("body of pull request %d", number), sha)), nil
 		case strings.HasSuffix(req.URL.Path, "/comments"):
 			return jsonResp(200, `[]`), nil
 		}
@@ -308,12 +328,13 @@ func queueGHManager(t *testing.T, heads map[int]string) *boopgithub.Manager {
 	if err != nil {
 		t.Fatalf("endpoints: %v", err)
 	}
-	return boopgithub.NewManager(boopgithub.AppConfig{
+	mgr := boopgithub.NewManager(boopgithub.AppConfig{
 		AppID:      1,
 		PrivateKey: priv,
 		Endpoints:  endpoints,
 		HTTPClient: &http.Client{Transport: rt},
 	})
+	return mgr, rt
 }
 
 func seedQueuedPR(t *testing.T, h *Handler, number int, sha string) {
