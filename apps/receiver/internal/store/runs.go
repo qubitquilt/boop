@@ -909,13 +909,10 @@ func (s *Store) MarkCanceledRuns(ctx context.Context) (int64, error) {
 	return n, nil
 }
 
-// GetRun returns the run with the given id, or ErrUnknownRun
-// (wrapping sql.ErrNoRows) if none exists. Used by the
-// runner's POST endpoints to look up the row before they
-// update it.
-func (s *Store) GetRun(ctx context.Context, id string) (Run, error) {
-	row := s.db.QueryRowContext(ctx, `
-		SELECT id, owner, repo, pr_number,
+// runSelectColumns is the positional SELECT column list matching scanRun.
+// Keep GetRun, ListRuns, and ListStuckRuns on this constant so adding a
+// runs column updates every scanRun caller together.
+const runSelectColumns = `id, owner, repo, pr_number,
 			COALESCE(anchor_type, 'pr'), COALESCE(anchor_ref, ''), commit_sha, base_ref,
 			review_number, reason, installation_id, status,
 			started_at, enqueued_at, ended_at, duration_ms, error,
@@ -925,9 +922,14 @@ func (s *Store) GetRun(ctx context.Context, id string) (Run, error) {
 			COALESCE(workflow_id, ''), facet, attempt,
 			COALESCE(stack_vector, ''), COALESCE(stack_root_key, ''),
 			COALESCE(stale, FALSE), stale_at, COALESCE(stale_reason, ''),
-			created_at, updated_at
-		FROM runs WHERE id = $1
-	`, id)
+			created_at, updated_at`
+
+// GetRun returns the run with the given id, or ErrUnknownRun
+// (wrapping sql.ErrNoRows) if none exists. Used by the
+// runner's POST endpoints to look up the row before they
+// update it.
+func (s *Store) GetRun(ctx context.Context, id string) (Run, error) {
+	row := s.db.QueryRowContext(ctx, `SELECT `+runSelectColumns+` FROM runs WHERE id = $1`, id)
 	r, err := scanRun(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Run{}, ErrUnknownRun
@@ -1254,17 +1256,7 @@ func (s *Store) ListRuns(ctx context.Context, f ListRunsFilter) (ListRunsResult,
 	// limit+1 lets us tell whether another page exists without a
 	// second COUNT query.
 	q := fmt.Sprintf(`
-		SELECT id, owner, repo, pr_number,
-			COALESCE(anchor_type, 'pr'), COALESCE(anchor_ref, ''), commit_sha, base_ref,
-			review_number, reason, installation_id, status,
-			started_at, enqueued_at, ended_at, duration_ms, error,
-			failure_class, last_heartbeat_at,
-			COALESCE(parent_run_id, ''), COALESCE(superseded_by_id, ''),
-			COALESCE(tenant_id, ''),
-			COALESCE(workflow_id, ''), facet, attempt,
-			COALESCE(stack_vector, ''), COALESCE(stack_root_key, ''),
-			COALESCE(stale, FALSE), stale_at, COALESCE(stale_reason, ''),
-			created_at, updated_at
+		SELECT `+runSelectColumns+`
 		FROM runs
 		%s
 		ORDER BY COALESCE(started_at, enqueued_at) DESC, id DESC
