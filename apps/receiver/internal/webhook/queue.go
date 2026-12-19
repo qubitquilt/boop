@@ -211,7 +211,8 @@ func (h *Handler) closePendingRunIfPending(ctx context.Context, runID, reason st
 }
 
 // closePendingRunIfPendingErr is closePendingRunIfPending with the
-// store's failure REPORTED.
+// store's failure REPORTED. It returns true when the row was
+// canceled.
 //
 // The two callers want different things from the same close. Most of
 // them only need to know whether the row was closed. The drain needs

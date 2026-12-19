@@ -217,10 +217,13 @@ func (s *Store) ReserveRunWithinBudget(ctx context.Context, r Run) (Run, bool, e
 // caller's transaction.
 //
 // The tenant's own column wins when it is set; otherwise the plan's
-// default applies. A tenant that cannot be read resolves to
-// BudgetUnlimited: an unreadable tenant must not stop its reviews,
-// and the run row's own tenant foreign key means the write would
-// fail anyway.
+// default applies.
+//
+// A tenant whose row is MISSING resolves to BudgetUnlimited: an
+// unreadable tenant must not stop its reviews, and the run row's own
+// tenant foreign key means the write would fail anyway. A read that
+// FAILS for any other reason returns the sentinel WITH the error, and
+// the caller aborts on it - the review stops and GitHub retries.
 func (s *Store) maxConcurrentReviewsTx(ctx context.Context, tx *sql.Tx, tenantID string) (int, error) {
 	var column int64
 	var plan string
