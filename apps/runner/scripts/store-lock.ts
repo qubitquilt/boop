@@ -81,7 +81,17 @@ export async function withStoreLock<T>(
   try {
     return await held.run(next, fn);
   } finally {
-    await release(lockPath);
+    try {
+      await release(lockPath);
+    } catch (err) {
+      // The caller's own failure must stay visible: a release
+      // failure on top of it would replace the cause, and a review
+      // that failed for one reason would appear to have failed for a
+      // filesystem one.
+      console.warn(
+        `[store-lock] releasing ${lockPath} failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
   }
 }
 

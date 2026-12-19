@@ -141,30 +141,43 @@ await withStoreLock(process.argv[2], async () => {
   const child = spawn(
     process.execPath,
     ["--experimental-strip-types", "--no-warnings", childScript, store, heldFile, releaseFile],
-    { stdio: ["ignore", "ignore", "ignore"] },
+    { stdio: ["ignore", "ignore", "pipe"] },
   );
+  // The child's stderr is kept: a child that crashes must leave a
+  // clue, not just an assertion message.
+  let stderr = "";
+  child.stderr?.on("data", (chunk: Buffer) => {
+    stderr += chunk.toString();
+  });
   try {
     // Wait for the child to take the lock.
     for (let i = 0; i < 200 && !existsSync(heldFile); i += 1) {
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
-    assert.ok(existsSync(heldFile), "the child never took the lock");
+    assert.ok(
+      existsSync(heldFile),
+      `the child never took the lock; its stderr: ${stderr}`,
+    );
 
     // This process must NOT get the lock while the child holds it.
-    let acquired = false;
-    await withStoreLock(store, async () => {
-      acquired = true;
-    }, { timeoutMs: 400, pollMs: 20 }).catch(() => {});
-    assert.equal(acquired, false, "the lock was taken from a live holder in another process");
+    // The rejection's REASON is the assertion: it says the lock was
+    // held by another review, which is what happened.
+    await assert.rejects(
+      () =>
+        withStoreLock(
+          store,
+          async () => {
+            throw new Error("the lock was taken from a live holder in another process");
+          },
+          { timeoutMs: 400, pollMs: 20 },
+        ),
+      /held by another review/,
+    );
 
     // Once the child lets go, the lock is free again.
     await fs.writeFile(releaseFile, "go");
     await new Promise<void>((resolve) => child.once("close", () => resolve()));
-    acquired = false;
-    await withStoreLock(store, async () => {
-      acquired = true;
-    }, { timeoutMs: 5_000, pollMs: 20 });
-    assert.equal(acquired, true, "the lock was not free after the holder let go");
+    await withStoreLock(store, async () => {}, { timeoutMs: 5_000, pollMs: 20 });
   } finally {
     child.kill("SIGKILL");
     await fs.rm(dir, { recursive: true, force: true });
