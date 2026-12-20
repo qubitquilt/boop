@@ -197,6 +197,12 @@ func (s *Store) ListRunStagesForRuns(ctx context.Context, runIDs []string) (map[
 // never advances = "hung LLM call" (different operator
 // response: re-queue vs. investigate model latency).
 //
+// #1449: a live heartbeat also restores a non-running row
+// (pending/queued/parked or a transient orphan-pass failure)
+// back to "running" and clears the transient error/ended_at,
+// while never reviving canceled, cancel-requested, succeeded,
+// or legitimately failed runs.
+//
 // Returns ErrUnknownRun if the run is missing (the runner
 // started before UpsertRun committed — same as
 // UpdateRunStatus, the heartbeat loop retries on the next
@@ -204,9 +210,46 @@ func (s *Store) ListRunStagesForRuns(ctx context.Context, runIDs []string) (map[
 // so the HTTP boundary has a single shape for "unknown run".
 func (s *Store) TouchRunHeartbeat(ctx context.Context, runID string) error {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
+	// $1 (TEXT last_heartbeat_at) and $2 (TIMESTAMPTZ updated_at/started_at)
+	// are passed separately so Postgres deduces each parameter's column type
+	// without a 42P08 type-inference conflict.
 	res, err := s.db.ExecContext(ctx, `
-		UPDATE runs SET last_heartbeat_at = $1, updated_at = $2 WHERE id = $3
-	`, now, now, runID)
+		UPDATE runs SET
+			last_heartbeat_at = $1,
+			updated_at        = $2,
+			status = CASE
+				WHEN cancel_requested_at IS NULL AND (
+					status IN ('pending', 'queued', 'parked')
+					OR (status = 'failed' AND error LIKE $4)
+				) THEN 'running'
+				ELSE status
+			END,
+			started_at = CASE
+				WHEN cancel_requested_at IS NULL AND status IN ('pending', 'queued', 'parked')
+					THEN COALESCE(started_at, $2)
+				ELSE started_at
+			END,
+			ended_at = CASE
+				WHEN cancel_requested_at IS NULL AND (
+					status IN ('pending', 'queued', 'parked')
+					OR (status = 'failed' AND error LIKE $4)
+				) THEN NULL
+				ELSE ended_at
+			END,
+			error = CASE
+				WHEN cancel_requested_at IS NULL AND (
+					status IN ('pending', 'queued', 'parked')
+					OR (status = 'failed' AND error LIKE $4)
+				) THEN NULL
+				ELSE error
+			END,
+			failure_class = CASE
+				WHEN cancel_requested_at IS NULL AND status = 'failed' AND error LIKE $4
+					THEN NULL
+				ELSE failure_class
+			END
+		WHERE id = $3
+	`, now, now, runID, orphanedRunErrorPrefix+"%")
 	if err != nil {
 		return fmt.Errorf("store: touch heartbeat: %w", err)
 	}

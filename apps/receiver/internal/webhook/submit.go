@@ -1121,10 +1121,13 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 
 	created, err := h.createJob(ctx, job)
 	if err == nil && h.store != nil && !intent.LineageRerun {
-		// BOOP-QUEUE: admission succeeded. The run was written as
-		// pending before the Lease check; flip it to running now
-		// that the Job exists. A failed flip is logged, not fatal:
-		// the K8s Job is the durable side effect, and retrying the
+		// BOOP-QUEUE + #1449: admission succeeded. The run was written as
+		// pending before the Lease check; flip it to running now that the
+		// Job exists. UpdateRunStatus refreshes started_at on this
+		// pending->running transition so a run resumed after sitting
+		// pending longer than the orphan grace gets a fresh window before
+		// the runner's first heartbeat. A failed flip is logged, not
+		// fatal: the K8s Job is the durable side effect, and retrying the
 		// webhook would only hit the duplicate guard.
 		if _, uerr := h.store.UpdateRunStatus(ctx, intent.JobName(), store.StatusRunning, nil, nil, ""); uerr != nil {
 			h.logger.Error("mark queued run running", "delivery", intent.DeliveryID, "job", intent.JobName(), "err", uerr)
