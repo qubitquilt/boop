@@ -10,10 +10,10 @@ name: sync-image-digests
 # the repo's "changes must be made through a pull request" branch
 # protection rule is satisfied. The squash merge produces a commit
 # on main signed by the human merger, which satisfies the
-# required_signatures rule; the bot's intermediate commit on the
-# feature branch is not signed (debugging bot-side SSH signing
-# produced inconsistent signatures and was abandoned in favor of
-# this flow).
+# required_signatures rule; the branch commit is created through
+# GitHub's createCommitOnBranch GraphQL mutation so it is signed by
+# GitHub automatically and satisfies main-hardening rules without
+# needing bot-side SSH signing keys.
 #
 # C2 (security review): the receiver image is already
 # digest-pinned via the kustomize `images:` block, but the runner
@@ -489,12 +489,58 @@ jobs:
           BRANCH="${{ steps.pick.outputs.branch }}"
           IS_UPDATE="${{ steps.pick.outputs.is_update }}"
           PR_NUMBER="${{ steps.pick.outputs.pr_number }}"
+          REPO="${{ github.repository }}"
+          HEAD_OID="$(git rev-parse HEAD)"
 
-          git config user.name "qubit-quilt-agent"
-          git config user.email "233101448+qubit-quilt-agent@users.noreply.github.com"
-          git add apps/k8s/overlays/pugquilt/kustomization.yaml apps/k8s/base/config.yaml
-          git commit -m "chore(deps): update image digests"
-          git push origin "${BRANCH}"
+          if [ "${IS_UPDATE}" = "false" ]; then
+            gh_with_retry gh api -X POST "repos/${REPO}/git/refs" \
+              -f ref="refs/heads/${BRANCH}" \
+              -f sha="${HEAD_OID}"
+          fi
+
+          # Build the createCommitOnBranch payload so GitHub creates
+          # and signs the commit server-side (satisfies required_signatures
+          # and attribution checks on main).
+          OVERLAY_B64="$(base64 < apps/k8s/overlays/pugquilt/kustomization.yaml | tr -d '\n')"
+          CONFIG_B64="$(base64 < apps/k8s/base/config.yaml | tr -d '\n')"
+          PAYLOAD="$(mktemp)"
+          trap 'rm -f "${PAYLOAD}"' EXIT
+
+          jq -n \
+            --arg repo "${REPO}" \
+            --arg branch "${BRANCH}" \
+            --arg oid "${HEAD_OID}" \
+            --arg headline "chore(deps): update image digests" \
+            --arg overlay_b64 "${OVERLAY_B64}" \
+            --arg config_b64 "${CONFIG_B64}" \
+            '{
+              query: "mutation($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { oid url } } }",
+              variables: {
+                input: {
+                  branch: {
+                    repositoryNameWithOwner: $repo,
+                    branchName: $branch
+                  },
+                  expectedHeadOid: $oid,
+                  message: {
+                    headline: $headline
+                  },
+                  fileChanges: {
+                    additions: [
+                      { path: "apps/k8s/overlays/pugquilt/kustomization.yaml", contents: $overlay_b64 },
+                      { path: "apps/k8s/base/config.yaml", contents: $config_b64 }
+                    ]
+                  }
+                }
+              }
+            }' > "${PAYLOAD}"
+
+          COMMIT_OID="$(gh_with_retry gh api graphql --input "${PAYLOAD}" --jq '.data.createCommitOnBranch.commit.oid')"
+          if [ -z "${COMMIT_OID}" ] || [ "${COMMIT_OID}" = "null" ]; then
+            echo "::error::createCommitOnBranch did not return a commit OID for ${BRANCH}"
+            exit 1
+          fi
+          echo "Created signed commit ${COMMIT_OID} on ${BRANCH}."
 
           if [ "${IS_UPDATE}" = "false" ]; then
             gh_with_retry gh pr create \
