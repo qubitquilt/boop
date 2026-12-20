@@ -249,6 +249,8 @@ test("withStoreLock: a release failure does not hide the work's own error", asyn
         }),
       /the work failed/,
     );
+    // Confirm release actually failed by asserting the lock file survived.
+    await fs.stat(lockPathFor(store));
   } finally {
     await fs.chmod(dir, 0o700);
     await fs.rm(dir, { recursive: true, force: true });

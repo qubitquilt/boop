@@ -60,7 +60,9 @@ export type StoreLockOptions = {
 /**
  * withStoreLock runs fn while holding the store's lock.
  *
- * The lock is released when fn returns or throws.
+ * The lock is released when fn returns or throws. If release fails after
+ * fn succeeded, the release error propagates; if fn threw, the release
+ * failure is logged and swallowed so fn's error stays visible.
  */
 export async function withStoreLock<T>(
   storePath: string,
@@ -87,18 +89,18 @@ export async function withStoreLock<T>(
   } finally {
     try {
       await release(lockPath);
-    } catch (err) {
+    } catch (releaseErr) {
       if (!fnFailed) {
         // The work itself succeeded, so a surviving lock file with a
         // live pid would stall later reviews for the full timeout.
-        throw err;
+        throw releaseErr;
       }
       // The caller's own failure must stay visible: a release
       // failure on top of it would replace the cause, and a review
       // that failed for one reason would appear to have failed for a
       // filesystem one.
       console.warn(
-        `[store-lock] releasing ${lockPath} failed: ${err instanceof Error ? err.message : String(err)}`,
+        `[store-lock] releasing ${lockPath} failed: ${releaseErr instanceof Error ? releaseErr.message : String(releaseErr)}`,
       );
     }
   }
