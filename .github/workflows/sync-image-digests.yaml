@@ -475,72 +475,30 @@ jobs:
             '.data.JOB_IMAGE = "ghcr.io/qubitquilt/boop-runner@" + strenv(RUNNER_DIGEST)' \
             "$config"
 
-      - name: Commit, push, and (re-)enable auto-merge
+      - name: Commit and (re-)enable auto-merge
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           source .github/scripts/gh-with-retry.sh
           if git diff --quiet apps/k8s/overlays/pugquilt/kustomization.yaml apps/k8s/base/config.yaml; then
-            echo "No digest changes since the last sync PR; nothing to push."
+            echo "No digest changes since the last sync PR; nothing to commit."
             exit 0
           fi
 
           BRANCH="${{ steps.pick.outputs.branch }}"
           IS_UPDATE="${{ steps.pick.outputs.is_update }}"
           PR_NUMBER="${{ steps.pick.outputs.pr_number }}"
-          REPO="${{ github.repository }}"
           HEAD_OID="$(git rev-parse HEAD)"
 
-          if [ "${IS_UPDATE}" = "false" ]; then
-            gh_with_retry gh api -X POST "repos/${REPO}/git/refs" \
-              -f ref="refs/heads/${BRANCH}" \
-              -f sha="${HEAD_OID}"
-          fi
-
-          # Build the createCommitOnBranch payload so GitHub creates
-          # and signs the commit server-side (satisfies required_signatures
-          # and attribution checks on main).
-          OVERLAY_B64="$(base64 < apps/k8s/overlays/pugquilt/kustomization.yaml | tr -d '\n')"
-          CONFIG_B64="$(base64 < apps/k8s/base/config.yaml | tr -d '\n')"
-          PAYLOAD="$(mktemp)"
-          trap 'rm -f "${PAYLOAD}"' EXIT
-
-          jq -n \
-            --arg repo "${REPO}" \
-            --arg branch "${BRANCH}" \
-            --arg oid "${HEAD_OID}" \
-            --arg headline "chore(deps): update image digests" \
-            --arg overlay_b64 "${OVERLAY_B64}" \
-            --arg config_b64 "${CONFIG_B64}" \
-            '{
-              query: "mutation($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { oid url } } }",
-              variables: {
-                input: {
-                  branch: {
-                    repositoryNameWithOwner: $repo,
-                    branchName: $branch
-                  },
-                  expectedHeadOid: $oid,
-                  message: {
-                    headline: $headline
-                  },
-                  fileChanges: {
-                    additions: [
-                      { path: "apps/k8s/overlays/pugquilt/kustomization.yaml", contents: $overlay_b64 },
-                      { path: "apps/k8s/base/config.yaml", contents: $config_b64 }
-                    ]
-                  }
-                }
-              }
-            }' > "${PAYLOAD}"
-
-          COMMIT_OID="$(gh_with_retry gh api graphql --input "${PAYLOAD}" --jq '.data.createCommitOnBranch.commit.oid')"
-          if [ -z "${COMMIT_OID}" ] || [ "${COMMIT_OID}" = "null" ]; then
-            echo "::error::createCommitOnBranch did not return a commit OID for ${BRANCH}"
-            exit 1
-          fi
-          echo "Created signed commit ${COMMIT_OID} on ${BRANCH}."
+          .github/scripts/commit-digest-sync.sh \
+            "${{ github.repository }}" \
+            "${BRANCH}" \
+            "${HEAD_OID}" \
+            "${IS_UPDATE}" \
+            "chore(deps): update image digests" \
+            apps/k8s/overlays/pugquilt/kustomization.yaml \
+            apps/k8s/base/config.yaml
 
           if [ "${IS_UPDATE}" = "false" ]; then
             gh_with_retry gh pr create \
