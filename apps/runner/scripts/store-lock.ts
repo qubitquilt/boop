@@ -78,12 +78,21 @@ export async function withStoreLock<T>(
   await acquire(lockPath, options);
   const next = new Set(chain ?? []);
   next.add(lockPath);
+  let fnFailed = false;
   try {
     return await held.run(next, fn);
+  } catch (err) {
+    fnFailed = true;
+    throw err;
   } finally {
     try {
       await release(lockPath);
     } catch (err) {
+      if (!fnFailed) {
+        // The work itself succeeded, so a surviving lock file with a
+        // live pid would stall later reviews for the full timeout.
+        throw err;
+      }
       // The caller's own failure must stay visible: a release
       // failure on top of it would replace the cause, and a review
       // that failed for one reason would appear to have failed for a

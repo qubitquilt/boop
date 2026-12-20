@@ -149,6 +149,9 @@ await withStoreLock(process.argv[2], async () => {
   child.stderr?.on("data", (chunk: Buffer) => {
     stderr += chunk.toString();
   });
+  child.on("error", (err) => {
+    stderr += err.message;
+  });
   try {
     // Wait for the child to take the lock.
     for (let i = 0; i < 200 && !existsSync(heldFile); i += 1) {
@@ -172,6 +175,7 @@ await withStoreLock(process.argv[2], async () => {
           { timeoutMs: 400, pollMs: 20 },
         ),
       /held by another review/,
+      `expected live-holder rejection; child stderr: ${stderr}`,
     );
 
     // Once the child lets go, the lock is free again.
@@ -230,4 +234,45 @@ test("withStoreLock: a live holder is waited for", async () => {
   );
 
   await fs.rm(dir, { recursive: true, force: true });
+});
+
+// When fn throws AND release fails, fn's own error must stay visible.
+test("withStoreLock: a release failure does not hide the work's own error", async () => {
+  const dir = await tmp("release-fail-fn-throw");
+  const store = path.join(dir, "acme-demo");
+  try {
+    await assert.rejects(
+      () =>
+        withStoreLock(store, async () => {
+          await fs.chmod(dir, 0o500);
+          throw new Error("the work failed");
+        }),
+      /the work failed/,
+    );
+  } finally {
+    await fs.chmod(dir, 0o700);
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+// When fn succeeds AND release fails, the release failure must propagate
+// so a stuck lock file with a live pid does not stall later reviews silently.
+test("withStoreLock: a release failure propagates when the work succeeded", async () => {
+  const dir = await tmp("release-fail-fn-ok");
+  const store = path.join(dir, "acme-demo");
+  try {
+    await assert.rejects(
+      () =>
+        withStoreLock(store, async () => {
+          await fs.chmod(dir, 0o500);
+        }),
+      (err: unknown) => {
+        const code = (err as NodeJS.ErrnoException).code;
+        return code === "EACCES" || code === "EPERM";
+      },
+    );
+  } finally {
+    await fs.chmod(dir, 0o700);
+    await fs.rm(dir, { recursive: true, force: true });
+  }
 });
