@@ -10,10 +10,10 @@ name: sync-image-digests
 # the repo's "changes must be made through a pull request" branch
 # protection rule is satisfied. The squash merge produces a commit
 # on main signed by the human merger, which satisfies the
-# required_signatures rule; the bot's intermediate commit on the
-# feature branch is not signed (debugging bot-side SSH signing
-# produced inconsistent signatures and was abandoned in favor of
-# this flow).
+# required_signatures rule; the branch commit is created through
+# GitHub's createCommitOnBranch GraphQL mutation so it is signed by
+# GitHub automatically and satisfies main-hardening rules without
+# needing bot-side SSH signing keys.
 #
 # C2 (security review): the receiver image is already
 # digest-pinned via the kustomize `images:` block, but the runner
@@ -475,26 +475,30 @@ jobs:
             '.data.JOB_IMAGE = "ghcr.io/qubitquilt/boop-runner@" + strenv(RUNNER_DIGEST)' \
             "$config"
 
-      - name: Commit, push, and (re-)enable auto-merge
+      - name: Commit and (re-)enable auto-merge
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           source .github/scripts/gh-with-retry.sh
           if git diff --quiet apps/k8s/overlays/pugquilt/kustomization.yaml apps/k8s/base/config.yaml; then
-            echo "No digest changes since the last sync PR; nothing to push."
+            echo "No digest changes since the last sync PR; nothing to commit."
             exit 0
           fi
 
           BRANCH="${{ steps.pick.outputs.branch }}"
           IS_UPDATE="${{ steps.pick.outputs.is_update }}"
           PR_NUMBER="${{ steps.pick.outputs.pr_number }}"
+          HEAD_OID="$(git rev-parse HEAD)"
 
-          git config user.name "qubit-quilt-agent"
-          git config user.email "233101448+qubit-quilt-agent@users.noreply.github.com"
-          git add apps/k8s/overlays/pugquilt/kustomization.yaml apps/k8s/base/config.yaml
-          git commit -m "chore(deps): update image digests"
-          git push origin "${BRANCH}"
+          .github/scripts/commit-digest-sync.sh \
+            "${{ github.repository }}" \
+            "${BRANCH}" \
+            "${HEAD_OID}" \
+            "${IS_UPDATE}" \
+            "chore(deps): update image digests" \
+            apps/k8s/overlays/pugquilt/kustomization.yaml \
+            apps/k8s/base/config.yaml
 
           if [ "${IS_UPDATE}" = "false" ]; then
             gh_with_retry gh pr create \
