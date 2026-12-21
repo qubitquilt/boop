@@ -22,13 +22,12 @@ criterion in each ticket body gates done.
    A migrated ticket keeps its old Kaneo id in the project field named
    **Kaneo**; `docs/agents/ticket-map.md` maps old ids to issues.
 4. **Host execution runtime**:
-   - **Pod mode** (`/home/opencode/.local/share/opencode/bin/kaneo`
-     exists): opencode server session and worktree APIs (`GET
-/openapi.json`; `opencode api <method> <path> [-d '<json>']`; boop
-     project id `dbcc922a14b2bc41e2523ede94b81057aa7300e7`).
-   - **Workstation mode** (macOS / local Antigravity): plain `git
-worktree` under `.worktrees/` + subagent dispatch
-     (`invoke_subagent`).
+   - **Pod** (`/home/opencode/.local/share/opencode/bin/kaneo` exists):
+     opencode server session and worktree APIs (`GET /openapi.json`;
+     `opencode api <method> <path> [-d '<json>']`; boop project id
+     `dbcc922a14b2bc41e2523ede94b81057aa7300e7`).
+   - **Workstation** (macOS / local Antigravity): plain `git worktree`
+     under `.worktrees/` + subagent dispatch (`invoke_subagent`).
 
 ## Environment facts
 
@@ -43,13 +42,16 @@ apply on a workstation, and vice versa.
   branch to the maintainer. Reading and writing project 3 needs the
   `project` scope; without it, `gh project` commands fail with
   `INSUFFICIENT_SCOPES`.
-- Never keep wave state only in `/tmp`. Pod restarts wipe `/tmp` and
-  kill in-flight session runs (sessions, messages, worktrees, and
-  branches survive on the persistent volume). Persist state under
-  `/home/opencode/.local/share/opencode/` on the pod or a persistent
-  scratch/artifact directory on a workstation.
-- **Pod-mode model routing:** API-created sessions must NOT set a
-  `model` field (`openrouter/auto` does not resolve for them:
+- Never keep wave state or PR bodies only in `/tmp`. Pod restarts wipe
+  `/tmp` and kill in-flight session runs (sessions, messages,
+  worktrees, and branches survive on the persistent volume). Define one
+  persistent `<scratch-dir>` per wave:
+  - **Pod:** `/home/opencode/.local/share/opencode/`
+  - **Workstation:** the active conversation's persistent `scratch/`
+    directory (passed explicitly as an absolute path in every subagent
+    brief).
+- **Pod model routing:** API-created sessions must NOT set a `model`
+  field (`openrouter/auto` does not resolve for them:
   `provider.no-route`). Omit it so the workspace default chain routes.
   This is separate from explicit operator model constraints on subagent
   calls.
@@ -119,7 +121,7 @@ EOF
 Branch names are `boop-<NNN>-<slug>` (or `feat/<NNN>-<slug>`,
 `fix/<NNN>-<slug>`); one worktree and one worker per ticket.
 
-### Mode A: Workstation / Subagent dispatch
+### Workstation dispatch
 
 Preferred when running locally (macOS / Antigravity):
 
@@ -131,23 +133,27 @@ git -C .worktrees/<NNN>-<slug> status -sb
 ```
 
 - Dispatch one `invoke_subagent` per ticket with a distinct Role (e.g.,
-  `Receiver Cutover Engineer (#1036)`) and the absolute worktree path.
+  `Receiver Cutover Engineer (#1036)`), the absolute worktree path, and
+  the absolute `<scratch-dir>` path.
 - **Centralize `gh` PR/board calls for parallel waves:** when running
   multiple subagents in parallel, do **not** have subagents run
   unsandboxed `gh pr create` or `gh api` calls (interactive permission
   prompts can time out in parallel). Have each subagent validate,
   commit, `git push -u origin <branch>`, write its PR body to
-  `<artifactDir>/scratch/pr-<NNN>.md`, and report back. The
-  orchestrator then opens the PRs (`gh pr create --body-file ...`) and
-  runs `set_status <NNN> "In Review"` centrally.
+  `<scratch-dir>/pr-<NNN>.md`, and report back. The orchestrator then
+  opens the PRs (`gh pr create --body-file <scratch-dir>/pr-<NNN>.md`)
+  and runs `set_status <NNN> "In Review"` centrally.
 - Wait reactively for subagent completion notifications; do not poll in
   a loop.
 
-### Mode B: Pod / opencode-server dispatch
+### Pod dispatch
 
 Perform `branch → worktree → switch → verify → session → prompt`
 serially per ticket (the worktree endpoint is not idempotent and a retry
-can return a suffixed directory):
+can return a suffixed directory). If an API call times out or its
+response is ambiguous, list existing worktrees and sessions and
+reconcile before any retry or prompt — never retry blindly or prompt a
+suffixed duplicate.
 
 ```sh
 # 1. Branch — must pre-exist; unset upstream so it doesn't track main
@@ -186,38 +192,32 @@ A worker may not have `gh` auth — embed the ticket verbatim from
   verbatim exit criterion, and explicit boundaries with sibling tickets
   in the same wave. Remind the worker that older ticket line references
   are pointers, not gospel.
-- **Guardrails:**
-  - Never decide product questions silently inside a diff — stop and
-    ask.
-  - Never hand-edit generated files (`types.gen.ts`, `types.gen.go`,
-    `skill_index.gen.ts`, `skillvolumes_gen.go`, `flagkeys_gen.go`).
-    Regenerate in the same commit (`make -C apps/receiver api-gen` /
-    `api-drift`, `cd apps/runner && bun scripts/gen-skill-index.ts`,
-    `cd apps/runner && bun scripts/gen-flag-keys.ts`).
-  - Never edit a landed migration in
-    `apps/receiver/internal/store/migrations.go`; migrations are ordered
-    and additive.
-  - Any new `runs` table column must update **both** `upsertRunTx` and
-    `runSelectColumns` in `apps/receiver/internal/store/runs.go`
-    (`GetRun`, `ListRuns`, `ListStuckRuns` share `runSelectColumns`).
-  - Never touch `apps/k8s/overlays/pugquilt/`, `homelab-infra`, or live
-    `pugquilt` cluster state unless explicitly requested.
-  - Never log or commit secrets, tokens, private keys, or DSNs.
+- **Guardrails:** follow `AGENTS.md` and
+  [docs/agents/change-discipline.md](../../../docs/agents/change-discipline.md)
+  as the canonical rules for product decisions (stop and ask, never
+  decide in a diff), generated files (never hand-edit; regenerate in the
+  same commit), additive-only migrations, secrets, and cluster
+  boundaries (`apps/k8s/overlays/pugquilt/`, `homelab-infra`, live
+  `pugquilt`). Add any wave-specific codebase invariants (such as shared
+  column lists or new store helpers) directly in the per-wave brief.
 - **Toolchain & validation rules:**
   - Run only the focused checks the change needs (per
     `docs/agents/change-discipline.md`).
   - For `apps/runner` tests: always set `GIT_TERMINAL_PROMPT=0` and
     **never** set `GIT_CONFIG_GLOBAL=/dev/null`.
-  - For docs or route/env/artifact-field changes: run
-    `pnpm format:docs:check` and
-    `bash .github/scripts/ci-docs-claims-guard.sh`.
+  - For markdown edits: run `pnpm format:docs:check`.
+  - For edits under `docs/` (or code changes that touch routes, env
+    vars, or artifact fields documented in `docs/`): run
+    `bash .github/scripts/ci-docs-claims-guard.sh` (note: this script
+    scans `docs/`, not `.opencode/`).
   - For macOS Python 3.9 helper scripts: do not put backslashes inside
     `{...}` in f-strings.
 - **Landing & reporting contract:** Conventional Commits with `(#NNN)`,
   `git push -u origin <branch>`, PR body following
-  `.github/PULL_REQUEST_TEMPLATE.md` (written to `scratch/pr-<NNN>.md`
-  in parallel workstation mode), and a report listing surfaces touched,
-  exact validation run + results, and what did **not** run.
+  `.github/PULL_REQUEST_TEMPLATE.md` (written to
+  `<scratch-dir>/pr-<NNN>.md` in parallel workstation waves), and a
+  report listing surfaces touched, exact validation run + results, and
+  what did **not** run.
 
 ### Receiver database test serialization
 
@@ -226,30 +226,47 @@ Postgres instance. Never let two workers run DB-backed `go test` against
 the same Postgres instance concurrently, and never count a skipped or
 missing-DB test as a pass.
 
-#### Workstation mode (local Postgres)
+#### Workstation Postgres
 
-- Local Postgres is typically available at
-  `BOOP_TEST_DATABASE_URL='postgres://boop:boop@localhost:5432/boop?sslmode=disable'`
-  (requires unsandboxed local network access).
+- Follow the dedicated test-Postgres recipe in
+  [apps/receiver/README.md](../../../apps/receiver/README.md) (non-dev
+  port `5433`, never the dev database on `5432`, because `pgtest`
+  creates and drops template databases).
 - Parallel subagents may run `go vet`, `go build`, and non-DB unit tests
   concurrently, but **DB-backed `go test -race` runs must be
   serialized** across worktrees (either schedule one receiver-DB
   subagent at a time, or have the orchestrator run the DB-backed test
   pass serially after edits finish).
 
-#### Pod mode (shared external lock wrapper)
+#### Pod shared lock wrapper
 
-On the boop pod, all sessions sharing a Postgres instance use one
-externally owned wrapper and one shared registry
-(`~/.local/share/opencode/receiver-test-queue-registry.json`, resolved
-to an absolute path). Do not copy, improvise, or commit the wrapper or
+On the pod, all sessions sharing a Postgres instance use one externally
+owned wrapper and one shared registry
+(`~/.local/share/opencode/receiver-test-queue-registry.json`, resolved to
+an absolute path). Do not copy, improvise, or commit the wrapper or
 lock; see
 [apps/receiver/README.md](../../../apps/receiver/README.md#shared-database-test-scheduling-boop-487)
-for the full protocol.
+for the full scheduling protocol.
 
-Include this block in pod-mode receiver briefs (never use a single-line
-`VAR=path; python3 "$VAR"` shell trap — pass the absolute path directly
-or export it on a separate line):
+- **Registry schema & `wrapper_pid: null` rule:** top-level map
+  `receiver_test_queues` keyed by the exact absolute wrapper path. Each
+  entry has `holder` (null when idle) and `waiting` (array), where each
+  record stores `session_id`, `wrapper_pid`, `command` (arg array), and
+  `cwd` (absolute path). Serialize registry writes with `<registry>.lock`
+  and atomic rename; only orchestrators write the registry. Register a
+  request with `wrapper_pid: null` before launch, move to `holder` on
+  lock acquisition, and remove only after the process exits. **A null
+  `wrapper_pid` means launch is unconfirmed — neither idle nor a live
+  waiter.** After a crash or restart, inspect the owning session's live
+  dispatch plus processes matching the wrapper path, `command`, and
+  `cwd` (including child processes): restore the PID if running, remove
+  the reservation under lock only if confirmed absent, and if process
+  inspection is unavailable stop and reconcile with the owning
+  orchestrator rather than assuming idle.
+
+Include this block in pod receiver briefs (pass the absolute paths
+directly — never use a single-line `VAR=path; python3 "$VAR"` shell
+trap):
 
 ```text
 RECEIVER DATABASE TEST SCHEDULING:
@@ -266,18 +283,34 @@ the lock is not a stall. Report queue wait and execution time from
 always means incomplete validation even if `child_exit_code` is 0).
 ```
 
-Before pod dispatch:
+### Receiver lock wrapper output
 
-- Confirm the wrapper owner assigned one wrapper and valid registry
-  (serialized with `<registry>.lock` and atomic rename; only
-  orchestrators write the registry; reconcile live wrapper/child
-  processes after any crash or restart before recreating state).
-- Run the conformance probe serially under the orchestrator's session
-  using the resolved Python interpreter and exact absolute wrapper path
-  (verifying exit codes `0`, `7`, `130`, `SIGINT` → `child_signal: 2` /
-  exit `130`, missing executable → non-null `wrapper_error`,
-  `schema_version: 1`, nonnegative timings, and separate `probe` /
-  `RECEIVER_TEST_RESULT` lines):
+This is the contract for the externally owned pod wrapper (referenced by
+[apps/receiver/README.md](../../../apps/receiver/README.md#shared-database-test-scheduling-boop-487)).
+Preserve child output, then emit one trailing newline-terminated line
+starting with `RECEIVER_TEST_RESULT ` followed by a JSON object with:
+
+- `schema_version`: integer `1` (reject other versions or missing
+  fields).
+- `queue_wait_seconds`: nonnegative monotonic seconds from lock request
+  to acquisition (or failure), or `null` if no request began.
+- `execution_seconds`: nonnegative monotonic seconds from child start to
+  termination, or `null` if no child started.
+- `child_exit_code`: integer status for a normally exited child, else
+  `null`.
+- `child_signal`: positive integer signal number for a signalled child,
+  else `null` (never set both `child_exit_code` and `child_signal`).
+- `wrapper_error`: `null` only on wrapper success; otherwise a sanitized
+  error string without DSNs or secrets.
+
+Without a wrapper error, exit with `child_exit_code` or
+`128 + child_signal`. On a wrapper failure, exit nonzero and set
+`wrapper_error` regardless of child status. A non-null `wrapper_error`
+or missing result line always means incomplete validation.
+
+Before pod dispatch, run this conformance probe serially under the
+orchestrator's session using the resolved Python interpreter and exact
+absolute wrapper path:
 
 ```sh
 <absolute-python3> - <absolute-wrapper-path> <<'PY'
@@ -342,9 +375,8 @@ For each candidate ticket or wave, in order:
 3. **Pre-dispatch ticket audit against `origin/main`:** for tickets older
    than a few days (or after major merges), verify exit criteria against
    current `origin/main`:
-   - Check current migration version, recently refactored helpers (e.g.,
-     `upsertRunTx`, `runSelectColumns`, `concurrency.go`), and whether
-     prerequisites already landed.
+   - Check current migration version, recently refactored helpers, and
+     whether prerequisites already landed.
    - Check for internal contradictions or unsafe unconditional deletions
      of code that must stay flag-gated while a rollout flag defaults
      off.
@@ -360,14 +392,14 @@ For each candidate ticket or wave, in order:
 
 ### 3. Dispatch
 
-Follow Mode A (Workstation) or Mode B (Pod) above. Never dispatch a
-second implementation for a ticket that already has an active worker or
-open PR.
+Follow **Workstation dispatch** or **Pod dispatch** above. Never
+dispatch a second implementation for a ticket that already has an active
+worker or open PR.
 
 ### 4. Sweep
 
-- **Liveness (Pod mode):** judge by message timestamps and worktree
-  diff, not lagging cost/outcome fields. Fetch messages to a file first
+- **Liveness (Pod):** judge by message timestamps and worktree diff, not
+  lagging cost/outcome fields. Fetch messages to a file first
   (newest-first, 50/page: `.data[0]` is latest):
 
   ```sh
@@ -379,9 +411,11 @@ open PR.
 
   Before resuming a stalled or restart-cut pod session, check
   `receiver_test_queues` (`holder`, `waiting`, `wrapper_pid`) and live
-  child processes — a live waiter/holder is not stalled. For frozen
-  timestamps with uncommitted work, resume the same session rather than
-  re-dispatching blind.
+  child processes. Apply the `wrapper_pid: null` recovery rule above
+  before removing any reservation or resuming a session — a live
+  waiter/holder or unconfirmed launch is not idle. For frozen timestamps
+  with uncommitted work (and confirmed no live DB test), resume the same
+  session rather than re-dispatching blind.
 
 - **Review rounds & CI triage:**
   - **Never post `@BoopPr review` unprompted.** Check existing reviews
@@ -403,13 +437,16 @@ open PR.
     - If a BoopPr run fails transiently on OpenRouter/narrator (e.g.,
       `NarratorParseError` or empty lens assistant text) with 0 code
       findings, report it clearly as a transient reviewer failure rather
-      than modifying good code.
+      than modifying good code. A crashed or incomplete review round is
+      not a clean pass.
     - If a self-hosted ARC CI job fails on a transient network blip
       (`proxy.golang.org` or `gcr.io` connection reset), rerun only the
       failed job (`gh run rerun <run-id> --failed`) rather than pushing
       empty commits.
   - Merge-ready = CI green (`gh pr view <n> --json statusCheckRollup`),
-    no unresolved blocking findings, and no `CHANGES_REQUESTED` verdict.
+    a completed review (or explicit maintainer sign-off after a
+    transient reviewer failure), no unresolved blocking findings, and no
+    `CHANGES_REQUESTED` verdict.
 
 - **Landing:** merge happens on the maintainer's word (never merge
   without approval). After merge:
@@ -442,9 +479,9 @@ project field and `status:*` label agree.
   workers stop and ask; the orchestrator routes.
 - Never post `@BoopPr review` unprompted; never merge without maintainer
   approval.
-- Never hand-edit generated files (`types.gen.*`, `skill_index.gen.ts`,
-  `skillvolumes_gen.go`, `flagkeys_gen.go`) or landed migrations.
-- Never log or commit secrets; never touch `pugquilt` or `homelab-infra`
-  from here.
+- Follow
+  [docs/agents/change-discipline.md](../../../docs/agents/change-discipline.md)
+  for generated files, additive migrations, secrets, and cluster
+  boundaries (`pugquilt`, `homelab-infra`).
 - Never keep wave state only in `/tmp`; never write `~/.config`.
 - Report what ran and what did not — every time, on the board too.
