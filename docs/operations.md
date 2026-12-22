@@ -1140,7 +1140,11 @@ so the old WAL-checkpoint / incremental-vacuum knobs are gone.
 
 The in-process backup loop writes `pg_dump --format=custom`
 snapshots (`boop-YYYY-MM-DD.dump`) to the /backups PVC daily and
-prunes past the `BACKUP_KEEP` window. Restore:
+prunes past the `BACKUP_KEEP` window. `pg_dump` runs without schema
+filters (`-n`/`--schema`) or exclusions (`-N`/`--exclude-schema`), so
+each snapshot covers every schema in the database, including the DBOS
+`dbos` schema when durable orchestration is enabled (BOOP-530).
+Restore:
 
 ```sh
 gunzip -c boop-YYYY-MM-DD.dump  # not needed for custom format
@@ -1171,6 +1175,90 @@ then confirm the object's lock with
 rows behind unattempted ones, so one locked object does not block the
 queue. Do not delete the row or bypass the lock; the sweep retries
 every cleanup tick.
+
+### Durable orchestrator (DBOS) configuration and rollout (BOOP-530)
+
+**Background.** The receiver's durable orchestrator runs DBOS Transact
+in-process and stores its system tables in the receiver's own Postgres
+database under the `dbos` schema (`ADR-WORKFLOW-B-02`, decision D1).
+`apps/k8s/base/deployment.yaml` wires four env vars:
+
+- `BOOP_ORCHESTRATOR_DBOS` — `"0"` (default off).
+- `BOOP_DBOS_SYSTEM_DATABASE_URL` — `secretKeyRef` to the existing
+  `boop-secrets` / `boop-db-url` key. **No new secret** is introduced,
+  and no OpenBao or ExternalSecret change is required.
+- `BOOP_DBOS_APPLICATION_NAME` — `"boop-receiver"`.
+- `BOOP_DBOS_APPLICATION_VERSION` — `"phase1"`. Must stay identical
+  across all receiver replicas; changing it mid-phase strands
+  workflows parked under the previous version.
+
+**`dbos` schema creation and permissions.** When
+`BOOP_ORCHESTRATOR_DBOS=1`, `dbos.Launch` creates the `dbos` schema
+and its system tables (including `dbos.workflow_status`) automatically
+on first boot. The Postgres role in `boop-db-url` therefore needs
+`CREATE` privilege on the receiver database (which the database owner
+role in `chart/boop-db` holds by default). On a cluster that uses a
+least-privilege role without database-level `CREATE`, pre-create the
+`dbos` schema owned by the receiver role before enabling the flag:
+
+```sql
+CREATE SCHEMA IF NOT EXISTS dbos AUTHORIZATION <receiver_role>;
+```
+
+Immediately after `dbos.Launch`, the receiver verifies that
+`dbos.workflow_status` is visible on its own `BOOP_DATABASE_URL`
+connection (`VerifySystemDatabase`). Pointing
+`BOOP_DBOS_SYSTEM_DATABASE_URL` at a second database fails boot loudly
+so the `runs` row and the workflow enqueue can never split across two
+databases.
+
+**Boot verification.** With `BOOP_ORCHESTRATOR_DBOS=0` (the default),
+no DBOS context starts and none of the lines below appear. With
+`BOOP_ORCHESTRATOR_DBOS=1`, confirm the wiring from receiver logs
+(never from the manifest alone):
+
+```sh
+kubectl logs deploy/boop-receiver -n dev-tools --tail=200 \
+  | grep "the durable orchestrator"
+```
+
+Expected boot line (JSON structured log):
+
+- Success: `the durable orchestrator is wired` with
+  `application=boop-receiver`, `version=phase1`, and `schema=dbos`.
+- Boot failure (receiver exits 1 before serving HTTP):
+  `the durable orchestrator could not start` with `err` naming the
+  cause (missing `BOOP_DBOS_SYSTEM_DATABASE_URL`, disabled data layer,
+  DBOS launch/permission error, or `the durable orchestrator's system
+database is not the receiver's database`).
+
+Once booted, `GET /health` also probes the DBOS system tables
+(`SystemDatabaseReachable`).
+
+**Rollout and rollback.**
+
+1. Confirm the receiver role can create (or already owns) the `dbos`
+   schema and that every replica carries the same
+   `BOOP_DBOS_APPLICATION_VERSION` (`phase1`).
+2. Set `BOOP_ORCHESTRATOR_DBOS="1"` in the Deployment and roll out.
+3. Verify `the durable orchestrator is wired` in the new pod's logs
+   and a healthy `GET /health` response.
+4. **Rollback:** set `BOOP_ORCHESTRATOR_DBOS="0"` and roll out. On
+   SIGTERM the receiver gives the HTTP server 15 s and the DBOS drain
+   10 s (inside the 30 s pod grace period; an overrun logs `the
+durable orchestrator did not drain cleanly` and `the DBOS drain is
+still running; the store is left open for the process exit`).
+   Parked workflows stay `PENDING` in `dbos.workflow_status`; the
+   `dbos` schema remains harmless while the flag is `"0"`, and
+   workflows parked in `dbos` will not advance until the flag is
+   re-enabled under the same `BOOP_DBOS_APPLICATION_VERSION`.
+
+**Backup coverage.** The receiver's daily `pg_dump --format=custom`
+snapshot (`boop-YYYY-MM-DD.dump`, see [Backup and retention after
+BOOP-47](#backup-and-retention-after-boop-47)) passes no schema filter
+or exclusion flags (`-n`/`--schema`/`-N`/`--exclude-schema`), so both
+`public` and `dbos` are captured in the same consistent snapshot and
+restored together by `pg_restore`.
 
 ### Retrospective sampler (BOOP-99/BOOP-99)
 
