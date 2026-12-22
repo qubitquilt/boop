@@ -19,6 +19,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -106,6 +107,7 @@ type Runner struct {
 	store          ReviewStore
 	now            func() time.Time
 	receiveTimeout func(activeDeadlineSeconds int64) time.Duration
+	logger         *slog.Logger
 }
 
 // NewRunner builds the review workflow's runner.
@@ -115,7 +117,15 @@ func NewRunner(submit SubmitEdge, s ReviewStore) *Runner {
 		store:          s,
 		now:            time.Now,
 		receiveTimeout: ReceiveTimeout,
+		logger:         slog.Default(),
 	}
+}
+
+func (r *Runner) log() *slog.Logger {
+	if r.logger != nil {
+		return r.logger
+	}
+	return slog.Default()
 }
 
 func (r *Runner) timeoutFor(activeDeadlineSeconds int64) time.Duration {
@@ -134,9 +144,9 @@ func (r *Runner) Workflow() dbos.Workflow[webhook.ReviewIntent, TerminalOutcome]
 // a DBOS receive. Every step boundary is a durability boundary: a crash
 // between them resumes the last checkpoint rather than redoing the run.
 func (r *Runner) review(ctx dbos.Context, in webhook.ReviewIntent) (TerminalOutcome, error) {
-	// Step 1: submit through the shared service and project running. A
-	// re-run after a crash finds the Job already there; the service
-	// reports that as a duplicate and this step treats it as success.
+	// Step 1: submit through the shared service. A re-run after a crash
+	// finds the Job already there; the service reports that as a
+	// duplicate and this step treats it as success.
 	sub, err := dbos.RunAsStep(ctx, func(ctx context.Context) (webhook.Submission, error) {
 		sub, err := r.submit.SubmitIntent(ctx, in)
 		if err != nil {
@@ -153,13 +163,6 @@ func (r *Runner) review(ctx dbos.Context, in webhook.ReviewIntent) (TerminalOutc
 		if sub.JobName == "" {
 			return webhook.Submission{}, errors.New("the service returned no run id")
 		}
-		// BOOP-529: project running into runs from the workflow's own step
-		// so the console reads one database without cross-schema joins.
-		// UpdateRunStatus stamps started_at on the first running transition
-		// and refuses to regress an already-terminal run on crash recovery.
-		if _, err := r.store.UpdateRunStatus(ctx, sub.JobName, store.StatusRunning, nil, nil, ""); err != nil && !errors.Is(err, store.ErrUnknownRun) {
-			return webhook.Submission{}, fmt.Errorf("project running status: %w", err)
-		}
 		return sub, nil
 	}, dbos.WithStepName("submit-review-job"))
 	if err != nil {
@@ -167,11 +170,30 @@ func (r *Runner) review(ctx dbos.Context, in webhook.ReviewIntent) (TerminalOutc
 		// during a receiver shutdown/drain). Leaves pr_pending_reviews
 		// intact so a coalesced push is not lost.
 		if ctx.Err() == nil {
-			_, _ = dbos.RunAsStep(ctx, func(ctx context.Context) (bool, error) {
+			if _, projErr := dbos.RunAsStep(ctx, func(ctx context.Context) (bool, error) {
 				return true, r.projectSubmitFailure(ctx, in, fmt.Sprintf("submit the review job: %v", err))
-			}, dbos.WithStepName("project-submit-failure"))
+			}, dbos.WithStepName("project-submit-failure")); projErr != nil {
+				r.log().Warn("workflow: project submit failure status failed",
+					"run", in.JobName(), "submit_err", err, "proj_err", projErr)
+				return TerminalOutcome{}, fmt.Errorf("submit the review job (%w); project failure: %v", err, projErr)
+			}
 		}
 		return TerminalOutcome{}, fmt.Errorf("submit the review job: %w", err)
+	}
+
+	// BOOP-529: project running into runs in its own step after the Job
+	// has been accepted so a transient store error never fails step 1 or
+	// triggers project-submit-failure against a live Job. UpdateRunStatus
+	// stamps started_at on the first running transition and refuses to
+	// regress an already-terminal run on crash recovery.
+	if _, projErr := dbos.RunAsStep(ctx, func(ctx context.Context) (bool, error) {
+		if _, err := r.store.UpdateRunStatus(ctx, sub.JobName, store.StatusRunning, nil, nil, ""); err != nil && !errors.Is(err, store.ErrUnknownRun) {
+			return false, fmt.Errorf("project running status: %w", err)
+		}
+		return true, nil
+	}, dbos.WithStepName("project-running")); projErr != nil {
+		r.log().Warn("workflow: project running status failed; continuing to wait for live job",
+			"run", sub.JobName, "err", projErr)
 	}
 
 	// Step 2: wait on the terminal POST. The topic is derived from the
@@ -190,14 +212,17 @@ func (r *Runner) review(ctx dbos.Context, in webhook.ReviewIntent) (TerminalOutc
 		if ctx.Err() != nil {
 			return TerminalOutcome{}, fmt.Errorf("wait for the terminal POST: %w", err)
 		}
-		// ReceiveTimeout expired (or recv failed while active): project
-		// failed with a clear error message so the run does not remain
-		// stuck in running.
-		timeoutMsg := fmt.Sprintf("timed out waiting for review completion after %s", timeout)
+		// ReceiveTimeout expired or recv failed while active: project
+		// failed with an error message matching the actual cause so the
+		// run does not remain stuck in running.
+		recvErrMsg := fmt.Sprintf("failed waiting for review completion: %v", err)
+		if errors.Is(err, context.DeadlineExceeded) {
+			recvErrMsg = fmt.Sprintf("timed out waiting for review completion after %s", timeout)
+		}
 		if _, projErr := dbos.RunAsStep(ctx, func(ctx context.Context) (bool, error) {
-			return true, r.reconcile(ctx, in, store.StatusFailed, timeoutMsg)
+			return true, r.reconcile(ctx, in, store.StatusFailed, recvErrMsg)
 		}, dbos.WithStepName("reconcile-terminal")); projErr != nil {
-			return TerminalOutcome{}, fmt.Errorf("wait for the terminal POST (%w); reconcile timeout: %v", err, projErr)
+			return TerminalOutcome{}, fmt.Errorf("wait for the terminal POST (%w); reconcile failure: %v", err, projErr)
 		}
 		return TerminalOutcome{}, fmt.Errorf("wait for the terminal POST: %w", err)
 	}
@@ -255,15 +280,20 @@ func (r *Runner) projectSubmitFailure(ctx context.Context, in webhook.ReviewInte
 // row is left exactly where the submit found it.
 func (r *Runner) reconcile(ctx context.Context, in webhook.ReviewIntent, status store.RunStatus, errMsg string) error {
 	now := r.now().UTC()
-	if _, err := r.store.UpdateRunStatus(ctx, in.JobName(), status, &now, nil, errMsg); err != nil {
+	updated, err := r.store.UpdateRunStatus(ctx, in.JobName(), status, &now, nil, errMsg)
+	if err != nil {
 		return fmt.Errorf("record the terminal status: %w", err)
 	}
-	attempt := store.RunAttemptFailed
-	if status == store.StatusSucceeded {
-		attempt = store.RunAttemptPassed
-	}
-	if err := r.store.FinishLatestRunAttempt(ctx, in.JobName(), attempt); err != nil {
-		return fmt.Errorf("finish the review attempt: %w", err)
+	// If the store preserved an already-canceled run against a late
+	// succeeded/failed write, leave the attempt status untouched.
+	if updated.Status != store.StatusCanceled || status == store.StatusCanceled {
+		attempt := store.RunAttemptFailed
+		if status == store.StatusSucceeded {
+			attempt = store.RunAttemptPassed
+		}
+		if err := r.store.FinishLatestRunAttempt(ctx, in.JobName(), attempt); err != nil {
+			return fmt.Errorf("finish the review attempt: %w", err)
+		}
 	}
 	if err := r.store.DeletePendingReview(ctx, in.Owner, in.Repo, in.PRNumber, in.HeadSHA); err != nil {
 		return fmt.Errorf("clear the pending review: %w", err)

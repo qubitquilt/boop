@@ -434,5 +434,81 @@ func TestBOOP529_RestartPreservesStatusAndDoesNotRegressTerminal(t *testing.T) {
 		if _, err := handle.GetResult(dbos.WithHandleTimeout(30 * time.Second)); err != nil {
 			t.Fatalf("workflow did not complete: %v", err)
 		}
+
+		// After the full workflow (including project-running and reconcile)
+		// completes, the seeded terminal status, started_at, and ended_at
+		// must all remain intact.
+		afterDone, err := st.GetRun(ctx, runID)
+		if err != nil {
+			t.Fatalf("GetRun after workflow completion: %v", err)
+		}
+		if afterDone.Status != store.StatusSucceeded {
+			t.Errorf("status after completion = %q, want succeeded", afterDone.Status)
+		}
+		if !afterDone.StartedAt.Equal(started) {
+			t.Errorf("started_at after completion = %v, want %v", afterDone.StartedAt, started)
+		}
+		if afterDone.EndedAt == nil || !afterDone.EndedAt.Equal(ended) {
+			t.Errorf("ended_at after completion = %v, want %v", afterDone.EndedAt, ended)
+		}
 	})
+}
+
+// failOnceRunningStore fails the first StatusRunning UpdateRunStatus call
+// and delegates all other writes to the underlying store. Used to verify B1:
+// a transient store error in project-running never fails step 1 or marks a
+// live Job as failed.
+type failOnceRunningStore struct {
+	ReviewStore
+	failed bool
+}
+
+func (f *failOnceRunningStore) UpdateRunStatus(ctx context.Context, id string, status store.RunStatus, endedAt *time.Time, durationMS *int64, errMsg string) (store.Run, error) {
+	if status == store.StatusRunning && !f.failed {
+		f.failed = true
+		return store.Run{}, errors.New("transient store timeout")
+	}
+	return f.ReviewStore.UpdateRunStatus(ctx, id, status, endedAt, durationMS, errMsg)
+}
+
+func TestBOOP529_TransientRunningProjectionErrorDoesNotFailLiveJob(t *testing.T) {
+	ctx := context.Background()
+	dsn, st := receiverDatabase(t)
+	intent := reviewIntentForTest()
+	intent.HeadSHA = "7654321"
+	runID := intent.JobName()
+	wfID := "wf-boop529-running-proj-transient"
+
+	seedQueuedRunForProjection(t, ctx, st, intent, wfID)
+
+	submit := newFakeSubmitEdge(1800)
+	wrapped := &failOnceRunningStore{ReviewStore: st}
+	runner := NewRunner(submit, wrapped)
+	runner.logger = quietLogger()
+	orchestrator := startOrchestratorWithRunner(t, dsn, runner)
+	defer func() { _ = orchestrator.Shutdown(ctx, 10*time.Second) }()
+
+	handle := enqueueReview(t, orchestrator, wfID, intent)
+	waitForSubmit(t, submit, 1)
+
+	// Send terminal status: the workflow must still be waiting on dbos.Recv
+	// (not failed by project-submit-failure) and reconcile succeeded.
+	if err := dbos.Send(orchestrator.DBOS(), wfID, "succeeded", TerminalTopic(runID)); err != nil {
+		t.Fatalf("send terminal status: %v", err)
+	}
+	outcome, err := handle.GetResult(dbos.WithHandleTimeout(30 * time.Second))
+	if err != nil {
+		t.Fatalf("workflow failed after transient running projection error: %v", err)
+	}
+	if outcome.Status != string(store.StatusSucceeded) {
+		t.Errorf("outcome.Status = %q, want succeeded", outcome.Status)
+	}
+
+	got, err := st.GetRun(ctx, runID)
+	if err != nil {
+		t.Fatalf("GetRun: %v", err)
+	}
+	if got.Status != store.StatusSucceeded || got.EndedAt == nil {
+		t.Errorf("run = {Status:%q EndedAt:%v}, want succeeded with ended_at", got.Status, got.EndedAt)
+	}
 }

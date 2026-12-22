@@ -639,7 +639,8 @@ func TestUpdateRunStatus_TerminalGuardPreventsRegression(t *testing.T) {
 		}
 	}
 
-	// Canceled runs must stay canceled even if a timeout or late failure arrives.
+	// Canceled runs must stay canceled on both UpdateRunStatus and UpsertRun
+	// even if a timeout or late terminal write arrives.
 	canceledID := "boop-a-b-1-term-canceled"
 	for _, other := range []RunStatus{StatusFailed, StatusSucceeded} {
 		got, err := s.UpdateRunStatus(ctx, canceledID, other, &ended, nil, "late timeout")
@@ -648,6 +649,15 @@ func TestUpdateRunStatus_TerminalGuardPreventsRegression(t *testing.T) {
 		}
 		if got.Status != StatusCanceled {
 			t.Errorf("UpdateRunStatus(canceled -> %s) overwrote canceled to %q", other, got.Status)
+		}
+		upsertOther := sampleRun(canceledID, "a", "b", 1, "shacanc", other, started)
+		upsertOther.EndedAt = &ended
+		gotUpsert, err := s.UpsertRun(ctx, upsertOther)
+		if err != nil {
+			t.Fatalf("UpsertRun(canceled -> %s) unexpected err: %v", other, err)
+		}
+		if gotUpsert.Status != StatusCanceled {
+			t.Errorf("UpsertRun(canceled -> %s) overwrote canceled to %q", other, gotUpsert.Status)
 		}
 	}
 
