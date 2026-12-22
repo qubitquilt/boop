@@ -9,7 +9,7 @@
 # image does not carry. The pg_dump binary and its shared
 # libraries are lifted out of the Debian postgresql-client
 # package below; image size grows ~10 MB.
-FROM mirror.gcr.io/library/golang:1.26-alpine AS build
+FROM mirror.gcr.io/library/golang:1.27-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
