@@ -12,6 +12,7 @@ import {
   ExecutionTrace,
   LiveToggle,
   LoadMoreButton,
+  RunLifecycleStrip,
   Trace,
   TraceCollapsible,
   TraceCollapsibleContent,
@@ -27,6 +28,7 @@ import {
   toRunLiveState,
   useExecutionEvents,
   useLivePause,
+  useRunLifecycle,
   useRunStatusPolling,
   type ExecutionEvent,
   type RunLiveState,
@@ -171,6 +173,7 @@ export type TimelineViewProps = {
   runId: string;
   runUrl: string;
   eventsUrl: string;
+  lifecycleUrl?: string;
   initialStatus: TenantRun["status"];
   initialStages: StageTimelineStage[];
   startedAt?: string;
@@ -185,6 +188,7 @@ export function TimelineView({
   runId,
   runUrl,
   eventsUrl,
+  lifecycleUrl,
   initialStatus,
   initialStages,
   startedAt: initialStartedAt,
@@ -242,6 +246,8 @@ export function TimelineView({
     timeoutMs,
   });
 
+  const lifecycle = useRunLifecycle(lifecycleUrl, status);
+
   const deadlineExceeded = runPoll.deadlineExceeded || eventsDeadlineExceeded;
   const pollActive = liveState === "running" && !paused && !deadlineExceeded;
   const runActive = isLiveRunState(liveState);
@@ -283,6 +289,7 @@ export function TimelineView({
           {waitingNotice.detail ? <p className="m-0 mt-0.5 text-xs">{waitingNotice.detail}</p> : null}
         </div>
       ) : null}
+      <RunLifecycleStrip waypoints={lifecycle.waypoints} now={now ?? undefined} />
       <Trace>
         {stages.map((stage) => (
           <TaskRow

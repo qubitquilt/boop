@@ -2,6 +2,7 @@
 
 import {
   CostTable,
+  RunLifecycleStrip,
   RunStatusBadge,
   LiveStageTimeline,
   Surface,
@@ -11,6 +12,7 @@ import {
   TraceLine,
   TraceTitle,
   toRunLiveState,
+  useRunLifecycle,
 } from "@boop/ui";
 import type { AdminRunWithDiagnostics, components } from "@boop/api-client/admin";
 import { useRouter } from "next/navigation";
@@ -217,12 +219,23 @@ export function StagesPanel({
   paused?: boolean;
 }) {
   const liveState = toRunLiveState(run.status);
+  const now = useNow();
+  const lifecycle = useRunLifecycle(
+    `/api/admin/runs/${encodeURIComponent(run.id)}/lifecycle`,
+    run.status,
+  );
   return (
     <Surface
       header={
         <SurfaceHeaderTitle title="Stage waterfall" subtitle="Receiver-stamped; one clock for the whole run" />
       }
     >
+      <RunLifecycleStrip
+        waypoints={lifecycle.waypoints}
+        now={now ?? undefined}
+        showPayload
+        className="mb-4"
+      />
       <LiveStageTimeline
         eventsUrl={`/api/admin/runs/${encodeURIComponent(run.id)}/events`}
         liveState={liveState}

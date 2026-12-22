@@ -395,6 +395,57 @@ func (s *Store) GetWebhookEvent(ctx context.Context, deliveryID string) (Webhook
 	return ev, nil
 }
 
+// FindLatestWebhookEventForRun returns the most recent webhook_events
+// metadata row matching a run's tenant, PR number, and head SHA, or
+// (nil, nil) when no row matches (for example on a manual rerun or
+// after the 90-day retention window). It intentionally skips the raw
+// payload column.
+func (s *Store) FindLatestWebhookEventForRun(ctx context.Context, run Run) (*WebhookEvent, error) {
+	if run.PRNumber <= 0 || run.CommitSHA == "" {
+		return nil, nil
+	}
+	var (
+		ev         WebhookEvent
+		prNumber   sql.NullInt64
+		receivedAt string
+		createdAt  string
+		updatedAt  string
+	)
+	err := s.db.QueryRowContext(ctx, `
+		SELECT id, event_type, tenant_id, installation_id,
+			subject_type, subject_ref, pr_number, head_sha, comment_parent,
+			hmac_outcome, outcome, received_at, created_at, updated_at
+		FROM webhook_events
+		WHERE tenant_id = $1 AND pr_number = $2 AND head_sha = $3
+		ORDER BY received_at DESC, id DESC
+		LIMIT 1
+	`, run.TenantID, run.PRNumber, run.CommitSHA).Scan(
+		&ev.ID, &ev.EventType, &ev.TenantID, &ev.InstallationID,
+		&ev.SubjectType, &ev.SubjectRef, &prNumber, &ev.HeadSHA, &ev.CommentParent,
+		&ev.HMACOutcome, &ev.Outcome, &receivedAt, &createdAt, &updatedAt,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("store: find webhook event for run: %w", err)
+	}
+	if prNumber.Valid {
+		number := int(prNumber.Int64)
+		ev.PRNumber = &number
+	}
+	if t, err := time.Parse(time.RFC3339Nano, receivedAt); err == nil {
+		ev.ReceivedAt = t
+	}
+	if t, err := time.Parse(time.RFC3339Nano, createdAt); err == nil {
+		ev.CreatedAt = t
+	}
+	if t, err := time.Parse(time.RFC3339Nano, updatedAt); err == nil {
+		ev.UpdatedAt = t
+	}
+	return &ev, nil
+}
+
 // ListWebhookEvents returns a tenant's events, newest first.
 //
 // The tenant is the scope because the events are the tenant's: the

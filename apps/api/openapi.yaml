@@ -653,6 +653,26 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "500": { description: Store error. }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/runs/{runID}/lifecycle:
+    get:
+      tags: [tenant]
+      operationId: getTenantRunLifecycle
+      summary: Read a tenant run's chronological lifecycle waypoints (member, no admin diagnostics).
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { $ref: "#/components/parameters/RunID" }
+      responses:
+        "200":
+          description: Chronological lifecycle waypoints for the run.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantRunLifecycleResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { description: Store error. }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
   /api/tenants/{id}/runs/{runID}/events/{spanID}/detail:
     get:
       tags: [tenant]
@@ -2457,6 +2477,25 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "500": { description: Store error. }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/admin/runs/{id}/lifecycle:
+    get:
+      tags: [admin]
+      operationId: getAdminRunLifecycle
+      summary: Read a run's chronological lifecycle waypoints with per-waypoint diagnostic payloads.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Chronological lifecycle waypoints with diagnostic payloads.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminRunLifecycleResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { description: Store error. }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
   /api/admin/runs/{id}/rerun:
     post:
       tags: [admin]
@@ -2933,6 +2972,50 @@ components:
           items: { $ref: "#/components/schemas/RunEvent" }
         next_cursor: { type: integer, format: int64, minimum: 0, description: "Last returned sequence, or the input cursor when the page is empty." }
         has_more: { type: boolean }
+    RunLifecycleWaypointState:
+      type: string
+      enum: [completed, current, failed, canceled, pending]
+    RunLifecycleWaypoint:
+      type: object
+      additionalProperties: false
+      required: [key, label, state]
+      properties:
+        key: { type: string }
+        label: { type: string }
+        state: { $ref: "#/components/schemas/RunLifecycleWaypointState" }
+        at: { type: string, format: date-time }
+    AdminRunLifecycleWaypoint:
+      type: object
+      additionalProperties: false
+      required: [key, label, state]
+      properties:
+        key: { type: string }
+        label: { type: string }
+        state: { $ref: "#/components/schemas/RunLifecycleWaypointState" }
+        at: { type: string, format: date-time }
+        payload:
+          type: object
+          additionalProperties: true
+    TenantRunLifecycleResponse:
+      type: object
+      additionalProperties: false
+      required: [run_id, status, waypoints]
+      properties:
+        run_id: { type: string }
+        status: { $ref: "#/components/schemas/RunStatus" }
+        waypoints:
+          type: array
+          items: { $ref: "#/components/schemas/RunLifecycleWaypoint" }
+    AdminRunLifecycleResponse:
+      type: object
+      additionalProperties: false
+      required: [run_id, status, waypoints]
+      properties:
+        run_id: { type: string }
+        status: { $ref: "#/components/schemas/RunStatus" }
+        waypoints:
+          type: array
+          items: { $ref: "#/components/schemas/AdminRunLifecycleWaypoint" }
     RunnerFinding:
       type: object
       required: [id]
