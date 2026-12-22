@@ -220,6 +220,14 @@ func (h *Handler) reconcileRunLifecycleOnce(ctx context.Context) {
 	if _, err := h.store.MarkCanceledRuns(ctx); err != nil {
 		h.logger.Warn("reconcile mark canceled", "err", err)
 	}
+	// BOOP-528: when the durable orchestrator is enabled, the workflow's
+	// ReceiveTimeout owns the dead-Job case. Skipping MarkOrphanedRuns
+	// enforces one owner per transition and prevents the reconciler from
+	// racing a parked workflow on the same running row. Legacy mode
+	// (BOOP_ORCHESTRATOR_DBOS off) keeps the orphan pass unchanged.
+	if h.cfg.OrchestratorDBOS {
+		return
+	}
 	n, err := h.store.MarkOrphanedRuns(ctx, orphanGraceSeconds*time.Second)
 	if err != nil {
 		h.logger.Warn("reconcile mark orphaned", "err", err)
@@ -539,6 +547,14 @@ func (h *Handler) reconcileJobsOnce(ctx context.Context) {
 	// so any terminal-Job follow-up for the same repo sees the freed
 	// Lease immediately.
 	freedOrphanRepos := h.reapOrphanedLeases(ctx, listedJobNames)
+	// BOOP-528: when the durable orchestrator is enabled, the workflow's
+	// reconcile step and ReviewQueue own pending-review reconciliation
+	// and queue scheduling. Stop before any Job-creating dispatch or
+	// drain (pending-head dispatch, orphan-Lease repo drain, and
+	// isolated-mode tenant drain) so the reconciler creates no Jobs.
+	if h.cfg.OrchestratorDBOS {
+		return
+	}
 	drainedRepos := make(map[string]bool, len(pendingDispatch))
 	for _, job := range pendingDispatch {
 		h.dispatchPendingHeadIfIdle(ctx, job, activePRs, activeRepos)
@@ -1052,7 +1068,7 @@ func (h *Handler) reapOrphanedLeases(ctx context.Context, listedJobNames map[str
 			continue
 		}
 		h.logger.Info("released orphaned lease", "lease", lease.Name, "holder", holder)
-		if h.store != nil {
+		if h.store != nil && !h.cfg.OrchestratorDBOS {
 			if owner, repo, ok := h.resolveRepoForLease(ctx, holder, lease.Name); ok {
 				freed = append(freed, orphanLeaseRepo{owner: owner, repo: repo})
 			} else {

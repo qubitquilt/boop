@@ -895,9 +895,49 @@ to `workflow.TerminalTopic(runID)` to wake the parked workflow, and
 keeps `dispatchPendingReview` off the HTTP path when
 `BOOP_ORCHESTRATOR_DBOS=1` (BOOP-527); an empty `workflow_id` or a
 missing/already-completed workflow is a logged no-op so the runner's
-POST still returns `204`. Removing/gating reconciler Job creation and
-`MarkOrphanedRuns` is BOOP-528. The workflow is not relied on for a live
-review until that lands.
+POST still returns `204`.
+
+**One owner per transition (BOOP-528).** When `BOOP_ORCHESTRATOR_DBOS=1`,
+the K8s Job reconciler (`k8s_reconcile.go`) stops creating Jobs and
+marking orphans so it never races a parked workflow:
+
+- `reconcileJobsOnce` skips `dispatchPendingHeadIfIdle`, the
+  orphaned-Lease repo drain (`drainQueuedReviewForRepoExcluding`), and
+  the isolated-mode tenant drain (`drainQueuedReviewsForTenants`). The
+  workflow's reconcile step and `workflow.ReviewQueue` own pending
+  reviews and scheduling.
+- `reconcileRunLifecycleOnce` skips `MarkOrphanedRuns` (the workflow's
+  `ReceiveTimeout` owns the dead-Job case), while keeping
+  `MarkCanceledRuns` for operator-canceled runs.
+- Under both flag states, the reconciler keeps backfilling
+  `failure_class` (`reconcileJobFailureClass`), releasing per-repo
+  Leases with holder-identity CAS (`releaseLeaseForJob`), and reaping
+  orphaned Leases (`reapOrphanedLeases`). With `BOOP_ORCHESTRATOR_DBOS`
+  off, legacy reconciler behavior is unchanged.
+
+**Serialization contract under `BOOP_ORCHESTRATOR_DBOS=1`.** Exactly one
+layer serializes per-repo reviews when the durable orchestrator is on:
+DBOS queue partitioning (`dbos.WithPartitionConcurrency(1)` on
+`workflow.ReviewQueue`, partitioned by `{tenant_id}/{owner}/{repo}`).
+
+- **Shared mode (`BOOP_REPO_MODE=shared`, default).** DBOS queue
+  partitioning serializes workflows per repository from enqueue through
+  terminal reconciliation. The per-repo K8s Lease
+  (`boop-<tenant>-<owner>-<repo>-lock`) is retained inside
+  `submitIntent` solely as a Job-creation guard over the shared PVC
+  working tree (protecting against a stray Job during crash recovery),
+  and is released once on terminal Job completion or via
+  `reapOrphanedLeases` with holder-identity CAS. The reconciler never
+  drains Lease-contended rows into new Jobs under the flag.
+- **Isolated mode (`BOOP_REPO_MODE=isolated`).** Each review uses its
+  own emptyDir working tree, so `submitIntent` takes no per-repo Lease.
+  DBOS queue partitioning (`ReviewQueue`, concurrency 1 per
+  `{tenant_id}/{owner}/{repo}`) still serializes reviews within a single
+  repository, while the per-tenant concurrency budget
+  (`ReserveRunWithinBudgetWithReason` in `internal/store/concurrency.go`)
+  bounds concurrent reviews across a tenant's repositories (and
+  same-stack serialization via `stack_root_key`) without duplicating
+  per-repo serialization.
 
 ## Provider handoff
 
