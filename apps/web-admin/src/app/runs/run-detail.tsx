@@ -10,6 +10,7 @@ import {
   TraceDescription,
   TraceLine,
   TraceTitle,
+  toRunLiveState,
 } from "@boop/ui";
 import type { AdminRunWithDiagnostics, components } from "@boop/api-client/admin";
 import { useRouter } from "next/navigation";
@@ -101,7 +102,8 @@ export function RunHeader({
 }) {
   const router = useRouter();
   const now = useNow();
-  const running = run.status === "running" || run.status === "pending";
+  const liveState = toRunLiveState(run.status);
+  const running = liveState === "running";
   const staleHeartbeat =
     running &&
     now != null &&
@@ -141,9 +143,13 @@ export function RunHeader({
           <span>
             {run.ended_at
               ? `ended ${run.ended_at.slice(0, 16).replace("T", " ")}`
-              : running
+              : liveState === "running"
                 ? "in flight"
-                : "end not recorded"}
+                : liveState === "queued"
+                  ? "queued"
+                  : liveState === "parked"
+                    ? "parked"
+                    : "end not recorded"}
           </span>
           <span>
             {duration != null ? fmtDuration(duration) : running ? runningAge(start, now) : "—"}
@@ -203,7 +209,14 @@ export function RunHeader({
 // stage rows are one component: the shared StageTimeline draws both,
 // on one time axis, so the seven stages of a run are drawn once
 // rather than once as a chart and again as a list.
-export function StagesPanel({ run }: { run: AdminRunWithDiagnostics }) {
+export function StagesPanel({
+  run,
+  paused = false,
+}: {
+  run: AdminRunWithDiagnostics;
+  paused?: boolean;
+}) {
+  const liveState = toRunLiveState(run.status);
   return (
     <Surface
       header={
@@ -212,11 +225,13 @@ export function StagesPanel({ run }: { run: AdminRunWithDiagnostics }) {
     >
       <LiveStageTimeline
         eventsUrl={`/api/admin/runs/${encodeURIComponent(run.id)}/events`}
-        running={run.status === "running" || run.status === "pending"}
+        liveState={liveState}
+        paused={paused}
         stages={run.stages}
         artifacts={run.artifacts}
         telemetry={run.lens_telemetry}
         startedAt={runStartTime(run) ?? ""}
+        enqueuedAt={run.enqueued_at}
         endedAt={run.ended_at}
         showMeta
       />

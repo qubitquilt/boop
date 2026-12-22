@@ -13,6 +13,7 @@ import {
 } from "../components/ui/trace";
 import { fmtDuration } from "../lib/duration";
 import { ExecutionTrace, type ExecutionEvent } from "./execution-trace";
+import { liveStateStatusCopy, type RunLiveState } from "./live-state";
 
 /**
  * The stage timeline: the one rendering of a run's stages that both
@@ -100,12 +101,16 @@ export type StageTimelineProps = {
   events?: ExecutionEvent[];
   /** The run's start, for the timeline's scale. */
   startedAt: string;
+  /** The run's enqueue time, for queued/parked wait context. */
+  enqueuedAt?: string;
+  /** Optional queue/park reason when the run carries one. */
+  waitingOn?: string;
   /** The run's end, when it has one. */
   endedAt?: string;
   /** A clock value supplied by a live client to keep server rendering stable. */
   now?: number;
-  /** Whether the run can still report completion events. */
-  runActive?: boolean;
+  /** Normalized live-polling state for the run (#1050). */
+  liveState?: RunLiveState;
   /** Show the artifacts each stage produced. */
   showArtifacts?: boolean;
   /** Show the telemetry each stage spent. */
@@ -232,17 +237,36 @@ export function StageTimeline({
   telemetry = [],
   events = [],
   startedAt,
+  enqueuedAt,
+  waitingOn,
   endedAt,
   now,
-  runActive,
+  liveState,
   showArtifacts = true,
   showTelemetry = true,
   showMeta = false,
 }: StageTimelineProps): ReactNode {
+  const runActive = liveState !== undefined ? liveState !== "terminal" : undefined;
+  const waitingNotice =
+    liveState !== undefined
+      ? liveStateStatusCopy(liveState, { enqueuedAt, waitingOn, now })
+      : null;
+
   if (stages.length === 0) {
     return (
       <div>
-        <p data-testid="stage-timeline-empty">No stage rows recorded for this run.</p>
+        {waitingNotice ? (
+          <div
+            role="status"
+            data-testid="stage-timeline-empty"
+            className="flex flex-col gap-1 text-sm text-muted-foreground"
+          >
+            <p className="m-0 font-medium text-foreground">{waitingNotice.heading}</p>
+            {waitingNotice.detail ? <p className="m-0 text-xs">{waitingNotice.detail}</p> : null}
+          </div>
+        ) : (
+          <p data-testid="stage-timeline-empty">No stage rows recorded for this run.</p>
+        )}
         <ExecutionTrace events={events} artifacts={showArtifacts ? artifacts : []} runActive={runActive} includeStages />
       </div>
     );
@@ -278,6 +302,16 @@ export function StageTimeline({
 
   return (
     <Trace data-testid="stage-timeline" className="gap-0">
+      {waitingNotice ? (
+        <div
+          role="status"
+          data-testid="stage-timeline-status"
+          className="mb-3 rounded-sm border border-border bg-card px-3 py-2 text-xs text-muted-foreground"
+        >
+          <p className="m-0 font-medium text-foreground">{waitingNotice.heading}</p>
+          {waitingNotice.detail ? <p className="m-0 mt-0.5">{waitingNotice.detail}</p> : null}
+        </div>
+      ) : null}
       <div
         className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_calc(var(--boop-spacing-2xl)*2)] gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,4fr)_calc(var(--boop-spacing-2xl)*3)]"
         style={{ alignItems: "end", height: 18, marginBottom: 4 }}

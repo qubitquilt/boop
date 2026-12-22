@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import type { TenantRun } from "@boop/api-client/tenant";
 import {
   CodeBlock,
   CodeBlockContent,
@@ -9,6 +10,7 @@ import {
   CircleIcon,
   XIcon,
   ExecutionTrace,
+  LiveToggle,
   LoadMoreButton,
   Trace,
   TraceCollapsible,
@@ -18,9 +20,16 @@ import {
   TraceIcon,
   TraceLine,
   TraceTitle,
+  deadlineExceededCopy,
+  isLiveRunState,
+  liveStateStatusCopy,
   stageStatusLabel,
+  toRunLiveState,
   useExecutionEvents,
+  useLivePause,
+  useRunStatusPolling,
   type ExecutionEvent,
+  type RunLiveState,
   type StageTimelineStage,
 } from "@boop/ui";
 import { fmtDuration } from "@boop/ui/lib/duration";
@@ -52,10 +61,18 @@ function Reasoning({ text, running }: { text: string; running: boolean }) {
   );
 }
 
-function SpanDetail({ eventsUrl, event, running }: { eventsUrl: string; event: ExecutionEvent; running: boolean }) {
+function SpanDetail({
+  eventsUrl,
+  event,
+  pollActive,
+}: {
+  eventsUrl: string;
+  event: ExecutionEvent;
+  pollActive: boolean;
+}) {
   const [detail, setDetail] = useState<Detail | null>(null);
   const [error, setError] = useState(false);
-  const active = running && (event.status === "running" || event.status === "retrying");
+  const active = pollActive && (event.status === "running" || event.status === "retrying");
   useEffect(() => {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -63,12 +80,19 @@ function SpanDetail({ eventsUrl, event, running }: { eventsUrl: string; event: E
     const load = async () => {
       try {
         const response = await fetch(`${eventsUrl}/${encodeURIComponent(event.span_id)}/detail`, {
-          credentials: "include", headers: { Accept: "application/json" }, signal: controller.signal,
+          credentials: "include",
+          headers: { Accept: "application/json" },
+          signal: controller.signal,
         });
         if (!response.ok) throw new Error("detail unavailable");
-        const value = await response.json() as Detail;
-        if (value.span_id !== event.span_id || !["available", "pending", "unavailable", "withheld"].includes(value.state) ||
-          [value.reasoning, value.message, value.input, value.output].some((text) => text !== undefined && typeof text !== "string")) {
+        const value = (await response.json()) as Detail;
+        if (
+          value.span_id !== event.span_id ||
+          !["available", "pending", "unavailable", "withheld"].includes(value.state) ||
+          [value.reasoning, value.message, value.input, value.output].some(
+            (text) => text !== undefined && typeof text !== "string",
+          )
+        ) {
           throw new Error("invalid detail");
         }
         if (stopped) return;
@@ -80,7 +104,11 @@ function SpanDetail({ eventsUrl, event, running }: { eventsUrl: string; event: E
       }
     };
     void load();
-    return () => { stopped = true; controller.abort(); if (timer) clearTimeout(timer); };
+    return () => {
+      stopped = true;
+      controller.abort();
+      if (timer) clearTimeout(timer);
+    };
   }, [eventsUrl, event.span_id, event.sequence, active]);
 
   if (error) return <p role="status" className="m-0 text-muted-foreground">Details could not be loaded.</p>;
@@ -99,10 +127,23 @@ function SpanDetail({ eventsUrl, event, running }: { eventsUrl: string; event: E
   );
 }
 
-function TaskRow({ stage, events, eventsUrl, running }: { stage: StageTimelineStage; events: ExecutionEvent[]; eventsUrl: string; running: boolean }) {
+function TaskRow({
+  stage,
+  events,
+  eventsUrl,
+  liveState,
+  pollActive,
+}: {
+  stage: StageTimelineStage;
+  events: ExecutionEvent[];
+  eventsUrl: string;
+  liveState: RunLiveState;
+  pollActive: boolean;
+}) {
   const [open, setOpen] = useState<boolean>();
   const status = stageStatusLabel(stage);
-  const active = running && (status === "running" || status === "retrying");
+  const runActive = isLiveRunState(liveState);
+  const active = liveState === "running" && (status === "running" || status === "retrying");
   const details = events.filter((event) => event.kind !== "stage");
   const line = (
     <TraceLine status={status === "failed" ? "error" : active ? "running" : undefined}>
@@ -116,24 +157,157 @@ function TaskRow({ stage, events, eventsUrl, running }: { stage: StageTimelineSt
     <TraceCollapsible data-testid={`stage-row-${stage.stage}`} open={open ?? active} onOpenChange={setOpen}>
       <TraceCollapsibleTrigger>{line}</TraceCollapsibleTrigger>
       <TraceCollapsibleContent>
-        <ExecutionTrace events={details} runActive={running} renderDetail={(event) => <SpanDetail eventsUrl={eventsUrl} event={event} running={running} />} />
+        <ExecutionTrace
+          events={details}
+          runActive={runActive}
+          renderDetail={(event) => <SpanDetail eventsUrl={eventsUrl} event={event} pollActive={pollActive} />}
+        />
       </TraceCollapsibleContent>
     </TraceCollapsible>
   );
 }
 
-export function TimelineView({ eventsUrl, running, stages }: { eventsUrl: string; running: boolean; stages: StageTimelineStage[] }) {
-  const { events, error, hasMore, loadMore } = useExecutionEvents(eventsUrl, running);
+export type TimelineViewProps = {
+  runId: string;
+  runUrl: string;
+  eventsUrl: string;
+  initialStatus: TenantRun["status"];
+  initialStages: StageTimelineStage[];
+  startedAt?: string;
+  enqueuedAt?: string;
+  waitingOn?: string;
+  deadlineAt?: string | number | null;
+  activeDeadlineSeconds?: number | null;
+  timeoutMs?: number | null;
+};
+
+export function TimelineView({
+  runId,
+  runUrl,
+  eventsUrl,
+  initialStatus,
+  initialStages,
+  startedAt: initialStartedAt,
+  enqueuedAt: initialEnqueuedAt,
+  waitingOn,
+  deadlineAt,
+  activeDeadlineSeconds,
+  timeoutMs,
+}: TimelineViewProps) {
+  const [status, setStatus] = useState<string>(initialStatus);
+  const [stages, setStages] = useState<StageTimelineStage[]>(initialStages);
+  const [startedAt, setStartedAt] = useState<string | undefined>(initialStartedAt);
+  const [enqueuedAt, setEnqueuedAt] = useState<string | undefined>(initialEnqueuedAt);
+
+  const liveState = toRunLiveState(status);
+  const [wasLive, setWasLive] = useState<boolean>(() => isLiveRunState(toRunLiveState(initialStatus)));
+  useEffect(() => {
+    if (isLiveRunState(liveState)) setWasLive(true);
+  }, [liveState]);
+
+  const { paused, togglePaused } = useLivePause(runId);
+
+  const runPoll = useRunStatusPolling<TenantRun>(runUrl, {
+    liveState,
+    paused,
+    startedAt,
+    enqueuedAt,
+    deadlineAt,
+    activeDeadlineSeconds,
+    timeoutMs,
+  });
+
+  useEffect(() => {
+    const next = runPoll.data;
+    if (!next) return;
+    setStatus(next.status);
+    if (next.stages) setStages(next.stages);
+    if (next.started_at !== undefined) setStartedAt(next.started_at);
+    if (next.enqueued_at !== undefined) setEnqueuedAt(next.enqueued_at);
+  }, [runPoll.data]);
+
+  const {
+    events,
+    error,
+    deadlineExceeded: eventsDeadlineExceeded,
+    hasMore,
+    loadMore,
+    now,
+  } = useExecutionEvents(eventsUrl, liveState, {
+    paused,
+    startedAt,
+    enqueuedAt,
+    deadlineAt,
+    activeDeadlineSeconds,
+    timeoutMs,
+  });
+
+  const deadlineExceeded = runPoll.deadlineExceeded || eventsDeadlineExceeded;
+  const pollActive = liveState === "running" && !paused && !deadlineExceeded;
+  const runActive = isLiveRunState(liveState);
+  const waitingNotice = liveStateStatusCopy(liveState, { enqueuedAt, waitingOn, now });
+
   const keys = new Set(stages.map((stage) => JSON.stringify([stage.scope ?? "", stage.stage])));
   const unmatched = events.filter((event) => !keys.has(JSON.stringify([event.scope ?? "", event.stage])));
+  const combinedError = runPoll.error ?? error;
+
   return (
     <div className="flex min-w-0 flex-col gap-4" data-testid="tenant-timeline">
-      {error ? <p role="status" className="m-0 text-muted-foreground">Timeline updates unavailable: {error}</p> : null}
+      {wasLive ? (
+        <div className="flex items-center justify-end">
+          <LiveToggle
+            liveState={liveState}
+            paused={paused}
+            onToggle={togglePaused}
+            deadlineExceeded={deadlineExceeded}
+          />
+        </div>
+      ) : null}
+      {combinedError ? (
+        <p role="status" className="m-0 text-muted-foreground">
+          Timeline updates unavailable: {combinedError}
+        </p>
+      ) : null}
+      {deadlineExceeded ? (
+        <p role="status" data-testid="timeline-deadline" className="m-0 text-xs text-muted-foreground">
+          {deadlineExceededCopy(liveState)}
+        </p>
+      ) : null}
+      {waitingNotice ? (
+        <div
+          role="status"
+          data-testid="timeline-live-status"
+          className="rounded-sm border border-border bg-card px-3 py-2 text-sm text-muted-foreground"
+        >
+          <p className="m-0 font-medium text-foreground">{waitingNotice.heading}</p>
+          {waitingNotice.detail ? <p className="m-0 mt-0.5 text-xs">{waitingNotice.detail}</p> : null}
+        </div>
+      ) : null}
       <Trace>
-        {stages.map((stage) => <TaskRow key={`${stage.scope ?? ""}/${stage.stage}`} stage={stage} events={events.filter((event) => event.stage === stage.stage && (event.scope ?? "") === (stage.scope ?? ""))} eventsUrl={eventsUrl} running={running} />)}
+        {stages.map((stage) => (
+          <TaskRow
+            key={`${stage.scope ?? ""}/${stage.stage}`}
+            stage={stage}
+            events={events.filter((event) => event.stage === stage.stage && (event.scope ?? "") === (stage.scope ?? ""))}
+            eventsUrl={eventsUrl}
+            liveState={liveState}
+            pollActive={pollActive}
+          />
+        ))}
       </Trace>
-      <ExecutionTrace events={unmatched} includeStages runActive={running} renderDetail={(event) => <SpanDetail eventsUrl={eventsUrl} event={event} running={running} />} />
-      {stages.length === 0 && events.length === 0 && !error ? <p className="m-0 text-muted-foreground">No activity recorded for this run.</p> : null}
+      <ExecutionTrace
+        events={unmatched}
+        includeStages
+        runActive={runActive}
+        renderDetail={(event) => <SpanDetail eventsUrl={eventsUrl} event={event} pollActive={pollActive} />}
+      />
+      {stages.length === 0 && events.length === 0 && !combinedError && !waitingNotice ? (
+        <p className="m-0 text-muted-foreground">
+          {liveState === "running"
+            ? "Run is starting — waiting for execution events."
+            : "No activity recorded for this run."}
+        </p>
+      ) : null}
       {hasMore ? <LoadMoreButton onClick={loadMore}>Load more activity</LoadMoreButton> : null}
     </div>
   );

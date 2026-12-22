@@ -20,22 +20,23 @@ import {
   TraceIcon,
   TraceLine,
   TraceTitle,
+  toRunLiveState,
+  type RunLiveState,
 } from "@boop/ui";
 
-// The run-log viewer (BOOP-139, reshaped into a terminal).
+// The run-log viewer (BOOP-139 / #1050, reshaped into a terminal).
 //
-// Two sources:
+// Sources by liveState:
 //
-//   - terminal run -> GET /api/admin/runs/{id}/logs/raw, the
-//     persisted run.jsonl streamed same-origin. The old path minted a
-//     presigned RustFS URL and fetched it from the browser; that fetch
-//     is cross-origin and the bucket serves no CORS headers, so it
-//     always failed and dropped to "opened in a new tab instead".
-//   - running run  -> EventSource on the BOOP-138 SSE stream;
-//     `event: end` flips to the artifact path without a manual
-//     reload. If EventSource fails, fall back to polling the run
-//     detail and switch to the artifact the moment the run turns
-//     terminal.
+//   - terminal -> GET /api/admin/runs/{id}/logs/raw, the persisted
+//     run.jsonl streamed same-origin.
+//   - queued / parked -> no Job is streaming; show waiting copy without
+//     opening EventSource or fetching /logs/raw.
+//   - running -> EventSource on the BOOP-138 SSE stream (paused when
+//     the user pauses Live updates); `event: end` flips to the artifact
+//     path without a manual reload once the run is terminal. If
+//     EventSource fails, fall back to polling the run detail and switch
+//     to the artifact the moment the run turns terminal.
 //
 // Non-JSON lines (K8s probe noise, panic text) render verbatim in a
 // distinct style - never dropped silently.
@@ -83,13 +84,24 @@ async function fetchArtifactLines(runId: string): Promise<LogLine[]> {
 
 type RunStatusBody = { status?: string };
 
-export function RunLogViewer({ runId, running }: { runId: string; running: boolean }) {
-  const [mode, setMode] = useState<"artifact" | "stream" | "poll-fallback">(
-    running ? "stream" : "artifact",
+export function RunLogViewer({
+  runId,
+  liveState,
+  paused = false,
+}: {
+  runId: string;
+  liveState: RunLiveState;
+  paused?: boolean;
+}) {
+  const running = liveState === "running";
+  const waiting = liveState === "queued" || liveState === "parked";
+
+  const [mode, setMode] = useState<"artifact" | "stream" | "waiting" | "poll-fallback">(
+    running ? "stream" : waiting ? "waiting" : "artifact",
   );
   const [lines, setLines] = useState<LogLine[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [live, setLive] = useState(running);
+  const [live, setLive] = useState(running && !paused);
   const [streamWaiting, setStreamWaiting] = useState(false);
   const [stageFilter, setStageFilter] = useState("");
   const [levelFilter, setLevelFilter] = useState("");
@@ -114,14 +126,26 @@ export function RunLogViewer({ runId, running }: { runId: string; running: boole
   }, [runId]);
 
   useEffect(() => {
-    if (!running) loadArtifact();
-  }, [running, loadArtifact]);
+    if (liveState === "terminal") {
+      loadArtifact();
+      return;
+    }
+    if (waiting) {
+      setMode("waiting");
+      setLive(false);
+      return;
+    }
+    // Transitioned into "running" (e.g. from queued/parked).
+    setMode((current) => (current === "poll-fallback" ? current : "stream"));
+    setLive(!paused);
+  }, [liveState, waiting, paused, loadArtifact]);
 
   useEffect(() => {
-    if (!running || mode !== "stream") return;
+    if (!running || paused || mode !== "stream") return;
     let errors = 0;
     let closed = false;
     let ended = false;
+    setLive(true);
     const es = new EventSource(`/api/admin/runs/${encodeURIComponent(runId)}/logs/stream`);
     es.onmessage = (ev) => {
       if (closed) return;
@@ -139,8 +163,12 @@ export function RunLogViewer({ runId, running }: { runId: string; running: boole
         .then((res) => res.json() as Promise<RunStatusBody>)
         .then((fresh) => {
           if (closed) return;
-          if (fresh.status === "running" || fresh.status === "pending") {
+          const nextState = toRunLiveState(fresh.status);
+          if (nextState === "running") {
             setStreamEpoch((e) => e + 1);
+          } else if (nextState === "queued" || nextState === "parked") {
+            setMode("waiting");
+            setLive(false);
           } else {
             loadArtifact();
           }
@@ -156,13 +184,14 @@ export function RunLogViewer({ runId, running }: { runId: string; running: boole
         closed = true;
         es.close();
         setMode("poll-fallback");
+        setLive(false);
       }
     };
     return () => {
       closed = true;
       es.close();
     };
-  }, [running, mode, runId, streamEpoch, loadArtifact]);
+  }, [running, paused, mode, runId, streamEpoch, loadArtifact]);
 
   const stages = useMemo(
     () =>
@@ -200,6 +229,16 @@ export function RunLogViewer({ runId, running }: { runId: string; running: boole
     if (el) el.scrollTop = el.scrollHeight;
   }, [lines.length, visible.length, follow]);
 
+  if (mode === "waiting" && lines.length === 0) {
+    return (
+      <p role="status" className="text-sm text-muted-foreground" data-testid="log-waiting">
+        {liveState === "queued"
+          ? "Run is queued — live log output will appear once execution starts."
+          : "Run is parked — live log output will resume when execution continues."}
+      </p>
+    );
+  }
+
   if (mode === "poll-fallback") {
     return (
       <p className="text-sm text-muted-foreground" data-testid="log-fallback">
@@ -222,8 +261,12 @@ export function RunLogViewer({ runId, running }: { runId: string; running: boole
 
   if (mode === "stream" && lines.length === 0) {
     return (
-      <p className="text-sm text-muted-foreground" data-testid="log-live">
-        {streamWaiting ? "Waiting for the Job's pod to schedule…" : "Streaming live output…"}
+      <p role="status" className="text-sm text-muted-foreground" data-testid="log-live">
+        {paused
+          ? "Live log stream paused — resume Live updates to connect."
+          : streamWaiting
+            ? "Waiting for the Job's pod to schedule…"
+            : "Streaming live output…"}
       </p>
     );
   }
@@ -234,7 +277,7 @@ export function RunLogViewer({ runId, running }: { runId: string; running: boole
         <TraceCollapsibleTrigger>
           <TraceLine status={live ? "running" : undefined}>
             <TraceIcon><ScrollTextIcon /></TraceIcon>
-            <TraceTitle>{live ? "Streaming run log" : "Run log"}</TraceTitle>
+            <TraceTitle>{live ? "Streaming run log" : paused && running ? "Run log (paused)" : "Run log"}</TraceTitle>
           </TraceLine>
         </TraceCollapsibleTrigger>
         <TraceCollapsibleContent className="flex flex-col gap-2">
@@ -257,7 +300,9 @@ export function RunLogViewer({ runId, running }: { runId: string; running: boole
                 {levels.map((level) => <SelectItem key={level} value={`level:${level}`}>{level}</SelectItem>)}
               </SelectContent>
             </Select>
-            <span className="text-xs text-muted-foreground">{live ? "live" : `${filtered.length} lines`}</span>
+            <span className="text-xs text-muted-foreground">
+              {live ? "live" : paused && running ? "paused" : `${filtered.length} lines`}
+            </span>
             <div className="inline-flex items-center gap-1.5">
               <Checkbox id="log-follow" checked={follow} onCheckedChange={(v) => setFollow(v === true)} />
               <Label htmlFor="log-follow" className="text-xs text-muted-foreground">
