@@ -33,10 +33,12 @@ export * from "./app-shell";
 // BOOP-374 / BOOP-375: the stage timeline. Both consoles render a
 // run's stages with it, so the two surfaces match by construction.
 export * from "./stage-timeline";
+export * from "./stage-timeline/lifecycle-strip";
 export * from "./stage-timeline/live";
 export * from "./stage-timeline/live-state";
 export * from "./stage-timeline/live-toggle";
 export * from "./stage-timeline/use-execution-events";
+export * from "./stage-timeline/use-run-lifecycle";
 export * from "./stage-timeline/use-run-status-polling";
 export * from "./stage-timeline/execution-trace";
 // BOOP-543: the "load more" control both consoles render under a long

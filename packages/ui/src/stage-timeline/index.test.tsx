@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { StageTimeline, stageState, stageStatusLabel, type StageTimelineStage } from "./index";
 import { ExecutionTrace } from "./execution-trace";
+import { RunLifecycleStrip, type LifecycleWaypoint } from "./lifecycle-strip";
 import { LiveToggle } from "./live-toggle";
 
 const startedAt = "2026-01-01T00:00:00.000Z";
@@ -115,5 +116,61 @@ describe("stage timeline", () => {
     expect(terminalHtml).toContain("disabled");
     expect(terminalHtml).toContain('aria-pressed="false"');
     expect(terminalHtml).toContain("Run completed. Live updates stopped.");
+  });
+
+  test("RunLifecycleStrip renders semantic ordered list, aria-current step, relative times, and admin-only payload disclosure", () => {
+    const waypoints: LifecycleWaypoint[] = [
+      {
+        key: "received",
+        label: "Received",
+        state: "completed",
+        at: "2026-01-01T00:00:00.000Z",
+        payload: { delivery_id: "deliv-1", hmac_outcome: "verified" },
+      },
+      {
+        key: "enqueued",
+        label: "Enqueued",
+        state: "completed",
+        at: "2026-01-01T00:00:02.000Z",
+      },
+      {
+        key: "running",
+        label: "Running",
+        state: "current",
+        at: "2026-01-01T00:00:05.000Z",
+        payload: { stage_count: 3 },
+      },
+    ];
+
+    // Tenant mode (default showPayload=false): semantic <ol>/<li>, aria-current="step" on running, no payload disclosure.
+    const tenantHtml = renderToStaticMarkup(
+      <RunLifecycleStrip waypoints={waypoints} now={Date.parse("2026-01-01T00:00:15.000Z")} />,
+    );
+    expect(tenantHtml).toContain("<nav");
+    expect(tenantHtml).toContain("<ol");
+    expect(tenantHtml).toContain('data-testid="run-lifecycle-strip"');
+    expect(tenantHtml).toContain('data-testid="lifecycle-waypoint-received"');
+    expect(tenantHtml).toContain('data-testid="lifecycle-waypoint-enqueued"');
+    expect(tenantHtml).toContain('data-testid="lifecycle-waypoint-running"');
+    expect(tenantHtml).toContain('aria-current="step"');
+    expect(tenantHtml).toContain("15s ago");
+    expect(tenantHtml).toContain("10s ago");
+    expect(tenantHtml).not.toContain("deliv-1");
+    expect(tenantHtml).not.toContain("<details");
+
+    // Admin mode (showPayload=true): renders accessible disclosure with touch target and --ring focus ring.
+    const adminHtml = renderToStaticMarkup(
+      <RunLifecycleStrip waypoints={waypoints} showPayload />,
+    );
+    expect(adminHtml).toContain('data-testid="lifecycle-payload-received"');
+    expect(adminHtml).toContain('data-boop-touch=""');
+    expect(adminHtml).toContain("focus-visible:ring-3");
+    expect(adminHtml).toContain("focus-visible:ring-ring");
+    expect(adminHtml).toContain("deliv-1");
+    expect(adminHtml).toContain("+2.0s");
+    expect(adminHtml).toContain("+5.0s");
+
+    // Empty waypoints renders nothing.
+    expect(renderToStaticMarkup(<RunLifecycleStrip waypoints={[]} />)).toBe("");
   });
 });

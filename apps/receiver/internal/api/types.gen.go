@@ -197,6 +197,15 @@ const (
 	RunEventInputStatusUnknown  RunEventInputStatus = "unknown"
 )
 
+// Defines values for RunLifecycleWaypointState.
+const (
+	RunLifecycleWaypointStateCanceled  RunLifecycleWaypointState = "canceled"
+	RunLifecycleWaypointStateCompleted RunLifecycleWaypointState = "completed"
+	RunLifecycleWaypointStateCurrent   RunLifecycleWaypointState = "current"
+	RunLifecycleWaypointStateFailed    RunLifecycleWaypointState = "failed"
+	RunLifecycleWaypointStatePending   RunLifecycleWaypointState = "pending"
+)
+
 // Defines values for RunManifestKind.
 const (
 	RunManifestKindConfiguration RunManifestKind = "configuration"
@@ -416,11 +425,11 @@ const (
 
 // Defines values for TrackedPRReviewStatus.
 const (
-	TrackedPRReviewStatusFailed   TrackedPRReviewStatus = "failed"
-	TrackedPRReviewStatusInFlight TrackedPRReviewStatus = "in_flight"
-	TrackedPRReviewStatusNone     TrackedPRReviewStatus = "none"
-	TrackedPRReviewStatusReviewed TrackedPRReviewStatus = "reviewed"
-	TrackedPRReviewStatusSkipped  TrackedPRReviewStatus = "skipped"
+	Failed   TrackedPRReviewStatus = "failed"
+	InFlight TrackedPRReviewStatus = "in_flight"
+	None     TrackedPRReviewStatus = "none"
+	Reviewed TrackedPRReviewStatus = "reviewed"
+	Skipped  TrackedPRReviewStatus = "skipped"
 )
 
 // Defines values for GetPlatformByTenantParamsSort.
@@ -755,6 +764,22 @@ type AdminRun struct {
 	// TenantId Absent on legacy pre-BOOP-10 rows.
 	TenantId  *string   `json:"tenant_id,omitempty"`
 	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// AdminRunLifecycleResponse defines model for AdminRunLifecycleResponse.
+type AdminRunLifecycleResponse struct {
+	RunId     string                      `json:"run_id"`
+	Status    RunStatus                   `json:"status"`
+	Waypoints []AdminRunLifecycleWaypoint `json:"waypoints"`
+}
+
+// AdminRunLifecycleWaypoint defines model for AdminRunLifecycleWaypoint.
+type AdminRunLifecycleWaypoint struct {
+	At      *time.Time                `json:"at,omitempty"`
+	Key     string                    `json:"key"`
+	Label   string                    `json:"label"`
+	Payload *map[string]interface{}   `json:"payload,omitempty"`
+	State   RunLifecycleWaypointState `json:"state"`
 }
 
 // AdminRunLogsConflict The 409 body — the run has not finished, so there is no persisted log yet.
@@ -1798,6 +1823,17 @@ type RunEventsRequest struct {
 // by it.
 type RunInputManifest = RunManifest
 
+// RunLifecycleWaypoint defines model for RunLifecycleWaypoint.
+type RunLifecycleWaypoint struct {
+	At    *time.Time                `json:"at,omitempty"`
+	Key   string                    `json:"key"`
+	Label string                    `json:"label"`
+	State RunLifecycleWaypointState `json:"state"`
+}
+
+// RunLifecycleWaypointState defines model for RunLifecycleWaypointState.
+type RunLifecycleWaypointState string
+
 // RunManifest One freeze manifest (#1003). kind is `input` (the canonical
 // prompt-input digest set) or `configuration` (the resolved model,
 // flag, budget, and threshold values). The digest is the SHA-256 of
@@ -2633,6 +2669,13 @@ type TenantRunFixPromptResponse struct {
 
 // TenantRunFixPromptResponseInclude defines model for TenantRunFixPromptResponse.Include.
 type TenantRunFixPromptResponseInclude string
+
+// TenantRunLifecycleResponse defines model for TenantRunLifecycleResponse.
+type TenantRunLifecycleResponse struct {
+	RunId     string                 `json:"run_id"`
+	Status    RunStatus              `json:"status"`
+	Waypoints []RunLifecycleWaypoint `json:"waypoints"`
+}
 
 // TenantRunStage One stage of a run, as the member-facing surface draws it. The store's row carries a persistence `meta` blob and every column the table has; this shape carries the fields the console reads.
 type TenantRunStage struct {

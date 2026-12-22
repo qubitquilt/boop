@@ -424,4 +424,50 @@ describe("TimelineView end-to-end transitions & pause persistence", () => {
       expect(latest.b?.paused).toBe(false);
       act(() => renderer.unmount());
     }));
+
+  test("fetches lifecycleUrl and renders RunLifecycleStrip without admin payloads", () =>
+    withFakeEnvironment(async () => {
+      const requested: string[] = [];
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        requested.push(url);
+        if (url.endsWith("/lifecycle")) {
+          return jsonResponse({
+            run_id: "run-life",
+            status: "succeeded",
+            waypoints: [
+              { key: "received", label: "Received", state: "completed", at: "2026-12-20T10:00:00.000Z" },
+              { key: "enqueued", label: "Enqueued", state: "completed", at: "2026-12-20T10:00:01.000Z" },
+              { key: "completed", label: "Completed", state: "completed", at: "2026-12-20T10:01:00.000Z" },
+            ],
+          });
+        }
+        return jsonResponse({ run_id: "run-life", events: [], next_cursor: 0, has_more: false });
+      }) as typeof fetch;
+
+      let renderer!: ReactTestRenderer;
+      await act(async () => {
+        renderer = create(
+          <TimelineView
+            runId="run-life"
+            runUrl="/api/tenants/acme/runs/run-life"
+            eventsUrl="/api/tenants/acme/runs/run-life/events"
+            lifecycleUrl="/api/tenants/acme/runs/run-life/lifecycle"
+            initialStatus="succeeded"
+            initialStages={[]}
+          />,
+        );
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(requested.some((u) => u.endsWith("/lifecycle"))).toBe(true);
+      const strip = renderer.root.findByProps({ "data-testid": "run-lifecycle-strip" });
+      expect(strip).toBeDefined();
+      const completedStep = renderer.root.findByProps({ "data-testid": "lifecycle-waypoint-completed" });
+      expect(completedStep.props["aria-current"]).toBe("step");
+      expect(renderer.root.findAllByType("details")).toHaveLength(0);
+
+      act(() => renderer.unmount());
+    }));
 });

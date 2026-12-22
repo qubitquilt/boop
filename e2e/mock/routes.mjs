@@ -96,6 +96,17 @@ export const ROUTES = new Map([
     { sequence: 3, event_id: "tool-done", span_id: "tool", parent_span_id: "model", kind: "tool_call", status: "passed", scope: "sniff", stage: "narrate", name: "read_file", recorded_at: "2026-09-01T12:01:02Z" },
     { sequence: 4, event_id: "expert-done", span_id: "expert", kind: "expert", status: "passed", scope: "sniff", stage: "narrate", name: "deep", recorded_at: "2026-09-01T12:01:03Z" },
   ])],
+  ["/api/tenants/acme/runs/run-99/lifecycle", {
+    run_id: "run-99",
+    status: "succeeded",
+    waypoints: [
+      { key: "received", label: "Received", state: "completed", at: "2026-09-01T12:00:00Z" },
+      { key: "routed", label: "Routed", state: "completed", at: "2026-09-01T12:00:01Z" },
+      { key: "job_submitted", label: "Job submitted", state: "completed", at: "2026-09-01T12:00:02Z" },
+      { key: "running", label: "Running", state: "completed", at: "2026-09-01T12:00:05Z" },
+      { key: "completed", label: "Completed", state: "completed", at: "2026-09-01T12:02:00Z" },
+    ],
+  }],
   ["/api/tenants/acme/runs/run-99/events/model/detail", { span_id: "model", state: "available", reasoning: "Checked the changed call sites before the review.", message: "The review found a validation issue.", redacted: false, truncated: false }],
   ["/api/tenants/acme/runs/run-99/events/tool/detail", { span_id: "tool", state: "available", input: "src/example.ts", output: "Read 12 lines.", redacted: false, truncated: false }],
   ["/api/tenants/acme/runs/run-99/feedback", RUN_99_FEEDBACK],
@@ -186,6 +197,21 @@ export const ROUTES = new Map([
   ["/api/admin/runs/run-legacy-1", ADMIN_RUN_LEGACY],
   ...["run-staged-1", "run-legacy-1", "run-live-1", "run-fallback-1"].map((id) => [
     `/api/admin/runs/${id}/events`, eventPage(id, id === "run-staged-1" ? eventFixture("", "deep") : []),
+  ]),
+  ...["run-staged-1", "run-legacy-1", "run-live-1", "run-fallback-1"].map((id) => [
+    `/api/admin/runs/${id}/lifecycle`,
+    {
+      run_id: id,
+      status: id === "run-live-1" ? "running" : "succeeded",
+      waypoints: [
+        { key: "received", label: "Received", state: "completed", at: "2026-09-01T12:00:00Z", payload: { event_type: "pull_request", hmac_outcome: "verified" } },
+        { key: "routed", label: "Routed", state: "completed", at: "2026-09-01T12:00:01Z", payload: { facet: "review" } },
+        { key: "job_submitted", label: "Job submitted", state: "completed", at: "2026-09-01T12:00:02Z", payload: { run_id: id } },
+        id === "run-live-1"
+          ? { key: "running", label: "Running", state: "current", at: "2026-09-01T12:00:05Z", payload: { stage_count: 1 } }
+          : { key: "completed", label: "Completed", state: "completed", at: "2026-09-01T12:02:00Z", payload: { duration_ms: 115000 } },
+      ],
+    },
   ]),
   ["/api/admin/retro-themes", ADMIN_RETRO_THEMES],
 ]);

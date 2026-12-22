@@ -11,6 +11,7 @@ export function StagesTab({ slug, runID, run }: { slug: string; runID: string; r
         runId={runID}
         runUrl={runApiPath(slug, runID)}
         eventsUrl={runSlicePath(slug, runID, "events")}
+        lifecycleUrl={runSlicePath(slug, runID, "lifecycle")}
         initialStatus={run.status}
         initialStages={run.stages ?? []}
         startedAt={run.started_at}

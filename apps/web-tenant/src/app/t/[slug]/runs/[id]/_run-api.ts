@@ -6,7 +6,13 @@ import type { TenantRun } from "@boop/api-client/tenant";
  * one edit rather than one per tab.
  */
 
-export type RunSlice = "summary" | "events" | "findings" | "telemetry" | "feedback";
+export type RunSlice =
+  | "summary"
+  | "events"
+  | "findings"
+  | "telemetry"
+  | "feedback"
+  | "lifecycle";
 
 /** The run row itself: the detail page's own read. */
 export function runApiPath(slug: string, runID: string): string {

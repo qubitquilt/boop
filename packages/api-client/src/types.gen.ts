@@ -480,6 +480,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tenants/{id}/runs/{runID}/lifecycle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read a tenant run's chronological lifecycle waypoints (member, no admin diagnostics). */
+        get: operations["getTenantRunLifecycle"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tenants/{id}/runs/{runID}/events/{spanID}/detail": {
         parameters: {
             query?: never;
@@ -1732,6 +1749,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/runs/{id}/lifecycle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read a run's chronological lifecycle waypoints with per-waypoint diagnostic payloads. */
+        get: operations["getAdminRunLifecycle"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/runs/{id}/rerun": {
         parameters: {
             query?: never;
@@ -2093,6 +2127,35 @@ export interface components {
              */
             next_cursor: number;
             has_more: boolean;
+        };
+        /** @enum {string} */
+        RunLifecycleWaypointState: "completed" | "current" | "failed" | "canceled" | "pending";
+        RunLifecycleWaypoint: {
+            key: string;
+            label: string;
+            state: components["schemas"]["RunLifecycleWaypointState"];
+            /** Format: date-time */
+            at?: string;
+        };
+        AdminRunLifecycleWaypoint: {
+            key: string;
+            label: string;
+            state: components["schemas"]["RunLifecycleWaypointState"];
+            /** Format: date-time */
+            at?: string;
+            payload?: {
+                [key: string]: unknown;
+            };
+        };
+        TenantRunLifecycleResponse: {
+            run_id: string;
+            status: components["schemas"]["RunStatus"];
+            waypoints: components["schemas"]["RunLifecycleWaypoint"][];
+        };
+        AdminRunLifecycleResponse: {
+            run_id: string;
+            status: components["schemas"]["RunStatus"];
+            waypoints: components["schemas"]["AdminRunLifecycleWaypoint"][];
         };
         RunnerFinding: {
             id: string;
@@ -5121,6 +5184,41 @@ export interface operations {
             503: components["responses"]["DataLayerDisabled"];
         };
     };
+    getTenantRunLifecycle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+                runID: components["parameters"]["RunID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Chronological lifecycle waypoints for the run. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantRunLifecycleResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description Store error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
     getTenantRunEventDetail: {
         parameters: {
             query?: never;
@@ -7338,6 +7436,39 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description Store error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    getAdminRunLifecycle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Chronological lifecycle waypoints with diagnostic payloads. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminRunLifecycleResponse"];
+                };
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];

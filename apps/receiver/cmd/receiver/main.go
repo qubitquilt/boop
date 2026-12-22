@@ -719,6 +719,8 @@ func main() {
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantRunTelemetry))))
 	mux.HandleFunc("GET /api/tenants/{id}/runs/{runID}/events", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantRunEvents))))
+	mux.HandleFunc("GET /api/tenants/{id}/runs/{runID}/lifecycle", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantRunLifecycle))))
 	mux.HandleFunc("GET /api/tenants/{id}/runs/{runID}/events/{spanID}/detail", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantRunEventDetail))))
 	// BOOP-481: the agent fix prompts. Member role; the run
@@ -927,6 +929,8 @@ func main() {
 		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminRunGet))))
 	mux.HandleFunc("GET /api/admin/runs/{id}/events", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminRunEvents))))
+	mux.HandleFunc("GET /api/admin/runs/{id}/lifecycle", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminRunLifecycle))))
 	mux.HandleFunc("GET /api/admin/runs/{id}/logs", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminRunLogs))))
 	// The same-origin byte reads: the persisted log and one
