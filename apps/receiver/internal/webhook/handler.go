@@ -490,6 +490,10 @@ type Handler struct {
 	// cfg.OrchestratorDBOS is enabled (BOOP-526). Set through
 	// SetReviewEnqueuer, once, after attachOrchestrator succeeds.
 	reviewEnqueuer ReviewEnqueuer
+	// workflowNotifier wakes a parked durable review workflow when the
+	// runner posts a terminal status (BOOP-527). Set through
+	// SetWorkflowNotifier, once, after attachOrchestrator succeeds.
+	workflowNotifier WorkflowNotifier
 	// sessions mints the BOOP-23 / BOOP-24 session
 	// JWTs. Must be the same instance the auth package's
 	// handlers + middleware hold: the logout revocation

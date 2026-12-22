@@ -259,3 +259,27 @@ func (o *Orchestrator) EnqueueReview(_ context.Context, workflowID string, inten
 	}
 	return handle.GetWorkflowID(), nil
 }
+
+// NotifyRunTerminal wakes a parked review workflow by sending its
+// terminal status on TerminalTopic(runID) (BOOP-527).
+//
+// Callers treat errors (such as a workflow that already completed or
+// no longer exists) as logged no-ops so the runner's terminal POST
+// still returns 204.
+func (o *Orchestrator) NotifyRunTerminal(_ context.Context, workflowID, runID string, status store.RunStatus) error {
+	if o == nil || o.dbos == nil {
+		return errors.New("the orchestrator is not running")
+	}
+	if workflowID == "" {
+		return errors.New("workflow id is required")
+	}
+	if err := dbos.Send(o.dbos, workflowID, string(status), TerminalTopic(runID)); err != nil {
+		return fmt.Errorf("send terminal status %q to workflow %s (run %s): %w", status, workflowID, runID, err)
+	}
+	return nil
+}
+
+var (
+	_ webhook.ReviewEnqueuer   = (*Orchestrator)(nil)
+	_ webhook.WorkflowNotifier = (*Orchestrator)(nil)
+)

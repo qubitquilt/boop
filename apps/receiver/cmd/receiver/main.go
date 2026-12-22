@@ -1371,6 +1371,7 @@ func attachOrchestrator(ctx context.Context, h *webhook.Handler, logger *slog.Lo
 	}
 	h.SetSystemDatabaseProbe(orchestrator)
 	h.SetReviewEnqueuer(orchestrator)
+	h.SetWorkflowNotifier(orchestrator)
 	return orchestrator, nil
 }
 
