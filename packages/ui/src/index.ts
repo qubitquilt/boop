@@ -34,7 +34,10 @@ export * from "./app-shell";
 // run's stages with it, so the two surfaces match by construction.
 export * from "./stage-timeline";
 export * from "./stage-timeline/live";
+export * from "./stage-timeline/live-state";
+export * from "./stage-timeline/live-toggle";
 export * from "./stage-timeline/use-execution-events";
+export * from "./stage-timeline/use-run-status-polling";
 export * from "./stage-timeline/execution-trace";
 // BOOP-543: the "load more" control both consoles render under a long
 // list. One component, so its focus ring cannot drift between them.

@@ -1,6 +1,6 @@
 import { Surface, SurfaceHeaderTitle } from "@boop/ui";
 import type { TenantRun } from "@boop/api-client/tenant";
-import { runSlicePath } from "./_run-api";
+import { runApiPath, runSlicePath } from "./_run-api";
 import { TimelineView } from "./_timeline-view";
 
 export function StagesTab({ slug, runID, run }: { slug: string; runID: string; run: TenantRun }) {
@@ -8,9 +8,13 @@ export function StagesTab({ slug, runID, run }: { slug: string; runID: string; r
     <Surface header={<SurfaceHeaderTitle title="Timeline" subtitle="The review's tasks, agents, and tool calls" />}>
       <TimelineView
         key={runID}
+        runId={runID}
+        runUrl={runApiPath(slug, runID)}
         eventsUrl={runSlicePath(slug, runID, "events")}
-        running={run.status === "running" || run.status === "pending"}
-        stages={run.stages ?? []}
+        initialStatus={run.status}
+        initialStages={run.stages ?? []}
+        startedAt={run.started_at}
+        enqueuedAt={run.enqueued_at}
       />
     </Surface>
   );

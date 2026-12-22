@@ -2,22 +2,30 @@
 
 import type { AdminRunWithDiagnostics } from "@boop/api-client/admin";
 import { useEffect, useState } from "react";
-import { Surface, SurfaceHeaderTitle, Tabs } from "@boop/ui";
+import {
+  LiveToggle,
+  Surface,
+  SurfaceHeaderTitle,
+  Tabs,
+  deadlineExceededCopy,
+  isLiveRunState,
+  resolveRunDeadlineMs,
+  runStatusPollIntervalMs,
+  toRunLiveState,
+  useLivePause,
+  type RunLiveState,
+} from "@boop/ui";
 import { usePolling } from "../../lib/use-polling";
 import { RunHeader, StagesPanel, TelemetryPanel, fmtDuration, runDurationMs } from "./run-detail";
 import { ArtifactsTab } from "./artifacts-tab";
 import { RunLogViewer } from "./run-log-viewer";
 import { RunControls } from "./run-controls";
 
-// BOOP-139: the live run detail. While the run is pending/running,
-// usePolling refreshes every 5s — the waterfall grows, cost ticks up,
-// and a stale heartbeat renders the "stalled?" badge linking to
-// /system. On the terminal transition polling stops and the log
-// source swaps to the persisted artifact.
-//
-// The page is tabbed: a single scroll of six panels was too much for
-// one view, so the run's identity + controls float above the tabs and
-// the panels live behind them.
+// BOOP-139 / #1050: the live run detail. Polls across queued, parked,
+// and running at state-adaptive intervals (5s running, 15s queued, 30s
+// parked) up to the run-derived deadline, and stops immediately on any
+// terminal state. A visible "Live" toggle pauses/resumes polling
+// (WCAG 2.2.2) and persists across tab switches.
 
 type TabKey = "overview" | "stages" | "telemetry" | "artifacts" | "log";
 
@@ -29,17 +37,52 @@ const TABS: { key: TabKey; label: string }[] = [
   { key: "log", label: "Log" },
 ];
 
+function logSubtitle(liveState: RunLiveState): string {
+  switch (liveState) {
+    case "running":
+      return "Live output from the running Job";
+    case "queued":
+      return "Waiting for the run to start";
+    case "parked":
+      return "Run is parked — waiting to resume";
+    case "terminal":
+      return "Persisted run.jsonl artifact";
+  }
+}
+
 export function RunDetailLive({ initial }: { initial: AdminRunWithDiagnostics }) {
-  const running = initial.status === "running" || initial.status === "pending";
-  const path = running ? `/api/admin/runs/${encodeURIComponent(initial.id)}` : null;
-  const polled = usePolling<AdminRunWithDiagnostics>(path, { intervalMs: 5000, maxMs: 45 * 60_000 });
   const [run, setRun] = useState<AdminRunWithDiagnostics>(initial);
   const [tab, setTab] = useState<TabKey>("overview");
+
+  const liveState = toRunLiveState(run.status);
+  const [wasLive, setWasLive] = useState<boolean>(() => isLiveRunState(toRunLiveState(initial.status)));
+  useEffect(() => {
+    if (isLiveRunState(liveState)) setWasLive(true);
+  }, [liveState]);
+
+  const { paused, togglePaused } = useLivePause(run.id);
+
+  const pollIntervalMs = runStatusPollIntervalMs(liveState);
+  const path =
+    isLiveRunState(liveState) && !paused
+      ? `/api/admin/runs/${encodeURIComponent(run.id)}`
+      : null;
+  const deadlineAt = resolveRunDeadlineMs({
+    liveState,
+    startedAt: run.started_at,
+    enqueuedAt: run.enqueued_at,
+  });
+
+  const polled = usePolling<AdminRunWithDiagnostics>(path, {
+    intervalMs: pollIntervalMs ?? 5000,
+    deadlineAt,
+    paused,
+  });
+
   useEffect(() => {
     if (polled.data) setRun(polled.data);
   }, [polled.data]);
 
-  const stillRunning = run.status === "running" || run.status === "pending";
   const duration = runDurationMs(run);
 
   return (
@@ -47,18 +90,42 @@ export function RunDetailLive({ initial }: { initial: AdminRunWithDiagnostics })
       className="m-0 flex flex-col gap-6 p-[var(--boop-gutter)]"
     >
       {polled.error ? (
-        <p className="text-xs text-destructive">
+        <p role="status" className="text-xs text-destructive">
           Live refresh failed: {polled.error}
         </p>
       ) : null}
-      <RunHeader run={run} actions={<RunControls run={run} onChanged={() => {}} />} />
+      {polled.deadlineExceeded ? (
+        <p
+          role="status"
+          data-testid="run-live-deadline"
+          className="text-xs text-muted-foreground"
+        >
+          {deadlineExceededCopy(liveState)}
+        </p>
+      ) : null}
+      <RunHeader
+        run={run}
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            {wasLive ? (
+              <LiveToggle
+                liveState={liveState}
+                paused={paused}
+                onToggle={togglePaused}
+                deadlineExceeded={polled.deadlineExceeded}
+              />
+            ) : null}
+            <RunControls run={run} onChanged={() => {}} />
+          </div>
+        }
+      />
       <Tabs tabs={TABS} activeKey={tab} onChange={(k) => setTab(k as TabKey)} />
       {/* BOOP-478: the panel id the Tabs bar's aria-controls points at. */}
       <div id={`boop-tabpanel-${tab}`} role="tabpanel" aria-labelledby={`boop-tab-${tab}`}>
         {tab === "overview" ? (
           <OverviewPanel run={run} duration={duration} onOpenStages={() => setTab("stages")} />
         ) : null}
-        {tab === "stages" ? <StagesPanel run={run} /> : null}
+        {tab === "stages" ? <StagesPanel run={run} paused={paused} /> : null}
         {tab === "telemetry" ? <TelemetryPanel run={run} /> : null}
         {tab === "artifacts" ? <ArtifactsTab runID={run.id} artifacts={run.artifacts} /> : null}
         {tab === "log" ? (
@@ -66,11 +133,11 @@ export function RunDetailLive({ initial }: { initial: AdminRunWithDiagnostics })
             header={
               <SurfaceHeaderTitle
                 title="Run log"
-                subtitle={stillRunning ? "Live output from the running Job" : "Persisted run.jsonl artifact"}
+                subtitle={logSubtitle(liveState)}
               />
             }
           >
-            <RunLogViewer runId={run.id} running={stillRunning} />
+            <RunLogViewer runId={run.id} liveState={liveState} paused={paused} />
           </Surface>
         ) : null}
       </div>
