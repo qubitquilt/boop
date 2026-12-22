@@ -873,8 +873,16 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 		run.Status = store.StatusPending
 		if intent.LineageRerun {
 			// A re-run's row starts pending: the runner owns it
-			// from its first POST.
-			_, err = h.store.CreateRerun(ctx, run, intent.ParentRunID)
+			// from its first POST. When the durable orchestrator is
+			// on (BOOP-526), the enqueue path already inserted the
+			// lineage row (with status=queued and workflow_id) and
+			// marked the prior superseded; upsert here transitions it
+			// to pending without triggering a duplicate-name error.
+			if h.cfg.OrchestratorDBOS {
+				_, err = h.store.UpsertRun(ctx, run)
+			} else {
+				_, err = h.store.CreateRerun(ctx, run, intent.ParentRunID)
+			}
 		} else if intent.Isolated {
 			// BOOP-551 + #1367: the tenant's concurrency budget and
 			// same-stack serialization. Both checks and the write share

@@ -149,10 +149,12 @@ func (h *Handler) TenantPRs(w http.ResponseWriter, r *http.Request) {
 
 // onDemandReviewResponse is the body of the 202 the
 // POST returns. The response carries the Job name so
-// the dashboard can poll /api/runs/{id} immediately.
+// the dashboard can poll /api/runs/{id} immediately,
+// and workflow_id when BOOP_ORCHESTRATOR_DBOS is enabled.
 type onDemandReviewResponse struct {
-	RunID  string `json:"run_id"`
-	Status string `json:"status"`
+	RunID      string `json:"run_id"`
+	Status     string `json:"status"`
+	WorkflowID string `json:"workflow_id,omitempty"`
 }
 
 // TenantOnDemandReview serves POST
@@ -398,6 +400,27 @@ func (h *Handler) TenantOnDemandReview(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "kube error", http.StatusInternalServerError)
 		return
 	}
+	// BOOP-526: when the durable orchestrator is enabled, a review for
+	// canonicalName may already be queued in runs before Step 1 creates
+	// its K8s Job. Check the runs row before consuming a rate-limit token
+	// so clicking "Review now" on an already-queued SHA returns 409
+	// without burning the tenant's 10/hr quota.
+	if h.cfg.OrchestratorDBOS && priorRunID == "" && h.store != nil {
+		prior, gerr := h.store.GetRun(r.Context(), canonicalName)
+		if gerr == nil && !runAllowsRerun(prior.Status) {
+			writeJSON(w, http.StatusConflict, onDemandReviewResponse{
+				RunID:      canonicalName,
+				Status:     "duplicate",
+				WorkflowID: prior.WorkflowID,
+			})
+			return
+		}
+		if gerr != nil && !errors.Is(gerr, store.ErrUnknownRun) {
+			h.logger.Warn("on-demand prior run lookup", "tenant", tenantID, "run", canonicalName, "err", gerr)
+			http.Error(w, "store error", http.StatusInternalServerError)
+			return
+		}
+	}
 
 	// Consume the rate-limit token AFTER the duplicate check
 	// (2026-09-17 review F3): a "Review now" click on a head SHA
@@ -456,6 +479,10 @@ func (h *Handler) TenantOnDemandReview(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "submit job: "+submitErr.Error(), http.StatusBadRequest)
 			return
 		}
+		if errors.Is(submitErr, errEmptySkillSet) {
+			http.Error(w, submitErr.Error(), http.StatusUnprocessableEntity)
+			return
+		}
 		http.Error(w, "submit job: "+submitErr.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -499,6 +526,9 @@ func (h *Handler) TenantOnDemandReview(w http.ResponseWriter, r *http.Request) {
 			"head_sha":   headSHA,
 			"review_run": res.JobName,
 		}
+		if res.WorkflowID != "" {
+			details["workflow_id"] = res.WorkflowID
+		}
 		if isRerun {
 			details["rerun"] = true
 			// BOOP-510: the resolved parent — the slot check's name
@@ -522,8 +552,9 @@ func (h *Handler) TenantOnDemandReview(w http.ResponseWriter, r *http.Request) {
 		status = "rerun"
 	}
 	writeJSON(w, http.StatusAccepted, onDemandReviewResponse{
-		RunID:  res.JobName,
-		Status: status,
+		RunID:      res.JobName,
+		Status:     status,
+		WorkflowID: res.WorkflowID,
 	})
 }
 

@@ -420,7 +420,7 @@ func (h *Handler) CreateRerunJob(ctx context.Context, prior store.Run, reason st
 	if h.store == nil {
 		return "", fmt.Errorf("webhook: rerun: data layer disabled")
 	}
-	if h.kube == nil {
+	if !h.cfg.OrchestratorDBOS && h.kube == nil {
 		return "", fmt.Errorf("webhook: rerun: kube client not configured")
 	}
 	// A re-run only makes sense for terminal prior
@@ -483,7 +483,21 @@ func (h *Handler) CreateRerunJob(ctx context.Context, prior store.Run, reason st
 			return "", err
 		}
 		newName := resolved.Intent.JobName()
-		_, err = h.submitIntent(ctx, resolved)
+		if h.cfg.OrchestratorDBOS {
+			gate, gerr := h.checkReviewGates(ctx, resolved.Intent, nil)
+			if gerr != nil {
+				return newName, gerr
+			}
+			if gate.Outcome != outcomeAccepted {
+				return newName, fmt.Errorf("webhook: rerun: %s (%s)", gate.ResetReason, gate.Detail)
+			}
+			if serr := checkEmptySkillSet(resolved.Inline); serr != nil {
+				return newName, serr
+			}
+			_, err = h.enqueueIntent(ctx, resolved)
+		} else {
+			_, err = h.submitIntent(ctx, resolved)
+		}
 		if err == nil {
 			h.logger.Info("rerun job created", "prior", prior.ID, "new", newName, "reason", reason)
 			return newName, nil
