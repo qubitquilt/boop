@@ -377,8 +377,8 @@ func TestBOOP529_RestartPreservesStatusAndDoesNotRegressTerminal(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("seed tenant: %v", err)
 		}
-		started := time.Now().UTC().Add(-2 * time.Minute)
-		ended := time.Now().UTC().Add(-1 * time.Minute)
+		started := time.Now().UTC().Add(-2 * time.Minute).Truncate(time.Microsecond)
+		ended := time.Now().UTC().Add(-1 * time.Minute).Truncate(time.Microsecond)
 		if _, err := st.UpsertRun(ctx, store.Run{
 			ID:             runID,
 			Owner:          intent.Owner,
