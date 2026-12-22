@@ -236,13 +236,18 @@ func (r Run) Anchor() (string, string) {
 // re-delivery for the same head SHA hits the same row.
 //
 // Mutable fields (status, ended_at, duration_ms, error, updated_at)
-// are always overwritten. Immutable fields (owner, repo, pr_number,
-// commit_sha, base_ref, review_number, reason, installation_id,
-// enqueued_at) are left alone on UPDATE — they were captured when
-// the run was created and should not drift if a re-delivery races
-// the runner's first status update. started_at is immutable once
-// set, but a queued run has no start yet: the first upsert that
-// arrives with a start stamps it, and later ones leave it alone.
+// are overwritten unless the existing row is already terminal: a
+// terminal row (succeeded, failed, canceled) is never regressed back to
+// a non-terminal state (queued, pending, running, parked), and a
+// canceled row is never overwritten with another status — in both cases
+// the preserved row is returned idempotently. Immutable fields (owner,
+// repo, pr_number, commit_sha, base_ref, review_number, reason,
+// installation_id, enqueued_at) are left alone on UPDATE — they were
+// captured when the run was created and should not drift if a
+// re-delivery races the runner's first status update. started_at is
+// immutable once set, but a queued run has no start yet: the first
+// upsert that arrives with a start stamps it, and later ones leave it
+// alone.
 //
 // Every row must have at least one feed timestamp. A caller that
 // supplies neither gets enqueued_at = created_at, so the SQL feed
@@ -469,6 +474,14 @@ func upsertRunTx(ctx context.Context, tx *sql.Tx, r Run) error {
 			parent_run_id    = excluded.parent_run_id,
 			superseded_by_id = excluded.superseded_by_id,
 			updated_at       = excluded.updated_at
+		WHERE NOT (
+			excluded.status IN ('queued', 'pending', 'running', 'parked')
+			AND runs.status IN ('succeeded', 'failed', 'canceled')
+		)
+		AND NOT (
+			runs.status = 'canceled'
+			AND excluded.status <> 'canceled'
+		)
 	`,
 		r.ID, r.Owner, r.Repo, nullInt64(int64(r.PRNumber)), r.CommitSHA, r.BaseRef,
 		r.ReviewNumber, nullString(r.Reason), nullInt64(r.InstallationID), string(r.Status),
@@ -543,10 +556,14 @@ func ensurePR(ctx context.Context, q execer, tenantID, owner, repo string, prNum
 // with an observable intermediate state.
 //
 // The status is the only required field; ended/duration/error are
-// only updated when the caller supplies them. Returns the updated
-// row, or ErrUnknownRun if the run does not exist (the runner
-// started before the receiver committed the row, which is fine —
-// the runner will retry on the next stage).
+// only updated when the caller supplies them. Terminal rows
+// (succeeded, failed, canceled) are never regressed back to
+// non-terminal states (queued, pending, running, parked), and a
+// canceled row is never overwritten with another status; when the
+// guard refuses such a write, the preserved row is returned
+// idempotently with nil error. Returns ErrUnknownRun if the run does
+// not exist (the runner started before the receiver committed the row,
+// which is fine — the runner will retry on the next stage).
 //
 // RD-003: this method (and TouchRunHeartbeat) used to return the
 // raw sql.ErrNoRows for the missing-row case. The HTTP boundary
@@ -577,6 +594,7 @@ func (s *Store) UpdateRunStatus(ctx context.Context, id string, status RunStatus
 			END,
 			ended_at      = CASE
 				WHEN $1 = 'running' THEN $2
+				WHEN status = $1 AND ended_at IS NOT NULL THEN ended_at
 				ELSE COALESCE($2, ended_at)
 			END,
 			duration_ms   = COALESCE($3, duration_ms),
@@ -590,6 +608,14 @@ func (s *Store) UpdateRunStatus(ctx context.Context, id string, status RunStatus
 			END,
 			updated_at    = $5
 		WHERE id = $7
+		  AND NOT (
+			$1 IN ('queued', 'pending', 'running', 'parked')
+			AND status IN ('succeeded', 'failed', 'canceled')
+		  )
+		  AND NOT (
+			status = 'canceled'
+			AND $1 <> 'canceled'
+		  )
 	`,
 		string(status),
 		nullTimePtr(endedAt),
@@ -607,7 +633,16 @@ func (s *Store) UpdateRunStatus(ctx context.Context, id string, status RunStatus
 		return Run{}, fmt.Errorf("store: update run status rows: %w", err)
 	}
 	if n == 0 {
-		return Run{}, ErrUnknownRun
+		// Distinguish a missing row (ErrUnknownRun) from a row whose
+		// terminal status was preserved by the regression guard above.
+		existing, gerr := s.GetRun(ctx, id)
+		if gerr == nil {
+			return existing, nil
+		}
+		if errors.Is(gerr, ErrUnknownRun) {
+			return Run{}, ErrUnknownRun
+		}
+		return Run{}, gerr
 	}
 	return s.GetRun(ctx, id)
 }
