@@ -887,10 +887,16 @@ dispatcher, the on-demand review POST, and the re-run path) resolve a
 enqueue on `workflow.ReviewQueue` partitioned by
 `{tenant_id}/{owner}/{repo}` instead of creating a K8s Job inside the
 HTTP handler (BOOP-526). With the flag off (the default), all six paths
-keep their existing direct-Job behavior. The runner's terminal POST does
-not wake the receive yet: that is the completion bridge (BOOP-527), and
-moving terminal ownership out of the HTTP path is BOOP-528. The workflow
-is not relied on for a live review until those land.
+keep their existing direct-Job behavior. On a terminal status POST
+(`POST /api/runs/{id}/status`), `RecordStatus` reads `runs.workflow_id`,
+records any runner-observed `latest_head_sha`, sends the terminal status
+to `workflow.TerminalTopic(runID)` to wake the parked workflow, and
+keeps `dispatchPendingReview` off the HTTP path when
+`BOOP_ORCHESTRATOR_DBOS=1` (BOOP-527); an empty `workflow_id` or a
+missing/already-completed workflow is a logged no-op so the runner's
+POST still returns `204`. Removing/gating reconciler Job creation and
+`MarkOrphanedRuns` is BOOP-528. The workflow is not relied on for a live
+review until that lands.
 
 ## Provider handoff
 

@@ -12,6 +12,7 @@ package webhook
 // cost / status row.
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -23,6 +24,23 @@ import (
 
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
+
+// WorkflowNotifier wakes a parked durable review workflow when the
+// runner posts a terminal status (BOOP-527).
+//
+// *workflow.Orchestrator satisfies it; unit tests inject a recording
+// fake. It is nil when BOOP_ORCHESTRATOR_DBOS is off.
+type WorkflowNotifier interface {
+	NotifyRunTerminal(ctx context.Context, workflowID, runID string, status store.RunStatus) error
+}
+
+// SetWorkflowNotifier attaches the durable orchestrator's completion
+// bridge to the handler (BOOP-527). Called once at boot from
+// cmd/receiver/main.go after attachOrchestrator succeeds, before the
+// HTTP server starts.
+func (h *Handler) SetWorkflowNotifier(n WorkflowNotifier) {
+	h.workflowNotifier = n
+}
 
 // telemetryRequest is the body of POST /api/runs/:id/telemetry.
 // Field names mirror the runner's OpenRouter SDK telemetry
@@ -202,7 +220,7 @@ func (h *Handler) RecordStatus(w http.ResponseWriter, r *http.Request) {
 		now := time.Now().UTC()
 		endedAt = &now
 	}
-	_, err := h.store.UpdateRunStatus(r.Context(), id, st, endedAt, body.DurationMS, body.Error)
+	run, err := h.store.UpdateRunStatus(r.Context(), id, st, endedAt, body.DurationMS, body.Error)
 	if err != nil {
 		if errors.Is(err, store.ErrUnknownRun) {
 			// Runner started before the receiver committed
@@ -232,11 +250,35 @@ func (h *Handler) RecordStatus(w http.ResponseWriter, r *http.Request) {
 		}
 		h.CounterAccess().IncRun("orchestrator", string(st))
 		// BOOP-303: fold the runner's end-of-run head observation into
-		// the pending row, then try the follow-up. Both steps are
-		// best-effort; the reconciler retries a pending row until it is
-		// dispatched or deliberately refused.
+		// the pending row before waking the workflow or dispatching the
+		// follow-up, so a mid-run push observed by the runner is
+		// captured before reconcile runs.
 		h.recordPendingHead(r.Context(), id, body.LatestHeadSHA)
-		h.dispatchPendingReview(r.Context(), id)
+		// BOOP-527: wake the parked durable review workflow on terminal
+		// status. Empty workflow_id (pre-Phase-1 or non-DBOS runs) and
+		// unknown/completed workflows are logged no-ops so the runner's
+		// terminal POST still returns 204.
+		if h.workflowNotifier != nil {
+			if run.WorkflowID == "" {
+				h.logger.Info("record status: run has no workflow_id, skipping workflow wake",
+					"run", id, "status", st)
+			} else if err := h.workflowNotifier.NotifyRunTerminal(r.Context(), run.WorkflowID, id, st); err != nil {
+				h.logger.Warn("record status: workflow wake failed, treating as no-op",
+					"run", id, "workflow_id", run.WorkflowID, "status", st, "err", err)
+			} else {
+				h.logger.Info("record status: woke review workflow",
+					"run", id, "workflow_id", run.WorkflowID, "status", st)
+			}
+		} else if h.cfg.OrchestratorDBOS {
+			h.logger.Warn("record status: durable orchestrator enabled without workflow notifier",
+				"run", id, "workflow_id", run.WorkflowID, "status", st)
+		}
+		// BOOP-527: when BOOP_ORCHESTRATOR_DBOS=1 the workflow's
+		// reconcile step owns pending-row cleanup and follow-up; keep
+		// dispatchPendingReview off the HTTP path.
+		if !h.cfg.OrchestratorDBOS {
+			h.dispatchPendingReview(r.Context(), id)
+		}
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
