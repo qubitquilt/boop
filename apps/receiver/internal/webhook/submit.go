@@ -251,37 +251,18 @@ func (h *Handler) resolveIntentFromDelivery(ctx context.Context, args submitJobA
 	// the ack names the run the delivery would have created.
 	res.JobName = intent.JobName()
 
-	// The predicate gates. They run before anything is submitted,
-	// and each of them keeps the answer it has today.
-	//
-	// They run before the tenant's configuration is read, so a
-	// request the pause, allow-list or budget gate refuses never
-	// reads that row. That is the order the gates have always run
-	// in, and the order the configuration read's own comment
-	// describes.
-	gate, gerr := h.checkReviewGates(ctx, intent, args.labels)
+	// The predicate gates and inline configuration read. They run in
+	// order through evaluateReviewGates so a request refused by pause,
+	// allow-list, or budget never reads the tenant_config row, and the
+	// empty-skill-set gate (422) runs immediately after the read.
+	inline, gate, gerr := h.evaluateReviewGates(ctx, intent, args.labels, func() *tenantInline {
+		return h.resolveTenantConfigInline(ctx, tenantID)
+	})
 	if gerr != nil {
-		return resolvedIntent{}, res, gerr
+		return resolvedIntent{}, gate, gerr
 	}
 	if gate.Outcome != outcomeAccepted {
-		gate.JobName = intent.JobName()
 		return resolvedIntent{}, gate, nil
-	}
-
-	// BOOP-30: per-tenant config inline. The ticket's
-	// "last thing the handler does before submitJob" —
-	// after the policy gates so a refused review never
-	// reads the row. Empty inline fields when
-	// the row is missing or the column is the table
-	// default; the Job builder omits the env var and
-	// the runner uses its built-in defaults.
-	inline := h.resolveTenantConfigInline(ctx, tenantID)
-
-	// The one gate that needs the configuration the read above just
-	// fetched. A resolved set with nothing in it is a 422: the
-	// review cannot run without a dispatch menu.
-	if serr := checkEmptySkillSet(inline); serr != nil {
-		return resolvedIntent{}, res, serr
 	}
 
 	// BOOP-15: tenant PVC lookup. The receiver resolves

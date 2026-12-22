@@ -38,25 +38,19 @@ func (h *Handler) SetReviewEnqueuer(e ReviewEnqueuer) {
 	h.reviewEnqueuer = e
 }
 
-// validateIntentForEnqueue runs the same synchronous input checks as
-// buildJob so malformed webhooks (bad base ref, bad head SHA, invalid
+// validateIntentForEnqueue runs the shared buildJob coordinate checks
+// so malformed webhooks (bad base ref, bad head SHA, invalid
 // installation id or PR number) fail fast with 400 in the HTTP handler
 // instead of enqueueing a workflow that can never build a Job.
 func validateIntentForEnqueue(intent ReviewIntent) error {
-	if err := validateBaseRef(intent.BaseRef); err != nil {
+	if _, err := validateReviewJobInputs(
+		intent.BaseRef,
+		strconv.FormatInt(intent.InstallationID, 10),
+		intent.PreviousHeadSHA,
+		intent.HeadSHA,
+		strconv.Itoa(intent.PRNumber),
+	); err != nil {
 		return fmt.Errorf("%w: %v", errBuildJobSpec, err)
-	}
-	if err := validateInstallationIDString(strconv.FormatInt(intent.InstallationID, 10)); err != nil {
-		return fmt.Errorf("%w: %v", errBuildJobSpec, err)
-	}
-	if err := validatePreviousHeadSHA(intent.PreviousHeadSHA); err != nil {
-		return fmt.Errorf("%w: %v", errBuildJobSpec, err)
-	}
-	if err := validateHeadSHA(intent.HeadSHA); err != nil {
-		return fmt.Errorf("%w: %v", errBuildJobSpec, err)
-	}
-	if intent.PRNumber <= 0 {
-		return fmt.Errorf("%w: pr number is not a positive integer: %d", errBuildJobSpec, intent.PRNumber)
 	}
 	return nil
 }

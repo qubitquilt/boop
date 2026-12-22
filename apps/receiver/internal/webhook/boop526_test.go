@@ -845,3 +845,118 @@ func TestBOOP526_WorkflowIDFormat(t *testing.T) {
 		t.Errorf("WorkflowID() = %q, want %q", got, want)
 	}
 }
+
+func TestBOOP526_AdminRerunMapsGateRefusalsUnderDBOS(t *testing.T) {
+	ctx := context.Background()
+
+	seedFailedRun := func(t *testing.T, st *store.Store) string {
+		t.Helper()
+		id := reviewJobName("acme", "acme", "widgets", 42, "abc1234", 0)
+		if _, err := st.UpsertRun(ctx, store.Run{
+			ID:             id,
+			TenantID:       "acme",
+			Owner:          "acme",
+			Repo:           "widgets",
+			PRNumber:       42,
+			CommitSHA:      "abc1234",
+			BaseRef:        "main",
+			ReviewNumber:   1,
+			InstallationID: 12345,
+			Status:         store.StatusFailed,
+			StartedAt:      time.Now().UTC(),
+		}); err != nil {
+			t.Fatalf("seed prior run: %v", err)
+		}
+		return id
+	}
+
+	callAdminRerun := func(h *Handler, runID string) *httptest.ResponseRecorder {
+		body := bytes.NewBufferString(`{"confirm":true,"reason":"retry"}`)
+		req := httptest.NewRequest(http.MethodPost, "/api/admin/runs/"+runID+"/rerun", body)
+		req.SetPathValue("id", runID)
+		rec := httptest.NewRecorder()
+		h.AdminRerun(rec, req)
+		return rec
+	}
+
+	t.Run("paused_tenant_returns_409", func(t *testing.T) {
+		st := openTestStore(t)
+		seedBOOP526Tenant(t, st, "acme", 12345)
+		priorID := seedFailedRun(t, st)
+		if err := st.PauseTenant(ctx, "acme", true); err != nil {
+			t.Fatalf("pause tenant: %v", err)
+		}
+		h, enq := newBOOP526Handler(t, st, kubefake.NewSimpleClientset(), nil)
+
+		rec := callAdminRerun(h, priorID)
+		if rec.Code != http.StatusConflict {
+			t.Fatalf("status = %d, want 409 (body=%s)", rec.Code, rec.Body.String())
+		}
+		var body map[string]string
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("decode body: %v", err)
+		}
+		if body["reason"] != "tenant_paused" {
+			t.Errorf("reason = %q, want tenant_paused", body["reason"])
+		}
+		if enq.len() != 0 {
+			t.Errorf("expected 0 enqueues, got %d", enq.len())
+		}
+	})
+
+	t.Run("over_budget_tenant_returns_429", func(t *testing.T) {
+		st := openTestStore(t)
+		seedBOOP526Tenant(t, st, "acme", 12345)
+		priorID := seedFailedRun(t, st)
+		if _, err := st.PatchTenantConfigField(ctx, "acme", store.FieldBudget, json.RawMessage(`{"monthly_usd_cap":1.0,"on_cap_behavior":"pause"}`), "test", ""); err != nil {
+			t.Fatalf("set budget: %v", err)
+		}
+		if err := st.RecordTelemetry(ctx, store.Telemetry{
+			RunID: priorID, Model: "test-model", CostUSD: 5.0,
+		}); err != nil {
+			t.Fatalf("seed telemetry: %v", err)
+		}
+		h, enq := newBOOP526Handler(t, st, kubefake.NewSimpleClientset(), nil)
+
+		rec := callAdminRerun(h, priorID)
+		if rec.Code != http.StatusTooManyRequests {
+			t.Fatalf("status = %d, want 429 (body=%s)", rec.Code, rec.Body.String())
+		}
+		if rec.Header().Get("Retry-After") == "" {
+			t.Errorf("expected Retry-After header on 429")
+		}
+		var body map[string]string
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("decode body: %v", err)
+		}
+		if body["reason"] != "monthly_budget" {
+			t.Errorf("reason = %q, want monthly_budget", body["reason"])
+		}
+		if enq.len() != 0 {
+			t.Errorf("expected 0 enqueues, got %d", enq.len())
+		}
+	})
+
+	t.Run("empty_skill_set_returns_422", func(t *testing.T) {
+		st := openTestStore(t)
+		seedBOOP526Tenant(t, st, "acme", 12345)
+		priorID := seedFailedRun(t, st)
+		if err := st.SeedSkills(ctx, []store.SkillSeedEntry{{
+			Name: "security", DisplayName: "Security", Bucket: "core", Effort: 1,
+		}}); err != nil {
+			t.Fatalf("seed skill: %v", err)
+		}
+		if _, err := st.PatchTenantConfigField(ctx, "acme", store.FieldDefaultSkillSet, json.RawMessage(`["nonexistent-skill"]`), "test", ""); err != nil {
+			t.Fatalf("set empty skill allowlist: %v", err)
+		}
+		h, enq := newBOOP526Handler(t, st, kubefake.NewSimpleClientset(), nil)
+
+		rec := callAdminRerun(h, priorID)
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("status = %d, want 422 (body=%s)", rec.Code, rec.Body.String())
+		}
+		if enq.len() != 0 {
+			t.Errorf("expected 0 enqueues, got %d", enq.len())
+		}
+	})
+}
