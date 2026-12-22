@@ -595,6 +595,86 @@ func TestUpdateRunStatus_SucceededClearsOrphanedError(t *testing.T) {
 	}
 }
 
+// BOOP-529 (#1039): terminal runs must never regress back to non-terminal
+// states (queued, pending, running, parked) on UpdateRunStatus or UpsertRun,
+// and canceled runs must never be overwritten with failed or succeeded.
+func TestUpdateRunStatus_TerminalGuardPreventsRegression(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	started := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
+	ended := started.Add(3 * time.Minute)
+
+	for _, terminal := range []RunStatus{StatusSucceeded, StatusFailed, StatusCanceled} {
+		id := "boop-a-b-1-term-" + string(terminal)
+		in := sampleRun(id, "a", "b", 1, "sha"+string(terminal)[:4], terminal, started)
+		in.EndedAt = &ended
+		if terminal != StatusSucceeded {
+			in.Error = string(terminal) + " reason"
+		}
+		if _, err := s.UpsertRun(ctx, in); err != nil {
+			t.Fatalf("seed %s: %v", terminal, err)
+		}
+
+		for _, nonTerminal := range []RunStatus{StatusQueued, StatusPending, StatusRunning, StatusParked} {
+			got, err := s.UpdateRunStatus(ctx, id, nonTerminal, nil, nil, "")
+			if err != nil {
+				t.Fatalf("UpdateRunStatus(%s -> %s) unexpected err: %v", terminal, nonTerminal, err)
+			}
+			if got.Status != terminal {
+				t.Errorf("UpdateRunStatus(%s -> %s) regressed status to %q", terminal, nonTerminal, got.Status)
+			}
+			if got.EndedAt == nil || !got.EndedAt.Equal(ended) {
+				t.Errorf("UpdateRunStatus(%s -> %s) changed ended_at to %v, want %v", terminal, nonTerminal, got.EndedAt, ended)
+			}
+		}
+
+		// UpsertRun with a non-terminal status must also not regress a terminal row.
+		regressed := sampleRun(id, "a", "b", 1, "sha"+string(terminal)[:4], StatusPending, started.Add(time.Hour))
+		got, err := s.UpsertRun(ctx, regressed)
+		if err != nil {
+			t.Fatalf("UpsertRun(%s -> pending) unexpected err: %v", terminal, err)
+		}
+		if got.Status != terminal {
+			t.Errorf("UpsertRun(%s -> pending) regressed status to %q", terminal, got.Status)
+		}
+	}
+
+	// Canceled runs must stay canceled even if a timeout or late failure arrives.
+	canceledID := "boop-a-b-1-term-canceled"
+	for _, other := range []RunStatus{StatusFailed, StatusSucceeded} {
+		got, err := s.UpdateRunStatus(ctx, canceledID, other, &ended, nil, "late timeout")
+		if err != nil {
+			t.Fatalf("UpdateRunStatus(canceled -> %s) unexpected err: %v", other, err)
+		}
+		if got.Status != StatusCanceled {
+			t.Errorf("UpdateRunStatus(canceled -> %s) overwrote canceled to %q", other, got.Status)
+		}
+	}
+
+	// Non-terminal parked transitions still work cleanly.
+	parkID := "boop-a-b-2-park-flow"
+	enqueued := started
+	parkSeed := sampleRun(parkID, "a", "b", 2, "park123", StatusQueued, time.Time{})
+	parkSeed.EnqueuedAt = &enqueued
+	if _, err := s.UpsertRun(ctx, parkSeed); err != nil {
+		t.Fatalf("seed queued: %v", err)
+	}
+	parked, err := s.UpdateRunStatus(ctx, parkID, StatusParked, nil, nil, "waiting for external gate")
+	if err != nil {
+		t.Fatalf("queued -> parked: %v", err)
+	}
+	if parked.Status != StatusParked || parked.EndedAt != nil {
+		t.Errorf("parked = {Status:%q EndedAt:%v}, want parked with nil ended_at", parked.Status, parked.EndedAt)
+	}
+	resumed, err := s.UpdateRunStatus(ctx, parkID, StatusRunning, nil, nil, "")
+	if err != nil {
+		t.Fatalf("parked -> running: %v", err)
+	}
+	if resumed.Status != StatusRunning || resumed.StartedAt.IsZero() {
+		t.Errorf("resumed = {Status:%q StartedAt:%v}, want running with started_at", resumed.Status, resumed.StartedAt)
+	}
+}
+
 // #1449: a live heartbeat must recover a transiently orphaned run (and move
 // non-running pending/queued/parked runs to running), while never reviving
 // canceled, cancel-requested, succeeded, or legitimately failed runs.

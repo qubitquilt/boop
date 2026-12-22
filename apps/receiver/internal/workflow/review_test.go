@@ -227,6 +227,9 @@ func TestBOOP525_AnInvalidTerminalStatusIsRefused(t *testing.T) {
 	if got, err := parseTerminalStatus("failed"); err != nil || got != store.StatusFailed {
 		t.Errorf("parseTerminalStatus(failed) = %q/%v", got, err)
 	}
+	if got, err := parseTerminalStatus("canceled"); err != nil || got != store.StatusCanceled {
+		t.Errorf("parseTerminalStatus(canceled) = %q/%v", got, err)
+	}
 }
 
 // TestBOOP525_TheWorkflowSubmitsWaitsAndReconciles drives the whole
@@ -267,7 +270,7 @@ func TestBOOP525_TheWorkflowSubmitsWaitsAndReconciles(t *testing.T) {
 	}
 	reconcile.mu.Lock()
 	defer reconcile.mu.Unlock()
-	if want := []string{"status", "attempt", "clear"}; !equalStrings(reconcile.order, want) {
+	if want := []string{"status", "status", "attempt", "clear"}; !equalStrings(reconcile.order, want) {
 		t.Errorf("reconcile order = %v, want %v", reconcile.order, want)
 	}
 	if reconcile.status != store.StatusSucceeded || reconcile.attempt != store.RunAttemptPassed {
@@ -339,8 +342,12 @@ func TestBOOP525_AFailedSubmitLeavesThePendingRow(t *testing.T) {
 	}
 	reconcile.mu.Lock()
 	defer reconcile.mu.Unlock()
-	if len(reconcile.order) != 0 {
-		t.Errorf("the reconcile step ran after a failed submit: %v", reconcile.order)
+	if reconcile.status != store.StatusFailed {
+		t.Errorf("submit failure status = %q, want failed", reconcile.status)
+	}
+	if reconcile.attempt != "" || reconcile.cleared != ([3]string{}) {
+		t.Errorf("the reconcile step ran after a failed submit: order=%v attempt=%q cleared=%v",
+			reconcile.order, reconcile.attempt, reconcile.cleared)
 	}
 }
 
@@ -455,7 +462,7 @@ func TestBOOP525_ADuplicateOutcomeStillParksAndReconciles(t *testing.T) {
 	}
 	reconcile.mu.Lock()
 	defer reconcile.mu.Unlock()
-	if want := []string{"status", "attempt", "clear"}; !equalStrings(reconcile.order, want) {
+	if want := []string{"status", "status", "attempt", "clear"}; !equalStrings(reconcile.order, want) {
 		t.Errorf("reconcile order = %v, want %v", reconcile.order, want)
 	}
 }

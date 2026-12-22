@@ -469,6 +469,10 @@ func upsertRunTx(ctx context.Context, tx *sql.Tx, r Run) error {
 			parent_run_id    = excluded.parent_run_id,
 			superseded_by_id = excluded.superseded_by_id,
 			updated_at       = excluded.updated_at
+		WHERE NOT (
+			excluded.status IN ('queued', 'pending', 'running', 'parked')
+			AND runs.status IN ('succeeded', 'failed', 'canceled')
+		)
 	`,
 		r.ID, r.Owner, r.Repo, nullInt64(int64(r.PRNumber)), r.CommitSHA, r.BaseRef,
 		r.ReviewNumber, nullString(r.Reason), nullInt64(r.InstallationID), string(r.Status),
@@ -590,6 +594,14 @@ func (s *Store) UpdateRunStatus(ctx context.Context, id string, status RunStatus
 			END,
 			updated_at    = $5
 		WHERE id = $7
+		  AND NOT (
+			$1 IN ('queued', 'pending', 'running', 'parked')
+			AND status IN ('succeeded', 'failed', 'canceled')
+		  )
+		  AND NOT (
+			status = 'canceled'
+			AND $1 <> 'canceled'
+		  )
 	`,
 		string(status),
 		nullTimePtr(endedAt),
@@ -607,7 +619,16 @@ func (s *Store) UpdateRunStatus(ctx context.Context, id string, status RunStatus
 		return Run{}, fmt.Errorf("store: update run status rows: %w", err)
 	}
 	if n == 0 {
-		return Run{}, ErrUnknownRun
+		// Distinguish a missing row (ErrUnknownRun) from a row whose
+		// terminal status was preserved by the regression guard above.
+		existing, gerr := s.GetRun(ctx, id)
+		if gerr == nil {
+			return existing, nil
+		}
+		if errors.Is(gerr, ErrUnknownRun) {
+			return Run{}, ErrUnknownRun
+		}
+		return Run{}, gerr
 	}
 	return s.GetRun(ctx, id)
 }
