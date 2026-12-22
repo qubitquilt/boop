@@ -2619,6 +2619,8 @@ export interface components {
             run_id?: string;
             /** @description queued (first review accepted), rerun (BOOP-126: a completed SHA deliberately re-reviewed as a lineage re-run), duplicate (409 body: the SHA already has a run), or the reset reason on 429. */
             status?: string;
+            /** @description Durable orchestrator workflow id when BOOP_ORCHESTRATOR_DBOS is enabled (BOOP-526). Omitted when the orchestrator is off. */
+            workflow_id?: string;
         };
         /** @description Member-facing summary projection, capped at 256 KiB of stored input. Unknown stored fields never reach the response. Diagnostic failure narratives and expert skip reasons are replaced with neutral text. Credential-shaped text is redacted as defense in depth, not a general secret detector. Invalid types and bounds fail closed with 500. */
         TenantRunSummary: {

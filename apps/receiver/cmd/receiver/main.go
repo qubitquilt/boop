@@ -1370,6 +1370,7 @@ func attachOrchestrator(ctx context.Context, h *webhook.Handler, logger *slog.Lo
 		return nil, fmt.Errorf("the durable orchestrator's system database is not the receiver's database: %w", err)
 	}
 	h.SetSystemDatabaseProbe(orchestrator)
+	h.SetReviewEnqueuer(orchestrator)
 	return orchestrator, nil
 }
 

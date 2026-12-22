@@ -297,6 +297,142 @@ func (s *Store) UpsertRun(ctx context.Context, r Run) (Run, error) {
 	return s.GetRun(ctx, r.ID)
 }
 
+// InsertQueuedRun atomically ensures the PR row and inserts an initial
+// queued run row if no row for r.ID exists yet (BOOP-526).
+//
+// Unlike UpsertRun, it never overwrites an existing row's status (so a
+// redelivery cannot regress a running or terminal run back to queued).
+// It reuses ensurePR and upsertRunTx verbatim so every runs column —
+// including workflow_id, enqueued_at, anchor, and stack-vector fields —
+// stays on one single INSERT definition.
+//
+// Returns (r, true, nil) when a new queued row was inserted, or
+// (existing, false, nil) with the existing row's status and workflow_id
+// when a row already existed.
+func (s *Store) InsertQueuedRun(ctx context.Context, r Run) (Run, bool, error) {
+	if r.ID == "" {
+		return Run{}, false, errors.New("store: InsertQueuedRun: empty id")
+	}
+	now := time.Now().UTC()
+	if r.CreatedAt.IsZero() {
+		r.CreatedAt = now
+	}
+	if r.StartedAt.IsZero() && r.EnqueuedAt == nil {
+		createdAt := r.CreatedAt
+		r.EnqueuedAt = &createdAt
+	}
+	r.UpdatedAt = now
+	if err := normalizeAnchor(&r); err != nil {
+		return Run{}, false, err
+	}
+	normalizeStackRootKey(&r)
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Run{}, false, fmt.Errorf("store: begin queued run tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	if r.TenantID != "" {
+		if err := ensurePR(ctx, tx, r.TenantID, r.Owner, r.Repo, r.PRNumber); err != nil {
+			return Run{}, false, err
+		}
+	}
+
+	var existingStatus, existingWorkflowID string
+	err = tx.QueryRowContext(ctx, `
+		SELECT status, COALESCE(workflow_id, '')
+		FROM runs
+		WHERE id = $1
+		FOR UPDATE
+	`, r.ID).Scan(&existingStatus, &existingWorkflowID)
+	if err == nil {
+		if err := tx.Commit(); err != nil {
+			return Run{}, false, fmt.Errorf("store: commit existing queued run tx: %w", err)
+		}
+		return Run{
+			ID:         r.ID,
+			Status:     RunStatus(existingStatus),
+			WorkflowID: existingWorkflowID,
+		}, false, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return Run{}, false, fmt.Errorf("store: lookup queued run: %w", err)
+	}
+
+	if err := upsertRunTx(ctx, tx, r); err != nil {
+		return Run{}, false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Run{}, false, fmt.Errorf("store: commit queued run tx: %w", err)
+	}
+	return r, true, nil
+}
+
+// RollbackQueuedRun removes a freshly inserted queued run row when
+// workflow enqueue fails, so a delivery is never half-accepted
+// (BOOP-526).
+//
+// The delete is guarded by status='queued' AND workflow_id=$2 so it can
+// never delete a row that has already progressed or belongs to another
+// workflow. When priorID is non-empty (a lineage rerun), the prior row's
+// superseded_by_id pointer is cleared in the same transaction if it
+// points to this rolled-back run.
+func (s *Store) RollbackQueuedRun(ctx context.Context, id, workflowID, priorID string) error {
+	if id == "" {
+		return nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("store: begin rollback queued run tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	res, err := tx.ExecContext(ctx, `
+		DELETE FROM runs
+		WHERE id = $1 AND status = $2 AND workflow_id = $3
+	`, id, string(StatusQueued), workflowID)
+	if err != nil {
+		return fmt.Errorf("store: delete queued run: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("store: delete queued run rows: %w", err)
+	}
+	if n > 0 && priorID != "" {
+		now := time.Now().UTC().Format(time.RFC3339Nano)
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE runs
+			SET superseded_by_id = NULL, updated_at = $1
+			WHERE id = $2 AND superseded_by_id = $3
+		`, now, priorID, id); err != nil {
+			return fmt.Errorf("store: clear superseded_by_id on rollback: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("store: commit rollback queued run tx: %w", err)
+	}
+	return nil
+}
+
+// HasActiveReviewRunForPR reports whether any non-terminal review run
+// (queued, pending, running, or parked) exists in the runs table for
+// the given pull request and facet (BOOP-526).
+func (s *Store) HasActiveReviewRunForPR(ctx context.Context, owner, repo string, prNumber int, facet string) (bool, error) {
+	var exists bool
+	if err := s.db.QueryRowContext(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM runs
+			WHERE owner = $1 AND repo = $2 AND pr_number = $3
+			  AND facet = $4
+			  AND status IN ('queued', 'pending', 'running', 'parked')
+		)
+	`, owner, repo, prNumber, FacetOrDefault(facet)).Scan(&exists); err != nil {
+		return false, fmt.Errorf("store: check active run for pr: %w", err)
+	}
+	return exists, nil
+}
+
 // upsertRunTx writes the run row inside the caller's transaction.
 //
 // It is the one place the row's shape is written down, because two

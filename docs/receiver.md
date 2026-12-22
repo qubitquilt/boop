@@ -879,14 +879,18 @@ it (`ADR-WORKFLOW-B-02`).
    head. The workflow owns that clear; a failed submit never reaches
    this step, so the pending row stays in place.
 
-The workflow is driven directly by its tests, with the submit edge and
-the store injected. No ingress enqueues it yet (that is BOOP-526), and
-the receiver's test suite gains no cluster dependency: the submit edge
-is faked or backed by the fake K8s client, never a live Job. The runner's
-terminal POST does not wake the receive yet: that is the completion
-bridge (BOOP-527), and moving terminal ownership out of the HTTP path is
-BOOP-528. The workflow is not relied on for a live review until those
-land.
+When `BOOP_ORCHESTRATOR_DBOS=1`, all six review Job-creation paths
+(`pull_request`, `issue_comment`, `synchronize`, the coalescing
+dispatcher, the on-demand review POST, and the re-run path) resolve a
+`ReviewIntent`, run the synchronous predicate gates, persist the initial
+`runs` row (`status = queued`, `workflow_id`, `enqueued_at`), and
+enqueue on `workflow.ReviewQueue` partitioned by
+`{tenant_id}/{owner}/{repo}` instead of creating a K8s Job inside the
+HTTP handler (BOOP-526). With the flag off (the default), all six paths
+keep their existing direct-Job behavior. The runner's terminal POST does
+not wake the receive yet: that is the completion bridge (BOOP-527), and
+moving terminal ownership out of the HTTP path is BOOP-528. The workflow
+is not relied on for a live review until those land.
 
 ## Provider handoff
 
@@ -1150,9 +1154,10 @@ Two consequences of the unification are worth naming:
   legitimately run while the review it re-runs is still going, so the
   intent carries no Lease name and the submit service acquires none.
 
-Nothing enqueues yet: the flag is off, the six paths still submit the
-way they do today, and what lands is the shape. The ingress change
-(BOOP-526) is then a routing change rather than a rewrite.
+When `BOOP_ORCHESTRATOR_DBOS=1`, all six paths route their resolved
+intent through `enqueueIntent` onto `workflow.ReviewQueue` (BOOP-526)
+instead of calling `submitIntent` inside the HTTP handler. With the flag
+off (the default), all six paths still submit directly as before.
 
 ## Review Job (`jobbuilder.go`)
 

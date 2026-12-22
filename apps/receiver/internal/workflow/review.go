@@ -222,3 +222,40 @@ func ReviewOptions(submit SubmitEdge, s ReviewStore) []Option {
 		WithWorkflow(runner.Workflow(), dbos.WithWorkflowName(ReviewWorkflowName)),
 	}
 }
+
+// ReviewPartitionKey returns the DBOS queue partition key for a review
+// intent: {tenant_id}/{owner}/{repo} with lowercased repository
+// coordinates (BOOP-526). Partition concurrency 1 on ReviewQueue keeps
+// reviews of the same repository serialized per tenant.
+func ReviewPartitionKey(intent webhook.ReviewIntent) string {
+	return fmt.Sprintf("%s/%s/%s",
+		intent.TenantID,
+		strings.ToLower(intent.Owner),
+		strings.ToLower(intent.Repo),
+	)
+}
+
+// EnqueueReview enqueues a durable review workflow on ReviewQueue,
+// partitioned by {tenant_id}/{owner}/{repo}, with a deterministic
+// workflow_id (BOOP-526).
+//
+// DBOS treats an enqueue with an existing workflow_id as idempotent: a
+// redelivery or retry with the same workflow_id returns the existing
+// workflow handle rather than starting a second workflow.
+func (o *Orchestrator) EnqueueReview(_ context.Context, workflowID string, intent webhook.ReviewIntent) (string, error) {
+	if o == nil || o.dbos == nil {
+		return "", errors.New("the orchestrator is not running")
+	}
+	if workflowID == "" {
+		workflowID = intent.WorkflowID()
+	}
+	handle, err := dbos.Enqueue[TerminalOutcome, webhook.ReviewIntent](o.dbos,
+		ReviewQueue, ReviewWorkflowName, intent,
+		dbos.WithEnqueueWorkflowID(workflowID),
+		dbos.WithEnqueueQueuePartitionKey(ReviewPartitionKey(intent)),
+	)
+	if err != nil {
+		return "", fmt.Errorf("enqueue review workflow %s: %w", workflowID, err)
+	}
+	return handle.GetWorkflowID(), nil
+}

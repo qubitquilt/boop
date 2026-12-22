@@ -81,27 +81,33 @@ func (h *Handler) pendingReviewRead() (pendingReviewReader, bool) {
 // nothing to do with it. A Job with no facet label predates the facet
 // and is a review.
 func (h *Handler) hasActiveReviewForPR(ctx context.Context, owner, repo string, number int) (bool, error) {
-	if h.kube == nil {
-		return false, nil
+	if h.kube != nil {
+		jobs, err := h.kube.BatchV1().Jobs(h.cfg.TargetNamespace).List(ctx, metav1.ListOptions{
+			LabelSelector: fmt.Sprintf("app=boop,pr-number=%d", number),
+		})
+		if err != nil {
+			return false, err
+		}
+		for i := range jobs.Items {
+			job := &jobs.Items[i]
+			if job.Annotations["boop/owner"] != owner || job.Annotations["boop/repo"] != repo {
+				continue
+			}
+			if facet := job.Labels["boop/facet"]; facet != "" && facet != reviewFacet {
+				continue
+			}
+			if jobIsTerminal(job) {
+				continue
+			}
+			return true, nil
+		}
 	}
-	jobs, err := h.kube.BatchV1().Jobs(h.cfg.TargetNamespace).List(ctx, metav1.ListOptions{
-		LabelSelector: fmt.Sprintf("app=boop,pr-number=%d", number),
-	})
-	if err != nil {
-		return false, err
-	}
-	for i := range jobs.Items {
-		job := &jobs.Items[i]
-		if job.Annotations["boop/owner"] != owner || job.Annotations["boop/repo"] != repo {
-			continue
-		}
-		if facet := job.Labels["boop/facet"]; facet != "" && facet != reviewFacet {
-			continue
-		}
-		if jobIsTerminal(job) {
-			continue
-		}
-		return true, nil
+	// BOOP-526: when the durable orchestrator is enabled, an enqueued
+	// review sits in runs with status='queued' before Step 1 creates
+	// its K8s Job. Check the runs table so mid-run pushes coalesce
+	// during the queued window as well.
+	if h.cfg.OrchestratorDBOS && h.store != nil {
+		return h.store.HasActiveReviewRunForPR(ctx, owner, repo, number, reviewFacet)
 	}
 	return false, nil
 }
@@ -291,7 +297,7 @@ func (h *Handler) recordPendingHead(ctx context.Context, runID, latestHead strin
 // this head; the reconciler uses it to avoid queueing another PR on a
 // Lease this very tick just claimed.
 func (h *Handler) dispatchPendingReview(ctx context.Context, runID string) bool {
-	if h.store == nil || h.kube == nil {
+	if h.store == nil || (!h.cfg.OrchestratorDBOS && h.kube == nil) {
 		return false
 	}
 	run, err := h.store.GetRun(ctx, runID)
@@ -363,8 +369,14 @@ func (h *Handler) dispatchPendingReview(ctx context.Context, runID string) bool 
 	}
 	switch res.Outcome {
 	case outcomeAccepted, outcomeDuplicate:
-		if err := h.store.DeletePendingReview(ctx, run.Owner, run.Repo, run.PRNumber, pending.HeadSHA); err != nil {
-			h.logger.Warn("coalesce: clear dispatched pending", "run", runID, "err", err)
+		// BOOP-526: when the durable orchestrator is enabled,
+		// workflow.Runner.reconcile owns deleting pr_pending_reviews
+		// after the Job exists and finishes. Leave the row intact here
+		// so a failed submit inside Step 1 does not lose the pending head.
+		if !h.cfg.OrchestratorDBOS {
+			if err := h.store.DeletePendingReview(ctx, run.Owner, run.Repo, run.PRNumber, pending.HeadSHA); err != nil {
+				h.logger.Warn("coalesce: clear dispatched pending", "run", runID, "err", err)
+			}
 		}
 		h.logger.Info("dispatched coalesced review",
 			"run", runID, "job", res.JobName, "sha", pending.HeadSHA,

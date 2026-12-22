@@ -486,6 +486,10 @@ type Handler struct {
 	// reachable. Set through SetSystemDatabaseProbe, once, after the
 	// orchestrator starts and before the HTTP server does.
 	systemDatabaseProbe SystemDatabaseProbe
+	// reviewEnqueuer enqueues durable review workflows on DBOS when
+	// cfg.OrchestratorDBOS is enabled (BOOP-526). Set through
+	// SetReviewEnqueuer, once, after attachOrchestrator succeeds.
+	reviewEnqueuer ReviewEnqueuer
 	// sessions mints the BOOP-23 / BOOP-24 session
 	// JWTs. Must be the same instance the auth package's
 	// handlers + middleware hold: the logout revocation
@@ -2163,6 +2167,10 @@ type submitJobResult struct {
 	// workflow's receive timeout is derived from the same number the
 	// Job is enforced under. Zero only when no Job was built.
 	ActiveDeadlineSeconds int64
+	// WorkflowID is the durable orchestrator's workflow id when the
+	// review was enqueued on DBOS (BOOP-526). Empty when the
+	// orchestrator is off.
+	WorkflowID string
 }
 
 // submitJob is the webhook path's wrapper around
@@ -2198,10 +2206,10 @@ func (h *Handler) submitJob(ctx context.Context, w http.ResponseWriter, args sub
 	}
 	switch res.Outcome {
 	case outcomeAccepted:
-		writeAck(w, "accepted", res.JobName, args.delivery)
+		writeAckWithRun(w, "accepted", res.JobName, args.delivery, res.JobName, res.WorkflowID)
 		return true, nil
 	case outcomeDuplicate:
-		writeAck(w, "duplicate", res.JobName, args.delivery)
+		writeAckWithRun(w, "duplicate", res.JobName, args.delivery, res.JobName, res.WorkflowID)
 		return false, nil
 	case outcomeRateLimited:
 		// A zero ResetAt promises no reset time: time does not
@@ -2316,6 +2324,9 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 	}
 	if res.Outcome != outcomeAccepted {
 		return res, nil
+	}
+	if h.cfg.OrchestratorDBOS {
+		return h.enqueueIntent(ctx, resolved)
 	}
 	return h.submitIntent(ctx, resolved)
 }
@@ -3007,14 +3018,25 @@ func hmacFailActor(r *http.Request) string {
 }
 
 func writeAck(w http.ResponseWriter, status, detail, delivery string) {
+	writeAckWithRun(w, status, detail, delivery, "", "")
+}
+
+func writeAckWithRun(w http.ResponseWriter, status, detail, delivery, runID, workflowID string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	body := map[string]any{
 		"status":   status,
 		"detail":   detail,
 		"delivery": delivery,
 		"ts":       time.Now().UTC().Format(time.RFC3339),
-	})
+	}
+	if runID != "" {
+		body["run_id"] = runID
+	}
+	if workflowID != "" {
+		body["workflow_id"] = workflowID
+	}
+	_ = json.NewEncoder(w).Encode(body)
 }
 
 // Store returns the receiver's persistent store, or nil if the

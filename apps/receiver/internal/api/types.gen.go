@@ -1298,6 +1298,9 @@ type OnDemandReviewResponse struct {
 
 	// Status queued (first review accepted), rerun (BOOP-126: a completed SHA deliberately re-reviewed as a lineage re-run), duplicate (409 body: the SHA already has a run), or the reset reason on 429.
 	Status *string `json:"status,omitempty"`
+
+	// WorkflowId Durable orchestrator workflow id when BOOP_ORCHESTRATOR_DBOS is enabled (BOOP-526). Omitted when the orchestrator is off.
+	WorkflowId *string `json:"workflow_id,omitempty"`
 }
 
 // OnboardTenantRepoRequest defines model for OnboardTenantRepoRequest.

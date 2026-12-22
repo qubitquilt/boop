@@ -279,28 +279,40 @@ func validateHeadSHA(s string) error {
 // the stamp and the create call have to agree (BOOP-395 review,
 // B1). Callers pass Config.TargetNamespace, the same value
 // createJob targets.
-func buildJob(v templateVars, namespace string) (*batchv1.Job, error) {
-	if err := validateBaseRef(v.BaseRef); err != nil {
-		return nil, err
+// validateReviewJobInputs validates the five PR/job coordinates shared
+// by buildJob and enqueueIntent (BOOP-526). One source of truth ensures
+// synchronous enqueue-time validation cannot drift from Job spec
+// validation.
+func validateReviewJobInputs(baseRef, installationID, previousHeadSHA, headSHA, prNumber string) (int, error) {
+	if err := validateBaseRef(baseRef); err != nil {
+		return 0, err
 	}
-	if err := validateInstallationIDString(v.InstallationID); err != nil {
-		return nil, err
+	if err := validateInstallationIDString(installationID); err != nil {
+		return 0, err
 	}
-	if err := validatePreviousHeadSHA(v.PreviousHeadSHA); err != nil {
-		return nil, err
+	if err := validatePreviousHeadSHA(previousHeadSHA); err != nil {
+		return 0, err
 	}
-	// Defense-in-depth: the K8s API serialises v.SHA safely today,
+	// Defense-in-depth: the K8s API serialises headSHA safely today,
 	// but the SHA also lands in the Job name and the runner's
 	// assertSafeSha. Validating here closes the gap so a future
 	// caller that reads the SHA from a less-typed source cannot
 	// bypass the check. Unlike the previous-head SHA, the head
 	// SHA is mandatory, so an empty string is rejected here.
-	if err := validateHeadSHA(v.SHA); err != nil {
-		return nil, err
+	if err := validateHeadSHA(headSHA); err != nil {
+		return 0, err
 	}
-	number, err := strconv.Atoi(v.Number)
+	number, err := strconv.Atoi(prNumber)
 	if err != nil || number <= 0 {
-		return nil, fmt.Errorf("pr number is not a positive integer: %q", v.Number)
+		return 0, fmt.Errorf("pr number is not a positive integer: %q", prNumber)
+	}
+	return number, nil
+}
+
+func buildJob(v templateVars, namespace string) (*batchv1.Job, error) {
+	number, err := validateReviewJobInputs(v.BaseRef, v.InstallationID, v.PreviousHeadSHA, v.SHA, v.Number)
+	if err != nil {
+		return nil, err
 	}
 
 	ttl := int32(jobTTLSeconds)

@@ -547,9 +547,13 @@ func (h *Handler) drainQueuedRow(p store.PendingReview, policy drainPolicy) drai
 			}
 		}
 		// Head-guarded: a push that replaced this row during the
-		// submit survives for the next drain.
-		if err := h.store.DeletePendingReview(policy.submitCtx, p.Owner, p.Repo, p.PRNumber, p.HeadSHA); err != nil {
-			h.logger.Warn("queue: clear dispatched head", "owner", p.Owner, "repo", p.Repo, "pr", p.PRNumber, "err", err)
+		// submit survives for the next drain. Under BOOP_ORCHESTRATOR_DBOS,
+		// workflow.Runner.reconcile owns clearing pr_pending_reviews after
+		// the Job exists and finishes.
+		if !h.cfg.OrchestratorDBOS {
+			if err := h.store.DeletePendingReview(policy.submitCtx, p.Owner, p.Repo, p.PRNumber, p.HeadSHA); err != nil {
+				h.logger.Warn("queue: clear dispatched head", "owner", p.Owner, "repo", p.Repo, "pr", p.PRNumber, "err", err)
+			}
 		}
 		h.logger.Info("dispatched queued review",
 			"tenant", policy.tenant, "owner", p.Owner, "repo", p.Repo, "pr", p.PRNumber,

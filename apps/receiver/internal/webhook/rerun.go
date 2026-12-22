@@ -233,6 +233,49 @@ type rerunResponse struct {
 
 var errRerunNotTerminal = errors.New("webhook: rerun: prior run is not terminal")
 
+// rerunGateError carries a synchronous predicate gate refusal from
+// CreateRerunJob back to rerunPost so the HTTP handler maps it to the
+// proper 409 / 429 / 403 refusal status instead of 500 (BOOP-526).
+type rerunGateError struct {
+	Outcome submitJobOutcome
+	Reason  string
+	Detail  string
+	ResetAt time.Time
+}
+
+func (e *rerunGateError) Error() string {
+	if e.Detail != "" {
+		return fmt.Sprintf("webhook: rerun: %s (%s)", e.Reason, e.Detail)
+	}
+	return fmt.Sprintf("webhook: rerun: %s", e.Reason)
+}
+
+func (h *Handler) writeRerunGateRefusal(w http.ResponseWriter, legacy bool, gateErr *rerunGateError) {
+	status := http.StatusForbidden
+	switch gateErr.Outcome {
+	case outcomeRateLimited:
+		if gateErr.Reason == "tenant_paused" {
+			status = http.StatusConflict
+		} else {
+			w.Header().Set("Retry-After", "60")
+			status = http.StatusTooManyRequests
+		}
+	case outcomeRefused:
+		status = http.StatusForbidden
+	}
+	if legacy {
+		http.Error(w, gateErr.Reason, status)
+		return
+	}
+	body := map[string]string{
+		"reason": gateErr.Reason,
+	}
+	if gateErr.Detail != "" {
+		body["detail"] = gateErr.Detail
+	}
+	writeJSON(w, status, body)
+}
+
 // rerunCore is the shared write path behind both rerun URL
 // aliases (BOOP-142, the BOOP-31 submitJobCore move applied
 // to rerun). Since BOOP-144 both aliases sit behind the same
@@ -361,6 +404,19 @@ func (h *Handler) rerunPost(w http.ResponseWriter, r *http.Request, legacyConfli
 			h.writeRerunConflict(w, legacyConflict, prior.Status)
 			return
 		}
+		var gateErr *rerunGateError
+		if errors.As(err, &gateErr) {
+			h.writeRerunGateRefusal(w, legacyConflict, gateErr)
+			return
+		}
+		if errors.Is(err, errEmptySkillSet) {
+			http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+			return
+		}
+		if errors.Is(err, errBuildJobSpec) {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 		h.logger.Warn("admin rerun create", "run", id, "err", err)
 		http.Error(w, "rerun create", http.StatusInternalServerError)
 		return
@@ -420,7 +476,7 @@ func (h *Handler) CreateRerunJob(ctx context.Context, prior store.Run, reason st
 	if h.store == nil {
 		return "", fmt.Errorf("webhook: rerun: data layer disabled")
 	}
-	if h.kube == nil {
+	if !h.cfg.OrchestratorDBOS && h.kube == nil {
 		return "", fmt.Errorf("webhook: rerun: kube client not configured")
 	}
 	// A re-run only makes sense for terminal prior
@@ -483,7 +539,25 @@ func (h *Handler) CreateRerunJob(ctx context.Context, prior store.Run, reason st
 			return "", err
 		}
 		newName := resolved.Intent.JobName()
-		_, err = h.submitIntent(ctx, resolved)
+		if h.cfg.OrchestratorDBOS {
+			_, gate, gerr := h.evaluateReviewGates(ctx, resolved.Intent, nil, func() *tenantInline {
+				return resolved.Inline
+			})
+			if gerr != nil {
+				return newName, gerr
+			}
+			if gate.Outcome != outcomeAccepted {
+				return newName, &rerunGateError{
+					Outcome: gate.Outcome,
+					Reason:  gate.ResetReason,
+					Detail:  gate.Detail,
+					ResetAt: gate.ResetAt,
+				}
+			}
+			_, err = h.enqueueIntent(ctx, resolved)
+		} else {
+			_, err = h.submitIntent(ctx, resolved)
+		}
 		if err == nil {
 			h.logger.Info("rerun job created", "prior", prior.ID, "new", newName, "reason", reason)
 			return newName, nil

@@ -42,6 +42,9 @@ const jobImageKey = "JOB_IMAGE"
 // Used to decide whether to create, skip (duplicate), or replace
 // (failed) a Job for a given head SHA.
 func (h *Handler) jobStatus(ctx context.Context, name string) (string, error) {
+	if h.kube == nil && h.cfg.OrchestratorDBOS {
+		return "missing", nil
+	}
 	job, err := h.kube.BatchV1().Jobs(h.cfg.TargetNamespace).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
 		if isNotFound(err) {

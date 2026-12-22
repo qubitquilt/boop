@@ -190,6 +190,14 @@ func (i ReviewIntent) JobName() string {
 	})
 }
 
+// WorkflowID is the deterministic DBOS workflow id for this intent
+// (BOOP-526). It is stored on runs.workflow_id at enqueue time so the
+// terminal completion bridge (#1037) addresses the workflow by the
+// stored column rather than reconstructing it.
+func (i ReviewIntent) WorkflowID() string {
+	return "review:" + i.JobName()
+}
+
 // MarshalJSON is the intent's wire form. It exists so the shape is
 // pinned: the orchestrator enqueues the intent (BOOP-525), and a
 // field that cannot be serialized is a field the workflow cannot

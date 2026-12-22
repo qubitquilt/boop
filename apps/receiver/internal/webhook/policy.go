@@ -128,3 +128,36 @@ func checkEmptySkillSet(inline *tenantInline) error {
 	}
 	return nil
 }
+
+// evaluateReviewGates runs the synchronous admission gates in order:
+// first checkReviewGates (skip-review-label, pause, allowed-repos,
+// monthly-budget), and only when those pass, loads the tenant inline
+// configuration via loadInline and checks checkEmptySkillSet (BOOP-526).
+//
+// Both resolveIntentFromDelivery and CreateRerunJob route through this
+// single helper so future gates apply consistently across every review
+// path while preserving the BOOP-524 invariant that a refused request
+// never reads the tenant_config row.
+func (h *Handler) evaluateReviewGates(
+	ctx context.Context,
+	intent ReviewIntent,
+	labels []string,
+	loadInline func() *tenantInline,
+) (*tenantInline, submitJobResult, error) {
+	gate, err := h.checkReviewGates(ctx, intent, labels)
+	if err != nil {
+		return nil, submitJobResult{JobName: intent.JobName()}, err
+	}
+	if gate.Outcome != outcomeAccepted {
+		gate.JobName = intent.JobName()
+		return nil, gate, nil
+	}
+	var inline *tenantInline
+	if loadInline != nil {
+		inline = loadInline()
+	}
+	if serr := checkEmptySkillSet(inline); serr != nil {
+		return nil, submitJobResult{JobName: intent.JobName()}, serr
+	}
+	return inline, submitJobResult{Outcome: outcomeAccepted, JobName: intent.JobName()}, nil
+}
