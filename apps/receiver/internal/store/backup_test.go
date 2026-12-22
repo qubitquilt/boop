@@ -393,3 +393,42 @@ exit 1`)
 		t.Errorf("dir entries = %v, want empty (no partial .dump or .tmp left behind)", names)
 	}
 }
+
+func TestBackupPgDumpIncludesAllSchemas(t *testing.T) {
+	dsn := "postgres://boop:boop@localhost:1/boop?sslmode=disable"
+	bin := t.TempDir()
+	argsFile := filepath.Join(t.TempDir(), "argv")
+	// Record every argument passed to pg_dump (one per line) and write
+	// a non-empty payload to the --file destination ($3) so Backup
+	// succeeds without a live Postgres.
+	putFakePgDump(t, bin, `printf '%s\n' "$@" > "`+argsFile+`"; printf 'dump-bytes' > "$3"`)
+
+	s := newBackupTestStore(t, dsn)
+	dir := t.TempDir()
+	if _, err := s.Backup(context.Background(), dir, 1); err != nil {
+		t.Fatalf("backup: %v", err)
+	}
+
+	raw, err := os.ReadFile(argsFile)
+	if err != nil {
+		t.Fatalf("read recorded argv: %v", err)
+	}
+	args := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
+	if len(args) == 0 {
+		t.Fatal("pg_dump received no arguments")
+	}
+
+	// DBOS system tables live in the `dbos` schema of the receiver's
+	// database (BOOP-530). Any schema-selection (-n/--schema) or
+	// schema-exclusion (-N/--exclude-schema) flag on pg_dump would
+	// silently omit the `dbos` schema from daily snapshots.
+	for _, arg := range args {
+		switch {
+		case arg == "-n", strings.HasPrefix(arg, "-n"),
+			arg == "--schema", strings.HasPrefix(arg, "--schema="),
+			arg == "-N", strings.HasPrefix(arg, "-N"),
+			arg == "--exclude-schema", strings.HasPrefix(arg, "--exclude-schema="):
+			t.Errorf("pg_dump received schema filter/exclusion flag %q (all schemas including dbos must be dumped); full argv = %v", arg, args)
+		}
+	}
+}
