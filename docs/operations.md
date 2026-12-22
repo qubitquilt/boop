@@ -1260,6 +1260,27 @@ or exclusion flags (`-n`/`--schema`/`-N`/`--exclude-schema`), so both
 `public` and `dbos` are captured in the same consistent snapshot and
 restored together by `pg_restore`.
 
+**`BOOP_ORCHESTRATOR_DBOS` retirement criterion.** The flag is a rollout
+switch, not a permanent dual-path architecture. Remove it once the
+durable path has proven parity in production:
+
+- **What has to be true for the flag to go:** `BOOP_ORCHESTRATOR_DBOS="1"`
+  has run in production (`pugquilt`) for at least one full week of real
+  review traffic with zero divergence between `dbos.workflow_status` and
+  `runs.status` / console lifecycle timelines, at least one receiver
+  restart survived with a parked review workflow resuming and completing
+  on its runner's terminal POST, and no unrecovered orphaned runs or
+  stuck Leases.
+- **Who may remove it:** the maintainer, in one PR that deletes the
+  `BOOP_ORCHESTRATOR_DBOS` env var, removes the legacy direct-Job
+  ingress branch and legacy reconciler Job-creation / orphan-marking
+  branches, and makes the DBOS orchestrator the sole review path. Never
+  leave `BOOP_ORCHESTRATOR_DBOS="0"` in a manifest after cutover.
+- **What must not happen:** do not remove the flag while any legacy
+  `pr_pending_reviews` rows parked under `BOOP_ORCHESTRATOR_DBOS="0"`
+  remain undrained, and record the soak verification evidence in the
+  removal PR.
+
 ### Retrospective sampler (BOOP-99/BOOP-99)
 
 A background loop picks completed review runs and dispatches a Job that

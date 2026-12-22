@@ -8,23 +8,24 @@
 > Decision records carry the decisions; this document carries the system
 > they add up to: diagrams, responsibilities, and the end-state shape.
 >
-> Settled: DBOS substrate (`ADR-WORKFLOW-B-02`), gVisor isolation
+> Settled: DBOS substrate (`ADR-WORKFLOW-B-02`), one runner image with
+> receiver-resolved profiles (`ADR-WORKFLOW-B-03`, landed in Phase 1 via
+> `BOOP-538`, `BOOP-564`, `BOOP-565`), gVisor isolation
 > (`ADR-SECURITY-B-01`), definitions and routing (`ADR-WORKFLOW-B-04`),
 > durable state contract (`ADR-WORKFLOW-B-01`).
 >
-> Proposed, not settled: one runner image with profiles
-> (`ADR-WORKFLOW-B-03`). The record keeps one image and runner types as
-> receiver-resolved profiles, and the brief's "pre-built images" wording
-> diverges from it on purpose, but the divergence is still awaiting the
-> maintainer's confirmation. Read it as a proposal until B-03 is approved.
->
-> Settled by the maintainer on 2026-11-16, during Phase 1 planning: the
-> DBOS system schema lives in the receiver's own database under the `dbos`
-> schema, not in a second database; the application version is pinned for
-> the phase rather than bumped per release; **the runner interprets a
-> definition's stages and the receiver holds the workflow's position in
-> time**; all six Job-creation paths move into the orchestrator; and the
-> factory brief settles merge authority, themes and the ticket anchor.
+> Settled by the maintainer on 2026-11-16, during Phase 1 planning (D1–D6)
+> and reconciled against the landed Phase 1 implementation on 2026-12-22:
+> the DBOS system schema lives in the receiver's own database under the
+> `dbos` schema, not in a second database (D1); the application version
+> is pinned to `phase1` rather than bumped per release (D2); the run ID
+> (`boop-{facet}-{owner[:10]}-{repo[:10]}-{d10}`, D5–D6) and workflow ID
+> (`review:{run_id}`, stored on `runs.workflow_id`, D3) are distinct
+> deterministic identifiers; **the runner interprets a definition's
+> stages and the receiver holds the workflow's position in time**; all
+> six Job-creation paths enqueue through the in-process DBOS orchestrator
+> when `BOOP_ORCHESTRATOR_DBOS=1` (D4); and the factory brief settles
+> merge authority, themes, and the ticket anchor.
 
 ---
 
@@ -68,8 +69,8 @@ proposed and gated on the ADRs above.
 ┌──────────────────────────────────────────┐   ┌────────────────────────────────────────────┐
 │  state                                   │   │  isolation and network                      │
 │                                          │   │                                            │
-│  DBOS system DB: workflow truth          │   │  gVisor RuntimeClass on runner Jobs        │
-│  receiver DB: tenants, runs, prs,        │   │  pod hardening (non-root, RO root,         │
+│  DBOS `dbos` schema (same DB):           │   │  gVisor RuntimeClass on runner Jobs        │
+│    workflow truth                        │   │  pod hardening (non-root, RO root,         │
 │    findings, telemetry, projections      │   │    caps dropped, seccomp)                  │
 │  consoles read projections               │   │  default-deny NetworkPolicy; runner        │
 │  (public surface, no network work in     │   │    egress = GitHub + OpenRouter only       │
@@ -200,24 +201,26 @@ GitHub              receiver                    DBOS                    runner J
   │                    │  boop-{facet}-{owner[:10]}-│                         │
   │                    │  {repo[:10]}-{d10}       │                          │
   │                    │  workflow ID =           │                          │
-  │                    │  {facet}:{tenant}:{owner}/│                         │
-  │                    │  {repo}@{sha7}:a{attempt} │                         │
-  │                    │                          │ step: submit Job ────────▶
+  │                    │  review:{run_id}         │                          │
+  │                    │  (stored on runs.workflow_id)                       │
+  │                    │                          │ step: submit-review-job ─▶
   │                    │                          │  deterministic name,     │
   │                    │                          │  per-Job scoped token    │
+  │                    │                          │ step: project-running    │
+  │                    │                          │  (runs.status = running) │
   │                    │                          │                          │ stages
   │                    │                          │                          │ run
   │                    │                          │                          │ evaluate the
   │                    │                          │                          │ criteria,
   │                    │                          │                          │ report the
   │                    │                          │                          │ verdict
-  │                    │                          │ Recv: runner-complete    │
-  │                    │                          │  (durable, hours-days)   │
+  │                    │                          │ Recv: review-terminal:   │
+  │                    │                          │  {run_id} (deadline+5m)  │
   │                    │◀── terminal POST ────────────────────────────────────┤
-  │                    │ Send to workflow ───────▶│                          │
-  │                    │                          │ step: reconcile the      │
-  │                    │                          │  terminal state; the     │
-  │                    │                          │  workflow-level outcome  │
+  │                    │ dbos.Send to workflow ──▶│                          │
+  │                    │                          │ step: reconcile-terminal │
+  │                    │                          │  (terminal status,       │
+  │                    │                          │   attempt, pending row)  │
   │                    │                          │ completed: projections   │
 ```
 
@@ -305,9 +308,9 @@ and merge authority stays a human decision until a separate ruling.
 
 | Phase     | Lands                                                                                                                                                  | Gated on                                               | Tickets                      |
 | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------ | ---------------------------- |
-| 1a        | The engine: DBOS spike, ingress behind a flag, the review workflow, the completion bridge, the reconciler and Lease roles, the projection, the secrets | Spike passes; maintainer go                            | BOOP-521 to BOOP-532         |
-| 1b        | The durable event log, and the `issues` trigger                                                                                                        | 1a                                                     | BOOP-536, BOOP-537           |
-| 1c        | The profile schema with one profile, the narrowed per-Job token, and autofix as its own profile                                                        | `B-03`                                                 | BOOP-538, BOOP-564, BOOP-565 |
+| 1a        | The engine: DBOS spike, ingress behind a flag, the review workflow, the completion bridge, the reconciler and Lease roles, the projection, the secrets | Landed (`BOOP-521`–`BOOP-532`)                         | BOOP-521 to BOOP-532         |
+| 1b        | The durable event log, and the `issues` trigger                                                                                                        | `BOOP-536` landed; `BOOP-537` open                     | BOOP-536, BOOP-537           |
+| 1c        | The profile schema with one profile, the narrowed per-Job token, and autofix as its own profile                                                        | Landed (`BOOP-538`, `BOOP-564`, `BOOP-565`)            | BOOP-538, BOOP-564, BOOP-565 |
 | 1d        | The definition schema, the runner-side interpreter, the PR Review definition                                                                           | 1a; `B-04`                                             | BOOP-535, BOOP-533, BOOP-534 |
 | 1e        | The routing table across runners, and the tenant's bounds on it                                                                                        | 1c, and every profile                                  | BOOP-562, BOOP-563           |
 | 2         | The runner expansion: triage, planning, coding, foreman, learning                                                                                      | Each its own trust envelope and product ruling         | BOOP-569 to BOOP-575         |

@@ -20,34 +20,34 @@ and the factory flow.
 
 ## Settled
 
-| Question                                              | Decision                                                                                                                                                                        | Record                                  |
-| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
-| Orchestration substrate                               | DBOS Transact (MIT), exact SDK pin                                                                                                                                              | `ADR-WORKFLOW-B-02`                     |
-| Database placement                                    | The receiver's own Postgres database, schema `dbos`                                                                                                                             | `ADR-WORKFLOW-B-02`, amended 2026-11-16 |
-| `ApplicationVersion`                                  | One pinned version for the phase; `dbos.Patch` for code changes                                                                                                                 | `ADR-WORKFLOW-B-02`, amended 2026-11-16 |
-| Conductor                                             | Not used in Phase 1                                                                                                                                                             | `ADR-WORKFLOW-B-02`                     |
-| State split (public surface vs private runtime store) | Adopted from kagent                                                                                                                                                             | `ADR-WORKFLOW-B-02`                     |
-| Execution engines (harness) in runner profiles        | Adopted from kagent                                                                                                                                                             | `ADR-WORKFLOW-B-03`                     |
-| Operator MCP tool servers                             | Adopted in principle; deployment needs an explicit pugquilt request                                                                                                             | this file                               |
-| The runner-side split                                 | The runner interprets a definition's stages; the receiver holds the workflow's position in time                                                                                 | `ADR-WORKFLOW-B-04`, 2026-11-16         |
-| Phase 1 scope                                         | All six Job-creation paths move into the orchestrator                                                                                                                           | 2026-11-16                              |
-| The run identity                                      | `boop-{facet}-{owner[:10]}-{repo[:10]}-{d10}`, `38 + len(facet)` characters (52 for the longest facet), with the facet in the hash and the pull request demoted to an attribute | 2026-11-16                              |
-| Merge authority                                       | The coding foreman merges the PRs that met the acceptance criteria                                                                                                              | factory brief, 2026-11-16               |
-| Themes                                                | A first-class concept shared by the foreman and the learning runner                                                                                                             | factory brief, 2026-11-16               |
-| The ticket anchor                                     | A first-class input to a review, gathered into context and frozen with the other inputs                                                                                         | factory brief, 2026-11-16               |
-| The console's run vocabulary                          | Two label layers: the operator reads the wire vocabulary, the tenant reads plain words plus a line naming what it waits on                                                      | console architecture, 2026-11-16        |
-| The operator queue                                    | Its own `/queue` route, not a filter on the runs feed                                                                                                                           | console architecture, 2026-11-16        |
-| The durable lifecycle log                             | A strip on the run detail in both consoles, above the stage trace                                                                                                               | console architecture, 2026-11-16        |
-| The console's scope                                   | The seven console tickets land end to end, receiver work included                                                                                                               | console architecture, 2026-11-16        |
-| Goal authoring                                        | The tenant writes the goal and its acceptance criteria in the console; the criterion dimension stays platform-fixed                                                             | console architecture, 2026-11-16        |
-| The goal hierarchy                                    | The tenant builds the initiative tree; the learning runner reports progress against it                                                                                          | console architecture, 2026-11-16        |
-| Theme lifecycle                                       | The tenant creates and confirms themes, and the foreman may propose one the tenant confirms or renames                                                                          | console architecture, 2026-11-16        |
+| Question                                              | Decision                                                                                                                                                                             | Record                                             |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------- |
+| Orchestration substrate                               | DBOS Transact (MIT), exact SDK pin                                                                                                                                                   | `ADR-WORKFLOW-B-02`                                |
+| Database placement                                    | The receiver's own Postgres database, schema `dbos`                                                                                                                                  | `ADR-WORKFLOW-B-02`, amended 2026-11-16            |
+| `ApplicationVersion` (D2)                             | One pinned version for the phase (`phase1`); `dbos.Patch` for code changes                                                                                                           | `ADR-WORKFLOW-B-02`, amended 2026-11-16            |
+| Workflow ID vs run ID (D3)                            | Distinct deterministic IDs: run ID = Job name (`runs.id`), workflow ID = `review:{run_id}` stored on `runs.workflow_id`                                                              | `ADR-WORKFLOW-B-02`, landed `BOOP-526`             |
+| Conductor                                             | Not used in Phase 1                                                                                                                                                                  | `ADR-WORKFLOW-B-02`                                |
+| State split (public surface vs private runtime store) | Adopted from kagent                                                                                                                                                                  | `ADR-WORKFLOW-B-02`                                |
+| Execution engines (harness) in runner profiles        | Adopted from kagent                                                                                                                                                                  | `ADR-WORKFLOW-B-03`                                |
+| Runner packaging                                      | One image, runner types as receiver-resolved profiles (`review`, `review-autofix`), narrowed per-Job tokens, App key removed from runner Jobs                                        | `ADR-WORKFLOW-B-03`, landed `BOOP-538`/`564`/`565` |
+| Operator MCP tool servers                             | Adopted in principle; deployment needs an explicit pugquilt request                                                                                                                  | this file                                          |
+| The runner-side split                                 | The runner interprets a definition's stages; the receiver holds the workflow's position in time                                                                                      | `ADR-WORKFLOW-B-04`, 2026-11-16                    |
+| Phase 1 scope (D4)                                    | All six Job-creation paths move into the in-process DBOS orchestrator                                                                                                                | 2026-11-16, landed `BOOP-526`                      |
+| The run identity (D5–D6)                              | `boop-{facet}-{owner[:10]}-{repo[:10]}-{d10}`, `38 + len(facet)` characters (52 for the longest facet), with tenant + facet in the hash and the pull request demoted to an attribute | 2026-11-16, landed `BOOP-522`                      |
+| Merge authority                                       | The coding foreman merges the PRs that met the acceptance criteria                                                                                                                   | factory brief, 2026-11-16                          |
+| Themes                                                | A first-class concept shared by the foreman and the learning runner                                                                                                                  | factory brief, 2026-11-16                          |
+| The ticket anchor                                     | A first-class input to a review, gathered into context and frozen with the other inputs                                                                                              | factory brief, 2026-11-16                          |
+| The console's run vocabulary                          | Two label layers: the operator reads the wire vocabulary, the tenant reads plain words plus a line naming what it waits on                                                           | console architecture, 2026-11-16                   |
+| The operator queue                                    | Its own `/queue` route, not a filter on the runs feed                                                                                                                                | console architecture, 2026-11-16                   |
+| The durable lifecycle log                             | A strip on the run detail in both consoles, above the stage trace                                                                                                                    | console architecture, 2026-11-16                   |
+| The console's scope                                   | The seven console tickets land end to end, receiver work included                                                                                                                    | console architecture, 2026-11-16                   |
+| Goal authoring                                        | The tenant writes the goal and its acceptance criteria in the console; the criterion dimension stays platform-fixed                                                                  | console architecture, 2026-11-16                   |
+| The goal hierarchy                                    | The tenant builds the initiative tree; the learning runner reports progress against it                                                                                               | console architecture, 2026-11-16                   |
+| Theme lifecycle                                       | The tenant creates and confirms themes, and the foreman may propose one the tenant confirms or renames                                                                               | console architecture, 2026-11-16                   |
 
 ## Proposed
 
-| Question         | Recommendation                                                                                                  | Record              |
-| ---------------- | --------------------------------------------------------------------------------------------------------------- | ------------------- |
-| Runner packaging | One image, runner types as receiver-resolved profiles, narrowed per-Job tokens, App key removed from the runner | `ADR-WORKFLOW-B-03` |
+None for Phase 1. Phase 2 coding-profile decisions (App permission ceiling, coding trust envelope) remain open in `ADR-WORKFLOW-B-03` and `docs/plans/2026-11-16-factory-orchestration-execution-plan.md`.
 
 ---
 
@@ -114,18 +114,20 @@ stages (`docs/workflow-contract.md`) do not change.
 ### Shape
 
 ```
-webhook -> HMAC + delivery ring -> prs upsert -> DBOS client enqueue
-        (run ID boop-{facet}-{owner[:10]}-{repo[:10]}-{d10},
-         workflow ID {facet}:{tenant}:{owner}/{repo}@{sha7}:a{attempt},
-         partitioned queue, key tenant/repo, concurrency 1)
+webhook -> HMAC + delivery ring + predicate gates -> InsertQueuedRun (ensurePR + runs queued)
+        -> in-process Orchestrator.EnqueueReview (dbos.Enqueue)
+           (run ID: boop-{facet}-{owner[:10]}-{repo[:10]}-{d10},
+            workflow ID: review:{run_id} stored on runs.workflow_id,
+            partitioned queue "review", key {tenant_id}/{owner}/{repo}, concurrency 1)
 
-review workflow (DBOS, in receiver)
-  step: submit runner Job (deterministic name from short SHA)
-  Recv: runner-complete topic, durable timeout
-  step: reconcile (verify terminal status, post outcome)
+review workflow (DBOS, in-process inside boop-receiver)
+  step submit-review-job: SubmitIntent (runs -> Lease -> Job); on failure -> project-submit-failure
+  step project-running:   UpdateRunStatus(running) (stamps started_at)
+  Recv:                   review-terminal:{run_id}, timeout = activeDeadlineSeconds + 5m slack
+  step reconcile-terminal: UpdateRunStatus + FinishLatestRunAttempt + DeletePendingReview
 
 runner Job (unchanged)
-  terminal POST -> receiver -> DBOS client Send to workflow
+  terminal POST /api/runs/{id}/status -> RecordStatus -> in-process Orchestrator.NotifyRunTerminal (dbos.Send)
 ```
 
 The existing Lease (BOOP-16) stays until parity is proven, then retires.
@@ -158,7 +160,7 @@ profile), 1d (the definitions), 1e (the routing table across runners).
 | Ticket   | What                                                         | Phase          |
 | -------- | ------------------------------------------------------------ | -------------- |
 | BOOP-521 | Spike harness: checks 0–9 as Go tests against local Postgres | 1a             |
-| BOOP-522 | Run identity: the new id format, the hash, and migration 61  | 1a             |
+| BOOP-522 | Run identity: the new id format, the hash, and migration 63  | 1a             |
 | BOOP-523 | DBOS client wiring in the receiver                           | 1a             |
 | BOOP-524 | `ReviewIntent` and the shared submit service                 | 1a             |
 | BOOP-525 | The review workflow: submit, wait, reconcile                 | 1a             |
@@ -399,9 +401,10 @@ that, and only on an explicit request.
 - **Review token scope.** The review runner was described as read-only in
   earlier planning. The code mints a full-scope token and pushes autofix
   commits when the flag is on.
-- **ADR sequence.** `ADR-WORKFLOW-B-01` is referenced in
-  `docs/workflow-contract.md` but has no file, so the new records take
-  `B-02` and `B-03`.
+- **ADR sequence.** `ADR-WORKFLOW-B-01` was originally referenced in
+  `docs/workflow-contract.md` before a file existed on disk;
+  `docs/adrs/ADR-WORKFLOW-B-01-durable-state-contract.2026-10-16.md` now
+  exists and points to `docs/workflow-contract.md` (clause C10).
 - **Sandbox candidate list.** The review runner was compared against Agent
   Sandbox, boxed, microsandbox, kiri, and k7. Only gVisor fits the arm64,
   KVM-less cluster; see `ADR-SECURITY-B-01`.
@@ -410,13 +413,24 @@ that, and only on an explicit request.
 
 ## Open items
 
-- Which App key signs for a tenant. Blocks B-03 settlement. Recorded in
-  `ADR-WORKFLOW-B-03`, Open question 1.
-- Whether the DBOS client can send from the HTTP handler. Check 8.
-- Long-running Job token strategy. B-03, Open question 3.
-- App ceiling: one App or one per tier. B-03, Open question 4.
-- gVisor install path on the node OS. B-01, Open question 1.
-- Measured gVisor overhead on a real review. B-01, compatibility check 5.
+- ~~Which App key signs for a tenant.~~ **Resolved (`BOOP-564`):** one
+  platform App signs for every tenant; receiver mints narrowed per-Job
+  installation tokens (`<job-name>-github-token` Secret).
+- ~~Whether the receiver can send from the HTTP handler.~~ **Resolved
+  (spike check 6, `BOOP-527`):** `RecordStatus` calls in-process
+  `Orchestrator.NotifyRunTerminal` (`dbos.Send`) directly.
+- ~~Long-running Job token strategy (review/autofix).~~ **Resolved
+  (`BOOP-564`):** effective `activeDeadlineSeconds` is capped at 3300s
+  (below the 1h installation token TTL). Longer coding Jobs remain open
+  for Phase 2 (`ADR-WORKFLOW-B-03`, Open question 3).
+- App ceiling: editing the one platform App vs a second App for
+  write-capable coding profiles. `ADR-WORKFLOW-B-03`, Open question 4
+  (Phase 2).
+- gVisor install path on the node OS. Measured FAIL on arm64 16K-page
+  nodes (`BOOP-568`, `docs/references/2026-11-19-gvisor-compat-results.md`);
+  unblocking needs a 4K-page node image or dedicated sandbox pool.
+- Measured gVisor overhead on a real review. Blocked on a 4K-page node
+  (`BOOP-566` / `BOOP-567`).
 - Whether coding Jobs need a persistent workspace PVC. B-01, Open question 4.
 - Whether any node has KVM, which would reopen Kata and k7. B-01, Open
   question 5.
@@ -425,8 +439,10 @@ that, and only on an explicit request.
 - Where Jev calls run for definition criteria. **Settled 2026-11-16: in the
   runner**, which carries the decisions client and judges the work it did.
   `ADR-WORKFLOW-B-04`, Open question 2.
-- Tenant override bounds and the initial deterministic-criterion
-  vocabulary. `ADR-WORKFLOW-B-04`, Open question 4.
+- ~~Tenant override bounds and the initial deterministic-criterion
+  vocabulary.~~ **Settled (`BOOP-552`):** closed 6-dimension vocabulary,
+  tenant threshold bounds 0.5–0.95 (default 0.8). `ADR-WORKFLOW-B-04`,
+  Open question 4.
 - How a definition reaches the Job: a per-Job ConfigMap or a static mount.
   The contract is fixed, the mechanism is not. `ADR-WORKFLOW-B-04`,
   Open question 1.
