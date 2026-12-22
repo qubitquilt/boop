@@ -38,9 +38,15 @@ layers are not implemented. The runner's stage walk is a compiled array
 of 32 sub-stages. There is no ticket, no theme, no goal, no edge
 table, and no RuntimeClass anywhere under `apps/k8s/`.
 
-**The migrations.** Schema version 60, so 61 is the next number.
-Migrations are ordered and additive; a landed migration is never
-edited.
+**The migrations.** Schema version 72 on `main` (as of 2026-12-22;
+started at v60 on 2026-11-16). Migrations are ordered and additive; a
+landed migration is never edited.
+
+**Phase 1 status (2026-12-22).** The Phase 1 durable workflow engine
+(`BOOP-521`–`BOOP-531`, including `BOOP-540` and `BOOP-546` on the
+console side) is landed on `main` behind `BOOP_ORCHESTRATOR_DBOS`
+(default `"0"`). Production soak and flag retirement are tracked in
+[operations.md](../operations.md#durable-orchestrator-dbos-configuration-and-rollout-boop-530).
 
 **What is already true that this plan does not rebuild.** The attempt
 and digest model landed on 2026-11-13 (`BOOP-1005`, `BOOP-1006`,
@@ -318,9 +324,9 @@ tenant sees.
 - [x] BOOP-559 — the run anchors to a subject
 - [x] BOOP-533 — the runner-side interpreter
 - [ ] BOOP-537 — the `issues` trigger
-- [ ] BOOP-540 — the live timeline's three-valued contract
+- [x] BOOP-540 — the live timeline's three-valued contract (#1050, PR #1477)
 - [x] BOOP-541 — the operator queue
-- [ ] BOOP-546 — the run's own life as a strip
+- [x] BOOP-546 — the run's own life as a strip (#1056, PR #1481)
 - [x] BOOP-547 — the runs feed keeps a queued run in view
 - [ ] BOOP-548 — the profile is a named thing on the run
 - [ ] BOOP-549 — the ticket ledger and the adoption flow
@@ -337,7 +343,7 @@ map, so the two words for one state are gone.
 
 - [x] BOOP-525 — the review workflow submits the Job, waits and
       reconciles
-- [ ] BOOP-526 — the six ingress paths enqueue
+- [x] BOOP-526 — the six ingress paths enqueue (#1036, PR #1478)
 - [ ] BOOP-534 — the PR Review definition, judged on ticket completion
       and code correctness
 - [ ] BOOP-560 — the ticket is a first-class object
@@ -351,11 +357,11 @@ Job create and the terminal POST.
 
 ### Wave 4 — the engine settles
 
-- [ ] BOOP-527 — the terminal POST wakes the workflow
-- [ ] BOOP-528 — one owner per transition: the reconciler and the
-      Lease
-- [ ] BOOP-529 — the workflow state projected into the stage timeline
-- [ ] BOOP-530 — the DBOS configuration in the Deployment
+- [x] BOOP-527 — the terminal POST wakes the workflow (#1037, PR #1480)
+- [x] BOOP-528 — one owner per transition: the reconciler and the
+      Lease (#1038, PR #1488)
+- [x] BOOP-529 — the workflow state projected into the stage timeline (#1039, PR #1487)
+- [x] BOOP-530 — the DBOS configuration in the Deployment (#1040, PR #1486)
 - [ ] BOOP-556 — the acceptance result and the merge record
 - [ ] BOOP-554 — the plan model and the foreman's durable plan
 - [ ] BOOP-563 — the tenant's routing and threshold bounds
@@ -383,7 +389,7 @@ dispatch, code, pull request, review, feedback, merge, learn.
 
 ### Wave 6 — the record
 
-- [ ] BOOP-531 — the documentation pass
+- [x] BOOP-531 — the documentation pass (#1041)
 
 **Gate.** `docs/receiver.md`, `docs/runner.md`, `docs/secrets.md` and
 `docs/workflow-contract.md` describe what the code does, and the
@@ -434,19 +440,21 @@ edited. Each PR takes one migration and the next number. The ledger
 below is the planned order; if a ticket lands out of order, it takes
 the next free number and this ledger is corrected in the same commit.
 
-| Number | Ticket                 | Change                                                                   |
-| ------ | ---------------------- | ------------------------------------------------------------------------ |
-| 61     | BOOP-532               | the frozen-input digests are indexed                                     |
-| 62     | BOOP-538               | the profiles table                                                       |
-| 63     | BOOP-522               | `runs.workflow_id`, `runs.facet`, `runs.attempt`                         |
-| 64     | BOOP-536               | the event log table                                                      |
-| 65     | BOOP-553               | the themes table                                                         |
-| 66     | BOOP-539 with BOOP-547 | `runs.enqueued_at`, the feed's ordering index                            |
-| 67     | BOOP-564, BOOP-565     | narrowed installation tokens and the autofix profile                     |
-| 68     | BOOP-559               | `runs.anchor_type`, `runs.anchor_ref`, `runs.pr_number` becomes nullable |
-| 69     | BOOP-560               | the tickets table                                                        |
-| 70     | BOOP-561               | the edges table                                                          |
-| 71     | BOOP-562               | the routing table                                                        |
+| Number | Ticket                 | Change                                                                                                           |
+| ------ | ---------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| 61     | BOOP-532               | the frozen-input digests are indexed                                                                             |
+| 62     | BOOP-538               | the profiles table                                                                                               |
+| 63     | BOOP-522               | `runs.workflow_id`, `runs.facet`, `runs.attempt`                                                                 |
+| 64     | BOOP-536               | the event log table (`webhook_events`)                                                                           |
+| 65     | BOOP-553               | the themes table (`themes`, `theme_entries`)                                                                     |
+| 66     | BOOP-539 with BOOP-547 | `runs.enqueued_at`, nullable `runs.started_at`, the feed's ordering index                                        |
+| 67     | BOOP-564, BOOP-565     | narrowed installation tokens and the `review-autofix` profile                                                    |
+| 68     | BOOP-559               | `runs.anchor_type`, `runs.anchor_ref`, `runs.pr_number` becomes nullable                                         |
+| 69     | #1369 (BOOP-1369)      | `concern_bundles` and `concern_bundle_skills` tables (contract-centered review)                                  |
+| 70     | #1370 (BOOP-1370)      | `tier_skill_quotas.max_skills_per_review` renamed to `max_packets_per_review`                                    |
+| 71     | #1452 (BOOP-551)       | `tenants.max_concurrent_reviews` and active-run / pending-review concurrency indexes                             |
+| 72     | #1367                  | `runs.stack_vector`, `runs.stack_root_key`, `runs.stale*`, and `pr_pending_reviews.ancestor_delta_json`/`reason` |
+| 73+    | BOOP-560, 561, 562     | planned: `tickets`, `edges`, and routing tables (shifted past v72 as #1369, #1370, #1452, and #1367 landed)      |
 
 **The ledger was renumbered on 2026-11-16.** Two tickets landed
 before BOOP-522, so the numbers moved: BOOP-532 took 61 (it is wave 0) and BOOP-538 took 62, and every row below them moved down by

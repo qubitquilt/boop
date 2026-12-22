@@ -118,14 +118,27 @@ Three engine-level notes the stage table doesn't carry:
 
 **Stateful Job chain. State lives in the GitHub status comment.**
 
-> **Superseded in part (Wave B, BOOP-367).** The engine choice below
-> still stands: a stateful Job chain, no new control plane. The
-> _location_ of the state does not. The status comment stays the
-> user-visible mirror, but the durable store becomes the source of
-> truth, a retrigger re-runs the named stage and everything after it
-> instead of aborting, and the retry budget survives a pod death. The
-> contract is [workflow-contract.md](./workflow-contract.md); this
-> document keeps the history of how the engine got here.
+> **Superseded in part (Phase 1 DBOS orchestrator, `ADR-WORKFLOW-B-02`,
+> `BOOP-520`–`BOOP-531`; Wave B durable state, `BOOP-367`).** The runner
+> still executes its internal stages inside one K8s Job per run, but two
+> load-bearing pieces below have been replaced:
+>
+> 1. **Workflow-level orchestration** (idempotent enqueue, per-repo
+>    serialization, durable `Recv` wait across receiver restarts, and
+>    terminal reconciliation) now runs on **DBOS Transact** in-process
+>    inside `boop-receiver` (`BOOP_ORCHESTRATOR_DBOS=1`, system tables in
+>    the receiver's Postgres under the `dbos` schema; see
+>    [ADR-WORKFLOW-B-02](./adrs/ADR-WORKFLOW-B-02-dbos-orchestration-substrate.2026-11-16.md)
+>    and [receiver.md](./receiver.md#the-durable-orchestrator-boop-523boop-530)).
+> 2. **Per-stage state** inside the runner moved from the GitHub status
+>    comment to the receiver's durable store (`run_stage_events` /
+>    `run_stage_state`), with durable retry budgets and downstream
+>    retrigger cascades; the status comment remains the user-visible
+>    mirror and degraded-mode fallback.
+>
+> The runner's internal stage contract is
+> [workflow-contract.md](./workflow-contract.md); this document keeps
+> the history of how the engine got here.
 
 The runner becomes an internal state machine. Macro-stages are a
 flat list in `apps/runner/src/lib/workflow.ts`. The `sniff`

@@ -143,6 +143,25 @@ truth. Two rules follow:
 A pod death between two state writes must not lose the state of the
 stages that already passed.
 
+**Split between DBOS system tables, stage state, and status comment.**
+Phase 1 (`ADR-WORKFLOW-B-02`) introduces a receiver-hosted DBOS
+orchestrator (`dbos.*` system tables in Postgres) above the runner's
+internal pipeline. The three state surfaces have distinct owners and do
+not duplicate each other:
+
+- **DBOS system tables (`dbos.*`, receiver-owned):** workflow-level
+  lifecycle — idempotent enqueue (`workflow_id = review:{run_id}`),
+  per-repo queue serialization, step checkpoints (`submit-review-job`,
+  `project-running`, `reconcile-terminal`), and the durable `Recv` wait
+  for the runner's terminal POST.
+- **Stage store (`run_stage_events` / `run_stage_state`, receiver DB,
+  runner-written):** per-stage pass/fail state and durable retry budgets
+  for the runner's internal macro stages and sub-stages (this contract,
+  clauses C1–C11).
+- **GitHub status comment (`boop-state` marker):** user-visible progress
+  mirror and degraded-mode fallback when the receiver store is
+  unreachable. It never owns workflow scheduling or retry truth.
+
 ### C4a — Append-only stage events
 
 The durable state (C4) is a **projection**, not a separate truth. Every
@@ -323,7 +342,10 @@ assumption is the classification itself: an input marked frozen must
 really be captured before the freeze. If a helper reads it live, the
 fix is to mark it live, which puts it under the gap assertion.
 
-The inventory is the gap list for ADR-WORKFLOW-B-01 §6. At the freeze
+The inventory is the gap list for
+[ADR-WORKFLOW-B-01](./adrs/ADR-WORKFLOW-B-01-durable-state-contract.2026-10-16.md)
+(which delegates the durable state contract and its gap list to this
+document's clause C10). At the freeze
 point the runner also records the values the contract names:
 `lib/freeze.ts` writes a canonical input manifest and a canonical
 resolved-configuration manifest, each content-addressed by its SHA-256,

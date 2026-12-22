@@ -2,15 +2,20 @@
 
 ## Status
 
-- `Proposed`: the engineering recommendation is settled in this record.
-  Changing who holds credentials is a security posture change, so the
-  maintainer confirms it before the profile tickets start. See Open
-  questions. The execution-engine field adopted from kagent (2026-11-16) is
-  part of this ADR and does not settle it.
-- **Open question 1 is resolved by trace** (one platform App signs for every
-  tenant). Open questions 2, 3 and 4 remain, and they gate the **credential**
-  work, not the profile schema: the schema with the `engine` field and the
-  `review` profile can land without them.
+- `Settled` (Phase 1 review & autofix profiles, 2026-11-18):
+  - `BOOP-538` (migration v62): `profiles` table with `engine` (`opencode`)
+    and `review` profile.
+  - `BOOP-522` (migration v63): profile (`facet`) hashed into the bounded
+    run identity `boop-{facet}-{owner[:10]}-{repo[:10]}-{d10}`.
+  - `BOOP-564` and `BOOP-565` (migration v67): receiver mints narrowed
+    per-Job installation tokens into `<job-name>-github-token` Secrets
+    (mounted 0400 at `/secrets/github-token`), the App private key is no
+    longer mounted into runner Jobs, `review` is narrowed to
+    `contents: read` + `issues/pull_requests: write` (`repository_scope:
+'repo'`), `review-autofix` carries `contents: write`, and effective
+    `activeDeadlineSeconds` is capped at 3300s (below the 1h token TTL).
+- Open question 4 (App permission ceiling for future coding profiles)
+  remains open for Phase 2 before any coding profile is added.
 
 ---
 
@@ -211,12 +216,17 @@ These block `Proposed` -> `Settled`.
    App and re-accepting the prompt on **every** tenant installation. See
    Open question 4, which this trace sharpens.
 
-2. **Autofix as its own profile?** This ADR recommends yes. Confirm the
-   product behavior change.
-3. **Long Jobs.** Choose between a refresh endpoint authenticated by the
-   per-Job HMAC (`BOOP_JOB_TOKEN_SECRET`) or a deadline cap below one hour
-   for any profile that needs it.
-4. **App ceiling, sharpened by the trace.** There is already one App, so
+2. **Autofix as its own profile? RESOLVED (`BOOP-565`, migration v67).**
+   Yes: `review-autofix` is its own profile carrying `contents: write`
+   when `auto_fix` is enabled, while `review` is narrowed to
+   `contents: read`.
+3. **Long Jobs. RESOLVED for Phase 1 (`BOOP-564`); open for Phase 2
+   coding Jobs.** Review and autofix Jobs cap effective
+   `activeDeadlineSeconds` at 3300s (below the 1h installation token
+   TTL). A token-refresh endpoint authenticated by the per-Job HMAC
+   (`BOOP_JOB_TOKEN_SECRET`) remains an option if Phase 2 coding Jobs
+   require deadlines beyond one hour.
+4. **App ceiling, sharpened by the trace (Phase 2).** There is already one App, so
    the choice is not "one App vs one per tier" as a greenfield; it is
    "edit the one App's permissions (every tenant re-accepts)" versus
    "introduce a second App for write-capable profiles (new tenant
