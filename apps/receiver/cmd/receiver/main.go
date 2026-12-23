@@ -1023,6 +1023,9 @@ func main() {
 	// BOOP-534 (#1044): two-dimension PR review verdict keyed by (run_id, attempt).
 	mux.HandleFunc("POST /api/runs/{id}/verdict", h.RecordRunVerdict)
 	mux.HandleFunc("GET /api/runs/{id}/verdict", enforceJSONAccept(h.GetRunVerdict))
+	// BOOP-571 (#1081): machine-readable triage verdict keyed by run_id.
+	mux.HandleFunc("POST /api/runs/{id}/triage-verdict", h.RecordTriageVerdict)
+	mux.HandleFunc("GET /api/runs/{id}/triage-verdict", enforceJSONAccept(h.GetTriageVerdict))
 	mux.HandleFunc("POST /api/runs/{id}/heartbeat", h.RecordHeartbeat)
 	// Per-lens telemetry (Phase 4's "lens is the row grain"
 	// rule). Batch replace — re-runs land on the same shape.

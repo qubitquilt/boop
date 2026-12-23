@@ -641,3 +641,28 @@ test("a criterion inherits the threshold in order", () => {
   assert.equal(criterionThreshold({}, undefined), 0.8);
   assert.equal(DEFAULT_CRITERION_THRESHOLD, 0.8);
 });
+
+test("the triage workflow definition declares its profile, entry, goal, checkpoints, and stages", () => {
+  const file = path.join(WORKFLOWS_DIR, "triage.yaml");
+  const doc = parseYaml(readFileSync(file, "utf8")) as {
+    workflow: string;
+    runner_profile: string;
+    entry: string;
+    deadline: string;
+    checkpoints: string[];
+    goal: { deliverable: string; criteria: Array<{ dimension: string }> };
+    stages: Array<{ id: string }>;
+  };
+  assert.deepEqual(validateDefinition(doc, "triage.yaml"), []);
+  assert.equal(doc.workflow, "triage");
+  assert.equal(doc.runner_profile, "triage");
+  assert.equal(doc.entry, "issue-intake");
+  assert.equal(doc.deadline, "10m");
+  assert.equal(doc.goal.deliverable, "triage-verdict");
+  assert.ok(doc.goal.criteria.length >= 2);
+  assert.ok(doc.checkpoints.includes("frozen-inputs"));
+  assert.deepEqual(
+    doc.stages.map((s) => s.id),
+    ["issue-intake", "confirm-reproduction", "classify-issue", "triage-verdict"],
+  );
+});

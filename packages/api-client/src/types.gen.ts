@@ -144,6 +144,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/runs/{id}/triage-verdict": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Retrieve the triage verdict recorded for a run. */
+        get: operations["getTriageVerdict"];
+        put?: never;
+        /**
+         * Record or update the machine-readable triage verdict for a run.
+         * @description Authenticated with the per-Job runner token (`X-BOOP-Runner-Token`).
+         *     Idempotent on `run_id`: retrying the same run updates the stored triage
+         *     verdict in place and atomically transitions the linked ticket's state
+         *     to `triaged` or `not_run` when the ticket is still in an intake or
+         *     triage state.
+         */
+        post: operations["recordTriageVerdict"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/runs/{id}/dispatch": {
         parameters: {
             query?: never;
@@ -4234,10 +4259,42 @@ export interface components {
             number?: number;
             goal_id?: string;
             theme_id?: string;
+            triage_verdict?: components["schemas"]["TriageVerdict"];
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        /**
+         * @description Machine-readable triage verdict outcome matching the ticket's state vocabulary (BOOP-571).
+         * @enum {string}
+         */
+        TriageOutcome: "triaged" | "not_run";
+        /** @description Machine-readable triage verdict persisted for a ticket (BOOP-571). */
+        TriageVerdict: {
+            id: string;
+            ticket_id: string;
+            run_id: string;
+            outcome: components["schemas"]["TriageOutcome"];
+            reproducible: boolean;
+            is_bug: boolean;
+            is_actionable: boolean;
+            reason: string;
+            evidence: string[];
+            next_profile?: string;
+            /** Format: date-time */
+            recorded_at: string;
+        };
+        /** @description Payload POSTed by the triage runner to record a durable triage verdict (BOOP-571). */
+        RecordTriageVerdictRequest: {
+            ticket_id: string;
+            outcome: components["schemas"]["TriageOutcome"];
+            reproducible: boolean;
+            is_bug: boolean;
+            is_actionable: boolean;
+            reason: string;
+            evidence?: string[];
+            next_profile?: string;
         };
         /**
          * @description One append-only adoption event recording when a ticket was attached
@@ -4259,6 +4316,7 @@ export interface components {
         TenantTicketDetailResponse: {
             ticket: components["schemas"]["Ticket"];
             adoptions: components["schemas"]["TicketAdoption"][];
+            triage_verdict?: components["schemas"]["TriageVerdict"];
         };
         TenantTicketAdoptRequest: {
             goal_id: string;
@@ -4912,6 +4970,138 @@ export interface operations {
             };
             /** @description Invalid job token. */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Store error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Data layer disabled. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getTriageVerdict: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Stored triage verdict. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TriageVerdict"];
+                };
+            };
+            /** @description Invalid job token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Triage verdict not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Store error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Data layer disabled. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    recordTriageVerdict: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecordTriageVerdictRequest"];
+            };
+        };
+        responses: {
+            /** @description Recorded triage verdict. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TriageVerdict"];
+                };
+            };
+            /** @description Run not yet persisted. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid JSON, outcome, blank reason, or conflicting run/ticket binding. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid job token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Run profile is not triage. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Ticket not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Request body exceeds 64 KiB. */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };

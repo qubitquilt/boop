@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 76
+const currentSchemaVersion = 77
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -1420,6 +1420,15 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 76: %w", err)
 		}
 		v = 76
+	}
+	// BOOP-571 (#1081): seed the triage runner profile, enable the untouched
+	// platform default issues -> triage routing row, and create
+	// ticket_triage_verdicts for durable machine-readable triage outcomes.
+	if v < 77 {
+		if err := applyBlock(ctx, db, 77, "migrateV77", migrateV77); err != nil {
+			return fmt.Errorf("migration 77: %w", err)
+		}
+		v = 77
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -4422,5 +4431,55 @@ func migrateV76(ctx context.Context, tx *sql.Tx) error {
 	)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_edges_tenant_from ON edges(tenant_id, from_type, from_ref, kind)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_edges_tenant_to ON edges(tenant_id, to_type, to_ref, kind)`)
+	return m.migrationError()
+}
+
+// migrateV77 (BOOP-571, #1081) seeds the triage runner profile, enables
+// the untouched platform default issues -> triage routing rule, and
+// creates ticket_triage_verdicts for durable machine-readable triage
+// outcomes.
+//
+// The triage profile reads repository contents and issues and writes
+// issue comments (`contents: read`, `metadata: read`, `issues: write`);
+// it cannot push code. It carries its own 600s deadline, the `light`
+// resource class, and `workflow:dispatch` in enabled_tools so an
+// actionable triage verdict can hand off to planning via BOOP-570.
+func migrateV77(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v77")
+	m.exec(`INSERT INTO profiles (
+			name, token_permissions, repository_scope, enabled_tools,
+			engine, job_deadline_seconds, resource_class
+		) VALUES (
+			'triage',
+			'{"contents":"read","metadata":"read","issues":"write"}',
+			'repo', '["workflow:dispatch"]'::jsonb, 'opencode', 600, 'light'
+		)
+		ON CONFLICT (name) DO NOTHING`)
+	m.exec(`UPDATE routing_rules
+		SET enabled = TRUE, updated_at = NOW()
+		WHERE tenant_id = '' AND event_type = 'issues' AND profile_name = 'triage' AND enabled = FALSE`)
+	m.exec(`INSERT INTO routing_rules (tenant_id, event_type, profile_name, enabled)
+		VALUES ('', 'issues', 'triage', TRUE)
+		ON CONFLICT (tenant_id, event_type) DO NOTHING`)
+	m.createTable(`CREATE TABLE IF NOT EXISTS ticket_triage_verdicts (
+		id            TEXT PRIMARY KEY,
+		tenant_id     TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+		ticket_id     TEXT NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+		run_id        TEXT NOT NULL,
+		outcome       TEXT NOT NULL
+		              CONSTRAINT ticket_triage_verdicts_outcome_check
+		              CHECK (outcome IN ('triaged', 'not_run')),
+		reproducible  BOOLEAN NOT NULL,
+		is_bug        BOOLEAN NOT NULL,
+		is_actionable BOOLEAN NOT NULL,
+		reason        TEXT NOT NULL
+		              CONSTRAINT ticket_triage_verdicts_reason_check
+		              CHECK (length(trim(reason)) > 0),
+		evidence_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+		next_profile  TEXT NOT NULL DEFAULT '',
+		recorded_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+		UNIQUE (run_id)
+	)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_ticket_triage_verdicts_ticket ON ticket_triage_verdicts(tenant_id, ticket_id, recorded_at DESC)`)
 	return m.migrationError()
 }

@@ -262,7 +262,14 @@ export function TicketsLedger({
                 key: "state",
                 header: "State",
                 render: (ticket) => {
-                  const reason = ticketStateReason(ticket.state);
+                  const verdict = ticket.triage_verdict;
+                  const reason =
+                    ticket.state === "not_run" && verdict?.reason
+                      ? verdict.reason
+                      : ticketStateReason(ticket.state);
+                  const verdictTag = verdict
+                    ? `${verdict.is_bug ? "Bug" : "Non-bug"} · ${verdict.is_actionable ? "Actionable" : "Not actionable"}`
+                    : null;
                   return (
                     <div className="flex min-w-0 flex-col gap-1">
                       <Badge variant={ticketStateBadgeVariant(ticket.state)}>
@@ -271,6 +278,10 @@ export function TicketsLedger({
                       {reason ? (
                         <span className="text-xs text-muted-foreground">
                           {reason}
+                        </span>
+                      ) : verdictTag ? (
+                        <span className="text-xs text-muted-foreground">
+                          {verdictTag}
                         </span>
                       ) : null}
                     </div>

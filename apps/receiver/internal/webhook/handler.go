@@ -1851,14 +1851,19 @@ func (h *Handler) handleIssueComment(ctx context.Context, w http.ResponseWriter,
 }
 
 // handleIssues processes GitHub `issues` webhook deliveries (BOOP-537,
-// #1047).
+// BOOP-560, BOOP-571).
 //
 // The delivery has already been HMAC-verified and recorded durably in
 // webhook_events with its issue subject coordinates. handleIssues
 // validates the payload, consults the routing table for (tenantID,
-// "issues"), and refuses to enqueue a workflow when the rule is
-// disabled — acking 202 with status "routing_disabled" without
-// writing a prs row.
+// "issues"), and:
+//   - when disabled (e.g. via tenant override): records the ticket as
+//     `not_run` (or `closed`) and acks 202 with status "routing_disabled";
+//   - when enabled: upserts the ticket (`new`, or `closed` on close)
+//     BEFORE triage starts so the ticket exists when the triage runner
+//     begins, then enqueues the triage workflow via workflowDispatcher
+//     for `opened` and `reopened` actions. `edited` refreshes the
+//     ticket record and body digest without re-triggering triage.
 func (h *Handler) handleIssues(ctx context.Context, w http.ResponseWriter, delivery string, installationID int64, tenantID string, body []byte) {
 	issue, err := parseIssues(body)
 	if err != nil {
@@ -1882,7 +1887,7 @@ func (h *Handler) handleIssues(ctx context.Context, w http.ResponseWriter, deliv
 			if issue.Action == "closed" {
 				state = store.TicketStateClosed
 			}
-			if err := h.upsertIssueTicket(ctx, tenantID, issue, state); err != nil {
+			if _, err := h.upsertIssueTicket(ctx, tenantID, issue, state); err != nil {
 				h.logger.Error("upsert ticket for disabled issues route",
 					"delivery", delivery,
 					"tenant", tenantID,
@@ -1900,12 +1905,14 @@ func (h *Handler) handleIssues(ctx context.Context, w http.ResponseWriter, deliv
 		writeAck(w, "routing_disabled", fmt.Sprintf("refused: routing rule for event %q is disabled", eventIssues), delivery)
 		return
 	}
+	var ticket store.Ticket
 	if h.store != nil && tenantID != "" {
 		state := store.TicketStateNew
 		if issue.Action == "closed" {
 			state = store.TicketStateClosed
 		}
-		if err := h.upsertIssueTicket(ctx, tenantID, issue, state); err != nil {
+		ticket, err = h.upsertIssueTicket(ctx, tenantID, issue, state)
+		if err != nil {
 			h.logger.Error("upsert ticket for issues route",
 				"delivery", delivery,
 				"tenant", tenantID,
@@ -1915,17 +1922,97 @@ func (h *Handler) handleIssues(ctx context.Context, w http.ResponseWriter, deliv
 			return
 		}
 	}
-	// The triage runner profile and workflow do not exist yet (#1081).
-	// Even if an operator overrides the rule to an existing profile,
-	// never enqueue a PR review workflow or touch prs for an issues
-	// delivery.
-	h.logger.Warn("issues routing enabled but no workflow dispatcher exists yet",
+	issueCoord := fmt.Sprintf("%s/%s#%d", issue.Owner, issue.Repo, issue.Number)
+	if issue.Action == "closed" {
+		h.logger.Info("issue closed; ticket updated without triage",
+			"delivery", delivery,
+			"tenant", tenantID,
+			"issue", issueCoord)
+		writeAck(w, "ignored", fmt.Sprintf("issue %s closed; ticket updated", issueCoord), delivery)
+		return
+	}
+	if issue.Action == "edited" {
+		h.logger.Info("issue edited; ticket updated without re-triggering triage",
+			"delivery", delivery,
+			"tenant", tenantID,
+			"ticket_id", ticket.ID,
+			"issue", issueCoord)
+		writeAck(w, "ticket_updated", fmt.Sprintf("issue %s edited; ticket updated without re-triggering triage", issueCoord), delivery)
+		return
+	}
+	if !isTriageableIssueAction(issue.Action) {
+		h.logger.Info("issue action ignored for triage",
+			"delivery", delivery,
+			"tenant", tenantID,
+			"action", issue.Action,
+			"issue", issueCoord)
+		writeAck(w, "ignored", fmt.Sprintf("issue action %q does not trigger triage", issue.Action), delivery)
+		return
+	}
+	anchorRef := ticket.ID
+	if anchorRef == "" {
+		anchorRef = issueCoord
+	}
+	intent := DispatchIntent{
+		CallerProfile:  "webhook",
+		TenantID:       tenantID,
+		InstallationID: installationID,
+		Owner:          issue.Owner,
+		Repo:           issue.Repo,
+		AnchorType:     string(store.AnchorTypeTicket),
+		AnchorRef:      anchorRef,
+		Facet:          profileName,
+		Workflow:       profileName,
+		IdempotencyKey: delivery,
+		Payload: map[string]any{
+			"ticket_id":    ticket.ID,
+			"external_id":  issueCoord,
+			"issue_number": issue.Number,
+			"issue_title":  issue.Title,
+			"body_digest":  ticket.BodyDigest,
+			"issue_url":    issue.URL,
+			"action":       issue.Action,
+			"sender_login": issue.SenderLogin,
+		},
+	}
+	if h.workflowDispatcher != nil {
+		wfID, err := h.workflowDispatcher.EnqueueDispatch(ctx, intent)
+		if err != nil {
+			h.logger.Error("enqueue triage workflow failed",
+				"delivery", delivery,
+				"tenant", tenantID,
+				"profile", profileName,
+				"issue", issueCoord,
+				"err", err)
+			http.Error(w, "enqueue triage workflow failed", http.StatusInternalServerError)
+			return
+		}
+		h.logger.Info("triage workflow enqueued",
+			"delivery", delivery,
+			"tenant", tenantID,
+			"profile", profileName,
+			"ticket_id", ticket.ID,
+			"workflow_id", wfID,
+			"issue", issueCoord)
+		writeAck(w, "enqueued", fmt.Sprintf("triage workflow %s enqueued for %s", wfID, issueCoord), delivery)
+		return
+	}
+	h.logger.Info("issue ticket recorded for triage (durable dispatcher not configured)",
 		"delivery", delivery,
 		"tenant", tenantID,
-		"event", eventIssues,
 		"profile", profileName,
-		"issue", fmt.Sprintf("%s/%s#%d", issue.Owner, issue.Repo, issue.Number))
-	writeAck(w, "ignored", fmt.Sprintf("profile %q dispatch for event %q not implemented yet", profileName, eventIssues), delivery)
+		"ticket_id", ticket.ID,
+		"issue", issueCoord)
+	writeAck(w, "accepted", fmt.Sprintf("ticket recorded for profile %q (%s)", profileName, issueCoord), delivery)
+}
+
+func isTriageableIssueAction(action string) bool {
+	switch action {
+	case "opened", "reopened":
+		return true
+	default:
+		return false
+	}
 }
 
 // computeReviewNumber returns the 1-based index of the review this
@@ -2874,14 +2961,14 @@ type issueMeta struct {
 	Labels      []string
 }
 
-func (h *Handler) upsertIssueTicket(ctx context.Context, tenantID string, issue issueMeta, state store.TicketState) error {
+func (h *Handler) upsertIssueTicket(ctx context.Context, tenantID string, issue issueMeta, state store.TicketState) (store.Ticket, error) {
 	externalID := fmt.Sprintf("%s/%s#%d", issue.Owner, issue.Repo, issue.Number)
 	title := strings.TrimSpace(issue.Title)
 	if title == "" {
 		title = externalID
 	}
 	num := issue.Number
-	_, err := h.store.UpsertTicket(ctx, store.UpsertTicketParams{
+	return h.store.UpsertTicket(ctx, store.UpsertTicketParams{
 		TenantID:   tenantID,
 		Source:     store.TicketSourceGitHubIssue,
 		ExternalID: externalID,
@@ -2893,7 +2980,6 @@ func (h *Handler) upsertIssueTicket(ctx context.Context, tenantID string, issue 
 		Repo:       issue.Repo,
 		Number:     &num,
 	})
-	return err
 }
 
 func parseIssues(body []byte) (issueMeta, error) {

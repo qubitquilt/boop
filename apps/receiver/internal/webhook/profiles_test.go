@@ -149,6 +149,16 @@ func TestProfiles_AuthAndResponseShape(t *testing.T) {
 		if autofix.TokenPermissions["contents"] != "write" {
 			t.Errorf("review-autofix contents permission = %q, want write", autofix.TokenPermissions["contents"])
 		}
+		triage, ok := byName[store.ProfileTriage]
+		if !ok {
+			t.Fatalf("missing %q profile in %+v", store.ProfileTriage, got.Profiles)
+		}
+		if triage.TokenPermissions["contents"] != "read" || triage.TokenPermissions["issues"] != "write" {
+			t.Errorf("triage permissions = %v", triage.TokenPermissions)
+		}
+		if triage.JobDeadlineSeconds != 600 || triage.ResourceClass != store.ResourceClassLight {
+			t.Errorf("triage deadline/resource_class = %d/%q, want 600/light", triage.JobDeadlineSeconds, triage.ResourceClass)
+		}
 	})
 
 	t.Run("tenant endpoint gates membership and returns seeded profiles", func(t *testing.T) {

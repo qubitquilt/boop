@@ -18,8 +18,8 @@ func TestBOOP538_TheProfileSchemaCarriesTheTokenBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list profiles: %v", err)
 	}
-	if len(profiles) != 2 {
-		t.Fatalf("profiles = %d, want exactly 2: %+v", len(profiles), profiles)
+	if len(profiles) != 3 {
+		t.Fatalf("profiles = %d, want exactly 3: %+v", len(profiles), profiles)
 	}
 
 	byName := map[string]Profile{}
@@ -75,6 +75,34 @@ func TestBOOP538_TheProfileSchemaCarriesTheTokenBoundary(t *testing.T) {
 	}
 	if autofix.RepositoryScope != "repo" {
 		t.Fatalf("the review-autofix profile repository scope = %q, want repo", autofix.RepositoryScope)
+	}
+
+	triage, ok := byName[ProfileTriage]
+	if !ok {
+		t.Fatalf("no triage profile: %+v", profiles)
+	}
+	wantTriage := map[string]string{
+		"contents": "read",
+		"metadata": "read",
+		"issues":   "write",
+	}
+	if fmt.Sprint(triage.TokenPermissions) != fmt.Sprint(wantTriage) {
+		t.Fatalf("the triage permission set = %v, want exactly %v", triage.TokenPermissions, wantTriage)
+	}
+	if triage.RepositoryScope != "repo" {
+		t.Fatalf("the triage profile repository scope = %q, want repo", triage.RepositoryScope)
+	}
+	if triage.Engine != EngineOpencode {
+		t.Fatalf("triage engine = %q, want %q", triage.Engine, EngineOpencode)
+	}
+	if triage.JobDeadlineSeconds != 600 {
+		t.Fatalf("triage job_deadline_seconds = %d, want 600", triage.JobDeadlineSeconds)
+	}
+	if triage.ResourceClass != ResourceClassLight {
+		t.Fatalf("triage resource_class = %q, want %q", triage.ResourceClass, ResourceClassLight)
+	}
+	if !triage.HasDispatchScope() {
+		t.Fatalf("triage profile expected workflow:dispatch scope, got enabled_tools=%v", triage.EnabledTools)
 	}
 
 	got, err := s.GetProfile(ctx, ProfileReview)

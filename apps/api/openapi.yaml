@@ -237,6 +237,56 @@ paths:
         "404": { description: Verdict not found. }
         "500": { description: Store error. }
         "503": { description: Data layer disabled. }
+  /api/runs/{id}/triage-verdict:
+    post:
+      tags: [runner]
+      operationId: recordTriageVerdict
+      summary: Record or update the machine-readable triage verdict for a run.
+      description: |
+        Authenticated with the per-Job runner token (`X-BOOP-Runner-Token`).
+        Idempotent on `run_id`: retrying the same run updates the stored triage
+        verdict in place and atomically transitions the linked ticket's state
+        to `triaged` or `not_run` when the ticket is still in an intake or
+        triage state.
+      security: [{ runnerToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RecordTriageVerdictRequest" }
+      responses:
+        "200":
+          description: Recorded triage verdict.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TriageVerdict" }
+        "202": { description: Run not yet persisted. }
+        "400": { description: "Invalid JSON, outcome, blank reason, or conflicting run/ticket binding." }
+        "401": { description: Invalid job token. }
+        "403": { description: Run profile is not triage. }
+        "404": { description: Ticket not found. }
+        "413": { description: Request body exceeds 64 KiB. }
+        "500": { description: Store error. }
+        "503": { description: Data layer disabled. }
+    get:
+      tags: [runner]
+      operationId: getTriageVerdict
+      summary: Retrieve the triage verdict recorded for a run.
+      security: [{ runnerToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Stored triage verdict.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TriageVerdict" }
+        "401": { description: Invalid job token. }
+        "404": { description: Triage verdict not found. }
+        "500": { description: Store error. }
+        "503": { description: Data layer disabled. }
   /api/runs/{id}/dispatch:
     post:
       tags: [runner]
@@ -5554,8 +5604,43 @@ components:
         number: { type: integer }
         goal_id: { type: string }
         theme_id: { type: string }
+        triage_verdict: { $ref: "#/components/schemas/TriageVerdict" }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    TriageOutcome:
+      type: string
+      enum: [triaged, not_run]
+      description: Machine-readable triage verdict outcome matching the ticket's state vocabulary (BOOP-571).
+    TriageVerdict:
+      type: object
+      required: [id, ticket_id, run_id, outcome, reproducible, is_bug, is_actionable, reason, evidence, recorded_at]
+      description: Machine-readable triage verdict persisted for a ticket (BOOP-571).
+      properties:
+        id: { type: string }
+        ticket_id: { type: string }
+        run_id: { type: string }
+        outcome: { $ref: "#/components/schemas/TriageOutcome" }
+        reproducible: { type: boolean }
+        is_bug: { type: boolean }
+        is_actionable: { type: boolean }
+        reason: { type: string }
+        evidence: { type: array, items: { type: string } }
+        next_profile: { type: string }
+        recorded_at: { type: string, format: date-time }
+    RecordTriageVerdictRequest:
+      type: object
+      additionalProperties: false
+      required: [ticket_id, outcome, reproducible, is_bug, is_actionable, reason]
+      description: Payload POSTed by the triage runner to record a durable triage verdict (BOOP-571).
+      properties:
+        ticket_id: { type: string, minLength: 1 }
+        outcome: { $ref: "#/components/schemas/TriageOutcome" }
+        reproducible: { type: boolean }
+        is_bug: { type: boolean }
+        is_actionable: { type: boolean }
+        reason: { type: string, minLength: 1 }
+        evidence: { type: array, items: { type: string } }
+        next_profile: { type: string }
     TicketAdoption:
       type: object
       required: [id, ticket_id, goal_id, adopted_by, adopted_at]
@@ -5581,6 +5666,7 @@ components:
       properties:
         ticket: { $ref: "#/components/schemas/Ticket" }
         adoptions: { type: array, items: { $ref: "#/components/schemas/TicketAdoption" } }
+        triage_verdict: { $ref: "#/components/schemas/TriageVerdict" }
     TenantTicketAdoptRequest:
       type: object
       additionalProperties: false

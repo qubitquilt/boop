@@ -18,7 +18,7 @@ import (
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
 
-func ticketOpenAPI(t store.Ticket) openapi.Ticket {
+func ticketOpenAPI(t store.Ticket, verdict *store.TriageVerdict) openapi.Ticket {
 	out := openapi.Ticket{
 		Id:         t.ID,
 		Source:     openapi.TicketSource(t.Source),
@@ -44,6 +44,10 @@ func ticketOpenAPI(t store.Ticket) openapi.Ticket {
 	if t.Repo != "" {
 		r := t.Repo
 		out.Repo = &r
+	}
+	if verdict != nil {
+		tv := triageVerdictOpenAPI(*verdict)
+		out.TriageVerdict = &tv
 	}
 	return out
 }
@@ -125,9 +129,25 @@ func (h *Handler) TenantTicketsList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ticketIDs := make([]string, 0, len(tickets))
+	for _, t := range tickets {
+		ticketIDs = append(ticketIDs, t.ID)
+	}
+	verdictsByTicket, err := h.store.GetLatestTriageVerdictsByTicketIDs(ctx, tenantID, ticketIDs)
+	if err != nil {
+		h.logger.Warn("tenant tickets triage verdicts", "tenant", tenantID, "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+
 	out := make([]openapi.Ticket, 0, len(tickets))
 	for _, t := range tickets {
-		out = append(out, ticketOpenAPI(t))
+		var tv *store.TriageVerdict
+		if v, ok := verdictsByTicket[t.ID]; ok {
+			vCopy := v
+			tv = &vCopy
+		}
+		out = append(out, ticketOpenAPI(t, tv))
 	}
 	resp := openapi.TenantTicketsResponse{Tickets: out}
 	if nextCursor != "" {
@@ -164,13 +184,24 @@ func (h *Handler) TenantTicketGet(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "store error", http.StatusInternalServerError)
 		return
 	}
+	var latestVerdict *store.TriageVerdict
+	if v, err := h.store.GetLatestTriageVerdict(ctx, tenantID, ticket.ID); err == nil {
+		vCopy := v
+		latestVerdict = &vCopy
+	} else if !errors.Is(err, store.ErrUnknownTriageVerdict) {
+		h.logger.Warn("tenant ticket triage verdict", "tenant", tenantID, "ticket", ticketID, "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
 	outAdoptions := make([]openapi.TicketAdoption, 0, len(adoptions))
 	for _, a := range adoptions {
 		outAdoptions = append(outAdoptions, ticketAdoptionOpenAPI(a))
 	}
+	outTicket := ticketOpenAPI(ticket, latestVerdict)
 	writeJSON(w, http.StatusOK, openapi.TenantTicketDetailResponse{
-		Ticket:    ticketOpenAPI(ticket),
-		Adoptions: outAdoptions,
+		Ticket:        outTicket,
+		Adoptions:     outAdoptions,
+		TriageVerdict: outTicket.TriageVerdict,
 	})
 }
 
@@ -222,8 +253,17 @@ func (h *Handler) TenantTicketAdopt(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "store error", http.StatusInternalServerError)
 		return
 	}
+	var latestVerdict *store.TriageVerdict
+	if v, err := h.store.GetLatestTriageVerdict(ctx, tenantID, ticket.ID); err == nil {
+		vCopy := v
+		latestVerdict = &vCopy
+	} else if !errors.Is(err, store.ErrUnknownTriageVerdict) {
+		h.logger.Warn("tenant ticket adopt triage verdict", "tenant", tenantID, "ticket", ticketID, "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
 	writeJSON(w, http.StatusOK, openapi.TenantTicketAdoptResponse{
-		Ticket:   ticketOpenAPI(ticket),
+		Ticket:   ticketOpenAPI(ticket, latestVerdict),
 		Adoption: ticketAdoptionOpenAPI(adoption),
 	})
 }

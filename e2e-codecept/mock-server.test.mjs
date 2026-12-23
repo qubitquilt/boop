@@ -565,10 +565,14 @@ test("runner profile endpoints and run facets match the BOOP-548 contract", asyn
     const body = await res.json();
     assert.deepEqual(
       body.profiles.map((p) => p.name),
-      ["review", "review-autofix"],
+      ["review", "review-autofix", "triage"],
     );
     assert.equal(body.profiles[0].token_permissions.contents, "read");
     assert.equal(body.profiles[1].token_permissions.contents, "write");
+    assert.equal(body.profiles[2].token_permissions.contents, "read");
+    assert.equal(body.profiles[2].token_permissions.issues, "write");
+    assert.equal(body.profiles[2].job_deadline_seconds, 600);
+    assert.equal(body.profiles[2].resource_class, "light");
     assert.ok(Array.isArray(body.profiles[0].enabled_tools));
   }
 

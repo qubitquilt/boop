@@ -448,13 +448,13 @@ const (
 
 // Defines values for TicketState.
 const (
-	Closed   TicketState = "closed"
-	Done     TicketState = "done"
-	InReview TicketState = "in_review"
-	New      TicketState = "new"
-	NotRun   TicketState = "not_run"
-	Planned  TicketState = "planned"
-	Triaged  TicketState = "triaged"
+	TicketStateClosed   TicketState = "closed"
+	TicketStateDone     TicketState = "done"
+	TicketStateInReview TicketState = "in_review"
+	TicketStateNew      TicketState = "new"
+	TicketStateNotRun   TicketState = "not_run"
+	TicketStatePlanned  TicketState = "planned"
+	TicketStateTriaged  TicketState = "triaged"
 )
 
 // Defines values for TierPacketQuotaTier.
@@ -472,6 +472,12 @@ const (
 	None     TrackedPRReviewStatus = "none"
 	Reviewed TrackedPRReviewStatus = "reviewed"
 	Skipped  TrackedPRReviewStatus = "skipped"
+)
+
+// Defines values for TriageOutcome.
+const (
+	TriageOutcomeNotRun  TriageOutcome = "not_run"
+	TriageOutcomeTriaged TriageOutcome = "triaged"
 )
 
 // Defines values for GetPlatformByTenantParamsSort.
@@ -1519,6 +1525,20 @@ type ProviderProtocol string
 
 // ProviderSlot defines model for ProviderSlot.
 type ProviderSlot string
+
+// RecordTriageVerdictRequest Payload POSTed by the triage runner to record a durable triage verdict (BOOP-571).
+type RecordTriageVerdictRequest struct {
+	Evidence     *[]string `json:"evidence,omitempty"`
+	IsActionable bool      `json:"is_actionable"`
+	IsBug        bool      `json:"is_bug"`
+	NextProfile  *string   `json:"next_profile,omitempty"`
+
+	// Outcome Machine-readable triage verdict outcome matching the ticket's state vocabulary (BOOP-571).
+	Outcome      TriageOutcome `json:"outcome"`
+	Reason       string        `json:"reason"`
+	Reproducible bool          `json:"reproducible"`
+	TicketId     string        `json:"ticket_id"`
+}
 
 // RecordVerdictRequest defines model for RecordVerdictRequest.
 type RecordVerdictRequest struct {
@@ -2990,6 +3010,9 @@ type TenantTicketDetailResponse struct {
 	// frozen body, SHA-256 hex body_digest, lifecycle state, and optional
 	// goal/theme adoption links.
 	Ticket Ticket `json:"ticket"`
+
+	// TriageVerdict Machine-readable triage verdict persisted for a ticket (BOOP-571).
+	TriageVerdict *TriageVerdict `json:"triage_verdict,omitempty"`
 }
 
 // TenantTicketsResponse defines model for TenantTicketsResponse.
@@ -3059,11 +3082,14 @@ type Ticket struct {
 	Source TicketSource `json:"source"`
 
 	// State Closed lifecycle state of a ticket (BOOP-560).
-	State     TicketState `json:"state"`
-	ThemeId   *string     `json:"theme_id,omitempty"`
-	Title     string      `json:"title"`
-	UpdatedAt time.Time   `json:"updated_at"`
-	Url       *string     `json:"url,omitempty"`
+	State   TicketState `json:"state"`
+	ThemeId *string     `json:"theme_id,omitempty"`
+	Title   string      `json:"title"`
+
+	// TriageVerdict Machine-readable triage verdict persisted for a ticket (BOOP-571).
+	TriageVerdict *TriageVerdict `json:"triage_verdict,omitempty"`
+	UpdatedAt     time.Time      `json:"updated_at"`
+	Url           *string        `json:"url,omitempty"`
 }
 
 // TicketAdoption One append-only adoption event recording when a ticket was attached
@@ -3112,6 +3138,26 @@ type TimeSeriesResponse struct {
 
 // TrackedPRReviewStatus defines model for TrackedPRReviewStatus.
 type TrackedPRReviewStatus string
+
+// TriageOutcome Machine-readable triage verdict outcome matching the ticket's state vocabulary (BOOP-571).
+type TriageOutcome string
+
+// TriageVerdict Machine-readable triage verdict persisted for a ticket (BOOP-571).
+type TriageVerdict struct {
+	Evidence     []string `json:"evidence"`
+	Id           string   `json:"id"`
+	IsActionable bool     `json:"is_actionable"`
+	IsBug        bool     `json:"is_bug"`
+	NextProfile  *string  `json:"next_profile,omitempty"`
+
+	// Outcome Machine-readable triage verdict outcome matching the ticket's state vocabulary (BOOP-571).
+	Outcome      TriageOutcome `json:"outcome"`
+	Reason       string        `json:"reason"`
+	RecordedAt   time.Time     `json:"recorded_at"`
+	Reproducible bool          `json:"reproducible"`
+	RunId        string        `json:"run_id"`
+	TicketId     string        `json:"ticket_id"`
+}
 
 // WorkflowDispatchError defines model for WorkflowDispatchError.
 type WorkflowDispatchError struct {
@@ -3565,6 +3611,9 @@ type LegacyRerunRunJSONRequestBody = AdminRerunRequest
 
 // RecordRunToolCallJSONRequestBody defines body for RecordRunToolCall for application/json ContentType.
 type RecordRunToolCallJSONRequestBody = RunToolCallRecord
+
+// RecordTriageVerdictJSONRequestBody defines body for RecordTriageVerdict for application/json ContentType.
+type RecordTriageVerdictJSONRequestBody = RecordTriageVerdictRequest
 
 // RecordRunVerdictJSONRequestBody defines body for RecordRunVerdict for application/json ContentType.
 type RecordRunVerdictJSONRequestBody = RecordVerdictRequest

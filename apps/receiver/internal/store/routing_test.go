@@ -23,6 +23,7 @@ func TestRouting_MigrationV73SeedsDefaults(t *testing.T) {
 	}{
 		"pull_request":              {profile: ProfileReview, enabled: true},
 		"issue_comment":             {profile: ProfileReview, enabled: true},
+		"issues":                    {profile: ProfileTriage, enabled: true},
 		"installation":              {profile: "", enabled: false},
 		"installation_repositories": {profile: "", enabled: false},
 	}
@@ -61,19 +62,19 @@ func TestRouting_UnknownProfileFailsClosedOnSaveAndLoad(t *testing.T) {
 
 	// 1. Saving an enabled row with an unknown profile is refused.
 	if _, err := s.UpsertRoutingRule(ctx, RoutingRule{
-		EventType:   "issues",
-		ProfileName: ProfileTriage,
+		EventType:   "deployment",
+		ProfileName: ProfilePlanning,
 		Enabled:     true,
 	}); !errors.Is(err, ErrUnknownProfile) {
 		t.Fatalf("upsert enabled unknown profile = %v, want ErrUnknownProfile", err)
 	}
-	if _, err := s.GetRoutingRule(ctx, "", "issues"); !errors.Is(err, ErrUnknownRoutingRule) {
+	if _, err := s.GetRoutingRule(ctx, "", "deployment"); !errors.Is(err, ErrUnknownRoutingRule) {
 		t.Fatalf("rejected upsert left a row behind: %v", err)
 	}
 
 	// 2. Saving an enabled row with an empty profile name is refused.
 	if _, err := s.UpsertRoutingRule(ctx, RoutingRule{
-		EventType:   "issues",
+		EventType:   "deployment",
 		ProfileName: "",
 		Enabled:     true,
 	}); !errors.Is(err, ErrUnknownProfile) {
@@ -82,43 +83,42 @@ func TestRouting_UnknownProfileFailsClosedOnSaveAndLoad(t *testing.T) {
 
 	// 3. Seeding an enabled rule with an unknown profile is refused.
 	if err := s.SeedRoutingRules(ctx, []RoutingRule{{
-		EventType:   "issues",
-		ProfileName: ProfileTriage,
+		EventType:   "deployment",
+		ProfileName: ProfilePlanning,
 		Enabled:     true,
 	}}); !errors.Is(err, ErrUnknownProfile) {
 		t.Fatalf("seed enabled unknown profile = %v, want ErrUnknownProfile", err)
 	}
 
-	// 4. Saving a disabled row for a not-yet-created profile succeeds
-	// (preparing for #1047's disabled issues -> triage row).
+	// 4. Saving a disabled row for a not-yet-created profile succeeds.
 	saved, err := s.UpsertRoutingRule(ctx, RoutingRule{
-		EventType:   "issues",
-		ProfileName: ProfileTriage,
+		EventType:   "deployment",
+		ProfileName: ProfilePlanning,
 		Enabled:     false,
 	})
 	if err != nil {
 		t.Fatalf("upsert disabled future profile: %v", err)
 	}
-	if saved.Enabled || saved.ProfileName != ProfileTriage {
+	if saved.Enabled || saved.ProfileName != ProfilePlanning {
 		t.Fatalf("saved disabled rule = %+v", saved)
 	}
 
 	// Loading and validating the disabled row succeeds.
-	got, err := s.ResolveRoutingRule(ctx, "acme", "issues")
+	got, err := s.ResolveRoutingRule(ctx, "acme", "deployment")
 	if err != nil {
 		t.Fatalf("resolve disabled rule: %v", err)
 	}
-	if got.Enabled || got.ProfileName != ProfileTriage {
+	if got.Enabled || got.ProfileName != ProfilePlanning {
 		t.Fatalf("resolved disabled rule = %+v", got)
 	}
 	if err := s.ValidateRoutingTable(ctx); err != nil {
 		t.Fatalf("validate table with disabled unknown profile: %v", err)
 	}
 
-	// 5. Enabling that row while triage still does not exist fails closed.
+	// 5. Enabling that row while planning still does not exist fails closed.
 	if _, err := s.UpsertRoutingRule(ctx, RoutingRule{
-		EventType:   "issues",
-		ProfileName: ProfileTriage,
+		EventType:   "deployment",
+		ProfileName: ProfilePlanning,
 		Enabled:     true,
 	}); !errors.Is(err, ErrUnknownProfile) {
 		t.Fatalf("enable unknown profile = %v, want ErrUnknownProfile", err)
@@ -238,14 +238,15 @@ func TestBOOP563_TenantRoutingBounds(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 
-	// Seed the platform-disabled issues -> triage row (matching main.go boot).
+	// Stage a platform-disabled rule (issues -> triage disabled by platform)
+	// to verify a tenant cannot enable a platform-disabled route.
 	if _, err := s.UpsertRoutingRule(ctx, RoutingRule{
 		TenantID:    "",
 		EventType:   "issues",
 		ProfileName: ProfileTriage,
 		Enabled:     false,
 	}); err != nil {
-		t.Fatalf("seed platform issues default: %v", err)
+		t.Fatalf("disable platform issues default: %v", err)
 	}
 
 	// Disabling pull_request with an empty ProfileName normalizes to the

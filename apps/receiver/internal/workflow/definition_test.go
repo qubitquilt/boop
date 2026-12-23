@@ -408,3 +408,37 @@ func TestBOOP535_TheReferenceDefinitionIsValid(t *testing.T) {
 		t.Errorf("the goal deliverable = %q, want review-posted", definition.GoalDeliverable)
 	}
 }
+
+// TestBOOP571_TheTriageDefinitionIsValid pins the receiver's reader
+// against workflows/triage.yaml so both Go and TypeScript agree on the
+// triage workflow's identity, profile, entry stage, deadline, goal, and
+// downstream planning dispatch.
+func TestBOOP571_TheTriageDefinitionIsValid(t *testing.T) {
+	path := filepath.Join("..", "..", "..", "..", "workflows", "triage.yaml")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read workflows/triage.yaml: %v", err)
+	}
+	definition, err := ReadDefinition(raw)
+	if err != nil {
+		t.Fatalf("ReadDefinition(triage.yaml): %v", err)
+	}
+	if definition.Workflow != "triage" {
+		t.Errorf("workflow = %q, want triage", definition.Workflow)
+	}
+	if definition.RunnerProfile != "triage" {
+		t.Errorf("runner_profile = %q, want triage", definition.RunnerProfile)
+	}
+	if definition.Entry != "issue-intake" {
+		t.Errorf("entry = %q, want issue-intake", definition.Entry)
+	}
+	if definition.Deadline.Minutes() != 10 {
+		t.Errorf("deadline = %s, want 10m", definition.Deadline)
+	}
+	if definition.GoalDeliverable != "triage-verdict" {
+		t.Errorf("goal deliverable = %q, want triage-verdict", definition.GoalDeliverable)
+	}
+	if len(definition.Dispatch) != 1 || definition.Dispatch[0].Workflow != "planning" || definition.Dispatch[0].Profile != "planning" {
+		t.Errorf("dispatch = %+v, want single planning entry", definition.Dispatch)
+	}
+}

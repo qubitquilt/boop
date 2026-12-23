@@ -813,6 +813,14 @@ func providerVolumeFor(hasProvider bool, jobName string) []corev1.Volume {
 // receiver does not know must not take the reviews down.
 func profileResources(class string) (corev1.ResourceList, corev1.ResourceList) {
 	switch class {
+	case store.ResourceClassLight:
+		return corev1.ResourceList{
+			corev1.ResourceCPU:    resourceMustParse("500m"),
+			corev1.ResourceMemory: resourceMustParse("1Gi"),
+		}, corev1.ResourceList{
+			corev1.ResourceCPU:    resourceMustParse("1"),
+			corev1.ResourceMemory: resourceMustParse("2Gi"),
+		}
 	case "large":
 		return corev1.ResourceList{
 			corev1.ResourceCPU:    resourceMustParse("1"),

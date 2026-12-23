@@ -1084,27 +1084,51 @@ Accepted, HMAC-verified, and recorded durably in `webhook_events` with
 issue subject coordinates (`subject_type = "issue"`,
 `subject_ref = "<number>"`, `pr_number = NULL`). The receiver consults
 `routing_rules` for `(tenant_id, "issues")`, whose platform default is
-`triage` with `enabled = false` until the triage profile exists. When
-disabled, the receiver upserts a tenant-scoped `tickets` row
-(`source = "github_issue"`, `external_id = "<owner>/<repo>#<number>"`,
-`state = "not_run"`, frozen `body` and SHA-256 `body_digest`) and acks
-`202` with status `routing_disabled` without enqueuing a workflow or
-writing a `prs` row. Redeliveries for the same issue update the existing
-ticket in place without creating duplicates or clearing existing goal
-adoptions.
+`triage` with `enabled = true` (migration v77, BOOP-571).
 
-## Tenant tickets (BOOP-560)
+- When enabled (default): the receiver upserts the tenant-scoped
+  `tickets` row (`source = "github_issue"`,
+  `external_id = "<owner>/<repo>#<number>"`, `state = "new"`, or
+  `"closed"` on `action = "closed"`, frozen `body` and SHA-256
+  `body_digest`) before triage starts. For `opened` and `reopened`
+  actions, it enqueues a durable `triage` workflow anchored to the
+  ticket (`anchor_type = "ticket"`, `anchor_ref = <ticket_id>`) via
+  `WorkflowDispatcher` and acks `202` with status `enqueued` (or
+  `accepted` when the durable dispatcher is not configured), without
+  writing a `prs` row. For `edited`, it updates the ticket record and
+  recomputes `body_digest` (preserving advanced states) and acks `202`
+  with status `ticket_updated` without re-triggering triage.
+- When disabled (for example via a tenant routing override): the
+  receiver upserts the ticket with `state = "not_run"` (or `"closed"`
+  on close) and acks `202` with status `routing_disabled` without
+  enqueuing a workflow.
+
+Redeliveries for the same issue update the existing ticket in place
+without creating duplicates or clearing existing goal adoptions.
+
+## Tenant tickets (BOOP-560) and triage verdicts (BOOP-571)
 
 Tickets are first-class, tenant-scoped work items stored in `tickets`
-with append-only adoption history in `ticket_adoptions` (migration v75).
-All three endpoints require session auth and `member` role on the tenant
-(cross-tenant or unknown ticket IDs return `404`):
+with append-only adoption history in `ticket_adoptions` (migration v75)
+and durable machine-readable triage verdicts in `ticket_triage_verdicts`
+(migration v77). The `triage` runner profile (seeded in migration v77)
+carries `contents: read`, `metadata: read`, and `issues: write`
+(`repository_scope = "repo"`, `job_deadline_seconds = 600`,
+`resource_class = "light"`, `enabled_tools = ["workflow:dispatch"]`).
 
-| Method | Path                                         | Purpose                                                                                   |
-| ------ | -------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `GET`  | `/api/tenants/{id}/tickets`                  | List tickets (`adopted`, `state`, `source`, `goal_id`, `cursor`, `limit`)                 |
-| `GET`  | `/api/tenants/{id}/tickets/{ticketId}`       | Read one ticket with its append-only `adoptions` history                                  |
-| `POST` | `/api/tenants/{id}/tickets/{ticketId}/adopt` | Atomically attach `goal_id` (and optional `theme_id`) and append a `ticket_adoptions` row |
+Tenant ticket endpoints require session auth and `member` role on the
+tenant (cross-tenant or unknown ticket IDs return `404`), and project
+the latest `triage_verdict` onto each returned `Ticket` (and onto
+`TenantTicketDetailResponse`). Runner triage-verdict endpoints require
+the per-Job `X-BOOP-Runner-Token`:
+
+| Method | Path                                         | Purpose                                                                                                                                   |
+| ------ | -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET`  | `/api/tenants/{id}/tickets`                  | List tickets (`adopted`, `state`, `source`, `goal_id`, `cursor`, `limit`), attaching the latest `triage_verdict` when present             |
+| `GET`  | `/api/tenants/{id}/tickets/{ticketId}`       | Read one ticket with its append-only `adoptions` history and latest `triage_verdict`                                                      |
+| `POST` | `/api/tenants/{id}/tickets/{ticketId}/adopt` | Atomically attach `goal_id` (and optional `theme_id`) and append a `ticket_adoptions` row                                                 |
+| `POST` | `/api/runs/{id}/triage-verdict`              | Record or idempotently update (`run_id`) a triage verdict (`outcome`: `triaged` \| `not_run` + `reason`) and transition the linked ticket |
+| `GET`  | `/api/runs/{id}/triage-verdict`              | Retrieve the triage verdict recorded for `run_id`                                                                                         |
 
 ## Link graph (BOOP-561)
 

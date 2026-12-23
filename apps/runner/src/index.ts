@@ -94,6 +94,7 @@ import {
 } from "./lib/dashboard.ts";
 import { buildRunStatsBody } from "./lib/run-stats.ts";
 import { runRetroMode } from "./lib/retro/run.ts";
+import { runTriageMode } from "./lib/triage.ts";
 import {
   createArtifactsRuntime,
   postRunnerArtifactsIfAny,
@@ -305,6 +306,32 @@ async function runMode(env: NodeJS.ProcessEnv, overrides: RunOverrides): Promise
       errlog: retroLog.errlog,
       cleanup: retroCleanup,
       fetchImpl: overrides.fetchImpl as never,
+    });
+    return {} as State;
+  }
+
+  // BOOP-571 (#1081): triage workflow mode. Selected when the Job runs
+  // under the `triage` profile or `triage` workflow name. Placed before
+  // PR review's loadConfig so issue-anchored triage Jobs do not require
+  // PR_NUMBER / PR_HEAD_SHA while leaving default PR review untouched.
+  if (
+    env.BOOP_PROFILE === "triage" ||
+    env.BOOP_RUNNER_PROFILE === "triage" ||
+    env.BOOP_WORKFLOW_NAME === "triage"
+  ) {
+    const triageLog = makeLogger(
+      {
+        prOwner: env.BOOP_REPO_OWNER || env.PR_OWNER || "",
+        prRepo: env.BOOP_REPO_NAME || env.PR_REPO || "",
+        prNumber: Number.parseInt(env.BOOP_ISSUE_NUMBER || "0", 10) || 0,
+        prHeadSha: "",
+      },
+      overrides.logWriter,
+    );
+    await runTriageMode(env, {
+      fetchImpl: overrides.fetchImpl,
+      log: triageLog.log,
+      errlog: triageLog.errlog,
     });
     return {} as State;
   }

@@ -2817,6 +2817,26 @@ workflow_halt code=retry_budget_exhausted stage=narrate spent=3 max=3 checkpoint
 `lib/workflow_definition.ts` are the two halves. The runner reports
 the halt; it does not decide what the receiver does next.
 
+### The triage workflow (`workflows/triage.yaml`, BOOP-571)
+
+When invoked under the `triage` profile (`BOOP_PROFILE=triage`,
+`BOOP_RUNNER_PROFILE=triage`, or `BOOP_WORKFLOW_NAME=triage`), the
+runner executes the four stages declared in `workflows/triage.yaml`
+(`apps/runner/src/lib/triage.ts`):
+
+1. `issue-intake` — freezes the ticket metadata, SHA-256 body digest,
+   and referenced repository file paths.
+2. `confirm-reproduction` — verifies whether the issue reproduces or is
+   confirmable against the repository.
+3. `classify-issue` — decides whether the issue is a bug and whether it
+   is actionable.
+4. `triage-verdict` — builds a machine-readable `TriageVerdict` with
+   `outcome` (`triaged` or `not_run`), `reproducible`, `is_bug`,
+   `is_actionable`, `reason`, and `evidence`, POSTs it to
+   `POST /api/runs/{id}/triage-verdict` via `postTriageVerdict`, and
+   dispatches downstream `planning` through `POST /api/runs/{id}/dispatch`
+   when actionable.
+
 ## Prompt construction (`buildBoopPrompt`)
 
 The runner uses the 35-sub-stage pipeline listed under

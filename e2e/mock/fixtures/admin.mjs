@@ -371,6 +371,19 @@ export const ADMIN_PROFILES = {
       job_deadline_seconds: 0,
       resource_class: "standard",
     },
+    {
+      name: "triage",
+      engine: "opencode",
+      token_permissions: {
+        contents: "read",
+        metadata: "read",
+        issues: "write",
+      },
+      repository_scope: "repo",
+      enabled_tools: ["workflow:dispatch"],
+      job_deadline_seconds: 600,
+      resource_class: "light",
+    },
   ],
 };
 
