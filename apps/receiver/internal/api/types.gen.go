@@ -147,6 +147,23 @@ const (
 	PersonaTierMinTeam       PersonaTierMin = "team"
 )
 
+// Defines values for PlanItemState.
+const (
+	PlanItemStateBlocked  PlanItemState = "blocked"
+	PlanItemStateDone     PlanItemState = "done"
+	PlanItemStateInFlight PlanItemState = "in_flight"
+	PlanItemStateInReview PlanItemState = "in_review"
+	PlanItemStatePlanned  PlanItemState = "planned"
+)
+
+// Defines values for PlanStatus.
+const (
+	PlanStatusCompleted  PlanStatus = "completed"
+	PlanStatusInFlight   PlanStatus = "in_flight"
+	PlanStatusReady      PlanStatus = "ready"
+	PlanStatusSuperseded PlanStatus = "superseded"
+)
+
 // Defines values for ProviderKind.
 const (
 	ProviderKindCustom     ProviderKind = "custom"
@@ -278,8 +295,8 @@ const (
 
 // Defines values for RunVerdictOutcome.
 const (
-	Met    RunVerdictOutcome = "met"
-	NotMet RunVerdictOutcome = "not_met"
+	RunVerdictOutcomeMet    RunVerdictOutcome = "met"
+	RunVerdictOutcomeNotMet RunVerdictOutcome = "not_met"
 )
 
 // Defines values for RunnerFindingKind.
@@ -486,11 +503,11 @@ const (
 
 // Defines values for TrackedPRReviewStatus.
 const (
-	Failed   TrackedPRReviewStatus = "failed"
-	InFlight TrackedPRReviewStatus = "in_flight"
-	None     TrackedPRReviewStatus = "none"
-	Reviewed TrackedPRReviewStatus = "reviewed"
-	Skipped  TrackedPRReviewStatus = "skipped"
+	TrackedPRReviewStatusFailed   TrackedPRReviewStatus = "failed"
+	TrackedPRReviewStatusInFlight TrackedPRReviewStatus = "in_flight"
+	TrackedPRReviewStatusNone     TrackedPRReviewStatus = "none"
+	TrackedPRReviewStatusReviewed TrackedPRReviewStatus = "reviewed"
+	TrackedPRReviewStatusSkipped  TrackedPRReviewStatus = "skipped"
 )
 
 // Defines values for TriageOutcome.
@@ -1586,11 +1603,75 @@ type Persona struct {
 // PersonaTierMin defines model for Persona.TierMin.
 type PersonaTierMin string
 
+// Plan A durable development plan stored against a run and linked to a goal,
+// carrying confirmed theme groups, ordered items, frozen input
+// coordinates, and any unconfirmed theme proposals (BOOP-572).
+type Plan struct {
+	CreatedAt         time.Time           `json:"created_at"`
+	GoalId            string              `json:"goal_id"`
+	Id                string              `json:"id"`
+	InputRepoRef      string              `json:"input_repo_ref"`
+	InputRepoSha      string              `json:"input_repo_sha"`
+	InputTicketDigest string              `json:"input_ticket_digest"`
+	Items             []PlanItem          `json:"items"`
+	ProposedThemes    []PlanProposedTheme `json:"proposed_themes"`
+	RunId             string              `json:"run_id"`
+
+	// Status Closed lifecycle state for a durable development plan (BOOP-572).
+	Status      PlanStatus       `json:"status"`
+	ThemeGroups []PlanThemeGroup `json:"theme_groups"`
+	UpdatedAt   time.Time        `json:"updated_at"`
+}
+
+// PlanItem One unit of work inside a durable development plan: its confirmed theme,
+// ticket, branch, pull request link, scope, definition of done, and state
+// (BOOP-572).
+type PlanItem struct {
+	Branch           string    `json:"branch"`
+	CreatedAt        time.Time `json:"created_at"`
+	DefinitionOfDone string    `json:"definition_of_done"`
+	Id               string    `json:"id"`
+	PlanId           string    `json:"plan_id"`
+	Position         int       `json:"position"`
+	PrNumber         int       `json:"pr_number"`
+	PrUrl            string    `json:"pr_url"`
+	Scope            string    `json:"scope"`
+
+	// State Closed lifecycle state for one plan item (BOOP-572).
+	State     PlanItemState `json:"state"`
+	ThemeId   string        `json:"theme_id"`
+	TicketId  string        `json:"ticket_id"`
+	Title     string        `json:"title"`
+	UpdatedAt time.Time     `json:"updated_at"`
+}
+
+// PlanItemState Closed lifecycle state for one plan item (BOOP-572).
+type PlanItemState string
+
 // PlanLimits defines model for PlanLimits.
 type PlanLimits struct {
 	MonthlyReviewLimit int    `json:"monthly_review_limit"`
 	PriorityClass      string `json:"priority_class"`
 	StorageQuotaGb     int    `json:"storage_quota_gb"`
+}
+
+// PlanProposedTheme A theme proposal surfaced by the planner that requires tenant
+// confirmation before it can group plan items (BOOP-572).
+type PlanProposedTheme struct {
+	Description *string `json:"description,omitempty"`
+	ThemeId     *string `json:"theme_id,omitempty"`
+	Title       string  `json:"title"`
+}
+
+// PlanStatus Closed lifecycle state for a durable development plan (BOOP-572).
+type PlanStatus string
+
+// PlanThemeGroup Plan items grouped under one confirmed tenant theme (BOOP-572).
+type PlanThemeGroup struct {
+	Description string     `json:"description"`
+	Items       []PlanItem `json:"items"`
+	ThemeId     string     `json:"theme_id"`
+	Title       string     `json:"title"`
 }
 
 // PlatformAdmin defines model for PlatformAdmin.
@@ -1636,6 +1717,35 @@ type ProviderProtocol string
 
 // ProviderSlot defines model for ProviderSlot.
 type ProviderSlot string
+
+// RecordPlanItemInput defines model for RecordPlanItemInput.
+type RecordPlanItemInput struct {
+	Branch           *string `json:"branch,omitempty"`
+	DefinitionOfDone string  `json:"definition_of_done"`
+	Id               *string `json:"id,omitempty"`
+	PrNumber         *int    `json:"pr_number,omitempty"`
+	PrUrl            *string `json:"pr_url,omitempty"`
+	Scope            string  `json:"scope"`
+
+	// State Closed lifecycle state for one plan item (BOOP-572).
+	State    *PlanItemState `json:"state,omitempty"`
+	ThemeId  string         `json:"theme_id"`
+	TicketId string         `json:"ticket_id"`
+	Title    string         `json:"title"`
+}
+
+// RecordPlanRequest defines model for RecordPlanRequest.
+type RecordPlanRequest struct {
+	GoalId            string                 `json:"goal_id"`
+	InputRepoRef      *string                `json:"input_repo_ref,omitempty"`
+	InputRepoSha      *string                `json:"input_repo_sha,omitempty"`
+	InputTicketDigest *string                `json:"input_ticket_digest,omitempty"`
+	Items             *[]RecordPlanItemInput `json:"items,omitempty"`
+	ProposedThemes    *[]PlanProposedTheme   `json:"proposed_themes,omitempty"`
+
+	// Status Closed lifecycle state for a durable development plan (BOOP-572).
+	Status *PlanStatus `json:"status,omitempty"`
+}
 
 // RecordTriageVerdictRequest Payload POSTed by the triage runner to record a durable triage verdict (BOOP-571).
 type RecordTriageVerdictRequest struct {
@@ -2508,6 +2618,12 @@ type TenantFinding struct {
 type TenantFindingsResponse struct {
 	Findings []TenantFinding `json:"findings"`
 	RunId    string          `json:"run_id"`
+}
+
+// TenantGoalPlanResponse Latest durable development plan for a goal. `plan` is `null` when the
+// goal has not been planned yet (BOOP-572).
+type TenantGoalPlanResponse struct {
+	Plan *Plan `json:"plan"`
 }
 
 // TenantGoalsResponse defines model for TenantGoalsResponse.
@@ -3752,6 +3868,9 @@ type RecordRunManifestJSONRequestBody = RunManifestRecord
 
 // RecordRunModelCallJSONRequestBody defines body for RecordRunModelCall for application/json ContentType.
 type RecordRunModelCallJSONRequestBody = RunModelCallRecord
+
+// RecordRunPlanJSONRequestBody defines body for RecordRunPlan for application/json ContentType.
+type RecordRunPlanJSONRequestBody = RecordPlanRequest
 
 // LegacyRerunRunJSONRequestBody defines body for LegacyRerunRun for application/json ContentType.
 type LegacyRerunRunJSONRequestBody = AdminRerunRequest

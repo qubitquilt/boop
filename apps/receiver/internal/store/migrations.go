@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 78
+const currentSchemaVersion = 79
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -1436,6 +1436,14 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 78: %w", err)
 		}
 		v = 78
+	}
+	// BOOP-572 (#1082): seed the planning runner profile and create plans
+	// and plan_items for durable theme-grouped development plans.
+	if v < 79 {
+		if err := applyBlock(ctx, db, 79, "migrateV79", migrateV79); err != nil {
+			return fmt.Errorf("migration 79: %w", err)
+		}
+		v = 79
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -4550,5 +4558,78 @@ func migrateV78(ctx context.Context, tx *sql.Tx) error {
 		UNIQUE (goal_id, dimension)
 	)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_goal_criteria_goal ON goal_criteria(goal_id, position ASC)`)
+	return m.migrationError()
+}
+
+// migrateV79 (BOOP-572, #1082) seeds the planning runner profile and
+// creates the plans and plan_items tables for durable development plans.
+//
+// The planning profile reads repository contents, metadata, and issues
+// (`contents: read`, `metadata: read`, `issues: read`); it does not write
+// code and cannot push. It carries its own 900s (15m) deadline, the
+// `light` resource class, and `workflow:dispatch` in enabled_tools so a
+// completed plan can hand off downstream.
+//
+// plans stores one durable development plan per run_id (idempotent on
+// runner retry) linked to a tenant and goal, plus frozen input digests
+// and any pending proposed_themes_json awaiting tenant confirmation.
+// plan_items stores the theme-grouped work items referencing confirmed
+// themes and tenant tickets. Both tables cascade cleanly on tenant
+// deletion.
+func migrateV79(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v79")
+	m.exec(`INSERT INTO profiles (
+			name, token_permissions, repository_scope, enabled_tools,
+			engine, job_deadline_seconds, resource_class
+		) VALUES (
+			'planning',
+			'{"contents":"read","metadata":"read","issues":"read"}',
+			'repo', '["workflow:dispatch"]'::jsonb, 'opencode', 900, 'light'
+		)
+		ON CONFLICT (name) DO NOTHING`)
+	m.createTable(`CREATE TABLE IF NOT EXISTS plans (
+		id                   TEXT PRIMARY KEY,
+		tenant_id            TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+		goal_id              TEXT NOT NULL REFERENCES goals(id) ON DELETE CASCADE,
+		run_id               TEXT NOT NULL,
+		status               TEXT NOT NULL DEFAULT 'ready'
+		                     CONSTRAINT plans_status_check
+		                     CHECK (status IN ('ready', 'in_flight', 'completed', 'superseded')),
+		input_ticket_digest  TEXT NOT NULL DEFAULT '',
+		input_repo_ref       TEXT NOT NULL DEFAULT '',
+		input_repo_sha       TEXT NOT NULL DEFAULT '',
+		proposed_themes_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+		created_at           TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		updated_at           TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		UNIQUE (run_id)
+	)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_plans_tenant_goal ON plans(tenant_id, goal_id, created_at DESC, id DESC)`)
+	m.createTable(`CREATE TABLE IF NOT EXISTS plan_items (
+		id                 TEXT PRIMARY KEY,
+		plan_id            TEXT NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
+		tenant_id          TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+		theme_id           TEXT NOT NULL REFERENCES themes(id) ON DELETE CASCADE,
+		ticket_id          TEXT NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+		title              TEXT NOT NULL
+		                   CONSTRAINT plan_items_title_check
+		                   CHECK (length(trim(title)) > 0),
+		branch             TEXT NOT NULL DEFAULT '',
+		pr_number          INTEGER NOT NULL DEFAULT 0,
+		pr_url             TEXT NOT NULL DEFAULT '',
+		scope              TEXT NOT NULL
+		                   CONSTRAINT plan_items_scope_check
+		                   CHECK (length(trim(scope)) > 0),
+		definition_of_done TEXT NOT NULL
+		                   CONSTRAINT plan_items_dod_check
+		                   CHECK (length(trim(definition_of_done)) > 0),
+		state              TEXT NOT NULL DEFAULT 'planned'
+		                   CONSTRAINT plan_items_state_check
+		                   CHECK (state IN ('planned', 'in_flight', 'in_review', 'done', 'blocked')),
+		position           INTEGER NOT NULL DEFAULT 0,
+		created_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		updated_at         TIMESTAMPTZ NOT NULL DEFAULT NOW()
+	)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_plan_items_plan_pos ON plan_items(plan_id, position ASC, id ASC)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_plan_items_tenant_ticket ON plan_items(tenant_id, ticket_id)`)
 	return m.migrationError()
 }

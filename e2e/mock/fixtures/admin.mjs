@@ -384,6 +384,19 @@ export const ADMIN_PROFILES = {
       job_deadline_seconds: 600,
       resource_class: "light",
     },
+    {
+      name: "planning",
+      engine: "opencode",
+      token_permissions: {
+        contents: "read",
+        metadata: "read",
+        issues: "read",
+      },
+      repository_scope: "repo",
+      enabled_tools: ["workflow:dispatch"],
+      job_deadline_seconds: 900,
+      resource_class: "light",
+    },
   ],
 };
 

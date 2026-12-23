@@ -169,6 +169,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/runs/{id}/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Retrieve the durable development plan recorded for a run. */
+        get: operations["getRunPlan"];
+        put?: never;
+        /**
+         * Record or idempotently update the durable development plan for a run.
+         * @description Authenticated with the per-Job runner token (`X-BOOP-Runner-Token`) and
+         *     restricted to runs executing under the `planning` or `coding-foreman`
+         *     profile. Refuses any plan item that omits a `theme_id` or references an
+         *     unconfirmed (`proposed` or `archived`) theme. Idempotent on `run_id`:
+         *     retrying the same run replaces the plan's items in place, transitions a
+         *     `draft` goal to `active`, and advances referenced tickets to `planned`.
+         */
+        post: operations["recordRunPlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/runs/{id}/dispatch": {
         parameters: {
             query?: never;
@@ -1066,6 +1092,27 @@ export interface paths {
          *     rewrites already-recorded review verdicts.
          */
         patch: operations["updateTenantGoal"];
+        trace?: never;
+    };
+    "/api/tenants/{id}/goals/{goalId}/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the latest durable development plan for a goal (BOOP-572; tenant
+         *     member). Returns `plan: null` when the goal has no plan yet, and 404
+         *     when the goal does not exist in the tenant.
+         */
+        get: operations["getTenantGoalPlan"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/tenants/{id}/repos": {
@@ -4531,6 +4578,104 @@ export interface components {
             goals: components["schemas"]["Goal"][];
         };
         /**
+         * @description Closed lifecycle state for a durable development plan (BOOP-572).
+         * @enum {string}
+         */
+        PlanStatus: "ready" | "in_flight" | "completed" | "superseded";
+        /**
+         * @description Closed lifecycle state for one plan item (BOOP-572).
+         * @enum {string}
+         */
+        PlanItemState: "planned" | "in_flight" | "in_review" | "done" | "blocked";
+        /**
+         * @description A theme proposal surfaced by the planner that requires tenant
+         *     confirmation before it can group plan items (BOOP-572).
+         */
+        PlanProposedTheme: {
+            theme_id?: string;
+            title: string;
+            description?: string;
+        };
+        /**
+         * @description One unit of work inside a durable development plan: its confirmed theme,
+         *     ticket, branch, pull request link, scope, definition of done, and state
+         *     (BOOP-572).
+         */
+        PlanItem: {
+            id: string;
+            plan_id: string;
+            theme_id: string;
+            ticket_id: string;
+            title: string;
+            branch: string;
+            pr_number: number;
+            pr_url: string;
+            scope: string;
+            definition_of_done: string;
+            state: components["schemas"]["PlanItemState"];
+            position: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        /** @description Plan items grouped under one confirmed tenant theme (BOOP-572). */
+        PlanThemeGroup: {
+            theme_id: string;
+            title: string;
+            description: string;
+            items: components["schemas"]["PlanItem"][];
+        };
+        /**
+         * @description A durable development plan stored against a run and linked to a goal,
+         *     carrying confirmed theme groups, ordered items, frozen input
+         *     coordinates, and any unconfirmed theme proposals (BOOP-572).
+         */
+        Plan: {
+            id: string;
+            goal_id: string;
+            run_id: string;
+            status: components["schemas"]["PlanStatus"];
+            input_ticket_digest: string;
+            input_repo_ref: string;
+            input_repo_sha: string;
+            theme_groups: components["schemas"]["PlanThemeGroup"][];
+            items: components["schemas"]["PlanItem"][];
+            proposed_themes: components["schemas"]["PlanProposedTheme"][];
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        RecordPlanItemInput: {
+            id?: string;
+            theme_id: string;
+            ticket_id: string;
+            title: string;
+            branch?: string;
+            pr_number?: number;
+            pr_url?: string;
+            scope: string;
+            definition_of_done: string;
+            state?: components["schemas"]["PlanItemState"];
+        };
+        RecordPlanRequest: {
+            goal_id: string;
+            status?: components["schemas"]["PlanStatus"];
+            input_ticket_digest?: string;
+            input_repo_ref?: string;
+            input_repo_sha?: string;
+            items?: components["schemas"]["RecordPlanItemInput"][];
+            proposed_themes?: components["schemas"]["PlanProposedTheme"][];
+        };
+        /**
+         * @description Latest durable development plan for a goal. `plan` is `null` when the
+         *     goal has not been planned yet (BOOP-572).
+         */
+        TenantGoalPlanResponse: {
+            plan?: components["schemas"]["Plan"];
+        };
+        /**
          * @description Platform-enforced criterion threshold bounds (BOOP-552, BOOP-563): inclusive range [0.5, 0.95], defaulting to 0.8 when omitted. The canonical calibration table lives in apps/runner/src/lib/decisions/policy.ts (CRITERION_THRESHOLD_FLOOR, CRITERION_THRESHOLD_CEILING, DEFAULT_CRITERION_THRESHOLD). Values that are non-finite or outside [0.5, 0.95] are rejected by the receiver store with store.ErrThresholdOutOfBounds naming the broken bound and range.
          * @default 0.8
          */
@@ -5298,6 +5443,132 @@ export interface operations {
                 content?: never;
             };
             /** @description Ticket not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Request body exceeds 64 KiB. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Store error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Data layer disabled. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getRunPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Stored development plan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Plan"];
+                };
+            };
+            /** @description Invalid job token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Plan not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Store error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Data layer disabled. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    recordRunPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecordPlanRequest"];
+            };
+        };
+        responses: {
+            /** @description Recorded development plan with confirmed theme groups. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Plan"];
+                };
+            };
+            /** @description Run not yet persisted. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadParam"];
+            /** @description Invalid job token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Run profile is not planning or coding-foreman. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Goal or ticket not found. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -7085,6 +7356,34 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             422: components["responses"]["ValidationFailed"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    getTenantGoalPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+                goalId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The goal's latest durable plan, or null when unplanned. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantGoalPlanResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             503: components["responses"]["DataLayerDisabled"];
         };
     };

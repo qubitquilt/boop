@@ -159,6 +159,24 @@ export async function postTriageVerdict(
   });
 }
 
+/**
+ * BOOP-572 (#1082): persist the durable development plan for a planning (or
+ * coding-foreman) run to POST /api/runs/{id}/plan.
+ */
+export async function postDevelopmentPlan(
+  plan: import("./planning.ts").DevelopmentPlanPayload,
+  ctx: Ctx,
+  deps: DashboardDeps,
+): Promise<boolean> {
+  if (!ctx.dashboardUrl || !ctx.dashboardToken || !ctx.jobName) return false;
+  if (!plan.goal_id) return false;
+  const url = runUrl(ctx, "plan");
+  const body = JSON.stringify(plan);
+  return postWithRetry(url, body, ctx.dashboardToken, deps, "plan", {
+    requiresCommittedWrite: true,
+  });
+}
+
 export async function postTelemetry(
   telemetry: Telemetry | null,
   ctx: Ctx,

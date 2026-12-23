@@ -159,6 +159,16 @@ func TestProfiles_AuthAndResponseShape(t *testing.T) {
 		if triage.JobDeadlineSeconds != 600 || triage.ResourceClass != store.ResourceClassLight {
 			t.Errorf("triage deadline/resource_class = %d/%q, want 600/light", triage.JobDeadlineSeconds, triage.ResourceClass)
 		}
+		planning, ok := byName[store.ProfilePlanning]
+		if !ok {
+			t.Fatalf("missing %q profile in %+v", store.ProfilePlanning, got.Profiles)
+		}
+		if planning.TokenPermissions["contents"] != "read" || planning.TokenPermissions["issues"] != "read" || planning.TokenPermissions["metadata"] != "read" {
+			t.Errorf("planning permissions = %v", planning.TokenPermissions)
+		}
+		if planning.JobDeadlineSeconds != 900 || planning.ResourceClass != store.ResourceClassLight {
+			t.Errorf("planning deadline/resource_class = %d/%q, want 900/light", planning.JobDeadlineSeconds, planning.ResourceClass)
+		}
 	})
 
 	t.Run("tenant endpoint gates membership and returns seeded profiles", func(t *testing.T) {

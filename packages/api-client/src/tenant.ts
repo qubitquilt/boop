@@ -79,6 +79,15 @@ export type Goal = components["schemas"]["Goal"];
 export type CreateGoalRequest = components["schemas"]["CreateGoalRequest"];
 export type UpdateGoalRequest = components["schemas"]["UpdateGoalRequest"];
 export type TenantGoalsResponse = components["schemas"]["TenantGoalsResponse"];
+export type PlanStatus = components["schemas"]["PlanStatus"];
+export type PlanItemState = components["schemas"]["PlanItemState"];
+export type PlanProposedTheme = components["schemas"]["PlanProposedTheme"];
+export type PlanItem = components["schemas"]["PlanItem"];
+export type PlanThemeGroup = components["schemas"]["PlanThemeGroup"];
+export type Plan = components["schemas"]["Plan"];
+export type RecordPlanItemInput = components["schemas"]["RecordPlanItemInput"];
+export type RecordPlanRequest = components["schemas"]["RecordPlanRequest"];
+export type TenantGoalPlanResponse = { plan: Plan | null };
 export type ListTenantTicketsParams = NonNullable<
   operations["listTenantTickets"]["parameters"]["query"]
 >;
@@ -453,6 +462,17 @@ export class TenantApiClient extends BoopApiClient {
       `/api/tenants/${encodeURIComponent(id)}/goals/${encodeURIComponent(goalId)}`,
       body,
     )) as Goal;
+  }
+
+  /** GET /api/tenants/{id}/goals/{goalId}/plan — latest durable development plan for a goal (BOOP-572). */
+  async getTenantGoalPlan(
+    id: string,
+    goalId: string,
+  ): Promise<TenantGoalPlanResponse> {
+    return (await this.dispatchJSON(
+      "GET",
+      `/api/tenants/${encodeURIComponent(id)}/goals/${encodeURIComponent(goalId)}/plan`,
+    )) as TenantGoalPlanResponse;
   }
 
   /** GET .../repos — rows and onboarding state. */

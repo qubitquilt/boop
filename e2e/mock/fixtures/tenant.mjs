@@ -236,6 +236,19 @@ export const TENANT_PROFILES = {
       job_deadline_seconds: 600,
       resource_class: "light",
     },
+    {
+      name: "planning",
+      engine: "opencode",
+      token_permissions: {
+        contents: "read",
+        metadata: "read",
+        issues: "read",
+      },
+      repository_scope: "repo",
+      enabled_tools: ["workflow:dispatch"],
+      job_deadline_seconds: 900,
+      resource_class: "light",
+    },
   ],
 };
 
@@ -418,6 +431,68 @@ export function initiativesForTenant(tenantId) {
 
 export function goalsForTenant(tenantId) {
   return TENANT_GOALS_BY_ID.get(tenantId) ?? [];
+}
+
+const TENANT_GOAL_PLANS = {
+  "acme:goal-sso": {
+    id: "plan-sso-1",
+    goal_id: "goal-sso",
+    run_id: "boop-planning-acme-boop-2222222222",
+    status: "ready",
+    input_ticket_digest: "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+    input_repo_ref: "main",
+    input_repo_sha: "27a1e98ecbdef568d6d5d5bfc7224ead213e86d3",
+    theme_groups: [
+      {
+        theme_id: "theme-auth",
+        title: "Authentication",
+        description: "Sessions and sign-in flows",
+        items: [
+          {
+            id: "plan-item-sso-1",
+            plan_id: "plan-sso-1",
+            theme_id: "theme-auth",
+            ticket_id: "tkt-lin-19",
+            title: "Add SSO callback validation",
+            branch: "boop/plan-tkt-lin-19-add-sso-callback",
+            pr_number: 0,
+            pr_url: "",
+            scope: "Reject callback requests with mismatched state parameters.",
+            definition_of_done: "Constant-time state check verified by unit tests.",
+            state: "planned",
+            position: 0,
+            created_at: "2026-12-20T09:20:00Z",
+            updated_at: "2026-12-20T09:20:00Z",
+          },
+        ],
+      },
+    ],
+    items: [
+      {
+        id: "plan-item-sso-1",
+        plan_id: "plan-sso-1",
+        theme_id: "theme-auth",
+        ticket_id: "tkt-lin-19",
+        title: "Add SSO callback validation",
+        branch: "boop/plan-tkt-lin-19-add-sso-callback",
+        pr_number: 0,
+        pr_url: "",
+        scope: "Reject callback requests with mismatched state parameters.",
+        definition_of_done: "Constant-time state check verified by unit tests.",
+        state: "planned",
+        position: 0,
+        created_at: "2026-12-20T09:20:00Z",
+        updated_at: "2026-12-20T09:20:00Z",
+      },
+    ],
+    proposed_themes: [],
+    created_at: "2026-12-20T09:20:00Z",
+    updated_at: "2026-12-20T09:20:00Z",
+  },
+};
+
+export function planForGoal(tenantId, goalId) {
+  return TENANT_GOAL_PLANS[`${tenantId}:${goalId}`] ?? null;
 }
 
 /**
