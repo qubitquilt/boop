@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   defaultValidateFindings,
   applyVerdicts,
+  stripRevisionAnnotation,
   VALIDATOR_FALLBACK_REASON,
   EXTERNAL_CLAIM_REASON_TEXT,
   EXTERNAL_CLAIM_REJECT_REASON,
@@ -1120,4 +1121,75 @@ test("a validator revision cannot lift the unverified cap back to Blocking", () 
     { id: "A", verdict: "revised", severity: "blocking", reason: "it is real" },
   ]);
   assert.equal(result.kept[0]!.severity, "follow-up");
+});
+
+// --- stripRevisionAnnotation: differential pin -------------------------
+//
+// The linear scan replaced the anchored regex below. The reference is
+// the old regex, kept here so a future divergence fails this test
+// instead of surviving on a comment.
+
+/** The pre-rewrite reference: the regex the linear scan replaced. */
+function stripRevisionAnnotationReference(body: string): string {
+  return body.replace(/\n*\(severity revised by challenge pass:[^\n]*\)[ \t]*$/, "");
+}
+
+/** A deterministic LCG (no Math.random) for the differential fuzz. */
+function lcg(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 0x1_0000_0000;
+  };
+}
+
+test("stripRevisionAnnotation is exactly the regex it replaced", () => {
+  const marker = "(severity revised by challenge pass:";
+  const curated = [
+    "",
+    "plain body",
+    `${marker} blocking → follow-up)`,
+    `${marker} blocking → follow-up)  \t `,
+    `prefix ${marker} blocking → follow-up) suffix`,
+    `body\n\n\n${marker} blocking → follow-up)`,
+    `body\r\n${marker} blocking → follow-up)`,
+    `body\n${marker} a → b)\n${marker} c → d)`,
+    `${marker} a → b`,
+    `${marker} a → b) tail`,
+    `${marker} a → b)\n`,
+    `${marker}${"x".repeat(10_000)})${" ".repeat(5_000)}`,
+    `${"\n".repeat(5_000)}${marker} a → b)`,
+    `body\n${marker} a → b)\r`,
+    `(${marker} a → b))`,
+  ];
+  for (const body of curated) {
+    assert.equal(
+      stripRevisionAnnotation(body),
+      stripRevisionAnnotationReference(body),
+      JSON.stringify(body.slice(0, 120)),
+    );
+  }
+  const random = lcg(0xbadc0de);
+  // The marker itself is a token in the alphabet: a 34-character literal
+  // rarely assembles by chance, and a fuzz that never matches proves
+  // nothing.
+  const alphabet = [
+    marker, ")", "(", "\n", "\n", " ", "\t", "\r", "a", "b", ":", "-", ">", "x",
+  ];
+  let matched = 0;
+  for (let i = 0; i < 2000; i++) {
+    const target = Math.floor(random() * 121);
+    let body = "";
+    while (body.length < target) {
+      body += alphabet[Math.floor(random() * alphabet.length)]!;
+    }
+    body = body.slice(0, 120);
+    if (stripRevisionAnnotation(body) !== body) matched += 1;
+    assert.equal(
+      stripRevisionAnnotation(body),
+      stripRevisionAnnotationReference(body),
+      JSON.stringify(body),
+    );
+  }
+  assert.ok(matched > 0, "the fuzz must exercise at least one stripping case");
 });

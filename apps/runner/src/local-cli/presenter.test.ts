@@ -101,7 +101,10 @@ test("a closed stderr cannot make the teardown fail", async () => {
   presenter.warn("the run log hit its cap");
   // The replay runs inside the teardown: a throwing write must not
   // replace the failure that put the run there.
-  await presenter.closeTui();
+  await assert.doesNotReject(
+    () => presenter.closeTui(),
+    "a throwing stderr write must not reject the teardown",
+  );
 });
 
 test("plain mode writes compact progress and no terminal control bytes", () => {

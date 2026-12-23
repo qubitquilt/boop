@@ -46,6 +46,7 @@ import {
   BUNDLE_INDEX,
   type BundleIndexEntry,
 } from "./bundle_index.gen.ts";
+import { compareCodeUnit } from "../strings.ts";
 
 // The panel ceiling for a runner with no tenant quota bound
 // (the local-review path, tests, pre-292 receivers). A
@@ -469,7 +470,9 @@ export const BUNDLES: Readonly<Record<string, BundleInfo>> = Object.assign(
 );
 
 // BUNDLE_NAMES: every bundle the catalog defines, sorted.
-export const BUNDLE_NAMES: readonly string[] = BUNDLE_INDEX.map((b) => b.name).sort();
+export const BUNDLE_NAMES: readonly string[] = BUNDLE_INDEX.map((b) => b.name).sort(
+  compareCodeUnit,
+);
 
 // bundlesForContractKind: the bundles that apply to one contract
 // kind, sorted by name. An unknown kind yields an empty list — the

@@ -13,6 +13,7 @@ import {
   buildConfigurationManifest,
   buildInputManifest,
   recordFreeze,
+  replaceAnglePlaceholders,
 } from "./freeze.ts";
 import { scopeSubStage } from "./workflow_context_stages.ts";
 import type { ArtifactsRuntime } from "./artifacts.ts";
@@ -330,4 +331,66 @@ test("scopeSubStage records the resolved scope at the freeze boundary (#1003)", 
   assert.equal(input.scope, "main...abc1234");
   assert.equal(run.diff_range, "main...abc1234");
   assert.deepEqual(run.changed_files, ["a.ts", "b.ts"]);
+});
+
+// --- replaceAnglePlaceholders: differential pin --------------------------
+//
+// The linear scan replaced `/<[^>]+>/g`. The reference below is the old
+// regex, kept here so a future divergence fails this test instead of
+// surviving on a comment.
+
+/** The pre-rewrite reference: the regex the linear scan replaced. */
+function replaceAnglePlaceholdersReference(text: string): string {
+  return text.replace(/<[^>]+>/g, ".+");
+}
+
+/** A deterministic LCG (no Math.random) for the differential fuzz. */
+function lcg(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 0x1_0000_0000;
+  };
+}
+
+test("replaceAnglePlaceholders is exactly the regex it replaced", () => {
+  const curated = [
+    "",
+    "<>",
+    "<",
+    "<a",
+    "<a>",
+    "<a<>b>",
+    "<<>>",
+    "<a>b",
+    "<<<>>>",
+    "<".repeat(1000),
+    "<>".repeat(500),
+    "x<y>z<w>",
+    "<a><b>",
+    "><",
+    "<>x<>",
+  ];
+  for (const text of curated) {
+    assert.equal(
+      replaceAnglePlaceholders(text),
+      replaceAnglePlaceholdersReference(text),
+      JSON.stringify(text),
+    );
+  }
+  const random = lcg(0x5eed);
+  const alphabet = ["<", ">", "a", "b", "=", "\n", " ", ".", "+"];
+  for (let i = 0; i < 2000; i++) {
+    const target = Math.floor(random() * 121);
+    let text = "";
+    while (text.length < target) {
+      text += alphabet[Math.floor(random() * alphabet.length)]!;
+    }
+    text = text.slice(0, 120);
+    assert.equal(
+      replaceAnglePlaceholders(text),
+      replaceAnglePlaceholdersReference(text),
+      JSON.stringify(text),
+    );
+  }
 });

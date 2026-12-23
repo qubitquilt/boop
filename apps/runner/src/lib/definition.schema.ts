@@ -158,7 +158,7 @@ function durationNs(value: string): number | null {
   if (rest === "") return null;
   let total = 0;
   while (rest !== "") {
-    const match = /^([0-9]*\.?[0-9]*)([a-zµμ]+)/.exec(rest);
+    const match = /^([0-9]*(?:\.[0-9]*)?)([a-zµμ]+)/.exec(rest);
     if (!match) return null;
     const [, number, unit] = match;
     if (number === undefined || number === "" || number === ".") return null;

@@ -18,6 +18,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { canonicalJson } from "../src/lib/canonical.ts";
+import { compareCodeUnit } from "../src/lib/strings.ts";
 import { parseReviewOutput } from "../src/lib/openrouter/parser.ts";
 import { openReplayRuntime } from "../src/lib/replay.ts";
 
@@ -77,7 +78,7 @@ function firstDifference(expected: unknown, actual: unknown, prefix = ""): strin
       ...Object.keys(expected as Record<string, unknown>),
       ...Object.keys(actual as Record<string, unknown>),
     ]);
-    for (const key of [...keys].sort()) {
+    for (const key of [...keys].sort(compareCodeUnit)) {
       const diff = firstDifference(
         (expected as Record<string, unknown>)[key],
         (actual as Record<string, unknown>)[key],

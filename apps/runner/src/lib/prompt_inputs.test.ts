@@ -278,9 +278,12 @@ function stageBody(stage: Stage, kind: "run" | "gate"): string {
 }
 
 const freezeIndex = REVIEW_SUB_STAGES.findIndex((s) => s.id === FREEZE_STAGE_ID);
-assert.notEqual(freezeIndex, -1, `${FREEZE_STAGE_ID} is not in REVIEW_SUB_STAGES`);
 const sniffIndex = STAGES.findIndex((s) => s.id === "sniff");
-assert.notEqual(sniffIndex, -1, "sniff is not in STAGES");
+
+it("the freeze and sniff stages are in their stage lists", () => {
+  assert.notEqual(freezeIndex, -1, `${FREEZE_STAGE_ID} is not in REVIEW_SUB_STAGES`);
+  assert.notEqual(sniffIndex, -1, "sniff is not in STAGES");
+});
 
 const POST_FREEZE_SUB_STAGES = REVIEW_SUB_STAGES.slice(freezeIndex + 1);
 const POST_FREEZE_MACRO_STAGES = STAGES.slice(sniffIndex + 1);

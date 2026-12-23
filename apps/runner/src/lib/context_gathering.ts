@@ -5,6 +5,7 @@
 
 import { createHash } from "node:crypto";
 import { canonicalJson } from "./canonical.ts";
+import { compareCodeUnit } from "./strings.ts";
 import type { Ctx, Deps, State } from "../types.ts";
 
 /** A parsed GitHub issue reference extracted from a PR description or title. */
@@ -124,7 +125,7 @@ export function freezeLinkedIssue(issue: FrozenLinkedIssue): {
     title: issue.title,
     body: issue.body,
     state: issue.state,
-    labels: [...issue.labels].sort(),
+    labels: [...issue.labels].sort(compareCodeUnit),
   };
   const canonical = canonicalJson(payload);
   const encoded = TEXT.encode(canonical);
@@ -143,7 +144,7 @@ function normalizeLabels(raw: unknown): string[] {
       if (name !== "") out.push(name);
     }
   }
-  return out.sort();
+  return out.sort(compareCodeUnit);
 }
 
 function isBoopComment(body: string): boolean {

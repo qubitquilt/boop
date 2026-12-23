@@ -20,9 +20,11 @@ import {
   rangesForCard,
   resolveChangedPath,
   runContractSurvey,
+  surveyBodies,
 } from "./contract_survey.ts";
 import { surveySubStage } from "./workflow_context_stages.ts";
 import { CONTRACT_KINDS } from "./experts/bundle_index.gen.ts";
+import { stripJsonFence } from "./json_shape.ts";
 import type { Ctx, Deps, State } from "../types.ts";
 import { buildChangedPathIndex } from "./walkthrough_verify.ts";
 
@@ -620,4 +622,78 @@ test("the stage is fail-open: a survey that throws leaves an empty card set", as
     state,
   );
   assert.deepEqual(state.contractCards, []);
+});
+
+// --- surveyBodies: differential pin -------------------------------------
+//
+// The fence regex lost its info-string prefix. The reference below is
+// the old regex (and the old fallback), kept here so a future
+// divergence fails this test instead of surviving on a comment.
+
+/** The pre-rewrite reference: the old fence loop and its fallback. */
+function surveyBodiesReference(text: string): string[] {
+  const out: string[] = [];
+  const fence = /```[a-z]*\s*([\s\S]*?)```/gi;
+  let match: RegExpExecArray | null;
+  while ((match = fence.exec(text)) !== null) {
+    const body = (match[1] ?? "").trim();
+    if (body) out.push(body);
+  }
+  if (out.length === 0) {
+    const stripped = stripJsonFence(text).trim();
+    if (stripped) out.push(stripped);
+  }
+  return out;
+}
+
+/** A deterministic LCG (no Math.random) for the differential fuzz. */
+function lcg(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 0x1_0000_0000;
+  };
+}
+
+test("surveyBodies is exactly the regex loop it replaced", () => {
+  const curated = [
+    "",
+    "no fence here",
+    "``````",
+    "```json\n{\"contracts\":[]}\n```",
+    "```JSON\n{\"contracts\":[]}\n```",
+    "```json extra\nbody```",
+    "```json\nunclosed",
+    "```\none```\ntext\n```\ntwo\n```",
+    "```\n" + "x".repeat(100_000) + "\n```",
+    "```json\n" + "x".repeat(2000),
+    "```a```b```",
+    "``` ```",
+    "```\n```",
+  ];
+  for (const text of curated) {
+    assert.deepEqual(
+      surveyBodies(text),
+      surveyBodiesReference(text),
+      JSON.stringify(text.slice(0, 120)),
+    );
+  }
+  const random = lcg(0xf00d);
+  // Fence tokens are repeated so the fuzz actually produces fences.
+  const alphabet = [
+    "`", "`", "`", "```", "```", "j", "s", "o", "n", "J", "x",
+    "\n", " ", "\t", "{", "}", "[", "]", "1", "a",
+  ];
+  let fenced = 0;
+  for (let i = 0; i < 2000; i++) {
+    const target = Math.floor(random() * 121);
+    let text = "";
+    while (text.length < target) {
+      text += alphabet[Math.floor(random() * alphabet.length)]!;
+    }
+    text = text.slice(0, 120);
+    if (text.includes("```")) fenced += 1;
+    assert.deepEqual(surveyBodies(text), surveyBodiesReference(text), JSON.stringify(text));
+  }
+  assert.ok(fenced > 0, "the fuzz must exercise the fence path");
 });

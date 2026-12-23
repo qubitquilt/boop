@@ -9,6 +9,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  barePathMatches,
   extractReferenceCandidates,
   verifyContractCards,
   verifyWalkthroughReferences,
@@ -363,4 +364,88 @@ test("the card guard rejects a traversal-shaped reference before any read", asyn
   );
   assert.equal(out.cards.length, 0);
   assert.equal(statCalls, 0);
+});
+
+// --- barePathMatches: differential pin ----------------------------------
+//
+// The sticky scanner replaced the global exec loop below. The
+// reference is the old loop with the regex source copied here on
+// purpose, so a future divergence fails this test instead of
+// surviving on a comment.
+
+/** The pre-rewrite reference: BARE_PATH_RE run as a global loop. */
+const BARE_PATH_RE_REFERENCE = /(?<![\w./])[\w.@+-]+(?:\/[\w.@+-]+)+\.[A-Za-z0-9]+\b/g;
+
+function barePathMatchesReference(text: string): Array<[string, number]> {
+  BARE_PATH_RE_REFERENCE.lastIndex = 0;
+  const out: Array<[string, number]> = [];
+  let match: RegExpExecArray | null;
+  while ((match = BARE_PATH_RE_REFERENCE.exec(text)) !== null) {
+    out.push([match[0], match.index]);
+  }
+  return out;
+}
+
+function barePathMatchesAsPairs(text: string): Array<[string, number]> {
+  return [...barePathMatches(text)].map((match) => [match[0], match.index]);
+}
+
+/** A deterministic LCG (no Math.random) for the differential fuzz. */
+function lcg(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 0x1_0000_0000;
+  };
+}
+
+test("barePathMatches is exactly the global regex loop it replaced", () => {
+  const curated = [
+    "",
+    "src/lib/a.ts",
+    "`src/lib/a.ts`",
+    "see apps/runner/src/index.ts.",
+    "@@@/a/b.ts",
+    "+".repeat(500) + "a/b.ts",
+    "-".repeat(500),
+    "x.a/b.ts",
+    "a/b.tsx",
+    "a/b.ts:12",
+    "a/b.ts and c/d.md",
+    "x/y.",
+    "a/b/c/d/e.f",
+    "./a/b.ts",
+    "a//b.ts",
+  ];
+  for (const text of curated) {
+    assert.deepEqual(
+      barePathMatchesAsPairs(text),
+      barePathMatchesReference(text),
+      JSON.stringify(text.slice(0, 120)),
+    );
+  }
+  const random = lcg(0x51ee7);
+  // Pattern-relevant fragments repeat so the fuzz produces matches and
+  // near-misses rather than only noise.
+  const alphabet = [
+    "a", "b", "c", "t", "s", "1", "2",
+    "/", "/", ".", ".", "@", "+", "-", "_",
+    "`", " ", ":", "\n", "\t", "<", ">", "=", "(", ")", "ts", "md",
+  ];
+  let matched = 0;
+  for (let i = 0; i < 2000; i++) {
+    const target = Math.floor(random() * 121);
+    let text = "";
+    while (text.length < target) {
+      text += alphabet[Math.floor(random() * alphabet.length)]!;
+    }
+    text = text.slice(0, 120);
+    if (barePathMatchesReference(text).length > 0) matched += 1;
+    assert.deepEqual(
+      barePathMatchesAsPairs(text),
+      barePathMatchesReference(text),
+      JSON.stringify(text),
+    );
+  }
+  assert.ok(matched > 0, "the fuzz must exercise at least one match");
 });

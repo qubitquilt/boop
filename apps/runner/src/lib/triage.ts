@@ -589,7 +589,7 @@ export async function runTriageMode(
 ): Promise<TriageWorkflowResult> {
   const input = loadTriageInputFromEnv(env);
   const ctx = {
-    dashboardUrl: (env.BOOP_DASHBOARD_URL || "").replace(/\/+$/, ""),
+    dashboardUrl: (env.BOOP_DASHBOARD_URL || "").replace(/(?<!\/)\/+$/, ""),
     dashboardToken: env.BOOP_DASHBOARD_TOKEN || "",
     jobName: env.BOOP_JOB_NAME || "",
   };

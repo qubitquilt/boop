@@ -64,7 +64,9 @@ if (import.meta.main) {
   const config = process.argv[2]
     ? path.resolve(process.argv[2])
     : path.join(fileURLToPath(new URL("..", import.meta.url)), "tsconfig.scripts.json");
-  const proc = spawnSync("bun", ["x", "tsc", "-p", config, "--pretty", "false"], {
+  // Spawn this script's own runtime (an absolute path) rather than
+  // resolving "bun" through the ambient PATH.
+  const proc = spawnSync(process.execPath, ["x", "tsc", "-p", config, "--pretty", "false"], {
     cwd: path.dirname(config),
     encoding: "utf8",
     timeout: 120_000,

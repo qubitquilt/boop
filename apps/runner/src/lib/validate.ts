@@ -70,9 +70,24 @@ import type {
 // The revision note applyVerdicts appends to a revised finding's
 // body. Stripped before re-appending so a finding that passes
 // through two meta-review passes does not accumulate notes.
-const REVISION_ANNOTATION = /\n*\(severity revised by challenge pass:[^\n]*\)[ \t]*$/;
-function stripRevisionAnnotation(body: string): string {
-  return body.replace(REVISION_ANNOTATION, "");
+// Exported for unit tests.
+export function stripRevisionAnnotation(body: string): string {
+  // The linear equivalent of
+  // `/\n*\(severity revised by challenge pass:[^\n]*\)[ \t]*$/`. The
+  // note can only end the input, so the closing `)` is the last one on
+  // the final line with nothing but spaces after it, and the leftmost
+  // `(` of the marker is the one the regex would match; no character is
+  // ever re-read.
+  const marker = "(severity revised by challenge pass:";
+  const lineStart = body.lastIndexOf("\n") + 1;
+  const open = body.indexOf(marker, lineStart);
+  if (open < 0) return body;
+  let end = body.length;
+  while (end > open && (body[end - 1] === " " || body[end - 1] === "\t")) end--;
+  if (end <= open || body[end - 1] !== ")") return body;
+  let start = open;
+  while (start > 0 && body[start - 1] === "\n") start--;
+  return body.slice(0, start);
 }
 
 export const VALIDATE_MAX_FINDINGS = 40;

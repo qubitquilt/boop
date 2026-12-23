@@ -38,6 +38,7 @@
 import type { Ctx, Deps, ExecFileLike, FsLike, LogFn, OctokitLike } from "../types.ts";
 import { assertSafeRef, assertSafeSha, reviewRange } from "./security.ts";
 import { gitEnvNoPrompt } from "./git.ts";
+import { compareCodeUnit } from "./strings.ts";
 import type { StackRung } from "./stack_plan.ts";
 
 /**
@@ -1013,7 +1014,7 @@ async function resolveStackScope(
     }
 
     const cumulativeRange = `${stackBaseCommit}...${headSha}`;
-    const ancestorFiles = [...ancestorFileSet].sort();
+    const ancestorFiles = [...ancestorFileSet].sort(compareCodeUnit);
     deps.log?.("scope", "stack scope verified", {
       members: members.map((m) => m.prNumber),
       baseCommit: stackBaseCommit.slice(0, 12),

@@ -134,7 +134,10 @@ export type PolisherRewrite = {
 
 // The rewrite block marker. The surface name is whatever the violation
 // list named it, so the model copies it instead of inventing one.
-const REWRITE_MARKER = /^===\s*REWRITE\s+(.+?)\s*===$/;
+// `\s` (not `\s+`) before the capture: one whitespace char plus the
+// greedy rest is the same language, and the capture is trimmed below, so
+// no two quantifiers can split the same run of spaces and backtrack.
+const REWRITE_MARKER = /^===\s*REWRITE\s(.+)===$/;
 const END_MARKER = /^===\s*END\s*===$/;
 
 /**
@@ -164,7 +167,7 @@ export function parsePolisherRewrites(text: string): PolisherRewrite[] | null {
     // pasted into the surface it rewrote.
     const text = current.lines
       .join("\n")
-      .replace(/\s*===\s*END\s*===\s*$/, "")
+      .replace(/(?<!\s)\s*===\s*END\s*===\s*$/, "")
       .trim();
     rewrites.push({ surface: current.surface, text });
     current = null;

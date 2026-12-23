@@ -48,6 +48,38 @@ const FILE_EXT_RE = new RegExp(
 const BARE_PATH_RE = /(?<![\w./])[\w.@+-]+(?:\/[\w.@+-]+)+\.[A-Za-z0-9]+\b/g;
 const BACKTICK_RE = /`([^`\n]+)`/g;
 
+// BARE_PATH_AT applies BARE_PATH_RE at one position (sticky). The global
+// form retried the pattern from every position of a token run, which is
+// quadratic on a long run of `@`/`+`/`-` (characters the start
+// lookbehind lets through). A failed attempt at a position the
+// lookbehind accepts means every later position of that run fails too
+// (the token class is suffix-closed before the slash-delimited
+// repetitions), so the scan skips the run; a position the lookbehind
+// rejects costs one O(1) attempt.
+const BARE_PATH_AT = new RegExp(BARE_PATH_RE.source, "y");
+const BARE_TOKEN_CHAR = /[\w.@+-]/;
+const BARE_START_BLOCKER = /[\w./]/;
+
+// Exported for unit tests.
+export function* barePathMatches(text: string): Generator<RegExpExecArray> {
+  let cursor = 0;
+  while (cursor < text.length) {
+    BARE_PATH_AT.lastIndex = cursor;
+    const match = BARE_PATH_AT.exec(text);
+    if (match) {
+      yield match;
+      cursor = BARE_PATH_AT.lastIndex;
+      continue;
+    }
+    const before = cursor > 0 ? text[cursor - 1]! : "";
+    if (BARE_TOKEN_CHAR.test(text[cursor]!) && !BARE_START_BLOCKER.test(before)) {
+      while (cursor < text.length && BARE_TOKEN_CHAR.test(text[cursor]!)) cursor += 1;
+    } else {
+      cursor += 1;
+    }
+  }
+}
+
 /**
  * extractReferenceCandidates returns the likely file paths in a
  * walkthrough, in first-seen order and deduplicated.
@@ -79,7 +111,7 @@ export function extractReferenceCandidates(text: string): string[] {
       add(token, true);
     }
   }
-  for (const match of text.matchAll(BARE_PATH_RE)) {
+  for (const match of barePathMatches(text)) {
     add(match[0]);
   }
   return found;

@@ -853,8 +853,9 @@ function spliceOutRange(line: string, start: number, end: number): string {
 
   // If the stripped token sat inside `(foo, <husk>)` or `(<husk>, bar)`,
   // drop the comma separating it from its sibling inside the parens.
-  if (/[ \t]*,[ \t]*$/.test(before) && /^[ \t]*[.,;:)]/.test(after)) {
-    before = before.replace(/[ \t]*,[ \t]*$/, "");
+  // The lookbehinds keep each trailing-space run to a single attempt.
+  if (/(?<![ \t])[ \t]*,[ \t]*$/.test(before) && /^[ \t]*[.,;:)]/.test(after)) {
+    before = before.replace(/(?<![ \t])[ \t]*,[ \t]*$/, "");
   } else if (/\([ \t]*$/.test(before) && /^[ \t]*[,;][ \t]*/.test(after)) {
     after = after.replace(/^[ \t]*[,;][ \t]*/, "");
   }
@@ -870,7 +871,7 @@ function spliceOutRange(line: string, start: number, end: number): string {
   // dangling separators that only introduced the stripped token.
   if (after === "") {
     before = stripTrailingChars(before, " \t");
-    before = before.replace(/[ \t]*[—–,:;][ \t]*$/, "");
+    before = before.replace(/(?<![ \t])[ \t]*[—–,:;][ \t]*$/, "");
     return before;
   }
 
