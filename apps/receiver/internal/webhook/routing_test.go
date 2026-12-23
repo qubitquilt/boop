@@ -20,14 +20,17 @@ import (
 )
 
 // TestRouting_EventSwitchAndDefaultsAgree is the bidirectional drift
-// test required by BOOP-562 (#1072).
+// test required by BOOP-562 (#1072) and extended for issues by
+// BOOP-537 (#1047).
 //
 // It parses dispatchWebhookEvent in handler.go directly from the Go
 // AST, resolves every handled case label back to its string constant
 // in events.go, and proves four invariants in both directions:
 //  1. dispatchWebhookEvent's switch cases == webhookEventTypes.
 //  2. webhookEventTypes == defaultEventRouting keys.
-//  3. DefaultRoutingRules() == the rows seeded by migration v73.
+//  3. DefaultRoutingRules() seeds cleanly into Postgres (matching
+//     cmd/receiver/main.go's boot seed) and round-trips identically
+//     from routing_rules.
 //  4. Every enabled default routing rule names an existing profile
 //     in the migrated profiles table.
 func TestRouting_EventSwitchAndDefaultsAgree(t *testing.T) {
@@ -63,7 +66,7 @@ func TestRouting_EventSwitchAndDefaultsAgree(t *testing.T) {
 		}
 	}
 
-	// 3. DefaultRoutingRules() <-> migrated routing_rules table in Postgres.
+	// 3. DefaultRoutingRules() <-> seeded routing_rules table in Postgres.
 	st := storetest.Open(t)
 	ctx := context.Background()
 
@@ -84,9 +87,29 @@ func TestRouting_EventSwitchAndDefaultsAgree(t *testing.T) {
 		}
 	}
 
+	// Verify the issues -> triage disabled default is present.
+	issuesRule, ok := defaultByEvent[eventIssues]
+	if !ok {
+		t.Fatalf("DefaultRoutingRules missing %q", eventIssues)
+	}
+	if issuesRule.ProfileName != store.ProfileTriage || issuesRule.Enabled {
+		t.Errorf("DefaultRoutingRules[%q] = (%q, enabled=%v), want (%q, enabled=false)",
+			eventIssues, issuesRule.ProfileName, issuesRule.Enabled, store.ProfileTriage)
+	}
+
+	// Seed DefaultRoutingRules() idempotently (matching main.go's boot
+	// sequence) so rules added after migration v73 (like issues -> triage)
+	// land without mutating the landed migration.
+	if err := st.SeedRoutingRules(ctx, defaults); err != nil {
+		t.Fatalf("seed default routing rules: %v", err)
+	}
+	if err := st.ValidateRoutingTable(ctx); err != nil {
+		t.Fatalf("validate seeded routing table: %v", err)
+	}
+
 	dbRules, err := st.ListRoutingRules(ctx, "")
 	if err != nil {
-		t.Fatalf("list migrated routing rules: %v", err)
+		t.Fatalf("list seeded routing rules: %v", err)
 	}
 	dbByEvent := map[string]store.RoutingRule{}
 	for _, r := range dbRules {
@@ -95,17 +118,17 @@ func TestRouting_EventSwitchAndDefaultsAgree(t *testing.T) {
 	for ev, want := range defaultByEvent {
 		got, ok := dbByEvent[ev]
 		if !ok {
-			t.Errorf("DefaultRoutingRules has %q, but migration v73 did not seed it", ev)
+			t.Errorf("DefaultRoutingRules has %q, but routing_rules does not contain it after seed", ev)
 			continue
 		}
 		if got.ProfileName != want.ProfileName || got.Enabled != want.Enabled {
-			t.Errorf("migrated rule for %q = (%q, enabled=%v), want (%q, enabled=%v)",
+			t.Errorf("seeded rule for %q = (%q, enabled=%v), want (%q, enabled=%v)",
 				ev, got.ProfileName, got.Enabled, want.ProfileName, want.Enabled)
 		}
 	}
 	for ev := range dbByEvent {
 		if _, ok := defaultByEvent[ev]; !ok {
-			t.Errorf("migration v73 seeded %q, which is not in DefaultRoutingRules()", ev)
+			t.Errorf("routing_rules has %q, which is not in DefaultRoutingRules()", ev)
 		}
 	}
 

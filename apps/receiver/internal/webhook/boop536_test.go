@@ -63,7 +63,7 @@ func TestBOOP536_TheVocabularyAndTheSubjectRulesAgree(t *testing.T) {
 	// dispatch does not handle is a drift.
 	for _, event := range webhookEventTypes {
 		switch event {
-		case eventPullRequest, eventIssueComment, eventInstallation, eventInstallationRepositories:
+		case eventPullRequest, eventIssueComment, eventIssues, eventInstallation, eventInstallationRepositories:
 		default:
 			t.Errorf("the vocabulary names %q, which the dispatch does not handle", event)
 		}
@@ -109,6 +109,18 @@ func TestBOOP536_TheSubjectIsReadFromThePayload(t *testing.T) {
 	}
 	if comment.CommentParent != "99" {
 		t.Errorf("the comment's parent = %q, want 99", comment.CommentParent)
+	}
+
+	issueBody := `{"action":"opened","issue":{"number":123,"title":"Bug report","state":"open"},"repository":{"name":"boop","owner":{"login":"acme"}},"sender":{"login":"carol"}}`
+	issue := eventSubjectFor(eventIssues, []byte(issueBody))
+	if issue.Type != "issue" {
+		t.Errorf("the subject type = %q, want issue", issue.Type)
+	}
+	if issue.Ref != "123" {
+		t.Errorf("the subject ref = %q, want 123", issue.Ref)
+	}
+	if issue.PRNumber != nil {
+		t.Errorf("the issue PRNumber = %v, want nil", issue.PRNumber)
 	}
 
 	// An event type with no rule has no subject. It is not an

@@ -15,6 +15,7 @@ package webhook
 
 import (
 	"context"
+	"errors"
 
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
@@ -32,10 +33,13 @@ type routingSpec struct {
 // App-management events (installation, installation_repositories) are
 // handled directly inside the receiver rather than dispatched to a
 // runner Job, so their routing rules are disabled with an empty
-// profile name.
+// profile name. The issues event routes to the triage profile with
+// enabled = false until the triage runner profile exists (BOOP-537,
+// #1047).
 var defaultEventRouting = map[string]routingSpec{
 	eventPullRequest:              {ProfileName: store.ProfileReview, Enabled: true},
 	eventIssueComment:             {ProfileName: store.ProfileReview, Enabled: true},
+	eventIssues:                   {ProfileName: store.ProfileTriage, Enabled: false},
 	eventInstallation:             {ProfileName: "", Enabled: false},
 	eventInstallationRepositories: {ProfileName: "", Enabled: false},
 }
@@ -82,6 +86,22 @@ func (h *Handler) resolveRoutingProfile(ctx context.Context, tenantID, eventType
 	}
 	rule, err := h.store.ResolveRoutingRule(ctx, tenantID, eventType)
 	if err != nil {
+		// Fall back to defaultEventRouting when a newly-added default
+		// rule has not been seeded into routing_rules yet (e.g. a test
+		// database migrated without calling SeedRoutingRules). Unknown
+		// events still return ErrUnknownRoutingRule, and store outages
+		// still fail closed.
+		if errors.Is(err, store.ErrUnknownRoutingRule) {
+			if spec, ok := defaultEventRouting[eventType]; ok {
+				if !spec.Enabled {
+					return "", false, nil
+				}
+				if _, perr := h.store.GetProfile(ctx, spec.ProfileName); perr != nil {
+					return "", false, perr
+				}
+				return spec.ProfileName, true, nil
+			}
+		}
 		return "", false, err
 	}
 	if !rule.Enabled {

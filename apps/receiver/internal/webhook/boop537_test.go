@@ -1,0 +1,327 @@
+package webhook
+
+// BOOP-537 (#1047): GitHub `issues` webhook ingress.
+//
+// Proves that X-GitHub-Event: issues deliveries are:
+//   - HMAC-verified (bad signatures 401 without recording);
+//   - recorded durably in webhook_events with issue subject
+//     coordinates (subject_type="issue", subject_ref="<number>",
+//     pr_number=nil);
+//   - routed through routing_rules to the disabled issues -> triage
+//     default rule, acked 202 with status "routing_disabled", without
+//     enqueuing a workflow, creating a K8s Job, or writing a prs row;
+//   - failed closed (500) if an enabled rule points at a missing
+//     profile.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"k8s.io/client-go/kubernetes/fake"
+
+	"github.com/michaelruelas/boop-receiver/internal/store"
+	"github.com/michaelruelas/boop-receiver/internal/store/storetest"
+)
+
+func issuesBody(t *testing.T, owner, repo string, number int, action, title string, installationID int64) string {
+	t.Helper()
+	payload := map[string]any{
+		"action": action,
+		"issue": map[string]any{
+			"number": number,
+			"title":  title,
+			"state":  "open",
+			"labels": []map[string]any{{"name": "bug"}},
+		},
+		"repository": map[string]any{
+			"name":  repo,
+			"owner": map[string]any{"login": owner},
+		},
+		"sender": map[string]any{
+			"login": "alice",
+			"id":    42,
+		},
+		"installation": map[string]any{
+			"id": installationID,
+		},
+	}
+	b, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatalf("marshal issues payload: %v", err)
+	}
+	return string(b)
+}
+
+func TestBOOP537_IssuesWebhookRecordedAndAckedDisabled(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := context.Background()
+	if err := st.SeedRoutingRules(ctx, DefaultRoutingRules()); err != nil {
+		t.Fatalf("seed default routing rules: %v", err)
+	}
+
+	kube := fake.NewSimpleClientset()
+	h, enq := newBOOP526Handler(t, st, kube, nil)
+	seedBOOP526Tenant(t, st, "acme", 9910)
+
+	// Confirm the seeded default row is issues -> triage (enabled = false).
+	rule, err := st.GetRoutingRule(ctx, "", eventIssues)
+	if err != nil {
+		t.Fatalf("get default issues routing rule: %v", err)
+	}
+	if rule.ProfileName != store.ProfileTriage || rule.Enabled {
+		t.Fatalf("default issues rule = (%q, enabled=%v), want (%q, enabled=false)",
+			rule.ProfileName, rule.Enabled, store.ProfileTriage)
+	}
+
+	body := issuesBody(t, "acme", "boop", 314, "opened", "Webhook triage test", 9910)
+	const deliveryID = "delivery-boop537-issues-1"
+	req := httptest.NewRequest(http.MethodPost, "/webhook/acme", strings.NewReader(body))
+	req.SetPathValue("slug", "acme")
+	req.Header.Set("X-GitHub-Event", eventIssues)
+	req.Header.Set("X-GitHub-Delivery", deliveryID)
+	req.Header.Set("X-Hub-Signature-256", signTestWebhook("test-secret", []byte(body)))
+	w := httptest.NewRecorder()
+	h.HandleTenantWebhook(w, req)
+
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("status = %d, want 202; body = %s", w.Code, w.Body.String())
+	}
+	var ack map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &ack); err != nil {
+		t.Fatalf("decode ack: %v", err)
+	}
+	if ack["status"] != "routing_disabled" {
+		t.Errorf("ack status = %v, want routing_disabled (body=%s)", ack["status"], w.Body.String())
+	}
+	if detail, _ := ack["detail"].(string); !strings.Contains(detail, "disabled") {
+		t.Errorf("ack detail = %q, want mention of disabled route", detail)
+	}
+	if ack["delivery"] != deliveryID {
+		t.Errorf("ack delivery = %v, want %q", ack["delivery"], deliveryID)
+	}
+
+	// No workflow enqueued and no K8s Job created.
+	if enq.len() != 0 {
+		t.Fatalf("enqueued workflows = %d, want 0", enq.len())
+	}
+	assertNoJobsCreated(t, kube)
+
+	// No prs row written for an issues delivery.
+	if _, err := st.GetPR(ctx, "acme", "acme", "boop", 314); !errors.Is(err, store.ErrUnknownPR) {
+		t.Fatalf("GetPR for issues delivery = %v, want ErrUnknownPR", err)
+	}
+
+	// Durable webhook_events row recorded with issue subject coordinates.
+	ev, err := st.GetWebhookEvent(ctx, deliveryID)
+	if err != nil {
+		t.Fatalf("get webhook event: %v", err)
+	}
+	if ev.EventType != eventIssues {
+		t.Errorf("event_type = %q, want %q", ev.EventType, eventIssues)
+	}
+	if ev.TenantID != "acme" {
+		t.Errorf("tenant_id = %q, want acme", ev.TenantID)
+	}
+	if ev.InstallationID != 9910 {
+		t.Errorf("installation_id = %d, want 9910", ev.InstallationID)
+	}
+	if ev.SubjectType != "issue" || ev.SubjectRef != "314" {
+		t.Errorf("subject = %q/%q, want issue/314", ev.SubjectType, ev.SubjectRef)
+	}
+	if ev.PRNumber != nil {
+		t.Errorf("pr_number = %v, want nil for issues event", *ev.PRNumber)
+	}
+	if ev.HeadSHA != "" || ev.CommentParent != "" {
+		t.Errorf("unexpected PR/comment coords: head_sha=%q comment_parent=%q", ev.HeadSHA, ev.CommentParent)
+	}
+	if ev.HMACOutcome != store.WebhookHMACVerified {
+		t.Errorf("hmac_outcome = %q, want %q", ev.HMACOutcome, store.WebhookHMACVerified)
+	}
+	if ev.Outcome != store.WebhookEventCompleted {
+		t.Errorf("outcome = %q, want %q", ev.Outcome, store.WebhookEventCompleted)
+	}
+	if ev.Payload == "" {
+		t.Errorf("payload was not recorded")
+	}
+
+	// Redelivery with the same delivery ID is acked as duplicate.
+	req2 := httptest.NewRequest(http.MethodPost, "/webhook/acme", strings.NewReader(body))
+	req2.SetPathValue("slug", "acme")
+	req2.Header.Set("X-GitHub-Event", eventIssues)
+	req2.Header.Set("X-GitHub-Delivery", deliveryID)
+	req2.Header.Set("X-Hub-Signature-256", signTestWebhook("test-secret", []byte(body)))
+	w2 := httptest.NewRecorder()
+	h.HandleTenantWebhook(w2, req2)
+
+	if w2.Code != http.StatusAccepted {
+		t.Fatalf("redelivery status = %d, want 202; body = %s", w2.Code, w2.Body.String())
+	}
+	var ack2 map[string]any
+	if err := json.Unmarshal(w2.Body.Bytes(), &ack2); err != nil {
+		t.Fatalf("decode redelivery ack: %v", err)
+	}
+	if ack2["status"] != "duplicate" {
+		t.Errorf("redelivery ack status = %v, want duplicate", ack2["status"])
+	}
+}
+
+func TestBOOP537_IssuesWebhookBadSignatureRejectedWithoutRecording(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := context.Background()
+	kube := fake.NewSimpleClientset()
+	h, enq := newBOOP526Handler(t, st, kube, nil)
+	seedBOOP526Tenant(t, st, "acme", 9911)
+
+	body := issuesBody(t, "acme", "boop", 315, "opened", "Bad sig", 9911)
+	const deliveryID = "delivery-boop537-badsig"
+	req := httptest.NewRequest(http.MethodPost, "/webhook/acme", strings.NewReader(body))
+	req.SetPathValue("slug", "acme")
+	req.Header.Set("X-GitHub-Event", eventIssues)
+	req.Header.Set("X-GitHub-Delivery", deliveryID)
+	req.Header.Set("X-Hub-Signature-256", signTestWebhook("wrong-secret", []byte(body)))
+	w := httptest.NewRecorder()
+	h.HandleTenantWebhook(w, req)
+
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401; body = %s", w.Code, w.Body.String())
+	}
+	if _, err := st.GetWebhookEvent(ctx, deliveryID); !errors.Is(err, store.ErrUnknownWebhookEvent) {
+		t.Fatalf("bad-signature delivery was recorded: %v", err)
+	}
+	if enq.len() != 0 {
+		t.Fatalf("enqueued workflows = %d, want 0", enq.len())
+	}
+	assertNoJobsCreated(t, kube)
+}
+
+func TestBOOP537_IssuesWebhookMalformedPayloadReturns400AndStaysRetryable(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := context.Background()
+	kube := fake.NewSimpleClientset()
+	h, enq := newBOOP526Handler(t, st, kube, nil)
+	seedBOOP526Tenant(t, st, "acme", 9912)
+
+	body := fmt.Sprintf(`{"action":"opened","installation":{"id":%d}}`, 9912)
+	const deliveryID = "delivery-boop537-malformed"
+	req := httptest.NewRequest(http.MethodPost, "/webhook/acme", strings.NewReader(body))
+	req.SetPathValue("slug", "acme")
+	req.Header.Set("X-GitHub-Event", eventIssues)
+	req.Header.Set("X-GitHub-Delivery", deliveryID)
+	req.Header.Set("X-Hub-Signature-256", signTestWebhook("test-secret", []byte(body)))
+	w := httptest.NewRecorder()
+	h.HandleTenantWebhook(w, req)
+
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400; body = %s", w.Code, w.Body.String())
+	}
+	ev, err := st.GetWebhookEvent(ctx, deliveryID)
+	if err != nil {
+		t.Fatalf("get webhook event: %v", err)
+	}
+	if ev.Outcome != store.WebhookEventFailed {
+		t.Errorf("outcome = %q, want %q", ev.Outcome, store.WebhookEventFailed)
+	}
+	if enq.len() != 0 {
+		t.Fatalf("enqueued workflows = %d, want 0", enq.len())
+	}
+	assertNoJobsCreated(t, kube)
+}
+
+func TestBOOP537_IssuesWebhookFailsClosedWhenEnabledRulePointsAtMissingProfile(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := context.Background()
+	kube := fake.NewSimpleClientset()
+	h, enq := newBOOP526Handler(t, st, kube, nil)
+	seedBOOP526Tenant(t, st, "acme", 9913)
+
+	// Confirm the store refuses to save an enabled issues -> triage rule
+	// while the triage profile does not exist.
+	if _, err := st.UpsertRoutingRule(ctx, store.RoutingRule{
+		TenantID:    "acme",
+		EventType:   eventIssues,
+		ProfileName: store.ProfileTriage,
+		Enabled:     true,
+	}); !errors.Is(err, store.ErrUnknownProfile) {
+		t.Fatalf("UpsertRoutingRule enabled issues->triage = %v, want ErrUnknownProfile", err)
+	}
+
+	// Simulate a dangling enabled row in Postgres and verify ingress
+	// fails closed with 500 without enqueuing a workflow or writing prs.
+	if _, err := st.DB().ExecContext(ctx, `
+		INSERT INTO routing_rules (tenant_id, event_type, profile_name, enabled)
+		VALUES ('acme', 'issues', 'triage', TRUE)
+		ON CONFLICT (tenant_id, event_type) DO UPDATE SET profile_name = 'triage', enabled = TRUE
+	`); err != nil {
+		t.Fatalf("inject dangling enabled issues->triage row: %v", err)
+	}
+
+	body := issuesBody(t, "acme", "boop", 316, "opened", "Dangling profile", 9913)
+	const deliveryID = "delivery-boop537-dangling"
+	req := httptest.NewRequest(http.MethodPost, "/webhook/acme", strings.NewReader(body))
+	req.SetPathValue("slug", "acme")
+	req.Header.Set("X-GitHub-Event", eventIssues)
+	req.Header.Set("X-GitHub-Delivery", deliveryID)
+	req.Header.Set("X-Hub-Signature-256", signTestWebhook("test-secret", []byte(body)))
+	w := httptest.NewRecorder()
+	h.HandleTenantWebhook(w, req)
+
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500; body = %s", w.Code, w.Body.String())
+	}
+	if enq.len() != 0 {
+		t.Fatalf("enqueued workflows = %d, want 0", enq.len())
+	}
+	assertNoJobsCreated(t, kube)
+	if _, err := st.GetPR(ctx, "acme", "acme", "boop", 316); !errors.Is(err, store.ErrUnknownPR) {
+		t.Fatalf("GetPR for failed issues delivery = %v, want ErrUnknownPR", err)
+	}
+	ev, err := st.GetWebhookEvent(ctx, deliveryID)
+	if err != nil {
+		t.Fatalf("get webhook event: %v", err)
+	}
+	if ev.Outcome != store.WebhookEventFailed {
+		t.Errorf("outcome = %q, want %q", ev.Outcome, store.WebhookEventFailed)
+	}
+}
+
+func TestBOOP537_IssuesWebhookWithoutSeedFallsBackToDisabledDefault(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := context.Background()
+	kube := fake.NewSimpleClientset()
+	h, enq := newBOOP526Handler(t, st, kube, nil)
+	seedBOOP526Tenant(t, st, "acme", 9914)
+
+	body := issuesBody(t, "acme", "boop", 317, "opened", "Unseeded fallback", 9914)
+	const deliveryID = "delivery-boop537-unseeded"
+	req := httptest.NewRequest(http.MethodPost, "/webhook/acme", strings.NewReader(body))
+	req.SetPathValue("slug", "acme")
+	req.Header.Set("X-GitHub-Event", eventIssues)
+	req.Header.Set("X-GitHub-Delivery", deliveryID)
+	req.Header.Set("X-Hub-Signature-256", signTestWebhook("test-secret", []byte(body)))
+	w := httptest.NewRecorder()
+	h.HandleTenantWebhook(w, req)
+
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("status = %d, want 202; body = %s", w.Code, w.Body.String())
+	}
+	var ack map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &ack); err != nil {
+		t.Fatalf("decode ack: %v", err)
+	}
+	if ack["status"] != "routing_disabled" {
+		t.Errorf("ack status = %v, want routing_disabled", ack["status"])
+	}
+	if enq.len() != 0 {
+		t.Fatalf("enqueued workflows = %d, want 0", enq.len())
+	}
+	assertNoJobsCreated(t, kube)
+	if _, err := st.GetPR(ctx, "acme", "acme", "boop", 317); !errors.Is(err, store.ErrUnknownPR) {
+		t.Fatalf("GetPR = %v, want ErrUnknownPR", err)
+	}
+}

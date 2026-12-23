@@ -1205,6 +1205,11 @@ func (h *Handler) dispatchWebhookEvent(ctx context.Context, w http.ResponseWrite
 		// attributes to the verified tenant (2026-09-17 review
 		// F2) — the only switch case that previously dropped it.
 		h.handleIssueComment(ctx, w, deliveryID, installationID, tenantID, body)
+	case eventIssues:
+		// BOOP-537 (#1047): accept GitHub issues deliveries, record
+		// them in webhook_events, and route through routing_rules
+		// without touching prs.
+		h.handleIssues(ctx, w, deliveryID, installationID, tenantID, body)
 	case eventInstallation, eventInstallationRepositories:
 		// BOOP-23: per-tenant GitHub App onboarding.
 		// The slug-first resolve above already matched
@@ -1843,6 +1848,54 @@ func (h *Handler) handleIssueComment(ctx context.Context, w http.ResponseWriter,
 	if err := client.AddCommentReaction(ctx, ic.Owner, ic.Repo, ic.CommentID, "eyes"); err != nil {
 		h.logger.Warn("add reaction", "delivery", delivery, "err", err)
 	}
+}
+
+// handleIssues processes GitHub `issues` webhook deliveries (BOOP-537,
+// #1047).
+//
+// The delivery has already been HMAC-verified and recorded durably in
+// webhook_events with its issue subject coordinates. handleIssues
+// validates the payload, consults the routing table for (tenantID,
+// "issues"), and refuses to enqueue a workflow when the rule is
+// disabled — acking 202 with status "routing_disabled" without
+// writing a prs row.
+func (h *Handler) handleIssues(ctx context.Context, w http.ResponseWriter, delivery string, installationID int64, tenantID string, body []byte) {
+	issue, err := parseIssues(body)
+	if err != nil {
+		h.logger.Warn("parse issues", "delivery", delivery, "err", err)
+		http.Error(w, "parse issues", http.StatusBadRequest)
+		return
+	}
+	if reason, paused := h.pausedReason(ctx, delivery, installationID, tenantID); paused {
+		h.writePausedAck(w, delivery, reason)
+		return
+	}
+	profileName, enabled, err := h.resolveRoutingProfile(ctx, tenantID, eventIssues)
+	if err != nil {
+		h.logger.Error("resolve routing rule", "delivery", delivery, "tenant", tenantID, "event", eventIssues, "err", err)
+		http.Error(w, "resolve routing rule failed", http.StatusInternalServerError)
+		return
+	}
+	if !enabled {
+		h.logger.Info("routing rule disabled",
+			"delivery", delivery,
+			"tenant", tenantID,
+			"event", eventIssues,
+			"issue", fmt.Sprintf("%s/%s#%d", issue.Owner, issue.Repo, issue.Number))
+		writeAck(w, "routing_disabled", fmt.Sprintf("refused: routing rule for event %q is disabled", eventIssues), delivery)
+		return
+	}
+	// The triage runner profile and workflow do not exist yet (#1081).
+	// Even if an operator overrides the rule to an existing profile,
+	// never enqueue a PR review workflow or touch prs for an issues
+	// delivery.
+	h.logger.Warn("issues routing enabled but no workflow dispatcher exists yet",
+		"delivery", delivery,
+		"tenant", tenantID,
+		"event", eventIssues,
+		"profile", profileName,
+		"issue", fmt.Sprintf("%s/%s#%d", issue.Owner, issue.Repo, issue.Number))
+	writeAck(w, "ignored", fmt.Sprintf("profile %q dispatch for event %q not implemented yet", profileName, eventIssues), delivery)
 }
 
 // computeReviewNumber returns the 1-based index of the review this
@@ -2773,6 +2826,53 @@ func parseIssueComment(body []byte) (issueCommentMeta, error) {
 	out.CommentBody = *ic.Comment.Body
 	out.SenderLogin = *ic.Sender.Login
 	out.SenderID = ic.Sender.GetID()
+	return out, nil
+}
+
+// issueMeta is the slice of a GitHub `issues` webhook payload the
+// receiver reads at ingress (BOOP-537, #1047).
+type issueMeta struct {
+	Action      string
+	Owner       string
+	Repo        string
+	Number      int
+	Title       string
+	State       string
+	SenderLogin string
+	Labels      []string
+}
+
+func parseIssues(body []byte) (issueMeta, error) {
+	var out issueMeta
+	event, err := github.ParseWebHook(eventIssues, body)
+	if err != nil {
+		return out, fmt.Errorf("parse webhook: %w", err)
+	}
+	ie, ok := event.(*github.IssuesEvent)
+	if !ok || ie.Issue == nil || ie.Repo == nil || ie.Repo.Owner == nil || ie.Repo.Owner.Login == nil || ie.Repo.Name == nil {
+		return out, errors.New("malformed issues event")
+	}
+	if ie.Action == nil || ie.Issue.Number == nil || *ie.Issue.Number <= 0 {
+		return out, errors.New("missing required issues fields")
+	}
+	out.Action = *ie.Action
+	out.Owner = *ie.Repo.Owner.Login
+	out.Repo = *ie.Repo.Name
+	out.Number = ie.Issue.GetNumber()
+	if ie.Issue.Title != nil {
+		out.Title = *ie.Issue.Title
+	}
+	if ie.Issue.State != nil {
+		out.State = *ie.Issue.State
+	}
+	if ie.Sender != nil && ie.Sender.Login != nil {
+		out.SenderLogin = *ie.Sender.Login
+	}
+	for _, l := range ie.Issue.Labels {
+		if l != nil && l.Name != nil {
+			out.Labels = append(out.Labels, *l.Name)
+		}
+	}
 	return out, nil
 }
 
