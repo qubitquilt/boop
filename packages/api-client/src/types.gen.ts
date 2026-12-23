@@ -121,6 +121,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/runs/{id}/verdict": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Retrieve the verdict for an attempt, or the latest attempt when omitted. */
+        get: operations["getRunVerdict"];
+        put?: never;
+        /**
+         * Record or update the two-dimension review verdict for (run_id, attempt).
+         * @description Authenticated with the per-Job runner token (`X-BOOP-Runner-Token`).
+         *     Each dimension threshold defaults to `0.8` when omitted and must lie
+         *     within the platform bounds `[0.5, 0.95]` (see `CriterionThreshold`).
+         */
+        post: operations["recordRunVerdict"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/runs/{id}/dispatch": {
         parameters: {
             query?: never;
@@ -2374,6 +2397,7 @@ export interface components {
             display_name: string;
             plan: string;
             plan_limits: components["schemas"]["PlanLimits"];
+            override_bounds?: components["schemas"]["TenantOverrideBounds"];
             paused: boolean;
             repo_count: number;
             /** Format: date-time */
@@ -4202,6 +4226,62 @@ export interface components {
             ticket: components["schemas"]["Ticket"];
             adoption: components["schemas"]["TicketAdoption"];
         };
+        /**
+         * @description Platform-enforced criterion threshold bounds (BOOP-552, BOOP-563): inclusive range [0.5, 0.95], defaulting to 0.8 when omitted. The canonical calibration table lives in apps/runner/src/lib/decisions/policy.ts (CRITERION_THRESHOLD_FLOOR, CRITERION_THRESHOLD_CEILING, DEFAULT_CRITERION_THRESHOLD). Values that are non-finite or outside [0.5, 0.95] are rejected by the receiver store with store.ErrThresholdOutOfBounds naming the broken bound and range.
+         * @default 0.8
+         */
+        CriterionThreshold: number;
+        /** @description Published floor (0.5), ceiling (0.95), default (0.8), and source path (`apps/runner/src/lib/decisions/policy.ts`) for criterion thresholds (BOOP-552, BOOP-563). */
+        ThresholdBounds: {
+            floor: components["schemas"]["CriterionThreshold"];
+            ceiling: components["schemas"]["CriterionThreshold"];
+            default: components["schemas"]["CriterionThreshold"];
+            source: string;
+        };
+        /** @description Platform-enforced tenant override policy for routing_rules (BOOP-563). A tenant may disable a platform-enabled routing row (and re-enable it on the same platform profile). A tenant may not repoint a routing row at a different profile, override platform-owned app-management events with no profile (`installation`, `installation_repositories`), enable a platform-disabled row (such as `issues`), add unknown event rows, or add workflow stages. Violations fail closed in the receiver store with store.ErrRoutingBoundViolation. */
+        RoutingBounds: {
+            tenant_may_disable_enabled_rows: boolean;
+            tenant_may_repoint_profile: boolean;
+            tenant_may_enable_disabled_rows: boolean;
+            tenant_may_add_unknown_event_rows: boolean;
+            tenant_may_add_stages: boolean;
+        };
+        /** @description Platform bounds governing tenant criterion threshold and routing overrides (BOOP-563). */
+        TenantOverrideBounds: {
+            threshold: components["schemas"]["ThresholdBounds"];
+            routing: components["schemas"]["RoutingBounds"];
+        };
+        DimensionVerdict: {
+            met: boolean;
+            score: number;
+            threshold?: components["schemas"]["CriterionThreshold"];
+            /** @enum {string} */
+            source?: "deterministic" | "jev";
+            reason?: string;
+        };
+        RecordVerdictRequest: {
+            attempt: number;
+            /** @enum {string} */
+            outcome: "met" | "not_met";
+            ticket_completion: components["schemas"]["DimensionVerdict"];
+            code_correctness: components["schemas"]["DimensionVerdict"];
+            missing?: string[];
+            linked_issue_ref?: string;
+            linked_issue_digest?: string;
+        };
+        RunVerdict: {
+            run_id: string;
+            attempt: number;
+            /** @enum {string} */
+            outcome: "met" | "not_met";
+            ticket_completion: components["schemas"]["DimensionVerdict"];
+            code_correctness: components["schemas"]["DimensionVerdict"];
+            missing: string[];
+            linked_issue_ref?: string;
+            linked_issue_digest?: string;
+            /** Format: date-time */
+            recorded_at: string;
+        };
         WorkflowDispatchRequest: {
             anchor_type: components["schemas"]["AnchorType"];
             /** @description Subject identifier (e.g. PR number, ticket id, branch name, or repo). */
@@ -4636,6 +4716,126 @@ export interface operations {
                 content?: never;
             };
             /** @description Invalid call id, stage, tool, or digest. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid job token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Store error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Data layer disabled. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getRunVerdict: {
+        parameters: {
+            query?: {
+                attempt?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Stored verdict. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunVerdict"];
+                };
+            };
+            /** @description Invalid attempt query parameter. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid job token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Verdict not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Store error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Data layer disabled. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    recordRunVerdict: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecordVerdictRequest"];
+            };
+        };
+        responses: {
+            /** @description Recorded verdict. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunVerdict"];
+                };
+            };
+            /** @description Run not yet persisted. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid JSON, attempt, outcome, digest, score, source, or criterion threshold outside [0.5, 0.95]. */
             400: {
                 headers: {
                     [name: string]: unknown;

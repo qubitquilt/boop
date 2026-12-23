@@ -90,6 +90,12 @@ const (
 	CLICallbackResponseRoleMember CLICallbackResponseRole = "member"
 )
 
+// Defines values for DimensionVerdictSource.
+const (
+	Deterministic DimensionVerdictSource = "deterministic"
+	Jev           DimensionVerdictSource = "jev"
+)
+
 // Defines values for FeedbackRequestCategory.
 const (
 	FeedbackRequestCategoryMissed   FeedbackRequestCategory = "missed"
@@ -139,6 +145,12 @@ const (
 const (
 	Classification ProviderSlot = "classification"
 	Review         ProviderSlot = "review"
+)
+
+// Defines values for RecordVerdictRequestOutcome.
+const (
+	RecordVerdictRequestOutcomeMet    RecordVerdictRequestOutcome = "met"
+	RecordVerdictRequestOutcomeNotMet RecordVerdictRequestOutcome = "not_met"
 )
 
 // Defines values for ReviewFeedbackCategory.
@@ -243,6 +255,12 @@ const (
 	RunStatusQueued    RunStatus = "queued"
 	RunStatusRunning   RunStatus = "running"
 	RunStatusSucceeded RunStatus = "succeeded"
+)
+
+// Defines values for RunVerdictOutcome.
+const (
+	RunVerdictOutcomeMet    RunVerdictOutcome = "met"
+	RunVerdictOutcomeNotMet RunVerdictOutcome = "not_met"
 )
 
 // Defines values for RunnerFindingKind.
@@ -1180,6 +1198,23 @@ type CLICallbackResponse struct {
 // CLICallbackResponseRole defines model for CLICallbackResponse.Role.
 type CLICallbackResponseRole string
 
+// CriterionThreshold Platform-enforced criterion threshold bounds (BOOP-552, BOOP-563): inclusive range [0.5, 0.95], defaulting to 0.8 when omitted. The canonical calibration table lives in apps/runner/src/lib/decisions/policy.ts (CRITERION_THRESHOLD_FLOOR, CRITERION_THRESHOLD_CEILING, DEFAULT_CRITERION_THRESHOLD). Values that are non-finite or outside [0.5, 0.95] are rejected by the receiver store with store.ErrThresholdOutOfBounds naming the broken bound and range.
+type CriterionThreshold = float32
+
+// DimensionVerdict defines model for DimensionVerdict.
+type DimensionVerdict struct {
+	Met    bool                    `json:"met"`
+	Reason *string                 `json:"reason,omitempty"`
+	Score  float32                 `json:"score"`
+	Source *DimensionVerdictSource `json:"source,omitempty"`
+
+	// Threshold Platform-enforced criterion threshold bounds (BOOP-552, BOOP-563): inclusive range [0.5, 0.95], defaulting to 0.8 when omitted. The canonical calibration table lives in apps/runner/src/lib/decisions/policy.ts (CRITERION_THRESHOLD_FLOOR, CRITERION_THRESHOLD_CEILING, DEFAULT_CRITERION_THRESHOLD). Values that are non-finite or outside [0.5, 0.95] are rejected by the receiver store with store.ErrThresholdOutOfBounds naming the broken bound and range.
+	Threshold *CriterionThreshold `json:"threshold,omitempty"`
+}
+
+// DimensionVerdictSource defines model for DimensionVerdict.Source.
+type DimensionVerdictSource string
+
 // FeatureFlag defines model for FeatureFlag.
 type FeatureFlag struct {
 	Enabled bool   `json:"enabled"`
@@ -1465,6 +1500,20 @@ type ProviderProtocol string
 // ProviderSlot defines model for ProviderSlot.
 type ProviderSlot string
 
+// RecordVerdictRequest defines model for RecordVerdictRequest.
+type RecordVerdictRequest struct {
+	Attempt           int                         `json:"attempt"`
+	CodeCorrectness   DimensionVerdict            `json:"code_correctness"`
+	LinkedIssueDigest *string                     `json:"linked_issue_digest,omitempty"`
+	LinkedIssueRef    *string                     `json:"linked_issue_ref,omitempty"`
+	Missing           *[]string                   `json:"missing,omitempty"`
+	Outcome           RecordVerdictRequestOutcome `json:"outcome"`
+	TicketCompletion  DimensionVerdict            `json:"ticket_completion"`
+}
+
+// RecordVerdictRequestOutcome defines model for RecordVerdictRequest.Outcome.
+type RecordVerdictRequestOutcome string
+
 // ReportByModel defines model for ReportByModel.
 type ReportByModel struct {
 	Bucket  *Bucket `json:"bucket,omitempty"`
@@ -1607,6 +1656,15 @@ type ReviewFeedback struct {
 
 // ReviewFeedbackCategory defines model for ReviewFeedback.Category.
 type ReviewFeedbackCategory string
+
+// RoutingBounds Platform-enforced tenant override policy for routing_rules (BOOP-563). A tenant may disable a platform-enabled routing row (and re-enable it on the same platform profile). A tenant may not repoint a routing row at a different profile, override platform-owned app-management events with no profile (`installation`, `installation_repositories`), enable a platform-disabled row (such as `issues`), add unknown event rows, or add workflow stages. Violations fail closed in the receiver store with store.ErrRoutingBoundViolation.
+type RoutingBounds struct {
+	TenantMayAddStages           bool `json:"tenant_may_add_stages"`
+	TenantMayAddUnknownEventRows bool `json:"tenant_may_add_unknown_event_rows"`
+	TenantMayDisableEnabledRows  bool `json:"tenant_may_disable_enabled_rows"`
+	TenantMayEnableDisabledRows  bool `json:"tenant_may_enable_disabled_rows"`
+	TenantMayRepointProfile      bool `json:"tenant_may_repoint_profile"`
+}
 
 // RunAttempt One immutable review attempt (#1005). #1006 adds the source attempt
 // whose frozen inputs it re-used and the live provider/model.
@@ -2032,6 +2090,22 @@ type RunToolCallRecord struct {
 	Tool           string  `json:"tool"`
 }
 
+// RunVerdict defines model for RunVerdict.
+type RunVerdict struct {
+	Attempt           int               `json:"attempt"`
+	CodeCorrectness   DimensionVerdict  `json:"code_correctness"`
+	LinkedIssueDigest *string           `json:"linked_issue_digest,omitempty"`
+	LinkedIssueRef    *string           `json:"linked_issue_ref,omitempty"`
+	Missing           []string          `json:"missing"`
+	Outcome           RunVerdictOutcome `json:"outcome"`
+	RecordedAt        time.Time         `json:"recorded_at"`
+	RunId             string            `json:"run_id"`
+	TicketCompletion  DimensionVerdict  `json:"ticket_completion"`
+}
+
+// RunVerdictOutcome defines model for RunVerdict.Outcome.
+type RunVerdictOutcome string
+
 // RunnerFinding defines model for RunnerFinding.
 type RunnerFinding struct {
 	AdversaryReason  *string            `json:"adversary_reason,omitempty"`
@@ -2281,6 +2355,15 @@ type TenantMemberRole string
 // TenantMembersResponse defines model for TenantMembersResponse.
 type TenantMembersResponse struct {
 	Members []TenantMember `json:"members"`
+}
+
+// TenantOverrideBounds Platform bounds governing tenant criterion threshold and routing overrides (BOOP-563).
+type TenantOverrideBounds struct {
+	// Routing Platform-enforced tenant override policy for routing_rules (BOOP-563). A tenant may disable a platform-enabled routing row (and re-enable it on the same platform profile). A tenant may not repoint a routing row at a different profile, override platform-owned app-management events with no profile (`installation`, `installation_repositories`), enable a platform-disabled row (such as `issues`), add unknown event rows, or add workflow stages. Violations fail closed in the receiver store with store.ErrRoutingBoundViolation.
+	Routing RoutingBounds `json:"routing"`
+
+	// Threshold Published floor (0.5), ceiling (0.95), default (0.8), and source path (`apps/runner/src/lib/decisions/policy.ts`) for criterion thresholds (BOOP-552, BOOP-563).
+	Threshold ThresholdBounds `json:"threshold"`
 }
 
 // TenantPR defines model for TenantPR.
@@ -2793,13 +2876,16 @@ type TenantSecretsResponse struct {
 
 // TenantSummary defines model for TenantSummary.
 type TenantSummary struct {
-	CreatedAt   time.Time  `json:"created_at"`
-	DisplayName string     `json:"display_name"`
-	Id          string     `json:"id"`
-	Paused      bool       `json:"paused"`
-	Plan        string     `json:"plan"`
-	PlanLimits  PlanLimits `json:"plan_limits"`
-	RepoCount   int        `json:"repo_count"`
+	CreatedAt   time.Time `json:"created_at"`
+	DisplayName string    `json:"display_name"`
+	Id          string    `json:"id"`
+
+	// OverrideBounds Platform bounds governing tenant criterion threshold and routing overrides (BOOP-563).
+	OverrideBounds *TenantOverrideBounds `json:"override_bounds,omitempty"`
+	Paused         bool                  `json:"paused"`
+	Plan           string                `json:"plan"`
+	PlanLimits     PlanLimits            `json:"plan_limits"`
+	RepoCount      int                   `json:"repo_count"`
 }
 
 // TenantThemeConfirmRequest defines model for TenantThemeConfirmRequest.
@@ -2889,6 +2975,19 @@ type Theme struct {
 // under it. A confirmed theme carries knowledge. An archived theme
 // keeps its history and carries nothing new.
 type ThemeState string
+
+// ThresholdBounds Published floor (0.5), ceiling (0.95), default (0.8), and source path (`apps/runner/src/lib/decisions/policy.ts`) for criterion thresholds (BOOP-552, BOOP-563).
+type ThresholdBounds struct {
+	// Ceiling Platform-enforced criterion threshold bounds (BOOP-552, BOOP-563): inclusive range [0.5, 0.95], defaulting to 0.8 when omitted. The canonical calibration table lives in apps/runner/src/lib/decisions/policy.ts (CRITERION_THRESHOLD_FLOOR, CRITERION_THRESHOLD_CEILING, DEFAULT_CRITERION_THRESHOLD). Values that are non-finite or outside [0.5, 0.95] are rejected by the receiver store with store.ErrThresholdOutOfBounds naming the broken bound and range.
+	Ceiling CriterionThreshold `json:"ceiling"`
+
+	// Default Platform-enforced criterion threshold bounds (BOOP-552, BOOP-563): inclusive range [0.5, 0.95], defaulting to 0.8 when omitted. The canonical calibration table lives in apps/runner/src/lib/decisions/policy.ts (CRITERION_THRESHOLD_FLOOR, CRITERION_THRESHOLD_CEILING, DEFAULT_CRITERION_THRESHOLD). Values that are non-finite or outside [0.5, 0.95] are rejected by the receiver store with store.ErrThresholdOutOfBounds naming the broken bound and range.
+	Default CriterionThreshold `json:"default"`
+
+	// Floor Platform-enforced criterion threshold bounds (BOOP-552, BOOP-563): inclusive range [0.5, 0.95], defaulting to 0.8 when omitted. The canonical calibration table lives in apps/runner/src/lib/decisions/policy.ts (CRITERION_THRESHOLD_FLOOR, CRITERION_THRESHOLD_CEILING, DEFAULT_CRITERION_THRESHOLD). Values that are non-finite or outside [0.5, 0.95] are rejected by the receiver store with store.ErrThresholdOutOfBounds naming the broken bound and range.
+	Floor  CriterionThreshold `json:"floor"`
+	Source string             `json:"source"`
+}
 
 // Ticket A first-class work item scoped to a tenant (BOOP-560). Carries its
 // frozen body, SHA-256 hex body_digest, lifecycle state, and optional
@@ -3211,6 +3310,11 @@ type RecordRunnerFindingsJSONBody struct {
 	Findings []RunnerFinding `json:"findings"`
 }
 
+// GetRunVerdictParams defines parameters for GetRunVerdict.
+type GetRunVerdictParams struct {
+	Attempt *int `form:"attempt,omitempty" json:"attempt,omitempty"`
+}
+
 // ListTenantAuditParams defines parameters for ListTenantAudit.
 type ListTenantAuditParams struct {
 	Actor    *string    `form:"actor,omitempty" json:"actor,omitempty"`
@@ -3409,6 +3513,9 @@ type LegacyRerunRunJSONRequestBody = AdminRerunRequest
 
 // RecordRunToolCallJSONRequestBody defines body for RecordRunToolCall for application/json ContentType.
 type RecordRunToolCallJSONRequestBody = RunToolCallRecord
+
+// RecordRunVerdictJSONRequestBody defines body for RecordRunVerdict for application/json ContentType.
+type RecordRunVerdictJSONRequestBody = RecordVerdictRequest
 
 // PatchTenantConfigFieldJSONRequestBody defines body for PatchTenantConfigField for application/json ContentType.
 type PatchTenantConfigFieldJSONRequestBody = FieldDocument

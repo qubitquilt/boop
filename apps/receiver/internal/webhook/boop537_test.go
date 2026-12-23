@@ -240,15 +240,24 @@ func TestBOOP537_IssuesWebhookFailsClosedWhenEnabledRulePointsAtMissingProfile(t
 	h, enq := newBOOP526Handler(t, st, kube, nil)
 	seedBOOP526Tenant(t, st, "acme", 9913)
 
-	// Confirm the store refuses to save an enabled issues -> triage rule
-	// while the triage profile does not exist.
+	// Confirm the store refuses to save an enabled platform issues -> triage
+	// rule while the triage profile does not exist.
 	if _, err := st.UpsertRoutingRule(ctx, store.RoutingRule{
-		TenantID:    "acme",
+		TenantID:    "",
 		EventType:   eventIssues,
 		ProfileName: store.ProfileTriage,
 		Enabled:     true,
 	}); !errors.Is(err, store.ErrUnknownProfile) {
 		t.Fatalf("UpsertRoutingRule enabled issues->triage = %v, want ErrUnknownProfile", err)
+	}
+	// Confirm a tenant cannot enable issues regardless of profile existence.
+	if _, err := st.UpsertRoutingRule(ctx, store.RoutingRule{
+		TenantID:    "acme",
+		EventType:   eventIssues,
+		ProfileName: store.ProfileTriage,
+		Enabled:     true,
+	}); !errors.Is(err, store.ErrRoutingBoundViolation) {
+		t.Fatalf("UpsertRoutingRule tenant enabled issues->triage = %v, want ErrRoutingBoundViolation", err)
 	}
 
 	// Simulate a dangling enabled row in Postgres and verify ingress

@@ -63,8 +63,55 @@ func (s *Store) validateRoutingProfile(ctx context.Context, profileName string) 
 	return nil
 }
 
+// getRawRoutingRule reads the exact routing_rules row without profile
+// validation so save-time bound checks can inspect disabled or
+// unresolvable platform defaults directly.
+func (s *Store) getRawRoutingRule(ctx context.Context, tenantID, eventType string) (RoutingRule, error) {
+	var r RoutingRule
+	err := s.db.QueryRowContext(ctx, `
+		SELECT tenant_id, event_type, profile_name, enabled, created_at, updated_at
+		FROM routing_rules
+		WHERE tenant_id = $1 AND event_type = $2
+	`, tenantID, eventType).Scan(
+		&r.TenantID, &r.EventType, &r.ProfileName, &r.Enabled, &r.CreatedAt, &r.UpdatedAt,
+	)
+	if err != nil {
+		return RoutingRule{}, err
+	}
+	return r, nil
+}
+
+// validateTenantRoutingRule enforces the platform's tenant routing bounds
+// (BOOP-563) and normalizes an empty profile name when disabling a row so
+// the row keeps the platform default's profile.
+func (s *Store) validateTenantRoutingRule(ctx context.Context, rule RoutingRule) (RoutingRule, error) {
+	platformDefault, err := s.getRawRoutingRule(ctx, "", rule.EventType)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return RoutingRule{}, fmt.Errorf("%w: unknown event route %q; tenants may not add event routes", ErrRoutingBoundViolation, rule.EventType)
+		}
+		return RoutingRule{}, fmt.Errorf("store: read platform routing default for %q: %w", rule.EventType, err)
+	}
+	if platformDefault.ProfileName == "" {
+		return RoutingRule{}, fmt.Errorf("%w: event %q is platform-owned and cannot be overridden by a tenant", ErrRoutingBoundViolation, rule.EventType)
+	}
+	if rule.ProfileName != "" && rule.ProfileName != platformDefault.ProfileName {
+		return RoutingRule{}, fmt.Errorf("%w: tenant may not repoint event %q from profile %q to %q", ErrRoutingBoundViolation, rule.EventType, platformDefault.ProfileName, rule.ProfileName)
+	}
+	if !platformDefault.Enabled && rule.Enabled {
+		return RoutingRule{}, fmt.Errorf("%w: tenant may not enable platform-disabled event %q", ErrRoutingBoundViolation, rule.EventType)
+	}
+	if rule.ProfileName == "" && !rule.Enabled {
+		rule.ProfileName = platformDefault.ProfileName
+	}
+	return rule, nil
+}
+
 // UpsertRoutingRule creates or updates a routing rule.
 //
+// When rule.TenantID is non-empty, the write must stay within the
+// platform's tenant routing bounds (see TenantRoutingBounds); violations
+// fail closed with ErrRoutingBoundViolation without writing the row.
 // When rule.Enabled is true, rule.ProfileName must exist in the
 // profiles table; otherwise UpsertRoutingRule fails closed with
 // ErrUnknownProfile without writing the row. When rule.Enabled is
@@ -72,6 +119,13 @@ func (s *Store) validateRoutingProfile(ctx context.Context, profileName string) 
 func (s *Store) UpsertRoutingRule(ctx context.Context, rule RoutingRule) (RoutingRule, error) {
 	if rule.EventType == "" {
 		return RoutingRule{}, fmt.Errorf("store: UpsertRoutingRule: empty event type")
+	}
+	if rule.TenantID != "" {
+		normalized, err := s.validateTenantRoutingRule(ctx, rule)
+		if err != nil {
+			return RoutingRule{}, err
+		}
+		rule = normalized
 	}
 	if rule.Enabled {
 		if err := s.validateRoutingProfile(ctx, rule.ProfileName); err != nil {
@@ -138,14 +192,7 @@ func (s *Store) GetRoutingRule(ctx context.Context, tenantID, eventType string) 
 	if eventType == "" {
 		return RoutingRule{}, ErrUnknownRoutingRule
 	}
-	var r RoutingRule
-	err := s.db.QueryRowContext(ctx, `
-		SELECT tenant_id, event_type, profile_name, enabled, created_at, updated_at
-		FROM routing_rules
-		WHERE tenant_id = $1 AND event_type = $2
-	`, tenantID, eventType).Scan(
-		&r.TenantID, &r.EventType, &r.ProfileName, &r.Enabled, &r.CreatedAt, &r.UpdatedAt,
-	)
+	r, err := s.getRawRoutingRule(ctx, tenantID, eventType)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return RoutingRule{}, fmt.Errorf("%w: (%q, %q)", ErrUnknownRoutingRule, tenantID, eventType)

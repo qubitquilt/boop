@@ -262,14 +262,18 @@ func TestBOOP562_DisabledRuleRefusesWorkflowEnqueue(t *testing.T) {
 	})
 	h.ghClient = mgr
 
-	// Disable pull_request for tenant "acme".
+	// Disable pull_request for tenant "acme" with an empty profile name so
+	// UpsertRoutingRule normalizes it to the platform default profile.
 	if _, err := st.UpsertRoutingRule(ctx, store.RoutingRule{
 		TenantID:    "acme",
 		EventType:   eventPullRequest,
-		ProfileName: store.ProfileReview,
+		ProfileName: "",
 		Enabled:     false,
 	}); err != nil {
 		t.Fatalf("disable pull_request for acme: %v", err)
+	}
+	if prof, enabled, err := h.resolveRoutingProfile(ctx, "acme", eventPullRequest); err != nil || enabled || prof != "" {
+		t.Fatalf("resolveRoutingProfile disabled pull_request = (%q, %v, %v), want (\"\", false, nil)", prof, enabled, err)
 	}
 
 	body := pullRequestBody(t, "acme", "boop", 42, "abcdef0123456789abcdef0123456789abcdef01", "main", "opened", nil)
@@ -314,14 +318,24 @@ func TestBOOP562_EnabledRuleRoutesToConfiguredProfile(t *testing.T) {
 	})
 	h.ghClient = mgr
 
-	// Override pull_request for acme to route to review-autofix.
+	// Tenant cannot repoint pull_request to a different profile.
 	if _, err := st.UpsertRoutingRule(ctx, store.RoutingRule{
 		TenantID:    "acme",
 		EventType:   eventPullRequest,
 		ProfileName: store.ProfileReviewAutofix,
 		Enabled:     true,
+	}); !errors.Is(err, store.ErrRoutingBoundViolation) {
+		t.Fatalf("tenant repoint override = %v, want ErrRoutingBoundViolation", err)
+	}
+
+	// Platform-level rule routes pull_request to review-autofix.
+	if _, err := st.UpsertRoutingRule(ctx, store.RoutingRule{
+		TenantID:    "",
+		EventType:   eventPullRequest,
+		ProfileName: store.ProfileReviewAutofix,
+		Enabled:     true,
 	}); err != nil {
-		t.Fatalf("upsert routing override: %v", err)
+		t.Fatalf("upsert platform routing rule: %v", err)
 	}
 
 	body := pullRequestBody(t, "acme", "boop", 77, "1111111111111111111111111111111111111111", "main", "opened", nil)
@@ -539,12 +553,12 @@ func TestBOOP562_CoalescedPushHonorsRoutingRule(t *testing.T) {
 		}
 
 		if _, err := st.UpsertRoutingRule(ctx, store.RoutingRule{
-			TenantID:    "acme",
+			TenantID:    "",
 			EventType:   eventPullRequest,
 			ProfileName: store.ProfileReviewAutofix,
 			Enabled:     true,
 		}); err != nil {
-			t.Fatalf("upsert acme pull_request override: %v", err)
+			t.Fatalf("upsert platform pull_request rule: %v", err)
 		}
 
 		if dispatched := h.dispatchPendingReview(ctx, priorID); !dispatched {

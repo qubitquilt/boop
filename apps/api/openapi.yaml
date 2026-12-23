@@ -190,6 +190,53 @@ paths:
         "401": { description: Invalid job token. }
         "500": { description: Store error. }
         "503": { description: Data layer disabled. }
+  /api/runs/{id}/verdict:
+    post:
+      tags: [runner]
+      operationId: recordRunVerdict
+      summary: Record or update the two-dimension review verdict for (run_id, attempt).
+      description: |
+        Authenticated with the per-Job runner token (`X-BOOP-Runner-Token`).
+        Each dimension threshold defaults to `0.8` when omitted and must lie
+        within the platform bounds `[0.5, 0.95]` (see `CriterionThreshold`).
+      security: [{ runnerToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RecordVerdictRequest" }
+      responses:
+        "200":
+          description: Recorded verdict.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RunVerdict" }
+        "202": { description: Run not yet persisted. }
+        "400": { description: "Invalid JSON, attempt, outcome, digest, score, source, or criterion threshold outside [0.5, 0.95]." }
+        "401": { description: Invalid job token. }
+        "500": { description: Store error. }
+        "503": { description: Data layer disabled. }
+    get:
+      tags: [runner]
+      operationId: getRunVerdict
+      summary: Retrieve the verdict for an attempt, or the latest attempt when omitted.
+      security: [{ runnerToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: attempt, in: query, required: false, schema: { type: integer, minimum: 1 } }
+      responses:
+        "200":
+          description: Stored verdict.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RunVerdict" }
+        "400": { description: Invalid attempt query parameter. }
+        "401": { description: Invalid job token. }
+        "404": { description: Verdict not found. }
+        "500": { description: Store error. }
+        "503": { description: Data layer disabled. }
   /api/runs/{id}/dispatch:
     post:
       tags: [runner]
@@ -3349,6 +3396,7 @@ components:
         display_name: { type: string }
         plan: { type: string }
         plan_limits: { $ref: "#/components/schemas/PlanLimits" }
+        override_bounds: { $ref: "#/components/schemas/TenantOverrideBounds" }
         paused: { type: boolean }
         repo_count: { type: integer }
         created_at: { type: string, format: date-time }
@@ -5510,6 +5558,114 @@ components:
       properties:
         ticket: { $ref: "#/components/schemas/Ticket" }
         adoption: { $ref: "#/components/schemas/TicketAdoption" }
+    CriterionThreshold:
+      type: number
+      minimum: 0.5
+      maximum: 0.95
+      default: 0.8
+      description: >-
+        Platform-enforced criterion threshold bounds (BOOP-552, BOOP-563):
+        inclusive range [0.5, 0.95], defaulting to 0.8 when omitted. The
+        canonical calibration table lives in
+        apps/runner/src/lib/decisions/policy.ts (CRITERION_THRESHOLD_FLOOR,
+        CRITERION_THRESHOLD_CEILING, DEFAULT_CRITERION_THRESHOLD). Values that
+        are non-finite or outside [0.5, 0.95] are rejected by the receiver
+        store with store.ErrThresholdOutOfBounds naming the broken bound and
+        range.
+    ThresholdBounds:
+      type: object
+      additionalProperties: false
+      required: [floor, ceiling, default, source]
+      description: >-
+        Published floor (0.5), ceiling (0.95), default (0.8), and source path
+        (`apps/runner/src/lib/decisions/policy.ts`) for criterion thresholds
+        (BOOP-552, BOOP-563).
+      properties:
+        floor: { $ref: "#/components/schemas/CriterionThreshold" }
+        ceiling: { $ref: "#/components/schemas/CriterionThreshold" }
+        default: { $ref: "#/components/schemas/CriterionThreshold" }
+        source: { type: string }
+    RoutingBounds:
+      type: object
+      additionalProperties: false
+      required:
+        - tenant_may_disable_enabled_rows
+        - tenant_may_repoint_profile
+        - tenant_may_enable_disabled_rows
+        - tenant_may_add_unknown_event_rows
+        - tenant_may_add_stages
+      description: >-
+        Platform-enforced tenant override policy for routing_rules (BOOP-563).
+        A tenant may disable a platform-enabled routing row (and re-enable it
+        on the same platform profile). A tenant may not repoint a routing row
+        at a different profile, override platform-owned app-management events
+        with no profile (`installation`, `installation_repositories`), enable a
+        platform-disabled row (such as `issues`), add unknown event rows, or
+        add workflow stages. Violations fail closed in the receiver store with
+        store.ErrRoutingBoundViolation.
+      properties:
+        tenant_may_disable_enabled_rows: { type: boolean }
+        tenant_may_repoint_profile: { type: boolean }
+        tenant_may_enable_disabled_rows: { type: boolean }
+        tenant_may_add_unknown_event_rows: { type: boolean }
+        tenant_may_add_stages: { type: boolean }
+    TenantOverrideBounds:
+      type: object
+      additionalProperties: false
+      required: [threshold, routing]
+      description: >-
+        Platform bounds governing tenant criterion threshold and routing
+        overrides (BOOP-563).
+      properties:
+        threshold: { $ref: "#/components/schemas/ThresholdBounds" }
+        routing: { $ref: "#/components/schemas/RoutingBounds" }
+    DimensionVerdict:
+      type: object
+      additionalProperties: false
+      required: [met, score]
+      properties:
+        met: { type: boolean }
+        score: { type: number, minimum: 0, maximum: 1 }
+        threshold: { $ref: "#/components/schemas/CriterionThreshold" }
+        source: { type: string, enum: [deterministic, jev] }
+        reason: { type: string }
+    RecordVerdictRequest:
+      type: object
+      additionalProperties: false
+      required: [attempt, outcome, ticket_completion, code_correctness]
+      properties:
+        attempt: { type: integer, minimum: 1 }
+        outcome: { type: string, enum: [met, not_met] }
+        ticket_completion: { $ref: "#/components/schemas/DimensionVerdict" }
+        code_correctness: { $ref: "#/components/schemas/DimensionVerdict" }
+        missing:
+          type: array
+          items: { type: string }
+        linked_issue_ref: { type: string }
+        linked_issue_digest: { type: string }
+    RunVerdict:
+      type: object
+      additionalProperties: false
+      required:
+        - run_id
+        - attempt
+        - outcome
+        - ticket_completion
+        - code_correctness
+        - missing
+        - recorded_at
+      properties:
+        run_id: { type: string }
+        attempt: { type: integer, minimum: 1 }
+        outcome: { type: string, enum: [met, not_met] }
+        ticket_completion: { $ref: "#/components/schemas/DimensionVerdict" }
+        code_correctness: { $ref: "#/components/schemas/DimensionVerdict" }
+        missing:
+          type: array
+          items: { type: string }
+        linked_issue_ref: { type: string }
+        linked_issue_digest: { type: string }
+        recorded_at: { type: string, format: date-time }
     WorkflowDispatchRequest:
       type: object
       additionalProperties: false

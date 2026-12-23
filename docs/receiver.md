@@ -733,7 +733,29 @@ subject out of the payload. The list and the rules are checked against
 each other in both directions, and the dispatch's default branch logs
 an error for an event type the vocabulary names but no handler claims.
 The routing table's default rows are checked against the same
-vocabulary when it lands (BOOP-562).
+vocabulary (BOOP-562).
+
+**Tenant override bounds (BOOP-563).** The receiver enforces both
+threshold and routing bounds in `internal/store/bounds.go`,
+`internal/store/verdicts.go`, and `internal/store/routing.go`:
+
+- **Criterion thresholds:** floor `0.5`, ceiling `0.95`, default `0.8`
+  (mirrored from `apps/runner/src/lib/decisions/policy.ts`). Values that
+  are non-finite or outside `[0.5, 0.95]` are rejected by
+  `ValidateCriterionThreshold` with `store.ErrThresholdOutOfBounds`
+  naming the broken bound and allowed range. `UpsertRunVerdict` wraps
+  both `store.ErrInvalidRunVerdict` and `store.ErrThresholdOutOfBounds`.
+- **Routing rules:** a tenant-scoped `UpsertRoutingRule`
+  (`tenant_id != ""`) may disable a platform-enabled routing row
+  (normalizing an empty `profile_name` to the platform default's
+  profile) and may re-enable it on the same profile. It fails closed
+  with `store.ErrRoutingBoundViolation` if a tenant tries to repoint a
+  row at a different profile, override a platform-owned event with no
+  profile (`installation`, `installation_repositories`), enable a
+  platform-disabled row (such as `issues`), or add an unknown event
+  route. A tenant-disabled row resolves as disabled (`("", false, nil)`
+  from `resolveRoutingProfile`), so ingress acks `202` with status
+  `routing_disabled` without enqueueing a workflow or creating a Job.
 
 ## The workflow definition reader (BOOP-535)
 
