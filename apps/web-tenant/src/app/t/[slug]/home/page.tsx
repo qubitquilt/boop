@@ -21,9 +21,11 @@ import type {
   TenantKpi,
   TenantRunsResponse,
   TenantSummary,
+  TenantTicketsResponse,
 } from "@boop/api-client/tenant";
 import { decodeUrlSegment } from "@boop/ui/lib/url";
 import { HomeRecentRuns } from "@/app/_components/home-recent-runs";
+import { NotAdoptedBand } from "@/app/_components/not-adopted-band";
 
 export const metadata = { title: "Overview" };
 
@@ -43,6 +45,7 @@ export default async function TenantHome(props: {
   let kpis: TenantKpi;
   let runs: TenantRunsResponse;
   let prsResult: { body: PRsResponse; unavailable: boolean };
+  let unadoptedResult: { body: TenantTicketsResponse; unavailable: boolean };
   // The review queue depends on this feed. A failed request must not be
   // rendered as an empty queue; the recent-runs section can still render.
   const prsPromise = serverGet<PRsResponse>(
@@ -50,18 +53,30 @@ export default async function TenantHome(props: {
   )
     .then((body) => ({ body, unavailable: false }))
     .catch(() => ({ body: { prs: [] } as PRsResponse, unavailable: true }));
+  // Unadopted tickets degrade explicitly instead of crashing Overview or
+  // pretending the band is empty when the receiver fails.
+  const unadoptedPromise = serverGet<TenantTicketsResponse>(
+    `/api/tenants/${encodeURIComponent(slug)}/tickets?adopted=false&limit=10`,
+  )
+    .then((body) => ({ body, unavailable: false }))
+    .catch(() => ({
+      body: { tickets: [] } as TenantTicketsResponse,
+      unavailable: true,
+    }));
   try {
-    [summary, config, kpis, runs, prsResult] = await Promise.all([
-      serverGet<TenantSummary>(`/api/tenants/${encodeURIComponent(slug)}`),
-      serverGet<TenantConfig>(
-        `/api/tenants/${encodeURIComponent(slug)}/config`,
-      ),
-      serverGet<TenantKpi>(`/api/tenants/${encodeURIComponent(slug)}/kpis`),
-      serverGet<TenantRunsResponse>(
-        `/api/tenants/${encodeURIComponent(slug)}/runs?limit=10`,
-      ),
-      prsPromise,
-    ]);
+    [summary, config, kpis, runs, prsResult, unadoptedResult] =
+      await Promise.all([
+        serverGet<TenantSummary>(`/api/tenants/${encodeURIComponent(slug)}`),
+        serverGet<TenantConfig>(
+          `/api/tenants/${encodeURIComponent(slug)}/config`,
+        ),
+        serverGet<TenantKpi>(`/api/tenants/${encodeURIComponent(slug)}/kpis`),
+        serverGet<TenantRunsResponse>(
+          `/api/tenants/${encodeURIComponent(slug)}/runs?limit=10`,
+        ),
+        prsPromise,
+        unadoptedPromise,
+      ]);
   } catch (err) {
     if (
       err instanceof ServerApiError &&
@@ -72,6 +87,8 @@ export default async function TenantHome(props: {
   }
 
   const { body: prs, unavailable: prsFeedUnavailable } = prsResult;
+  const { body: unadopted, unavailable: unadoptedUnavailable } =
+    unadoptedResult;
   const prTitles = prTitleMap(prs.prs);
 
   const personaName =
@@ -148,6 +165,12 @@ export default async function TenantHome(props: {
         />
         <KpiCard label="Active members" value={kpis.active_members} />
       </section>
+
+      <NotAdoptedBand
+        slug={slug}
+        tickets={unadopted.tickets}
+        unavailable={unadoptedUnavailable}
+      />
 
       <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(260px,0.8fr)_minmax(0,2fr)]">
         <Surface

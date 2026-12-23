@@ -11,6 +11,7 @@ import {
   tenantAuditFixture,
   tenantPrsFixture,
   tenantReportFixture,
+  tenantTicketsFixture,
 } from "../e2e/mock/fixtures/tenant.mjs";
 import { ROUTES } from "../e2e/mock/routes.mjs";
 import { createMockServer, parseMockPort } from "../e2e/mock/server.mjs";
@@ -47,6 +48,9 @@ test("every surface's read routes stay addressable", () => {
     "/api/tenants/other-workspace",
     "/api/tenants/acme/runs/run-99",
     "/api/tenants/acme/prs/qubitquilt/boop/357",
+    "/api/tenants/acme/tickets",
+    "/api/tenants/other-workspace/tickets",
+    "/api/tenants/acme/themes",
     "/api/admin/tenants/acme",
     "/api/admin/metrics",
     "/api/admin/metrics/by-tenant",
@@ -91,6 +95,46 @@ test("function-valued fixtures narrow on the query the pages send", () => {
   assert.equal(
     tenantPrsFixture(new URLSearchParams("repo=qubitquilt/boop")).prs.length,
     1,
+  );
+  assert.deepEqual(
+    tenantTicketsFixture(new URLSearchParams("adopted=false")).tickets.map(
+      (t) => t.id,
+    ),
+    ["tkt-482", "tkt-auth-1"],
+  );
+  assert.deepEqual(
+    tenantTicketsFixture(new URLSearchParams("state=not_run")).tickets.map(
+      (t) => t.id,
+    ),
+    ["tkt-482"],
+  );
+  assert.deepEqual(
+    tenantTicketsFixture(new URLSearchParams("source=linear_issue")).tickets.map(
+      (t) => t.id,
+    ),
+    ["tkt-lin-19"],
+  );
+  const page1 = tenantTicketsFixture(new URLSearchParams("limit=2"));
+  assert.deepEqual(
+    page1.tickets.map((t) => t.id),
+    ["tkt-482", "tkt-lin-19"],
+  );
+  assert.equal(page1.next_cursor, "tkt-lin-19");
+  const page2 = tenantTicketsFixture(
+    new URLSearchParams(`limit=2&cursor=${page1.next_cursor}`),
+  );
+  assert.deepEqual(
+    page2.tickets.map((t) => t.id),
+    ["tkt-auth-1"],
+  );
+  assert.equal(page2.next_cursor, undefined);
+  assert.deepEqual(
+    tenantTicketsFixture(new URLSearchParams("limit=2&cursor=unknown")).tickets,
+    [],
+  );
+  assert.deepEqual(
+    tenantTicketsFixture(new URLSearchParams(""), "other-workspace").tickets,
+    [],
   );
   assert.throws(() => tenantReportFixture("by-nope"), /unknown report dimension/);
 });
@@ -433,4 +477,76 @@ test("the request log records reads and the reset clears it", async () => {
   await fetch(`${base}/mock/requests/reset`, { method: "POST" });
   const cleared = await (await fetch(`${base}/mock/requests`)).json();
   assert.deepEqual(cleared.requests, []);
+});
+
+test("ticket detail and adopt handlers enforce method, lookup, and validation", async () => {
+  const listPage1 = await (await fetch(`${base}/api/tenants/acme/tickets?limit=2`)).json();
+  assert.deepEqual(
+    listPage1.tickets.map((t) => t.id),
+    ["tkt-482", "tkt-lin-19"],
+  );
+  assert.equal(listPage1.next_cursor, "tkt-lin-19");
+  const listPage2 = await (
+    await fetch(`${base}/api/tenants/acme/tickets?limit=2&cursor=${listPage1.next_cursor}`)
+  ).json();
+  assert.deepEqual(
+    listPage2.tickets.map((t) => t.id),
+    ["tkt-auth-1"],
+  );
+  assert.equal(listPage2.next_cursor, undefined);
+  assert.deepEqual(
+    (await (await fetch(`${base}/api/tenants/other-workspace/tickets`)).json()).tickets,
+    [],
+  );
+
+  const detail = await fetch(`${base}/api/tenants/acme/tickets/tkt-482`);
+  assert.equal(detail.status, 200);
+  const detailBody = await detail.json();
+  assert.equal(detailBody.ticket.state, "not_run");
+  assert.deepEqual(detailBody.adoptions, []);
+
+  assert.equal(
+    (await fetch(`${base}/api/tenants/acme/tickets/missing`)).status,
+    404,
+  );
+  assert.equal(
+    (await fetch(`${base}/api/tenants/other-workspace/tickets/tkt-482`)).status,
+    404,
+  );
+  assert.equal(
+    (
+      await fetch(`${base}/api/tenants/other-workspace/tickets/tkt-482/adopt`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ goal_id: "goal-billing" }),
+      })
+    ).status,
+    404,
+  );
+  assert.equal(
+    (await fetch(`${base}/api/tenants/acme/tickets/tkt-482`, { method: "POST" })).status,
+    501,
+  );
+
+  const badAdopt = await fetch(`${base}/api/tenants/acme/tickets/tkt-482/adopt`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ goal_id: "   " }),
+  });
+  assert.equal(badAdopt.status, 400);
+  assert.deepEqual(await badAdopt.json(), {
+    field: "goal_id",
+    message: "is required",
+  });
+
+  const adopted = await fetch(`${base}/api/tenants/acme/tickets/tkt-482/adopt`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ goal_id: "goal-billing", theme_id: "theme-billing" }),
+  });
+  assert.equal(adopted.status, 200);
+  const adoptedBody = await adopted.json();
+  assert.equal(adoptedBody.ticket.goal_id, "goal-billing");
+  assert.equal(adoptedBody.ticket.theme_id, "theme-billing");
+  assert.equal(adoptedBody.adoption.adopted_by, "user:4242");
 });

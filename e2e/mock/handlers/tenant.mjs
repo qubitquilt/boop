@@ -5,9 +5,15 @@
  */
 
 import { sendJSON, sendText, readJSON } from "../http.mjs";
-import { TENANT_CONFIG } from "../fixtures/tenant.mjs";
+import {
+  TENANT_CONFIG,
+  TENANT_TICKET_ADOPTIONS,
+  ticketsForTenant,
+} from "../fixtures/tenant.mjs";
 
 const CONFIG_FIELD = /^\/api\/(?:admin\/)?tenants\/acme\/config\/([a-z_]+)$/;
+const TENANT_TICKET_DETAIL = /^\/api\/tenants\/([^/]+)\/tickets\/([^/]+)$/;
+const TENANT_TICKET_ADOPT = /^\/api\/tenants\/([^/]+)\/tickets\/([^/]+)\/adopt$/;
 
 /**
  * The header-triggered removal failure, carrying the status the spec
@@ -265,6 +271,69 @@ export const tenantHandlers = [
           role: body?.role ?? "member",
           created_at: "2026-02-11T14:00:00Z",
         });
+      });
+    },
+  },
+  {
+    // BOOP-549: ticket detail with adoption history. Read-only so POST
+    // falls through to the 501 refusal in server.mjs.
+    match: ({ pathname, req }) =>
+      req.method === "GET" && TENANT_TICKET_DETAIL.test(pathname),
+    handle: ({ res, pathname }) => {
+      const match = TENANT_TICKET_DETAIL.exec(pathname);
+      const tenantId = decodeURIComponent(match[1]);
+      const ticketId = decodeURIComponent(match[2]);
+      const ticket = ticketsForTenant(tenantId).find((t) => t.id === ticketId);
+      if (!ticket) {
+        sendJSON(res, 404, { error: "ticket not found" });
+        return;
+      }
+      sendJSON(res, 200, {
+        ticket,
+        adoptions: Object.hasOwn(TENANT_TICKET_ADOPTIONS, ticket.id)
+          ? TENANT_TICKET_ADOPTIONS[ticket.id]
+          : [],
+      });
+    },
+  },
+  {
+    // BOOP-549: adopt a ticket onto a goal (and optional theme). Echoes
+    // the adopted ticket without mutating the fixture across scenarios.
+    match: ({ pathname, req }) =>
+      req.method === "POST" && TENANT_TICKET_ADOPT.test(pathname),
+    handle: ({ req, res, pathname }) => {
+      const match = TENANT_TICKET_ADOPT.exec(pathname);
+      const tenantId = decodeURIComponent(match[1]);
+      const ticketId = decodeURIComponent(match[2]);
+      const ticket = ticketsForTenant(tenantId).find((t) => t.id === ticketId);
+      if (!ticket) {
+        sendJSON(res, 404, { error: "ticket not found" });
+        return;
+      }
+      readJSON(req).then((body) => {
+        const goalId = String(body?.goal_id ?? "").trim();
+        if (!goalId) {
+          sendJSON(res, 400, { field: "goal_id", message: "is required" });
+          return;
+        }
+        const rawTheme = body?.theme_id;
+        const themeId = typeof rawTheme === "string" && rawTheme.trim() ? rawTheme.trim() : undefined;
+        const adoptedAt = "2026-12-23T15:00:00Z";
+        const updated = {
+          ...ticket,
+          goal_id: goalId,
+          ...(themeId ? { theme_id: themeId } : {}),
+          updated_at: adoptedAt,
+        };
+        const adoption = {
+          id: `adp-${ticket.id}`,
+          ticket_id: ticket.id,
+          goal_id: goalId,
+          ...(themeId ? { theme_id: themeId } : {}),
+          adopted_by: "user:4242",
+          adopted_at: adoptedAt,
+        };
+        sendJSON(res, 200, { ticket: updated, adoption });
       });
     },
   },
