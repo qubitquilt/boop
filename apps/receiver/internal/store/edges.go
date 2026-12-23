@@ -20,6 +20,8 @@ import (
 )
 
 // EdgeNodeType is the closed vocabulary for link graph node types.
+// Keep in sync with edges_from_type_check and edges_to_type_check in
+// migrateV76 (apps/receiver/internal/store/migrations.go).
 type EdgeNodeType string
 
 const (
@@ -30,6 +32,8 @@ const (
 )
 
 // EdgeKind is the closed vocabulary for directed edge kinds in the link graph.
+// Keep in sync with edges_kind_check in migrateV76
+// (apps/receiver/internal/store/migrations.go).
 type EdgeKind string
 
 const (

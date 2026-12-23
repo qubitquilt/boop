@@ -1091,8 +1091,11 @@ review runs live in `edges` (migration v76), with closed node types
 idempotent on `(tenant_id, from_type, from_ref, to_type, to_ref, kind)`
 and cascade on tenant deletion. Persisting a tenant-scoped PR review run
 records its `pr_has_review`, `pr_has_commit`, and `run_evaluates_commit`
-edges in the same transaction; `GetTicketLineage` answers ticket → PR →
-commit → run → latest verdict in one tenant-scoped SQL query.
+edges in the same transaction. `LinkTicketToPR` (`ticket_has_pr`) and
+`GetTicketLineage` (ticket → PR → commit → run → latest verdict in one
+tenant-scoped SQL query) are currently store-layer primitives; no
+webhook or HTTP route writes `ticket_has_pr` or calls `GetTicketLineage`
+yet.
 
 ## Dedup (`claimJobSlot`)
 
