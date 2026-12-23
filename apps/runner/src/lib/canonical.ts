@@ -7,6 +7,8 @@
 // every manifest is serialized through this function: object keys sorted
 // recursively, no insignificant whitespace.
 
+import { compareCodeUnit } from "./strings.ts";
+
 /** canonicalJson serializes a JSON value with recursively sorted keys. */
 export function canonicalJson(value: unknown): string {
   return JSON.stringify(sortValue(value));
@@ -23,7 +25,7 @@ function sortValue(value: unknown): unknown {
     // drop the key, so two inputs that differ only in `__proto__` would
     // serialize identically and share a digest.
     const out: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
-    for (const key of Object.keys(source).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) {
+    for (const key of Object.keys(source).sort(compareCodeUnit)) {
       const item = source[key];
       // undefined is not representable in JSON; dropping it keeps the
       // serialization stable whether a caller passed an absent field or

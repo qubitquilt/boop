@@ -21,6 +21,7 @@
 
 import { createHash } from "node:crypto";
 import { canonicalJson } from "./canonical.ts";
+import { compareCodeUnit } from "./strings.ts";
 import { FREEZE_STAGE_ID, PROMPT_INPUTS, type PromptInput } from "./prompt_inputs.ts";
 import {
   sha256Hex,
@@ -137,7 +138,7 @@ export async function buildInputManifest(
     }
   }
   entries.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  liveGaps.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  liveGaps.sort(compareCodeUnit);
   const deduped = [...new Map(entries.map((entry) => [entry.id, entry])).values()]
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const manifest: InputManifest = {
@@ -636,7 +637,7 @@ async function readDirFiles(
   }
   const files: { path: string; sha256: string; bytes: number }[] = [];
   const unreadable: string[] = [];
-  for (const name of [...names].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) {
+  for (const name of [...names].sort(compareCodeUnit)) {
     const child = joinPath(path, name);
     const file = await readBytes(child, deps);
     if (file) {
@@ -659,7 +660,7 @@ async function readDirFiles(
     }
   }
   files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-  unreadable.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  unreadable.sort(compareCodeUnit);
   return { files, unreadable };
 }
 
@@ -689,7 +690,7 @@ function freezeRun(ctx: Ctx): FreezeRun {
     review_number: ctx.reviewNumber,
     previous_head_sha: ctx.previousHeadSha ?? null,
     diff_range: ctx.scope?.range ?? ctx.diffRange ?? null,
-    changed_files: [...(ctx.scope?.changedFiles ?? [])].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    changed_files: [...(ctx.scope?.changedFiles ?? [])].sort(compareCodeUnit),
   };
 }
 
@@ -774,10 +775,11 @@ function expandEnvIds(id: string, env: Record<string, string | undefined>): stri
   const escaped = id.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
   const pattern = replaceAnglePlaceholders(escaped).replace(/\*/g, ".*");
   const re = new RegExp(`^${pattern}$`);
-  const matched = keys.filter((key) => re.test(key)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const matched = keys.filter((key) => re.test(key)).sort(compareCodeUnit);
   return matched;
 }
 
+// Exported for unit tests.
 /**
  * replaceAnglePlaceholders is the linear equivalent of the regex
  * `/<[^>]+>/g` (replace each match with `.+`): one left-to-right pass,
@@ -786,7 +788,7 @@ function expandEnvIds(id: string, env: Record<string, string | undefined>): stri
  * placeholder; the regex retried at the `>` and kept scanning, and so
  * does this.
  */
-function replaceAnglePlaceholders(text: string): string {
+export function replaceAnglePlaceholders(text: string): string {
   let out = "";
   let i = 0;
   while (i < text.length) {
@@ -807,7 +809,7 @@ function replaceAnglePlaceholders(text: string): string {
 
 function providerRouting(env: Record<string, string | undefined>): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const key of Object.keys(env).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) {
+  for (const key of Object.keys(env).sort(compareCodeUnit)) {
     if (key.startsWith("BOOP_OPENROUTER_PROVIDER_") && env[key] !== undefined) {
       out[key] = env[key] as string;
     }
@@ -817,7 +819,7 @@ function providerRouting(env: Record<string, string | undefined>): Record<string
 
 function decisionSwitches(env: Record<string, string | undefined>): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const key of Object.keys(env).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) {
+  for (const key of Object.keys(env).sort(compareCodeUnit)) {
     if (!key.startsWith("BOOP_DECISION_")) continue;
     if (key === "BOOP_DECISION_MODEL" || key === "BOOP_DECISION_MIN_CONFIDENCE") continue;
     const value = env[key];

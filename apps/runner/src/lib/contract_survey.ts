@@ -249,6 +249,7 @@ export function buildSurveyPrompt(
   ].join("\n");
 }
 
+// Exported for unit tests.
 /**
  * surveyBodies returns the JSON bodies a reply carries, in order.
  *
@@ -259,7 +260,7 @@ export function buildSurveyPrompt(
  * merged. The echo's own card names a file that is not there, so the
  * guard rejects it — an echo can never become a card.
  */
-function surveyBodies(text: string): string[] {
+export function surveyBodies(text: string): string[] {
   const out: string[] = [];
   // The fence's info string (`json`, `JSON\n`, spaces) is stripped from
   // the captured body below instead of being matched before it: a prefix

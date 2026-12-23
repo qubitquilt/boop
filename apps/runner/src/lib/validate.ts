@@ -70,7 +70,8 @@ import type {
 // The revision note applyVerdicts appends to a revised finding's
 // body. Stripped before re-appending so a finding that passes
 // through two meta-review passes does not accumulate notes.
-function stripRevisionAnnotation(body: string): string {
+// Exported for unit tests.
+export function stripRevisionAnnotation(body: string): string {
   // The linear equivalent of
   // `/\n*\(severity revised by challenge pass:[^\n]*\)[ \t]*$/`. The
   // note can only end the input, so the closing `)` is the last one on
@@ -81,9 +82,9 @@ function stripRevisionAnnotation(body: string): string {
   const lineStart = body.lastIndexOf("\n") + 1;
   const open = body.indexOf(marker, lineStart);
   if (open < 0) return body;
-  let close = body.length;
-  while (close > open && (body[close - 1] === " " || body[close - 1] === "\t")) close--;
-  if (close <= open || body[close - 1] !== ")") return body;
+  let end = body.length;
+  while (end > open && (body[end - 1] === " " || body[end - 1] === "\t")) end--;
+  if (end <= open || body[end - 1] !== ")") return body;
   let start = open;
   while (start > 0 && body[start - 1] === "\n") start--;
   return body.slice(0, start);

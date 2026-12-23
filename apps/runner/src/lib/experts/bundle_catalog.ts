@@ -30,6 +30,8 @@
 
 import { parse as parseYaml } from "yaml";
 
+import { compareCodeUnit } from "../strings.ts";
+
 // NOT_APPLICABLE_BUNDLE is the choice key the assignment's questions
 // use for "the contract carries no concern of its own". It travels in
 // the same criteria map as the bundle names, so a bundle that took it
@@ -208,7 +210,7 @@ export function buildBundles(
     bundles.push({
       ...bundle,
       contractKinds: [...bundle.contractKinds],
-      skills: [...bundle.skills].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+      skills: [...bundle.skills].sort(compareCodeUnit),
     });
   }
 

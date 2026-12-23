@@ -806,7 +806,8 @@ const PATH_LINE_PATTERN = /(`[^`\n]+`[ \t]*:\d+|`[^`\n]+`[ \t]*:?line[ \t]*\d+|[
 const PATH_LINE_AT = new RegExp(PATH_LINE_PATTERN.source, "y");
 const PATH_TOKEN_CHAR = /[a-zA-Z0-9_./-]/;
 
-function* pathLineMatches(line: string): Generator<RegExpExecArray> {
+// Exported for unit tests.
+export function* pathLineMatches(line: string): Generator<RegExpExecArray> {
   let cursor = 0;
   while (cursor < line.length) {
     PATH_LINE_AT.lastIndex = cursor;

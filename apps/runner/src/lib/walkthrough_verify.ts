@@ -60,7 +60,8 @@ const BARE_PATH_AT = new RegExp(BARE_PATH_RE.source, "y");
 const BARE_TOKEN_CHAR = /[\w.@+-]/;
 const BARE_START_BLOCKER = /[\w./]/;
 
-function* barePathMatches(text: string): Generator<RegExpExecArray> {
+// Exported for unit tests.
+export function* barePathMatches(text: string): Generator<RegExpExecArray> {
   let cursor = 0;
   while (cursor < text.length) {
     BARE_PATH_AT.lastIndex = cursor;

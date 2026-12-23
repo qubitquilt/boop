@@ -27,6 +27,7 @@ import { FLAG_STACK_SEAMS, isEnabled, type FeatureFlags } from "./flags.ts";
 import { wrapUntrusted } from "./prompt_parts.ts";
 import { assertSafeRef, assertSafeSha } from "./security.ts";
 import type { ResolvedStackPlan, StackPlan } from "./stack_plan.ts";
+import { compareCodeUnit } from "./strings.ts";
 import type { Ctx, FsLike } from "../types.ts";
 import type { DiffScopeDeps } from "./diff_scope.ts";
 
@@ -201,7 +202,7 @@ export function computeStackSeams(
   });
 
   const regions: StackSeamRegion[] = [];
-  const paths = [...current.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const paths = [...current.keys()].sort(compareCodeUnit);
 
   for (const path of paths) {
     const hunks = current.get(path) ?? [];
