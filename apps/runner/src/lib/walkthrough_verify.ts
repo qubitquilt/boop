@@ -51,7 +51,13 @@ const FILE_EXT_RE = new RegExp(
 // characters. Backtracking over the pieces still picks the
 // rightmost viable extension dot, exactly as the segment-wide
 // class did.
-const BARE_PATH_RE = /(?<![\w./])(?:[\w@+-]+|\.[\w@+-]*)(?:\.[\w@+-]*)*(?:\/(?:[\w@+-]+|\.[\w@+-]*)(?:\.[\w@+-]*)*)+\.[A-Za-z0-9]+\b/g;
+// One path segment, shared by the first segment and the slash loop
+// below so the piece class lives in exactly one place.
+const BARE_SEGMENT_SRC = String.raw`(?:[\w@+-]+|\.[\w@+-]*)(?:\.[\w@+-]*)*`;
+const BARE_PATH_RE = new RegExp(
+  String.raw`(?<![\w./])${BARE_SEGMENT_SRC}(?:\/${BARE_SEGMENT_SRC})+\.[A-Za-z0-9]+\b`,
+  "g",
+);
 const BACKTICK_RE = /`([^`\n]+)`/g;
 
 // BARE_PATH_AT applies BARE_PATH_RE at one position (sticky). The global
