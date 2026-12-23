@@ -1054,6 +1054,16 @@ on a PR. The receiver:
 Bare mentions and references to "review" (e.g. "the prior review was
 great") do **not** trigger.
 
+### `issues`
+
+Accepted, HMAC-verified, and recorded durably in `webhook_events` with
+issue subject coordinates (`subject_type = "issue"`,
+`subject_ref = "<number>"`, `pr_number = NULL`). The receiver consults
+`routing_rules` for `(tenant_id, "issues")`, whose platform default is
+`triage` with `enabled = false` until the triage profile exists. When
+disabled, the receiver acks `202` with status `routing_disabled`
+without enqueuing a workflow or writing a `prs` row.
+
 ## Dedup (`claimJobSlot`)
 
 The Job name encodes the head SHA. Both the K8s API and the durable

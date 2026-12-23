@@ -32,6 +32,7 @@ import (
 const (
 	eventPullRequest              = "pull_request"
 	eventIssueComment             = "issue_comment"
+	eventIssues                   = "issues"
 	eventInstallation             = "installation"
 	eventInstallationRepositories = "installation_repositories"
 )
@@ -46,6 +47,7 @@ const (
 var webhookEventTypes = []string{
 	eventPullRequest,
 	eventIssueComment,
+	eventIssues,
 	eventInstallation,
 	eventInstallationRepositories,
 }
@@ -92,6 +94,7 @@ type eventSubject struct {
 var subjectRules = map[string]func(body []byte) eventSubject{
 	eventPullRequest:              pullRequestSubject,
 	eventIssueComment:             issueCommentSubject,
+	eventIssues:                   issuesSubject,
 	eventInstallation:             installationSubject,
 	eventInstallationRepositories: installationSubject,
 }
@@ -133,6 +136,21 @@ func issueCommentSubject(body []byte) eventSubject {
 		subject.PRNumber = &number
 	}
 	return subject
+}
+
+// issuesSubject reads the issue a delivery is about (BOOP-537, #1047).
+//
+// An issue event carries the issue's number as its subject reference
+// and leaves PRNumber nil: an issue is not a pull request.
+func issuesSubject(body []byte) eventSubject {
+	meta, err := parseIssues(body)
+	if err != nil {
+		return eventSubject{}
+	}
+	return eventSubject{
+		Type: "issue",
+		Ref:  strconv.Itoa(meta.Number),
+	}
 }
 
 // installationSubject reads the installation a delivery is about.
