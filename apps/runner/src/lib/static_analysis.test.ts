@@ -10,6 +10,9 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { chunkFiles, detectToolchain, runStaticAnalysis } from "./static_analysis.ts";
+import { evaluateReviewVerdict } from "./review_verdict.ts";
+import { fakeCtx, recordingDeps } from "./workflow_test_helpers.ts";
+import type { Ctx, Deps, State } from "../types.ts";
 
 describe("static_analysis", () => {
   // --- chunkFiles -------------------------------------------------------
@@ -97,13 +100,15 @@ describe("static_analysis", () => {
       scope: overrides.scope as { changedFiles: string[] } | undefined,
     } as never);
 
-    // A repo with no tsconfig anywhere: every probe is ENOENT, so
-    // discovery COMPLETES and reports "no config above these files".
-    // That is the one case where the bare file-args tsc form is
-    // honest, and the default stub states it explicitly instead of
-    // leaving `fs` absent (absence now means "discovery failed").
+    // A repo with no tsconfig anywhere and installed root node_modules:
+    // every tsconfig probe is ENOENT so discovery completes cleanly, and
+    // stat confirms `/work/repo/node_modules` exists so tsc is eligible.
     const noTsconfig = {
       readFile: async () => {
+        throw Object.assign(new Error("ENOENT: no such file"), { code: "ENOENT" });
+      },
+      stat: async (p: string) => {
+        if (p === "/work/repo/node_modules") return { mtimeMs: 0, size: 0 };
         throw Object.assign(new Error("ENOENT: no such file"), { code: "ENOENT" });
       },
     };
@@ -636,6 +641,10 @@ describe("static_analysis", () => {
           if (p === "/work/repo/packages/a/tsconfig.json") return "{}";
           throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
         },
+        stat: async (p: string) => {
+          if (p === "/work/repo/node_modules") return { mtimeMs: 0, size: 0 };
+          throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+        },
       };
       const projectOutput = [
         "src/x.ts(2,1): error TS2322: Type 'string' is not assignable to type 'number'.",
@@ -696,6 +705,10 @@ describe("static_analysis", () => {
         readFile: async () => {
           throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
         },
+        stat: async (p: string) => {
+          if (p === "/work/repo/node_modules") return { mtimeMs: 0, size: 0 };
+          throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+        },
       };
       const tscCalls: Array<{ args: string[]; cwd?: string }> = [];
       const execFile = async (cmd: string, args: string[], opts?: object) => {
@@ -716,6 +729,476 @@ describe("static_analysis", () => {
       assert.equal(tscCalls[0].cwd, "/work/repo");
       assert.ok(tscCalls[0].args.includes("src/plain.ts"));
       assert.ok(!tscCalls[0].args.includes("-p"));
+    });
+
+    it("missing node_modules skips tsc cleanly and keeps code-correctness met (#1512)", async () => {
+      const logs: string[] = [];
+      const fs = {
+        readFile: async (p: string) => {
+          if (p === "/work/repo/apps/web-tenant/tsconfig.json") return "{}";
+          throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+        },
+        stat: async () => {
+          throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+        },
+      };
+      const tscCalls: string[][] = [];
+      const execFile = async (cmd: string, args: string[]) => {
+        if (args[0] === "--no-install" && args[1] === "tsc") return { exitCode: 0 };
+        if (args[0] === "--no-install") return { exitCode: 1 };
+        if (cmd === "npx" && args[0] === "tsc") {
+          tscCalls.push(args);
+          return {
+            exitCode: 2,
+            stdout:
+              "src/page.tsx(1,1): error TS2307: Cannot find module 'react' or its corresponding type declarations.",
+            stderr: "",
+          };
+        }
+        return { exitCode: 127 };
+      };
+
+      const ctx = makeCtx({
+        scope: { changedFiles: ["apps/web-tenant/src/page.tsx", "scripts/check.ts"] },
+      });
+      const deps = {
+        ...makeDeps(execFile as never, { fs }),
+        log: (...args: unknown[]) => {
+          logs.push(String(args[1]));
+        },
+      };
+      const state: State = { passed: [], findings: [] };
+      const result = await runStaticAnalysis(ctx, deps as never, state);
+
+      assert.equal(tscCalls.length, 0, "tsc must not run without node_modules");
+      assert.equal(result.ran, false);
+      assert.equal(result.exits.tsc, undefined);
+      assert.equal(result.emitted, 0);
+      assert.deepEqual(result.skipped, ["tsc: node_modules not installed"]);
+      assert.deepEqual(state.findings, []);
+      assert.ok(
+        logs.includes("node_modules not installed; skipping tsc"),
+        `expected skip log, got: ${JSON.stringify(logs)}`,
+      );
+
+      const verdict = await evaluateReviewVerdict(
+        { ...fakeCtx, prTitle: "Update tenant dashboard" } as Ctx,
+        recordingDeps() as unknown as Deps,
+        state,
+      );
+      assert.equal(verdict.outcome, "met");
+      assert.equal(verdict.codeCorrectness.met, true);
+    });
+
+    it("empty node_modules directory skips tsc cleanly (#1512)", async () => {
+      const fs = {
+        readFile: async (p: string) => {
+          if (p === "/work/repo/tsconfig.json") return "{}";
+          throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+        },
+        stat: async (p: string) => {
+          if (p === "/work/repo/node_modules") {
+            return { mtimeMs: 0, size: 0, isDirectory: () => true };
+          }
+          throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+        },
+        readdir: async () => [],
+      };
+      const tscCalls: string[][] = [];
+      const execFile = async (cmd: string, args: string[]) => {
+        if (args[0] === "--no-install" && args[1] === "tsc") return { exitCode: 0 };
+        if (args[0] === "--no-install") return { exitCode: 1 };
+        if (cmd === "npx" && args[0] === "tsc") {
+          tscCalls.push(args);
+          return { exitCode: 2, stdout: "", stderr: "" };
+        }
+        return { exitCode: 127 };
+      };
+
+      const ctx = makeCtx({ scope: { changedFiles: ["src/app.tsx"] } });
+      const deps = makeDeps(execFile as never, { fs });
+      const state = makeState();
+      const result = await runStaticAnalysis(ctx, deps, state);
+
+      assert.equal(tscCalls.length, 0);
+      assert.equal(result.ran, false);
+      assert.equal(result.emitted, 0);
+      assert.deepEqual(result.skipped, ["tsc: node_modules not installed"]);
+    });
+
+    it("node_modules check failure skips tsc while letting eslint run (#1512)", async () => {
+      const logs: string[] = [];
+      const fs = {
+        readFile: async (p: string) => {
+          if (p === "/work/repo/tsconfig.json") return "{}";
+          throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+        },
+        stat: async () => {
+          throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+        },
+      };
+      const tscCalls: string[][] = [];
+      const execFile = async (cmd: string, args: string[]) => {
+        if (args[0] === "--no-install") return { exitCode: 0 };
+        if (cmd === "npx" && args[0] === "tsc") {
+          tscCalls.push(args);
+          return { exitCode: 1, stdout: "", stderr: "" };
+        }
+        if (cmd === "npx" && args[0] === "eslint") {
+          return {
+            exitCode: 1,
+            stdout: "src/foo.ts: line 3, col 1, Error - Unexpected var (no-var)",
+            stderr: "",
+          };
+        }
+        return { exitCode: 127 };
+      };
+
+      const ctx = makeCtx({ scope: { changedFiles: ["src/foo.ts"] } });
+      const deps = {
+        ...makeDeps(execFile as never, { fs }),
+        log: (...args: unknown[]) => {
+          logs.push(String(args[1]));
+        },
+      };
+      const state = makeState();
+      const result = await runStaticAnalysis(ctx, deps as never, state);
+
+      assert.equal(tscCalls.length, 0);
+      assert.equal(result.ran, true);
+      assert.equal(result.exits.tsc, undefined);
+      assert.equal(result.exits.eslint, 1);
+      assert.equal(result.emitted, 1);
+      assert.deepEqual(result.skipped, ["tsc: node_modules check failed"]);
+      assert.ok(logs.includes("node_modules check failed; skipping tsc"));
+    });
+
+    it("monorepo with package-local node_modules runs tsc only where installed (#1512)", async () => {
+      const fs = {
+        readFile: async (p: string) => {
+          if (
+            p === "/work/repo/packages/a/tsconfig.json" ||
+            p === "/work/repo/packages/b/tsconfig.json"
+          ) {
+            return "{}";
+          }
+          throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+        },
+        stat: async (p: string) => {
+          if (p === "/work/repo/packages/a/node_modules") return { mtimeMs: 0, size: 0 };
+          throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+        },
+      };
+      const tscCwds: string[] = [];
+      const execFile = async (cmd: string, args: string[], opts?: object) => {
+        if (args[0] === "--no-install" && args[1] === "tsc") return { exitCode: 0 };
+        if (args[0] === "--no-install") return { exitCode: 1 };
+        if (cmd === "npx" && args[0] === "tsc") {
+          const cwd = (opts as { cwd?: string } | undefined)?.cwd ?? "";
+          tscCwds.push(cwd);
+          return {
+            exitCode: 2,
+            stdout: "src/x.ts(4,1): error TS2322: Type 'string' is not assignable to type 'number'.",
+            stderr: "",
+          };
+        }
+        return { exitCode: 127 };
+      };
+
+      const ctx = makeCtx({
+        scope: { changedFiles: ["packages/a/src/x.ts", "packages/b/src/y.tsx"] },
+      });
+      const deps = makeDeps(execFile as never, { fs });
+      const state = makeState();
+      const result = await runStaticAnalysis(ctx, deps, state);
+
+      assert.deepEqual(tscCwds, ["/work/repo/packages/a"]);
+      assert.equal(result.ran, true);
+      assert.equal(result.emitted, 1);
+      assert.deepEqual(result.skipped, ["tsc: node_modules not installed"]);
+      const findings = state.findings as Array<{ path: string }>;
+      assert.equal(findings[0].path, "packages/a/src/x.ts");
+    });
+
+    it("missing-external-dependency TS2307 + TS7026 cascade is filtered and does not fail code-correctness (#1512)", async () => {
+      const logs: string[] = [];
+      const fs = {
+        readFile: async (p: string) => {
+          if (p === "/work/repo/apps/web-tenant/tsconfig.json") return "{}";
+          throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+        },
+        stat: async (p: string) => {
+          // Root node_modules exists (partial workspace), so tsc runs,
+          // but web-tenant packages (`react`, `next/link`, `@boop/ui`)
+          // are missing.
+          if (p === "/work/repo/node_modules") return { mtimeMs: 0, size: 0 };
+          throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+        },
+      };
+      const tscOutput = [
+        "src/page.tsx(1,22): error TS2307: Cannot find module 'react' or its corresponding type declarations.",
+        "src/page.tsx(2,18): error TS2307: Cannot find module 'next/link' or its corresponding type declarations.",
+        "src/page.tsx(3,24): error TS2307: Cannot find module '@boop/ui' or its corresponding type declarations.",
+        "src/page.tsx(4,1): error TS2792: Cannot find module 'lucide-react'. Did you mean to set the 'moduleResolution' option to 'nodenext', or to add aliases to the 'paths' option?",
+        "src/page.tsx(5,1): error TS2688: Cannot find type definition file for 'react'.",
+        "src/page.tsx(12,10): error TS7026: JSX element implicitly has type 'any' because no interface 'JSX.IntrinsicElements' exists.",
+        "src/page.tsx(12,10): error TS2875: This JSX tag requires the module path 'react/jsx-runtime' to exist, but none could be found.",
+        "src/page.tsx(14,20): error TS7006: Parameter 'e' implicitly has an 'any' type.",
+        "src/page.tsx(15,12): error TS7031: Binding element 'value' implicitly has an 'any' type.",
+        "src/page.tsx(18,8): error TS2741: Property 'children' is missing in type '{}' but required in type '{ children: ReactNode; }'.",
+        "src/page.tsx(20,10): error TS2503: Cannot find namespace 'JSX'.",
+        "src/page.tsx(21,10): error TS2304: Cannot find name 'React'.",
+        "src/page.tsx(22,8): error TS2786: 'Link' cannot be used as a JSX component.",
+      ].join("\n");
+
+      const execFile = async (cmd: string, args: string[]) => {
+        if (args[0] === "--no-install" && args[1] === "tsc") return { exitCode: 0 };
+        if (args[0] === "--no-install") return { exitCode: 1 };
+        if (cmd === "npx" && args[0] === "tsc") {
+          return { exitCode: 2, stdout: tscOutput, stderr: "" };
+        }
+        return { exitCode: 127 };
+      };
+
+      const ctx = makeCtx({
+        scope: { changedFiles: ["apps/web-tenant/src/page.tsx"] },
+      });
+      const deps = {
+        ...makeDeps(execFile as never, { fs }),
+        log: (...args: unknown[]) => {
+          logs.push(String(args[1]));
+        },
+      };
+      const state: State = { passed: [], findings: [] };
+      const result = await runStaticAnalysis(ctx, deps as never, state);
+
+      assert.equal(result.ran, true);
+      assert.equal(result.emitted, 0);
+      assert.equal(result.filtered, 13);
+      assert.deepEqual(state.findings, []);
+      assert.ok(logs.includes("filtered missing-dependency tsc diagnostics"));
+      assert.ok(
+        !logs.includes("tool exited non-zero but no findings parsed from its output"),
+        "filtered diagnostics must not trigger unrecognized-format warning",
+      );
+
+      const verdict = await evaluateReviewVerdict(
+        { ...fakeCtx, prTitle: "Update tenant page" } as Ctx,
+        recordingDeps() as unknown as Deps,
+        state,
+      );
+      assert.equal(verdict.outcome, "met");
+      assert.equal(verdict.codeCorrectness.met, true);
+    });
+
+    it("genuine TS2322, relative TS2307, alias TS2307, and non-cascade TS7006 still fail code-correctness (#1512)", async () => {
+      const fs = {
+        readFile: async (p: string) => {
+          if (p === "/work/repo/tsconfig.json") return "{}";
+          throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+        },
+        stat: async (p: string) => {
+          if (p === "/work/repo/node_modules") return { mtimeMs: 0, size: 0 };
+          throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+        },
+      };
+      const tscOutput = [
+        // Mixed file: one missing external module + two genuine errors.
+        "src/component.tsx(1,22): error TS2307: Cannot find module 'react' or its corresponding type declarations.",
+        "src/component.tsx(2,20): error TS2307: Cannot find module './does-not-exist' or its corresponding type declarations.",
+        "src/component.tsx(3,20): error TS2307: Cannot find module '@/components/Missing' or its corresponding type declarations.",
+        "src/component.tsx(10,7): error TS2322: Type 'string' is not assignable to type 'number'.",
+        // Clean-deps file: TS7006 and TS2741 are genuine errors here, not cascades.
+        "src/math.ts(4,12): error TS7006: Parameter 'x' implicitly has an 'any' type.",
+        "src/math.ts(8,5): error TS2741: Property 'children' is missing in type '{}' but required in type 'TreeNode'.",
+      ].join("\n");
+
+      const execFile = async (cmd: string, args: string[]) => {
+        if (args[0] === "--no-install" && args[1] === "tsc") return { exitCode: 0 };
+        if (args[0] === "--no-install") return { exitCode: 1 };
+        if (cmd === "npx" && args[0] === "tsc") {
+          return { exitCode: 2, stdout: tscOutput, stderr: "" };
+        }
+        return { exitCode: 127 };
+      };
+
+      const ctx = makeCtx({
+        scope: { changedFiles: ["src/component.tsx", "src/math.ts"] },
+      });
+      const deps = makeDeps(execFile as never, { fs });
+      const state: State = { passed: [], findings: [] };
+      const result = await runStaticAnalysis(ctx, deps, state);
+
+      assert.equal(result.ran, true);
+      assert.equal(result.filtered, 1);
+      assert.equal(result.emitted, 5);
+      const ids = (state.findings ?? []).map((f) => f.id);
+      assert.deepEqual(ids, [
+        "static-tsc-src/component.tsx:2:2307",
+        "static-tsc-src/component.tsx:3:2307",
+        "static-tsc-src/component.tsx:10:2322",
+        "static-tsc-src/math.ts:4:7006",
+        "static-tsc-src/math.ts:8:2741",
+      ]);
+
+      const verdict = await evaluateReviewVerdict(
+        { ...fakeCtx, prTitle: "Add component and math helper" } as Ctx,
+        recordingDeps() as unknown as Deps,
+        state,
+      );
+      assert.equal(verdict.outcome, "not_met");
+      assert.equal(verdict.codeCorrectness.met, false);
+    });
+
+    it("absent workspace package @boop/ui filters TS2307 and keeps code-correctness met (#1512)", async () => {
+      const fs = {
+        readFile: async (p: string) => {
+          if (p === "/work/repo/apps/web-tenant/tsconfig.json") return "{}";
+          throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+        },
+        stat: async (p: string) => {
+          // Root node_modules exists, but @boop/ui is not installed/linked.
+          if (p === "/work/repo/node_modules") return { mtimeMs: 0, size: 0 };
+          throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+        },
+      };
+      const execFile = async (cmd: string, args: string[]) => {
+        if (args[0] === "--no-install" && args[1] === "tsc") return { exitCode: 0 };
+        if (args[0] === "--no-install") return { exitCode: 1 };
+        if (cmd === "npx" && args[0] === "tsc") {
+          return {
+            exitCode: 2,
+            stdout:
+              "src/page.tsx(1,24): error TS2307: Cannot find module '@boop/ui' or its corresponding type declarations.",
+            stderr: "",
+          };
+        }
+        return { exitCode: 127 };
+      };
+
+      const ctx = makeCtx({
+        scope: { changedFiles: ["apps/web-tenant/src/page.tsx"] },
+      });
+      const deps = makeDeps(execFile as never, { fs });
+      const state: State = { passed: [], findings: [] };
+      const result = await runStaticAnalysis(ctx, deps, state);
+
+      assert.equal(result.ran, true);
+      assert.equal(result.filtered, 1);
+      assert.equal(result.emitted, 0);
+      assert.deepEqual(state.findings, []);
+
+      const verdict = await evaluateReviewVerdict(
+        { ...fakeCtx, prTitle: "Use @boop/ui" } as Ctx,
+        recordingDeps() as unknown as Deps,
+        state,
+      );
+      assert.equal(verdict.outcome, "met");
+      assert.equal(verdict.codeCorrectness.met, true);
+    });
+
+    it("installed workspace package @boop/ui keeps broken subpath TS2307 and fails code-correctness (#1512)", async () => {
+      const fs = {
+        readFile: async (p: string) => {
+          if (p === "/work/repo/apps/web-tenant/tsconfig.json") return "{}";
+          throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+        },
+        stat: async (p: string) => {
+          if (
+            p === "/work/repo/apps/web-tenant/node_modules" ||
+            p === "/work/repo/apps/web-tenant/node_modules/@boop/ui"
+          ) {
+            return { mtimeMs: 0, size: 0 };
+          }
+          throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+        },
+      };
+      const execFile = async (cmd: string, args: string[]) => {
+        if (args[0] === "--no-install" && args[1] === "tsc") return { exitCode: 0 };
+        if (args[0] === "--no-install") return { exitCode: 1 };
+        if (cmd === "npx" && args[0] === "tsc") {
+          return {
+            exitCode: 2,
+            stdout:
+              "src/page.tsx(2,24): error TS2307: Cannot find module '@boop/ui/deleted-component' or its corresponding type declarations.",
+            stderr: "",
+          };
+        }
+        return { exitCode: 127 };
+      };
+
+      const ctx = makeCtx({
+        scope: { changedFiles: ["apps/web-tenant/src/page.tsx"] },
+      });
+      const deps = makeDeps(execFile as never, { fs });
+      const state: State = { passed: [], findings: [] };
+      const result = await runStaticAnalysis(ctx, deps, state);
+
+      assert.equal(result.ran, true);
+      assert.equal(result.filtered, undefined);
+      assert.equal(result.emitted, 1);
+      assert.equal(
+        state.findings?.[0]?.id,
+        "static-tsc-apps/web-tenant/src/page.tsx:2:2307",
+      );
+
+      const verdict = await evaluateReviewVerdict(
+        { ...fakeCtx, prTitle: "Import deleted UI subpath" } as Ctx,
+        recordingDeps() as unknown as Deps,
+        state,
+      );
+      assert.equal(verdict.outcome, "not_met");
+      assert.equal(verdict.codeCorrectness.met, false);
+    });
+
+    it("installed third-party package keeps broken subpath TS2307 while filtering absent packages (#1512)", async () => {
+      const fs = {
+        readFile: async (p: string) => {
+          if (p === "/work/repo/tsconfig.json") return "{}";
+          throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+        },
+        stat: async (p: string) => {
+          // `next` IS installed at repo root, while `react` is absent.
+          if (
+            p === "/work/repo/node_modules" ||
+            p === "/work/repo/node_modules/next"
+          ) {
+            return { mtimeMs: 0, size: 0 };
+          }
+          throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+        },
+      };
+      const tscOutput = [
+        "src/nav.tsx(1,22): error TS2307: Cannot find module 'react' or its corresponding type declarations.",
+        "src/nav.tsx(2,18): error TS2307: Cannot find module 'next/nonexistent' or its corresponding type declarations.",
+      ].join("\n");
+
+      const execFile = async (cmd: string, args: string[]) => {
+        if (args[0] === "--no-install" && args[1] === "tsc") return { exitCode: 0 };
+        if (args[0] === "--no-install") return { exitCode: 1 };
+        if (cmd === "npx" && args[0] === "tsc") {
+          return { exitCode: 2, stdout: tscOutput, stderr: "" };
+        }
+        return { exitCode: 127 };
+      };
+
+      const ctx = makeCtx({ scope: { changedFiles: ["src/nav.tsx"] } });
+      const deps = makeDeps(execFile as never, { fs });
+      const state: State = { passed: [], findings: [] };
+      const result = await runStaticAnalysis(ctx, deps, state);
+
+      assert.equal(result.ran, true);
+      assert.equal(result.filtered, 1);
+      assert.equal(result.emitted, 1);
+      assert.equal(state.findings?.[0]?.id, "static-tsc-src/nav.tsx:2:2307");
+
+      const verdict = await evaluateReviewVerdict(
+        { ...fakeCtx, prTitle: "Import broken next subpath" } as Ctx,
+        recordingDeps() as unknown as Deps,
+        state,
+      );
+      assert.equal(verdict.outcome, "not_met");
+      assert.equal(verdict.codeCorrectness.met, false);
     });
   });
 });

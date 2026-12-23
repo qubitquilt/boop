@@ -109,7 +109,7 @@ async function runExec(
   }
 }
 
-// --- tsconfig discovery ------------------------------------------------
+// --- tsconfig and node_modules discovery -------------------------------
 
 /**
  * One group of changed files that a single tsconfig project would
@@ -117,6 +117,168 @@ async function runExec(
  * the file — those files fall back to the bare file-args tsc form.
  */
 type TsconfigGroup = { configDir: string | null; files: string[] };
+
+function normalizeRepoRoot(repoDir: string): string {
+  return repoDir.length > 1 && repoDir.endsWith("/") ? repoDir.slice(0, -1) : repoDir;
+}
+
+function isWithinRepo(dir: string, repoDir: string): boolean {
+  const root = normalizeRepoRoot(repoDir);
+  return dir === root || dir.startsWith(`${root}/`);
+}
+
+/**
+ * createRepoUpwardFinder returns a memoized walker that climbs upward
+ * from `startDir` to `repoDir` (inclusive, never above `repoDir`) and
+ * returns the first directory for which `predicate(dir)` is true, or
+ * `null` when none matches. Every visited directory shares the resolved
+ * result so sibling lookups do not repeat the walk.
+ */
+function createRepoUpwardFinder(
+  repoDir: string,
+  predicate: (dir: string) => Promise<boolean>,
+): (startDir: string) => Promise<string | null> {
+  const memo = new Map<string, string | null>();
+  const root = normalizeRepoRoot(repoDir);
+  const repoParent = dirname(root);
+  return async (startDir: string): Promise<string | null> => {
+    const cached = memo.get(startDir);
+    if (cached !== undefined) return cached;
+
+    const visited: string[] = [];
+    let found: string | null = null;
+    let dir = startDir;
+    while (isWithinRepo(dir, root) && dir !== repoParent) {
+      const existing = memo.get(dir);
+      if (existing !== undefined) {
+        found = existing;
+        break;
+      }
+      visited.push(dir);
+      if (await predicate(dir)) {
+        found = dir;
+        break;
+      }
+      const parent = dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+    for (const d of visited) memo.set(d, found);
+    return found;
+  };
+}
+
+/**
+ * probeNodeModulesDir checks whether `dir/node_modules` is a present,
+ * non-empty directory. ENOENT / ENOTDIR return false; any other fs
+ * error (EACCES, missing fs seam) throws so the caller fails closed
+ * and skips tsc instead of running it against an unverifiable tree.
+ */
+async function probeNodeModulesDir(
+  dir: string,
+  fs: Deps["fs"] | undefined,
+): Promise<boolean> {
+  const nmPath = join(dir, "node_modules");
+  if (typeof fs?.stat === "function") {
+    try {
+      const st = (await fs.stat(nmPath)) as { isDirectory?: () => boolean } | undefined;
+      if (typeof st?.isDirectory === "function" && !st.isDirectory()) {
+        return false;
+      }
+      if (typeof fs.readdir === "function") {
+        const entries = await fs.readdir(nmPath);
+        return entries.length > 0;
+      }
+      return true;
+    } catch (e) {
+      const code = (e as { code?: unknown } | null)?.code;
+      if (code === "ENOENT" || code === "ENOTDIR") return false;
+      throw e;
+    }
+  }
+  if (typeof fs?.readdir === "function") {
+    try {
+      const entries = await fs.readdir(nmPath);
+      return entries.length > 0;
+    } catch (e) {
+      const code = (e as { code?: unknown } | null)?.code;
+      if (code === "ENOENT" || code === "ENOTDIR") return false;
+      throw e;
+    }
+  }
+  throw new Error("fs.stat and fs.readdir are unavailable");
+}
+
+/**
+ * probeInstalledPackage checks whether `dir/node_modules/<pkgRoot>`
+ * exists (following workspace symlinks via stat). Unlike
+ * probeNodeModulesDir, an unreadable/missing fs seam returns false so
+ * diagnostic filtering stays fail-soft once tsc has already run.
+ */
+async function probeInstalledPackage(
+  dir: string,
+  pkgRoot: string,
+  fs: Deps["fs"] | undefined,
+): Promise<boolean> {
+  const pkgPath = join(dir, "node_modules", pkgRoot);
+  if (typeof fs?.stat === "function") {
+    try {
+      await fs.stat(pkgPath);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  if (typeof fs?.readdir === "function") {
+    try {
+      await fs.readdir(pkgPath);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+/**
+ * createNodeModulesChecker returns a memoized predicate that walks
+ * upward from `startDir` to `repoDir` (inclusive, never above
+ * `repoDir`) looking for an installed `node_modules` directory.
+ * Running `tsc --noEmit` in a checkout without installed dependencies
+ * is an environment precondition failure that emits floods of fake
+ * TS2307 / TS7026 blocking diagnostics.
+ */
+function createNodeModulesChecker(
+  repoDir: string,
+  fs: Deps["fs"] | undefined,
+): (startDir: string) => Promise<boolean> {
+  const find = createRepoUpwardFinder(repoDir, (dir) => probeNodeModulesDir(dir, fs));
+  return async (startDir: string): Promise<boolean> => (await find(startDir)) !== null;
+}
+
+/**
+ * createPackagePresenceChecker returns a memoized predicate that walks
+ * upward from `startDir` to `repoDir` checking whether
+ * `node_modules/<pkgRoot>` is installed. Used to distinguish missing
+ * dependencies from genuine broken subpath imports on installed
+ * packages (e.g. `@boop/ui/deleted-component` or `next/nonexistent`).
+ */
+function createPackagePresenceChecker(
+  repoDir: string,
+  fs: Deps["fs"] | undefined,
+): (startDir: string, pkgRoot: string) => Promise<boolean> {
+  const finders = new Map<string, (startDir: string) => Promise<string | null>>();
+  return async (startDir: string, pkgRoot: string): Promise<boolean> => {
+    let find = finders.get(pkgRoot);
+    if (!find) {
+      find = createRepoUpwardFinder(repoDir, (dir) =>
+        probeInstalledPackage(dir, pkgRoot, fs),
+      );
+      finders.set(pkgRoot, find);
+    }
+    return (await find(startDir)) !== null;
+  };
+}
 
 /**
  * groupByTsconfig walks up from each changed file to the repo root
@@ -135,51 +297,24 @@ async function groupByTsconfig(
   files: readonly string[],
   fs: Deps["fs"],
 ): Promise<TsconfigGroup[]> {
-  // The memo maps a directory to the RESOLVED nearest config at or
-  // above it — never to a raw probe result. A directory that merely
-  // lacks its own tsconfig.json must not be remembered as
-  // "config-less": its answer is whatever the walk finds above it,
-  // and a sibling file starting from that same directory has to
-  // inherit that walk, not a cached null.
-  const memo = new Map<string, string | null>();
-  const withinRepo = (dir: string): boolean =>
-    dir === repoDir || dir.startsWith(`${repoDir}/`);
-  const configFor = async (file: string): Promise<string | null> => {
-    const startDir = dirname(join(repoDir, file));
-    const cached = memo.get(startDir);
-    if (cached !== undefined) return cached;
-
-    const visited: string[] = [];
-    let found: string | null = null;
-    let dir = startDir;
-    const repoParent = dirname(repoDir);
-    while (withinRepo(dir) && dir !== repoParent) {
-      visited.push(dir);
-      try {
-        await fs.readFile(join(dir, "tsconfig.json"));
-        found = dir;
-        break;
-      } catch (e) {
-        // Only "it is not there" means "keep walking". Any other
-        // error — EACCES, EISDIR, a broken fs seam — means discovery
-        // cannot be trusted for this path; it is propagated so the
-        // caller never mistakes a configured file for a config-less
-        // one and sends it to the tsconfig-ignoring tsc form.
-        if ((e as { code?: unknown } | null)?.code !== "ENOENT") throw e;
-        const parent = dirname(dir);
-        if (parent === dir) break;
-        dir = parent;
-      }
+  const findTsconfig = createRepoUpwardFinder(repoDir, async (dir) => {
+    try {
+      await fs.readFile(join(dir, "tsconfig.json"));
+      return true;
+    } catch (e) {
+      // Only "it is not there" means "keep walking". Any other
+      // error — EACCES, EISDIR, a broken fs seam — means discovery
+      // cannot be trusted for this path; it is propagated so the
+      // caller never mistakes a configured file for a config-less
+      // one and sends it to the tsconfig-ignoring tsc form.
+      if ((e as { code?: unknown } | null)?.code !== "ENOENT") throw e;
+      return false;
     }
-    // Every directory on the walk shares the same nearest config —
-    // the one the walk ended on — so they all memoize to it.
-    for (const d of visited) memo.set(d, found);
-    return found;
-  };
+  });
 
   const groups = new Map<string | null, string[]>();
   for (const file of files) {
-    const configDir = await configFor(file);
+    const configDir = await findTsconfig(dirname(join(repoDir, file)));
     const group = groups.get(configDir) ?? [];
     group.push(file);
     groups.set(configDir, group);
@@ -244,6 +379,10 @@ export type StaticAnalysisReport = {
   /** How many findings the pass emitted into state.findings — a
    *  count, named apart from the state's findings LIST. */
   emitted: number;
+  /** Human-readable skip reasons recorded during the pass (e.g. missing node_modules). */
+  skipped?: string[];
+  /** Number of changed-file tsc missing-dependency diagnostics filtered out. */
+  filtered?: number;
 };
 
 type RawToolOutput = {
@@ -343,19 +482,163 @@ function parseTscLine(line: string): TscDiagnostic | null {
   return null;
 }
 
-function parseTsc(stdout: string, rebase?: (p: string) => string): Finding[] {
-  const findings: Finding[] = [];
+// Linear scan for `Cannot find module '<specifier>'` (single or double
+// quoted) so hostile diagnostic lines never trigger regex backtracking.
+function extractMissingModuleSpecifier(body: string): string | null {
+  const prefix = "Cannot find module ";
+  const idx = body.indexOf(prefix);
+  if (idx < 0) return null;
+  const quoteIdx = idx + prefix.length;
+  const quote = body[quoteIdx];
+  if (quote !== "'" && quote !== '"') return null;
+  const endQuote = body.indexOf(quote, quoteIdx + 1);
+  if (endQuote <= quoteIdx + 1) return null;
+  return body.slice(quoteIdx + 1, endQuote);
+}
+
+// Relative imports (`./`, `../`, `/`), tsconfig path aliases (`@/`, `~/`),
+// and Node package subpath imports (`#`) point at local project files —
+// missing them is a real code error. Bare and scoped package names
+// (`react`, `next/link`, `@boop/ui`) live in `node_modules`.
+function isExternalModuleSpecifier(spec: string): boolean {
+  if (!spec) return false;
+  if (
+    spec === "." ||
+    spec === ".." ||
+    spec.startsWith("./") ||
+    spec.startsWith("../") ||
+    spec.startsWith("/") ||
+    spec.startsWith("@/") ||
+    spec.startsWith("~/") ||
+    spec.startsWith("#")
+  ) {
+    return false;
+  }
+  return true;
+}
+
+// Extract the package root directory under `node_modules` for a bare or
+// scoped external specifier (`@scope/pkg/subpath` -> `@scope/pkg`,
+// `pkg/subpath` -> `pkg`, `node:fs` -> `@types/node`). Returns null for
+// local/relative/alias specifiers or malformed scoped names.
+function externalPackageRoot(spec: string): string | null {
+  if (!isExternalModuleSpecifier(spec)) return null;
+  if (spec.startsWith("node:")) return "@types/node";
+  if (spec.startsWith("@")) {
+    const firstSlash = spec.indexOf("/");
+    if (firstSlash <= 1) return null;
+    const secondSlash = spec.indexOf("/", firstSlash + 1);
+    const scopePkg = secondSlash < 0 ? spec : spec.slice(0, secondSlash);
+    return scopePkg.length > firstSlash + 1 ? scopePkg : null;
+  }
+  const slash = spec.indexOf("/");
+  return slash < 0 ? spec : spec.slice(0, slash);
+}
+
+// Diagnostics that directly signal uninstalled external packages or
+// missing JSX / `@types/*` ambient declarations in a partial workspace.
+// For `TS2307`/`TS2792`, checks whether `node_modules/<pkgRoot>` is
+// installed: if the package IS installed, a broken subpath import (like
+// `@boop/ui/deleted-component` or `next/nonexistent`) is a real error
+// and is kept; if the package is absent, it is a missing-dependency
+// artifact and is filtered.
+async function isDirectMissingDepDiagnostic(
+  diag: TscDiagnostic,
+  fileDir: string,
+  isPackageInstalled: (startDir: string, pkgRoot: string) => Promise<boolean>,
+): Promise<boolean> {
+  if (diag.code === "2307" || diag.code === "2792") {
+    const spec = extractMissingModuleSpecifier(diag.body);
+    if (!spec) return false;
+    const pkgRoot = externalPackageRoot(spec);
+    if (!pkgRoot) return false;
+    return !(await isPackageInstalled(fileDir, pkgRoot));
+  }
+  if (diag.code === "2688" || diag.code === "2875") {
+    return true;
+  }
+  if (diag.code === "7026" && diag.body.includes("IntrinsicElements")) {
+    return true;
+  }
+  return false;
+}
+
+// Downstream cascade diagnostics emitted on a file that ALREADY hit a
+// direct missing-dependency diagnostic in the same `tsc` run (e.g.
+// untyped JSX event handler params `TS7006`, missing React `children`
+// `TS2741`, missing `JSX`/`React` namespaces). Never applied to files
+// without a direct missing-dependency error so genuine type errors keep
+// surfacing.
+function isCascadeMissingDepDiagnostic(diag: TscDiagnostic): boolean {
+  if (diag.code === "7006" || diag.code === "7031" || diag.code === "2786") {
+    return true;
+  }
+  if (diag.code === "2741" && diag.body.includes("'children'")) {
+    return true;
+  }
+  if (
+    diag.code === "2503" &&
+    (diag.body.includes("'JSX'") ||
+      diag.body.includes("'React'") ||
+      diag.body.includes("'NodeJS'"))
+  ) {
+    return true;
+  }
+  if (
+    diag.code === "2304" &&
+    (diag.body.includes("'React'") || diag.body.includes("'JSX'"))
+  ) {
+    return true;
+  }
+  return false;
+}
+
+type TscParseResult = {
+  findings: Finding[];
+  filteredPaths: string[];
+};
+
+async function parseTsc(
+  stdout: string,
+  repoDir: string,
+  isPackageInstalled: (startDir: string, pkgRoot: string) => Promise<boolean>,
+  rebase?: (p: string) => string,
+): Promise<TscParseResult> {
+  const parsed: Array<TscDiagnostic & { rebasedPath: string; directMissing: boolean }> = [];
+  const filesWithMissingDeps = new Set<string>();
   for (const diagLine of stdout.split("\n")) {
     const diag = parseTscLine(diagLine);
     if (!diag) continue;
-    const { path: rawPath, severity, code, body } = diag;
-    const line = diag.line;
-    if (!rawPath || !Number.isInteger(line) || line <= 0) continue;
+    if (!diag.path || !Number.isInteger(diag.line) || diag.line <= 0) continue;
     // The id and the path are both built from the FINAL repo-relative
     // location: the kill filter, the evidence pack, and the verdict
     // map key on the id, and a config-relative path in the id would
     // collide across two packages reporting the same src/x.ts.
-    const path = rebase ? rebase(rawPath) : rawPath;
+    const rebasedPath = rebase ? rebase(diag.path) : diag.path;
+    const fileDir = dirname(join(repoDir, rebasedPath));
+    const directMissing = await isDirectMissingDepDiagnostic(
+      diag,
+      fileDir,
+      isPackageInstalled,
+    );
+    if (directMissing) {
+      filesWithMissingDeps.add(rebasedPath);
+    }
+    parsed.push({ ...diag, rebasedPath, directMissing });
+  }
+
+  const findings: Finding[] = [];
+  const filteredPaths: string[] = [];
+  for (const diag of parsed) {
+    if (
+      diag.directMissing ||
+      (filesWithMissingDeps.has(diag.rebasedPath) &&
+        isCascadeMissingDepDiagnostic(diag))
+    ) {
+      filteredPaths.push(diag.rebasedPath);
+      continue;
+    }
+    const { rebasedPath: path, line, severity, code, body } = diag;
     findings.push({
       id: `static-tsc-${path}:${line}:${code}`,
       expert: "static-analysis",
@@ -366,7 +649,7 @@ function parseTsc(stdout: string, rebase?: (p: string) => string): Finding[] {
       line,
     });
   }
-  return findings;
+  return { findings, filteredPaths };
 }
 
 // eslint --format compact emits one line per finding:
@@ -539,6 +822,7 @@ export async function runStaticAnalysis(
   const lintFiles = changedFiles.filter((f) => JS_RE.test(f));
 
   const runs: Array<() => Promise<RawToolOutput>> = [];
+  const skippedReasons = new Set<string>();
 
   if (presence.tsc && tscFiles.length > 0) {
     // tsc is project-aware. Passing files as arguments makes tsc
@@ -557,6 +841,7 @@ export async function runStaticAnalysis(
     try {
       groups = await groupByTsconfig(repoDir, tscFiles, deps.fs);
     } catch (e) {
+      skippedReasons.add("tsc: tsconfig discovery failed");
       deps.log?.("static-analysis", "tsconfig discovery failed; skipping tsc", {
         files: tscFiles.length,
         error: e instanceof Error ? e.message : String(e),
@@ -585,42 +870,107 @@ export async function runStaticAnalysis(
     // whose discovery FAILED are not in this list — groups is null
     // and nothing falls back. Logged either way.
     const fallbackFiles = groups?.find((g) => g.configDir === null)?.files ?? [];
-    if (fallbackFiles.length > 0) {
-      deps.log?.("static-analysis", "no tsconfig above some changed files; using the file-args tsc form", {
-        files: fallbackFiles.length,
+
+    // Precondition check (#1512): running `tsc --noEmit` in a checkout
+    // without installed `node_modules` floods the review with fake
+    // missing-dependency TS2307/TS7026 blocking errors. Skip any
+    // project or fallback file that has no installed `node_modules` at
+    // or above it (up to `repoDir`), and fail closed if the check
+    // itself errors.
+    const hasNodeModules = createNodeModulesChecker(repoDir, deps.fs);
+    const runnableProjects: TsconfigGroup[] = [];
+    let skippedMissingNodeModulesProjects = 0;
+    let nodeModulesCheckFailed = false;
+    for (const g of projectRuns) {
+      const configDir = g.configDir as string;
+      try {
+        if (await hasNodeModules(configDir)) {
+          runnableProjects.push(g);
+        } else {
+          skippedMissingNodeModulesProjects += 1;
+        }
+      } catch (e) {
+        nodeModulesCheckFailed = true;
+        skippedReasons.add("tsc: node_modules check failed");
+        deps.log?.("static-analysis", "node_modules check failed; skipping tsc", {
+          configDir,
+          error: e instanceof Error ? e.message : String(e),
+        });
+        break;
+      }
+    }
+
+    const runnableFallbackFiles: string[] = [];
+    let skippedMissingNodeModulesFallback = 0;
+    if (!nodeModulesCheckFailed && fallbackFiles.length > 0) {
+      for (const file of fallbackFiles) {
+        try {
+          if (await hasNodeModules(dirname(join(repoDir, file)))) {
+            runnableFallbackFiles.push(file);
+          } else {
+            skippedMissingNodeModulesFallback += 1;
+          }
+        } catch (e) {
+          nodeModulesCheckFailed = true;
+          skippedReasons.add("tsc: node_modules check failed");
+          deps.log?.("static-analysis", "node_modules check failed; skipping tsc", {
+            file,
+            error: e instanceof Error ? e.message : String(e),
+          });
+          break;
+        }
+      }
+    }
+
+    if (
+      skippedMissingNodeModulesProjects > 0 ||
+      skippedMissingNodeModulesFallback > 0
+    ) {
+      skippedReasons.add("tsc: node_modules not installed");
+      deps.log?.("static-analysis", "node_modules not installed; skipping tsc", {
+        projects: skippedMissingNodeModulesProjects,
+        fallbackFiles: skippedMissingNodeModulesFallback,
       });
     }
 
-    for (const g of projectRuns) {
-      const configDir = g.configDir as string;
-      runs.push(async () => ({
-        tool: "tsc" as const,
-        baseDir: configDir,
-        // -p . with cwd at the config dir checks that project with
-        // its own strict flags and path aliases. --pretty false
-        // keeps the output to the one-line-per-error shape the
-        // parser matches.
-        ...(await runExec(execFile, "npx", ["tsc", "--noEmit", "--pretty", "false", "-p", "."], {
-          cwd: configDir,
-          timeout: TSC_PROJECT_TIMEOUT_MS,
-          maxBuffer: 1 << 20,
-        })),
-      }));
-    }
-    if (fallbackFiles.length > 0) {
-      runs.push(async () => ({
-        tool: "tsc" as const,
-        ...(await runExec(
-          execFile,
-          "npx",
-          ["tsc", "--noEmit", "--pretty", "false", ...fallbackFiles],
-          {
-            cwd: repoDir,
-            timeout: TOOL_TIMEOUT_MS,
-            maxBuffer: OUTPUT_LINE_CAP * 200,
-          },
-        )),
-      }));
+    if (!nodeModulesCheckFailed) {
+      if (runnableFallbackFiles.length > 0) {
+        deps.log?.("static-analysis", "no tsconfig above some changed files; using the file-args tsc form", {
+          files: runnableFallbackFiles.length,
+        });
+      }
+
+      for (const g of runnableProjects) {
+        const configDir = g.configDir as string;
+        runs.push(async () => ({
+          tool: "tsc" as const,
+          baseDir: configDir,
+          // -p . with cwd at the config dir checks that project with
+          // its own strict flags and path aliases. --pretty false
+          // keeps the output to the one-line-per-error shape the
+          // parser matches.
+          ...(await runExec(execFile, "npx", ["tsc", "--noEmit", "--pretty", "false", "-p", "."], {
+            cwd: configDir,
+            timeout: TSC_PROJECT_TIMEOUT_MS,
+            maxBuffer: 1 << 20,
+          })),
+        }));
+      }
+      if (runnableFallbackFiles.length > 0) {
+        runs.push(async () => ({
+          tool: "tsc" as const,
+          ...(await runExec(
+            execFile,
+            "npx",
+            ["tsc", "--noEmit", "--pretty", "false", ...runnableFallbackFiles],
+            {
+              cwd: repoDir,
+              timeout: TOOL_TIMEOUT_MS,
+              maxBuffer: OUTPUT_LINE_CAP * 200,
+            },
+          )),
+        }));
+      }
     }
   }
 
@@ -652,11 +1002,22 @@ export async function runStaticAnalysis(
     }
   }
 
+  if (runs.length === 0) {
+    return {
+      ran: false,
+      exits: {},
+      emitted: 0,
+      ...(skippedReasons.size > 0 ? { skipped: [...skippedReasons] } : {}),
+    };
+  }
+
   const outputs = await Promise.all(runs.map((r) => r()));
 
   const exits: StaticAnalysisReport["exits"] = {};
   const changedSet = new Set(changedFiles.map((f) => (f.startsWith("./") ? f.slice(2) : f)));
   const perRun: Finding[][] = [];
+  const isPackageInstalled = createPackagePresenceChecker(repoDir, deps.fs);
+  let filteredCount = 0;
 
   for (const out of outputs) {
     // Worst exit wins: eslint runs in chunks, and last-write-wins
@@ -676,12 +1037,23 @@ export async function runStaticAnalysis(
       const abs = isAbsolute(clean) ? clean : join(out.baseDir ?? repoDir, clean);
       return relative(repoDir, abs);
     };
-    const parsed =
-      out.tool === "tsc"
-        ? parseTsc(out.stdout, rebase)
-        : out.tool === "eslint"
-          ? parseEslint(out.stdout, rebase)
-          : parseOxlint(out.stdout, rebase);
+    let parsed: Finding[];
+    let parsedFiltered = 0;
+    if (out.tool === "tsc") {
+      const tscResult = await parseTsc(
+        out.stdout,
+        repoDir,
+        isPackageInstalled,
+        rebase,
+      );
+      parsed = tscResult.findings;
+      parsedFiltered = tscResult.filteredPaths.length;
+      filteredCount += tscResult.filteredPaths.filter((p) => changedSet.has(p)).length;
+    } else if (out.tool === "eslint") {
+      parsed = parseEslint(out.stdout, rebase);
+    } else {
+      parsed = parseOxlint(out.stdout, rebase);
+    }
     // Scope discipline: a finding on a path outside the changed set
     // is not a finding on this diff — a project tsc run reports the
     // whole project's state, and pre-existing errors elsewhere are
@@ -689,7 +1061,12 @@ export async function runStaticAnalysis(
     perRun.push(
       parsed.filter((f) => f.path !== undefined && changedSet.has(f.path)),
     );
-    if (out.exitCode !== 0 && parsed.length === 0 && out.stdout.trim() !== "") {
+    if (
+      out.exitCode !== 0 &&
+      parsed.length === 0 &&
+      parsedFiltered === 0 &&
+      out.stdout.trim() !== ""
+    ) {
       // The tool claimed problems but nothing parsed out of its
       // output — a format this pass does not recognize. A silent
       // zero here would be indistinguishable from a clean run.
@@ -699,6 +1076,12 @@ export async function runStaticAnalysis(
         { tool: out.tool, exitCode: out.exitCode, bytes: out.stdout.length },
       );
     }
+  }
+
+  if (filteredCount > 0) {
+    deps.log?.("static-analysis", "filtered missing-dependency tsc diagnostics", {
+      filtered: filteredCount,
+    });
   }
 
   // Budget cap: at most MAX_FINDINGS findings join state.findings.
@@ -718,7 +1101,13 @@ export async function runStaticAnalysis(
 
   // The completion line is the sub-stage's to log, from the report
   // this function returns — one record, not two.
-  return { ran: true, exits, emitted: capped.length };
+  return {
+    ran: true,
+    exits,
+    emitted: capped.length,
+    ...(skippedReasons.size > 0 ? { skipped: [...skippedReasons] } : {}),
+    ...(filteredCount > 0 ? { filtered: filteredCount } : {}),
+  };
 }
 
 /**
