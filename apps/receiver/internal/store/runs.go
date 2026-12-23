@@ -404,6 +404,15 @@ func (s *Store) RollbackQueuedRun(ctx context.Context, id, workflowID, priorID s
 	if err != nil {
 		return fmt.Errorf("store: delete queued run rows: %w", err)
 	}
+	if n > 0 {
+		if _, err := tx.ExecContext(ctx, `
+			DELETE FROM edges
+			WHERE (from_type = 'run' AND from_ref = $1)
+			   OR (to_type = 'run' AND to_ref = $1)
+		`, id); err != nil {
+			return fmt.Errorf("store: delete edges for rolled-back run: %w", err)
+		}
+	}
 	if n > 0 && priorID != "" {
 		now := time.Now().UTC().Format(time.RFC3339Nano)
 		if _, err := tx.ExecContext(ctx, `
@@ -495,6 +504,9 @@ func upsertRunTx(ctx context.Context, tx *sql.Tx, r Run) error {
 		r.CreatedAt.UTC().Format(time.RFC3339Nano), r.UpdatedAt.UTC().Format(time.RFC3339Nano),
 	); err != nil {
 		return fmt.Errorf("store: upsert run: %w", err)
+	}
+	if err := recordPRRunEdgesTx(ctx, tx, r); err != nil {
+		return err
 	}
 	return nil
 }
@@ -828,6 +840,10 @@ func (s *Store) CreateRerun(ctx context.Context, next Run, priorID string) (Run,
 			return Run{}, ErrDuplicateRerunName
 		}
 		return Run{}, fmt.Errorf("store: insert rerun: %w", err)
+	}
+
+	if err := recordPRRunEdgesTx(ctx, tx, next); err != nil {
+		return Run{}, err
 	}
 
 	res, err := tx.ExecContext(ctx, `

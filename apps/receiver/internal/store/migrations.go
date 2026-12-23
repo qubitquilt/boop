@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 75
+const currentSchemaVersion = 76
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -1412,6 +1412,14 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 75: %w", err)
 		}
 		v = 75
+	}
+	// BOOP-561 (#1071): typed link graph edges between tickets, pull requests,
+	// commits, and review runs.
+	if v < 76 {
+		if err := applyBlock(ctx, db, 76, "migrateV76", migrateV76); err != nil {
+			return fmt.Errorf("migration 76: %w", err)
+		}
+		v = 76
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -4382,5 +4390,37 @@ func migrateV75(ctx context.Context, tx *sql.Tx) error {
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_tickets_tenant_goal ON tickets(tenant_id, goal_id) WHERE goal_id IS NOT NULL`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_tickets_tenant_state ON tickets(tenant_id, state)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_ticket_adoptions_ticket ON ticket_adoptions(ticket_id, adopted_at DESC, id DESC)`)
+	return m.migrationError()
+}
+
+// migrateV76 (BOOP-561, #1071) creates the edges table for the typed link graph.
+//
+// Each row records one directed, tenant-scoped relationship between two nodes
+// (ticket, pr, commit, run) with a closed edge kind vocabulary (pr_has_review,
+// pr_has_commit, ticket_has_pr, run_evaluates_commit).
+//
+// Uniqueness on (tenant_id, from_type, from_ref, to_type, to_ref, kind) keeps
+// edge inserts idempotent across webhook redeliveries and reruns. Deleting a
+// tenant cascades cleanly to all of its edges via ON DELETE CASCADE.
+func migrateV76(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v76")
+	m.createTable(`CREATE TABLE IF NOT EXISTS edges (
+		id         TEXT PRIMARY KEY,
+		tenant_id  TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+		from_type  TEXT NOT NULL,
+		from_ref   TEXT NOT NULL,
+		to_type    TEXT NOT NULL,
+		to_ref     TEXT NOT NULL,
+		kind       TEXT NOT NULL,
+		created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+		CONSTRAINT edges_from_type_check   CHECK (from_type IN ('ticket', 'pr', 'commit', 'run')),
+		CONSTRAINT edges_to_type_check     CHECK (to_type IN ('ticket', 'pr', 'commit', 'run')),
+		CONSTRAINT edges_kind_check        CHECK (kind IN ('pr_has_review', 'pr_has_commit', 'ticket_has_pr', 'run_evaluates_commit')),
+		CONSTRAINT edges_from_ref_nonempty CHECK (from_ref <> ''),
+		CONSTRAINT edges_to_ref_nonempty   CHECK (to_ref <> ''),
+		CONSTRAINT edges_unique_edge       UNIQUE (tenant_id, from_type, from_ref, to_type, to_ref, kind)
+	)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_edges_tenant_from ON edges(tenant_id, from_type, from_ref, kind)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_edges_tenant_to ON edges(tenant_id, to_type, to_ref, kind)`)
 	return m.migrationError()
 }
