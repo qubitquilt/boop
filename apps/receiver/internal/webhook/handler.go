@@ -1877,6 +1877,21 @@ func (h *Handler) handleIssues(ctx context.Context, w http.ResponseWriter, deliv
 		return
 	}
 	if !enabled {
+		if h.store != nil && tenantID != "" {
+			state := store.TicketStateNotRun
+			if issue.Action == "closed" {
+				state = store.TicketStateClosed
+			}
+			if err := h.upsertIssueTicket(ctx, tenantID, issue, state); err != nil {
+				h.logger.Error("upsert ticket for disabled issues route",
+					"delivery", delivery,
+					"tenant", tenantID,
+					"issue", fmt.Sprintf("%s/%s#%d", issue.Owner, issue.Repo, issue.Number),
+					"err", err)
+				http.Error(w, "store error", http.StatusInternalServerError)
+				return
+			}
+		}
 		h.logger.Info("routing rule disabled",
 			"delivery", delivery,
 			"tenant", tenantID,
@@ -1884,6 +1899,21 @@ func (h *Handler) handleIssues(ctx context.Context, w http.ResponseWriter, deliv
 			"issue", fmt.Sprintf("%s/%s#%d", issue.Owner, issue.Repo, issue.Number))
 		writeAck(w, "routing_disabled", fmt.Sprintf("refused: routing rule for event %q is disabled", eventIssues), delivery)
 		return
+	}
+	if h.store != nil && tenantID != "" {
+		state := store.TicketStateNew
+		if issue.Action == "closed" {
+			state = store.TicketStateClosed
+		}
+		if err := h.upsertIssueTicket(ctx, tenantID, issue, state); err != nil {
+			h.logger.Error("upsert ticket for issues route",
+				"delivery", delivery,
+				"tenant", tenantID,
+				"issue", fmt.Sprintf("%s/%s#%d", issue.Owner, issue.Repo, issue.Number),
+				"err", err)
+			http.Error(w, "store error", http.StatusInternalServerError)
+			return
+		}
 	}
 	// The triage runner profile and workflow do not exist yet (#1081).
 	// Even if an operator overrides the rule to an existing profile,
@@ -2837,9 +2867,33 @@ type issueMeta struct {
 	Repo        string
 	Number      int
 	Title       string
+	Body        string
+	URL         string
 	State       string
 	SenderLogin string
 	Labels      []string
+}
+
+func (h *Handler) upsertIssueTicket(ctx context.Context, tenantID string, issue issueMeta, state store.TicketState) error {
+	externalID := fmt.Sprintf("%s/%s#%d", issue.Owner, issue.Repo, issue.Number)
+	title := strings.TrimSpace(issue.Title)
+	if title == "" {
+		title = externalID
+	}
+	num := issue.Number
+	_, err := h.store.UpsertTicket(ctx, store.UpsertTicketParams{
+		TenantID:   tenantID,
+		Source:     store.TicketSourceGitHubIssue,
+		ExternalID: externalID,
+		State:      state,
+		Title:      title,
+		Body:       issue.Body,
+		URL:        issue.URL,
+		Owner:      issue.Owner,
+		Repo:       issue.Repo,
+		Number:     &num,
+	})
+	return err
 }
 
 func parseIssues(body []byte) (issueMeta, error) {
@@ -2861,6 +2915,12 @@ func parseIssues(body []byte) (issueMeta, error) {
 	out.Number = ie.Issue.GetNumber()
 	if ie.Issue.Title != nil {
 		out.Title = *ie.Issue.Title
+	}
+	if ie.Issue.Body != nil {
+		out.Body = *ie.Issue.Body
+	}
+	if ie.Issue.HTMLURL != nil {
+		out.URL = *ie.Issue.HTMLURL
 	}
 	if ie.Issue.State != nil {
 		out.State = *ie.Issue.State

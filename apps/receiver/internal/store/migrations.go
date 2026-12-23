@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 74
+const currentSchemaVersion = 75
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -1405,6 +1405,13 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 74: %w", err)
 		}
 		v = 74
+	}
+	// BOOP-560 (#1070): first-class tickets and append-only adoption history.
+	if v < 75 {
+		if err := applyBlock(ctx, db, 75, "migrateV75", migrateV75); err != nil {
+			return fmt.Errorf("migration 75: %w", err)
+		}
+		v = 75
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -4324,5 +4331,56 @@ func migrateV74(ctx context.Context, tx *sql.Tx) error {
 		recorded_at                 TIMESTAMPTZ NOT NULL DEFAULT now(),
 		PRIMARY KEY (run_id, attempt)
 	)`)
+	return m.migrationError()
+}
+
+// migrateV75 (BOOP-560, #1070) creates the tickets and ticket_adoptions tables.
+//
+// A ticket is a first-class work item scoped to a tenant: a GitHub issue,
+// a Linear issue, or an authored item. Uniqueness on (tenant_id, source,
+// external_id) keeps webhook redeliveries idempotent. The body is stored
+// alongside its SHA-256 hex digest (body_digest) so downstream reviews can
+// anchor against a frozen ticket version.
+//
+// goal_id and theme_id are nullable: a ticket with goal_id IS NULL is
+// "Not adopted". Adopting a ticket sets goal_id (and optional theme_id)
+// on tickets and appends an immutable row to ticket_adoptions.
+//
+// Both tables cascade on tenant deletion (ON DELETE CASCADE).
+func migrateV75(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v75")
+	m.createTable(`CREATE TABLE IF NOT EXISTS tickets (
+		id          TEXT PRIMARY KEY,
+		tenant_id   TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+		source      TEXT NOT NULL CHECK (source IN ('github_issue', 'linear_issue', 'authored')),
+		external_id TEXT NOT NULL,
+		state       TEXT NOT NULL CHECK (state IN ('new', 'not_run', 'triaged', 'planned', 'in_review', 'done', 'closed')),
+		title       TEXT NOT NULL,
+		body        TEXT NOT NULL DEFAULT '',
+		body_digest TEXT NOT NULL,
+		url         TEXT NOT NULL DEFAULT '',
+		owner       TEXT NOT NULL DEFAULT '',
+		repo        TEXT NOT NULL DEFAULT '',
+		number      INTEGER,
+		goal_id     TEXT,
+		theme_id    TEXT,
+		created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+		updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+		UNIQUE (tenant_id, source, external_id)
+	)`)
+	m.createTable(`CREATE TABLE IF NOT EXISTS ticket_adoptions (
+		id         TEXT PRIMARY KEY,
+		ticket_id  TEXT NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+		tenant_id  TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+		goal_id    TEXT NOT NULL,
+		theme_id   TEXT,
+		adopted_by TEXT NOT NULL,
+		adopted_at TIMESTAMPTZ NOT NULL DEFAULT now()
+	)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_tickets_tenant_updated ON tickets(tenant_id, updated_at DESC, id DESC)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_tickets_tenant_unadopted ON tickets(tenant_id, updated_at DESC, id DESC) WHERE goal_id IS NULL`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_tickets_tenant_goal ON tickets(tenant_id, goal_id) WHERE goal_id IS NOT NULL`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_tickets_tenant_state ON tickets(tenant_id, state)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_ticket_adoptions_ticket ON ticket_adoptions(ticket_id, adopted_at DESC, id DESC)`)
 	return m.migrationError()
 }

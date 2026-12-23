@@ -415,6 +415,24 @@ const (
 	Proposed  ThemeState = "proposed"
 )
 
+// Defines values for TicketSource.
+const (
+	Authored    TicketSource = "authored"
+	GithubIssue TicketSource = "github_issue"
+	LinearIssue TicketSource = "linear_issue"
+)
+
+// Defines values for TicketState.
+const (
+	Closed   TicketState = "closed"
+	Done     TicketState = "done"
+	InReview TicketState = "in_review"
+	New      TicketState = "new"
+	NotRun   TicketState = "not_run"
+	Planned  TicketState = "planned"
+	Triaged  TicketState = "triaged"
+)
+
 // Defines values for TierPacketQuotaTier.
 const (
 	TierPacketQuotaTierEnterprise TierPacketQuotaTier = "enterprise"
@@ -2808,6 +2826,40 @@ type TenantThemesResponse struct {
 	Themes []Theme `json:"themes"`
 }
 
+// TenantTicketAdoptRequest defines model for TenantTicketAdoptRequest.
+type TenantTicketAdoptRequest struct {
+	GoalId  string  `json:"goal_id"`
+	ThemeId *string `json:"theme_id,omitempty"`
+}
+
+// TenantTicketAdoptResponse defines model for TenantTicketAdoptResponse.
+type TenantTicketAdoptResponse struct {
+	// Adoption One append-only adoption event recording when a ticket was attached
+	// to a goal (and optional theme) (BOOP-560).
+	Adoption TicketAdoption `json:"adoption"`
+
+	// Ticket A first-class work item scoped to a tenant (BOOP-560). Carries its
+	// frozen body, SHA-256 hex body_digest, lifecycle state, and optional
+	// goal/theme adoption links.
+	Ticket Ticket `json:"ticket"`
+}
+
+// TenantTicketDetailResponse defines model for TenantTicketDetailResponse.
+type TenantTicketDetailResponse struct {
+	Adoptions []TicketAdoption `json:"adoptions"`
+
+	// Ticket A first-class work item scoped to a tenant (BOOP-560). Carries its
+	// frozen body, SHA-256 hex body_digest, lifecycle state, and optional
+	// goal/theme adoption links.
+	Ticket Ticket `json:"ticket"`
+}
+
+// TenantTicketsResponse defines model for TenantTicketsResponse.
+type TenantTicketsResponse struct {
+	NextCursor *string  `json:"next_cursor,omitempty"`
+	Tickets    []Ticket `json:"tickets"`
+}
+
 // Theme One product area (BOOP-553). The entry count is how much work is
 // grouped under the theme, and the change time is when the theme
 // last changed.
@@ -2837,6 +2889,48 @@ type Theme struct {
 // under it. A confirmed theme carries knowledge. An archived theme
 // keeps its history and carries nothing new.
 type ThemeState string
+
+// Ticket A first-class work item scoped to a tenant (BOOP-560). Carries its
+// frozen body, SHA-256 hex body_digest, lifecycle state, and optional
+// goal/theme adoption links.
+type Ticket struct {
+	Body       string    `json:"body"`
+	BodyDigest string    `json:"body_digest"`
+	CreatedAt  time.Time `json:"created_at"`
+	ExternalId string    `json:"external_id"`
+	GoalId     *string   `json:"goal_id,omitempty"`
+	Id         string    `json:"id"`
+	Number     *int      `json:"number,omitempty"`
+	Owner      *string   `json:"owner,omitempty"`
+	Repo       *string   `json:"repo,omitempty"`
+
+	// Source Closed vocabulary for where a ticket originated (BOOP-560).
+	Source TicketSource `json:"source"`
+
+	// State Closed lifecycle state of a ticket (BOOP-560).
+	State     TicketState `json:"state"`
+	ThemeId   *string     `json:"theme_id,omitempty"`
+	Title     string      `json:"title"`
+	UpdatedAt time.Time   `json:"updated_at"`
+	Url       *string     `json:"url,omitempty"`
+}
+
+// TicketAdoption One append-only adoption event recording when a ticket was attached
+// to a goal (and optional theme) (BOOP-560).
+type TicketAdoption struct {
+	AdoptedAt time.Time `json:"adopted_at"`
+	AdoptedBy string    `json:"adopted_by"`
+	GoalId    string    `json:"goal_id"`
+	Id        string    `json:"id"`
+	ThemeId   *string   `json:"theme_id,omitempty"`
+	TicketId  string    `json:"ticket_id"`
+}
+
+// TicketSource Closed vocabulary for where a ticket originated (BOOP-560).
+type TicketSource string
+
+// TicketState Closed lifecycle state of a ticket (BOOP-560).
+type TicketState string
 
 // TierPacketQuota defines model for TierPacketQuota.
 type TierPacketQuota struct {
@@ -3215,6 +3309,17 @@ type GetTenantRunFixPromptParams struct {
 // GetTenantRunFixPromptParamsInclude defines parameters for GetTenantRunFixPrompt.
 type GetTenantRunFixPromptParamsInclude string
 
+// ListTenantTicketsParams defines parameters for ListTenantTickets.
+type ListTenantTicketsParams struct {
+	// Adopted Filter by adoption status (`false` returns tickets with no goal attached).
+	Adopted *bool         `form:"adopted,omitempty" json:"adopted,omitempty"`
+	State   *TicketState  `form:"state,omitempty" json:"state,omitempty"`
+	Source  *TicketSource `form:"source,omitempty" json:"source,omitempty"`
+	GoalId  *string       `form:"goal_id,omitempty" json:"goal_id,omitempty"`
+	Cursor  *string       `form:"cursor,omitempty" json:"cursor,omitempty"`
+	Limit   *int          `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
 // FinishAdminLoginParams defines parameters for FinishAdminLogin.
 type FinishAdminLoginParams struct {
 	Code  *string `form:"code,omitempty" json:"code,omitempty"`
@@ -3337,6 +3442,9 @@ type RenameTenantThemeJSONRequestBody = TenantThemeRenameRequest
 
 // ConfirmTenantThemeJSONRequestBody defines body for ConfirmTenantTheme for application/json ContentType.
 type ConfirmTenantThemeJSONRequestBody = TenantThemeConfirmRequest
+
+// AdoptTenantTicketJSONRequestBody defines body for AdoptTenantTicket for application/json ContentType.
+type AdoptTenantTicketJSONRequestBody = TenantTicketAdoptRequest
 
 // CliCallbackJSONRequestBody defines body for CliCallback for application/json ContentType.
 type CliCallbackJSONRequestBody = CLICallbackRequest

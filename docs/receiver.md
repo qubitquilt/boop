@@ -1061,8 +1061,26 @@ issue subject coordinates (`subject_type = "issue"`,
 `subject_ref = "<number>"`, `pr_number = NULL`). The receiver consults
 `routing_rules` for `(tenant_id, "issues")`, whose platform default is
 `triage` with `enabled = false` until the triage profile exists. When
-disabled, the receiver acks `202` with status `routing_disabled`
-without enqueuing a workflow or writing a `prs` row.
+disabled, the receiver upserts a tenant-scoped `tickets` row
+(`source = "github_issue"`, `external_id = "<owner>/<repo>#<number>"`,
+`state = "not_run"`, frozen `body` and SHA-256 `body_digest`) and acks
+`202` with status `routing_disabled` without enqueuing a workflow or
+writing a `prs` row. Redeliveries for the same issue update the existing
+ticket in place without creating duplicates or clearing existing goal
+adoptions.
+
+## Tenant tickets (BOOP-560)
+
+Tickets are first-class, tenant-scoped work items stored in `tickets`
+with append-only adoption history in `ticket_adoptions` (migration v75).
+All three endpoints require session auth and `member` role on the tenant
+(cross-tenant or unknown ticket IDs return `404`):
+
+| Method | Path                                         | Purpose                                                                                   |
+| ------ | -------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `GET`  | `/api/tenants/{id}/tickets`                  | List tickets (`adopted`, `state`, `source`, `goal_id`, `cursor`, `limit`)                 |
+| `GET`  | `/api/tenants/{id}/tickets/{ticketId}`       | Read one ticket with its append-only `adoptions` history                                  |
+| `POST` | `/api/tenants/{id}/tickets/{ticketId}/adopt` | Atomically attach `goal_id` (and optional `theme_id`) and append a `ticket_adoptions` row |
 
 ## Dedup (`claimJobSlot`)
 

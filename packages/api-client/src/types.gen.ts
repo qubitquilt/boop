@@ -860,6 +860,68 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tenants/{id}/tickets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The tenant's tickets (BOOP-560; tenant member). Supports filtering by
+         *     adoption status (`adopted=false` for the "Not adopted" list), state,
+         *     source, and goal_id, with keyset cursor pagination.
+         */
+        get: operations["listTenantTickets"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tenants/{id}/tickets/{ticketId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One tenant ticket with its append-only adoption history (BOOP-560;
+         *     tenant member). Cross-tenant or unknown ticket ids return 404.
+         */
+        get: operations["getTenantTicket"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tenants/{id}/tickets/{ticketId}/adopt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Adopt a ticket onto a goal (and optional theme) (BOOP-560; tenant
+         *     member). Atomically updates the ticket and appends an immutable
+         *     adoption history row.
+         */
+        post: operations["adoptTenantTicket"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tenants/{id}/repos": {
         parameters: {
             query?: never;
@@ -4077,6 +4139,69 @@ export interface components {
              */
             title?: string;
         };
+        /**
+         * @description Closed vocabulary for where a ticket originated (BOOP-560).
+         * @enum {string}
+         */
+        TicketSource: "github_issue" | "linear_issue" | "authored";
+        /**
+         * @description Closed lifecycle state of a ticket (BOOP-560).
+         * @enum {string}
+         */
+        TicketState: "new" | "not_run" | "triaged" | "planned" | "in_review" | "done" | "closed";
+        /**
+         * @description A first-class work item scoped to a tenant (BOOP-560). Carries its
+         *     frozen body, SHA-256 hex body_digest, lifecycle state, and optional
+         *     goal/theme adoption links.
+         */
+        Ticket: {
+            id: string;
+            source: components["schemas"]["TicketSource"];
+            external_id: string;
+            state: components["schemas"]["TicketState"];
+            title: string;
+            body: string;
+            body_digest: string;
+            url?: string;
+            owner?: string;
+            repo?: string;
+            number?: number;
+            goal_id?: string;
+            theme_id?: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        /**
+         * @description One append-only adoption event recording when a ticket was attached
+         *     to a goal (and optional theme) (BOOP-560).
+         */
+        TicketAdoption: {
+            id: string;
+            ticket_id: string;
+            goal_id: string;
+            theme_id?: string;
+            adopted_by: string;
+            /** Format: date-time */
+            adopted_at: string;
+        };
+        TenantTicketsResponse: {
+            tickets: components["schemas"]["Ticket"][];
+            next_cursor?: string;
+        };
+        TenantTicketDetailResponse: {
+            ticket: components["schemas"]["Ticket"];
+            adoptions: components["schemas"]["TicketAdoption"][];
+        };
+        TenantTicketAdoptRequest: {
+            goal_id: string;
+            theme_id?: string;
+        };
+        TenantTicketAdoptResponse: {
+            ticket: components["schemas"]["Ticket"];
+            adoption: components["schemas"]["TicketAdoption"];
+        };
         WorkflowDispatchRequest: {
             anchor_type: components["schemas"]["AnchorType"];
             /** @description Subject identifier (e.g. PR number, ticket id, branch name, or repo). */
@@ -5960,6 +6085,102 @@ export interface operations {
                     "application/json": components["schemas"]["Theme"];
                 };
             };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    listTenantTickets: {
+        parameters: {
+            query?: {
+                /** @description Filter by adoption status (`false` returns tickets with no goal attached). */
+                adopted?: boolean;
+                state?: components["schemas"]["TicketState"];
+                source?: components["schemas"]["TicketSource"];
+                goal_id?: string;
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The tenant's tickets. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantTicketsResponse"];
+                };
+            };
+            400: components["responses"]["BadParam"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    getTenantTicket: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+                ticketId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The ticket and its adoption history. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantTicketDetailResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    adoptTenantTicket: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+                ticketId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TenantTicketAdoptRequest"];
+            };
+        };
+        responses: {
+            /** @description The updated ticket and the appended adoption record. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantTicketAdoptResponse"];
+                };
+            };
+            400: components["responses"]["BadParam"];
+            401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             503: components["responses"]["DataLayerDisabled"];
