@@ -1,0 +1,229 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"testing"
+)
+
+// TestRouting_MigrationV73SeedsDefaults verifies that migration v73
+// creates routing_rules and seeds the platform default rows matching
+// the receiver's canonical event switch.
+func TestRouting_MigrationV73SeedsDefaults(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+
+	rules, err := s.ListRoutingRules(ctx, "")
+	if err != nil {
+		t.Fatalf("list platform routing rules: %v", err)
+	}
+	want := map[string]struct {
+		profile string
+		enabled bool
+	}{
+		"pull_request":              {profile: ProfileReview, enabled: true},
+		"issue_comment":             {profile: ProfileReview, enabled: true},
+		"installation":              {profile: "", enabled: false},
+		"installation_repositories": {profile: "", enabled: false},
+	}
+	if len(rules) != len(want) {
+		t.Fatalf("seeded routing rules = %d, want %d: %+v", len(rules), len(want), rules)
+	}
+	for _, r := range rules {
+		exp, ok := want[r.EventType]
+		if !ok {
+			t.Errorf("unexpected seeded routing rule %q: %+v", r.EventType, r)
+			continue
+		}
+		if r.TenantID != "" {
+			t.Errorf("rule %q tenant_id = %q, want empty", r.EventType, r.TenantID)
+		}
+		if r.ProfileName != exp.profile || r.Enabled != exp.enabled {
+			t.Errorf("rule %q = (%q, enabled=%v), want (%q, enabled=%v)",
+				r.EventType, r.ProfileName, r.Enabled, exp.profile, exp.enabled)
+		}
+	}
+	if err := s.ValidateRoutingTable(ctx); err != nil {
+		t.Fatalf("validate seeded routing table: %v", err)
+	}
+}
+
+// TestRouting_UnknownProfileFailsClosedOnSaveAndLoad proves that:
+//   - Saving an enabled row naming a missing profile returns ErrUnknownProfile.
+//   - Saving a disabled row naming a not-yet-created profile succeeds.
+//   - Enabling that row while the profile still does not exist returns ErrUnknownProfile.
+//   - Loading an enabled row whose profile is missing from profiles (e.g.
+//     corrupted or deleted) returns ErrUnknownProfile across Get, Resolve,
+//     List, and ValidateRoutingTable.
+func TestRouting_UnknownProfileFailsClosedOnSaveAndLoad(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+
+	// 1. Saving an enabled row with an unknown profile is refused.
+	if _, err := s.UpsertRoutingRule(ctx, RoutingRule{
+		EventType:   "issues",
+		ProfileName: ProfileTriage,
+		Enabled:     true,
+	}); !errors.Is(err, ErrUnknownProfile) {
+		t.Fatalf("upsert enabled unknown profile = %v, want ErrUnknownProfile", err)
+	}
+	if _, err := s.GetRoutingRule(ctx, "", "issues"); !errors.Is(err, ErrUnknownRoutingRule) {
+		t.Fatalf("rejected upsert left a row behind: %v", err)
+	}
+
+	// 2. Saving an enabled row with an empty profile name is refused.
+	if _, err := s.UpsertRoutingRule(ctx, RoutingRule{
+		EventType:   "issues",
+		ProfileName: "",
+		Enabled:     true,
+	}); !errors.Is(err, ErrUnknownProfile) {
+		t.Fatalf("upsert enabled empty profile = %v, want ErrUnknownProfile", err)
+	}
+
+	// 3. Seeding an enabled rule with an unknown profile is refused.
+	if err := s.SeedRoutingRules(ctx, []RoutingRule{{
+		EventType:   "issues",
+		ProfileName: ProfileTriage,
+		Enabled:     true,
+	}}); !errors.Is(err, ErrUnknownProfile) {
+		t.Fatalf("seed enabled unknown profile = %v, want ErrUnknownProfile", err)
+	}
+
+	// 4. Saving a disabled row for a not-yet-created profile succeeds
+	// (preparing for #1047's disabled issues -> triage row).
+	saved, err := s.UpsertRoutingRule(ctx, RoutingRule{
+		EventType:   "issues",
+		ProfileName: ProfileTriage,
+		Enabled:     false,
+	})
+	if err != nil {
+		t.Fatalf("upsert disabled future profile: %v", err)
+	}
+	if saved.Enabled || saved.ProfileName != ProfileTriage {
+		t.Fatalf("saved disabled rule = %+v", saved)
+	}
+
+	// Loading and validating the disabled row succeeds.
+	got, err := s.ResolveRoutingRule(ctx, "acme", "issues")
+	if err != nil {
+		t.Fatalf("resolve disabled rule: %v", err)
+	}
+	if got.Enabled || got.ProfileName != ProfileTriage {
+		t.Fatalf("resolved disabled rule = %+v", got)
+	}
+	if err := s.ValidateRoutingTable(ctx); err != nil {
+		t.Fatalf("validate table with disabled unknown profile: %v", err)
+	}
+
+	// 5. Enabling that row while triage still does not exist fails closed.
+	if _, err := s.UpsertRoutingRule(ctx, RoutingRule{
+		EventType:   "issues",
+		ProfileName: ProfileTriage,
+		Enabled:     true,
+	}); !errors.Is(err, ErrUnknownProfile) {
+		t.Fatalf("enable unknown profile = %v, want ErrUnknownProfile", err)
+	}
+
+	// 6. Load-time validation: if an enabled row in the DB points at a
+	// profile that no longer exists in profiles, every read path fails
+	// closed with ErrUnknownProfile.
+	if _, err := s.db.ExecContext(ctx, `
+		INSERT INTO routing_rules (tenant_id, event_type, profile_name, enabled)
+		VALUES ('', 'check_suite', 'nonexistent-profile', TRUE)
+	`); err != nil {
+		t.Fatalf("inject dangling enabled row: %v", err)
+	}
+	if _, err := s.GetRoutingRule(ctx, "", "check_suite"); !errors.Is(err, ErrUnknownProfile) {
+		t.Fatalf("GetRoutingRule dangling = %v, want ErrUnknownProfile", err)
+	}
+	if _, err := s.ResolveRoutingRule(ctx, "acme", "check_suite"); !errors.Is(err, ErrUnknownProfile) {
+		t.Fatalf("ResolveRoutingRule dangling = %v, want ErrUnknownProfile", err)
+	}
+	if _, err := s.ListRoutingRules(ctx, ""); !errors.Is(err, ErrUnknownProfile) {
+		t.Fatalf("ListRoutingRules dangling = %v, want ErrUnknownProfile", err)
+	}
+	if err := s.ValidateRoutingTable(ctx); !errors.Is(err, ErrUnknownProfile) {
+		t.Fatalf("ValidateRoutingTable dangling = %v, want ErrUnknownProfile", err)
+	}
+}
+
+// TestRouting_TenantOverridePrecedence verifies that a tenant-scoped
+// override wins over the platform default for that tenant without
+// affecting other tenants, and that SeedRoutingRules preserves
+// existing operator edits.
+func TestRouting_TenantOverridePrecedence(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+
+	// Disable pull_request for tenant "acme" only.
+	if _, err := s.UpsertRoutingRule(ctx, RoutingRule{
+		TenantID:    "acme",
+		EventType:   "pull_request",
+		ProfileName: ProfileReview,
+		Enabled:     false,
+	}); err != nil {
+		t.Fatalf("upsert acme override: %v", err)
+	}
+
+	// Override pull_request to review-autofix for tenant "beta".
+	if _, err := s.UpsertRoutingRule(ctx, RoutingRule{
+		TenantID:    "beta",
+		EventType:   "pull_request",
+		ProfileName: ProfileReviewAutofix,
+		Enabled:     true,
+	}); err != nil {
+		t.Fatalf("upsert beta override: %v", err)
+	}
+
+	// acme sees disabled override.
+	acmeRule, err := s.ResolveRoutingRule(ctx, "acme", "pull_request")
+	if err != nil {
+		t.Fatalf("resolve acme: %v", err)
+	}
+	if acmeRule.TenantID != "acme" || acmeRule.Enabled {
+		t.Fatalf("acme rule = %+v, want disabled tenant override", acmeRule)
+	}
+
+	// beta sees review-autofix override.
+	betaRule, err := s.ResolveRoutingRule(ctx, "beta", "pull_request")
+	if err != nil {
+		t.Fatalf("resolve beta: %v", err)
+	}
+	if betaRule.TenantID != "beta" || !betaRule.Enabled || betaRule.ProfileName != ProfileReviewAutofix {
+		t.Fatalf("beta rule = %+v, want enabled review-autofix override", betaRule)
+	}
+
+	// gamma has no override and falls back to the platform default.
+	gammaRule, err := s.ResolveRoutingRule(ctx, "gamma", "pull_request")
+	if err != nil {
+		t.Fatalf("resolve gamma: %v", err)
+	}
+	if gammaRule.TenantID != "" || !gammaRule.Enabled || gammaRule.ProfileName != ProfileReview {
+		t.Fatalf("gamma rule = %+v, want enabled platform default review", gammaRule)
+	}
+
+	// SeedRoutingRules is idempotent and does not overwrite operator edits.
+	if _, err := s.UpsertRoutingRule(ctx, RoutingRule{
+		TenantID:    "",
+		EventType:   "issue_comment",
+		ProfileName: ProfileReviewAutofix,
+		Enabled:     true,
+	}); err != nil {
+		t.Fatalf("update platform issue_comment: %v", err)
+	}
+	if err := s.SeedRoutingRules(ctx, []RoutingRule{{
+		TenantID:    "",
+		EventType:   "issue_comment",
+		ProfileName: ProfileReview,
+		Enabled:     true,
+	}}); err != nil {
+		t.Fatalf("re-seed routing rules: %v", err)
+	}
+	after, err := s.GetRoutingRule(ctx, "", "issue_comment")
+	if err != nil {
+		t.Fatalf("get issue_comment after re-seed: %v", err)
+	}
+	if after.ProfileName != ProfileReviewAutofix {
+		t.Fatalf("re-seed overwrote operator edit: got %q, want %q", after.ProfileName, ProfileReviewAutofix)
+	}
+}

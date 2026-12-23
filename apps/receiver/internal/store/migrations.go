@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 72
+const currentSchemaVersion = 73
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -1386,6 +1386,15 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 72: %w", err)
 		}
 		v = 72
+	}
+	// BOOP-562 (#1072): the routing table mapping GitHub webhook event
+	// types to runner profiles, seeded with platform defaults derived
+	// from the receiver's canonical event switch.
+	if v < 73 {
+		if err := applyBlock(ctx, db, 73, "migrateV73", migrateV73); err != nil {
+			return fmt.Errorf("migration 73: %w", err)
+		}
+		v = 73
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -4235,5 +4244,44 @@ func migrateV72(ctx context.Context, tx *sql.Tx) error {
 		ON runs (tenant_id, stack_root_key) WHERE status IN ('pending', 'running') AND stack_root_key <> ''`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_runs_repo_stack_vector
 		ON runs (owner, repo) WHERE stack_vector <> '' AND stale = FALSE`)
+	return m.migrationError()
+}
+
+// migrateV73 (BOOP-562, #1072) adds the durable routing table.
+//
+// Each row maps a GitHub webhook event type to a runner profile,
+// scoped either to the platform default (tenant_id = '') or to a
+// specific tenant override (tenant_id = '<slug>').
+//
+// profile_name is deliberately not a foreign key to profiles(name):
+// a disabled rule (such as an app-management event with no runner
+// profile, or a future disabled issues -> triage rule before the
+// triage profile lands) does not require its target profile to exist
+// yet. Enabled rules must name an existing profile, enforced by the
+// store layer on both save and load (store.ErrUnknownProfile) and by
+// the CHECK constraint below that refuses an enabled row with an
+// empty profile name.
+//
+// The platform default rows are seeded idempotently from the
+// receiver's canonical event switch vocabulary (ON CONFLICT DO
+// NOTHING), so existing operator edits are preserved.
+func migrateV73(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v73")
+	m.createTable(`CREATE TABLE IF NOT EXISTS routing_rules (
+		tenant_id    TEXT NOT NULL DEFAULT '',
+		event_type   TEXT NOT NULL,
+		profile_name TEXT NOT NULL DEFAULT '',
+		enabled      BOOLEAN NOT NULL DEFAULT FALSE,
+		created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+		updated_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+		PRIMARY KEY (tenant_id, event_type),
+		CHECK (NOT enabled OR profile_name <> '')
+	)`)
+	m.exec(`INSERT INTO routing_rules (tenant_id, event_type, profile_name, enabled) VALUES
+		('', 'pull_request', 'review', TRUE),
+		('', 'issue_comment', 'review', TRUE),
+		('', 'installation', '', FALSE),
+		('', 'installation_repositories', '', FALSE)
+		ON CONFLICT (tenant_id, event_type) DO NOTHING`)
 	return m.migrationError()
 }

@@ -402,6 +402,7 @@ func queuedSubmitArgs(p store.PendingReview, current *github.PullRequest) submit
 	}
 	return submitJobArgs{
 		delivery:               fmt.Sprintf("queued-%s-%d", p.HeadSHA, p.PRNumber),
+		eventType:              eventPullRequest,
 		owner:                  p.Owner,
 		repo:                   p.Repo,
 		number:                 p.PRNumber,

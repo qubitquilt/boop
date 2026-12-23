@@ -186,6 +186,30 @@ func (h *Handler) resolveIntentFromDelivery(ctx context.Context, args submitJobA
 		reviewMaxDepth = reviewMaxDepthForPlan(t.Plan)
 	}
 
+	// BOOP-562 (#1072): consult the durable routing table for
+	// webhook-driven ingress before building an intent or enqueueing a
+	// workflow. A disabled rule refuses dispatch cleanly; an enabled
+	// rule naming a missing profile fails closed with
+	// store.ErrUnknownProfile.
+	routedProfile := ""
+	if args.eventType != "" {
+		profileName, enabled, err := h.resolveRoutingProfile(ctx, tenantID, args.eventType)
+		if err != nil {
+			return resolvedIntent{}, res, fmt.Errorf("resolve routing rule for %q: %w", args.eventType, err)
+		}
+		if !enabled {
+			res.Outcome = outcomeRefused
+			res.ResetReason = "routing_disabled"
+			res.Detail = fmt.Sprintf("routing rule for event %q is disabled", args.eventType)
+			h.logger.Info("routing rule disabled",
+				"delivery", args.delivery,
+				"tenant", tenantID,
+				"event", args.eventType)
+			return resolvedIntent{}, res, nil
+		}
+		routedProfile = profileName
+	}
+
 	// BOOP-565 (the one receiver routing the auto_fix flag
 	// performs — the maintainer's 2026-11-18 call): a run whose
 	// resolved flags carry auto_fix=true is dispatched as
@@ -197,7 +221,10 @@ func (h *Handler) resolveIntentFromDelivery(ctx context.Context, args submitJobA
 	// Fail-open: an unresolvable set is review behaviour, the
 	// conservative default.
 	runFlags := h.resolveFeatureFlagSetForSubmit(ctx, tenantID, args.owner, args.repo, args.triggeredByUserID)
-	runProfile := profileForFlags(runFlags)
+	runProfile := routedProfile
+	if runProfile == "" || runProfile == store.ProfileReview {
+		runProfile = profileForFlags(runFlags)
+	}
 
 	intent := ReviewIntent{
 		TenantID: tenantID,

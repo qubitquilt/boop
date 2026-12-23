@@ -1574,6 +1574,7 @@ func (h *Handler) handlePullRequest(ctx context.Context, w http.ResponseWriter, 
 	}
 	h.submitJob(ctx, w, submitJobArgs{
 		delivery:          delivery,
+		eventType:         eventPullRequest,
 		owner:             pr.Owner,
 		repo:              pr.Repo,
 		number:            pr.Number,
@@ -1801,6 +1802,7 @@ func (h *Handler) handleIssueComment(ctx context.Context, w http.ResponseWriter,
 	}
 	jobCreated, submitErr := h.submitJob(ctx, w, submitJobArgs{
 		delivery:          delivery,
+		eventType:         eventIssueComment,
 		owner:             ic.Owner,
 		repo:              ic.Repo,
 		number:            pr.Number,
@@ -2251,6 +2253,12 @@ func (h *Handler) submitJob(ctx context.Context, w http.ResponseWriter, args sub
 // without a 17-line signature at every call site.
 type submitJobArgs struct {
 	delivery          string
+	// eventType is the GitHub X-GitHub-Event name for webhook-driven
+	// ingress and deferred pull_request follow-ups/drains (BOOP-562).
+	// When set, resolveIntentFromDelivery consults the routing table
+	// before constructing the intent or enqueueing a workflow; manual
+	// callers (on-demand POST, reruns) leave it empty.
+	eventType         string
 	owner             string
 	repo              string
 	number            int
