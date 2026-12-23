@@ -190,6 +190,67 @@ paths:
         "401": { description: Invalid job token. }
         "500": { description: Store error. }
         "503": { description: Data layer disabled. }
+  /api/runs/{id}/dispatch:
+    post:
+      tags: [runner]
+      operationId: dispatchRunWorkflow
+      summary: Durably enqueue a downstream workflow requested by an authenticated runner.
+      description: |
+        Authenticated with the calling runner's per-Job HMAC token
+        (`X-BOOP-Runner-Token`) and gated on `workflow:dispatch` scope in
+        the calling run's profile (`profiles.enabled_tools`). Idempotent on
+        deterministic workflow identity: retrying the same dispatch request
+        returns the same `workflow_id` and `run_id` with `202 Accepted`
+        without starting a duplicate workflow.
+      security: [{ runnerToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WorkflowDispatchRequest" }
+      responses:
+        "202":
+          description: Workflow durably enqueued (or already enqueued with the same deterministic identity).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkflowDispatchResponse" }
+        "400":
+          description: Invalid JSON or dispatch field validation failure.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkflowDispatchError" }
+        "401":
+          description: Missing, expired, or invalid per-Job runner token.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkflowDispatchError" }
+        "403":
+          description: Calling run's profile lacks `workflow:dispatch` scope or exceeded repository scope.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkflowDispatchError" }
+        "404":
+          description: Calling run not found.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkflowDispatchError" }
+        "413":
+          description: Request body exceeds 64 KiB.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkflowDispatchError" }
+        "500":
+          description: Store or workflow enqueue failure.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkflowDispatchError" }
+        "503":
+          description: Data layer or durable workflow orchestrator is unavailable.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkflowDispatchError" }
   /auth/tenant/{slug}/login:
     get:
       tags: [auth]
@@ -5285,6 +5346,79 @@ components:
           description: |
             The theme's new name. Absent keeps the proposed name; present
             renames the theme on the way in.
+    WorkflowDispatchRequest:
+      type: object
+      additionalProperties: false
+      required: [anchor_type, anchor_ref, facet]
+      properties:
+        anchor_type:
+          $ref: "#/components/schemas/AnchorType"
+        anchor_ref:
+          type: string
+          minLength: 1
+          maxLength: 256
+          description: Subject identifier (e.g. PR number, ticket id, branch name, or repo).
+        facet:
+          type: string
+          minLength: 1
+          description: Target runner profile / facet (`review`, `review-autofix`, `triage`, `planning`, `coding`, `coding-foreman`, `learning`).
+        profile:
+          type: string
+          minLength: 1
+          description: Optional alias for facet; when both are supplied they must match.
+        workflow:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: Optional downstream workflow definition name (defaults to facet).
+        owner:
+          type: string
+          description: Optional target repository owner (defaults to calling run's owner).
+        repo:
+          type: string
+          description: Optional target repository name (defaults to calling run's repo).
+        head_sha:
+          type: string
+          description: Optional commit SHA for the target workflow (defaults to calling run's commit SHA).
+        base_ref:
+          type: string
+          description: Optional base git ref for the target workflow (defaults to calling run's base ref).
+        idempotency_key:
+          type: string
+          maxLength: 128
+          description: Optional disambiguator included in the deterministic workflow identity.
+        payload:
+          type: object
+          additionalProperties: true
+          description: Structured JSON payload forwarded to the downstream workflow.
+    WorkflowDispatchResponse:
+      type: object
+      additionalProperties: false
+      required: [workflow_id, run_id, status]
+      properties:
+        workflow_id:
+          type: string
+          description: Deterministic DBOS workflow identifier.
+        run_id:
+          type: string
+          description: Deterministic target run identifier.
+        status:
+          type: string
+          description: Acceptance status (`accepted`).
+    WorkflowDispatchError:
+      type: object
+      additionalProperties: false
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          description: Machine-readable error code.
+        message:
+          type: string
+          description: Human-readable, actionable error description.
+        field:
+          type: string
+          description: Offending request field name when applicable.
   responses:
     Unauthorized:
       description: Missing or invalid session.

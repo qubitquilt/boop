@@ -2868,6 +2868,66 @@ type TimeSeriesResponse struct {
 // TrackedPRReviewStatus defines model for TrackedPRReviewStatus.
 type TrackedPRReviewStatus string
 
+// WorkflowDispatchError defines model for WorkflowDispatchError.
+type WorkflowDispatchError struct {
+	// Code Machine-readable error code.
+	Code string `json:"code"`
+
+	// Field Offending request field name when applicable.
+	Field *string `json:"field,omitempty"`
+
+	// Message Human-readable, actionable error description.
+	Message string `json:"message"`
+}
+
+// WorkflowDispatchRequest defines model for WorkflowDispatchRequest.
+type WorkflowDispatchRequest struct {
+	// AnchorRef Subject identifier (e.g. PR number, ticket id, branch name, or repo).
+	AnchorRef string `json:"anchor_ref"`
+
+	// AnchorType The kind of subject a run is about (BOOP-559). The store owns this closed list.
+	AnchorType AnchorType `json:"anchor_type"`
+
+	// BaseRef Optional base git ref for the target workflow (defaults to calling run's base ref).
+	BaseRef *string `json:"base_ref,omitempty"`
+
+	// Facet Target runner profile / facet (`review`, `review-autofix`, `triage`, `planning`, `coding`, `coding-foreman`, `learning`).
+	Facet string `json:"facet"`
+
+	// HeadSha Optional commit SHA for the target workflow (defaults to calling run's commit SHA).
+	HeadSha *string `json:"head_sha,omitempty"`
+
+	// IdempotencyKey Optional disambiguator included in the deterministic workflow identity.
+	IdempotencyKey *string `json:"idempotency_key,omitempty"`
+
+	// Owner Optional target repository owner (defaults to calling run's owner).
+	Owner *string `json:"owner,omitempty"`
+
+	// Payload Structured JSON payload forwarded to the downstream workflow.
+	Payload *map[string]interface{} `json:"payload,omitempty"`
+
+	// Profile Optional alias for facet; when both are supplied they must match.
+	Profile *string `json:"profile,omitempty"`
+
+	// Repo Optional target repository name (defaults to calling run's repo).
+	Repo *string `json:"repo,omitempty"`
+
+	// Workflow Optional downstream workflow definition name (defaults to facet).
+	Workflow *string `json:"workflow,omitempty"`
+}
+
+// WorkflowDispatchResponse defines model for WorkflowDispatchResponse.
+type WorkflowDispatchResponse struct {
+	// RunId Deterministic target run identifier.
+	RunId string `json:"run_id"`
+
+	// Status Acceptance status (`accepted`).
+	Status string `json:"status"`
+
+	// WorkflowId Deterministic DBOS workflow identifier.
+	WorkflowId string `json:"workflow_id"`
+}
+
 // FieldRef defines model for FieldRef.
 type FieldRef = TenantConfigField
 
@@ -3223,6 +3283,9 @@ type OnboardTenantRepoJSONRequestBody = OnboardTenantRepoRequest
 
 // PatchTierJSONRequestBody defines body for PatchTier for application/json ContentType.
 type PatchTierJSONRequestBody PatchTierJSONBody
+
+// DispatchRunWorkflowJSONRequestBody defines body for DispatchRunWorkflow for application/json ContentType.
+type DispatchRunWorkflowJSONRequestBody = WorkflowDispatchRequest
 
 // AppendRunEventsJSONRequestBody defines body for AppendRunEvents for application/json ContentType.
 type AppendRunEventsJSONRequestBody = RunEventsRequest

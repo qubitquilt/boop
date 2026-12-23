@@ -121,6 +121,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/runs/{id}/dispatch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Durably enqueue a downstream workflow requested by an authenticated runner.
+         * @description Authenticated with the calling runner's per-Job HMAC token
+         *     (`X-BOOP-Runner-Token`) and gated on `workflow:dispatch` scope in
+         *     the calling run's profile (`profiles.enabled_tools`). Idempotent on
+         *     deterministic workflow identity: retrying the same dispatch request
+         *     returns the same `workflow_id` and `run_id` with `202 Accepted`
+         *     without starting a duplicate workflow.
+         */
+        post: operations["dispatchRunWorkflow"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/tenant/{slug}/login": {
         parameters: {
             query?: never;
@@ -4052,6 +4077,47 @@ export interface components {
              */
             title?: string;
         };
+        WorkflowDispatchRequest: {
+            anchor_type: components["schemas"]["AnchorType"];
+            /** @description Subject identifier (e.g. PR number, ticket id, branch name, or repo). */
+            anchor_ref: string;
+            /** @description Target runner profile / facet (`review`, `review-autofix`, `triage`, `planning`, `coding`, `coding-foreman`, `learning`). */
+            facet: string;
+            /** @description Optional alias for facet; when both are supplied they must match. */
+            profile?: string;
+            /** @description Optional downstream workflow definition name (defaults to facet). */
+            workflow?: string;
+            /** @description Optional target repository owner (defaults to calling run's owner). */
+            owner?: string;
+            /** @description Optional target repository name (defaults to calling run's repo). */
+            repo?: string;
+            /** @description Optional commit SHA for the target workflow (defaults to calling run's commit SHA). */
+            head_sha?: string;
+            /** @description Optional base git ref for the target workflow (defaults to calling run's base ref). */
+            base_ref?: string;
+            /** @description Optional disambiguator included in the deterministic workflow identity. */
+            idempotency_key?: string;
+            /** @description Structured JSON payload forwarded to the downstream workflow. */
+            payload?: {
+                [key: string]: unknown;
+            };
+        };
+        WorkflowDispatchResponse: {
+            /** @description Deterministic DBOS workflow identifier. */
+            workflow_id: string;
+            /** @description Deterministic target run identifier. */
+            run_id: string;
+            /** @description Acceptance status (`accepted`). */
+            status: string;
+        };
+        WorkflowDispatchError: {
+            /** @description Machine-readable error code. */
+            code: string;
+            /** @description Human-readable, actionable error description. */
+            message: string;
+            /** @description Offending request field name when applicable. */
+            field?: string;
+        };
     };
     responses: {
         /** @description Missing or invalid session. */
@@ -4471,6 +4537,95 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    dispatchRunWorkflow: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkflowDispatchRequest"];
+            };
+        };
+        responses: {
+            /** @description Workflow durably enqueued (or already enqueued with the same deterministic identity). */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowDispatchResponse"];
+                };
+            };
+            /** @description Invalid JSON or dispatch field validation failure. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowDispatchError"];
+                };
+            };
+            /** @description Missing, expired, or invalid per-Job runner token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowDispatchError"];
+                };
+            };
+            /** @description Calling run's profile lacks `workflow:dispatch` scope or exceeded repository scope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowDispatchError"];
+                };
+            };
+            /** @description Calling run not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowDispatchError"];
+                };
+            };
+            /** @description Request body exceeds 64 KiB. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowDispatchError"];
+                };
+            };
+            /** @description Store or workflow enqueue failure. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowDispatchError"];
+                };
+            };
+            /** @description Data layer or durable workflow orchestrator is unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowDispatchError"];
+                };
             };
         };
     };

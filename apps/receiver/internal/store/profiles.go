@@ -110,6 +110,22 @@ var Facets = []string{
 	ProfileLearning,
 }
 
+// ValidFacet reports whether v is one of the platform's known facets.
+func ValidFacet(v string) bool {
+	for _, f := range Facets {
+		if f == v {
+			return true
+		}
+	}
+	return false
+}
+
+// ToolWorkflowDispatch is the explicit capability token in a profile's
+// enabled_tools list that grants a runner permission to dispatch
+// downstream workflows via POST /api/runs/{id}/dispatch (BOOP-570).
+// Profiles with an empty enabled_tools list do NOT hold this scope.
+const ToolWorkflowDispatch = "workflow:dispatch"
+
 // The engines a profile may name.
 //
 // EngineOpencode is the runner's embedded OpenCode host, and the only
@@ -141,8 +157,11 @@ type Profile struct {
 	// the single repository the run targets; "full" is the whole
 	// installation.
 	RepositoryScope string `json:"repository_scope"`
-	// EnabledTools is the tool set the runner may use. Empty means
-	// every tool the image ships.
+	// EnabledTools is the tool and capability set the runner may use.
+	// Empty means the default runner tools the image ships, and never
+	// grants privileged scopes such as ToolWorkflowDispatch
+	// ("workflow:dispatch"), which require explicit opt-in via
+	// HasDispatchScope.
 	EnabledTools []string `json:"enabled_tools"`
 	// Engine is the execution engine the runner hosts.
 	Engine string `json:"engine"`
@@ -151,6 +170,18 @@ type Profile struct {
 	JobDeadlineSeconds int `json:"job_deadline_seconds"`
 	// ResourceClass names the resource envelope the Job asks for.
 	ResourceClass string `json:"resource_class"`
+}
+
+// HasDispatchScope reports whether the profile explicitly declares the
+// workflow:dispatch capability (BOOP-570). An empty EnabledTools list
+// means "default runner tools only" and never grants dispatch scope.
+func (p Profile) HasDispatchScope() bool {
+	for _, tool := range p.EnabledTools {
+		if tool == ToolWorkflowDispatch {
+			return true
+		}
+	}
+	return false
 }
 
 // GetProfile returns the profile with the name. An unknown name is

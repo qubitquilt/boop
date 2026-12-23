@@ -1,0 +1,423 @@
+package webhook
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/michaelruelas/boop-receiver/internal/store"
+)
+
+type fakeDispatchStore struct {
+	runs     map[string]store.Run
+	profiles map[string]store.Profile
+	audits   []store.AuditEvent
+	runErr   error
+	profErr  error
+}
+
+func (f *fakeDispatchStore) GetRun(_ context.Context, id string) (store.Run, error) {
+	if f.runErr != nil {
+		return store.Run{}, f.runErr
+	}
+	r, ok := f.runs[id]
+	if !ok {
+		return store.Run{}, store.ErrUnknownRun
+	}
+	return r, nil
+}
+
+func (f *fakeDispatchStore) GetProfile(_ context.Context, name string) (store.Profile, error) {
+	if f.profErr != nil {
+		return store.Profile{}, f.profErr
+	}
+	p, ok := f.profiles[name]
+	if !ok {
+		return store.Profile{}, store.ErrUnknownProfile
+	}
+	return p, nil
+}
+
+func (f *fakeDispatchStore) RecordAuditEvent(_ context.Context, ev store.AuditEvent) (store.AuditEvent, error) {
+	ev.ID = int64(len(f.audits) + 1)
+	f.audits = append(f.audits, ev)
+	return ev, nil
+}
+
+type recordingWorkflowDispatcher struct {
+	calls []struct {
+		workflowID string
+		intent     DispatchIntent
+	}
+	err error
+}
+
+func (r *recordingWorkflowDispatcher) EnqueueDispatch(_ context.Context, intent DispatchIntent) (string, error) {
+	workflowID := intent.WorkflowID()
+	r.calls = append(r.calls, struct {
+		workflowID string
+		intent     DispatchIntent
+	}{workflowID: workflowID, intent: intent})
+	if r.err != nil {
+		return "", r.err
+	}
+	return workflowID, nil
+}
+
+func newDispatchTestHandler(t *testing.T, ds *fakeDispatchStore, disp WorkflowDispatcher) (*Handler, string) {
+	t.Helper()
+	secret := "test-job-token-secret-boop570"
+	h := &Handler{
+		cfg:                   Config{JobTokenSecret: secret},
+		logger:                slog.New(slog.NewTextHandler(io.Discard, nil)),
+		dispatchStoreOverride: ds,
+		workflowDispatcher:    disp,
+	}
+	return h, secret
+}
+
+func newDispatchHTTPRequest(t *testing.T, runID, token, body string) *http.Request {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/api/runs/"+runID+"/dispatch", strings.NewReader(body))
+	req.SetPathValue("id", runID)
+	req.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		req.Header.Set("X-BOOP-Runner-Token", token)
+	}
+	return req
+}
+
+func mintValidToken(t *testing.T, secret, runID string) string {
+	t.Helper()
+	tok, err := mintJobToken(secret, runID, time.Now().Add(15*time.Minute))
+	if err != nil {
+		t.Fatalf("mintJobToken: %v", err)
+	}
+	return tok
+}
+
+func TestBOOP570_DispatchWorkflow_AuthFailClosed(t *testing.T) {
+	runID := "boop-coding-foreman-acme-widgets-0123456789"
+	ds := &fakeDispatchStore{
+		runs: map[string]store.Run{
+			runID: {ID: runID, TenantID: "acme", Owner: "acme", Repo: "widgets", Facet: store.ProfileCodingForeman},
+		},
+		profiles: map[string]store.Profile{
+			store.ProfileCodingForeman: {
+				Name:            store.ProfileCodingForeman,
+				RepositoryScope: "repo",
+				EnabledTools:    []string{store.ToolWorkflowDispatch},
+			},
+		},
+	}
+	disp := &recordingWorkflowDispatcher{}
+	h, secret := newDispatchTestHandler(t, ds, disp)
+
+	expiredToken, err := mintJobToken(secret, runID, time.Now().Add(-1*time.Minute))
+	if err != nil {
+		t.Fatalf("mint expired token: %v", err)
+	}
+	otherJobToken := mintValidToken(t, secret, "boop-coding-foreman-acme-widgets-9999999999")
+
+	cases := []struct {
+		name  string
+		token string
+	}{
+		{"missing token", ""},
+		{"malformed token", "not-a-valid-token"},
+		{"expired token", expiredToken},
+		{"wrong job token", otherJobToken},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			req := newDispatchHTTPRequest(t, runID, tc.token, `{"anchor_type":"ticket","anchor_ref":"BOOP-570","facet":"coding"}`)
+			h.DispatchWorkflow(rec, req)
+
+			if rec.Code != http.StatusUnauthorized {
+				t.Fatalf("status = %d, want 401 (body=%s)", rec.Code, rec.Body.String())
+			}
+			var errBody dispatchErrorResponse
+			if err := json.Unmarshal(rec.Body.Bytes(), &errBody); err != nil {
+				t.Fatalf("decode error response: %v", err)
+			}
+			if errBody.Code != "unauthorized" {
+				t.Errorf("code = %q, want unauthorized", errBody.Code)
+			}
+		})
+	}
+	if len(disp.calls) != 0 {
+		t.Errorf("dispatcher called %d times on unauthorized requests, want 0", len(disp.calls))
+	}
+}
+
+func TestBOOP570_DispatchWorkflow_ScopeEnforcementAndAudit(t *testing.T) {
+	reviewRunID := "boop-review-acme-widgets-1111111111"
+	unknownProfRunID := "boop-unknown-acme-widgets-2222222222"
+	foremanRunID := "boop-coding-foreman-acme-widgets-3333333333"
+
+	ds := &fakeDispatchStore{
+		runs: map[string]store.Run{
+			reviewRunID:      {ID: reviewRunID, TenantID: "acme", Owner: "acme", Repo: "widgets", Facet: store.ProfileReview},
+			unknownProfRunID: {ID: unknownProfRunID, TenantID: "acme", Owner: "acme", Repo: "widgets", Facet: "nonexistent"},
+			foremanRunID:     {ID: foremanRunID, TenantID: "acme", Owner: "acme", Repo: "widgets", Facet: store.ProfileCodingForeman},
+		},
+		profiles: map[string]store.Profile{
+			store.ProfileReview: {
+				Name:            store.ProfileReview,
+				RepositoryScope: "repo",
+				EnabledTools:    nil, // empty does NOT grant dispatch scope
+			},
+			store.ProfileCodingForeman: {
+				Name:            store.ProfileCodingForeman,
+				RepositoryScope: "repo",
+				EnabledTools:    []string{store.ToolWorkflowDispatch},
+			},
+		},
+	}
+	disp := &recordingWorkflowDispatcher{}
+	h, secret := newDispatchTestHandler(t, ds, disp)
+
+	// 1. Standard review runner lacks dispatch scope -> 403 + audit event
+	rec := httptest.NewRecorder()
+	req := newDispatchHTTPRequest(t, reviewRunID, mintValidToken(t, secret, reviewRunID),
+		`{"anchor_type":"ticket","anchor_ref":"BOOP-570","facet":"coding"}`)
+	h.DispatchWorkflow(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("review profile status = %d, want 403 (body=%s)", rec.Code, rec.Body.String())
+	}
+	var errBody dispatchErrorResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &errBody); err != nil {
+		t.Fatalf("decode error: %v", err)
+	}
+	if errBody.Code != "dispatch_scope_required" {
+		t.Errorf("code = %q, want dispatch_scope_required", errBody.Code)
+	}
+
+	// 2. Unknown profile fails closed -> 403 + audit event
+	rec2 := httptest.NewRecorder()
+	req2 := newDispatchHTTPRequest(t, unknownProfRunID, mintValidToken(t, secret, unknownProfRunID),
+		`{"anchor_type":"ticket","anchor_ref":"BOOP-570","facet":"coding"}`)
+	h.DispatchWorkflow(rec2, req2)
+	if rec2.Code != http.StatusForbidden {
+		t.Fatalf("unknown profile status = %d, want 403 (body=%s)", rec2.Code, rec2.Body.String())
+	}
+
+	// 3. Repo-scoped foreman trying to dispatch to another repo -> 403 + audit event
+	rec3 := httptest.NewRecorder()
+	req3 := newDispatchHTTPRequest(t, foremanRunID, mintValidToken(t, secret, foremanRunID),
+		`{"anchor_type":"ticket","anchor_ref":"BOOP-570","facet":"coding","owner":"acme","repo":"other-repo"}`)
+	h.DispatchWorkflow(rec3, req3)
+	if rec3.Code != http.StatusForbidden {
+		t.Fatalf("cross-repo status = %d, want 403 (body=%s)", rec3.Code, rec3.Body.String())
+	}
+	var errBody3 dispatchErrorResponse
+	if err := json.Unmarshal(rec3.Body.Bytes(), &errBody3); err != nil {
+		t.Fatalf("decode error: %v", err)
+	}
+	if errBody3.Code != "repo_scope_exceeded" {
+		t.Errorf("code = %q, want repo_scope_exceeded", errBody3.Code)
+	}
+
+	if len(disp.calls) != 0 {
+		t.Errorf("dispatcher called %d times on forbidden requests, want 0", len(disp.calls))
+	}
+	if len(ds.audits) != 3 {
+		t.Fatalf("audit events = %d, want 3", len(ds.audits))
+	}
+	for i, ev := range ds.audits {
+		if ev.Action != "workflow.dispatch.denied" {
+			t.Errorf("audit[%d].Action = %q, want workflow.dispatch.denied", i, ev.Action)
+		}
+	}
+}
+
+func TestBOOP570_DispatchWorkflow_IdempotentAcceptAndValidation(t *testing.T) {
+	runID := "boop-coding-foreman-acme-widgets-4444444444"
+	ds := &fakeDispatchStore{
+		runs: map[string]store.Run{
+			runID: {
+				ID:             runID,
+				TenantID:       "acme",
+				InstallationID: 77,
+				Owner:          "acme",
+				Repo:           "widgets",
+				CommitSHA:      "deadbeef1234567890",
+				BaseRef:        "main",
+				Facet:          store.ProfileCodingForeman,
+				WorkflowID:     "dispatch:parent-wf",
+			},
+		},
+		profiles: map[string]store.Profile{
+			store.ProfileCodingForeman: {
+				Name:            store.ProfileCodingForeman,
+				RepositoryScope: "repo",
+				EnabledTools:    []string{store.ToolWorkflowDispatch},
+			},
+		},
+	}
+	disp := &recordingWorkflowDispatcher{}
+	h, secret := newDispatchTestHandler(t, ds, disp)
+	tok := mintValidToken(t, secret, runID)
+
+	payload := `{"anchor_type":"ticket","anchor_ref":"BOOP-570","facet":"coding","payload":{"subtask":"api"}}`
+
+	// First dispatch -> 202 Accepted
+	rec1 := httptest.NewRecorder()
+	h.DispatchWorkflow(rec1, newDispatchHTTPRequest(t, runID, tok, payload))
+	if rec1.Code != http.StatusAccepted {
+		t.Fatalf("first status = %d, want 202 (body=%s)", rec1.Code, rec1.Body.String())
+	}
+	var resp1 dispatchResponse
+	if err := json.Unmarshal(rec1.Body.Bytes(), &resp1); err != nil {
+		t.Fatalf("decode first response: %v", err)
+	}
+	if resp1.WorkflowID == "" || resp1.RunID == "" || resp1.Status != "accepted" {
+		t.Fatalf("unexpected first response: %+v", resp1)
+	}
+
+	// Retry with identical request -> same deterministic workflow_id and run_id
+	rec2 := httptest.NewRecorder()
+	h.DispatchWorkflow(rec2, newDispatchHTTPRequest(t, runID, tok, payload))
+	if rec2.Code != http.StatusAccepted {
+		t.Fatalf("retry status = %d, want 202 (body=%s)", rec2.Code, rec2.Body.String())
+	}
+	var resp2 dispatchResponse
+	if err := json.Unmarshal(rec2.Body.Bytes(), &resp2); err != nil {
+		t.Fatalf("decode retry response: %v", err)
+	}
+	if resp2.WorkflowID != resp1.WorkflowID || resp2.RunID != resp1.RunID {
+		t.Errorf("retry returned %+v, want identical workflow_id/run_id as %+v", resp2, resp1)
+	}
+
+	// Distinct subject produces a distinct workflow_id
+	rec3 := httptest.NewRecorder()
+	h.DispatchWorkflow(rec3, newDispatchHTTPRequest(t, runID, tok,
+		`{"anchor_type":"ticket","anchor_ref":"BOOP-571","facet":"coding"}`))
+	if rec3.Code != http.StatusAccepted {
+		t.Fatalf("distinct subject status = %d, want 202", rec3.Code)
+	}
+	var resp3 dispatchResponse
+	if err := json.Unmarshal(rec3.Body.Bytes(), &resp3); err != nil {
+		t.Fatalf("decode third response: %v", err)
+	}
+	if resp3.WorkflowID == resp1.WorkflowID {
+		t.Errorf("distinct subject collided on workflow_id %q", resp3.WorkflowID)
+	}
+
+	// Verify tenant + caller metadata inherited on the enqueued intent
+	gotIntent := disp.calls[0].intent
+	if gotIntent.TenantID != "acme" || gotIntent.InstallationID != 77 || gotIntent.CallerRunID != runID {
+		t.Errorf("inherited caller context mismatch: %+v", gotIntent)
+	}
+	if gotIntent.Payload["subtask"] != "api" {
+		t.Errorf("payload not forwarded: %+v", gotIntent.Payload)
+	}
+
+	// Validation failure cases -> 400 with structured field error + audit event
+	badBodies := []struct {
+		name      string
+		body      string
+		wantField string
+	}{
+		{"missing anchor_type", `{"anchor_ref":"BOOP-570","facet":"coding"}`, "anchor_type"},
+		{"invalid anchor_type", `{"anchor_type":"issue","anchor_ref":"BOOP-570","facet":"coding"}`, "anchor_type"},
+		{"missing anchor_ref", `{"anchor_type":"ticket","facet":"coding"}`, "anchor_ref"},
+		{"unknown facet", `{"anchor_type":"ticket","anchor_ref":"BOOP-570","facet":"bogus"}`, "facet"},
+		{"mismatched facet and profile", `{"anchor_type":"ticket","anchor_ref":"BOOP-570","facet":"coding","profile":"triage"}`, "facet"},
+		{"owner without repo", `{"anchor_type":"ticket","anchor_ref":"BOOP-570","facet":"coding","owner":"acme"}`, "owner"},
+	}
+	for _, tc := range badBodies {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			h.DispatchWorkflow(rec, newDispatchHTTPRequest(t, runID, tok, tc.body))
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want 400 (body=%s)", rec.Code, rec.Body.String())
+			}
+			var errBody dispatchErrorResponse
+			if err := json.Unmarshal(rec.Body.Bytes(), &errBody); err != nil {
+				t.Fatalf("decode error: %v", err)
+			}
+			if errBody.Field != tc.wantField {
+				t.Errorf("field = %q, want %q", errBody.Field, tc.wantField)
+			}
+		})
+	}
+}
+
+func TestBOOP570_DispatchWorkflow_OrchestratorUnavailableAndEnqueueError(t *testing.T) {
+	runID := "boop-triage-acme-widgets-5555555555"
+	ds := &fakeDispatchStore{
+		runs: map[string]store.Run{
+			runID: {ID: runID, TenantID: "acme", Owner: "acme", Repo: "widgets", Facet: store.ProfileTriage},
+		},
+		profiles: map[string]store.Profile{
+			store.ProfileTriage: {
+				Name:            store.ProfileTriage,
+				RepositoryScope: "full",
+				EnabledTools:    []string{store.ToolWorkflowDispatch},
+			},
+		},
+	}
+
+	// Nil orchestrator -> 503 + audit event
+	hNil, secret := newDispatchTestHandler(t, ds, nil)
+	tok := mintValidToken(t, secret, runID)
+	rec := httptest.NewRecorder()
+	hNil.DispatchWorkflow(rec, newDispatchHTTPRequest(t, runID, tok,
+		`{"anchor_type":"ticket","anchor_ref":"BOOP-570","facet":"planning"}`))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("nil orchestrator status = %d, want 503 (body=%s)", rec.Code, rec.Body.String())
+	}
+	var errBody dispatchErrorResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &errBody); err != nil {
+		t.Fatalf("decode error: %v", err)
+	}
+	if errBody.Code != "orchestrator_unavailable" {
+		t.Errorf("code = %q, want orchestrator_unavailable", errBody.Code)
+	}
+
+	// Enqueue failure -> 500 + audit event
+	failingDisp := &recordingWorkflowDispatcher{err: errors.New("dbos connection lost")}
+	hFail, secretFail := newDispatchTestHandler(t, ds, failingDisp)
+	rec2 := httptest.NewRecorder()
+	hFail.DispatchWorkflow(rec2, newDispatchHTTPRequest(t, runID, mintValidToken(t, secretFail, runID),
+		`{"anchor_type":"ticket","anchor_ref":"BOOP-570","facet":"planning"}`))
+	if rec2.Code != http.StatusInternalServerError {
+		t.Fatalf("enqueue error status = %d, want 500 (body=%s)", rec2.Code, rec2.Body.String())
+	}
+	var errBody2 dispatchErrorResponse
+	if err := json.Unmarshal(rec2.Body.Bytes(), &errBody2); err != nil {
+		t.Fatalf("decode error: %v", err)
+	}
+	if errBody2.Code != "enqueue_failed" {
+		t.Errorf("code = %q, want enqueue_failed", errBody2.Code)
+	}
+
+	// Body over 64 KiB -> 413
+	huge := `{"anchor_type":"ticket","anchor_ref":"BOOP-570","facet":"planning","payload":{"blob":"` +
+		string(bytes.Repeat([]byte("a"), dispatchMaxBodyBytes+128)) + `"}}`
+	rec3 := httptest.NewRecorder()
+	hFail.DispatchWorkflow(rec3, newDispatchHTTPRequest(t, runID, mintValidToken(t, secretFail, runID), huge))
+	if rec3.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized body status = %d, want 413 (body=%s)", rec3.Code, rec3.Body.String())
+	}
+
+	if len(ds.audits) != 3 {
+		t.Fatalf("audit events = %d, want 3", len(ds.audits))
+	}
+	for i, ev := range ds.audits {
+		if ev.Action != "workflow.dispatch.failed" {
+			t.Errorf("audit[%d].Action = %q, want workflow.dispatch.failed", i, ev.Action)
+		}
+	}
+}

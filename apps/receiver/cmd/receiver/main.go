@@ -976,6 +976,9 @@ func main() {
 	mux.HandleFunc("POST /api/runs/{id}/telemetry", h.RecordTelemetry)
 	mux.HandleFunc("POST /api/runs/{id}/events", h.RecordRunEvents)
 	mux.HandleFunc("POST /api/runs/{id}/status", h.RecordStatus)
+	// BOOP-570 (#1080): runner-initiated durable workflow dispatch.
+	// Per-Job token gated and profile dispatch-scope checked inside.
+	mux.HandleFunc("POST /api/runs/{id}/dispatch", h.DispatchWorkflow)
 	// BOOP-134: the end-of-run analysis-conditions POST
 	// (repo size, diff shape, codegraph index shape) —
 	// job-token gated like the other runner POSTs.
@@ -1352,11 +1355,12 @@ func main() {
 // the health handler); the wiring between them is what this
 // exercises.
 func attachOrchestrator(ctx context.Context, h *webhook.Handler, logger *slog.Logger) (*workflow.Orchestrator, error) {
+	opts := append(workflow.ReviewOptions(h, h.Store()), workflow.DispatchOptions(nil)...)
 	orchestrator, err := workflow.New(ctx, workflow.FromEnv(
 		os.Getenv(workflow.EnvSystemDatabaseURL),
 		os.Getenv(workflow.EnvApplicationName),
 		os.Getenv(workflow.EnvApplicationVersion),
-	), logger, workflow.ReviewOptions(h, h.Store())...)
+	), logger, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("create the DBOS context: %w", err)
 	}
@@ -1376,6 +1380,7 @@ func attachOrchestrator(ctx context.Context, h *webhook.Handler, logger *slog.Lo
 	h.SetSystemDatabaseProbe(orchestrator)
 	h.SetReviewEnqueuer(orchestrator)
 	h.SetWorkflowNotifier(orchestrator)
+	h.SetWorkflowDispatcher(orchestrator)
 	return orchestrator, nil
 }
 
