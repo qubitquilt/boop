@@ -65,7 +65,7 @@ prose:
 
 | Precondition     | The gate requires                                  | Stages                                                                                                                                                                                                                                                                                                                                                                                                    |
 | ---------------- | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `always`         | nothing — the gate is open for any state           | handshake, sniff, fix, checkpoint, scope, select, repo-context, ci-artifact, rules, code-graph, learnings, mined-rules, risk-areas, prior-adjudications, assignment, plan, packet-dispatch, orchestrator, gather, obligations, kill-filter, pre-existing-gate, prior-findings, relevance-provenance, meta-review, adversary, narrate, reflection, mined-rules-miner, record-provenance, record-risk-areas |
+| `always`         | nothing — the gate is open for any state           | handshake, sniff, fix, checkpoint, context-gathering, scope, select, repo-context, ci-artifact, rules, code-graph, learnings, mined-rules, risk-areas, prior-adjudications, assignment, plan, packet-dispatch, orchestrator, gather, obligations, kill-filter, pre-existing-gate, prior-findings, relevance-provenance, meta-review, adversary, narrate, reflection, mined-rules-miner, record-provenance, record-risk-areas |
 | `openrouter-key` | `state.providerApiKey`                             | pr-narrative, walkthrough, survey                                                                                                                                                                                                                                                                                                                                                                         |
 | `octokit`        | `state.octokit`                                    | fetch                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `review`         | `state.review`                                     | ste-lint-mechanical                                                                                                                                                                                                                                                                                                                                                                                       |
@@ -529,6 +529,12 @@ apart. Edit both in the same commit.
       "id": "checkpoint",
       "precondition": "always",
       "criterion": "No pre-condition. The stage always runs; it decides whether the re-review may narrow to the delta.",
+      "failureMode": "forward"
+    },
+    {
+      "id": "context-gathering",
+      "precondition": "always",
+      "criterion": "No pre-condition. Gathers PR description, comments, and any linked GitHub issue before the freeze boundary; missing or unavailable issue degrades cleanly.",
       "failureMode": "forward"
     },
     {

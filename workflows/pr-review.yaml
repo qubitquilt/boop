@@ -1,6 +1,6 @@
-# The PR Review definition (BOOP-533).
+# The PR Review definition (BOOP-533, BOOP-534).
 #
-# The 35 sub-stages of the runner's review pipeline, in the order the
+# The 36 sub-stages of the runner's review pipeline, in the order the
 # compiled REVIEW_SUB_STAGES list walks them. These bytes are the bundled
 # fallback a Job uses when it carries neither a definition nor a
 # BOOP_WORKFLOW_DIGEST; the generated parity_definition.gen.ts holds the
@@ -23,7 +23,12 @@ goal:
   criteria:
     - dimension: ticket-completion
       primitive: noul
-      question: Does the posted review deliver what the ticket asked for?
+      threshold: 0.8
+      question: Does the pull request deliver what the linked ticket asked for?
+    - dimension: code-correctness
+      primitive: noul
+      threshold: 0.8
+      question: Is the pull request correct and safe to merge?
 
 checkpoints:
   - frozen-inputs
@@ -45,6 +50,18 @@ stages:
       - dimension: context-readiness
         primitive: noul
         question: Did the checkpoint decide narrowing from sound evidence?
+
+  - id: context-gathering
+    mode: mechanical
+    deliverable: pr-context
+    retry:
+      attempts: 1
+      backoff: none
+    rewind_to: checkpoint
+    outcome:
+      - dimension: context-readiness
+        primitive: noul
+        question: Did context gathering collect the PR description, comments, and any linked GitHub issue?
 
   - id: scope
     mode: mechanical

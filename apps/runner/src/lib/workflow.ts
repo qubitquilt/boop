@@ -85,6 +85,7 @@ import {
   assignmentSubStage,
   checkpointSubStage,
   ciArtifactSubStage,
+  contextGatheringSubStage,
   planSubStage,
   structuralContextSubStage,
   learningsSubStage,
@@ -312,6 +313,7 @@ type MacroStageId =
 
 type SubStageId =
   | "checkpoint"
+  | "context-gathering"
   | "scope"
   | "select"
   | "repo-context"
@@ -463,6 +465,19 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     failureMode: "forward",
     gate: openGate,
     run: checkpointSubStage,
+  },
+  {
+    id: "context-gathering",
+    statusStage: null,
+    description:
+      "BOOP-534 (#1044): collect the PR description, non-bot PR comments, and any linked GitHub issue before the freeze boundary so the linked issue's bytes and SHA-256 digest are frozen into the input manifest and available to ticket-completion evaluation. Fail-soft: PRs with no linked issue or unavailable GitHub API degrade cleanly.",
+    input: "ctx.prTitle, ctx.prBody, ctx.prOwner, ctx.prRepo, ctx.prNumber, state.octokit",
+    output: "state.prContext",
+    idempotent: true,
+    retryable: false,
+    failureMode: "forward",
+    gate: openGate,
+    run: contextGatheringSubStage,
   },
   {
     id: "scope",

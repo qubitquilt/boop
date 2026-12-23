@@ -1,5 +1,6 @@
 import path from "node:path";
 import { checkpointEnabled, evaluateCheckpoint } from "./checkpoint.ts";
+import { gatherPrContext } from "./context_gathering.ts";
 import { reviewDelta } from "./git.ts";
 import { runObligationsPass } from "./obligations.ts";
 import {
@@ -154,6 +155,27 @@ export async function checkpointSubStage(
       ...(delta.reason ? { reason: delta.reason } : {}),
     });
   }
+}
+
+export async function contextGatheringSubStage(
+  ctx: Ctx,
+  deps: Deps,
+  _overrides: Overrides,
+  state: State,
+): Promise<void> {
+  const gathered = await gatherPrContext(ctx, deps, state);
+  state.prContext = gathered;
+  deps.log("context-gathering", "PR context gathered", {
+    comments: gathered.comments.length,
+    linked_issue_status: gathered.linkedIssueStatus,
+    ...(gathered.linkedIssue
+      ? {
+          linked_issue: `${gathered.linkedIssue.owner}/${gathered.linkedIssue.repo}#${gathered.linkedIssue.number}`,
+          linked_issue_digest: gathered.linkedIssueDigest,
+          linked_issue_bytes: gathered.linkedIssueBytes,
+        }
+      : {}),
+  });
 }
 
 // BOOP-358: scopeGate is unconditional. The scope is not an optional

@@ -1888,6 +1888,12 @@ export type State = {
   // records the refusal and executes no further stage.
   reviewAttempt?: import("./lib/attempt.ts").ReviewAttempt;
   attemptMismatch?: boolean;
+
+  // BOOP-534 (#1044): PR description, comments, and frozen linked GitHub
+  // issue gathered before the freeze boundary, plus the two-dimension
+  // review verdict (ticket-completion and code-correctness).
+  prContext?: import("./lib/context_gathering.ts").GatheredPrContext;
+  reviewVerdict?: import("./lib/review_verdict.ts").TwoDimensionVerdict;
 };
 
 export type StageTimingRow = {
@@ -2887,6 +2893,18 @@ export type OctokitLike = {
       createComment: (args: unknown) => Promise<{ data?: { id?: number } }>;
       updateComment: (args: unknown) => Promise<{ data?: { id?: number } }>;
       listComments: (args: unknown) => Promise<{ data: Array<{ id: number; body: string; user?: { login?: string }; node_id?: string }> }>;
+      // BOOP-534 (#1044): linked GitHub issue lookup during context gathering.
+      // Optional so existing fake Octokits that only stub comment endpoints keep working.
+      get?: (args: unknown) => Promise<{
+        data?: {
+          number?: number;
+          title?: string;
+          body?: string | null;
+          state?: string;
+          html_url?: string;
+          labels?: Array<string | { name?: string }>;
+        };
+      }>;
     };
     pulls: {
       // BOOP-437: postInlineComment reads the created comment's REST id

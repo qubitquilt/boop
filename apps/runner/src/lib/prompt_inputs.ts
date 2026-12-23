@@ -365,6 +365,7 @@ export const PROMPT_INPUTS: readonly PromptInput[] = [
   resource("index:tokenade", "store", true, "tokenade_index.ts", "structural index built at fetch"),
   resource("git:history", "store", true, "cochange.ts", "co-change edges from the clone"),
   resource("git:base-tree", "store", true, "preexisting.ts", "base-commit file content"),
+  resource("github:linked-issue", "store", true, "context_gathering.ts", "linked GitHub issue text frozen for ticket-completion evaluation"),
 ];
 
 /** Every env id in the inventory, used as the cover set for the freeze read. */
