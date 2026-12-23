@@ -1482,6 +1482,16 @@ func seedGlobalFixtures(ctx context.Context, st *store.Store, logger *slog.Logge
 	if err := st.SeedPRTypeExperts(ctx, prSeedDoc.PRTypeExperts); err != nil {
 		return fmt.Errorf("seed pr_type_experts: %w", err)
 	}
+
+	// BOOP-562 (#1072): seed default routing_rules derived from the
+	// receiver's canonical event switch and fail boot closed if any
+	// enabled routing row names a profile missing from profiles.
+	if err := st.SeedRoutingRules(ctx, webhook.DefaultRoutingRules()); err != nil {
+		return fmt.Errorf("seed routing rules: %w", err)
+	}
+	if err := st.ValidateRoutingTable(ctx); err != nil {
+		return fmt.Errorf("validate routing table: %w", err)
+	}
 	return nil
 }
 
