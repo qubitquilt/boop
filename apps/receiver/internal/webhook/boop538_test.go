@@ -134,6 +134,21 @@ func TestBOOP538_TheProfileResourceClassAppliesPerField(t *testing.T) {
 			assertResources(t, "limits", res.Limits, c.wantLimits)
 		})
 	}
+
+	t.Run("light resource class sets the triage envelope", func(t *testing.T) {
+		vars := boop345Vars()
+		vars.Profile = store.Profile{Name: store.ProfileTriage, ResourceClass: store.ResourceClassLight, JobDeadlineSeconds: 600}
+		job, err := buildJob(vars, "dev-tools")
+		if err != nil {
+			t.Fatalf("buildJob: %v", err)
+		}
+		if job.Spec.ActiveDeadlineSeconds == nil || *job.Spec.ActiveDeadlineSeconds != 600 {
+			t.Fatalf("activeDeadlineSeconds = %v, want 600", job.Spec.ActiveDeadlineSeconds)
+		}
+		res := job.Spec.Template.Spec.Containers[0].Resources
+		assertResources(t, "requests", res.Requests, map[string]string{"cpu": "500m", "memory": "1Gi"})
+		assertResources(t, "limits", res.Limits, map[string]string{"cpu": "1", "memory": "2Gi"})
+	})
 }
 
 // BOOP-538: the profile is resolved on the submission path, so a

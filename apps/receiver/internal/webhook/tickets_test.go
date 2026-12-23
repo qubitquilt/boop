@@ -131,6 +131,16 @@ func TestBOOP560_IssuesWebhookDisabledProfileUpsertsTicketAndRedeliveryUpdates(t
 	kube := fake.NewSimpleClientset()
 	h, enq := newBOOP526Handler(t, st, kube, nil)
 	seedBOOP526Tenant(t, st, "acme", 9950)
+	// Disable issues routing for tenant "acme" to test the disabled-route
+	// ticket intake path (state = not_run).
+	if _, err := st.UpsertRoutingRule(ctx, store.RoutingRule{
+		TenantID:    "acme",
+		EventType:   eventIssues,
+		ProfileName: store.ProfileTriage,
+		Enabled:     false,
+	}); err != nil {
+		t.Fatalf("disable issues for acme: %v", err)
+	}
 
 	body1 := issuesBodyWithContent(
 		t, "acme", "boop", 401, "opened",

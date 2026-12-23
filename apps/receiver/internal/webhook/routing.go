@@ -34,12 +34,11 @@ type routingSpec struct {
 // handled directly inside the receiver rather than dispatched to a
 // runner Job, so their routing rules are disabled with an empty
 // profile name. The issues event routes to the triage profile with
-// enabled = false until the triage runner profile exists (BOOP-537,
-// #1047).
+// enabled = true (BOOP-571, #1081).
 var defaultEventRouting = map[string]routingSpec{
 	eventPullRequest:              {ProfileName: store.ProfileReview, Enabled: true},
 	eventIssueComment:             {ProfileName: store.ProfileReview, Enabled: true},
-	eventIssues:                   {ProfileName: store.ProfileTriage, Enabled: false},
+	eventIssues:                   {ProfileName: store.ProfileTriage, Enabled: true},
 	eventInstallation:             {ProfileName: "", Enabled: false},
 	eventInstallationRepositories: {ProfileName: "", Enabled: false},
 }

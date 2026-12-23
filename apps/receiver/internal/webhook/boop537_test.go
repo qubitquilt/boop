@@ -69,15 +69,20 @@ func TestBOOP537_IssuesWebhookRecordedAndAckedDisabled(t *testing.T) {
 	h, enq := newBOOP526Handler(t, st, kube, nil)
 	seedBOOP526Tenant(t, st, "acme", 9910)
 
-	// Confirm the seeded default row is issues -> triage (enabled = false).
+	// Confirm the seeded default row is issues -> triage (enabled = true, BOOP-571).
 	rule, err := st.GetRoutingRule(ctx, "", eventIssues)
 	if err != nil {
 		t.Fatalf("get default issues routing rule: %v", err)
 	}
-	if rule.ProfileName != store.ProfileTriage || rule.Enabled {
-		t.Fatalf("default issues rule = (%q, enabled=%v), want (%q, enabled=false)",
+	if rule.ProfileName != store.ProfileTriage || !rule.Enabled {
+		t.Fatalf("default issues rule = (%q, enabled=%v), want (%q, enabled=true)",
 			rule.ProfileName, rule.Enabled, store.ProfileTriage)
 	}
+
+	// Attach a recording workflow dispatcher so we verify the enabled default
+	// upserts the ticket BEFORE enqueueing triage and no longer refuses.
+	recDisp := &recordingWorkflowDispatcher{}
+	h.SetWorkflowDispatcher(recDisp)
 
 	body := issuesBody(t, "acme", "boop", 314, "opened", "Webhook triage test", 9910)
 	const deliveryID = "delivery-boop537-issues-1"
@@ -96,25 +101,81 @@ func TestBOOP537_IssuesWebhookRecordedAndAckedDisabled(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &ack); err != nil {
 		t.Fatalf("decode ack: %v", err)
 	}
-	if ack["status"] != "routing_disabled" {
-		t.Errorf("ack status = %v, want routing_disabled (body=%s)", ack["status"], w.Body.String())
-	}
-	if detail, _ := ack["detail"].(string); !strings.Contains(detail, "disabled") {
-		t.Errorf("ack detail = %q, want mention of disabled route", detail)
+	if ack["status"] != "enqueued" {
+		t.Errorf("ack status = %v, want enqueued (body=%s)", ack["status"], w.Body.String())
 	}
 	if ack["delivery"] != deliveryID {
 		t.Errorf("ack delivery = %v, want %q", ack["delivery"], deliveryID)
 	}
 
-	// No workflow enqueued and no K8s Job created.
+	// Ticket must be recorded BEFORE triage starts.
+	tk, err := st.GetTicketByExternalID(ctx, "acme", store.TicketSourceGitHubIssue, "acme/boop#314")
+	if err != nil {
+		t.Fatalf("ticket was not recorded before triage dispatch: %v", err)
+	}
+	if tk.State != store.TicketStateNew {
+		t.Errorf("ticket state = %q, want %q", tk.State, store.TicketStateNew)
+	}
+
+	// Exactly one triage workflow dispatched, anchored to the ticket.
+	if len(recDisp.calls) != 1 {
+		t.Fatalf("dispatched triage intents = %d, want 1", len(recDisp.calls))
+	}
+	gotIntent := recDisp.calls[0].intent
+	if gotIntent.Facet != store.ProfileTriage || gotIntent.Workflow != store.ProfileTriage {
+		t.Errorf("intent facet/workflow = %q/%q, want triage/triage", gotIntent.Facet, gotIntent.Workflow)
+	}
+	if gotIntent.AnchorType != string(store.AnchorTypeTicket) || gotIntent.AnchorRef != tk.ID {
+		t.Errorf("intent anchor = %q/%q, want ticket/%q", gotIntent.AnchorType, gotIntent.AnchorRef, tk.ID)
+	}
+
+	// No PR review workflow enqueued and no K8s Job created directly.
 	if enq.len() != 0 {
-		t.Fatalf("enqueued workflows = %d, want 0", enq.len())
+		t.Fatalf("enqueued PR review workflows = %d, want 0", enq.len())
 	}
 	assertNoJobsCreated(t, kube)
 
 	// No prs row written for an issues delivery.
 	if _, err := st.GetPR(ctx, "acme", "acme", "boop", 314); !errors.Is(err, store.ErrUnknownPR) {
 		t.Fatalf("GetPR for issues delivery = %v, want ErrUnknownPR", err)
+	}
+
+	// Tenant override disabling issues still refuses cleanly with routing_disabled.
+	if _, err := st.UpsertRoutingRule(ctx, store.RoutingRule{
+		TenantID:    "acme",
+		EventType:   eventIssues,
+		ProfileName: store.ProfileTriage,
+		Enabled:     false,
+	}); err != nil {
+		t.Fatalf("disable issues for acme: %v", err)
+	}
+	disabledBody := issuesBody(t, "acme", "boop", 318, "opened", "Tenant disabled issues", 9910)
+	reqDis := httptest.NewRequest(http.MethodPost, "/webhook/acme", strings.NewReader(disabledBody))
+	reqDis.SetPathValue("slug", "acme")
+	reqDis.Header.Set("X-GitHub-Event", eventIssues)
+	reqDis.Header.Set("X-GitHub-Delivery", "delivery-boop537-issues-disabled")
+	reqDis.Header.Set("X-Hub-Signature-256", signTestWebhook("test-secret", []byte(disabledBody)))
+	wDis := httptest.NewRecorder()
+	h.HandleTenantWebhook(wDis, reqDis)
+	if wDis.Code != http.StatusAccepted {
+		t.Fatalf("disabled status = %d, want 202; body = %s", wDis.Code, wDis.Body.String())
+	}
+	var ackDis map[string]any
+	if err := json.Unmarshal(wDis.Body.Bytes(), &ackDis); err != nil {
+		t.Fatalf("decode disabled ack: %v", err)
+	}
+	if ackDis["status"] != "routing_disabled" {
+		t.Errorf("disabled ack status = %v, want routing_disabled", ackDis["status"])
+	}
+	if len(recDisp.calls) != 1 {
+		t.Fatalf("disabled route dispatched an extra triage workflow: got %d", len(recDisp.calls))
+	}
+	tkDis, err := st.GetTicketByExternalID(ctx, "acme", store.TicketSourceGitHubIssue, "acme/boop#318")
+	if err != nil {
+		t.Fatalf("disabled route ticket: %v", err)
+	}
+	if tkDis.State != store.TicketStateNotRun {
+		t.Errorf("disabled route ticket state = %q, want %q", tkDis.State, store.TicketStateNotRun)
 	}
 
 	// Durable webhook_events row recorded with issue subject coordinates.
@@ -240,34 +301,34 @@ func TestBOOP537_IssuesWebhookFailsClosedWhenEnabledRulePointsAtMissingProfile(t
 	h, enq := newBOOP526Handler(t, st, kube, nil)
 	seedBOOP526Tenant(t, st, "acme", 9913)
 
-	// Confirm the store refuses to save an enabled platform issues -> triage
-	// rule while the triage profile does not exist.
+	// Confirm the store refuses to save an enabled platform rule pointing
+	// at a profile that does not exist yet (e.g. planning).
 	if _, err := st.UpsertRoutingRule(ctx, store.RoutingRule{
 		TenantID:    "",
 		EventType:   eventIssues,
-		ProfileName: store.ProfileTriage,
+		ProfileName: store.ProfilePlanning,
 		Enabled:     true,
 	}); !errors.Is(err, store.ErrUnknownProfile) {
-		t.Fatalf("UpsertRoutingRule enabled issues->triage = %v, want ErrUnknownProfile", err)
+		t.Fatalf("UpsertRoutingRule enabled issues->planning = %v, want ErrUnknownProfile", err)
 	}
-	// Confirm a tenant cannot enable issues regardless of profile existence.
+	// Confirm a tenant cannot repoint issues to another profile.
 	if _, err := st.UpsertRoutingRule(ctx, store.RoutingRule{
 		TenantID:    "acme",
 		EventType:   eventIssues,
-		ProfileName: store.ProfileTriage,
+		ProfileName: store.ProfilePlanning,
 		Enabled:     true,
 	}); !errors.Is(err, store.ErrRoutingBoundViolation) {
-		t.Fatalf("UpsertRoutingRule tenant enabled issues->triage = %v, want ErrRoutingBoundViolation", err)
+		t.Fatalf("UpsertRoutingRule tenant repoint issues->planning = %v, want ErrRoutingBoundViolation", err)
 	}
 
-	// Simulate a dangling enabled row in Postgres and verify ingress
-	// fails closed with 500 without enqueuing a workflow or writing prs.
+	// Simulate a dangling enabled row in Postgres pointing at a missing profile
+	// and verify ingress fails closed with 500 without enqueuing or writing prs.
 	if _, err := st.DB().ExecContext(ctx, `
 		INSERT INTO routing_rules (tenant_id, event_type, profile_name, enabled)
-		VALUES ('acme', 'issues', 'triage', TRUE)
-		ON CONFLICT (tenant_id, event_type) DO UPDATE SET profile_name = 'triage', enabled = TRUE
+		VALUES ('acme', 'issues', 'missing-profile', TRUE)
+		ON CONFLICT (tenant_id, event_type) DO UPDATE SET profile_name = 'missing-profile', enabled = TRUE
 	`); err != nil {
-		t.Fatalf("inject dangling enabled issues->triage row: %v", err)
+		t.Fatalf("inject dangling enabled issues->missing-profile row: %v", err)
 	}
 
 	body := issuesBody(t, "acme", "boop", 316, "opened", "Dangling profile", 9913)
@@ -299,7 +360,7 @@ func TestBOOP537_IssuesWebhookFailsClosedWhenEnabledRulePointsAtMissingProfile(t
 	}
 }
 
-func TestBOOP537_IssuesWebhookWithoutSeedFallsBackToDisabledDefault(t *testing.T) {
+func TestBOOP537_IssuesWebhookWithoutSeedFallsBackToEnabledTriageDefault(t *testing.T) {
 	st := storetest.Open(t)
 	ctx := context.Background()
 	kube := fake.NewSimpleClientset()
@@ -323,14 +384,21 @@ func TestBOOP537_IssuesWebhookWithoutSeedFallsBackToDisabledDefault(t *testing.T
 	if err := json.Unmarshal(w.Body.Bytes(), &ack); err != nil {
 		t.Fatalf("decode ack: %v", err)
 	}
-	if ack["status"] != "routing_disabled" {
-		t.Errorf("ack status = %v, want routing_disabled", ack["status"])
+	if ack["status"] != "accepted" {
+		t.Errorf("ack status = %v, want accepted", ack["status"])
 	}
 	if enq.len() != 0 {
-		t.Fatalf("enqueued workflows = %d, want 0", enq.len())
+		t.Fatalf("enqueued PR review workflows = %d, want 0", enq.len())
 	}
 	assertNoJobsCreated(t, kube)
 	if _, err := st.GetPR(ctx, "acme", "acme", "boop", 317); !errors.Is(err, store.ErrUnknownPR) {
 		t.Fatalf("GetPR = %v, want ErrUnknownPR", err)
+	}
+	tk, err := st.GetTicketByExternalID(ctx, "acme", store.TicketSourceGitHubIssue, "acme/boop#317")
+	if err != nil {
+		t.Fatalf("ticket recorded on enabled triage default: %v", err)
+	}
+	if tk.State != store.TicketStateNew {
+		t.Errorf("ticket state = %q, want %q", tk.State, store.TicketStateNew)
 	}
 }

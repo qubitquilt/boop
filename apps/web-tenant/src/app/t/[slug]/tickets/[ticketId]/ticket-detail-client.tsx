@@ -71,7 +71,11 @@ export function TicketDetailClient({
   const ticketsHref = `/t/${encodeURIComponent(slug)}/tickets`;
   const title = ticketDisplayTitle(ticket);
   const coord = ticketCoordinate(ticket);
-  const reason = ticketStateReason(ticket.state);
+  const verdict = ticket.triage_verdict;
+  const reason =
+    ticket.state === "not_run" && verdict?.reason
+      ? verdict.reason
+      : ticketStateReason(ticket.state);
   const externalUrl = safeTicketUrl(ticket.url);
   const useThemeSelect = !themesUnavailable && themes.length > 0;
   const legacyThemeId =
@@ -219,6 +223,63 @@ export function TicketDetailClient({
           </p>
         ) : (
           <p className="text-sm text-muted-foreground">No body provided.</p>
+        )}
+      </Surface>
+
+      <Surface
+        header={
+          <SurfaceHeaderTitle
+            title="Triage verdict"
+            subtitle="Machine-readable validation and routing decision"
+          />
+        }
+      >
+        {verdict ? (
+          <div className="flex min-w-0 flex-col gap-3 text-sm">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge variant={ticketStateBadgeVariant(verdict.outcome)}>
+                {ticketStateLabel(verdict.outcome)}
+              </Badge>
+              <Badge variant={verdict.reproducible ? "default" : "outline"}>
+                {verdict.reproducible ? "Reproducible" : "Not reproduced"}
+              </Badge>
+              <Badge variant={verdict.is_bug ? "secondary" : "outline"}>
+                {verdict.is_bug ? "Bug" : "Non-bug"}
+              </Badge>
+              <Badge variant={verdict.is_actionable ? "default" : "outline"}>
+                {verdict.is_actionable ? "Actionable" : "Not actionable"}
+              </Badge>
+              {verdict.next_profile ? (
+                <Badge variant="secondary">Next: {verdict.next_profile}</Badge>
+              ) : null}
+            </div>
+
+            <p className="break-words text-foreground">{verdict.reason}</p>
+
+            {verdict.evidence.length > 0 ? (
+              <div className="flex flex-col gap-1">
+                <span className="text-xs font-medium text-muted-foreground">
+                  Evidence
+                </span>
+                <ul className="list-disc space-y-1 pl-5 text-xs text-muted-foreground">
+                  {verdict.evidence.map((item, idx) => (
+                    <li key={`${idx}-${item}`} className="break-words">
+                      {item}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border pt-2 text-xs text-muted-foreground">
+              <span className="break-all font-mono">Run: {verdict.run_id}</span>
+              <LocalTime iso={verdict.recorded_at} />
+            </div>
+          </div>
+        ) : (
+          <p className="text-sm text-muted-foreground">
+            No triage verdict recorded yet.
+          </p>
         )}
       </Surface>
 

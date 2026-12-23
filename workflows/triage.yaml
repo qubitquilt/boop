@@ -1,0 +1,84 @@
+# The Triage workflow definition (BOOP-571, #1081).
+#
+# Validates an incoming issue against the repository, determines whether
+# it reproduces or is confirmable, decides whether it is a bug and
+# whether it is actionable, produces a machine-readable triage verdict
+# (`triaged` or `not_run` with a reason), and routes actionable issues
+# to `planning`.
+
+workflow: triage
+version: 1
+runner_profile: triage
+entry: issue-intake
+deadline: 10m
+
+goal:
+  deliverable: triage-verdict
+  threshold: 0.8
+  criteria:
+    - dimension: context-readiness
+      primitive: noul
+      threshold: 0.8
+      question: Is the issue confirmed or reproduced from repository evidence?
+    - dimension: ticket-completion
+      primitive: noul
+      threshold: 0.8
+      question: Is the issue classified as a bug or non-bug and assessed for actionability with a machine-readable verdict?
+
+checkpoints:
+  - frozen-inputs
+  - issue-intake
+  - confirm-reproduction
+
+dispatch:
+  - workflow: planning
+    profile: planning
+
+stages:
+  - id: issue-intake
+    mode: mechanical
+    deliverable: frozen-ticket-context
+    retry:
+      attempts: 1
+      backoff: none
+    rewind_to: frozen-inputs
+    outcome:
+      - dimension: context-readiness
+        primitive: noul
+        question: Did issue intake freeze the ticket record, body digest, and repository context?
+
+  - id: confirm-reproduction
+    deliverable: reproduction-assessment
+    retry:
+      attempts: 3
+      backoff: exponential
+    rewind_to: issue-intake
+    outcome:
+      - dimension: context-readiness
+        primitive: noul
+        question: Did confirmation verify whether the issue reproduces or is confirmable from the repository?
+
+  - id: classify-issue
+    deliverable: issue-classification
+    retry:
+      attempts: 3
+      backoff: exponential
+    rewind_to: confirm-reproduction
+    outcome:
+      - dimension: ticket-completion
+        primitive: noul
+        question: Did classification decide whether the issue is a bug and whether it is actionable?
+
+  - id: triage-verdict
+    mode: mechanical
+    deliverable: triage-verdict
+    retry:
+      attempts: 2
+      backoff: exponential
+    rewind_to: confirm-reproduction
+    dispatch:
+      workflow: planning
+    outcome:
+      - dimension: change-clarity
+        primitive: noul
+        question: Did triage emit a machine-readable verdict with an explicit reason and route actionable work?

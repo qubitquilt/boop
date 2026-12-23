@@ -87,13 +87,13 @@ func TestRouting_EventSwitchAndDefaultsAgree(t *testing.T) {
 		}
 	}
 
-	// Verify the issues -> triage disabled default is present.
+	// Verify the issues -> triage enabled default is present (BOOP-571).
 	issuesRule, ok := defaultByEvent[eventIssues]
 	if !ok {
 		t.Fatalf("DefaultRoutingRules missing %q", eventIssues)
 	}
-	if issuesRule.ProfileName != store.ProfileTriage || issuesRule.Enabled {
-		t.Errorf("DefaultRoutingRules[%q] = (%q, enabled=%v), want (%q, enabled=false)",
+	if issuesRule.ProfileName != store.ProfileTriage || !issuesRule.Enabled {
+		t.Errorf("DefaultRoutingRules[%q] = (%q, enabled=%v), want (%q, enabled=true)",
 			eventIssues, issuesRule.ProfileName, issuesRule.Enabled, store.ProfileTriage)
 	}
 
@@ -357,7 +357,7 @@ func TestBOOP562_EnabledRuleRoutesToConfiguredProfile(t *testing.T) {
 		t.Fatalf("enqueued intent profile = %q, want %q", got, store.ProfileReviewAutofix)
 	}
 
-	// Disabled future rule (issues -> triage where triage does not exist)
+	// Disabled rule (issues -> triage disabled by platform override)
 	// returns enabled=false with nil error.
 	if _, err := st.UpsertRoutingRule(ctx, store.RoutingRule{
 		EventType:   "issues",

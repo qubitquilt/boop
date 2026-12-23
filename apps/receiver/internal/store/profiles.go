@@ -5,15 +5,18 @@ package store
 // A profile is the runner type as data. The receiver resolves one per
 // Job, and the profile's fields override the Job builder's defaults.
 //
-// Two profiles exist today, `review` and `review-autofix`. The
-// profile's token_permissions carries the installation-token
+// Three profiles exist today: `review`, `review-autofix`, and `triage`.
+// The profile's token_permissions carries the installation-token
 // permission set the Job may mint for itself: a JSON object mapping
 // GitHub permission names to `read` or `write`. The `review` profile
 // cannot push (contents: read); the `review-autofix` profile can push
 // (contents: write) to the branch the run is given, and the runner
-// refuses a push to any other branch. The profile row is the only
-// place a permission set is defined — never a constant in the
-// receiver — so a token is narrowed by exactly what the profile
+// refuses a push to any other branch. The `triage` profile (BOOP-571,
+// migration v77) reads repository contents and issues and writes issue
+// comments, cannot push, runs with a 600s deadline on the `light`
+// resource class, and holds `workflow:dispatch` scope. The profile row
+// is the only place a permission set is defined — never a constant in
+// the receiver — so a token is narrowed by exactly what the profile
 // declares, and the App's own permission set is the ceiling no
 // profile can exceed.
 //
@@ -65,11 +68,12 @@ func decodeTokenPermissions(raw string) (map[string]string, error) {
 // one facet, so a Job's name and its run's profile agree by
 // construction.
 //
-// Only `review` and `review-autofix` exist as profiles today. The
-// rest are the runners the factory phase adds (BOOP-571 to
-// BOOP-575). The list is complete anyway, because the run identity's
-// length budget is a function of the facet: the budget has to hold for
-// every facet the platform may use, not only the ones that exist today.
+// Three profiles exist today: `review`, `review-autofix`, and `triage`
+// (seeded in migration v77). The rest are the runners the factory phase
+// adds (BOOP-572 to BOOP-575). The list is complete anyway, because the
+// run identity's length budget is a function of the facet: the budget
+// has to hold for every facet the platform may use, not only the ones
+// that exist today.
 const (
 	// ProfileReview is the review runner's profile. Reviews and
 	// comments; its token cannot push.
@@ -79,8 +83,10 @@ const (
 	// to the branch the run is given — the PR's head branch — and
 	// to nothing else. Its token carries contents: write.
 	ProfileReviewAutofix = "review-autofix"
-	// ProfileTriage is the triage runner's profile (BOOP-571). It
-	// does not exist yet.
+	// ProfileTriage is the triage runner's profile (BOOP-571,
+	// migration v77). It reads issues and repo contents, writes
+	// issue comments, cannot push, uses the light resource class
+	// with a 600s deadline, and holds workflow:dispatch scope.
 	ProfileTriage = "triage"
 	// ProfilePlanning is the planning runner's profile (BOOP-572).
 	// It does not exist yet.
@@ -140,6 +146,9 @@ const EngineOpencode = "opencode"
 const (
 	// ResourceClassStandard is the receiver's default envelope.
 	ResourceClassStandard = "standard"
+	// ResourceClassLight is the lightweight envelope for fast,
+	// read-heavy workflows such as triage (BOOP-571).
+	ResourceClassLight = "light"
 )
 
 // Profile is one runner type.

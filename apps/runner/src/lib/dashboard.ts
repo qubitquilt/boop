@@ -131,6 +131,34 @@ export async function postRunVerdict(
   return postWithRetry(url, body, ctx.dashboardToken, deps, "verdict");
 }
 
+/**
+ * BOOP-571 (#1081): persist the machine-readable triage verdict for a run
+ * and transition the linked ticket's state (`triaged` or `not_run`).
+ */
+export async function postTriageVerdict(
+  verdict: import("./triage.ts").TriageVerdict,
+  ticketId: string,
+  ctx: Ctx,
+  deps: DashboardDeps,
+): Promise<boolean> {
+  if (!ctx.dashboardUrl || !ctx.dashboardToken || !ctx.jobName) return false;
+  if (!ticketId) return false;
+  const url = runUrl(ctx, "triage-verdict");
+  const body = JSON.stringify({
+    ticket_id: ticketId,
+    outcome: verdict.outcome,
+    reproducible: verdict.reproducible,
+    is_bug: verdict.is_bug,
+    is_actionable: verdict.is_actionable,
+    reason: verdict.reason,
+    evidence: verdict.evidence,
+    ...(verdict.next_profile ? { next_profile: verdict.next_profile } : {}),
+  });
+  return postWithRetry(url, body, ctx.dashboardToken, deps, "triage-verdict", {
+    requiresCommittedWrite: true,
+  });
+}
+
 export async function postTelemetry(
   telemetry: Telemetry | null,
   ctx: Ctx,
