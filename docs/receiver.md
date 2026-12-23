@@ -1082,6 +1082,18 @@ All three endpoints require session auth and `member` role on the tenant
 | `GET`  | `/api/tenants/{id}/tickets/{ticketId}`       | Read one ticket with its append-only `adoptions` history                                  |
 | `POST` | `/api/tenants/{id}/tickets/{ticketId}/adopt` | Atomically attach `goal_id` (and optional `theme_id`) and append a `ticket_adoptions` row |
 
+## Link graph (BOOP-561)
+
+Typed, tenant-scoped edges between tickets, pull requests, commits, and
+review runs live in `edges` (migration v76), with closed node types
+(`ticket`, `pr`, `commit`, `run`) and edge kinds (`pr_has_review`,
+`pr_has_commit`, `ticket_has_pr`, `run_evaluates_commit`). Inserts are
+idempotent on `(tenant_id, from_type, from_ref, to_type, to_ref, kind)`
+and cascade on tenant deletion. Persisting a tenant-scoped PR review run
+records its `pr_has_review`, `pr_has_commit`, and `run_evaluates_commit`
+edges in the same transaction; `GetTicketLineage` answers ticket → PR →
+commit → run → latest verdict in one tenant-scoped SQL query.
+
 ## Dedup (`claimJobSlot`)
 
 The Job name encodes the head SHA. Both the K8s API and the durable
