@@ -54,6 +54,8 @@ import {
   TENANT_SKILLS,
   TENANT_SUMMARY,
   TENANT_THEMES,
+  goalsForTenant,
+  initiativesForTenant,
   tenantAuditFixture,
   tenantPrFixPrompt,
   tenantPrsFixture,
@@ -130,6 +132,8 @@ export const ROUTES = new Map([
   ["/api/tenants/acme/profiles", TENANT_PROFILES],
   ["/api/tenants/acme/invoices", TENANT_INVOICES],
   ["/api/tenants/acme/themes", TENANT_THEMES],
+  ["/api/tenants/acme/initiatives", () => ({ initiatives: initiativesForTenant("acme") })],
+  ["/api/tenants/acme/goals", () => ({ goals: goalsForTenant("acme") })],
   ["/api/tenants/acme/tickets", (query) => tenantTicketsFixture(query, "acme")],
   ["/api/tenants/acme/reports/by-model", tenantReportFixture("by-model")],
   ["/api/tenants/acme/reports/by-skill", tenantReportFixture("by-skill")],
@@ -146,6 +150,8 @@ export const ROUTES = new Map([
   ["/api/tenants/other-workspace/runs", TENANT_RUNS],
   ["/api/tenants/other-workspace/prs", tenantPrsFixture],
   ["/api/tenants/other-workspace/profiles", TENANT_PROFILES],
+  ["/api/tenants/other-workspace/initiatives", () => ({ initiatives: initiativesForTenant("other-workspace") })],
+  ["/api/tenants/other-workspace/goals", () => ({ goals: goalsForTenant("other-workspace") })],
   ["/api/tenants/other-workspace/tickets", (query) => tenantTicketsFixture(query, "other-workspace")],
 
   // --- Admin: tenants ----------------------------------------------

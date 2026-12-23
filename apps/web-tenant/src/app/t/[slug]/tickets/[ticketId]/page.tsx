@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { ServerApiError, serverGet } from "@/lib/server-api";
 import type {
+  TenantGoalsResponse,
   TenantThemesResponse,
   TenantTicketDetailResponse,
 } from "@boop/api-client/tenant";
@@ -30,17 +31,28 @@ export default async function TenantTicketDetailPage(props: {
     .then((body) => ({ themes: body.themes, unavailable: false }))
     .catch(() => ({ themes: [], unavailable: true }));
 
+  const goalsPromise = serverGet<TenantGoalsResponse>(
+    `/api/tenants/${encodeURIComponent(slug)}/goals`,
+  )
+    .then((body) => ({ goals: body.goals, unavailable: false }))
+    .catch(() => ({ goals: [], unavailable: true }));
+
   let detail: TenantTicketDetailResponse;
   let themesResult: {
     themes: TenantThemesResponse["themes"];
     unavailable: boolean;
   };
+  let goalsResult: {
+    goals: TenantGoalsResponse["goals"];
+    unavailable: boolean;
+  };
   try {
-    [detail, themesResult] = await Promise.all([
+    [detail, themesResult, goalsResult] = await Promise.all([
       serverGet<TenantTicketDetailResponse>(
         `/api/tenants/${encodeURIComponent(slug)}/tickets/${encodeURIComponent(ticketId)}`,
       ),
       themesPromise,
+      goalsPromise,
     ]);
   } catch (err) {
     if (
@@ -59,6 +71,8 @@ export default async function TenantTicketDetailPage(props: {
       initialAdoptions={detail.adoptions}
       themes={themesResult.themes}
       themesUnavailable={themesResult.unavailable}
+      goals={goalsResult.goals}
+      goalsUnavailable={goalsResult.unavailable}
     />
   );
 }

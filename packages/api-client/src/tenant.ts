@@ -67,6 +67,18 @@ export type TenantTicketsResponse = components["schemas"]["TenantTicketsResponse
 export type TenantTicketDetailResponse = components["schemas"]["TenantTicketDetailResponse"];
 export type TenantTicketAdoptRequest = components["schemas"]["TenantTicketAdoptRequest"];
 export type TenantTicketAdoptResponse = components["schemas"]["TenantTicketAdoptResponse"];
+export type Initiative = components["schemas"]["Initiative"];
+export type CreateInitiativeRequest = components["schemas"]["CreateInitiativeRequest"];
+export type UpdateInitiativeRequest = components["schemas"]["UpdateInitiativeRequest"];
+export type TenantInitiativesResponse = components["schemas"]["TenantInitiativesResponse"];
+export type GoalState = components["schemas"]["GoalState"];
+export type CriterionDimension = components["schemas"]["CriterionDimension"];
+export type GoalCriterion = components["schemas"]["GoalCriterion"];
+export type GoalCriterionInput = components["schemas"]["GoalCriterionInput"];
+export type Goal = components["schemas"]["Goal"];
+export type CreateGoalRequest = components["schemas"]["CreateGoalRequest"];
+export type UpdateGoalRequest = components["schemas"]["UpdateGoalRequest"];
+export type TenantGoalsResponse = components["schemas"]["TenantGoalsResponse"];
 export type ListTenantTicketsParams = NonNullable<
   operations["listTenantTickets"]["parameters"]["query"]
 >;
@@ -356,6 +368,91 @@ export class TenantApiClient extends BoopApiClient {
       `/api/tenants/${encodeURIComponent(id)}/tickets/${encodeURIComponent(ticketId)}/adopt`,
       body,
     )) as TenantTicketAdoptResponse;
+  }
+
+  /** GET /api/tenants/{id}/initiatives — list tenant initiatives. */
+  async listTenantInitiatives(id: string): Promise<TenantInitiativesResponse> {
+    return (await this.dispatchJSON(
+      "GET",
+      `/api/tenants/${encodeURIComponent(id)}/initiatives`,
+    )) as TenantInitiativesResponse;
+  }
+
+  /** POST /api/tenants/{id}/initiatives — create an initiative (max 1 level of nesting). */
+  async createTenantInitiative(
+    id: string,
+    body: CreateInitiativeRequest,
+  ): Promise<Initiative> {
+    return (await this.dispatchJSON(
+      "POST",
+      `/api/tenants/${encodeURIComponent(id)}/initiatives`,
+      body,
+    )) as Initiative;
+  }
+
+  /** GET /api/tenants/{id}/initiatives/{initiativeId} — fetch one initiative. */
+  async getTenantInitiative(
+    id: string,
+    initiativeId: string,
+  ): Promise<Initiative> {
+    return (await this.dispatchJSON(
+      "GET",
+      `/api/tenants/${encodeURIComponent(id)}/initiatives/${encodeURIComponent(initiativeId)}`,
+    )) as Initiative;
+  }
+
+  /** PATCH /api/tenants/{id}/initiatives/{initiativeId} — update an initiative. */
+  async updateTenantInitiative(
+    id: string,
+    initiativeId: string,
+    body: UpdateInitiativeRequest,
+  ): Promise<Initiative> {
+    return (await this.dispatchJSON(
+      "PATCH",
+      `/api/tenants/${encodeURIComponent(id)}/initiatives/${encodeURIComponent(initiativeId)}`,
+      body,
+    )) as Initiative;
+  }
+
+  /** GET /api/tenants/{id}/goals — list tenant goals with criteria. */
+  async listTenantGoals(id: string): Promise<TenantGoalsResponse> {
+    return (await this.dispatchJSON(
+      "GET",
+      `/api/tenants/${encodeURIComponent(id)}/goals`,
+    )) as TenantGoalsResponse;
+  }
+
+  /** POST /api/tenants/{id}/goals — create a goal with zero or more criteria. */
+  async createTenantGoal(
+    id: string,
+    body: CreateGoalRequest,
+  ): Promise<Goal> {
+    return (await this.dispatchJSON(
+      "POST",
+      `/api/tenants/${encodeURIComponent(id)}/goals`,
+      body,
+    )) as Goal;
+  }
+
+  /** GET /api/tenants/{id}/goals/{goalId} — fetch one goal and its criteria. */
+  async getTenantGoal(id: string, goalId: string): Promise<Goal> {
+    return (await this.dispatchJSON(
+      "GET",
+      `/api/tenants/${encodeURIComponent(id)}/goals/${encodeURIComponent(goalId)}`,
+    )) as Goal;
+  }
+
+  /** PATCH /api/tenants/{id}/goals/{goalId} — update a goal, its state, or its criteria. */
+  async updateTenantGoal(
+    id: string,
+    goalId: string,
+    body: UpdateGoalRequest,
+  ): Promise<Goal> {
+    return (await this.dispatchJSON(
+      "PATCH",
+      `/api/tenants/${encodeURIComponent(id)}/goals/${encodeURIComponent(goalId)}`,
+      body,
+    )) as Goal;
   }
 
   /** GET .../repos — rows and onboarding state. */

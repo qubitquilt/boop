@@ -970,6 +970,104 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tenants/{id}/initiatives": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The tenant's initiatives (BOOP-551; tenant member). Returns top-level
+         *     and child initiatives (at most one level of nesting) newest-first.
+         */
+        get: operations["listTenantInitiatives"];
+        put?: never;
+        /**
+         * Create an initiative (BOOP-551; tenant member). Supports an optional
+         *     top-level parent; a third level of nesting is rejected.
+         */
+        post: operations["createTenantInitiative"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tenants/{id}/initiatives/{initiativeId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read one initiative (BOOP-551; tenant member). Unknown or cross-tenant
+         *     ids return 404.
+         */
+        get: operations["getTenantInitiative"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update an initiative's title, description, or optional parent
+         *     (BOOP-551; tenant member). Enforces the one-level nesting limit.
+         */
+        patch: operations["updateTenantInitiative"];
+        trace?: never;
+    };
+    "/api/tenants/{id}/goals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The tenant's goals with their acceptance criteria (BOOP-551; tenant
+         *     member), ordered newest-first.
+         */
+        get: operations["listTenantGoals"];
+        put?: never;
+        /**
+         * Create a goal with zero or more machine-checkable acceptance criteria
+         *     (BOOP-551; tenant member). Each criterion binds a unique platform
+         *     dimension to an editable question and threshold within [0.5, 0.95].
+         */
+        post: operations["createTenantGoal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tenants/{id}/goals/{goalId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read one goal and its acceptance criteria (BOOP-551; tenant member).
+         *     Unknown or cross-tenant ids return 404.
+         */
+        get: operations["getTenantGoal"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update a goal's fields, tenant-controlled state, or acceptance
+         *     criteria (BOOP-551; tenant member). Editing or removing criteria never
+         *     rewrites already-recorded review verdicts.
+         */
+        patch: operations["updateTenantGoal"];
+        trace?: never;
+    };
     "/api/tenants/{id}/repos": {
         parameters: {
             query?: never;
@@ -4327,6 +4425,112 @@ export interface components {
             adoption: components["schemas"]["TicketAdoption"];
         };
         /**
+         * @description A tenant-owned initiative that groups goals (BOOP-551). Supports at
+         *     most one level of nesting via optional parent_id.
+         */
+        Initiative: {
+            id: string;
+            /** @description Optional top-level parent initiative id. */
+            parent_id?: string;
+            title: string;
+            description: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        CreateInitiativeRequest: {
+            title: string;
+            /** @description Optional top-level parent initiative id (one level of nesting max). */
+            parent_id?: string;
+            description?: string;
+        };
+        UpdateInitiativeRequest: {
+            title?: string;
+            /** @description Optional top-level parent initiative id; pass empty string to move to top level. */
+            parent_id?: string;
+            description?: string;
+        };
+        TenantInitiativesResponse: {
+            initiatives: components["schemas"]["Initiative"][];
+        };
+        /**
+         * @description Closed tenant-controlled lifecycle state for a goal (BOOP-551). The
+         *     console never sets met or abandoned on its own.
+         * @enum {string}
+         */
+        GoalState: "draft" | "active" | "blocked" | "met" | "abandoned";
+        /**
+         * @description Closed platform-fixed criterion evaluation dimension (BOOP-552,
+         *     BOOP-551). Mirrors apps/runner/src/lib/decisions/criteria.ts and
+         *     docs/design/styleguide.md §7.4.
+         * @enum {string}
+         */
+        CriterionDimension: "ticket-completion" | "code-correctness" | "change-clarity" | "context-readiness" | "review-coverage" | "finding-severity";
+        /**
+         * @description One machine-checkable acceptance criterion attached to a goal
+         *     (BOOP-551). Each dimension appears at most once per goal.
+         */
+        GoalCriterion: {
+            id: string;
+            dimension: components["schemas"]["CriterionDimension"];
+            question: string;
+            threshold: components["schemas"]["CriterionThreshold"];
+            position: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        GoalCriterionInput: {
+            dimension: components["schemas"]["CriterionDimension"];
+            question: string;
+            threshold?: components["schemas"]["CriterionThreshold"];
+        };
+        /**
+         * @description A tenant-authored goal with optional initiative, why statement,
+         *     deadline, tenant-controlled state, and zero or more acceptance
+         *     criteria (BOOP-551).
+         */
+        Goal: {
+            id: string;
+            initiative_id?: string;
+            title: string;
+            why: string;
+            /** Format: date-time */
+            deadline?: string;
+            state: components["schemas"]["GoalState"];
+            criteria: components["schemas"]["GoalCriterion"][];
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        CreateGoalRequest: {
+            title: string;
+            initiative_id?: string;
+            why?: string;
+            /** Format: date-time */
+            deadline?: string;
+            state?: components["schemas"]["GoalState"];
+            criteria?: components["schemas"]["GoalCriterionInput"][];
+        };
+        UpdateGoalRequest: {
+            title?: string;
+            /** @description Initiative id; pass empty string to detach from any initiative. */
+            initiative_id?: string;
+            why?: string;
+            /** Format: date-time */
+            deadline?: string;
+            /** @description When true, removes the goal's deadline. */
+            clear_deadline?: boolean;
+            state?: components["schemas"]["GoalState"];
+            criteria?: components["schemas"]["GoalCriterionInput"][];
+        };
+        TenantGoalsResponse: {
+            goals: components["schemas"]["Goal"][];
+        };
+        /**
          * @description Platform-enforced criterion threshold bounds (BOOP-552, BOOP-563): inclusive range [0.5, 0.95], defaulting to 0.8 when omitted. The canonical calibration table lives in apps/runner/src/lib/decisions/policy.ts (CRITERION_THRESHOLD_FLOOR, CRITERION_THRESHOLD_CEILING, DEFAULT_CRITERION_THRESHOLD). Values that are non-finite or outside [0.5, 0.95] are rejected by the receiver store with store.ErrThresholdOutOfBounds naming the broken bound and range.
          * @default 0.8
          */
@@ -6641,6 +6845,246 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    listTenantInitiatives: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The tenant's initiatives. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantInitiativesResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    createTenantInitiative: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateInitiativeRequest"];
+            };
+        };
+        responses: {
+            /** @description The created initiative. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Initiative"];
+                };
+            };
+            400: components["responses"]["BadParam"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationFailed"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    getTenantInitiative: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+                initiativeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The initiative. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Initiative"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    updateTenantInitiative: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+                initiativeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateInitiativeRequest"];
+            };
+        };
+        responses: {
+            /** @description The updated initiative. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Initiative"];
+                };
+            };
+            400: components["responses"]["BadParam"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationFailed"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    listTenantGoals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The tenant's goals. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantGoalsResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    createTenantGoal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateGoalRequest"];
+            };
+        };
+        responses: {
+            /** @description The created goal. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Goal"];
+                };
+            };
+            400: components["responses"]["BadParam"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationFailed"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    getTenantGoal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+                goalId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The goal. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Goal"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    updateTenantGoal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+                goalId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateGoalRequest"];
+            };
+        };
+        responses: {
+            /** @description The updated goal. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Goal"];
+                };
+            };
+            400: components["responses"]["BadParam"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationFailed"];
             503: components["responses"]["DataLayerDisabled"];
         };
     };

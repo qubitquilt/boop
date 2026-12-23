@@ -47,6 +47,8 @@ function tenantRoutes(): string[] {
 const EXPECTED_TITLE: Record<string, string> = {
   "/t/acme/audit": "Audit log",
   "/t/acme/billing": "Billing",
+  "/t/acme/goals": "Goals",
+  "/t/acme/goals/run-99": "Goal detail",
   "/t/acme/home": "Overview",
   "/t/acme/knowledge": "Knowledge",
   "/t/acme/prs": "Pull requests",

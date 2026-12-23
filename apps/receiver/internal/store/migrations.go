@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 77
+const currentSchemaVersion = 78
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -1429,6 +1429,13 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 77: %w", err)
 		}
 		v = 77
+	}
+	// BOOP-551 (#1061): initiatives, goals, and per-goal acceptance criteria.
+	if v < 78 {
+		if err := applyBlock(ctx, db, 78, "migrateV78", migrateV78); err != nil {
+			return fmt.Errorf("migration 78: %w", err)
+		}
+		v = 78
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -4481,5 +4488,67 @@ func migrateV77(ctx context.Context, tx *sql.Tx) error {
 		UNIQUE (run_id)
 	)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_ticket_triage_verdicts_ticket ON ticket_triage_verdicts(tenant_id, ticket_id, recorded_at DESC)`)
+	return m.migrationError()
+}
+
+// migrateV78 (BOOP-551, #1061) creates initiatives, goals, and goal_criteria.
+//
+// Initiatives group goals with at most one level of nesting (enforced by the
+// store layer). Goals carry tenant-controlled state (draft, active, blocked,
+// met, abandoned) and zero or more machine-checkable acceptance criteria in
+// goal_criteria. Each criterion binds one platform-fixed dimension (unique per
+// goal) to a tenant-editable question and a threshold within [0.5, 0.95].
+//
+// All three tables cascade cleanly on tenant deletion (ON DELETE CASCADE).
+func migrateV78(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v78")
+	m.createTable(`CREATE TABLE IF NOT EXISTS initiatives (
+		id          TEXT PRIMARY KEY,
+		tenant_id   TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+		parent_id   TEXT REFERENCES initiatives(id) ON DELETE SET NULL,
+		title       TEXT NOT NULL
+		            CONSTRAINT initiatives_title_check
+		            CHECK (length(trim(title)) > 0),
+		description TEXT NOT NULL DEFAULT '',
+		created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+	)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_initiatives_tenant_created ON initiatives(tenant_id, created_at DESC)`)
+	m.createTable(`CREATE TABLE IF NOT EXISTS goals (
+		id            TEXT PRIMARY KEY,
+		tenant_id     TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+		initiative_id TEXT REFERENCES initiatives(id) ON DELETE SET NULL,
+		title         TEXT NOT NULL
+		              CONSTRAINT goals_title_check
+		              CHECK (length(trim(title)) > 0),
+		why           TEXT NOT NULL DEFAULT '',
+		deadline      TIMESTAMPTZ,
+		state         TEXT NOT NULL DEFAULT 'draft'
+		              CONSTRAINT goals_state_check
+		              CHECK (state IN ('draft', 'active', 'blocked', 'met', 'abandoned')),
+		created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+	)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_goals_tenant_updated ON goals(tenant_id, updated_at DESC, id DESC)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_goals_tenant_initiative ON goals(tenant_id, initiative_id) WHERE initiative_id IS NOT NULL`)
+	m.createTable(`CREATE TABLE IF NOT EXISTS goal_criteria (
+		id         TEXT PRIMARY KEY,
+		goal_id    TEXT NOT NULL REFERENCES goals(id) ON DELETE CASCADE,
+		tenant_id  TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+		dimension  TEXT NOT NULL
+		           CONSTRAINT goal_criteria_dimension_check
+		           CHECK (dimension IN ('ticket-completion', 'code-correctness', 'change-clarity', 'context-readiness', 'review-coverage', 'finding-severity')),
+		question   TEXT NOT NULL
+		           CONSTRAINT goal_criteria_question_check
+		           CHECK (length(trim(question)) > 0),
+		threshold  DOUBLE PRECISION NOT NULL DEFAULT 0.8
+		           CONSTRAINT goal_criteria_threshold_check
+		           CHECK (threshold >= 0.5 AND threshold <= 0.95),
+		position   INTEGER NOT NULL DEFAULT 0,
+		created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		UNIQUE (goal_id, dimension)
+	)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_goal_criteria_goal ON goal_criteria(goal_id, position ASC)`)
 	return m.migrationError()
 }

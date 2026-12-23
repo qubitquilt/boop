@@ -8,12 +8,78 @@ import { sendJSON, sendText, readJSON } from "../http.mjs";
 import {
   TENANT_CONFIG,
   TENANT_TICKET_ADOPTIONS,
+  goalsForTenant,
+  initiativesForTenant,
   ticketsForTenant,
 } from "../fixtures/tenant.mjs";
 
 const CONFIG_FIELD = /^\/api\/(?:admin\/)?tenants\/acme\/config\/([a-z_]+)$/;
 const TENANT_TICKET_DETAIL = /^\/api\/tenants\/([^/]+)\/tickets\/([^/]+)$/;
 const TENANT_TICKET_ADOPT = /^\/api\/tenants\/([^/]+)\/tickets\/([^/]+)\/adopt$/;
+const TENANT_INITIATIVES = /^\/api\/tenants\/([^/]+)\/initiatives$/;
+const TENANT_INITIATIVE_DETAIL = /^\/api\/tenants\/([^/]+)\/initiatives\/([^/]+)$/;
+const TENANT_GOALS = /^\/api\/tenants\/([^/]+)\/goals$/;
+const TENANT_GOAL_DETAIL = /^\/api\/tenants\/([^/]+)\/goals\/([^/]+)$/;
+
+const VALID_CRITERION_DIMENSIONS = new Set([
+  "ticket-completion",
+  "code-correctness",
+  "change-clarity",
+  "context-readiness",
+  "review-coverage",
+  "finding-severity",
+]);
+
+const VALID_GOAL_STATES = new Set([
+  "draft",
+  "active",
+  "blocked",
+  "met",
+  "abandoned",
+]);
+
+function validateMockCriteria(criteria) {
+  if (criteria === undefined) return { ok: true, items: [] };
+  if (!Array.isArray(criteria)) {
+    return { ok: false, field: "criteria", message: "criteria must be an array" };
+  }
+  const seen = new Set();
+  const items = [];
+  const now = "2026-12-23T15:00:00Z";
+  for (let i = 0; i < criteria.length; i += 1) {
+    const c = criteria[i];
+    const dim = String(c?.dimension ?? "").trim();
+    if (!VALID_CRITERION_DIMENSIONS.has(dim)) {
+      return { ok: false, field: "criteria", message: `unknown criterion dimension "${dim}"` };
+    }
+    if (seen.has(dim)) {
+      return { ok: false, field: "criteria", message: `duplicate criterion dimension "${dim}"` };
+    }
+    seen.add(dim);
+    const question = String(c?.question ?? "").trim();
+    if (!question) {
+      return { ok: false, field: "criteria", message: `criterion "${dim}" question is required` };
+    }
+    const threshold = c?.threshold === undefined ? 0.8 : Number(c.threshold);
+    if (!Number.isFinite(threshold) || threshold < 0.5 || threshold > 0.95) {
+      return {
+        ok: false,
+        field: "criteria",
+        message: `criterion "${dim}" threshold must be within [0.5, 0.95]`,
+      };
+    }
+    items.push({
+      id: `crit-${dim}-${i}`,
+      dimension: dim,
+      question,
+      threshold,
+      position: i,
+      created_at: now,
+      updated_at: now,
+    });
+  }
+  return { ok: true, items };
+}
 
 /**
  * The header-triggered removal failure, carrying the status the spec
@@ -334,6 +400,217 @@ export const tenantHandlers = [
           adopted_at: adoptedAt,
         };
         sendJSON(res, 200, { ticket: updated, adoption });
+      });
+    },
+  },
+  {
+    // BOOP-551: create an initiative (1-level nesting enforced).
+    match: ({ pathname, req }) =>
+      req.method === "POST" && TENANT_INITIATIVES.test(pathname),
+    handle: ({ req, res, pathname }) => {
+      const tenantId = decodeURIComponent(TENANT_INITIATIVES.exec(pathname)[1]);
+      readJSON(req).then((body) => {
+        const title = String(body?.title ?? "").trim();
+        if (!title) {
+          sendJSON(res, 400, { field: "title", message: "is required" });
+          return;
+        }
+        const parentId = typeof body?.parent_id === "string" && body.parent_id.trim()
+          ? body.parent_id.trim()
+          : undefined;
+        if (parentId) {
+          const parent = initiativesForTenant(tenantId).find((i) => i.id === parentId);
+          if (!parent) {
+            sendJSON(res, 400, { field: "parent_id", message: "parent initiative not found" });
+            return;
+          }
+          if (parent.parent_id) {
+            sendJSON(res, 400, {
+              field: "parent_id",
+              message: "one level of nesting is allowed; choose a top-level initiative",
+            });
+            return;
+          }
+        }
+        const now = "2026-12-23T15:00:00Z";
+        sendJSON(res, 201, {
+          id: "init-created",
+          ...(parentId ? { parent_id: parentId } : {}),
+          title,
+          description: String(body?.description ?? "").trim(),
+          created_at: now,
+          updated_at: now,
+        });
+      });
+    },
+  },
+  {
+    // BOOP-551: get one initiative.
+    match: ({ pathname, req }) =>
+      req.method === "GET" && TENANT_INITIATIVE_DETAIL.test(pathname),
+    handle: ({ res, pathname }) => {
+      const match = TENANT_INITIATIVE_DETAIL.exec(pathname);
+      const tenantId = decodeURIComponent(match[1]);
+      const initId = decodeURIComponent(match[2]);
+      const init = initiativesForTenant(tenantId).find((i) => i.id === initId);
+      if (!init) {
+        sendJSON(res, 404, { error: "initiative not found" });
+        return;
+      }
+      sendJSON(res, 200, init);
+    },
+  },
+  {
+    // BOOP-551: update an initiative.
+    match: ({ pathname, req }) =>
+      req.method === "PATCH" && TENANT_INITIATIVE_DETAIL.test(pathname),
+    handle: ({ req, res, pathname }) => {
+      const match = TENANT_INITIATIVE_DETAIL.exec(pathname);
+      const tenantId = decodeURIComponent(match[1]);
+      const initId = decodeURIComponent(match[2]);
+      const init = initiativesForTenant(tenantId).find((i) => i.id === initId);
+      if (!init) {
+        sendJSON(res, 404, { error: "initiative not found" });
+        return;
+      }
+      readJSON(req).then((body) => {
+        const title = body?.title !== undefined ? String(body.title).trim() : init.title;
+        if (!title) {
+          sendJSON(res, 400, { field: "title", message: "is required" });
+          return;
+        }
+        let parentId = init.parent_id;
+        if (body?.parent_id !== undefined) {
+          const trimmed = String(body.parent_id).trim();
+          if (!trimmed) {
+            parentId = undefined;
+          } else {
+            const parent = initiativesForTenant(tenantId).find((i) => i.id === trimmed);
+            if (!parent) {
+              sendJSON(res, 400, { field: "parent_id", message: "parent initiative not found" });
+              return;
+            }
+            if (parent.parent_id) {
+              sendJSON(res, 400, {
+                field: "parent_id",
+                message: "one level of nesting is allowed; choose a top-level initiative",
+              });
+              return;
+            }
+            parentId = trimmed;
+          }
+        }
+        sendJSON(res, 200, {
+          ...init,
+          title,
+          description: body?.description !== undefined ? String(body.description).trim() : init.description,
+          ...(parentId ? { parent_id: parentId } : { parent_id: undefined }),
+          updated_at: "2026-12-23T15:00:00Z",
+        });
+      });
+    },
+  },
+  {
+    // BOOP-551: create a goal with zero or more criteria.
+    match: ({ pathname, req }) =>
+      req.method === "POST" && TENANT_GOALS.test(pathname),
+    handle: ({ req, res, pathname }) => {
+      const tenantId = decodeURIComponent(TENANT_GOALS.exec(pathname)[1]);
+      readJSON(req).then((body) => {
+        const title = String(body?.title ?? "").trim();
+        if (!title) {
+          sendJSON(res, 400, { field: "title", message: "is required" });
+          return;
+        }
+        const state = body?.state ? String(body.state).trim() : "draft";
+        if (!VALID_GOAL_STATES.has(state)) {
+          sendJSON(res, 400, { field: "state", message: "must be one of draft, active, blocked, met, abandoned" });
+          return;
+        }
+        const initiativeId = typeof body?.initiative_id === "string" && body.initiative_id.trim()
+          ? body.initiative_id.trim()
+          : undefined;
+        if (initiativeId && !initiativesForTenant(tenantId).some((i) => i.id === initiativeId)) {
+          sendJSON(res, 400, { field: "initiative_id", message: "initiative not found" });
+          return;
+        }
+        const checked = validateMockCriteria(body?.criteria);
+        if (!checked.ok) {
+          sendJSON(res, 400, { field: checked.field, message: checked.message });
+          return;
+        }
+        const now = "2026-12-23T15:00:00Z";
+        sendJSON(res, 201, {
+          id: "goal-created",
+          ...(initiativeId ? { initiative_id: initiativeId } : {}),
+          title,
+          why: String(body?.why ?? "").trim(),
+          ...(body?.deadline ? { deadline: String(body.deadline) } : {}),
+          state,
+          criteria: checked.items,
+          created_at: now,
+          updated_at: now,
+        });
+      });
+    },
+  },
+  {
+    // BOOP-551: get one goal.
+    match: ({ pathname, req }) =>
+      req.method === "GET" && TENANT_GOAL_DETAIL.test(pathname),
+    handle: ({ res, pathname }) => {
+      const match = TENANT_GOAL_DETAIL.exec(pathname);
+      const tenantId = decodeURIComponent(match[1]);
+      const goalId = decodeURIComponent(match[2]);
+      const goal = goalsForTenant(tenantId).find((g) => g.id === goalId);
+      if (!goal) {
+        sendJSON(res, 404, { error: "goal not found" });
+        return;
+      }
+      sendJSON(res, 200, goal);
+    },
+  },
+  {
+    // BOOP-551: update one goal.
+    match: ({ pathname, req }) =>
+      req.method === "PATCH" && TENANT_GOAL_DETAIL.test(pathname),
+    handle: ({ req, res, pathname }) => {
+      const match = TENANT_GOAL_DETAIL.exec(pathname);
+      const tenantId = decodeURIComponent(match[1]);
+      const goalId = decodeURIComponent(match[2]);
+      const goal = goalsForTenant(tenantId).find((g) => g.id === goalId);
+      if (!goal) {
+        sendJSON(res, 404, { error: "goal not found" });
+        return;
+      }
+      readJSON(req).then((body) => {
+        const title = body?.title !== undefined ? String(body.title).trim() : goal.title;
+        if (!title) {
+          sendJSON(res, 400, { field: "title", message: "is required" });
+          return;
+        }
+        const state = body?.state !== undefined ? String(body.state).trim() : goal.state;
+        if (!VALID_GOAL_STATES.has(state)) {
+          sendJSON(res, 400, { field: "state", message: "must be one of draft, active, blocked, met, abandoned" });
+          return;
+        }
+        let criteria = goal.criteria;
+        if (body?.criteria !== undefined) {
+          const checked = validateMockCriteria(body.criteria);
+          if (!checked.ok) {
+            sendJSON(res, 400, { field: checked.field, message: checked.message });
+            return;
+          }
+          criteria = checked.items;
+        }
+        sendJSON(res, 200, {
+          ...goal,
+          title,
+          why: body?.why !== undefined ? String(body.why).trim() : goal.why,
+          state,
+          criteria,
+          updated_at: "2026-12-23T15:00:00Z",
+        });
       });
     },
   },

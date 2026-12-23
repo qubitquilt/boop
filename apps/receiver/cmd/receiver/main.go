@@ -777,6 +777,23 @@ func main() {
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantTicketGet))))
 	mux.HandleFunc("POST /api/tenants/{id}/tickets/{ticketId}/adopt", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantTicketAdopt))))
+	// BOOP-551 (#1061): tenant initiatives, goals, and acceptance criteria.
+	mux.HandleFunc("GET /api/tenants/{id}/initiatives", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantInitiativesList))))
+	mux.HandleFunc("POST /api/tenants/{id}/initiatives", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantInitiativeCreate))))
+	mux.HandleFunc("GET /api/tenants/{id}/initiatives/{initiativeId}", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantInitiativeGet))))
+	mux.HandleFunc("PATCH /api/tenants/{id}/initiatives/{initiativeId}", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantInitiativeUpdate))))
+	mux.HandleFunc("GET /api/tenants/{id}/goals", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantGoalsList))))
+	mux.HandleFunc("POST /api/tenants/{id}/goals", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantGoalCreate))))
+	mux.HandleFunc("GET /api/tenants/{id}/goals/{goalId}", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantGoalGet))))
+	mux.HandleFunc("PATCH /api/tenants/{id}/goals/{goalId}", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantGoalUpdate))))
 	// BOOP-41: repos + members management. Tenant-admin
 	// only; repos reuse the onboarding core, members guard
 	// the last admin in the store (409 on the block).

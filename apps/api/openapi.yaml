@@ -1388,6 +1388,188 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/initiatives:
+    get:
+      tags: [tenant]
+      operationId: listTenantInitiatives
+      summary: |
+        The tenant's initiatives (BOOP-551; tenant member). Returns top-level
+        and child initiatives (at most one level of nesting) newest-first.
+      security: [{ boopSession: [] }]
+      parameters: [{ $ref: "#/components/parameters/TenantID" }]
+      responses:
+        "200":
+          description: The tenant's initiatives.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantInitiativesResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+    post:
+      tags: [tenant]
+      operationId: createTenantInitiative
+      summary: |
+        Create an initiative (BOOP-551; tenant member). Supports an optional
+        top-level parent; a third level of nesting is rejected.
+      security: [{ boopSession: [] }]
+      parameters: [{ $ref: "#/components/parameters/TenantID" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateInitiativeRequest" }
+      responses:
+        "201":
+          description: The created initiative.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Initiative" }
+        "400": { $ref: "#/components/responses/BadParam" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/initiatives/{initiativeId}:
+    get:
+      tags: [tenant]
+      operationId: getTenantInitiative
+      summary: |
+        Read one initiative (BOOP-551; tenant member). Unknown or cross-tenant
+        ids return 404.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { name: initiativeId, in: path, required: true, schema: { type: string, minLength: 1 } }
+      responses:
+        "200":
+          description: The initiative.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Initiative" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+    patch:
+      tags: [tenant]
+      operationId: updateTenantInitiative
+      summary: |
+        Update an initiative's title, description, or optional parent
+        (BOOP-551; tenant member). Enforces the one-level nesting limit.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { name: initiativeId, in: path, required: true, schema: { type: string, minLength: 1 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateInitiativeRequest" }
+      responses:
+        "200":
+          description: The updated initiative.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Initiative" }
+        "400": { $ref: "#/components/responses/BadParam" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/goals:
+    get:
+      tags: [tenant]
+      operationId: listTenantGoals
+      summary: |
+        The tenant's goals with their acceptance criteria (BOOP-551; tenant
+        member), ordered newest-first.
+      security: [{ boopSession: [] }]
+      parameters: [{ $ref: "#/components/parameters/TenantID" }]
+      responses:
+        "200":
+          description: The tenant's goals.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantGoalsResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+    post:
+      tags: [tenant]
+      operationId: createTenantGoal
+      summary: |
+        Create a goal with zero or more machine-checkable acceptance criteria
+        (BOOP-551; tenant member). Each criterion binds a unique platform
+        dimension to an editable question and threshold within [0.5, 0.95].
+      security: [{ boopSession: [] }]
+      parameters: [{ $ref: "#/components/parameters/TenantID" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateGoalRequest" }
+      responses:
+        "201":
+          description: The created goal.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Goal" }
+        "400": { $ref: "#/components/responses/BadParam" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/goals/{goalId}:
+    get:
+      tags: [tenant]
+      operationId: getTenantGoal
+      summary: |
+        Read one goal and its acceptance criteria (BOOP-551; tenant member).
+        Unknown or cross-tenant ids return 404.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { name: goalId, in: path, required: true, schema: { type: string, minLength: 1 } }
+      responses:
+        "200":
+          description: The goal.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Goal" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+    patch:
+      tags: [tenant]
+      operationId: updateTenantGoal
+      summary: |
+        Update a goal's fields, tenant-controlled state, or acceptance
+        criteria (BOOP-551; tenant member). Editing or removing criteria never
+        rewrites already-recorded review verdicts.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { name: goalId, in: path, required: true, schema: { type: string, minLength: 1 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateGoalRequest" }
+      responses:
+        "200":
+          description: The updated goal.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Goal" }
+        "400": { $ref: "#/components/responses/BadParam" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
   /api/tenants/{id}/repos:
     get:
       tags: [tenant]
@@ -5680,6 +5862,144 @@ components:
       properties:
         ticket: { $ref: "#/components/schemas/Ticket" }
         adoption: { $ref: "#/components/schemas/TicketAdoption" }
+    Initiative:
+      type: object
+      required: [id, title, description, created_at, updated_at]
+      description: |
+        A tenant-owned initiative that groups goals (BOOP-551). Supports at
+        most one level of nesting via optional parent_id.
+      properties:
+        id: { type: string }
+        parent_id:
+          type: string
+          description: Optional top-level parent initiative id.
+        title: { type: string }
+        description: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    CreateInitiativeRequest:
+      type: object
+      additionalProperties: false
+      required: [title]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 160 }
+        parent_id:
+          type: string
+          description: Optional top-level parent initiative id (one level of nesting max).
+        description: { type: string, maxLength: 1000 }
+    UpdateInitiativeRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        title: { type: string, minLength: 1, maxLength: 160 }
+        parent_id:
+          type: string
+          description: Optional top-level parent initiative id; pass empty string to move to top level.
+        description: { type: string, maxLength: 1000 }
+    TenantInitiativesResponse:
+      type: object
+      required: [initiatives]
+      properties:
+        initiatives:
+          type: array
+          items: { $ref: "#/components/schemas/Initiative" }
+    GoalState:
+      type: string
+      enum: [draft, active, blocked, met, abandoned]
+      description: |
+        Closed tenant-controlled lifecycle state for a goal (BOOP-551). The
+        console never sets met or abandoned on its own.
+    CriterionDimension:
+      type: string
+      enum:
+        - ticket-completion
+        - code-correctness
+        - change-clarity
+        - context-readiness
+        - review-coverage
+        - finding-severity
+      description: |
+        Closed platform-fixed criterion evaluation dimension (BOOP-552,
+        BOOP-551). Mirrors apps/runner/src/lib/decisions/criteria.ts and
+        docs/design/styleguide.md §7.4.
+    GoalCriterion:
+      type: object
+      required: [id, dimension, question, threshold, position, created_at, updated_at]
+      description: |
+        One machine-checkable acceptance criterion attached to a goal
+        (BOOP-551). Each dimension appears at most once per goal.
+      properties:
+        id: { type: string }
+        dimension: { $ref: "#/components/schemas/CriterionDimension" }
+        question: { type: string }
+        threshold: { $ref: "#/components/schemas/CriterionThreshold" }
+        position: { type: integer, minimum: 0 }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    GoalCriterionInput:
+      type: object
+      additionalProperties: false
+      required: [dimension, question]
+      properties:
+        dimension: { $ref: "#/components/schemas/CriterionDimension" }
+        question: { type: string, minLength: 1, maxLength: 500 }
+        threshold: { $ref: "#/components/schemas/CriterionThreshold" }
+    Goal:
+      type: object
+      required: [id, title, why, state, criteria, created_at, updated_at]
+      description: |
+        A tenant-authored goal with optional initiative, why statement,
+        deadline, tenant-controlled state, and zero or more acceptance
+        criteria (BOOP-551).
+      properties:
+        id: { type: string }
+        initiative_id: { type: string }
+        title: { type: string }
+        why: { type: string }
+        deadline: { type: string, format: date-time }
+        state: { $ref: "#/components/schemas/GoalState" }
+        criteria:
+          type: array
+          items: { $ref: "#/components/schemas/GoalCriterion" }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    CreateGoalRequest:
+      type: object
+      additionalProperties: false
+      required: [title]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 160 }
+        initiative_id: { type: string }
+        why: { type: string, maxLength: 2000 }
+        deadline: { type: string, format: date-time }
+        state: { $ref: "#/components/schemas/GoalState" }
+        criteria:
+          type: array
+          items: { $ref: "#/components/schemas/GoalCriterionInput" }
+    UpdateGoalRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        title: { type: string, minLength: 1, maxLength: 160 }
+        initiative_id:
+          type: string
+          description: Initiative id; pass empty string to detach from any initiative.
+        why: { type: string, maxLength: 2000 }
+        deadline: { type: string, format: date-time }
+        clear_deadline:
+          type: boolean
+          description: When true, removes the goal's deadline.
+        state: { $ref: "#/components/schemas/GoalState" }
+        criteria:
+          type: array
+          items: { $ref: "#/components/schemas/GoalCriterionInput" }
+    TenantGoalsResponse:
+      type: object
+      required: [goals]
+      properties:
+        goals:
+          type: array
+          items: { $ref: "#/components/schemas/Goal" }
     CriterionThreshold:
       type: number
       minimum: 0.5

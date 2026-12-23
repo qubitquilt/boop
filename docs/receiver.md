@@ -1130,6 +1130,39 @@ the per-Job `X-BOOP-Runner-Token`:
 | `POST` | `/api/runs/{id}/triage-verdict`              | Record or idempotently update (`run_id`) a triage verdict (`outcome`: `triaged` \| `not_run` + `reason`) and transition the linked ticket |
 | `GET`  | `/api/runs/{id}/triage-verdict`              | Retrieve the triage verdict recorded for `run_id`                                                                                         |
 
+## Tenant initiatives, goals, and acceptance criteria (BOOP-551)
+
+Initiatives, goals, and per-goal acceptance criteria live in
+`initiatives`, `goals`, and `goal_criteria` (migration v78). All three
+tables cascade on tenant deletion (`ON DELETE CASCADE`).
+
+- `initiatives` supports at most one level of nesting (`parent_id` must
+  refer to a top-level initiative in the same tenant; an initiative that
+  already has children cannot be placed under a parent).
+- `goals` carries tenant-controlled `state` (`draft`, `active`,
+  `blocked`, `met`, `abandoned`), optional `initiative_id`, optional
+  `why`, and optional `deadline`.
+- `goal_criteria` stores zero or more criteria per goal, enforcing one
+  criterion per platform-fixed `dimension` (`ticket-completion`,
+  `code-correctness`, `change-clarity`, `context-readiness`,
+  `review-coverage`, `finding-severity`) and `threshold` bounds
+  `[0.5, 0.95]` (default `0.8`). Editing or removing criteria updates
+  only `goal_criteria` rows and never mutates historical `run_verdicts`.
+
+All eight endpoints require session auth and `member` role on the tenant
+(unknown or cross-tenant IDs return `404`):
+
+| Method  | Path                                           | Purpose                                                                    |
+| ------- | ---------------------------------------------- | -------------------------------------------------------------------------- |
+| `GET`   | `/api/tenants/{id}/initiatives`                | List tenant initiatives newest-first                                       |
+| `POST`  | `/api/tenants/{id}/initiatives`                | Create an initiative (enforces 1-level nesting)                            |
+| `GET`   | `/api/tenants/{id}/initiatives/{initiativeId}` | Read one initiative                                                        |
+| `PATCH` | `/api/tenants/{id}/initiatives/{initiativeId}` | Update an initiative's title, description, or parent (1-level nesting max) |
+| `GET`   | `/api/tenants/{id}/goals`                      | List tenant goals with ordered acceptance criteria                         |
+| `POST`  | `/api/tenants/{id}/goals`                      | Create a goal with zero or more validated acceptance criteria              |
+| `GET`   | `/api/tenants/{id}/goals/{goalId}`             | Read one goal and its acceptance criteria                                  |
+| `PATCH` | `/api/tenants/{id}/goals/{goalId}`             | Update a goal's fields, tenant-controlled state, or acceptance criteria    |
+
 ## Link graph (BOOP-561)
 
 Typed, tenant-scoped edges between tickets, pull requests, commits, and

@@ -52,6 +52,10 @@ test("every surface's read routes stay addressable", () => {
     "/api/tenants/acme/prs/qubitquilt/boop/357",
     "/api/tenants/acme/tickets",
     "/api/tenants/other-workspace/tickets",
+    "/api/tenants/acme/initiatives",
+    "/api/tenants/other-workspace/initiatives",
+    "/api/tenants/acme/goals",
+    "/api/tenants/other-workspace/goals",
     "/api/tenants/acme/themes",
     "/api/admin/tenants/acme",
     "/api/admin/profiles",
@@ -582,4 +586,84 @@ test("runner profile endpoints and run facets match the BOOP-548 contract", asyn
 
   const tenantRun = await (await fetch(`${base}/api/tenants/acme/runs/run-99`)).json();
   assert.equal(tenantRun.facet, "review");
+});
+
+test("goals and initiatives routes enforce nesting, threshold bounds, and tenant isolation", async () => {
+  const initiatives = await (await fetch(`${base}/api/tenants/acme/initiatives`)).json();
+  assert.deepEqual(
+    initiatives.initiatives.map((i) => i.id),
+    ["init-platform", "init-auth"],
+  );
+  assert.deepEqual(
+    (await (await fetch(`${base}/api/tenants/other-workspace/initiatives`)).json()).initiatives,
+    [],
+  );
+
+  // 3rd-level nesting rejected with 400 {field: "parent_id"}.
+  const grandchild = await fetch(`${base}/api/tenants/acme/initiatives`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ title: "Too deep", parent_id: "init-auth" }),
+  });
+  assert.equal(grandchild.status, 400);
+  const grandchildBody = await grandchild.json();
+  assert.equal(grandchildBody.field, "parent_id");
+
+  // Top-level parent accepted with 201.
+  const child = await fetch(`${base}/api/tenants/acme/initiatives`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ title: "Billing", parent_id: "init-platform" }),
+  });
+  assert.equal(child.status, 201);
+
+  // Cross-tenant detail returns 404.
+  assert.equal(
+    (await fetch(`${base}/api/tenants/other-workspace/initiatives/init-platform`)).status,
+    404,
+  );
+  assert.equal(
+    (await fetch(`${base}/api/tenants/other-workspace/goals/goal-sso`)).status,
+    404,
+  );
+
+  // Goals list & detail.
+  const goals = await (await fetch(`${base}/api/tenants/acme/goals`)).json();
+  assert.deepEqual(
+    goals.goals.map((g) => g.id),
+    ["goal-sso", "goal-explore"],
+  );
+  const goalDetail = await (await fetch(`${base}/api/tenants/acme/goals/goal-sso`)).json();
+  assert.equal(goalDetail.criteria.length, 2);
+
+  // Out-of-bounds threshold rejected with 400.
+  const badThreshold = await fetch(`${base}/api/tenants/acme/goals`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      title: "Bad bar",
+      criteria: [{ dimension: "code-correctness", question: "Safe?", threshold: 0.99 }],
+    }),
+  });
+  assert.equal(badThreshold.status, 400);
+  assert.equal((await badThreshold.json()).field, "criteria");
+
+  // Zero criteria goal accepted with 201, and PATCH updates state.
+  const zeroGoal = await fetch(`${base}/api/tenants/acme/goals`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ title: "Zero criteria", criteria: [] }),
+  });
+  assert.equal(zeroGoal.status, 201);
+  assert.deepEqual((await zeroGoal.json()).criteria, []);
+
+  const patched = await fetch(`${base}/api/tenants/acme/goals/goal-sso`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ state: "met", criteria: [] }),
+  });
+  assert.equal(patched.status, 200);
+  const patchedBody = await patched.json();
+  assert.equal(patchedBody.state, "met");
+  assert.deepEqual(patchedBody.criteria, []);
 });
