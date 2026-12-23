@@ -86,7 +86,7 @@ export function TicketsLedger({
     identity: slug,
     queryToKey,
     fetchPage: async (snapshot, nextCursor) => {
-      const body = await tenantApi().tickets(slug, {
+      const body = await tenantApi().listTenantTickets(slug, {
         adopted: snapshot.adoption === "not_adopted" ? false : undefined,
         state: snapshot.state || undefined,
         cursor: nextCursor ?? undefined,

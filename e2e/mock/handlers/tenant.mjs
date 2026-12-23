@@ -7,13 +7,13 @@
 import { sendJSON, sendText, readJSON } from "../http.mjs";
 import {
   TENANT_CONFIG,
-  TENANT_TICKETS,
   TENANT_TICKET_ADOPTIONS,
+  ticketsForTenant,
 } from "../fixtures/tenant.mjs";
 
 const CONFIG_FIELD = /^\/api\/(?:admin\/)?tenants\/acme\/config\/([a-z_]+)$/;
-const TENANT_TICKET_DETAIL = /^\/api\/tenants\/(acme|other-workspace)\/tickets\/([^/]+)$/;
-const TENANT_TICKET_ADOPT = /^\/api\/tenants\/(acme|other-workspace)\/tickets\/([^/]+)\/adopt$/;
+const TENANT_TICKET_DETAIL = /^\/api\/tenants\/([^/]+)\/tickets\/([^/]+)$/;
+const TENANT_TICKET_ADOPT = /^\/api\/tenants\/([^/]+)\/tickets\/([^/]+)\/adopt$/;
 
 /**
  * The header-triggered removal failure, carrying the status the spec
@@ -280,15 +280,19 @@ export const tenantHandlers = [
     match: ({ pathname, req }) =>
       req.method === "GET" && TENANT_TICKET_DETAIL.test(pathname),
     handle: ({ res, pathname }) => {
-      const ticketId = decodeURIComponent(TENANT_TICKET_DETAIL.exec(pathname)[2]);
-      const ticket = TENANT_TICKETS.find((t) => t.id === ticketId);
+      const match = TENANT_TICKET_DETAIL.exec(pathname);
+      const tenantId = decodeURIComponent(match[1]);
+      const ticketId = decodeURIComponent(match[2]);
+      const ticket = ticketsForTenant(tenantId).find((t) => t.id === ticketId);
       if (!ticket) {
         sendJSON(res, 404, { error: "ticket not found" });
         return;
       }
       sendJSON(res, 200, {
         ticket,
-        adoptions: TENANT_TICKET_ADOPTIONS[ticket.id] ?? [],
+        adoptions: Object.hasOwn(TENANT_TICKET_ADOPTIONS, ticket.id)
+          ? TENANT_TICKET_ADOPTIONS[ticket.id]
+          : [],
       });
     },
   },
@@ -298,8 +302,10 @@ export const tenantHandlers = [
     match: ({ pathname, req }) =>
       req.method === "POST" && TENANT_TICKET_ADOPT.test(pathname),
     handle: ({ req, res, pathname }) => {
-      const ticketId = decodeURIComponent(TENANT_TICKET_ADOPT.exec(pathname)[2]);
-      const ticket = TENANT_TICKETS.find((t) => t.id === ticketId);
+      const match = TENANT_TICKET_ADOPT.exec(pathname);
+      const tenantId = decodeURIComponent(match[1]);
+      const ticketId = decodeURIComponent(match[2]);
+      const ticket = ticketsForTenant(tenantId).find((t) => t.id === ticketId);
       if (!ticket) {
         sendJSON(res, 404, { error: "ticket not found" });
         return;

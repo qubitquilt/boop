@@ -274,18 +274,32 @@ export const TENANT_TICKET_ADOPTIONS = {
   ],
 };
 
+const TENANT_TICKETS_BY_ID = new Map([
+  ["acme", TENANT_TICKETS],
+  ["other-workspace", []],
+]);
+
+/** Return the ticket fixture list owned by one tenant slug. */
+export function ticketsForTenant(tenantId) {
+  return TENANT_TICKETS_BY_ID.get(tenantId) ?? [];
+}
+
 /**
- * Function-valued ticket ledger fixture matching the receiver's filter
- * parameters (`adopted`, `state`, `source`, `goal_id`, `limit`).
+ * Function-valued ticket ledger fixture matching the receiver's filter and
+ * keyset cursor pagination parameters (`adopted`, `state`, `source`,
+ * `goal_id`, `cursor`, `limit`).
  */
-export function tenantTicketsFixture(searchParams) {
+export function tenantTicketsFixture(searchParams, tenantId = "acme") {
   const adopted = searchParams.get("adopted");
   const state = searchParams.get("state");
   const source = searchParams.get("source");
   const goalId = searchParams.get("goal_id");
+  const cursor = searchParams.get("cursor");
   const rawLimit = searchParams.get("limit");
-  const limit = rawLimit ? Number(rawLimit) : 50;
-  const filtered = TENANT_TICKETS.filter((ticket) => {
+  const parsedLimit = rawLimit ? Number(rawLimit) : 50;
+  const limit =
+    Number.isFinite(parsedLimit) && parsedLimit > 0 ? parsedLimit : 50;
+  const filtered = ticketsForTenant(tenantId).filter((ticket) => {
     if (adopted === "false" && ticket.goal_id) return false;
     if (adopted === "true" && !ticket.goal_id) return false;
     if (state && ticket.state !== state) return false;
@@ -293,8 +307,17 @@ export function tenantTicketsFixture(searchParams) {
     if (goalId && ticket.goal_id !== goalId) return false;
     return true;
   });
-  const page = Number.isFinite(limit) && limit > 0 ? filtered.slice(0, limit) : filtered;
-  return { tickets: page };
+  let start = 0;
+  if (cursor) {
+    const idx = filtered.findIndex((ticket) => ticket.id === cursor);
+    if (idx === -1) return { tickets: [] };
+    start = idx + 1;
+  }
+  const page = filtered.slice(start, start + limit);
+  const hasMore = start + page.length < filtered.length;
+  return hasMore && page.length > 0
+    ? { tickets: page, next_cursor: page[page.length - 1].id }
+    : { tickets: page };
 }
 
 /**

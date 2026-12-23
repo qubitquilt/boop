@@ -110,19 +110,19 @@ test("422 from the config PATCH surfaces as BoopApiError.param", async () => {
   );
 });
 
-test("tickets lists with optional query params and encodes tenant id", async () => {
+test("listTenantTickets lists with optional query params and encodes tenant id", async () => {
   const { impl, calls } = fakeFetch(() => ({
     status: 200,
     body: JSON.stringify({ tickets: [], next_cursor: "cur-2" }),
   }));
   const client = new TenantApiClient("http://receiver", impl);
-  const all = await client.tickets("acme");
+  const all = await client.listTenantTickets("acme");
   assert.equal(all.tickets.length, 0);
   assert.equal(all.next_cursor, "cur-2");
   assert.equal(calls[0].method, "GET");
   assert.equal(calls[0].url, "http://receiver/api/tenants/acme/tickets");
 
-  await client.tickets("acme corp", {
+  await client.listTenantTickets("acme corp", {
     adopted: false,
     state: "not_run",
     source: "github_issue",
@@ -141,7 +141,7 @@ test("tickets lists with optional query params and encodes tenant id", async () 
   assert.equal(parsed.searchParams.get("limit"), "25");
 });
 
-test("ticket fetches one ticket and encodes both ids", async () => {
+test("getTenantTicket fetches one ticket and encodes both ids", async () => {
   const { impl, calls } = fakeFetch(() => ({
     status: 200,
     body: JSON.stringify({
@@ -160,14 +160,14 @@ test("ticket fetches one ticket and encodes both ids", async () => {
     }),
   }));
   const client = new TenantApiClient("http://receiver", impl);
-  const detail = await client.ticket("acme", "tkt/1");
+  const detail = await client.getTenantTicket("acme", "tkt/1");
   assert.equal(detail.ticket.id, "tkt/1");
   assert.equal(detail.adoptions.length, 0);
   assert.equal(calls[0].method, "GET");
   assert.equal(calls[0].url, "http://receiver/api/tenants/acme/tickets/tkt%2F1");
 });
 
-test("adoptTicket posts goal_id and optional theme_id", async () => {
+test("adoptTenantTicket posts goal_id and optional theme_id", async () => {
   const { impl, calls } = fakeFetch(() => ({
     status: 200,
     body: JSON.stringify({
@@ -195,7 +195,7 @@ test("adoptTicket posts goal_id and optional theme_id", async () => {
     }),
   }));
   const client = new TenantApiClient("http://receiver", impl);
-  const res = await client.adoptTicket("acme", "tkt-1", {
+  const res = await client.adoptTenantTicket("acme", "tkt-1", {
     goal_id: "goal-42",
     theme_id: "theme-billing",
   });

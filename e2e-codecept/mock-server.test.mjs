@@ -114,6 +114,28 @@ test("function-valued fixtures narrow on the query the pages send", () => {
     ),
     ["tkt-lin-19"],
   );
+  const page1 = tenantTicketsFixture(new URLSearchParams("limit=2"));
+  assert.deepEqual(
+    page1.tickets.map((t) => t.id),
+    ["tkt-482", "tkt-lin-19"],
+  );
+  assert.equal(page1.next_cursor, "tkt-lin-19");
+  const page2 = tenantTicketsFixture(
+    new URLSearchParams(`limit=2&cursor=${page1.next_cursor}`),
+  );
+  assert.deepEqual(
+    page2.tickets.map((t) => t.id),
+    ["tkt-auth-1"],
+  );
+  assert.equal(page2.next_cursor, undefined);
+  assert.deepEqual(
+    tenantTicketsFixture(new URLSearchParams("limit=2&cursor=unknown")).tickets,
+    [],
+  );
+  assert.deepEqual(
+    tenantTicketsFixture(new URLSearchParams(""), "other-workspace").tickets,
+    [],
+  );
   assert.throws(() => tenantReportFixture("by-nope"), /unknown report dimension/);
 });
 
@@ -458,6 +480,25 @@ test("the request log records reads and the reset clears it", async () => {
 });
 
 test("ticket detail and adopt handlers enforce method, lookup, and validation", async () => {
+  const listPage1 = await (await fetch(`${base}/api/tenants/acme/tickets?limit=2`)).json();
+  assert.deepEqual(
+    listPage1.tickets.map((t) => t.id),
+    ["tkt-482", "tkt-lin-19"],
+  );
+  assert.equal(listPage1.next_cursor, "tkt-lin-19");
+  const listPage2 = await (
+    await fetch(`${base}/api/tenants/acme/tickets?limit=2&cursor=${listPage1.next_cursor}`)
+  ).json();
+  assert.deepEqual(
+    listPage2.tickets.map((t) => t.id),
+    ["tkt-auth-1"],
+  );
+  assert.equal(listPage2.next_cursor, undefined);
+  assert.deepEqual(
+    (await (await fetch(`${base}/api/tenants/other-workspace/tickets`)).json()).tickets,
+    [],
+  );
+
   const detail = await fetch(`${base}/api/tenants/acme/tickets/tkt-482`);
   assert.equal(detail.status, 200);
   const detailBody = await detail.json();
@@ -466,6 +507,20 @@ test("ticket detail and adopt handlers enforce method, lookup, and validation", 
 
   assert.equal(
     (await fetch(`${base}/api/tenants/acme/tickets/missing`)).status,
+    404,
+  );
+  assert.equal(
+    (await fetch(`${base}/api/tenants/other-workspace/tickets/tkt-482`)).status,
+    404,
+  );
+  assert.equal(
+    (
+      await fetch(`${base}/api/tenants/other-workspace/tickets/tkt-482/adopt`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ goal_id: "goal-billing" }),
+      })
+    ).status,
     404,
   );
   assert.equal(

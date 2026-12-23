@@ -96,7 +96,7 @@ export function TicketDetailClient({
 
     const trimmedTheme = themeId.trim();
     try {
-      const result = await tenantApi().adoptTicket(slug, ticket.id, {
+      const result = await tenantApi().adoptTenantTicket(slug, ticket.id, {
         goal_id: trimmedGoal,
         ...(trimmedTheme ? { theme_id: trimmedTheme } : {}),
       });
