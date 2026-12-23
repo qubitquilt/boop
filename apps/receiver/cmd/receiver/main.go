@@ -767,6 +767,13 @@ func main() {
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleAdmin, h.TenantThemeConfirm))))
 	mux.HandleFunc("POST /api/tenants/{id}/themes/{themeId}/archive", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleAdmin, h.TenantThemeArchive))))
+	// BOOP-560 (#1070): first-class tenant tickets and adoption.
+	mux.HandleFunc("GET /api/tenants/{id}/tickets", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantTicketsList))))
+	mux.HandleFunc("GET /api/tenants/{id}/tickets/{ticketId}", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantTicketGet))))
+	mux.HandleFunc("POST /api/tenants/{id}/tickets/{ticketId}/adopt", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantTicketAdopt))))
 	// BOOP-41: repos + members management. Tenant-admin
 	// only; repos reuse the onboarding core, members guard
 	// the last admin in the store (409 on the block).

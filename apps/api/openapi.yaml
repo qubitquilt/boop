@@ -1196,6 +1196,101 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/tickets:
+    get:
+      tags: [tenant]
+      operationId: listTenantTickets
+      summary: |
+        The tenant's tickets (BOOP-560; tenant member). Supports filtering by
+        adoption status (`adopted=false` for the "Not adopted" list), state,
+        source, and goal_id, with keyset cursor pagination.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - name: adopted
+          in: query
+          required: false
+          description: Filter by adoption status (`false` returns tickets with no goal attached).
+          schema: { type: boolean }
+        - name: state
+          in: query
+          required: false
+          schema: { $ref: "#/components/schemas/TicketState" }
+        - name: source
+          in: query
+          required: false
+          schema: { $ref: "#/components/schemas/TicketSource" }
+        - name: goal_id
+          in: query
+          required: false
+          schema: { type: string }
+        - name: cursor
+          in: query
+          required: false
+          schema: { type: string }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+      responses:
+        "200":
+          description: The tenant's tickets.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantTicketsResponse" }
+        "400": { $ref: "#/components/responses/BadParam" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/tickets/{ticketId}:
+    get:
+      tags: [tenant]
+      operationId: getTenantTicket
+      summary: |
+        One tenant ticket with its append-only adoption history (BOOP-560;
+        tenant member). Cross-tenant or unknown ticket ids return 404.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { name: ticketId, in: path, required: true, schema: { type: string, minLength: 1 } }
+      responses:
+        "200":
+          description: The ticket and its adoption history.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantTicketDetailResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/tickets/{ticketId}/adopt:
+    post:
+      tags: [tenant]
+      operationId: adoptTenantTicket
+      summary: |
+        Adopt a ticket onto a goal (and optional theme) (BOOP-560; tenant
+        member). Atomically updates the ticket and appends an immutable
+        adoption history row.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { name: ticketId, in: path, required: true, schema: { type: string, minLength: 1 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TenantTicketAdoptRequest" }
+      responses:
+        "200":
+          description: The updated ticket and the appended adoption record.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantTicketAdoptResponse" }
+        "400": { $ref: "#/components/responses/BadParam" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
   /api/tenants/{id}/repos:
     get:
       tags: [tenant]
@@ -5346,6 +5441,75 @@ components:
           description: |
             The theme's new name. Absent keeps the proposed name; present
             renames the theme on the way in.
+    TicketSource:
+      type: string
+      enum: [github_issue, linear_issue, authored]
+      description: Closed vocabulary for where a ticket originated (BOOP-560).
+    TicketState:
+      type: string
+      enum: [new, not_run, triaged, planned, in_review, done, closed]
+      description: Closed lifecycle state of a ticket (BOOP-560).
+    Ticket:
+      type: object
+      required: [id, source, external_id, state, title, body, body_digest, created_at, updated_at]
+      description: |
+        A first-class work item scoped to a tenant (BOOP-560). Carries its
+        frozen body, SHA-256 hex body_digest, lifecycle state, and optional
+        goal/theme adoption links.
+      properties:
+        id: { type: string }
+        source: { $ref: "#/components/schemas/TicketSource" }
+        external_id: { type: string }
+        state: { $ref: "#/components/schemas/TicketState" }
+        title: { type: string }
+        body: { type: string }
+        body_digest: { type: string }
+        url: { type: string }
+        owner: { type: string }
+        repo: { type: string }
+        number: { type: integer }
+        goal_id: { type: string }
+        theme_id: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    TicketAdoption:
+      type: object
+      required: [id, ticket_id, goal_id, adopted_by, adopted_at]
+      description: |
+        One append-only adoption event recording when a ticket was attached
+        to a goal (and optional theme) (BOOP-560).
+      properties:
+        id: { type: string }
+        ticket_id: { type: string }
+        goal_id: { type: string }
+        theme_id: { type: string }
+        adopted_by: { type: string }
+        adopted_at: { type: string, format: date-time }
+    TenantTicketsResponse:
+      type: object
+      required: [tickets]
+      properties:
+        tickets: { type: array, items: { $ref: "#/components/schemas/Ticket" } }
+        next_cursor: { type: string }
+    TenantTicketDetailResponse:
+      type: object
+      required: [ticket, adoptions]
+      properties:
+        ticket: { $ref: "#/components/schemas/Ticket" }
+        adoptions: { type: array, items: { $ref: "#/components/schemas/TicketAdoption" } }
+    TenantTicketAdoptRequest:
+      type: object
+      additionalProperties: false
+      required: [goal_id]
+      properties:
+        goal_id: { type: string, minLength: 1 }
+        theme_id: { type: string }
+    TenantTicketAdoptResponse:
+      type: object
+      required: [ticket, adoption]
+      properties:
+        ticket: { $ref: "#/components/schemas/Ticket" }
+        adoption: { $ref: "#/components/schemas/TicketAdoption" }
     WorkflowDispatchRequest:
       type: object
       additionalProperties: false

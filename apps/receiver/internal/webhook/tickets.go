@@ -1,0 +1,229 @@
+package webhook
+
+// BOOP-560 (#1070): tenant-scoped ticket endpoints.
+//
+// Exposes list, detail (with append-only adoption history), and adopt under
+// /api/tenants/{id}/tickets. Protected by RequireSession +
+// RequireTenantRole(store.RoleMember).
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+
+	openapi "github.com/michaelruelas/boop-receiver/internal/api"
+	"github.com/michaelruelas/boop-receiver/internal/store"
+)
+
+func ticketOpenAPI(t store.Ticket) openapi.Ticket {
+	out := openapi.Ticket{
+		Id:         t.ID,
+		Source:     openapi.TicketSource(t.Source),
+		ExternalId: t.ExternalID,
+		State:      openapi.TicketState(t.State),
+		Title:      t.Title,
+		Body:       t.Body,
+		BodyDigest: t.BodyDigest,
+		Number:     t.Number,
+		GoalId:     t.GoalID,
+		ThemeId:    t.ThemeID,
+		CreatedAt:  t.CreatedAt,
+		UpdatedAt:  t.UpdatedAt,
+	}
+	if t.URL != "" {
+		u := t.URL
+		out.Url = &u
+	}
+	if t.Owner != "" {
+		o := t.Owner
+		out.Owner = &o
+	}
+	if t.Repo != "" {
+		r := t.Repo
+		out.Repo = &r
+	}
+	return out
+}
+
+func ticketAdoptionOpenAPI(a store.TicketAdoption) openapi.TicketAdoption {
+	return openapi.TicketAdoption{
+		Id:        a.ID,
+		TicketId:  a.TicketID,
+		GoalId:    a.GoalID,
+		ThemeId:   a.ThemeID,
+		AdoptedBy: a.AdoptedBy,
+		AdoptedAt: a.AdoptedAt,
+	}
+}
+
+// TenantTicketsList handles GET /api/tenants/{id}/tickets.
+func (h *Handler) TenantTicketsList(w http.ResponseWriter, r *http.Request) {
+	if h.store == nil {
+		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
+		return
+	}
+	tenantID := r.PathValue("id")
+	q := r.URL.Query()
+
+	var f store.TicketFilter
+	if raw := q.Get("adopted"); raw != "" {
+		switch raw {
+		case "true":
+			v := true
+			f.Adopted = &v
+		case "false":
+			v := false
+			f.Adopted = &v
+		default:
+			writeParamError(w, "adopted", "must be true or false")
+			return
+		}
+	}
+	if raw := q.Get("state"); raw != "" {
+		st := store.TicketState(raw)
+		if !store.ValidTicketState(st) {
+			writeParamError(w, "state", "invalid ticket state")
+			return
+		}
+		f.State = st
+	}
+	if raw := q.Get("source"); raw != "" {
+		src := store.TicketSource(raw)
+		if !store.ValidTicketSource(src) {
+			writeParamError(w, "source", "invalid ticket source")
+			return
+		}
+		f.Source = src
+	}
+	if raw := q.Get("goal_id"); raw != "" {
+		f.GoalID = raw
+	}
+
+	limit := 50
+	if raw := q.Get("limit"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > 200 {
+			writeParamError(w, "limit", "must be an integer between 1 and 200")
+			return
+		}
+		limit = n
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), storeQueryTimeout)
+	defer cancel()
+	tickets, nextCursor, err := h.store.ListTickets(ctx, tenantID, f, q.Get("cursor"), limit)
+	if err != nil {
+		if errors.Is(err, store.ErrInvalidTicket) {
+			writeParamError(w, "cursor", err.Error())
+			return
+		}
+		h.logger.Warn("tenant tickets list", "tenant", tenantID, "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+
+	out := make([]openapi.Ticket, 0, len(tickets))
+	for _, t := range tickets {
+		out = append(out, ticketOpenAPI(t))
+	}
+	resp := openapi.TenantTicketsResponse{Tickets: out}
+	if nextCursor != "" {
+		c := nextCursor
+		resp.NextCursor = &c
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// TenantTicketGet handles GET /api/tenants/{id}/tickets/{ticketId}.
+func (h *Handler) TenantTicketGet(w http.ResponseWriter, r *http.Request) {
+	if h.store == nil {
+		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
+		return
+	}
+	tenantID := r.PathValue("id")
+	ticketID := r.PathValue("ticketId")
+
+	ctx, cancel := context.WithTimeout(r.Context(), storeQueryTimeout)
+	defer cancel()
+	ticket, err := h.store.GetTicket(ctx, tenantID, ticketID)
+	if err != nil {
+		if errors.Is(err, store.ErrTicketNotFound) {
+			http.Error(w, "ticket not found", http.StatusNotFound)
+			return
+		}
+		h.logger.Warn("tenant ticket get", "tenant", tenantID, "ticket", ticketID, "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	adoptions, err := h.store.ListTicketAdoptions(ctx, tenantID, ticket.ID)
+	if err != nil {
+		h.logger.Warn("tenant ticket adoptions", "tenant", tenantID, "ticket", ticketID, "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	outAdoptions := make([]openapi.TicketAdoption, 0, len(adoptions))
+	for _, a := range adoptions {
+		outAdoptions = append(outAdoptions, ticketAdoptionOpenAPI(a))
+	}
+	writeJSON(w, http.StatusOK, openapi.TenantTicketDetailResponse{
+		Ticket:    ticketOpenAPI(ticket),
+		Adoptions: outAdoptions,
+	})
+}
+
+// TenantTicketAdopt handles POST /api/tenants/{id}/tickets/{ticketId}/adopt.
+func (h *Handler) TenantTicketAdopt(w http.ResponseWriter, r *http.Request) {
+	if h.store == nil {
+		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
+		return
+	}
+	tenantID := r.PathValue("id")
+	ticketID := r.PathValue("ticketId")
+
+	body, err := readAllBounded(r.Body, 1<<16)
+	if err != nil {
+		writeParamError(w, "body", err.Error())
+		return
+	}
+	var req openapi.TenantTicketAdoptRequest
+	if err := json.Unmarshal(body, &req); err != nil {
+		writeParamError(w, "body", "invalid json")
+		return
+	}
+	goalID := strings.TrimSpace(req.GoalId)
+	if goalID == "" {
+		writeParamError(w, "goal_id", "is required")
+		return
+	}
+	var themeID *string
+	if req.ThemeId != nil {
+		trimmed := strings.TrimSpace(*req.ThemeId)
+		if trimmed != "" {
+			themeID = &trimmed
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), storeQueryTimeout)
+	defer cancel()
+	ticket, adoption, err := h.store.AdoptTicket(ctx, tenantID, ticketID, goalID, themeID, sessionActor(r))
+	if err != nil {
+		if errors.Is(err, store.ErrTicketNotFound) {
+			http.Error(w, "ticket not found", http.StatusNotFound)
+			return
+		}
+		if errors.Is(err, store.ErrInvalidTicket) {
+			writeParamError(w, "ticket", err.Error())
+			return
+		}
+		h.logger.Warn("tenant ticket adopt", "tenant", tenantID, "ticket", ticketID, "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, openapi.TenantTicketAdoptResponse{
+		Ticket:   ticketOpenAPI(ticket),
+		Adoption: ticketAdoptionOpenAPI(adoption),
+	})
+}
