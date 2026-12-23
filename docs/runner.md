@@ -2837,6 +2837,28 @@ runner executes the four stages declared in `workflows/triage.yaml`
    dispatches downstream `planning` through `POST /api/runs/{id}/dispatch`
    when actionable.
 
+### The planning workflow (`workflows/planning.yaml`, BOOP-572)
+
+When invoked under the `planning` profile (`BOOP_PROFILE=planning`,
+`BOOP_RUNNER_PROFILE=planning`, or `BOOP_WORKFLOW_NAME=planning`), the
+runner executes the four stages declared in `workflows/planning.yaml`
+(`apps/runner/src/lib/planning.ts`):
+
+1. `freeze-inputs` — reads the stored ticket (`BOOP-560`) and
+   repository context (`BOOP_REPO_REF`, `BOOP_REPO_SHA`) and freezes
+   both with deterministic SHA-256 digests.
+2. `theme-match` — selects only confirmed tenant themes for grouping
+   and separates any unconfirmed themes into `proposed_themes` for
+   tenant confirmation so an unconfirmed theme never becomes a group.
+3. `plan-items` — constructs structured plan items carrying a confirmed
+   `theme_id`, `ticket_id`, `title`, `branch`, `scope`,
+   `definition_of_done`, and `state`, refusing any item that names no
+   confirmed theme.
+4. `report-plan` — persists the plan durably to `POST /api/runs/{id}/plan`
+   via `postDevelopmentPlan` and dispatches downstream `coding-foreman`
+   through `POST /api/runs/{id}/dispatch` only when persistence
+   succeeded and confirmed items exist.
+
 ## Prompt construction (`buildBoopPrompt`)
 
 The runner uses the 35-sub-stage pipeline listed under

@@ -569,7 +569,7 @@ test("runner profile endpoints and run facets match the BOOP-548 contract", asyn
     const body = await res.json();
     assert.deepEqual(
       body.profiles.map((p) => p.name),
-      ["review", "review-autofix", "triage"],
+      ["review", "review-autofix", "triage", "planning"],
     );
     assert.equal(body.profiles[0].token_permissions.contents, "read");
     assert.equal(body.profiles[1].token_permissions.contents, "write");
@@ -577,6 +577,11 @@ test("runner profile endpoints and run facets match the BOOP-548 contract", asyn
     assert.equal(body.profiles[2].token_permissions.issues, "write");
     assert.equal(body.profiles[2].job_deadline_seconds, 600);
     assert.equal(body.profiles[2].resource_class, "light");
+    assert.equal(body.profiles[3].token_permissions.contents, "read");
+    assert.equal(body.profiles[3].token_permissions.metadata, "read");
+    assert.equal(body.profiles[3].token_permissions.issues, "read");
+    assert.equal(body.profiles[3].job_deadline_seconds, 900);
+    assert.equal(body.profiles[3].resource_class, "light");
     assert.ok(Array.isArray(body.profiles[0].enabled_tools));
   }
 
@@ -666,4 +671,21 @@ test("goals and initiatives routes enforce nesting, threshold bounds, and tenant
   const patchedBody = await patched.json();
   assert.equal(patchedBody.state, "met");
   assert.deepEqual(patchedBody.criteria, []);
+
+  // BOOP-572: durable goal plan endpoint returns plan, null, or 404 across tenants.
+  const ssoPlanRes = await fetch(`${base}/api/tenants/acme/goals/goal-sso/plan`);
+  assert.equal(ssoPlanRes.status, 200);
+  const ssoPlanBody = await ssoPlanRes.json();
+  assert.equal(ssoPlanBody.plan.id, "plan-sso-1");
+  assert.equal(ssoPlanBody.plan.theme_groups.length, 1);
+  assert.equal(ssoPlanBody.plan.theme_groups[0].theme_id, "theme-auth");
+
+  const unplannedRes = await fetch(`${base}/api/tenants/acme/goals/goal-explore/plan`);
+  assert.equal(unplannedRes.status, 200);
+  assert.deepEqual(await unplannedRes.json(), { plan: null });
+
+  assert.equal(
+    (await fetch(`${base}/api/tenants/other-workspace/goals/goal-sso/plan`)).status,
+    404,
+  );
 });

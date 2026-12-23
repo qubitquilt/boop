@@ -334,6 +334,41 @@ test("goals CRUD hits the right routes and sends criteria payloads", async () =>
   assert.equal(calls[3].body, JSON.stringify({ state: "active", criteria: [] }));
 });
 
+test("getTenantGoalPlan fetches /api/tenants/{id}/goals/{goalId}/plan and handles null or populated plans", async () => {
+  const { impl, calls } = fakeFetch((r) => {
+    if (r.url.includes("goal-empty")) {
+      return { status: 200, body: JSON.stringify({ plan: null }) };
+    }
+    return {
+      status: 200,
+      body: JSON.stringify({
+        plan: {
+          id: "plan-1",
+          goal_id: "goal/1",
+          run_id: "boop-planning-acme-boop-1111111111",
+          status: "ready",
+          input_ticket_digest: "deadbeef",
+          input_repo_ref: "main",
+          input_repo_sha: "01234567",
+          theme_groups: [],
+          items: [],
+          proposed_themes: [],
+          created_at: "2026-12-23T00:00:00Z",
+          updated_at: "2026-12-23T00:00:00Z",
+        },
+      }),
+    };
+  });
+  const client = new TenantApiClient("http://receiver", impl);
+  const empty = await client.getTenantGoalPlan("acme", "goal-empty");
+  assert.equal(empty.plan, null);
+  assert.equal(calls[0].url, "http://receiver/api/tenants/acme/goals/goal-empty/plan");
+
+  const populated = await client.getTenantGoalPlan("acme corp", "goal/1");
+  assert.equal(populated.plan?.id, "plan-1");
+  assert.equal(calls[1].url, "http://receiver/api/tenants/acme%20corp/goals/goal%2F1/plan");
+});
+
 // Keep the generated-schema reference honest: the shared
 // types compile against the wire shapes the screens read.
 type _Repo = components["schemas"]["TenantRepo"];
@@ -342,3 +377,4 @@ type _Ticket = components["schemas"]["Ticket"];
 type _TicketAdoption = components["schemas"]["TicketAdoption"];
 type _Initiative = components["schemas"]["Initiative"];
 type _Goal = components["schemas"]["Goal"];
+type _Plan = components["schemas"]["Plan"];

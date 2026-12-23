@@ -794,6 +794,9 @@ func main() {
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantGoalGet))))
 	mux.HandleFunc("PATCH /api/tenants/{id}/goals/{goalId}", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantGoalUpdate))))
+	// BOOP-572 (#1082): latest durable development plan for a goal.
+	mux.HandleFunc("GET /api/tenants/{id}/goals/{goalId}/plan", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantGoalPlanGet))))
 	// BOOP-41: repos + members management. Tenant-admin
 	// only; repos reuse the onboarding core, members guard
 	// the last admin in the store (409 on the block).
@@ -1043,6 +1046,9 @@ func main() {
 	// BOOP-571 (#1081): machine-readable triage verdict keyed by run_id.
 	mux.HandleFunc("POST /api/runs/{id}/triage-verdict", h.RecordTriageVerdict)
 	mux.HandleFunc("GET /api/runs/{id}/triage-verdict", enforceJSONAccept(h.GetTriageVerdict))
+	// BOOP-572 (#1082): durable development plan keyed by run_id.
+	mux.HandleFunc("POST /api/runs/{id}/plan", h.RecordPlan)
+	mux.HandleFunc("GET /api/runs/{id}/plan", enforceJSONAccept(h.GetPlan))
 	mux.HandleFunc("POST /api/runs/{id}/heartbeat", h.RecordHeartbeat)
 	// Per-lens telemetry (Phase 4's "lens is the row grain"
 	// rule). Batch replace — re-runs land on the same shape.

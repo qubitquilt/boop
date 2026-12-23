@@ -666,3 +666,35 @@ test("the triage workflow definition declares its profile, entry, goal, checkpoi
     ["issue-intake", "confirm-reproduction", "classify-issue", "triage-verdict"],
   );
 });
+
+test("the planning workflow definition declares its profile, theme criterion, checkpoints, and stages", () => {
+  const file = path.join(WORKFLOWS_DIR, "planning.yaml");
+  const doc = parseYaml(readFileSync(file, "utf8")) as {
+    workflow: string;
+    runner_profile: string;
+    entry: string;
+    deadline: string;
+    checkpoints: string[];
+    goal: {
+      deliverable: string;
+      criteria: Array<{ dimension: string; question: string }>;
+    };
+    stages: Array<{ id: string }>;
+  };
+  assert.deepEqual(validateDefinition(doc, "planning.yaml"), []);
+  assert.equal(doc.workflow, "planning");
+  assert.equal(doc.runner_profile, "planning");
+  assert.equal(doc.entry, "freeze-inputs");
+  assert.equal(doc.deadline, "15m");
+  assert.equal(doc.goal.deliverable, "development-plan");
+  assert.ok(doc.goal.criteria.length >= 2);
+  assert.ok(
+    doc.goal.criteria.some((c) => /every plan item.*theme/i.test(c.question)),
+    "expected a goal criterion requiring every plan item to name a theme",
+  );
+  assert.ok(doc.checkpoints.includes("frozen-inputs"));
+  assert.deepEqual(
+    doc.stages.map((s) => s.id),
+    ["freeze-inputs", "theme-match", "plan-items", "report-plan"],
+  );
+});

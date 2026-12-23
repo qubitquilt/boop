@@ -10,6 +10,7 @@ import {
   TENANT_TICKET_ADOPTIONS,
   goalsForTenant,
   initiativesForTenant,
+  planForGoal,
   ticketsForTenant,
 } from "../fixtures/tenant.mjs";
 
@@ -20,6 +21,7 @@ const TENANT_INITIATIVES = /^\/api\/tenants\/([^/]+)\/initiatives$/;
 const TENANT_INITIATIVE_DETAIL = /^\/api\/tenants\/([^/]+)\/initiatives\/([^/]+)$/;
 const TENANT_GOALS = /^\/api\/tenants\/([^/]+)\/goals$/;
 const TENANT_GOAL_DETAIL = /^\/api\/tenants\/([^/]+)\/goals\/([^/]+)$/;
+const TENANT_GOAL_PLAN = /^\/api\/tenants\/([^/]+)\/goals\/([^/]+)\/plan$/;
 
 const VALID_CRITERION_DIMENSIONS = new Set([
   "ticket-completion",
@@ -552,6 +554,22 @@ export const tenantHandlers = [
           updated_at: now,
         });
       });
+    },
+  },
+  {
+    // BOOP-572: get latest durable plan for a goal (plan: null when unplanned).
+    match: ({ pathname, req }) =>
+      req.method === "GET" && TENANT_GOAL_PLAN.test(pathname),
+    handle: ({ res, pathname }) => {
+      const match = TENANT_GOAL_PLAN.exec(pathname);
+      const tenantId = decodeURIComponent(match[1]);
+      const goalId = decodeURIComponent(match[2]);
+      const goal = goalsForTenant(tenantId).find((g) => g.id === goalId);
+      if (!goal) {
+        sendJSON(res, 404, { error: "goal not found" });
+        return;
+      }
+      sendJSON(res, 200, { plan: planForGoal(tenantId, goalId) });
     },
   },
   {

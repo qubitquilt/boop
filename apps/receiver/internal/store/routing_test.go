@@ -63,7 +63,7 @@ func TestRouting_UnknownProfileFailsClosedOnSaveAndLoad(t *testing.T) {
 	// 1. Saving an enabled row with an unknown profile is refused.
 	if _, err := s.UpsertRoutingRule(ctx, RoutingRule{
 		EventType:   "deployment",
-		ProfileName: ProfilePlanning,
+		ProfileName: ProfileCoding,
 		Enabled:     true,
 	}); !errors.Is(err, ErrUnknownProfile) {
 		t.Fatalf("upsert enabled unknown profile = %v, want ErrUnknownProfile", err)
@@ -84,7 +84,7 @@ func TestRouting_UnknownProfileFailsClosedOnSaveAndLoad(t *testing.T) {
 	// 3. Seeding an enabled rule with an unknown profile is refused.
 	if err := s.SeedRoutingRules(ctx, []RoutingRule{{
 		EventType:   "deployment",
-		ProfileName: ProfilePlanning,
+		ProfileName: ProfileCoding,
 		Enabled:     true,
 	}}); !errors.Is(err, ErrUnknownProfile) {
 		t.Fatalf("seed enabled unknown profile = %v, want ErrUnknownProfile", err)
@@ -93,13 +93,13 @@ func TestRouting_UnknownProfileFailsClosedOnSaveAndLoad(t *testing.T) {
 	// 4. Saving a disabled row for a not-yet-created profile succeeds.
 	saved, err := s.UpsertRoutingRule(ctx, RoutingRule{
 		EventType:   "deployment",
-		ProfileName: ProfilePlanning,
+		ProfileName: ProfileCoding,
 		Enabled:     false,
 	})
 	if err != nil {
 		t.Fatalf("upsert disabled future profile: %v", err)
 	}
-	if saved.Enabled || saved.ProfileName != ProfilePlanning {
+	if saved.Enabled || saved.ProfileName != ProfileCoding {
 		t.Fatalf("saved disabled rule = %+v", saved)
 	}
 
@@ -108,17 +108,17 @@ func TestRouting_UnknownProfileFailsClosedOnSaveAndLoad(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolve disabled rule: %v", err)
 	}
-	if got.Enabled || got.ProfileName != ProfilePlanning {
+	if got.Enabled || got.ProfileName != ProfileCoding {
 		t.Fatalf("resolved disabled rule = %+v", got)
 	}
 	if err := s.ValidateRoutingTable(ctx); err != nil {
 		t.Fatalf("validate table with disabled unknown profile: %v", err)
 	}
 
-	// 5. Enabling that row while planning still does not exist fails closed.
+	// 5. Enabling that row while coding still does not exist fails closed.
 	if _, err := s.UpsertRoutingRule(ctx, RoutingRule{
 		EventType:   "deployment",
-		ProfileName: ProfilePlanning,
+		ProfileName: ProfileCoding,
 		Enabled:     true,
 	}); !errors.Is(err, ErrUnknownProfile) {
 		t.Fatalf("enable unknown profile = %v, want ErrUnknownProfile", err)

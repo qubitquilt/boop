@@ -1163,6 +1163,45 @@ All eight endpoints require session auth and `member` role on the tenant
 | `GET`   | `/api/tenants/{id}/goals/{goalId}`             | Read one goal and its acceptance criteria                                  |
 | `PATCH` | `/api/tenants/{id}/goals/{goalId}`             | Update a goal's fields, tenant-controlled state, or acceptance criteria    |
 
+## Durable development plans (BOOP-572)
+
+Development plans and theme-grouped plan items live in `plans` and
+`plan_items` (migration v79). Both tables cascade on tenant deletion
+(`ON DELETE CASCADE`). Migration v79 also seeds the `planning` runner
+profile with `contents: read`, `metadata: read`, and `issues: read`
+(`repository_scope = "repo"`, `job_deadline_seconds = 900`,
+`resource_class = "light"`, `enabled_tools = ["workflow:dispatch"]`).
+The planning runner reads the ticket and the repository; it does not
+write code and cannot push.
+
+- `plans` stores one durable plan per `run_id` (unique constraint for
+  idempotent runner retries), carrying `goal_id`, closed `status`
+  (`ready`, `in_flight`, `completed`, `superseded`), frozen input
+  coordinates (`input_ticket_digest`, `input_repo_ref`,
+  `input_repo_sha`), and `proposed_themes_json` for unconfirmed themes
+  requiring tenant confirmation.
+- `plan_items` stores ordered items carrying `theme_id`, `ticket_id`,
+  `title`, `branch`, `pr_number`, `pr_url`, `scope`,
+  `definition_of_done`, and closed `state` (`planned`, `in_flight`,
+  `in_review`, `done`, `blocked`). Every plan item must name a theme
+  owned by the same tenant in `state = 'confirmed'`; missing or
+  unconfirmed (`proposed` or `archived`) themes are refused with `400`.
+- Recording a plan transitions a `draft` goal to `active` (preserving
+  `met` and `abandoned`) and advances referenced tickets from
+  `new`/`not_run`/`triaged` to `planned`.
+
+Runner plan endpoints require the per-Job `X-BOOP-Runner-Token` and
+restrict writes to runs under the `planning` or `coding-foreman`
+profile; tenant goal plan reads require session auth and `member` role
+(`plan: null` when the goal has no plan yet, `404` when the goal does
+not exist in the tenant):
+
+| Method | Path                                    | Purpose                                                                                 |
+| ------ | --------------------------------------- | --------------------------------------------------------------------------------------- |
+| `POST` | `/api/runs/{id}/plan`                   | Record or idempotently update (`run_id`) a durable plan with confirmed theme groups     |
+| `GET`  | `/api/runs/{id}/plan`                   | Retrieve the durable plan recorded for `run_id`                                         |
+| `GET`  | `/api/tenants/{id}/goals/{goalId}/plan` | Read the latest durable plan for a goal (`plan: null` when unplanned; `404` if missing) |
+
 ## Link graph (BOOP-561)
 
 Typed, tenant-scoped edges between tickets, pull requests, commits, and

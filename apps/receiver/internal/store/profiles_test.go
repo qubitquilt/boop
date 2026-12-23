@@ -18,8 +18,8 @@ func TestBOOP538_TheProfileSchemaCarriesTheTokenBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list profiles: %v", err)
 	}
-	if len(profiles) != 3 {
-		t.Fatalf("profiles = %d, want exactly 3: %+v", len(profiles), profiles)
+	if len(profiles) != 4 {
+		t.Fatalf("profiles = %d, want exactly 4: %+v", len(profiles), profiles)
 	}
 
 	byName := map[string]Profile{}
@@ -103,6 +103,34 @@ func TestBOOP538_TheProfileSchemaCarriesTheTokenBoundary(t *testing.T) {
 	}
 	if !triage.HasDispatchScope() {
 		t.Fatalf("triage profile expected workflow:dispatch scope, got enabled_tools=%v", triage.EnabledTools)
+	}
+
+	planning, ok := byName[ProfilePlanning]
+	if !ok {
+		t.Fatalf("no planning profile: %+v", profiles)
+	}
+	wantPlanning := map[string]string{
+		"contents": "read",
+		"metadata": "read",
+		"issues":   "read",
+	}
+	if fmt.Sprint(planning.TokenPermissions) != fmt.Sprint(wantPlanning) {
+		t.Fatalf("the planning permission set = %v, want exactly %v", planning.TokenPermissions, wantPlanning)
+	}
+	if planning.RepositoryScope != "repo" {
+		t.Fatalf("the planning profile repository scope = %q, want repo", planning.RepositoryScope)
+	}
+	if planning.Engine != EngineOpencode {
+		t.Fatalf("planning engine = %q, want %q", planning.Engine, EngineOpencode)
+	}
+	if planning.JobDeadlineSeconds != 900 {
+		t.Fatalf("planning job_deadline_seconds = %d, want 900", planning.JobDeadlineSeconds)
+	}
+	if planning.ResourceClass != ResourceClassLight {
+		t.Fatalf("planning resource_class = %q, want %q", planning.ResourceClass, ResourceClassLight)
+	}
+	if !planning.HasDispatchScope() {
+		t.Fatalf("planning profile expected workflow:dispatch scope, got enabled_tools=%v", planning.EnabledTools)
 	}
 
 	got, err := s.GetProfile(ctx, ProfileReview)

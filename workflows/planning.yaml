@@ -1,0 +1,89 @@
+# The Planning workflow definition (BOOP-572, #1082).
+#
+# Reads a stored ticket (BOOP-560) and the repository, freezes both as
+# inputs, resolves confirmed tenant themes (surfacing any unconfirmed
+# themes as proposals for tenant confirmation without grouping items under
+# them), builds structured plan items with a confirmed theme, branch,
+# scope, and definition of done, and reports the plan durably back to the
+# receiver.
+
+workflow: planning
+version: 1
+runner_profile: planning
+entry: freeze-inputs
+deadline: 15m
+
+goal:
+  deliverable: development-plan
+  threshold: 0.8
+  criteria:
+    - dimension: context-readiness
+      primitive: noul
+      threshold: 0.8
+      question: Did the planner freeze the stored ticket and repository inputs before planning?
+    - dimension: ticket-completion
+      primitive: noul
+      threshold: 0.8
+      question: Does every plan item name a confirmed theme, a clear scope, and a definition of done?
+    - dimension: change-clarity
+      primitive: noul
+      threshold: 0.8
+      question: Are plan items grouped only under confirmed themes with any unconfirmed themes separated as proposals for tenant confirmation?
+
+checkpoints:
+  - frozen-inputs
+  - theme-match
+  - plan-items
+
+dispatch:
+  - workflow: coding-foreman
+    profile: coding-foreman
+
+stages:
+  - id: freeze-inputs
+    mode: mechanical
+    deliverable: frozen-planning-inputs
+    retry:
+      attempts: 1
+      backoff: none
+    rewind_to: frozen-inputs
+    outcome:
+      - dimension: context-readiness
+        primitive: noul
+        question: Did freeze-inputs record SHA-256 digests for the stored ticket and repository reference?
+
+  - id: theme-match
+    deliverable: matched-themes
+    retry:
+      attempts: 3
+      backoff: exponential
+    rewind_to: frozen-inputs
+    outcome:
+      - dimension: context-readiness
+        primitive: noul
+        question: Did theme-match select only confirmed tenant themes for grouping and separate any unconfirmed theme proposals?
+
+  - id: plan-items
+    deliverable: structured-plan-items
+    retry:
+      attempts: 3
+      backoff: exponential
+    rewind_to: theme-match
+    outcome:
+      - dimension: ticket-completion
+        primitive: noul
+        question: Does every plan item name a confirmed theme, a ticket, a branch, a scope, and a definition of done?
+
+  - id: report-plan
+    mode: mechanical
+    deliverable: development-plan
+    retry:
+      attempts: 2
+      backoff: exponential
+    rewind_to: plan-items
+    dispatch:
+      workflow: coding-foreman
+    outcome:
+      - dimension: change-clarity
+        primitive: noul
+        question: Did report-plan refuse theme-less items and persist the development plan durably against the run?
