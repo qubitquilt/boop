@@ -494,6 +494,14 @@ type Handler struct {
 	// runner posts a terminal status (BOOP-527). Set through
 	// SetWorkflowNotifier, once, after attachOrchestrator succeeds.
 	workflowNotifier WorkflowNotifier
+	// workflowDispatcher enqueues durable workflows requested by an
+	// authenticated runner with dispatch scope (BOOP-570). Set through
+	// SetWorkflowDispatcher, once, after attachOrchestrator succeeds.
+	workflowDispatcher WorkflowDispatcher
+	// dispatchStoreOverride is the store seam for unit-testing
+	// DispatchWorkflow without a Postgres database (BOOP-570). nil falls
+	// back to h.store.
+	dispatchStoreOverride dispatchStore
 	// sessions mints the BOOP-23 / BOOP-24 session
 	// JWTs. Must be the same instance the auth package's
 	// handlers + middleware hold: the logout revocation
