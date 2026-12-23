@@ -16,9 +16,11 @@ export const CRITERION_THRESHOLD_BOUNDS = Object.freeze({
 
 /**
  * Plain-language summary of what a tenant may override in the routing table.
+ * Mirrors the store bounds in `apps/receiver/internal/store/routing.go` and
+ * the `RoutingBounds` schema description in `apps/api/openapi.yaml`.
  */
 export const TENANT_ROUTING_BOUNDS_SUMMARY =
-  "A tenant may disable a platform-enabled routing row; a tenant may not repoint a routing row at a different profile, enable a platform-disabled row, or add a stage.";
+  "A tenant may disable a platform-enabled routing row; a tenant may not repoint a routing row at a different profile, enable a platform-disabled row, override platform-owned events with no profile, add unknown event routes, or add a stage.";
 
 /**
  * Format the inclusive criterion threshold range (for example, "[0.5, 0.95]").
