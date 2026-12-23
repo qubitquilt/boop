@@ -45,7 +45,19 @@ const FILE_EXT_RE = new RegExp(
   "i",
 );
 // A path token: at least one slash, no spaces, no range/diff syntax.
-const BARE_PATH_RE = /(?<![\w./])[\w.@+-]+(?:\/[\w.@+-]+)+\.[A-Za-z0-9]+\b/g;
+// Each segment is parsed once as dot-separated pieces whose class
+// excludes the dot, so the extension dot is a piece separator and
+// no quantifier competes with the extension run for the same
+// characters. Backtracking over the pieces still picks the
+// rightmost viable extension dot, exactly as the segment-wide
+// class did.
+// One path segment, shared by the first segment and the slash loop
+// below so the piece class lives in exactly one place.
+const BARE_SEGMENT_SRC = String.raw`(?:[\w@+-]+|\.[\w@+-]*)(?:\.[\w@+-]*)*`;
+const BARE_PATH_RE = new RegExp(
+  String.raw`(?<![\w./])${BARE_SEGMENT_SRC}(?:\/${BARE_SEGMENT_SRC})+\.[A-Za-z0-9]+\b`,
+  "g",
+);
 const BACKTICK_RE = /`([^`\n]+)`/g;
 
 // BARE_PATH_AT applies BARE_PATH_RE at one position (sticky). The global
@@ -55,7 +67,11 @@ const BACKTICK_RE = /`([^`\n]+)`/g;
 // lookbehind accepts means every later position of that run fails too
 // (the token class is suffix-closed before the slash-delimited
 // repetitions), so the scan skips the run; a position the lookbehind
-// rejects costs one O(1) attempt.
+// rejects costs one O(1) attempt. The dot-piece form above matches
+// at exactly the same positions with the same extents as the
+// segment-wide class it replaced (backtracking over the pieces
+// tries extension dots right-to-left, segment by segment), so the
+// skip argument is unchanged.
 const BARE_PATH_AT = new RegExp(BARE_PATH_RE.source, "y");
 const BARE_TOKEN_CHAR = /[\w.@+-]/;
 const BARE_START_BLOCKER = /[\w./]/;

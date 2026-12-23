@@ -416,6 +416,15 @@ test("barePathMatches is exactly the global regex loop it replaced", () => {
     "a/b/c/d/e.f",
     "./a/b.ts",
     "a//b.ts",
+    "a/b.ts.",
+    "a/b.ts_",
+    "a/b.c/d",
+    "a/b.c/d.e",
+    "a/.ts",
+    "a/b..ts",
+    "a/b.ts@c/d.md_",
+    "/@a/a.a",
+    "a/b.t_s",
   ];
   for (const text of curated) {
     assert.deepEqual(
