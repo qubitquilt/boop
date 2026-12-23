@@ -90,6 +90,16 @@ const (
 	CLICallbackResponseRoleMember CLICallbackResponseRole = "member"
 )
 
+// Defines values for CriterionDimension.
+const (
+	ChangeClarity    CriterionDimension = "change-clarity"
+	CodeCorrectness  CriterionDimension = "code-correctness"
+	ContextReadiness CriterionDimension = "context-readiness"
+	FindingSeverity  CriterionDimension = "finding-severity"
+	ReviewCoverage   CriterionDimension = "review-coverage"
+	TicketCompletion CriterionDimension = "ticket-completion"
+)
+
 // Defines values for DimensionVerdictSource.
 const (
 	Deterministic DimensionVerdictSource = "deterministic"
@@ -103,6 +113,15 @@ const (
 	FeedbackRequestCategoryOther    FeedbackRequestCategory = "other"
 	FeedbackRequestCategoryOutdated FeedbackRequestCategory = "outdated"
 	FeedbackRequestCategoryWrong    FeedbackRequestCategory = "wrong"
+)
+
+// Defines values for GoalState.
+const (
+	GoalStateAbandoned GoalState = "abandoned"
+	GoalStateActive    GoalState = "active"
+	GoalStateBlocked   GoalState = "blocked"
+	GoalStateDraft     GoalState = "draft"
+	GoalStateMet       GoalState = "met"
 )
 
 // Defines values for MemberRoleRequestRole.
@@ -259,8 +278,8 @@ const (
 
 // Defines values for RunVerdictOutcome.
 const (
-	RunVerdictOutcomeMet    RunVerdictOutcome = "met"
-	RunVerdictOutcomeNotMet RunVerdictOutcome = "not_met"
+	Met    RunVerdictOutcome = "met"
+	NotMet RunVerdictOutcome = "not_met"
 )
 
 // Defines values for RunnerFindingKind.
@@ -1219,6 +1238,33 @@ type CLICallbackResponse struct {
 // CLICallbackResponseRole defines model for CLICallbackResponse.Role.
 type CLICallbackResponseRole string
 
+// CreateGoalRequest defines model for CreateGoalRequest.
+type CreateGoalRequest struct {
+	Criteria     *[]GoalCriterionInput `json:"criteria,omitempty"`
+	Deadline     *time.Time            `json:"deadline,omitempty"`
+	InitiativeId *string               `json:"initiative_id,omitempty"`
+
+	// State Closed tenant-controlled lifecycle state for a goal (BOOP-551). The
+	// console never sets met or abandoned on its own.
+	State *GoalState `json:"state,omitempty"`
+	Title string     `json:"title"`
+	Why   *string    `json:"why,omitempty"`
+}
+
+// CreateInitiativeRequest defines model for CreateInitiativeRequest.
+type CreateInitiativeRequest struct {
+	Description *string `json:"description,omitempty"`
+
+	// ParentId Optional top-level parent initiative id (one level of nesting max).
+	ParentId *string `json:"parent_id,omitempty"`
+	Title    string  `json:"title"`
+}
+
+// CriterionDimension Closed platform-fixed criterion evaluation dimension (BOOP-552,
+// BOOP-551). Mirrors apps/runner/src/lib/decisions/criteria.ts and
+// docs/design/styleguide.md §7.4.
+type CriterionDimension string
+
 // CriterionThreshold Platform-enforced criterion threshold bounds (BOOP-552, BOOP-563): inclusive range [0.5, 0.95], defaulting to 0.8 when omitted. The canonical calibration table lives in apps/runner/src/lib/decisions/policy.ts (CRITERION_THRESHOLD_FLOOR, CRITERION_THRESHOLD_CEILING, DEFAULT_CRITERION_THRESHOLD). Values that are non-finite or outside [0.5, 0.95] are rejected by the receiver store with store.ErrThresholdOutOfBounds naming the broken bound and range.
 type CriterionThreshold = float32
 
@@ -1297,6 +1343,71 @@ type FixPromptSummary struct {
 	// RunId The run that produced the summary.
 	RunId   string  `json:"run_id"`
 	Verdict *string `json:"verdict,omitempty"`
+}
+
+// Goal A tenant-authored goal with optional initiative, why statement,
+// deadline, tenant-controlled state, and zero or more acceptance
+// criteria (BOOP-551).
+type Goal struct {
+	CreatedAt    time.Time       `json:"created_at"`
+	Criteria     []GoalCriterion `json:"criteria"`
+	Deadline     *time.Time      `json:"deadline,omitempty"`
+	Id           string          `json:"id"`
+	InitiativeId *string         `json:"initiative_id,omitempty"`
+
+	// State Closed tenant-controlled lifecycle state for a goal (BOOP-551). The
+	// console never sets met or abandoned on its own.
+	State     GoalState `json:"state"`
+	Title     string    `json:"title"`
+	UpdatedAt time.Time `json:"updated_at"`
+	Why       string    `json:"why"`
+}
+
+// GoalCriterion One machine-checkable acceptance criterion attached to a goal
+// (BOOP-551). Each dimension appears at most once per goal.
+type GoalCriterion struct {
+	CreatedAt time.Time `json:"created_at"`
+
+	// Dimension Closed platform-fixed criterion evaluation dimension (BOOP-552,
+	// BOOP-551). Mirrors apps/runner/src/lib/decisions/criteria.ts and
+	// docs/design/styleguide.md §7.4.
+	Dimension CriterionDimension `json:"dimension"`
+	Id        string             `json:"id"`
+	Position  int                `json:"position"`
+	Question  string             `json:"question"`
+
+	// Threshold Platform-enforced criterion threshold bounds (BOOP-552, BOOP-563): inclusive range [0.5, 0.95], defaulting to 0.8 when omitted. The canonical calibration table lives in apps/runner/src/lib/decisions/policy.ts (CRITERION_THRESHOLD_FLOOR, CRITERION_THRESHOLD_CEILING, DEFAULT_CRITERION_THRESHOLD). Values that are non-finite or outside [0.5, 0.95] are rejected by the receiver store with store.ErrThresholdOutOfBounds naming the broken bound and range.
+	Threshold CriterionThreshold `json:"threshold"`
+	UpdatedAt time.Time          `json:"updated_at"`
+}
+
+// GoalCriterionInput defines model for GoalCriterionInput.
+type GoalCriterionInput struct {
+	// Dimension Closed platform-fixed criterion evaluation dimension (BOOP-552,
+	// BOOP-551). Mirrors apps/runner/src/lib/decisions/criteria.ts and
+	// docs/design/styleguide.md §7.4.
+	Dimension CriterionDimension `json:"dimension"`
+	Question  string             `json:"question"`
+
+	// Threshold Platform-enforced criterion threshold bounds (BOOP-552, BOOP-563): inclusive range [0.5, 0.95], defaulting to 0.8 when omitted. The canonical calibration table lives in apps/runner/src/lib/decisions/policy.ts (CRITERION_THRESHOLD_FLOOR, CRITERION_THRESHOLD_CEILING, DEFAULT_CRITERION_THRESHOLD). Values that are non-finite or outside [0.5, 0.95] are rejected by the receiver store with store.ErrThresholdOutOfBounds naming the broken bound and range.
+	Threshold *CriterionThreshold `json:"threshold,omitempty"`
+}
+
+// GoalState Closed tenant-controlled lifecycle state for a goal (BOOP-551). The
+// console never sets met or abandoned on its own.
+type GoalState string
+
+// Initiative A tenant-owned initiative that groups goals (BOOP-551). Supports at
+// most one level of nesting via optional parent_id.
+type Initiative struct {
+	CreatedAt   time.Time `json:"created_at"`
+	Description string    `json:"description"`
+	Id          string    `json:"id"`
+
+	// ParentId Optional top-level parent initiative id.
+	ParentId  *string   `json:"parent_id,omitempty"`
+	Title     string    `json:"title"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // KpiBlock defines model for KpiBlock.
@@ -2399,6 +2510,16 @@ type TenantFindingsResponse struct {
 	RunId    string          `json:"run_id"`
 }
 
+// TenantGoalsResponse defines model for TenantGoalsResponse.
+type TenantGoalsResponse struct {
+	Goals []Goal `json:"goals"`
+}
+
+// TenantInitiativesResponse defines model for TenantInitiativesResponse.
+type TenantInitiativesResponse struct {
+	Initiatives []Initiative `json:"initiatives"`
+}
+
 // TenantKpi defines model for TenantKpi.
 type TenantKpi struct {
 	ActiveMembers    int     `json:"active_members"`
@@ -3159,6 +3280,32 @@ type TriageVerdict struct {
 	TicketId     string        `json:"ticket_id"`
 }
 
+// UpdateGoalRequest defines model for UpdateGoalRequest.
+type UpdateGoalRequest struct {
+	// ClearDeadline When true, removes the goal's deadline.
+	ClearDeadline *bool                 `json:"clear_deadline,omitempty"`
+	Criteria      *[]GoalCriterionInput `json:"criteria,omitempty"`
+	Deadline      *time.Time            `json:"deadline,omitempty"`
+
+	// InitiativeId Initiative id; pass empty string to detach from any initiative.
+	InitiativeId *string `json:"initiative_id,omitempty"`
+
+	// State Closed tenant-controlled lifecycle state for a goal (BOOP-551). The
+	// console never sets met or abandoned on its own.
+	State *GoalState `json:"state,omitempty"`
+	Title *string    `json:"title,omitempty"`
+	Why   *string    `json:"why,omitempty"`
+}
+
+// UpdateInitiativeRequest defines model for UpdateInitiativeRequest.
+type UpdateInitiativeRequest struct {
+	Description *string `json:"description,omitempty"`
+
+	// ParentId Optional top-level parent initiative id; pass empty string to move to top level.
+	ParentId *string `json:"parent_id,omitempty"`
+	Title    *string `json:"title,omitempty"`
+}
+
 // WorkflowDispatchError defines model for WorkflowDispatchError.
 type WorkflowDispatchError struct {
 	// Code Machine-readable error code.
@@ -3620,6 +3767,18 @@ type RecordRunVerdictJSONRequestBody = RecordVerdictRequest
 
 // PatchTenantConfigFieldJSONRequestBody defines body for PatchTenantConfigField for application/json ContentType.
 type PatchTenantConfigFieldJSONRequestBody = FieldDocument
+
+// CreateTenantGoalJSONRequestBody defines body for CreateTenantGoal for application/json ContentType.
+type CreateTenantGoalJSONRequestBody = CreateGoalRequest
+
+// UpdateTenantGoalJSONRequestBody defines body for UpdateTenantGoal for application/json ContentType.
+type UpdateTenantGoalJSONRequestBody = UpdateGoalRequest
+
+// CreateTenantInitiativeJSONRequestBody defines body for CreateTenantInitiative for application/json ContentType.
+type CreateTenantInitiativeJSONRequestBody = CreateInitiativeRequest
+
+// UpdateTenantInitiativeJSONRequestBody defines body for UpdateTenantInitiative for application/json ContentType.
+type UpdateTenantInitiativeJSONRequestBody = UpdateInitiativeRequest
 
 // InviteTenantMemberJSONRequestBody defines body for InviteTenantMember for application/json ContentType.
 type InviteTenantMemberJSONRequestBody = MemberInviteRequest

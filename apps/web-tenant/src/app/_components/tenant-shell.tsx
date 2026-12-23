@@ -11,6 +11,7 @@ import {
   HomeIcon,
   ScrollTextIcon,
   SettingsIcon,
+  SparklesIcon,
 } from "@boop/ui";
 import type { MeTenantsResponse } from "@boop/api-client/tenant";
 import type { MouseEvent, ReactNode } from "react";
@@ -34,6 +35,7 @@ type NavLink = { key: string; label: string; href: string };
 // to see what Boop found on a PR; the runs feed is the operator view.
 const PRIMARY: NavLink[] = [
   { key: "home", label: "Overview", href: "/home" },
+  { key: "goals", label: "Goals", href: "/goals" },
   { key: "tickets", label: "Tickets", href: "/tickets" },
   { key: "prs", label: "Pull requests", href: "/prs" },
   { key: "runs", label: "Runs", href: "/runs" },
@@ -47,6 +49,8 @@ type Workspace = MeTenantsResponse["tenants"][number];
 
 function activeKeyFor(path: string): string {
   if (path.endsWith("/home") || path.endsWith("/home/")) return "home";
+  if (path.includes("/goals/")) return "goals";
+  if (path.endsWith("/goals") || path.endsWith("/goals/")) return "goals";
   if (path.includes("/tickets/")) return "tickets";
   if (path.endsWith("/tickets") || path.endsWith("/tickets/")) return "tickets";
   if (path.includes("/runs/")) return "runs";
@@ -70,6 +74,7 @@ function activeKeyFor(path: string): string {
 // follows.
 const NAV_ICONS: Record<string, typeof HomeIcon> = {
   home: HomeIcon,
+  goals: SparklesIcon,
   tickets: CircleDotIcon,
   prs: GitPullRequestIcon,
   runs: ActivityIcon,

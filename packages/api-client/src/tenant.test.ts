@@ -243,9 +243,102 @@ test("adoptTenantTicket posts goal_id and optional theme_id", async () => {
   );
 });
 
+test("initiatives CRUD hits the right routes and encodes ids", async () => {
+  const { impl, calls } = fakeFetch((r) => {
+    if (r.method === "GET" && r.url.endsWith("/initiatives")) {
+      return { status: 200, body: JSON.stringify({ initiatives: [] }) };
+    }
+    return {
+      status: r.method === "POST" ? 201 : 200,
+      body: JSON.stringify({
+        id: "init-1",
+        title: "Platform",
+        description: "Core work",
+        created_at: "2026-12-23T00:00:00Z",
+        updated_at: "2026-12-23T00:00:00Z",
+      }),
+    };
+  });
+  const client = new TenantApiClient("http://receiver", impl);
+  const listed = await client.listTenantInitiatives("acme corp");
+  assert.equal(listed.initiatives.length, 0);
+  assert.equal(calls[0].url, "http://receiver/api/tenants/acme%20corp/initiatives");
+
+  const created = await client.createTenantInitiative("acme", {
+    title: "Platform",
+    description: "Core work",
+  });
+  assert.equal(created.id, "init-1");
+  assert.equal(calls[1].method, "POST");
+
+  const fetched = await client.getTenantInitiative("acme", "init/1");
+  assert.equal(fetched.id, "init-1");
+  assert.equal(calls[2].url, "http://receiver/api/tenants/acme/initiatives/init%2F1");
+
+  const updated = await client.updateTenantInitiative("acme", "init-1", {
+    title: "Platform v2",
+    parent_id: "",
+  });
+  assert.equal(updated.id, "init-1");
+  assert.equal(calls[3].method, "PATCH");
+  assert.equal(calls[3].body, JSON.stringify({ title: "Platform v2", parent_id: "" }));
+});
+
+test("goals CRUD hits the right routes and sends criteria payloads", async () => {
+  const { impl, calls } = fakeFetch((r) => {
+    if (r.method === "GET" && r.url.endsWith("/goals")) {
+      return { status: 200, body: JSON.stringify({ goals: [] }) };
+    }
+    return {
+      status: r.method === "POST" ? 201 : 200,
+      body: JSON.stringify({
+        id: "goal-1",
+        title: "Support SSO",
+        why: "Enterprise sign-in",
+        state: "draft",
+        criteria: [],
+        created_at: "2026-12-23T00:00:00Z",
+        updated_at: "2026-12-23T00:00:00Z",
+      }),
+    };
+  });
+  const client = new TenantApiClient("http://receiver", impl);
+  const listed = await client.listTenantGoals("acme");
+  assert.equal(listed.goals.length, 0);
+
+  const created = await client.createTenantGoal("acme", {
+    title: "Support SSO",
+    why: "Enterprise sign-in",
+    criteria: [
+      {
+        dimension: "ticket-completion",
+        question: "Does it deliver what the ticket asked for?",
+        threshold: 0.8,
+      },
+    ],
+  });
+  assert.equal(created.id, "goal-1");
+  assert.equal(calls[1].method, "POST");
+  assert.equal(calls[1].url, "http://receiver/api/tenants/acme/goals");
+
+  const got = await client.getTenantGoal("acme", "goal/1");
+  assert.equal(got.id, "goal-1");
+  assert.equal(calls[2].url, "http://receiver/api/tenants/acme/goals/goal%2F1");
+
+  const patched = await client.updateTenantGoal("acme", "goal-1", {
+    state: "active",
+    criteria: [],
+  });
+  assert.equal(patched.id, "goal-1");
+  assert.equal(calls[3].method, "PATCH");
+  assert.equal(calls[3].body, JSON.stringify({ state: "active", criteria: [] }));
+});
+
 // Keep the generated-schema reference honest: the shared
 // types compile against the wire shapes the screens read.
 type _Repo = components["schemas"]["TenantRepo"];
 type _Kpi = components["schemas"]["TenantKpi"];
 type _Ticket = components["schemas"]["Ticket"];
 type _TicketAdoption = components["schemas"]["TicketAdoption"];
+type _Initiative = components["schemas"]["Initiative"];
+type _Goal = components["schemas"]["Goal"];

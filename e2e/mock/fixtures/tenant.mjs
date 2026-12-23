@@ -342,6 +342,84 @@ export function ticketsForTenant(tenantId) {
   return TENANT_TICKETS_BY_ID.get(tenantId) ?? [];
 }
 
+export const TENANT_INITIATIVES = [
+  {
+    id: "init-platform",
+    title: "Acme Platform",
+    description: "Core identity and workspace foundation",
+    created_at: "2026-12-18T09:00:00Z",
+    updated_at: "2026-12-18T09:00:00Z",
+  },
+  {
+    id: "init-auth",
+    parent_id: "init-platform",
+    title: "Authentication",
+    description: "SSO and session hardening",
+    created_at: "2026-12-19T10:00:00Z",
+    updated_at: "2026-12-19T10:00:00Z",
+  },
+];
+
+export const TENANT_GOALS = [
+  {
+    id: "goal-sso",
+    initiative_id: "init-auth",
+    title: "Support SSO login",
+    why: "Enterprise workspaces require SAML sign-in.",
+    deadline: "2027-03-01T23:59:59Z",
+    state: "active",
+    criteria: [
+      {
+        id: "crit-sso-1",
+        dimension: "ticket-completion",
+        question: "Does the change deliver what the ticket asked for?",
+        threshold: 0.8,
+        position: 0,
+        created_at: "2026-12-19T11:00:00Z",
+        updated_at: "2026-12-19T11:00:00Z",
+      },
+      {
+        id: "crit-sso-2",
+        dimension: "code-correctness",
+        question: "Is the change correct and safe to merge?",
+        threshold: 0.85,
+        position: 1,
+        created_at: "2026-12-19T11:00:00Z",
+        updated_at: "2026-12-19T11:00:00Z",
+      },
+    ],
+    created_at: "2026-12-19T11:00:00Z",
+    updated_at: "2026-12-20T09:15:00Z",
+  },
+  {
+    id: "goal-explore",
+    title: "Explore caching strategy",
+    why: "",
+    state: "draft",
+    criteria: [],
+    created_at: "2026-12-18T12:00:00Z",
+    updated_at: "2026-12-18T12:00:00Z",
+  },
+];
+
+const TENANT_INITIATIVES_BY_ID = new Map([
+  ["acme", TENANT_INITIATIVES],
+  ["other-workspace", []],
+]);
+
+const TENANT_GOALS_BY_ID = new Map([
+  ["acme", TENANT_GOALS],
+  ["other-workspace", []],
+]);
+
+export function initiativesForTenant(tenantId) {
+  return TENANT_INITIATIVES_BY_ID.get(tenantId) ?? [];
+}
+
+export function goalsForTenant(tenantId) {
+  return TENANT_GOALS_BY_ID.get(tenantId) ?? [];
+}
+
 /**
  * Function-valued ticket ledger fixture matching the receiver's filter and
  * keyset cursor pagination parameters (`adopted`, `state`, `source`,

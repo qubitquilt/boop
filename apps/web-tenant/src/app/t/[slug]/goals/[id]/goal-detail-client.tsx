@@ -1,0 +1,499 @@
+"use client";
+
+import { useState, type FormEvent } from "react";
+import Link from "next/link";
+import {
+  Alert,
+  AlertDescription,
+  Badge,
+  Button,
+  FormField,
+  PageContainer,
+  Surface,
+  SurfaceHeaderTitle,
+  Tabs,
+  formatConfidence,
+} from "@boop/ui";
+import {
+  BoopApiError,
+  type Goal,
+  type GoalState,
+  type Initiative,
+  type Ticket,
+} from "@boop/api-client/tenant";
+import { tenantApi } from "@/lib/client-api";
+import { tenantActionError } from "@/lib/action-error";
+import {
+  CRITERION_EDIT_HISTORY_COPY,
+  GOAL_STATES,
+  GOAL_STATE_CONTROL_COPY,
+  GOAL_STATE_DESCRIPTIONS,
+  GOAL_STATE_LABELS,
+  criterionDimensionLabel,
+  formatCriteriaProgress,
+  goalStateBadgeVariant,
+  validateCriterionDrafts,
+  type CriterionDraft,
+  type CriterionFieldErrors,
+} from "@/lib/goals";
+import {
+  ticketCoordinate,
+  ticketDisplayTitle,
+  ticketStateBadgeVariant,
+  ticketStateLabel,
+} from "@/lib/tickets";
+import { LocalTime } from "@/app/_components/local-time";
+import { CriteriaEditor } from "../criteria-editor";
+
+type DetailTab = "progress" | "plan" | "tickets" | "prs" | "knowledge";
+
+function criteriaToDrafts(goal: Goal): CriterionDraft[] {
+  return goal.criteria.map((c) => ({
+    dimension: c.dimension,
+    question: c.question,
+    thresholdText: String(c.threshold),
+  }));
+}
+
+export function GoalDetailClient({
+  slug,
+  initialGoal,
+  initiatives,
+  tickets,
+}: {
+  slug: string;
+  initialGoal: Goal;
+  initiatives: Initiative[];
+  tickets: Ticket[];
+}) {
+  const [goal, setGoal] = useState<Goal>(initialGoal);
+  const [activeTab, setActiveTab] = useState<DetailTab>("progress");
+  const [stateBusy, setStateBusy] = useState(false);
+  const [editingCriteria, setEditingCriteria] = useState(false);
+  const [drafts, setDrafts] = useState<CriterionDraft[]>(() =>
+    criteriaToDrafts(initialGoal),
+  );
+  const [criteriaBusy, setCriteriaBusy] = useState(false);
+  const [criteriaErrors, setCriteriaErrors] = useState<
+    Record<string, CriterionFieldErrors>
+  >({});
+  const [criteriaFormError, setCriteriaFormError] = useState<string | null>(
+    null,
+  );
+  const [notice, setNotice] = useState<{
+    kind: "ok" | "err";
+    text: string;
+  } | null>(null);
+
+  const goalsHref = `/t/${encodeURIComponent(slug)}/goals`;
+  const initiativesHref = `${goalsHref}?tab=initiatives`;
+  const ticketsHref = `/t/${encodeURIComponent(slug)}/tickets`;
+  const parentInitiative = goal.initiative_id
+    ? initiatives.find((i) => i.id === goal.initiative_id)
+    : undefined;
+
+  const totalCriteria = goal.criteria.length;
+  const progressLabel = formatCriteriaProgress(0, totalCriteria);
+
+  async function handleStateChange(nextState: GoalState) {
+    if (nextState === goal.state) return;
+    setStateBusy(true);
+    setNotice(null);
+    try {
+      const updated = await tenantApi().updateTenantGoal(slug, goal.id, {
+        state: nextState,
+      });
+      setGoal(updated);
+      setNotice({
+        kind: "ok",
+        text: `Goal state set to ${GOAL_STATE_LABELS[updated.state]}.`,
+      });
+    } catch (err) {
+      setNotice({
+        kind: "err",
+        text: tenantActionError(err, "update goal state"),
+      });
+    } finally {
+      setStateBusy(false);
+    }
+  }
+
+  async function handleSaveCriteria(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setCriteriaErrors({});
+    setCriteriaFormError(null);
+
+    const { criteria, errors, hasErrors } = validateCriterionDrafts(drafts);
+    if (hasErrors) {
+      setCriteriaErrors(errors);
+      setCriteriaFormError("Check the highlighted criteria fields and try again.");
+      return;
+    }
+
+    setCriteriaBusy(true);
+    try {
+      const updated = await tenantApi().updateTenantGoal(slug, goal.id, {
+        criteria,
+      });
+      setGoal(updated);
+      setDrafts(criteriaToDrafts(updated));
+      setEditingCriteria(false);
+      setNotice({
+        kind: "ok",
+        text: "Acceptance criteria saved. Already-recorded results stay untouched.",
+      });
+    } catch (err) {
+      const message = tenantActionError(err, "save acceptance criteria");
+      setCriteriaFormError(message);
+      if (err instanceof BoopApiError && err.param?.message && drafts[0]) {
+        setCriteriaErrors({
+          [drafts[0].dimension]: { threshold: err.param.message },
+        });
+      }
+    } finally {
+      setCriteriaBusy(false);
+    }
+  }
+
+  return (
+    <PageContainer gap="gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Link
+          href={goalsHref}
+          className="inline-flex min-h-7 items-center text-sm font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring"
+        >
+          Back to goals
+        </Link>
+      </div>
+
+      {notice ? (
+        <Alert
+          variant={notice.kind === "err" ? "destructive" : "default"}
+          role={notice.kind === "err" ? "alert" : "status"}
+        >
+          <AlertDescription>{notice.text}</AlertDescription>
+        </Alert>
+      ) : null}
+
+      <Surface>
+        <div className="flex min-w-0 flex-col gap-3">
+          {parentInitiative ? (
+            <div>
+              <Link
+                href={initiativesHref}
+                data-testid="goal-parent-initiative-link"
+                className="text-xs font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring"
+              >
+                Initiative: {parentInitiative.title}
+              </Link>
+            </div>
+          ) : null}
+
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 flex-1 basis-[240px]">
+              <h1 className="m-0 break-words text-[length:var(--boop-font-size-2xl)] font-[570] leading-tight tracking-[-0.025em] text-foreground">
+                {goal.title}
+              </h1>
+              {goal.why ? (
+                <p className="mt-1.5 mb-0 break-words text-sm text-muted-foreground">
+                  {goal.why}
+                </p>
+              ) : null}
+            </div>
+
+            <div className="w-full max-w-[220px]">
+              <FormField
+                id="goal-detail-state"
+                label="Goal state"
+                description={GOAL_STATE_DESCRIPTIONS[goal.state]}
+              >
+                <select
+                  value={goal.state}
+                  onChange={(e) =>
+                    void handleStateChange(e.target.value as GoalState)
+                  }
+                  disabled={stateBusy}
+                  className="flex h-9 w-full rounded-sm border border-input bg-muted px-2.5 text-sm text-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {GOAL_STATES.map((st) => (
+                    <option key={st} value={st}>
+                      {GOAL_STATE_LABELS[st]}
+                    </option>
+                  ))}
+                </select>
+              </FormField>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3 text-xs text-muted-foreground">
+            <div className="flex flex-wrap items-center gap-3">
+              <Badge variant={goalStateBadgeVariant(goal.state)}>
+                {GOAL_STATE_LABELS[goal.state]}
+              </Badge>
+              <span
+                data-testid="goal-detail-progress"
+                className="font-mono text-foreground"
+              >
+                {progressLabel}
+              </span>
+              {totalCriteria > 0 ? (
+                <div
+                  role="progressbar"
+                  aria-label="Goal criteria progress"
+                  aria-valuemin={0}
+                  aria-valuemax={totalCriteria}
+                  aria-valuenow={0}
+                  className="h-1.5 w-28 overflow-hidden rounded-sm bg-muted"
+                >
+                  <div className="h-full w-0 bg-primary" />
+                </div>
+              ) : null}
+              {goal.deadline ? (
+                <span>
+                  Deadline: <LocalTime iso={goal.deadline} />
+                </span>
+              ) : null}
+            </div>
+            <span>{GOAL_STATE_CONTROL_COPY}</span>
+          </div>
+        </div>
+      </Surface>
+
+      <div className="-mx-[var(--boop-gutter)] overflow-x-auto">
+        <Tabs
+          tabs={[
+            { key: "progress", label: "Progress", badge: totalCriteria },
+            { key: "plan", label: "Plan" },
+            { key: "tickets", label: "Tickets", badge: tickets.length },
+            { key: "prs", label: "Pull requests" },
+            { key: "knowledge", label: "Knowledge" },
+          ]}
+          activeKey={activeTab}
+          onChange={(key) => setActiveTab(key as DetailTab)}
+        />
+      </div>
+
+      {activeTab === "progress" ? (
+        <div
+          id="boop-tabpanel-progress"
+          role="tabpanel"
+          aria-labelledby="boop-tab-progress"
+          className="flex flex-col gap-4"
+        >
+          <Surface
+            header={
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <SurfaceHeaderTitle
+                  title="Acceptance criteria"
+                  subtitle={CRITERION_EDIT_HISTORY_COPY}
+                />
+                {!editingCriteria ? (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      setDrafts(criteriaToDrafts(goal));
+                      setCriteriaErrors({});
+                      setCriteriaFormError(null);
+                      setEditingCriteria(true);
+                    }}
+                  >
+                    Edit criteria
+                  </Button>
+                ) : null}
+              </div>
+            }
+          >
+            {editingCriteria ? (
+              <form
+                data-testid="edit-criteria-form"
+                className="flex flex-col gap-4"
+                onSubmit={(e) => void handleSaveCriteria(e)}
+                noValidate
+              >
+                {criteriaFormError ? (
+                  <Alert variant="destructive" role="alert">
+                    <AlertDescription>{criteriaFormError}</AlertDescription>
+                  </Alert>
+                ) : null}
+
+                <CriteriaEditor
+                  idPrefix="edit-goal"
+                  drafts={drafts}
+                  onChange={(next) => {
+                    setDrafts(next);
+                    setCriteriaErrors({});
+                  }}
+                  fieldErrors={criteriaErrors}
+                  disabled={criteriaBusy}
+                />
+
+                <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    disabled={criteriaBusy}
+                    aria-busy={criteriaBusy}
+                  >
+                    {criteriaBusy ? "Saving..." : "Save criteria"}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    disabled={criteriaBusy}
+                    onClick={() => {
+                      setDrafts(criteriaToDrafts(goal));
+                      setCriteriaErrors({});
+                      setCriteriaFormError(null);
+                      setEditingCriteria(false);
+                    }}
+                  >
+                    Cancel
+                  </Button>
+                </div>
+              </form>
+            ) : totalCriteria === 0 ? (
+              <div
+                data-testid="goal-detail-zero-criteria"
+                className="text-sm text-muted-foreground"
+              >
+                <p className="m-0 font-medium text-foreground">
+                  0 of 0 criteria
+                </p>
+                <p className="mt-1 mb-0 text-xs text-muted-foreground">
+                  This goal currently has no acceptance criteria. Edit criteria
+                  to add one of the platform dimensions.
+                </p>
+              </div>
+            ) : (
+              <ul className="m-0 flex list-none flex-col divide-y divide-border p-0">
+                {goal.criteria.map((c) => (
+                  <li
+                    key={c.id}
+                    data-testid={`goal-criterion-${c.dimension}`}
+                    className="flex min-w-0 flex-col gap-1 py-3 first:pt-0 last:pb-0"
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-medium text-foreground">
+                        {criterionDimensionLabel(c.dimension)}
+                      </span>
+                      <Badge variant="outline" className="font-mono text-xs">
+                        {c.dimension}
+                      </Badge>
+                      <Badge variant="outline">Not measured</Badge>
+                    </div>
+                    <p className="m-0 break-words text-sm text-muted-foreground">
+                      {c.question}
+                    </p>
+                    <p className="m-0 font-mono text-xs text-muted-foreground">
+                      Threshold: {formatConfidence(c.threshold)} ({c.threshold})
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Surface>
+        </div>
+      ) : null}
+
+      {activeTab === "plan" ? (
+        <div
+          id="boop-tabpanel-plan"
+          role="tabpanel"
+          aria-labelledby="boop-tab-plan"
+        >
+          <Surface header={<SurfaceHeaderTitle title="Plan" />}>
+            <p className="m-0 text-sm text-muted-foreground">
+              No plan yet. When the planning runner creates a durable plan for
+              this goal, its themes and work items will appear here.
+            </p>
+          </Surface>
+        </div>
+      ) : null}
+
+      {activeTab === "tickets" ? (
+        <div
+          id="boop-tabpanel-tickets"
+          role="tabpanel"
+          aria-labelledby="boop-tab-tickets"
+        >
+          <Surface
+            header={
+              <SurfaceHeaderTitle
+                title="Tickets"
+                subtitle="Tickets adopted onto this goal"
+              />
+            }
+          >
+            {tickets.length === 0 ? (
+              <div className="flex flex-col gap-2 text-sm text-muted-foreground">
+                <p className="m-0">No tickets adopted onto this goal yet.</p>
+                <div>
+                  <Link
+                    href={ticketsHref}
+                    className="font-medium text-primary hover:underline"
+                  >
+                    Browse tickets to adopt one
+                  </Link>
+                </div>
+              </div>
+            ) : (
+              <ul className="m-0 flex list-none flex-col divide-y divide-border p-0">
+                {tickets.map((ticket) => (
+                  <li
+                    key={ticket.id}
+                    className="flex flex-wrap items-center justify-between gap-2 py-3 first:pt-0 last:pb-0 text-sm"
+                  >
+                    <div className="min-w-0">
+                      <Link
+                        href={`${ticketsHref}/${encodeURIComponent(ticket.id)}`}
+                        className="font-medium text-foreground hover:text-primary hover:underline"
+                      >
+                        {ticketDisplayTitle(ticket)}
+                      </Link>
+                      <div className="font-mono text-xs text-muted-foreground">
+                        {ticketCoordinate(ticket)}
+                      </div>
+                    </div>
+                    <Badge variant={ticketStateBadgeVariant(ticket.state)}>
+                      {ticketStateLabel(ticket.state)}
+                    </Badge>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Surface>
+        </div>
+      ) : null}
+
+      {activeTab === "prs" ? (
+        <div
+          id="boop-tabpanel-prs"
+          role="tabpanel"
+          aria-labelledby="boop-tab-prs"
+        >
+          <Surface header={<SurfaceHeaderTitle title="Pull requests" />}>
+            <p className="m-0 text-sm text-muted-foreground">
+              No pull requests linked to this goal yet.
+            </p>
+          </Surface>
+        </div>
+      ) : null}
+
+      {activeTab === "knowledge" ? (
+        <div
+          id="boop-tabpanel-knowledge"
+          role="tabpanel"
+          aria-labelledby="boop-tab-knowledge"
+        >
+          <Surface header={<SurfaceHeaderTitle title="Knowledge" />}>
+            <p className="m-0 text-sm text-muted-foreground">
+              No knowledge entries linked to this goal yet.
+            </p>
+          </Surface>
+        </div>
+      ) : null}
+    </PageContainer>
+  );
+}

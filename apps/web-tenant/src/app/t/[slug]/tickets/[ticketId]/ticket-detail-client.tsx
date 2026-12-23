@@ -21,6 +21,7 @@ import {
   SurfaceHeaderTitle,
 } from "@boop/ui";
 import type {
+  Goal,
   Theme,
   Ticket,
   TicketAdoption,
@@ -42,6 +43,7 @@ import {
 import { LocalTime } from "@/app/_components/local-time";
 
 const NO_THEME_VALUE = "__none__";
+const NO_GOAL_VALUE = "__none__";
 
 export function TicketDetailClient({
   slug,
@@ -49,12 +51,16 @@ export function TicketDetailClient({
   initialAdoptions,
   themes,
   themesUnavailable,
+  goals = [],
+  goalsUnavailable = false,
 }: {
   slug: string;
   initialTicket: Ticket;
   initialAdoptions: TicketAdoption[];
   themes: Theme[];
   themesUnavailable: boolean;
+  goals?: Goal[];
+  goalsUnavailable?: boolean;
 }) {
   const [ticket, setTicket] = useState<Ticket>(initialTicket);
   const [adoptions, setAdoptions] =
@@ -69,6 +75,7 @@ export function TicketDetailClient({
   const [goalError, setGoalError] = useState<string | null>(null);
 
   const ticketsHref = `/t/${encodeURIComponent(slug)}/tickets`;
+  const goalsHref = `/t/${encodeURIComponent(slug)}/goals`;
   const title = ticketDisplayTitle(ticket);
   const coord = ticketCoordinate(ticket);
   const verdict = ticket.triage_verdict;
@@ -77,6 +84,16 @@ export function TicketDetailClient({
       ? verdict.reason
       : ticketStateReason(ticket.state);
   const externalUrl = safeTicketUrl(ticket.url);
+  const useGoalSelect = !goalsUnavailable && goals.length > 0;
+  const legacyGoalId =
+    initialTicket.goal_id && !goals.some((g) => g.id === initialTicket.goal_id)
+      ? initialTicket.goal_id
+      : null;
+  const knownGoalMatch =
+    goals.some((g) => g.id === goalId) || goalId === legacyGoalId;
+  const matchedGoal = ticket.goal_id
+    ? goals.find((g) => g.id === ticket.goal_id)
+    : undefined;
   const useThemeSelect = !themesUnavailable && themes.length > 0;
   const legacyThemeId =
     initialTicket.theme_id &&
@@ -176,9 +193,18 @@ export function TicketDetailClient({
               <dt className="text-xs text-muted-foreground">Goal</dt>
               <dd className="mt-0.5 break-all">
                 {ticket.goal_id ? (
-                  <span className="font-mono text-foreground">
-                    {ticket.goal_id}
-                  </span>
+                  matchedGoal ? (
+                    <Link
+                      href={`${goalsHref}/${encodeURIComponent(matchedGoal.id)}`}
+                      className="font-medium text-primary hover:underline"
+                    >
+                      {matchedGoal.title}
+                    </Link>
+                  ) : (
+                    <span className="font-mono text-foreground">
+                      {ticket.goal_id}
+                    </span>
+                  )
                 ) : (
                   <Badge variant="outline">Not adopted</Badge>
                 )}
@@ -321,20 +347,85 @@ export function TicketDetailClient({
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="flex min-w-0 flex-col gap-1.5">
-              <Label htmlFor="adopt-goal-id">Goal ID</Label>
-              <Input
-                id="adopt-goal-id"
-                value={goalId}
-                onChange={(e) => {
-                  setGoalId(e.target.value);
-                  if (goalError) setGoalError(null);
-                }}
-                placeholder="goal-id"
-                aria-invalid={goalError ? true : undefined}
-                aria-describedby={goalError ? "adopt-goal-error" : undefined}
-                disabled={busy}
-                required
-              />
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor="adopt-goal-id">
+                  {useGoalSelect ? "Goal" : "Goal ID"}
+                </Label>
+                <Link
+                  href={goalsHref}
+                  className="text-xs font-medium text-primary hover:underline"
+                >
+                  Create a goal
+                </Link>
+              </div>
+              {useGoalSelect ? (
+                <Select
+                  value={goalId && knownGoalMatch ? goalId : NO_GOAL_VALUE}
+                  onValueChange={(value) => {
+                    setGoalId(value === NO_GOAL_VALUE ? "" : value);
+                    if (goalError) setGoalError(null);
+                  }}
+                  disabled={busy}
+                >
+                  <SelectTrigger
+                    id="adopt-goal-id"
+                    aria-label="Goal"
+                    aria-invalid={goalError ? true : undefined}
+                    aria-describedby={goalError ? "adopt-goal-error" : undefined}
+                  >
+                    <SelectValue placeholder="Choose a goal" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      <SelectItem value={NO_GOAL_VALUE}>
+                        Choose a goal
+                      </SelectItem>
+                      {legacyGoalId ? (
+                        <SelectItem value={legacyGoalId}>
+                          {legacyGoalId}
+                        </SelectItem>
+                      ) : null}
+                      {goals.map((goal) => (
+                        <SelectItem key={goal.id} value={goal.id}>
+                          {goal.title}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+              ) : (
+                <>
+                  <Input
+                    id="adopt-goal-id"
+                    value={goalId}
+                    onChange={(e) => {
+                      setGoalId(e.target.value);
+                      if (goalError) setGoalError(null);
+                    }}
+                    placeholder="goal-id"
+                    aria-invalid={goalError ? true : undefined}
+                    aria-describedby={
+                      [
+                        goalError ? "adopt-goal-error" : undefined,
+                        goalsUnavailable ? "adopt-goal-hint" : undefined,
+                      ]
+                        .filter(Boolean)
+                        .join(" ") || undefined
+                    }
+                    disabled={busy}
+                    required
+                  />
+                  {goalsUnavailable ? (
+                    <p
+                      id="adopt-goal-hint"
+                      className="text-xs text-muted-foreground"
+                    >
+                      Goals could not be loaded. You can still enter a goal ID
+                      manually.
+                    </p>
+                  ) : null}
+                </>
+              )}
               {goalError ? (
                 <p
                   id="adopt-goal-error"
