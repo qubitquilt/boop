@@ -94,6 +94,15 @@ test("pathLineMatches is exactly the global regex loop it replaced", () => {
     "go:1 bash:2 sh:3",
     "x.ts:12x.ts:13",
     "a.ts:12`b.md:3`",
+    "`x`12",
+    "`x`: line12",
+    "`x`line12",
+    "`x` :line 12",
+    "`a.ts` :1",
+    "..ts:1",
+    ".ts:1",
+    "a.ts.foo:1",
+    "a.tsx:1",
   ];
   for (const line of curated) {
     assert.deepEqual(

@@ -793,8 +793,15 @@ export async function postInlineComments(
 // in the summary body. The line is post-diff. The regex
 // is conservative: backtick-wrapped, or bare, or in
 // markdown link form. Anything that doesn't match is left
-// alone — the summary's prose should be unaffected.
-const PATH_LINE_PATTERN = /(`[^`\n]+`[ \t]*:\d+|`[^`\n]+`[ \t]*:?line[ \t]*\d+|[a-zA-Z0-9_./-]+\.(?:ts|tsx|js|jsx|mjs|cjs|go|py|rs|java|rb|md|yaml|yml|json|toml|sql|sh|bash|zsh):\d+)/g;
+// alone — the summary's prose should be unaffected. The two
+// backtick forms share their `` `...` `` prefix, parsed once,
+// and their suffix branches start with disjoint characters (a
+// colon, after which digits or `line` follow, or `line`
+// itself). The bare form parses its run as dot-separated
+// pieces whose class excludes the dot, so the dot before the
+// extension list is a piece separator that no quantifier
+// competes for.
+const PATH_LINE_PATTERN = /(`[^`\n]+`[ \t]*(?::(?:\d+|line[ \t]*\d+)|line[ \t]*\d+)|(?:[a-zA-Z0-9_/-]+|\.[a-zA-Z0-9_/-]*)(?:\.[a-zA-Z0-9_/-]*)*\.(?:ts|tsx|js|jsx|mjs|cjs|go|py|rs|java|rb|md|yaml|yml|json|toml|sql|sh|bash|zsh):\d+)/g;
 
 // PATH_LINE_AT is PATH_LINE_PATTERN applied at one position (sticky).
 // The global form retried the pattern from every position of a long
@@ -802,7 +809,11 @@ const PATH_LINE_PATTERN = /(`[^`\n]+`[ \t]*:\d+|`[^`\n]+`[ \t]*:?line[ \t]*\d+|[
 // token implies every later position of it fails too (`/` is not a
 // token character, so the bare-path alternative's repetitions are
 // delimited, and within one run its language is suffix-closed), so the
-// scan skips the rest of the token instead of retrying it.
+// scan skips the rest of the token instead of retrying it. The
+// dot-piece form above matches at exactly the same positions with
+// the same extents as the run-wide class it replaced (the bare
+// alternative's extension dot is still the run's last dot before
+// the colon), so the skip argument is unchanged.
 const PATH_LINE_AT = new RegExp(PATH_LINE_PATTERN.source, "y");
 const PATH_TOKEN_CHAR = /[a-zA-Z0-9_./-]/;
 
