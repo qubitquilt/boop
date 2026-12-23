@@ -23,7 +23,8 @@ consoles (`@boop/web-admin`, `@boop/web-tenant`, `@boop/web-site`).
 
 The registry components are stock shadcn, restyled only through the
 token layer. The domain primitives are BoopPr's own — the sortable
-table with its CSV export, the run and PR status badges, the stage
+table with its CSV export, the run, PR status, and runner profile
+badges (`ProfileBadge`, `data-testid="profile-badge"`), the stage
 timeline, the cost table — and they are built on the registry.
 
 **A domain primitive keeps its name, its props, and its `data-testid`

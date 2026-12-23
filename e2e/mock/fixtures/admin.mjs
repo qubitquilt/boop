@@ -14,6 +14,7 @@ export function adminRunsFixture() {
       owner: "qubitquilt",
       repo: "boop",
       pr_number: 357,
+      facet: "review",
       commit_sha: "27a1e98ecbdef568d6d5d5bfc7224ead213e86d3",
       base_ref: "main",
       review_number: 27,
@@ -51,6 +52,7 @@ export function adminRunsFixture() {
       owner: "higharc",
       repo: "product",
       pr_number: 23929,
+      facet: "review-autofix",
       commit_sha: "10ffe7f411000000000000000000000000000000",
       base_ref: "main",
       review_number: 1,
@@ -340,6 +342,38 @@ export const ADMIN_PERSONAS = {
   ],
 };
 
+// BOOP-548 (#1058): platform runner profile registry.
+export const ADMIN_PROFILES = {
+  profiles: [
+    {
+      name: "review",
+      engine: "opencode",
+      token_permissions: {
+        contents: "read",
+        issues: "write",
+        pull_requests: "write",
+      },
+      repository_scope: "repo",
+      enabled_tools: [],
+      job_deadline_seconds: 0,
+      resource_class: "standard",
+    },
+    {
+      name: "review-autofix",
+      engine: "opencode",
+      token_permissions: {
+        contents: "write",
+        issues: "write",
+        pull_requests: "write",
+      },
+      repository_scope: "repo",
+      enabled_tools: [],
+      job_deadline_seconds: 0,
+      resource_class: "standard",
+    },
+  ],
+};
+
 /**
  * BOOP-103: the retrospective admin surface. The response carries the
  * two guard fields for real (sampled_runs_by_stratum and
@@ -416,6 +450,7 @@ export function adminQueueFixture() {
   const base = {
     owner: "qubitquilt",
     repo: "boop",
+    facet: "review",
     review_number: 1,
     installation_id: 1,
     tenant_id: "acme",
@@ -509,6 +544,7 @@ export const ADMIN_RUN_STAGED = {
   owner: "qubitquilt",
   repo: "boop",
   pr_number: 357,
+  facet: "review",
   commit_sha: "27a1e98ecbdef568d6d5d5bfc7224ead213e86d3",
   base_ref: "main",
   review_number: 27,
@@ -649,6 +685,7 @@ export const ADMIN_RUN_LEGACY = {
   owner: "higharc",
   repo: "product",
   pr_number: 23929,
+  facet: "review-autofix",
   commit_sha: "10ffe7f411000000000000000000000000000000",
   base_ref: "main",
   review_number: 1,

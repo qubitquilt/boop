@@ -19,6 +19,7 @@ export const ADMIN_PAGE_META: Record<string, PageMeta> = {
   "/audit": { eyebrow: "Platform", title: "Audit log" },
   "/billing": { eyebrow: "Platform", title: "Billing" },
   "/settings": { eyebrow: "Settings", title: "Settings" },
+  "/settings/profiles": { eyebrow: "Settings", title: "Runner profiles" },
   "/settings/admins": { eyebrow: "Settings", title: "Admins" },
   "/settings/feature-flags": { eyebrow: "Settings", title: "Feature flags" },
   "/settings/secret-rotation": { eyebrow: "Settings", title: "Secret rotation" },

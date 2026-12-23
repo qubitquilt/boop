@@ -194,6 +194,38 @@ export const TENANT_PERSONAS = {
   ],
 };
 
+// BOOP-548 (#1058): runner profiles available to this workspace (read-only).
+export const TENANT_PROFILES = {
+  profiles: [
+    {
+      name: "review",
+      engine: "opencode",
+      token_permissions: {
+        contents: "read",
+        issues: "write",
+        pull_requests: "write",
+      },
+      repository_scope: "repo",
+      enabled_tools: [],
+      job_deadline_seconds: 0,
+      resource_class: "standard",
+    },
+    {
+      name: "review-autofix",
+      engine: "opencode",
+      token_permissions: {
+        contents: "write",
+        issues: "write",
+        pull_requests: "write",
+      },
+      repository_scope: "repo",
+      enabled_tools: [],
+      job_deadline_seconds: 0,
+      resource_class: "standard",
+    },
+  ],
+};
+
 export const TENANT_INVOICES = { invoices: [] };
 
 export const TENANT_THEMES = {
@@ -373,12 +405,13 @@ export function tenantAuditFixture(searchParams) {
  * RunStatus enum here (succeeded, not "completed"); the UI maps it to
  * the word "Completed".
  */
-function tenantRunRow(status, { reason } = {}) {
+function tenantRunRow(status, { reason, facet = "review" } = {}) {
   return {
     id: "run-99",
     owner: "qubitquilt",
     repo: "boop",
     pr_number: 357,
+    facet,
     commit_sha: "27a1e98ecbdef568d6d5d5bfc7224ead213e86d3",
     review_number: 27,
     status,

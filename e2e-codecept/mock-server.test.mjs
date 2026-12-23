@@ -47,11 +47,14 @@ test("every surface's read routes stay addressable", () => {
     "/api/tenants/acme/config",
     "/api/tenants/other-workspace",
     "/api/tenants/acme/runs/run-99",
+    "/api/tenants/acme/profiles",
+    "/api/tenants/other-workspace/profiles",
     "/api/tenants/acme/prs/qubitquilt/boop/357",
     "/api/tenants/acme/tickets",
     "/api/tenants/other-workspace/tickets",
     "/api/tenants/acme/themes",
     "/api/admin/tenants/acme",
+    "/api/admin/profiles",
     "/api/admin/metrics",
     "/api/admin/metrics/by-tenant",
     "/api/admin/retrospectives",
@@ -549,4 +552,30 @@ test("ticket detail and adopt handlers enforce method, lookup, and validation", 
   assert.equal(adoptedBody.ticket.goal_id, "goal-billing");
   assert.equal(adoptedBody.ticket.theme_id, "theme-billing");
   assert.equal(adoptedBody.adoption.adopted_by, "user:4242");
+});
+
+test("runner profile endpoints and run facets match the BOOP-548 contract", async () => {
+  for (const path of [
+    "/api/admin/profiles",
+    "/api/tenants/acme/profiles",
+    "/api/tenants/other-workspace/profiles",
+  ]) {
+    const res = await fetch(`${base}${path}`);
+    assert.equal(res.status, 200, `${path} did not return 200`);
+    const body = await res.json();
+    assert.deepEqual(
+      body.profiles.map((p) => p.name),
+      ["review", "review-autofix"],
+    );
+    assert.equal(body.profiles[0].token_permissions.contents, "read");
+    assert.equal(body.profiles[1].token_permissions.contents, "write");
+    assert.ok(Array.isArray(body.profiles[0].enabled_tools));
+  }
+
+  const adminRuns = await (await fetch(`${base}/api/admin/runs`)).json();
+  assert.equal(adminRuns.runs[0].facet, "review");
+  assert.equal(adminRuns.runs[1].facet, "review-autofix");
+
+  const tenantRun = await (await fetch(`${base}/api/tenants/acme/runs/run-99`)).json();
+  assert.equal(tenantRun.facet, "review");
 });

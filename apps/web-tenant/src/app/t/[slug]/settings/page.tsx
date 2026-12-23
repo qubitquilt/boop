@@ -32,7 +32,7 @@ const groups = [
       {
         href: "runner",
         title: "Runner",
-        detail: "Set the runner image and resource limits.",
+        detail: "View available runner profiles and set the runner image and resource limits.",
       },
       {
         href: "setup",

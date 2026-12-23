@@ -1,6 +1,6 @@
 "use client";
 
-import { DataTable, RunStatusBadge } from "@boop/ui";
+import { DataTable, ProfileBadge, RunStatusBadge, profileDisplayName } from "@boop/ui";
 import { fmtDuration } from "@boop/ui/lib/duration";
 import type { AdminRunsResponse } from "@boop/api-client/admin";
 import { useRouter } from "next/navigation";
@@ -91,6 +91,12 @@ export function RunsTable({ runs, selectedId = null, onSelect }: RunsTableProps)
               {r.owner}/{r.repo}#{r.pr_number}
             </a>
           ),
+        },
+        {
+          key: "profile",
+          header: "Profile",
+          value: (r) => profileDisplayName(r.facet ?? "review"),
+          render: (r) => <ProfileBadge profile={r.facet ?? "review"} />,
         },
         {
           key: "status",

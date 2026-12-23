@@ -12,6 +12,7 @@ import {
   Input,
   Label,
   PageContainer,
+  ProfileBadge,
   RunStatusBadge,
   TENANT_RUN_STATUS_FILTER_OPTIONS,
   type TenantRunStatusFilterValue,
@@ -320,6 +321,11 @@ export function RunsView({
                     </>
                   );
                 },
+              },
+              {
+                key: "profile",
+                header: "Profile",
+                render: (run) => <ProfileBadge profile={run.facet ?? "review"} />,
               },
               {
                 key: "status",

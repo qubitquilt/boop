@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 
-import { BoopMascot, RunStatusBadge, Surface } from "@boop/ui";
+import { BoopMascot, ProfileBadge, RunStatusBadge, Surface } from "@boop/ui";
 import { fmtDuration } from "@boop/ui/lib/duration";
 import type { AdminRunsResponse } from "@boop/api-client/admin";
 import { runExecutionStart, runStartTime } from "../../lib/run-time";
@@ -130,6 +130,9 @@ export function RunInspector({ run }: RunInspectorProps) {
         <div className="mt-4">
           <Row label="Status">
             <RunStatusBadge status={run.status} />
+          </Row>
+          <Row label="Profile">
+            <ProfileBadge profile={run.facet ?? "review"} />
           </Row>
           <Row label="Model">{telemetry?.model ?? "—"}</Row>
           <Row label="Tokens (in / out)">

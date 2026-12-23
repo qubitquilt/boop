@@ -68,6 +68,40 @@ test("listSkills decodes the catalog", async () => {
   assert.equal(got.skills[0].id, "magic-values");
 });
 
+test("listTenantProfiles hits /api/tenants/{id}/profiles and encodes slug", async () => {
+  const { impl, calls } = fakeFetch(() => ({
+    status: 200,
+    body: JSON.stringify({
+      profiles: [
+        {
+          name: "review",
+          engine: "opencode",
+          token_permissions: { contents: "read", issues: "write", pull_requests: "write" },
+          repository_scope: "repo",
+          enabled_tools: [],
+          job_deadline_seconds: 0,
+          resource_class: "standard",
+        },
+        {
+          name: "review-autofix",
+          engine: "opencode",
+          token_permissions: { contents: "write", issues: "write", pull_requests: "write" },
+          repository_scope: "repo",
+          enabled_tools: [],
+          job_deadline_seconds: 0,
+          resource_class: "standard",
+        },
+      ],
+    }),
+  }));
+  const client = new TenantApiClient("http://receiver", impl);
+  const got = await client.listTenantProfiles("acme corp");
+  assert.equal(calls[0].method, "GET");
+  assert.equal(calls[0].url, "http://receiver/api/tenants/acme%20corp/profiles");
+  assert.equal(got.profiles.length, 2);
+  assert.equal(got.profiles[1].name, "review-autofix");
+});
+
 test("secrets round trip: GET stamps, PUT encrypts", async () => {
   const { impl, calls } = fakeFetch((r) =>
     r.method === "PUT"

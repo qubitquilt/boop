@@ -8,15 +8,18 @@ import {
   type RunnerResourcesDoc,
 } from "@/lib/config-schemas";
 import { BoopApiError, tenantApi } from "@/lib/client-api";
+import type { RunnerProfile } from "@boop/api-client/tenant";
 import {
   Alert,
   AlertDescription,
   Button,
   Input,
   PageContainer,
+  ProfileBadge,
   Skeleton,
   Surface,
   SurfaceHeaderTitle,
+  describeProfilePermissions,
 } from "@boop/ui";
 import { decodeUrlSegment } from "@boop/ui/lib/url";
 
@@ -50,6 +53,33 @@ export default function RunnerSettingsPage(props: {
     "loading",
   );
   const [saving, setSaving] = useState<"image" | "resources" | null>(null);
+  const [profiles, setProfiles] = useState<RunnerProfile[]>([]);
+  const [profilesState, setProfilesState] = useState<
+    "loading" | "ready" | "failed"
+  >("loading");
+  const [profilesError, setProfilesError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      try {
+        const res = await tenantApi().listTenantProfiles(slug);
+        if (!alive) return;
+        setProfiles(res.profiles ?? []);
+        setProfilesState("ready");
+      } catch {
+        if (alive) {
+          setProfilesError(
+            "We could not load the runner profiles available to this workspace. Reload the page to try again.",
+          );
+          setProfilesState("failed");
+        }
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [slug]);
 
   useEffect(() => {
     let alive = true;
@@ -173,6 +203,88 @@ export default function RunnerSettingsPage(props: {
 
   return (
     <PageContainer gap="gap-4" maxWidth={920}>
+      <Surface
+        data-testid="tenant-runners-profiles"
+        header={
+          <SurfaceHeaderTitle
+            title="Runners"
+            subtitle="Available runner profiles for this workspace (read-only)"
+          />
+        }
+      >
+        <div className="flex flex-col gap-4">
+          <p className="m-0 max-w-3xl text-sm text-muted-foreground">
+            Runner profiles are platform configuration and are read-only here.
+            Each job receives a narrowed GitHub token scoped to the permissions
+            listed below.
+          </p>
+          {profilesError ? (
+            <Alert variant="destructive" data-testid="tenant-profiles-error">
+              <AlertDescription>{profilesError}</AlertDescription>
+            </Alert>
+          ) : null}
+          {profilesState === "loading" ? (
+            <Skeleton className="h-32 w-full" />
+          ) : null}
+          {profilesState === "ready" && profiles.length === 0 ? (
+            <p className="m-0 text-sm text-muted-foreground">
+              No runner profiles are available for this workspace.
+            </p>
+          ) : null}
+          {profilesState === "ready" && profiles.length > 0 ? (
+            <div className="flex flex-col divide-y divide-border">
+              {profiles.map((profile) => {
+                const perms = describeProfilePermissions(
+                  profile.token_permissions,
+                  profile.repository_scope,
+                );
+                return (
+                  <div
+                    key={profile.name}
+                    data-testid={`tenant-profile-${profile.name}`}
+                    className="flex flex-col gap-3 py-4 first:pt-0 last:pb-0"
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <ProfileBadge profile={profile.name} />
+                    </div>
+                    <dl className="m-0 grid grid-cols-1 gap-3 text-sm sm:grid-cols-3">
+                      <div className="min-w-0">
+                        <dt className="text-xs font-medium text-muted-foreground">
+                          May read
+                        </dt>
+                        <dd className="mt-1 m-0 text-foreground">
+                          {perms.reads.length > 0
+                            ? perms.reads.join("; ")
+                            : "None"}
+                        </dd>
+                      </div>
+                      <div className="min-w-0">
+                        <dt className="text-xs font-medium text-muted-foreground">
+                          May write
+                        </dt>
+                        <dd className="mt-1 m-0 text-foreground">
+                          {perms.writes.length > 0
+                            ? perms.writes.join("; ")
+                            : "Nothing (read-only)"}
+                        </dd>
+                      </div>
+                      <div className="min-w-0">
+                        <dt className="text-xs font-medium text-muted-foreground">
+                          Push access
+                        </dt>
+                        <dd className="mt-1 m-0 text-foreground">
+                          {perms.pushSummary}
+                        </dd>
+                      </div>
+                    </dl>
+                  </div>
+                );
+              })}
+            </div>
+          ) : null}
+        </div>
+      </Surface>
+
       {loadError ? (
         <Alert variant="destructive">
           <AlertDescription className="flex flex-wrap items-center gap-2">

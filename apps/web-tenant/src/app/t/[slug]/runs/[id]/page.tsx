@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import {
   PageContainer,
+  ProfileBadge,
   RunStatusBadge,
   Surface,
   SurfaceHeaderTitle,
@@ -88,6 +89,7 @@ export default async function RunDetailPage(props: {
         actions={
           <>
             <RunStatusBadge status={run.status} audience="tenant" />
+            <ProfileBadge profile={run.facet ?? "review"} />
             <PromptAgentDialog slug={slug} source={{ kind: "run", runID }} />
             <Link
               href={`/t/${encodeURIComponent(slug)}/prs/${encodeURIComponent(run.owner)}/${encodeURIComponent(run.repo)}/${run.pr_number}`}

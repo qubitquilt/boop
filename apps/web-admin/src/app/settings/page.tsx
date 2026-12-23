@@ -11,6 +11,7 @@ export const metadata = { title: "Settings" };
 // dependency) is a forward reference.
 
 const links = [
+  { href: "/settings/profiles", title: "Runner profiles", detail: "Inspect runner profiles, engines, token permissions, and limits." },
   { href: "/settings/admins", title: "Admins", detail: "Manage the platform_admins rows." },
   { href: "/settings/feature-flags", title: "Feature flags", detail: "Per-tenant toggles; the next Job picks them up." },
   { href: "/settings/secret-rotation", title: "Secret rotation", detail: "Fingerprints + rotation status." },

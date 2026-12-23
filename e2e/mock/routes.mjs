@@ -18,6 +18,7 @@ import {
   ADMIN_METRICS_KPIS,
   ADMIN_MODEL_MIX,
   ADMIN_PERSONAS,
+  ADMIN_PROFILES,
   ADMIN_RETRO_THEMES,
   ADMIN_RUN_LEGACY,
   ADMIN_RUN_STAGED,
@@ -45,6 +46,7 @@ import {
   TENANT_KPIS,
   TENANT_MEMBERS,
   TENANT_PERSONAS,
+  TENANT_PROFILES,
   TENANT_PR_357,
   TENANT_REPOS,
   TENANT_RUNS,
@@ -125,6 +127,7 @@ export const ROUTES = new Map([
   ["/api/tenants/acme/members", TENANT_MEMBERS],
   ["/api/tenants/acme/secrets", TENANT_SECRETS],
   ["/api/tenants/acme/personas", TENANT_PERSONAS],
+  ["/api/tenants/acme/profiles", TENANT_PROFILES],
   ["/api/tenants/acme/invoices", TENANT_INVOICES],
   ["/api/tenants/acme/themes", TENANT_THEMES],
   ["/api/tenants/acme/tickets", (query) => tenantTicketsFixture(query, "acme")],
@@ -142,6 +145,7 @@ export const ROUTES = new Map([
   ["/api/tenants/other-workspace/kpis", TENANT_KPIS],
   ["/api/tenants/other-workspace/runs", TENANT_RUNS],
   ["/api/tenants/other-workspace/prs", tenantPrsFixture],
+  ["/api/tenants/other-workspace/profiles", TENANT_PROFILES],
   ["/api/tenants/other-workspace/tickets", (query) => tenantTicketsFixture(query, "other-workspace")],
 
   // --- Admin: tenants ----------------------------------------------
@@ -189,6 +193,8 @@ export const ROUTES = new Map([
   ["/api/admin/settings/secret-rotation", ADMIN_SECRET_ROTATION],
   // BOOP-44 / BOOP-48: the persona preview picker.
   ["/api/admin/personas", ADMIN_PERSONAS],
+  // BOOP-548 (#1058): platform runner profile registry.
+  ["/api/admin/profiles", ADMIN_PROFILES],
 
   // --- Admin: retrospectives and runs -------------------------------
   // BOOP-103: carries both guard fields (sampled_runs_by_stratum and

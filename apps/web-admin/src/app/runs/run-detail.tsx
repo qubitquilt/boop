@@ -2,6 +2,7 @@
 
 import {
   CostTable,
+  ProfileBadge,
   RunLifecycleStrip,
   RunStatusBadge,
   LiveStageTimeline,
@@ -126,6 +127,7 @@ export function RunHeader({
       <div className="flex flex-col gap-4">
         <div className="flex flex-wrap items-center gap-6 text-sm">
           <RunStatusBadge status={run.status} />
+          <ProfileBadge profile={run.facet ?? "review"} />
           {run.tenant_id ? (
             navLink(router, `/tenants/${run.tenant_id}`, `tenant: ${run.tenant_id}`)
           ) : (
