@@ -148,6 +148,7 @@ test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, prior
     REVIEW_SUB_STAGES.map((s) => s.id),
     [
       "checkpoint",
+      "context-gathering",
       "scope",
       "select",
       "repo-context",

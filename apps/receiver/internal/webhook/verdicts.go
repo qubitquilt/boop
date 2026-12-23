@@ -50,9 +50,9 @@ func (h *Handler) RecordRunVerdict(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad json", http.StatusBadRequest)
 		return
 	}
-	attempt := body.Attempt
-	if attempt == 0 {
-		attempt = 1
+	if body.Attempt < 1 {
+		http.Error(w, "attempt must be a positive integer", http.StatusBadRequest)
+		return
 	}
 	if body.Outcome != store.VerdictOutcomeMet && body.Outcome != store.VerdictOutcomeNotMet {
 		http.Error(w, "outcome must be met or not_met", http.StatusBadRequest)
@@ -64,7 +64,7 @@ func (h *Handler) RecordRunVerdict(w http.ResponseWriter, r *http.Request) {
 	}
 	v := store.RunVerdict{
 		RunID:             id,
-		Attempt:           attempt,
+		Attempt:           body.Attempt,
 		Outcome:           body.Outcome,
 		TicketCompletion:  body.TicketCompletion,
 		CodeCorrectness:   body.CodeCorrectness,
@@ -73,18 +73,24 @@ func (h *Handler) RecordRunVerdict(w http.ResponseWriter, r *http.Request) {
 		LinkedIssueDigest: body.LinkedIssueDigest,
 	}
 	if err := h.store.UpsertRunVerdict(r.Context(), v); err != nil {
-		if errors.Is(err, store.ErrUnknownRun) {
+		switch {
+		case errors.Is(err, store.ErrUnknownRun):
 			h.logger.Info("record verdict: run not yet persisted", "run", id)
 			w.WriteHeader(http.StatusAccepted)
 			return
+		case errors.Is(err, store.ErrInvalidRunVerdict):
+			h.logger.Warn("record verdict: invalid payload", "run", id, "attempt", body.Attempt, "err", err)
+			http.Error(w, "invalid verdict", http.StatusBadRequest)
+			return
+		default:
+			h.logger.Warn("record verdict", "run", id, "attempt", body.Attempt, "err", err)
+			http.Error(w, "store error", http.StatusInternalServerError)
+			return
 		}
-		h.logger.Warn("record verdict", "run", id, "attempt", attempt, "err", err)
-		http.Error(w, "invalid verdict", http.StatusBadRequest)
-		return
 	}
-	stored, err := h.store.GetRunVerdict(r.Context(), id, attempt)
+	stored, err := h.store.GetRunVerdict(r.Context(), id, body.Attempt)
 	if err != nil {
-		h.logger.Warn("read back verdict", "run", id, "attempt", attempt, "err", err)
+		h.logger.Warn("read back verdict", "run", id, "attempt", body.Attempt, "err", err)
 		http.Error(w, "store error", http.StatusInternalServerError)
 		return
 	}

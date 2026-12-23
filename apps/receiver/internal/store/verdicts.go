@@ -32,8 +32,34 @@ const (
 	VerdictSourceJev           = "jev"
 )
 
+// Criterion threshold bounds and default mirrored from the runner's
+// canonical calibration table (`apps/runner/src/lib/decisions/policy.ts`:
+// CRITERION_THRESHOLD_FLOOR, CRITERION_THRESHOLD_CEILING,
+// DEFAULT_CRITERION_THRESHOLD, BOOP-552). Keep in step with that file;
+// calibration changes originate there.
+const (
+	verdictThresholdFloor   = 0.5
+	verdictThresholdCeiling = 0.95
+	verdictThresholdDefault = 0.8
+)
+
+// runVerdictSelectColumns is the shared 17-column projection read by
+// scanRunVerdict across GetRunVerdict, GetLatestRunVerdict, and
+// ListRunVerdicts (matching runSelectColumns in runs.go).
+const runVerdictSelectColumns = `run_id, attempt, outcome,
+	ticket_completion_met, ticket_completion_score, ticket_completion_threshold,
+	ticket_completion_source, ticket_completion_reason,
+	code_correctness_met, code_correctness_score, code_correctness_threshold,
+	code_correctness_source, code_correctness_reason,
+	missing_json, linked_issue_ref, linked_issue_digest, recorded_at`
+
 // ErrUnknownRunVerdict is returned when no verdict row matches the query.
 var ErrUnknownRunVerdict = errors.New("store: unknown run verdict")
+
+// ErrInvalidRunVerdict is returned when a RunVerdict fails input validation.
+// Callers use errors.Is(err, store.ErrInvalidRunVerdict) to distinguish client
+// payload faults (HTTP 400) from transient database errors (HTTP 500).
+var ErrInvalidRunVerdict = errors.New("store: invalid run verdict")
 
 // DimensionVerdict is one component of a two-dimension PR review verdict.
 type DimensionVerdict struct {
@@ -59,33 +85,33 @@ type RunVerdict struct {
 
 func validateVerdictSource(src string) error {
 	if src != VerdictSourceDeterministic && src != VerdictSourceJev {
-		return fmt.Errorf("store: invalid verdict source %q", src)
+		return fmt.Errorf("%w: invalid verdict source %q", ErrInvalidRunVerdict, src)
 	}
 	return nil
 }
 
 func validateDimensionVerdict(name string, d DimensionVerdict) error {
 	if math.IsNaN(d.Score) || math.IsInf(d.Score, 0) || d.Score < 0 || d.Score > 1 {
-		return fmt.Errorf("store: %s score must be in [0, 1]", name)
+		return fmt.Errorf("%w: %s score must be in [0, 1]", ErrInvalidRunVerdict, name)
 	}
-	if math.IsNaN(d.Threshold) || math.IsInf(d.Threshold, 0) || d.Threshold < 0.5 || d.Threshold > 0.95 {
-		return fmt.Errorf("store: %s threshold must be in [0.5, 0.95]", name)
+	if math.IsNaN(d.Threshold) || math.IsInf(d.Threshold, 0) || d.Threshold < verdictThresholdFloor || d.Threshold > verdictThresholdCeiling {
+		return fmt.Errorf("%w: %s threshold must be in [%.1f, %.2f]", ErrInvalidRunVerdict, name, verdictThresholdFloor, verdictThresholdCeiling)
 	}
 	if err := validateVerdictSource(d.Source); err != nil {
-		return fmt.Errorf("store: %s: %w", name, err)
+		return fmt.Errorf("%s: %w", name, err)
 	}
 	return nil
 }
 
 func validateRunVerdict(v RunVerdict) error {
 	if v.RunID == "" {
-		return errors.New("store: UpsertRunVerdict: empty run_id")
+		return fmt.Errorf("%w: empty run_id", ErrInvalidRunVerdict)
 	}
 	if v.Attempt < 1 {
-		return errors.New("store: UpsertRunVerdict: attempt must be positive")
+		return fmt.Errorf("%w: attempt must be positive", ErrInvalidRunVerdict)
 	}
 	if v.Outcome != VerdictOutcomeMet && v.Outcome != VerdictOutcomeNotMet {
-		return fmt.Errorf("store: UpsertRunVerdict: invalid outcome %q", v.Outcome)
+		return fmt.Errorf("%w: invalid outcome %q", ErrInvalidRunVerdict, v.Outcome)
 	}
 	if err := validateDimensionVerdict("ticket_completion", v.TicketCompletion); err != nil {
 		return err
@@ -94,13 +120,14 @@ func validateRunVerdict(v RunVerdict) error {
 		return err
 	}
 	if v.LinkedIssueDigest != "" && !isSHA256Hex(v.LinkedIssueDigest) {
-		return errors.New("store: UpsertRunVerdict: linked_issue_digest must be 64 lowercase hex characters")
+		return fmt.Errorf("%w: linked_issue_digest must be 64 lowercase hex characters", ErrInvalidRunVerdict)
 	}
 	return nil
 }
 
 // UpsertRunVerdict persists or updates the verdict for (run_id, attempt).
-// Returns ErrUnknownRun when the referenced run does not exist yet.
+// Returns ErrUnknownRun when the referenced run does not exist yet, and
+// wraps ErrInvalidRunVerdict when the payload fails validation.
 func (s *Store) UpsertRunVerdict(ctx context.Context, v RunVerdict) error {
 	if v.TicketCompletion.Source == "" {
 		v.TicketCompletion.Source = VerdictSourceDeterministic
@@ -109,10 +136,10 @@ func (s *Store) UpsertRunVerdict(ctx context.Context, v RunVerdict) error {
 		v.CodeCorrectness.Source = VerdictSourceDeterministic
 	}
 	if v.TicketCompletion.Threshold == 0 {
-		v.TicketCompletion.Threshold = 0.8
+		v.TicketCompletion.Threshold = verdictThresholdDefault
 	}
 	if v.CodeCorrectness.Threshold == 0 {
-		v.CodeCorrectness.Threshold = 0.8
+		v.CodeCorrectness.Threshold = verdictThresholdDefault
 	}
 	if err := validateRunVerdict(v); err != nil {
 		return err
@@ -178,16 +205,10 @@ func (s *Store) GetRunVerdict(ctx context.Context, runID string, attempt int) (R
 	if runID == "" || attempt < 1 {
 		return RunVerdict{}, ErrUnknownRunVerdict
 	}
-	row, err := scanRunVerdict(s.db.QueryRowContext(ctx, `
-		SELECT run_id, attempt, outcome,
-			ticket_completion_met, ticket_completion_score, ticket_completion_threshold,
-			ticket_completion_source, ticket_completion_reason,
-			code_correctness_met, code_correctness_score, code_correctness_threshold,
-			code_correctness_source, code_correctness_reason,
-			missing_json, linked_issue_ref, linked_issue_digest, recorded_at
-		FROM run_verdicts
-		WHERE run_id = $1 AND attempt = $2
-	`, runID, attempt))
+	row, err := scanRunVerdict(s.db.QueryRowContext(ctx,
+		`SELECT `+runVerdictSelectColumns+` FROM run_verdicts WHERE run_id = $1 AND attempt = $2`,
+		runID, attempt,
+	))
 	if errors.Is(err, sql.ErrNoRows) {
 		return RunVerdict{}, ErrUnknownRunVerdict
 	}
@@ -203,18 +224,10 @@ func (s *Store) GetLatestRunVerdict(ctx context.Context, runID string) (RunVerdi
 	if runID == "" {
 		return RunVerdict{}, ErrUnknownRunVerdict
 	}
-	row, err := scanRunVerdict(s.db.QueryRowContext(ctx, `
-		SELECT run_id, attempt, outcome,
-			ticket_completion_met, ticket_completion_score, ticket_completion_threshold,
-			ticket_completion_source, ticket_completion_reason,
-			code_correctness_met, code_correctness_score, code_correctness_threshold,
-			code_correctness_source, code_correctness_reason,
-			missing_json, linked_issue_ref, linked_issue_digest, recorded_at
-		FROM run_verdicts
-		WHERE run_id = $1
-		ORDER BY attempt DESC
-		LIMIT 1
-	`, runID))
+	row, err := scanRunVerdict(s.db.QueryRowContext(ctx,
+		`SELECT `+runVerdictSelectColumns+` FROM run_verdicts WHERE run_id = $1 ORDER BY attempt DESC LIMIT 1`,
+		runID,
+	))
 	if errors.Is(err, sql.ErrNoRows) {
 		return RunVerdict{}, ErrUnknownRunVerdict
 	}
@@ -226,17 +239,10 @@ func (s *Store) GetLatestRunVerdict(ctx context.Context, runID string) (RunVerdi
 
 // ListRunVerdicts returns every recorded verdict for a run, oldest attempt first.
 func (s *Store) ListRunVerdicts(ctx context.Context, runID string) ([]RunVerdict, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT run_id, attempt, outcome,
-			ticket_completion_met, ticket_completion_score, ticket_completion_threshold,
-			ticket_completion_source, ticket_completion_reason,
-			code_correctness_met, code_correctness_score, code_correctness_threshold,
-			code_correctness_source, code_correctness_reason,
-			missing_json, linked_issue_ref, linked_issue_digest, recorded_at
-		FROM run_verdicts
-		WHERE run_id = $1
-		ORDER BY attempt ASC
-	`, runID)
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT `+runVerdictSelectColumns+` FROM run_verdicts WHERE run_id = $1 ORDER BY attempt ASC`,
+		runID,
+	)
 	if err != nil {
 		return nil, fmt.Errorf("store: list run verdicts: %w", err)
 	}
