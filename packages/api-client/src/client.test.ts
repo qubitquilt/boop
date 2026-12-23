@@ -10,6 +10,7 @@ import { test } from "bun:test";
 import assert from "node:assert/strict";
 
 import { BoopApiClient, BoopApiError, type Me } from "./client.ts";
+import { listAdminProfiles } from "./admin.ts";
 
 type Recorded = { url: string; method: string; headers: Record<string, string>; body?: string };
 
@@ -100,4 +101,30 @@ test("admin override PATCH posts the {doc, override_reason} envelope", async () 
   assert.equal(calls[0].url, "http://receiver/api/admin/tenants/acme/config/persona");
   const sent = JSON.parse(calls[0].body || "{}");
   assert.deepEqual(sent, { doc: { voice: "x" }, override_reason: "TICKET-1" });
+});
+
+test("listAdminProfiles hits /api/admin/profiles and decodes profiles", async () => {
+  const { impl, calls } = fakeFetch(() => ({
+    status: 200,
+    body: JSON.stringify({
+      profiles: [
+        {
+          name: "review",
+          engine: "opencode",
+          token_permissions: { contents: "read", issues: "write", pull_requests: "write" },
+          repository_scope: "repo",
+          enabled_tools: [],
+          job_deadline_seconds: 0,
+          resource_class: "standard",
+        },
+      ],
+    }),
+  }));
+  const client = new BoopApiClient("http://receiver", impl);
+  const res = await listAdminProfiles(client);
+  assert.equal(calls[0].method, "GET");
+  assert.equal(calls[0].url, "http://receiver/api/admin/profiles");
+  assert.equal(res.profiles.length, 1);
+  assert.equal(res.profiles[0].name, "review");
+  assert.equal(res.profiles[0].engine, "opencode");
 });

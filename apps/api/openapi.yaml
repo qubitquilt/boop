@@ -1532,6 +1532,23 @@ paths:
                     enum: [solo, power_solo, team, enterprise]
         "403": { $ref: "#/components/responses/Forbidden" }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/profiles:
+    get:
+      tags: [tenant]
+      operationId: listTenantProfiles
+      summary: Runner profiles available to this workspace (BOOP-548; member, read-only).
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+      responses:
+        "200":
+          description: Runner profiles ordered by name.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProfilesResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
   /api/tenants/{id}/reports/{dimension}:
     get:
       tags: [tenant]
@@ -2303,6 +2320,21 @@ paths:
                   personas:
                     type: array
                     items: { $ref: "#/components/schemas/Persona" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/admin/profiles:
+    get:
+      tags: [admin]
+      operationId: listAdminProfiles
+      summary: All platform runner profiles (BOOP-548; platform-admin, read-only).
+      security: [{ boopSession: [] }]
+      responses:
+        "200":
+          description: Runner profiles ordered by name.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProfilesResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
   /api/admin/personas/{id}:
@@ -3471,6 +3503,7 @@ components:
         pr_number: { type: integer, description: "Absent (0 on the wire) when the run has no pull request." }
         anchor_type: { $ref: "#/components/schemas/AnchorType" }
         anchor_ref: { type: string, description: "The subject's reference: the PR number for a pr anchor." }
+        facet: { type: string, description: "Runner profile name (facet) that executed this run. Defaults to \"review\" when absent." }
         commit_sha: { type: string }
         review_number: { type: integer }
         reason: { type: string }
@@ -4740,6 +4773,7 @@ components:
         pr_number: { type: integer, description: "Absent (0 on the wire) when the run has no pull request." }
         anchor_type: { $ref: "#/components/schemas/AnchorType" }
         anchor_ref: { type: string, description: "The subject's reference: the PR number for a pr anchor." }
+        facet: { type: string, description: "Runner profile name (facet) that executed this run. Defaults to \"review\" when absent." }
         commit_sha: { type: string }
         base_ref: { type: string }
         review_number: { type: integer }
@@ -4802,6 +4836,7 @@ components:
         pr_number: { type: integer, description: "Absent (0 on the wire) when the run has no pull request." }
         anchor_type: { $ref: "#/components/schemas/AnchorType" }
         anchor_ref: { type: string, description: "The subject's reference: the PR number for a pr anchor." }
+        facet: { type: string, description: "Runner profile name (facet) that executed this run. Defaults to \"review\" when absent." }
         commit_sha: { type: string }
         base_ref: { type: string }
         review_number: { type: integer }
@@ -4847,6 +4882,7 @@ components:
         pr_number: { type: integer, description: "Absent (0 on the wire) when the run has no pull request." }
         anchor_type: { $ref: "#/components/schemas/AnchorType" }
         anchor_ref: { type: string, description: "The subject's reference: the PR number for a pr anchor." }
+        facet: { type: string, description: "Runner profile name (facet) that executed this run. Defaults to \"review\" when absent." }
         commit_sha: { type: string }
         base_ref: { type: string }
         review_number: { type: integer }
@@ -5739,6 +5775,46 @@ components:
         field:
           type: string
           description: Offending request field name when applicable.
+    RunnerProfile:
+      type: object
+      required: [name, engine, token_permissions, repository_scope, enabled_tools, job_deadline_seconds, resource_class]
+      description: |
+        One platform runner profile (BOOP-538, BOOP-565, BOOP-548).
+        Profiles are platform configuration that define token scope,
+        execution engine, enabled tools, deadline, and resource class.
+      properties:
+        name:
+          type: string
+          description: Stable profile name (also the run facet).
+        engine:
+          type: string
+          description: Execution engine hosted by the runner (e.g. opencode).
+        token_permissions:
+          type: object
+          additionalProperties:
+            type: string
+            enum: [read, write]
+          description: Narrowed GitHub installation token permissions granted to the Job.
+        repository_scope:
+          type: string
+          description: Repository scope for the installation token (e.g. repo or full).
+        enabled_tools:
+          type: array
+          items: { type: string }
+          description: Explicitly enabled tools and capabilities; empty means default runner tools.
+        job_deadline_seconds:
+          type: integer
+          description: Job active deadline override in seconds; 0 means receiver default.
+        resource_class:
+          type: string
+          description: Resource envelope name resolved by the receiver (e.g. standard).
+    ProfilesResponse:
+      type: object
+      required: [profiles]
+      properties:
+        profiles:
+          type: array
+          items: { $ref: "#/components/schemas/RunnerProfile" }
   responses:
     Unauthorized:
       description: Missing or invalid session.

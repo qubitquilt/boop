@@ -4,6 +4,7 @@ export * from "./kpi-card";
 export * from "./budget-usage";
 export * from "./hydration-signal";
 export * from "./run-status-badge";
+export * from "./profile-badge";
 export * from "./pr-status-badge";
 export * from "./tenant-status-badge";
 export * from "./cost-table";

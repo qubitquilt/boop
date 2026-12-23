@@ -181,11 +181,13 @@ func (h *Handler) ListRuns(w http.ResponseWriter, r *http.Request) {
 }
 
 // RunResponse is the wire shape of one run. It deliberately
-// shadows the store's non-pointer StartedAt: a queued run has no
-// start, and a zero time.Time would serialize as year 0001. The
-// shadow field is omitted until the run actually starts.
+// shadows the store's non-pointer StartedAt and json:"-" Facet: a
+// queued run has no start (so a zero time.Time is omitted until the
+// run starts), and an empty legacy facet defaults to "review"
+// (BOOP-548).
 type RunResponse struct {
 	store.Run
+	Facet     string     `json:"facet"`
 	StartedAt *time.Time `json:"started_at,omitempty"`
 }
 
@@ -197,7 +199,11 @@ func optionalTime(t time.Time) *time.Time {
 }
 
 func newRunResponse(run store.Run) RunResponse {
-	return RunResponse{Run: run, StartedAt: optionalTime(run.StartedAt)}
+	return RunResponse{
+		Run:       run,
+		Facet:     store.FacetOrDefault(run.Facet),
+		StartedAt: optionalTime(run.StartedAt),
+	}
 }
 
 // RunWithTelemetry pairs a Run with its Telemetry, if any. The

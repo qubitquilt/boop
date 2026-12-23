@@ -101,6 +101,8 @@ export type PlatformAuditResponse = components["schemas"]["PlatformAuditResponse
 export type BillingResponse = components["schemas"]["BillingResponse"];
 export type AdminRunsResponse = components["schemas"]["AdminRunsResponse"];
 export type AdminRunWithDiagnostics = components["schemas"]["AdminRunWithDiagnostics"];
+export type RunnerProfile = components["schemas"]["RunnerProfile"];
+export type ProfilesResponse = components["schemas"]["ProfilesResponse"];
 
 // BOOP-132: the cross-tenant runs read surface.
 export async function adminRunsList(api: AdminApi, query = ""): Promise<AdminRunsResponse> {
@@ -151,6 +153,11 @@ export async function adminCancelRun(api: AdminApi, id: string, reason: string):
 
 export async function listAdminTenants(api: AdminApi, query = ""): Promise<AdminTenantListResponse> {
   return api.adminTenants(query);
+}
+
+// BOOP-548 (#1058): platform runner profile registry (read-only).
+export async function listAdminProfiles(api: AdminApi): Promise<ProfilesResponse> {
+  return api.adminProfiles();
 }
 
 export async function getAdminTenantConfig(api: AdminApi, id: string): Promise<TenantConfig> {

@@ -221,6 +221,11 @@ export class BoopApiClient {
     return (await this.get("/api/admin/personas")) as operations["listPersonas"]["responses"][200]["content"]["application/json"];
   }
 
+  // BOOP-548 (#1058): platform runner profile registry (read-only).
+  async adminProfiles(): Promise<components["schemas"]["ProfilesResponse"]> {
+    return (await this.get("/api/admin/profiles")) as components["schemas"]["ProfilesResponse"];
+  }
+
   async adminPersonaPreview(
     id: string,
     body: { walkthrough: string; diff_summary: string; addendum?: unknown },

@@ -696,6 +696,9 @@ func main() {
 	// the tenant's plan).
 	mux.HandleFunc("GET /api/tenants/{id}/personas", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantListPersonas))))
+	// BOOP-548 (#1058): runner profiles this workspace may use (read-only).
+	mux.HandleFunc("GET /api/tenants/{id}/profiles", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantListProfiles))))
 	mux.HandleFunc("GET /api/tenants/{id}/reports/by-model", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantReportsByModel))))
 	mux.HandleFunc("GET /api/tenants/{id}/reports/by-skill", enforceJSONAccept(
@@ -888,6 +891,9 @@ func main() {
 	// 10/hour/admin inside the handler.
 	mux.HandleFunc("GET /api/admin/personas", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminListPersonas))))
+	// BOOP-548 (#1058): platform runner profile registry (read-only).
+	mux.HandleFunc("GET /api/admin/profiles", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminListProfiles))))
 	mux.HandleFunc("GET /api/admin/personas/{id}", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminGetPersona))))
 	mux.HandleFunc("PATCH /api/admin/personas/{id}", enforceJSONAccept(

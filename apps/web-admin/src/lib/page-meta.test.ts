@@ -49,6 +49,7 @@ const EXPECTED_TITLE: Record<string, string> = {
   "/settings/brand": "Brand kit",
   "/settings/feature-flags": "Feature flags",
   "/settings/persona-preview": "Persona preview",
+  "/settings/profiles": "Runner profiles",
   "/settings/secret-rotation": "Secret rotation",
   "/system": "System",
   "/tenants": "Tenants",

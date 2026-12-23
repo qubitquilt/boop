@@ -343,6 +343,7 @@ type TenantRunResponse struct {
 	PRNumber     int             `json:"pr_number"`
 	AnchorType   string          `json:"anchor_type"`
 	AnchorRef    string          `json:"anchor_ref"`
+	Facet        string          `json:"facet"`
 	CommitSHA    string          `json:"commit_sha"`
 	ReviewNumber int             `json:"review_number"`
 	Reason       string          `json:"reason,omitempty"`
@@ -387,6 +388,7 @@ func newTenantRunResponse(rt store.RunWithTelemetry) TenantRunResponse {
 		PRNumber:     rt.Run.PRNumber,
 		AnchorType:   anchorType,
 		AnchorRef:    anchorRef,
+		Facet:        store.FacetOrDefault(rt.Run.Facet),
 		CommitSHA:    rt.Run.CommitSHA,
 		ReviewNumber: rt.Run.ReviewNumber,
 		Reason:       rt.Run.Reason,

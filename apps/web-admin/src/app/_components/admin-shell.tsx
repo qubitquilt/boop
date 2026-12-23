@@ -29,6 +29,7 @@ const SECTIONS: SectionDef[] = [
     label: "Platform",
     items: [
       { key: "settings", label: "Settings", href: "/settings" },
+      { key: "profiles", label: "Runner profiles", href: "/settings/profiles" },
       { key: "feature-flags", label: "Feature flags", href: "/settings/feature-flags" },
       { key: "secret-rotation", label: "Secret rotation", href: "/settings/secret-rotation" },
       { key: "persona-preview", label: "Persona preview", href: "/settings/persona-preview" },
@@ -48,6 +49,7 @@ function activeKeyFor(path: string): string {
   if (path.startsWith("/audit")) return "audit";
   if (path.startsWith("/billing")) return "billing";
   if (path.startsWith("/retrospectives")) return "retrospectives";
+  if (path.startsWith("/settings/profiles")) return "profiles";
   if (path.startsWith("/settings/feature-flags")) return "feature-flags";
   if (path.startsWith("/settings/secret-rotation")) return "secret-rotation";
   if (path.startsWith("/settings/persona-preview")) return "persona-preview";
@@ -56,7 +58,7 @@ function activeKeyFor(path: string): string {
   return "tenants";
 }
 
-function NavIcon({ name }: { name: "tenants" | "runs" | "queue" | "system" | "metrics" | "audit" | "billing" | "settings" | "feature-flags" | "secret-rotation" | "persona-preview" | "retrospectives" }): ReactNode {
+function NavIcon({ name }: { name: "tenants" | "runs" | "queue" | "system" | "metrics" | "audit" | "billing" | "settings" | "profiles" | "feature-flags" | "secret-rotation" | "persona-preview" | "retrospectives" }): ReactNode {
   switch (name) {
     case "tenants":
       return (
@@ -112,6 +114,13 @@ function NavIcon({ name }: { name: "tenants" | "runs" | "queue" | "system" | "me
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
           <circle cx="12" cy="12" r="3" stroke="currentColor" strokeWidth="1.7" />
           <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.9l.06.06-2.83 2.83-.06-.06a1.7 1.7 0 0 0-1.91-.34 1.7 1.7 0 0 0-1 1.55V21h-4v-.08a1.7 1.7 0 0 0-1-1.55 1.7 1.7 0 0 0-1.9.34l-.07.06-2.82-2.83.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3v-4h.08a1.7 1.7 0 0 0 1.55-1 1.7 1.7 0 0 0-.34-1.9l-.06-.07 2.83-2.82.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.55V3h4v.08a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.9-.34l.07-.06 2.82 2.83-.06.06A1.7 1.7 0 0 0 19.4 9a1.7 1.7 0 0 0 1.55 1H21v4h-.08a1.7 1.7 0 0 0-1.55 1Z" stroke="currentColor" strokeWidth="1.5" />
+        </svg>
+      );
+    case "profiles":
+      return (
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
+          <rect x="4" y="4" width="16" height="16" rx="2" stroke="currentColor" strokeWidth="1.7" />
+          <path d="M9 9h6v6H9z" stroke="currentColor" strokeWidth="1.7" />
         </svg>
       );
     case "feature-flags":
@@ -179,6 +188,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
           name={
             it.key as
               | "settings"
+              | "profiles"
               | "feature-flags"
               | "retrospectives"
               | "secret-rotation"

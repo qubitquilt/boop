@@ -1067,6 +1067,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tenants/{id}/profiles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Runner profiles available to this workspace (BOOP-548; member, read-only). */
+        get: operations["listTenantProfiles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tenants/{id}/reports/{dimension}": {
         parameters: {
             query?: never;
@@ -1616,6 +1633,23 @@ export interface paths {
         };
         /** All platform personas (BOOP-48; platform-admin). */
         get: operations["listPersonas"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/profiles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** All platform runner profiles (BOOP-548; platform-admin, read-only). */
+        get: operations["listAdminProfiles"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2457,6 +2491,8 @@ export interface components {
             anchor_type: components["schemas"]["AnchorType"];
             /** @description The subject's reference: the PR number for a pr anchor. */
             anchor_ref: string;
+            /** @description Runner profile name (facet) that executed this run. Defaults to "review" when absent. */
+            facet?: string;
             commit_sha: string;
             review_number: number;
             reason?: string;
@@ -3408,6 +3444,8 @@ export interface components {
             anchor_type: components["schemas"]["AnchorType"];
             /** @description The subject's reference: the PR number for a pr anchor. */
             anchor_ref: string;
+            /** @description Runner profile name (facet) that executed this run. Defaults to "review" when absent. */
+            facet?: string;
             commit_sha: string;
             base_ref?: string;
             review_number: number;
@@ -3498,6 +3536,8 @@ export interface components {
             anchor_type: components["schemas"]["AnchorType"];
             /** @description The subject's reference: the PR number for a pr anchor. */
             anchor_ref: string;
+            /** @description Runner profile name (facet) that executed this run. Defaults to "review" when absent. */
+            facet?: string;
             commit_sha: string;
             base_ref?: string;
             review_number: number;
@@ -3559,6 +3599,8 @@ export interface components {
             anchor_type: components["schemas"]["AnchorType"];
             /** @description The subject's reference: the PR number for a pr anchor. */
             anchor_ref: string;
+            /** @description Runner profile name (facet) that executed this run. Defaults to "review" when absent. */
+            facet?: string;
             commit_sha: string;
             base_ref?: string;
             review_number: number;
@@ -4322,6 +4364,32 @@ export interface components {
             message: string;
             /** @description Offending request field name when applicable. */
             field?: string;
+        };
+        /**
+         * @description One platform runner profile (BOOP-538, BOOP-565, BOOP-548).
+         *     Profiles are platform configuration that define token scope,
+         *     execution engine, enabled tools, deadline, and resource class.
+         */
+        RunnerProfile: {
+            /** @description Stable profile name (also the run facet). */
+            name: string;
+            /** @description Execution engine hosted by the runner (e.g. opencode). */
+            engine: string;
+            /** @description Narrowed GitHub installation token permissions granted to the Job. */
+            token_permissions: {
+                [key: string]: "read" | "write";
+            };
+            /** @description Repository scope for the installation token (e.g. repo or full). */
+            repository_scope: string;
+            /** @description Explicitly enabled tools and capabilities; empty means default runner tools. */
+            enabled_tools: string[];
+            /** @description Job active deadline override in seconds; 0 means receiver default. */
+            job_deadline_seconds: number;
+            /** @description Resource envelope name resolved by the receiver (e.g. standard). */
+            resource_class: string;
+        };
+        ProfilesResponse: {
+            profiles: components["schemas"]["RunnerProfile"][];
         };
     };
     responses: {
@@ -6661,6 +6729,32 @@ export interface operations {
             503: components["responses"]["DataLayerDisabled"];
         };
     };
+    listTenantProfiles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Runner profiles ordered by name. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfilesResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
     getTenantReport: {
         parameters: {
             query?: {
@@ -7565,6 +7659,29 @@ export interface operations {
                     };
                 };
             };
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    listAdminProfiles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Runner profiles ordered by name. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfilesResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             503: components["responses"]["DataLayerDisabled"];
         };

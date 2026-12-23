@@ -41,6 +41,8 @@ export type MeTenantsResponse = components["schemas"]["MeTenantsResponse"];
 export type ModelTestResponse = components["schemas"]["ModelTestResponse"];
 export type SkillsResponse = components["schemas"]["SkillsResponse"];
 export type TenantSkillsResponse = operations["listTenantSkills"]["responses"][200]["content"]["application/json"];
+export type RunnerProfile = components["schemas"]["RunnerProfile"];
+export type ProfilesResponse = components["schemas"]["ProfilesResponse"];
 export type TenantSecretsResponse = components["schemas"]["TenantSecretsResponse"];
 export type TenantSecretStamp = components["schemas"]["TenantSecretStamp"];
 export type ProviderSlot = components["schemas"]["ProviderSlot"];
@@ -200,6 +202,14 @@ export class TenantApiClient extends BoopApiClient {
   /** GET /api/tenants/{id}/skills — the BOOP-49 resolved skill list (tier-filtered + ceiling). */
   async tenantSkills(id: string): Promise<TenantSkillsResponse> {
     return (await this.dispatchJSON("GET", `/api/tenants/${encodeURIComponent(id)}/skills`)) as TenantSkillsResponse;
+  }
+
+  /** GET /api/tenants/{id}/profiles — runner profiles available to this workspace (BOOP-548; read-only). */
+  async listTenantProfiles(id: string): Promise<ProfilesResponse> {
+    return (await this.dispatchJSON(
+      "GET",
+      `/api/tenants/${encodeURIComponent(id)}/profiles`,
+    )) as ProfilesResponse;
   }
 
   /** GET .../secrets — fingerprints + stamps only. */

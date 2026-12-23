@@ -273,6 +273,12 @@ const (
 	RunnerPriorFindingKindNonIssue RunnerPriorFindingKind = "non-issue"
 )
 
+// Defines values for RunnerProfileTokenPermissions.
+const (
+	Read  RunnerProfileTokenPermissions = "read"
+	Write RunnerProfileTokenPermissions = "write"
+)
+
 // Defines values for SecretKind.
 const (
 	SecretKindOpenrouter SecretKind = "openrouter"
@@ -767,9 +773,12 @@ type AdminRun struct {
 	EndedAt    *time.Time `json:"ended_at,omitempty"`
 
 	// EnqueuedAt When the workflow was enqueued. Set once, never overwritten; a queued run has no started_at.
-	EnqueuedAt   *time.Time `json:"enqueued_at,omitempty"`
-	Error        *string    `json:"error,omitempty"`
-	FailureClass *string    `json:"failure_class,omitempty"`
+	EnqueuedAt *time.Time `json:"enqueued_at,omitempty"`
+	Error      *string    `json:"error,omitempty"`
+
+	// Facet Runner profile name (facet) that executed this run. Defaults to "review" when absent.
+	Facet        *string `json:"facet,omitempty"`
+	FailureClass *string `json:"failure_class,omitempty"`
 
 	// Id The run id — the K8s Job name.
 	Id              string     `json:"id"`
@@ -850,9 +859,12 @@ type AdminRunRow struct {
 	EndedAt    *time.Time `json:"ended_at,omitempty"`
 
 	// EnqueuedAt When the workflow was enqueued. Set once, never overwritten; a queued run has no started_at.
-	EnqueuedAt   *time.Time `json:"enqueued_at,omitempty"`
-	Error        *string    `json:"error,omitempty"`
-	FailureClass *string    `json:"failure_class,omitempty"`
+	EnqueuedAt *time.Time `json:"enqueued_at,omitempty"`
+	Error      *string    `json:"error,omitempty"`
+
+	// Facet Runner profile name (facet) that executed this run. Defaults to "review" when absent.
+	Facet        *string `json:"facet,omitempty"`
+	FailureClass *string `json:"failure_class,omitempty"`
 
 	// Id The run id — the K8s Job name.
 	Id              string     `json:"id"`
@@ -916,9 +928,12 @@ type AdminRunWithDiagnostics struct {
 	EndedAt    *time.Time   `json:"ended_at,omitempty"`
 
 	// EnqueuedAt When the workflow was enqueued. Set once, never overwritten; a queued run has no started_at.
-	EnqueuedAt   *time.Time `json:"enqueued_at,omitempty"`
-	Error        *string    `json:"error,omitempty"`
-	FailureClass *string    `json:"failure_class,omitempty"`
+	EnqueuedAt *time.Time `json:"enqueued_at,omitempty"`
+	Error      *string    `json:"error,omitempty"`
+
+	// Facet Runner profile name (facet) that executed this run. Defaults to "review" when absent.
+	Facet        *string `json:"facet,omitempty"`
+	FailureClass *string `json:"failure_class,omitempty"`
 
 	// Id The run id — the K8s Job name.
 	Id              string     `json:"id"`
@@ -1489,6 +1504,11 @@ type PlatformAuditEvent struct {
 type PlatformAuditResponse struct {
 	Events     []PlatformAuditEvent `json:"events"`
 	NextCursor *string              `json:"next_cursor,omitempty"`
+}
+
+// ProfilesResponse defines model for ProfilesResponse.
+type ProfilesResponse struct {
+	Profiles []RunnerProfile `json:"profiles"`
 }
 
 // ProviderKind defines model for ProviderKind.
@@ -2156,6 +2176,35 @@ type RunnerPriorFindings struct {
 	NonIssues []RunnerPriorFinding `json:"non_issues"`
 }
 
+// RunnerProfile One platform runner profile (BOOP-538, BOOP-565, BOOP-548).
+// Profiles are platform configuration that define token scope,
+// execution engine, enabled tools, deadline, and resource class.
+type RunnerProfile struct {
+	// EnabledTools Explicitly enabled tools and capabilities; empty means default runner tools.
+	EnabledTools []string `json:"enabled_tools"`
+
+	// Engine Execution engine hosted by the runner (e.g. opencode).
+	Engine string `json:"engine"`
+
+	// JobDeadlineSeconds Job active deadline override in seconds; 0 means receiver default.
+	JobDeadlineSeconds int `json:"job_deadline_seconds"`
+
+	// Name Stable profile name (also the run facet).
+	Name string `json:"name"`
+
+	// RepositoryScope Repository scope for the installation token (e.g. repo or full).
+	RepositoryScope string `json:"repository_scope"`
+
+	// ResourceClass Resource envelope name resolved by the receiver (e.g. standard).
+	ResourceClass string `json:"resource_class"`
+
+	// TokenPermissions Narrowed GitHub installation token permissions granted to the Job.
+	TokenPermissions map[string]RunnerProfileTokenPermissions `json:"token_permissions"`
+}
+
+// RunnerProfileTokenPermissions defines model for RunnerProfile.TokenPermissions.
+type RunnerProfileTokenPermissions string
+
 // SecretKind defines model for SecretKind.
 type SecretKind string
 
@@ -2624,13 +2673,16 @@ type TenantRun struct {
 	EndedAt    *time.Time `json:"ended_at,omitempty"`
 
 	// EnqueuedAt When the workflow was enqueued. Set once, never overwritten; a queued run has no started_at.
-	EnqueuedAt   *time.Time `json:"enqueued_at,omitempty"`
-	Error        *string    `json:"error,omitempty"`
-	Id           string     `json:"id"`
-	InputTokens  int        `json:"input_tokens"`
-	Model        string     `json:"model"`
-	OutputTokens int        `json:"output_tokens"`
-	Owner        string     `json:"owner"`
+	EnqueuedAt *time.Time `json:"enqueued_at,omitempty"`
+	Error      *string    `json:"error,omitempty"`
+
+	// Facet Runner profile name (facet) that executed this run. Defaults to "review" when absent.
+	Facet        *string `json:"facet,omitempty"`
+	Id           string  `json:"id"`
+	InputTokens  int     `json:"input_tokens"`
+	Model        string  `json:"model"`
+	OutputTokens int     `json:"output_tokens"`
+	Owner        string  `json:"owner"`
 
 	// PrNumber Absent (0 on the wire) when the run has no pull request.
 	PrNumber     int     `json:"pr_number"`
