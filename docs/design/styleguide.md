@@ -613,9 +613,20 @@ what every strip on the page renders.
 between 0.5 and 0.95, and a criterion that carries no threshold of its own
 inherits 0.8. The dimension, the stage structure and the wording of a
 platform-owned criterion are the platform's. The bounds live in the
-runner's threshold table (`apps/runner/src/lib/decisions/policy.ts`), and
-the API's description of the criterion carries the same numbers when the
-goal endpoints carry the criterion's shape (BOOP-551).
+runner's threshold table (`apps/runner/src/lib/decisions/policy.ts`), are
+enforced in the receiver store (`apps/receiver/internal/store/bounds.go`,
+`verdicts.go`), and are published in `apps/api/openapi.yaml`
+(`CriterionThreshold`, `ThresholdBounds`, and `override_bounds` on
+`TenantSummary`).
+
+**The routing override bounds are the platform's.** A tenant may disable a
+platform-enabled routing row; a tenant may not repoint a routing row at a
+different profile, override platform-owned app-management events with no
+profile (`installation`, `installation_repositories`), enable a
+platform-disabled row (such as `issues`), add unknown event rows, or add a
+stage. These bounds are enforced in `apps/receiver/internal/store/routing.go`
+(`store.ErrRoutingBoundViolation`) and published in `apps/api/openapi.yaml`
+(`RoutingBounds` inside `TenantOverrideBounds`).
 
 ### 7.4 The criterion vocabulary
 

@@ -165,14 +165,14 @@ func TestRouting_TenantOverridePrecedence(t *testing.T) {
 		t.Fatalf("upsert acme override: %v", err)
 	}
 
-	// Override pull_request to review-autofix for tenant "beta".
+	// Override pull_request to review-autofix for tenant "beta" is refused.
 	if _, err := s.UpsertRoutingRule(ctx, RoutingRule{
 		TenantID:    "beta",
 		EventType:   "pull_request",
 		ProfileName: ProfileReviewAutofix,
 		Enabled:     true,
-	}); err != nil {
-		t.Fatalf("upsert beta override: %v", err)
+	}); !errors.Is(err, ErrRoutingBoundViolation) {
+		t.Fatalf("upsert beta repoint override = %v, want ErrRoutingBoundViolation", err)
 	}
 
 	// acme sees disabled override.
@@ -184,13 +184,13 @@ func TestRouting_TenantOverridePrecedence(t *testing.T) {
 		t.Fatalf("acme rule = %+v, want disabled tenant override", acmeRule)
 	}
 
-	// beta sees review-autofix override.
+	// beta has no stored override and falls back to the platform default.
 	betaRule, err := s.ResolveRoutingRule(ctx, "beta", "pull_request")
 	if err != nil {
 		t.Fatalf("resolve beta: %v", err)
 	}
-	if betaRule.TenantID != "beta" || !betaRule.Enabled || betaRule.ProfileName != ProfileReviewAutofix {
-		t.Fatalf("beta rule = %+v, want enabled review-autofix override", betaRule)
+	if betaRule.TenantID != "" || !betaRule.Enabled || betaRule.ProfileName != ProfileReview {
+		t.Fatalf("beta rule = %+v, want enabled platform default review", betaRule)
 	}
 
 	// gamma has no override and falls back to the platform default.
@@ -225,5 +225,100 @@ func TestRouting_TenantOverridePrecedence(t *testing.T) {
 	}
 	if after.ProfileName != ProfileReviewAutofix {
 		t.Fatalf("re-seed overwrote operator edit: got %q, want %q", after.ProfileName, ProfileReviewAutofix)
+	}
+}
+
+// TestBOOP563_TenantRoutingBounds proves that tenant-scoped writes to
+// routing_rules may disable a platform-enabled row (normalizing an empty
+// profile name) and may re-enable it on the same profile, while repointing
+// profiles, overriding platform-owned app-management events, enabling
+// platform-disabled rows, or adding unknown event routes all fail closed
+// with ErrRoutingBoundViolation.
+func TestBOOP563_TenantRoutingBounds(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+
+	// Seed the platform-disabled issues -> triage row (matching main.go boot).
+	if _, err := s.UpsertRoutingRule(ctx, RoutingRule{
+		TenantID:    "",
+		EventType:   "issues",
+		ProfileName: ProfileTriage,
+		Enabled:     false,
+	}); err != nil {
+		t.Fatalf("seed platform issues default: %v", err)
+	}
+
+	// Disabling pull_request with an empty ProfileName normalizes to the
+	// platform default's profile instead of drifting it to "".
+	disabled, err := s.UpsertRoutingRule(ctx, RoutingRule{
+		TenantID:    "acme",
+		EventType:   "pull_request",
+		ProfileName: "",
+		Enabled:     false,
+	})
+	if err != nil {
+		t.Fatalf("tenant disable pull_request with empty profile: %v", err)
+	}
+	if disabled.Enabled || disabled.ProfileName != ProfileReview {
+		t.Fatalf("disabled rule = %+v, want enabled=false profile=%q", disabled, ProfileReview)
+	}
+
+	// Re-enabling on the same platform profile succeeds.
+	reenabled, err := s.UpsertRoutingRule(ctx, RoutingRule{
+		TenantID:    "acme",
+		EventType:   "pull_request",
+		ProfileName: ProfileReview,
+		Enabled:     true,
+	})
+	if err != nil {
+		t.Fatalf("tenant re-enable pull_request: %v", err)
+	}
+	if !reenabled.Enabled || reenabled.ProfileName != ProfileReview {
+		t.Fatalf("re-enabled rule = %+v, want enabled=true profile=%q", reenabled, ProfileReview)
+	}
+
+	// Forbidden tenant overrides.
+	badCases := []struct {
+		name string
+		rule RoutingRule
+	}{
+		{
+			name: "repoint pull_request to review-autofix",
+			rule: RoutingRule{TenantID: "acme", EventType: "pull_request", ProfileName: ProfileReviewAutofix, Enabled: true},
+		},
+		{
+			name: "repoint disabled pull_request to triage",
+			rule: RoutingRule{TenantID: "acme", EventType: "pull_request", ProfileName: ProfileTriage, Enabled: false},
+		},
+		{
+			name: "enable platform-disabled issues",
+			rule: RoutingRule{TenantID: "acme", EventType: "issues", ProfileName: ProfileTriage, Enabled: true},
+		},
+		{
+			name: "enable platform-owned installation",
+			rule: RoutingRule{TenantID: "acme", EventType: "installation", ProfileName: ProfileReview, Enabled: true},
+		},
+		{
+			name: "override platform-owned installation disabled",
+			rule: RoutingRule{TenantID: "acme", EventType: "installation", ProfileName: "", Enabled: false},
+		},
+		{
+			name: "add unknown event route",
+			rule: RoutingRule{TenantID: "acme", EventType: "deployment", ProfileName: ProfileReview, Enabled: true},
+		},
+	}
+	for _, tc := range badCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := s.UpsertRoutingRule(ctx, tc.rule); !errors.Is(err, ErrRoutingBoundViolation) {
+				t.Fatalf("%s: got %v, want ErrRoutingBoundViolation", tc.name, err)
+			}
+		})
+	}
+
+	// Rejected writes must not create tenant rows for untouched events.
+	for _, ev := range []string{"issues", "installation", "deployment"} {
+		if _, err := s.GetRoutingRule(ctx, "acme", ev); !errors.Is(err, ErrUnknownRoutingRule) {
+			t.Errorf("rejected upsert left row for (acme, %q): %v", ev, err)
+		}
 	}
 }

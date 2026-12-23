@@ -32,17 +32,6 @@ const (
 	VerdictSourceJev           = "jev"
 )
 
-// Criterion threshold bounds and default mirrored from the runner's
-// canonical calibration table (`apps/runner/src/lib/decisions/policy.ts`:
-// CRITERION_THRESHOLD_FLOOR, CRITERION_THRESHOLD_CEILING,
-// DEFAULT_CRITERION_THRESHOLD, BOOP-552). Keep in step with that file;
-// calibration changes originate there.
-const (
-	verdictThresholdFloor   = 0.5
-	verdictThresholdCeiling = 0.95
-	verdictThresholdDefault = 0.8
-)
-
 // runVerdictSelectColumns is the shared 17-column projection read by
 // scanRunVerdict across GetRunVerdict, GetLatestRunVerdict, and
 // ListRunVerdicts (matching runSelectColumns in runs.go).
@@ -94,8 +83,8 @@ func validateDimensionVerdict(name string, d DimensionVerdict) error {
 	if math.IsNaN(d.Score) || math.IsInf(d.Score, 0) || d.Score < 0 || d.Score > 1 {
 		return fmt.Errorf("%w: %s score must be in [0, 1]", ErrInvalidRunVerdict, name)
 	}
-	if math.IsNaN(d.Threshold) || math.IsInf(d.Threshold, 0) || d.Threshold < verdictThresholdFloor || d.Threshold > verdictThresholdCeiling {
-		return fmt.Errorf("%w: %s threshold must be in [%.1f, %.2f]", ErrInvalidRunVerdict, name, verdictThresholdFloor, verdictThresholdCeiling)
+	if err := ValidateCriterionThreshold(d.Threshold); err != nil {
+		return fmt.Errorf("%w: %s threshold %w", ErrInvalidRunVerdict, name, err)
 	}
 	if err := validateVerdictSource(d.Source); err != nil {
 		return fmt.Errorf("%s: %w", name, err)
@@ -136,10 +125,10 @@ func (s *Store) UpsertRunVerdict(ctx context.Context, v RunVerdict) error {
 		v.CodeCorrectness.Source = VerdictSourceDeterministic
 	}
 	if v.TicketCompletion.Threshold == 0 {
-		v.TicketCompletion.Threshold = verdictThresholdDefault
+		v.TicketCompletion.Threshold = CriterionThresholdDefault
 	}
 	if v.CodeCorrectness.Threshold == 0 {
-		v.CodeCorrectness.Threshold = verdictThresholdDefault
+		v.CodeCorrectness.Threshold = CriterionThresholdDefault
 	}
 	if err := validateRunVerdict(v); err != nil {
 		return err

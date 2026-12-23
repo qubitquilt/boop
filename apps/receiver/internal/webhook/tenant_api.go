@@ -60,13 +60,22 @@ func writeListParamError(w http.ResponseWriter, field, message string) {
 // (/t/<slug>/billing, BOOP-42) renders — no separate
 // billing endpoint needed.
 type TenantSummaryResponse struct {
-	ID          string     `json:"id"`
-	DisplayName string     `json:"display_name"`
-	Plan        string     `json:"plan"`
-	PlanLimits  PlanLimits `json:"plan_limits"`
-	Paused      bool       `json:"paused"`
-	RepoCount   int        `json:"repo_count"`
-	CreatedAt   time.Time  `json:"created_at"`
+	ID             string               `json:"id"`
+	DisplayName    string               `json:"display_name"`
+	Plan           string               `json:"plan"`
+	PlanLimits     PlanLimits           `json:"plan_limits"`
+	OverrideBounds TenantOverrideBounds `json:"override_bounds"`
+	Paused         bool                 `json:"paused"`
+	RepoCount      int                  `json:"repo_count"`
+	CreatedAt      time.Time            `json:"created_at"`
+}
+
+// TenantOverrideBounds surfaces the platform-enforced threshold and routing
+// override bounds (BOOP-563) so API clients read them directly from the
+// response without consulting docs.
+type TenantOverrideBounds struct {
+	Threshold store.ThresholdBounds `json:"threshold"`
+	Routing   store.RoutingBounds   `json:"routing"`
 }
 
 // PlanLimits is the BOOP-26 slice of the tenant row: the
@@ -123,6 +132,10 @@ func (h *Handler) TenantSummary(w http.ResponseWriter, r *http.Request) {
 			PriorityClass:      t.PriorityClass,
 			StorageQuotaGB:     t.StorageQuotaGB,
 			MonthlyReviewLimit: t.MonthlyReviewLimit,
+		},
+		OverrideBounds: TenantOverrideBounds{
+			Threshold: store.TenantThresholdBounds(),
+			Routing:   store.TenantRoutingBounds(),
 		},
 		Paused:    t.Paused,
 		RepoCount: len(repos),

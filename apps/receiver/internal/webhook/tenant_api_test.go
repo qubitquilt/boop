@@ -357,6 +357,12 @@ func TestTenantAPI_EndToEnd(t *testing.T) {
 		if got.PlanLimits.StorageQuotaGB != 10 {
 			t.Errorf("plan_limits = %+v, want the seeded row's values", got.PlanLimits)
 		}
+		if got.OverrideBounds.Threshold != store.TenantThresholdBounds() {
+			t.Errorf("override_bounds.threshold = %+v, want %+v", got.OverrideBounds.Threshold, store.TenantThresholdBounds())
+		}
+		if got.OverrideBounds.Routing != store.TenantRoutingBounds() {
+			t.Errorf("override_bounds.routing = %+v, want %+v", got.OverrideBounds.Routing, store.TenantRoutingBounds())
+		}
 		if strings.Contains(body, `"daily_review_limit"`) {
 			t.Errorf("summary exposes the deprecated daily limit: %s", body)
 		}
