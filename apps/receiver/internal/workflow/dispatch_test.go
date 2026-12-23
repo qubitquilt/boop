@@ -28,8 +28,7 @@ func (r *recordingDispatchExecutor) ExecuteDispatch(_ context.Context, intent we
 	r.calls++
 	r.intents = append(r.intents, intent)
 	return DispatchSubmission{
-		RunID:   intent.RunID(),
-		Outcome: "accepted",
+		RunID: intent.RunID(),
 	}, nil
 }
 

@@ -157,8 +157,11 @@ type Profile struct {
 	// the single repository the run targets; "full" is the whole
 	// installation.
 	RepositoryScope string `json:"repository_scope"`
-	// EnabledTools is the tool set the runner may use. Empty means
-	// every tool the image ships.
+	// EnabledTools is the tool and capability set the runner may use.
+	// Empty means the default runner tools the image ships, and never
+	// grants privileged scopes such as ToolWorkflowDispatch
+	// ("workflow:dispatch"), which require explicit opt-in via
+	// HasDispatchScope.
 	EnabledTools []string `json:"enabled_tools"`
 	// Engine is the execution engine the runner hosts.
 	Engine string `json:"engine"`

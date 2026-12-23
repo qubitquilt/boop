@@ -129,7 +129,7 @@ func (d DispatchIntent) WorkflowID() string {
 // *workflow.Orchestrator satisfies it; unit tests inject a recording
 // fake. It is nil when BOOP_ORCHESTRATOR_DBOS is off.
 type WorkflowDispatcher interface {
-	EnqueueDispatch(ctx context.Context, workflowID string, intent DispatchIntent) (string, error)
+	EnqueueDispatch(ctx context.Context, intent DispatchIntent) (string, error)
 }
 
 // SetWorkflowDispatcher attaches the durable orchestrator's runner
@@ -360,7 +360,7 @@ func (h *Handler) DispatchWorkflow(w http.ResponseWriter, r *http.Request) {
 	runID := intent.RunID()
 	workflowID := intent.WorkflowID()
 
-	enqueuedID, err := h.workflowDispatcher.EnqueueDispatch(ctx, workflowID, intent)
+	enqueuedID, err := h.workflowDispatcher.EnqueueDispatch(ctx, intent)
 	if err != nil {
 		h.logger.Error("workflow dispatch failed: enqueue error",
 			"run", id, "tenant", callerRun.TenantID, "workflow_id", workflowID, "target_run", runID, "err", err)

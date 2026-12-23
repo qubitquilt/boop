@@ -12,7 +12,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"strings"
 	"time"
 
@@ -53,8 +52,7 @@ func DispatchPartitionKey(intent webhook.DispatchIntent) string {
 // DispatchSubmission is the checkpointed output of step 1 in the
 // dispatch workflow.
 type DispatchSubmission struct {
-	RunID   string `json:"run_id"`
-	Outcome string `json:"outcome"`
+	RunID string `json:"run_id"`
 }
 
 // DispatchOutcome is the terminal return value of a dispatched workflow.
@@ -76,25 +74,14 @@ type DispatchExecutor interface {
 // collaborators so DBOS recovery re-invokes the same closure after a
 // receiver restart.
 type DispatchRunner struct {
-	executor       DispatchExecutor
-	receiveTimeout time.Duration
-	logger         *slog.Logger
+	executor DispatchExecutor
 }
 
 // NewDispatchRunner builds the dispatch workflow's runner.
 func NewDispatchRunner(exec DispatchExecutor) *DispatchRunner {
 	return &DispatchRunner{
-		executor:       exec,
-		receiveTimeout: defaultDispatchTimeout,
-		logger:         slog.Default(),
+		executor: exec,
 	}
-}
-
-func (r *DispatchRunner) timeout() time.Duration {
-	if r.receiveTimeout > 0 {
-		return r.receiveTimeout
-	}
-	return defaultDispatchTimeout
 }
 
 // Workflow returns the DBOS workflow function to register before launch.
@@ -113,8 +100,7 @@ func (r *DispatchRunner) dispatch(ctx dbos.Context, in webhook.DispatchIntent) (
 	sub, err := dbos.RunAsStep(ctx, func(ctx context.Context) (DispatchSubmission, error) {
 		if r.executor == nil {
 			return DispatchSubmission{
-				RunID:   in.RunID(),
-				Outcome: "accepted",
+				RunID: in.RunID(),
 			}, nil
 		}
 		sub, err := r.executor.ExecuteDispatch(ctx, in)
@@ -132,7 +118,7 @@ func (r *DispatchRunner) dispatch(ctx dbos.Context, in webhook.DispatchIntent) (
 
 	// Step 2: park on the completion topic until the downstream workflow
 	// reports terminal status or the receiver shuts down for recovery.
-	status, err := dbos.Recv[string](ctx, DispatchTerminalTopic(wfID), r.timeout())
+	status, err := dbos.Recv[string](ctx, DispatchTerminalTopic(wfID), defaultDispatchTimeout)
 	if err != nil {
 		if ctx.Err() != nil {
 			return DispatchOutcome{}, fmt.Errorf("wait for dispatch completion: %w", err)
@@ -164,18 +150,17 @@ func dispatchOptionsWithRunner(runner *DispatchRunner) []Option {
 }
 
 // EnqueueDispatch enqueues a durable dispatch workflow on DispatchQueue
-// with a deterministic workflow_id (BOOP-570).
+// with the deterministic workflow_id derived from intent.WorkflowID()
+// (BOOP-570).
 //
 // DBOS treats an enqueue with an existing workflow_id as idempotent:
 // retrying the same dispatch request returns the existing workflow_id
 // without starting a second workflow.
-func (o *Orchestrator) EnqueueDispatch(_ context.Context, workflowID string, intent webhook.DispatchIntent) (string, error) {
+func (o *Orchestrator) EnqueueDispatch(_ context.Context, intent webhook.DispatchIntent) (string, error) {
 	if o == nil || o.dbos == nil {
 		return "", errors.New("the orchestrator is not running")
 	}
-	if workflowID == "" {
-		workflowID = intent.WorkflowID()
-	}
+	workflowID := intent.WorkflowID()
 	handle, err := dbos.Enqueue[DispatchOutcome, webhook.DispatchIntent](o.dbos,
 		DispatchQueue, DispatchWorkflowName, intent,
 		dbos.WithEnqueueWorkflowID(workflowID),

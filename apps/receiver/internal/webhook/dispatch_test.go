@@ -60,7 +60,8 @@ type recordingWorkflowDispatcher struct {
 	err error
 }
 
-func (r *recordingWorkflowDispatcher) EnqueueDispatch(_ context.Context, workflowID string, intent DispatchIntent) (string, error) {
+func (r *recordingWorkflowDispatcher) EnqueueDispatch(_ context.Context, intent DispatchIntent) (string, error) {
+	workflowID := intent.WorkflowID()
 	r.calls = append(r.calls, struct {
 		workflowID string
 		intent     DispatchIntent
