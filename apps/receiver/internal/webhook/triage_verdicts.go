@@ -23,6 +23,8 @@ import (
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
 
+const triageVerdictMaxBodyBytes = 1 << 16 // 64 KiB (matches dispatchMaxBodyBytes)
+
 type recordTriageVerdictRequest struct {
 	TicketID     string   `json:"ticket_id"`
 	Outcome      string   `json:"outcome"`
@@ -73,10 +75,15 @@ func (h *Handler) RecordTriageVerdict(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32768))
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, triageVerdictMaxBodyBytes))
 	dec.DisallowUnknownFields()
 	var body recordTriageVerdictRequest
 	if err := dec.Decode(&body); err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+			return
+		}
 		http.Error(w, "bad json", http.StatusBadRequest)
 		return
 	}
@@ -92,6 +99,12 @@ func (h *Handler) RecordTriageVerdict(w http.ResponseWriter, r *http.Request) {
 		}
 		h.logger.Warn("record triage verdict: lookup run", "run", id, "err", err)
 		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	if facet := store.FacetOrDefault(run.Facet); facet != store.ProfileTriage {
+		h.logger.Warn("record triage verdict denied: non-triage run",
+			"run", id, "facet", facet)
+		http.Error(w, "forbidden: triage profile required", http.StatusForbidden)
 		return
 	}
 

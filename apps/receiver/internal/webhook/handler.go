@@ -1862,7 +1862,8 @@ func (h *Handler) handleIssueComment(ctx context.Context, w http.ResponseWriter,
 //   - when enabled: upserts the ticket (`new`, or `closed` on close)
 //     BEFORE triage starts so the ticket exists when the triage runner
 //     begins, then enqueues the triage workflow via workflowDispatcher
-//     for actionable actions (`opened`, `reopened`, `edited`).
+//     for `opened` and `reopened` actions. `edited` refreshes the
+//     ticket record and body digest without re-triggering triage.
 func (h *Handler) handleIssues(ctx context.Context, w http.ResponseWriter, delivery string, installationID int64, tenantID string, body []byte) {
 	issue, err := parseIssues(body)
 	if err != nil {
@@ -1928,6 +1929,15 @@ func (h *Handler) handleIssues(ctx context.Context, w http.ResponseWriter, deliv
 			"tenant", tenantID,
 			"issue", issueCoord)
 		writeAck(w, "ignored", fmt.Sprintf("issue %s closed; ticket updated", issueCoord), delivery)
+		return
+	}
+	if issue.Action == "edited" {
+		h.logger.Info("issue edited; ticket updated without re-triggering triage",
+			"delivery", delivery,
+			"tenant", tenantID,
+			"ticket_id", ticket.ID,
+			"issue", issueCoord)
+		writeAck(w, "ticket_updated", fmt.Sprintf("issue %s edited; ticket updated without re-triggering triage", issueCoord), delivery)
 		return
 	}
 	if !isTriageableIssueAction(issue.Action) {
@@ -1998,7 +2008,7 @@ func (h *Handler) handleIssues(ctx context.Context, w http.ResponseWriter, deliv
 
 func isTriageableIssueAction(action string) bool {
 	switch action {
-	case "opened", "reopened", "edited":
+	case "opened", "reopened":
 		return true
 	default:
 		return false

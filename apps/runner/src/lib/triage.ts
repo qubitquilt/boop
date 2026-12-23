@@ -472,21 +472,45 @@ export async function runTriageWorkflow(
     skipReason: options.skipReason,
   });
 
-  const verdictPosted =
-    Boolean(ctx.dashboardUrl && ctx.dashboardToken && ctx.jobName && intake.ticketId)
-      ? await postTriageVerdict(verdict, intake.ticketId, ctx as Ctx, deps)
-      : false;
+  const canReportToReceiver = Boolean(
+    ctx.dashboardUrl && ctx.dashboardToken && ctx.jobName && intake.ticketId,
+  );
+  const verdictPosted = canReportToReceiver
+    ? await postTriageVerdict(verdict, intake.ticketId, ctx as Ctx, deps)
+    : false;
+
+  if (canReportToReceiver && !verdictPosted) {
+    (deps.errlog || deps.log)(
+      "triage-verdict",
+      "triage verdict was not persisted; skipping downstream planning dispatch",
+      { ticket_id: intake.ticketId, outcome: verdict.outcome },
+    );
+    stages.push({
+      id: "triage-verdict",
+      status: "failed",
+      deliverable: "triage-verdict",
+      detail: `verdict persistence failed (outcome=${verdict.outcome}); downstream planning dispatch skipped`,
+    });
+    await reportStage("triage-verdict", "failed", stages[stages.length - 1]!.detail);
+    await postDashboardStatus("failed", ctx as Ctx, deps);
+    return {
+      intake,
+      reproduction,
+      classification,
+      verdict,
+      stages,
+      verdictPosted: false,
+      dispatch: null,
+    };
+  }
 
   let dispatch: WorkflowDispatchResult | null = null;
   if (
     options.dispatchDownstream !== false &&
+    verdictPosted === true &&
     verdict.outcome === "triaged" &&
     verdict.is_actionable &&
-    verdict.next_profile === "planning" &&
-    ctx.dashboardUrl &&
-    ctx.dashboardToken &&
-    ctx.jobName &&
-    intake.ticketId
+    verdict.next_profile === "planning"
   ) {
     dispatch = await dispatchWorkflow(ctx, deps, {
       anchor_type: "ticket",

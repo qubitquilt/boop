@@ -5086,8 +5086,22 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description Run profile is not triage. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Ticket not found. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Request body exceeds 64 KiB. */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };

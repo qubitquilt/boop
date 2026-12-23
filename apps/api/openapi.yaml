@@ -265,7 +265,9 @@ paths:
         "202": { description: Run not yet persisted. }
         "400": { description: "Invalid JSON, outcome, blank reason, or conflicting run/ticket binding." }
         "401": { description: Invalid job token. }
+        "403": { description: Run profile is not triage. }
         "404": { description: Ticket not found. }
+        "413": { description: Request body exceeds 64 KiB. }
         "500": { description: Store error. }
         "503": { description: Data layer disabled. }
     get:

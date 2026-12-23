@@ -234,6 +234,61 @@ func TestBOOP571_TriageVerdictEndpointAndTenantTicketProjection(t *testing.T) {
 		t.Fatalf("unknown run status = %d, want 202", res.StatusCode)
 	}
 
+	// Non-triage run (e.g. review) with its own valid job token -> 403 Forbidden
+	// without writing a verdict or mutating the ticket.
+	const reviewRunID = "boop-review-acme-boop-7777777777"
+	untouchedTk, err := st.UpsertTicket(context.Background(), store.UpsertTicketParams{
+		ID:         "tkt-untouched-by-review",
+		TenantID:   "acme",
+		Source:     store.TicketSourceGitHubIssue,
+		ExternalID: "acme/boop#572",
+		State:      store.TicketStateNew,
+		Title:      "Untouched by review token",
+		Body:       "Must not be mutated by review run.",
+		Owner:      "acme",
+		Repo:       "boop",
+	})
+	if err != nil {
+		t.Fatalf("seed untouched ticket: %v", err)
+	}
+	now := time.Now().UTC()
+	if _, err := st.UpsertRun(context.Background(), store.Run{
+		ID: reviewRunID, TenantID: "acme", Owner: "acme", Repo: "boop", PRNumber: 77,
+		Facet: store.ProfileReview, CommitSHA: "abcdef1", Status: store.StatusRunning,
+		StartedAt: now, CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatalf("seed review run: %v", err)
+	}
+	reviewTok := attemptToken(t, reviewRunID)
+	reviewPayload, _ := json.Marshal(map[string]any{
+		"ticket_id":     untouchedTk.ID,
+		"outcome":       "triaged",
+		"reproducible":  true,
+		"is_bug":        true,
+		"is_actionable": true,
+		"reason":        "review run should be forbidden from recording triage verdicts",
+	})
+	req, _ = http.NewRequest(http.MethodPost, srv.URL+"/api/runs/"+reviewRunID+"/triage-verdict", bytes.NewReader(reviewPayload))
+	req.Header.Set("X-BOOP-Runner-Token", reviewTok)
+	res, err = srv.Client().Do(req)
+	if err != nil {
+		t.Fatalf("post with review run token: %v", err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusForbidden {
+		t.Fatalf("review run token status = %d, want 403", res.StatusCode)
+	}
+	afterForbidden, err := st.GetTicket(context.Background(), "acme", untouchedTk.ID)
+	if err != nil {
+		t.Fatalf("get untouched ticket: %v", err)
+	}
+	if afterForbidden.State != store.TicketStateNew {
+		t.Errorf("ticket state mutated on 403: got %q, want %q", afterForbidden.State, store.TicketStateNew)
+	}
+	if _, err := st.GetLatestTriageVerdict(context.Background(), "acme", untouchedTk.ID); err != store.ErrUnknownTriageVerdict {
+		t.Errorf("verdict written on 403: got err=%v, want ErrUnknownTriageVerdict", err)
+	}
+
 	// Unknown ticket -> 404.
 	missingTkBody, _ := json.Marshal(map[string]any{
 		"ticket_id": "no-such-ticket", "outcome": "triaged",

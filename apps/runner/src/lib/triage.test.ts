@@ -218,6 +218,65 @@ test("runTriageWorkflow posts durable verdict to receiver and dispatches plannin
   assert.equal(dispatchCall.body.workflow, "planning");
 });
 
+test("runTriageWorkflow does NOT dispatch planning when posting the triage verdict fails", async () => {
+  const seenUrls: string[] = [];
+  const fetchImpl: FetchLike = async (url) => {
+    const target = String(url);
+    seenUrls.push(target);
+    if (target.endsWith("/triage-verdict")) {
+      return {
+        ok: false,
+        status: 403,
+        text: async () => "forbidden: triage profile required",
+        json: async () => ({}),
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({ ok: true }),
+      json: async () => ({ ok: true }),
+    };
+  };
+
+  const result = await runTriageWorkflow(
+    {
+      ticketId: "tkt-571-fail",
+      owner: "qubitquilt",
+      repo: "boop",
+      issueNumber: 571,
+      title: "Parser panic on blank input",
+      body: "Steps to reproduce: send empty payload to apps/receiver/internal/webhook/handler.go -> panic: index out of range",
+      labels: ["bug"],
+      repoFiles: ["apps/receiver/internal/webhook/handler.go"],
+    },
+    {
+      dashboardUrl: "http://receiver.local",
+      dashboardToken: "tok-triage-fail",
+      jobName: "boop-triage-qubitquilt-boop-2222222222",
+    },
+    {
+      fetchImpl,
+      log: () => {},
+      errlog: () => {},
+    },
+  );
+
+  assert.equal(result.verdict.outcome, "triaged");
+  assert.equal(result.verdict.is_actionable, true);
+  assert.equal(result.verdictPosted, false);
+  assert.equal(result.dispatch, null);
+  assert.equal(
+    result.stages.find((s) => s.id === "triage-verdict")?.status,
+    "failed",
+  );
+  assert.equal(
+    seenUrls.some((u) => u.endsWith("/dispatch")),
+    false,
+    `planning dispatch must not run when verdict persistence fails; saw ${JSON.stringify(seenUrls)}`,
+  );
+});
+
 test("runner entrypoint routes BOOP_PROFILE=triage without requiring PR env vars", async () => {
   const seenUrls: string[] = [];
   const fetchImpl: FetchLike = async (url) => {

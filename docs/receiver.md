@@ -1090,12 +1090,14 @@ issue subject coordinates (`subject_type = "issue"`,
   `tickets` row (`source = "github_issue"`,
   `external_id = "<owner>/<repo>#<number>"`, `state = "new"`, or
   `"closed"` on `action = "closed"`, frozen `body` and SHA-256
-  `body_digest`) before triage starts. For actionable actions
-  (`opened`, `reopened`, `edited`), it enqueues a durable `triage`
-  workflow anchored to the ticket (`anchor_type = "ticket"`,
-  `anchor_ref = <ticket_id>`) via `WorkflowDispatcher` and acks `202`
-  with status `enqueued` (or `accepted` when the durable dispatcher is
-  not configured), without writing a `prs` row.
+  `body_digest`) before triage starts. For `opened` and `reopened`
+  actions, it enqueues a durable `triage` workflow anchored to the
+  ticket (`anchor_type = "ticket"`, `anchor_ref = <ticket_id>`) via
+  `WorkflowDispatcher` and acks `202` with status `enqueued` (or
+  `accepted` when the durable dispatcher is not configured), without
+  writing a `prs` row. For `edited`, it updates the ticket record and
+  recomputes `body_digest` (preserving advanced states) and acks `202`
+  with status `ticket_updated` without re-triggering triage.
 - When disabled (for example via a tenant routing override): the
   receiver upserts the ticket with `state = "not_run"` (or `"closed"`
   on close) and acks `202` with status `routing_disabled` without

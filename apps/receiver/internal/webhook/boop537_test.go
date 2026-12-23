@@ -140,6 +140,59 @@ func TestBOOP537_IssuesWebhookRecordedAndAckedDisabled(t *testing.T) {
 		t.Fatalf("GetPR for issues delivery = %v, want ErrUnknownPR", err)
 	}
 
+	// `edited` refreshes the ticket record and body_digest without enqueueing
+	// another triage run.
+	editedBody := issuesBodyWithContent(
+		t, "acme", "boop", 314, "edited",
+		"Webhook triage test (edited)",
+		"Updated body text after edit.",
+		"https://github.com/acme/boop/issues/314",
+		9910,
+	)
+	reqEdit := httptest.NewRequest(http.MethodPost, "/webhook/acme", strings.NewReader(editedBody))
+	reqEdit.SetPathValue("slug", "acme")
+	reqEdit.Header.Set("X-GitHub-Event", eventIssues)
+	reqEdit.Header.Set("X-GitHub-Delivery", "delivery-boop537-issues-edited")
+	reqEdit.Header.Set("X-Hub-Signature-256", signTestWebhook("test-secret", []byte(editedBody)))
+	wEdit := httptest.NewRecorder()
+	h.HandleTenantWebhook(wEdit, reqEdit)
+	if wEdit.Code != http.StatusAccepted {
+		t.Fatalf("edited status = %d, want 202; body = %s", wEdit.Code, wEdit.Body.String())
+	}
+	var ackEdit map[string]any
+	if err := json.Unmarshal(wEdit.Body.Bytes(), &ackEdit); err != nil {
+		t.Fatalf("decode edited ack: %v", err)
+	}
+	if ackEdit["status"] != "ticket_updated" {
+		t.Errorf("edited ack status = %v, want ticket_updated", ackEdit["status"])
+	}
+	if len(recDisp.calls) != 1 {
+		t.Fatalf("edited delivery should not enqueue triage: got %d calls, want 1", len(recDisp.calls))
+	}
+	tkAfterEdit, err := st.GetTicket(ctx, "acme", tk.ID)
+	if err != nil {
+		t.Fatalf("get ticket after edit: %v", err)
+	}
+	if tkAfterEdit.BodyDigest != store.ComputeTicketBodyDigest("Updated body text after edit.") {
+		t.Errorf("body_digest not updated on edit: got %q", tkAfterEdit.BodyDigest)
+	}
+
+	// `reopened` enqueues triage again.
+	reopenBody := issuesBody(t, "acme", "boop", 314, "reopened", "Webhook triage test (edited)", 9910)
+	reqReopen := httptest.NewRequest(http.MethodPost, "/webhook/acme", strings.NewReader(reopenBody))
+	reqReopen.SetPathValue("slug", "acme")
+	reqReopen.Header.Set("X-GitHub-Event", eventIssues)
+	reqReopen.Header.Set("X-GitHub-Delivery", "delivery-boop537-issues-reopened")
+	reqReopen.Header.Set("X-Hub-Signature-256", signTestWebhook("test-secret", []byte(reopenBody)))
+	wReopen := httptest.NewRecorder()
+	h.HandleTenantWebhook(wReopen, reqReopen)
+	if wReopen.Code != http.StatusAccepted {
+		t.Fatalf("reopened status = %d, want 202; body = %s", wReopen.Code, wReopen.Body.String())
+	}
+	if len(recDisp.calls) != 2 {
+		t.Fatalf("reopened delivery should enqueue triage: got %d calls, want 2", len(recDisp.calls))
+	}
+
 	// Tenant override disabling issues still refuses cleanly with routing_disabled.
 	if _, err := st.UpsertRoutingRule(ctx, store.RoutingRule{
 		TenantID:    "acme",
@@ -167,7 +220,7 @@ func TestBOOP537_IssuesWebhookRecordedAndAckedDisabled(t *testing.T) {
 	if ackDis["status"] != "routing_disabled" {
 		t.Errorf("disabled ack status = %v, want routing_disabled", ackDis["status"])
 	}
-	if len(recDisp.calls) != 1 {
+	if len(recDisp.calls) != 2 {
 		t.Fatalf("disabled route dispatched an extra triage workflow: got %d", len(recDisp.calls))
 	}
 	tkDis, err := st.GetTicketByExternalID(ctx, "acme", store.TicketSourceGitHubIssue, "acme/boop#318")
