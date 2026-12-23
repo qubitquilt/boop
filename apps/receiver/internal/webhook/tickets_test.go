@@ -213,13 +213,68 @@ func TestBOOP560_IssuesWebhookDisabledProfileUpsertsTicketAndRedeliveryUpdates(t
 	if want := store.ComputeTicketBodyDigest("Updated description with repro steps."); list[0].BodyDigest != want {
 		t.Errorf("updated body_digest = %q, want %q", list[0].BodyDigest, want)
 	}
+
+	// Advance ticket state to planned, then deliver an edited event: state must not regress.
+	if _, err := st.DB().ExecContext(ctx, `UPDATE tickets SET state = $1 WHERE id = $2`, string(store.TicketStatePlanned), tk1.ID); err != nil {
+		t.Fatalf("advance ticket state: %v", err)
+	}
+	body3 := issuesBodyWithContent(
+		t, "acme", "boop", 401, "edited",
+		"Billing invoices are wrong (v3)",
+		"Third revision of the issue body.",
+		"https://github.com/acme/boop/issues/401",
+		9950,
+	)
+	req3 := httptest.NewRequest(http.MethodPost, "/webhook/acme", strings.NewReader(body3))
+	req3.SetPathValue("slug", "acme")
+	req3.Header.Set("X-GitHub-Event", eventIssues)
+	req3.Header.Set("X-GitHub-Delivery", "delivery-boop560-3")
+	req3.Header.Set("X-Hub-Signature-256", signTestWebhook("test-secret", []byte(body3)))
+	w3 := httptest.NewRecorder()
+	h.HandleTenantWebhook(w3, req3)
+	if w3.Code != http.StatusAccepted {
+		t.Fatalf("third delivery status = %d, want 202; body = %s", w3.Code, w3.Body.String())
+	}
+	afterEdit, err := st.GetTicket(ctx, "acme", tk1.ID)
+	if err != nil {
+		t.Fatalf("GetTicket after edit: %v", err)
+	}
+	if afterEdit.State != store.TicketStatePlanned {
+		t.Errorf("state regressed on edited webhook: got %q, want %q", afterEdit.State, store.TicketStatePlanned)
+	}
+
+	// Deliver action=closed: ticket transitions to closed.
+	body4 := issuesBodyWithContent(
+		t, "acme", "boop", 401, "closed",
+		"Billing invoices are wrong (v3)",
+		"Third revision of the issue body.",
+		"https://github.com/acme/boop/issues/401",
+		9950,
+	)
+	req4 := httptest.NewRequest(http.MethodPost, "/webhook/acme", strings.NewReader(body4))
+	req4.SetPathValue("slug", "acme")
+	req4.Header.Set("X-GitHub-Event", eventIssues)
+	req4.Header.Set("X-GitHub-Delivery", "delivery-boop560-4")
+	req4.Header.Set("X-Hub-Signature-256", signTestWebhook("test-secret", []byte(body4)))
+	w4 := httptest.NewRecorder()
+	h.HandleTenantWebhook(w4, req4)
+	if w4.Code != http.StatusAccepted {
+		t.Fatalf("closed delivery status = %d, want 202; body = %s", w4.Code, w4.Body.String())
+	}
+	afterClose, err := st.GetTicket(ctx, "acme", tk1.ID)
+	if err != nil {
+		t.Fatalf("GetTicket after close: %v", err)
+	}
+	if afterClose.State != store.TicketStateClosed {
+		t.Errorf("state after closed webhook = %q, want %q", afterClose.State, store.TicketStateClosed)
+	}
 }
 
 func TestBOOP560_TicketEndpointsAuthAndRBAC(t *testing.T) {
 	srv, sessions, st := newTicketAPIFixture(t)
 	ctx := context.Background()
 
-	tk, err := st.UpsertTicket(ctx, store.Ticket{
+	tk, err := st.UpsertTicket(ctx, store.UpsertTicketParams{
 		TenantID:   "acme",
 		Source:     store.TicketSourceGitHubIssue,
 		ExternalID: "acme/boop#10",
@@ -283,14 +338,21 @@ func TestBOOP560_TicketListFiltersPaginationAndValidation(t *testing.T) {
 	tok := sessionToken(t, sessions, "acme", 777, store.RoleMember)
 
 	base := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC).Truncate(time.Microsecond)
-	goal1 := "goal-1"
-	for _, tk := range []store.Ticket{
+	for _, tk := range []store.UpsertTicketParams{
 		{ID: "tk-1", TenantID: "acme", Source: store.TicketSourceGitHubIssue, ExternalID: "acme/r#1", State: store.TicketStateNotRun, Title: "Not adopted", Body: "b1", CreatedAt: base, UpdatedAt: base},
-		{ID: "tk-2", TenantID: "acme", Source: store.TicketSourceLinearIssue, ExternalID: "LIN-2", State: store.TicketStateTriaged, Title: "Adopted", Body: "b2", GoalID: &goal1, CreatedAt: base.Add(time.Minute), UpdatedAt: base.Add(time.Minute)},
+		{ID: "tk-2", TenantID: "acme", Source: store.TicketSourceLinearIssue, ExternalID: "LIN-2", State: store.TicketStateTriaged, Title: "Adopted", Body: "b2", CreatedAt: base.Add(time.Minute), UpdatedAt: base.Add(time.Minute)},
 		{ID: "tk-3", TenantID: "acme", Source: store.TicketSourceAuthored, ExternalID: "auth-3", State: store.TicketStateNotRun, Title: "Also not adopted", Body: "b3", CreatedAt: base.Add(2 * time.Minute), UpdatedAt: base.Add(2 * time.Minute)},
 	} {
 		if _, err := st.UpsertTicket(ctx, tk); err != nil {
 			t.Fatalf("seed %s: %v", tk.ID, err)
+		}
+	}
+	if _, _, err := st.AdoptTicket(ctx, "acme", "tk-2", "goal-1", nil, "github:777"); err != nil {
+		t.Fatalf("adopt tk-2: %v", err)
+	}
+	for i, id := range []string{"tk-1", "tk-2", "tk-3"} {
+		if _, err := st.DB().ExecContext(ctx, `UPDATE tickets SET updated_at = $1 WHERE id = $2`, base.Add(time.Duration(i)*time.Minute), id); err != nil {
+			t.Fatalf("stamp updated_at %s: %v", id, err)
 		}
 	}
 
@@ -358,7 +420,7 @@ func TestBOOP560_TicketDetailAdoptAndCrossTenantIsolation(t *testing.T) {
 	ctx := context.Background()
 	acmeTok := sessionToken(t, sessions, "acme", 777, store.RoleMember)
 
-	acmeTk, err := st.UpsertTicket(ctx, store.Ticket{
+	acmeTk, err := st.UpsertTicket(ctx, store.UpsertTicketParams{
 		TenantID:   "acme",
 		Source:     store.TicketSourceGitHubIssue,
 		ExternalID: "acme/boop#77",
@@ -369,7 +431,7 @@ func TestBOOP560_TicketDetailAdoptAndCrossTenantIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seed acme ticket: %v", err)
 	}
-	betaTk, err := st.UpsertTicket(ctx, store.Ticket{
+	betaTk, err := st.UpsertTicket(ctx, store.UpsertTicketParams{
 		TenantID:   "beta",
 		Source:     store.TicketSourceGitHubIssue,
 		ExternalID: "beta/boop#88",

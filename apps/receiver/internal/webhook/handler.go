@@ -1878,7 +1878,11 @@ func (h *Handler) handleIssues(ctx context.Context, w http.ResponseWriter, deliv
 	}
 	if !enabled {
 		if h.store != nil && tenantID != "" {
-			if err := h.upsertIssueTicket(ctx, tenantID, issue, store.TicketStateNotRun); err != nil {
+			state := store.TicketStateNotRun
+			if issue.Action == "closed" {
+				state = store.TicketStateClosed
+			}
+			if err := h.upsertIssueTicket(ctx, tenantID, issue, state); err != nil {
 				h.logger.Error("upsert ticket for disabled issues route",
 					"delivery", delivery,
 					"tenant", tenantID,
@@ -1897,7 +1901,11 @@ func (h *Handler) handleIssues(ctx context.Context, w http.ResponseWriter, deliv
 		return
 	}
 	if h.store != nil && tenantID != "" {
-		if err := h.upsertIssueTicket(ctx, tenantID, issue, store.TicketStateNew); err != nil {
+		state := store.TicketStateNew
+		if issue.Action == "closed" {
+			state = store.TicketStateClosed
+		}
+		if err := h.upsertIssueTicket(ctx, tenantID, issue, state); err != nil {
 			h.logger.Error("upsert ticket for issues route",
 				"delivery", delivery,
 				"tenant", tenantID,
@@ -2873,7 +2881,7 @@ func (h *Handler) upsertIssueTicket(ctx context.Context, tenantID string, issue 
 		title = externalID
 	}
 	num := issue.Number
-	_, err := h.store.UpsertTicket(ctx, store.Ticket{
+	_, err := h.store.UpsertTicket(ctx, store.UpsertTicketParams{
 		TenantID:   tenantID,
 		Source:     store.TicketSourceGitHubIssue,
 		ExternalID: externalID,

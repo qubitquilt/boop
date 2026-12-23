@@ -190,50 +190,78 @@ func nullNonEmptyStringPtr(v *string) any {
 	return *v
 }
 
+// UpsertTicketParams carries the intake fields for UpsertTicket.
+// GoalID and ThemeID are deliberately excluded so AdoptTicket remains the
+// single audited write path that records a ticket_adoptions row.
+type UpsertTicketParams struct {
+	ID         string
+	TenantID   string
+	Source     TicketSource
+	ExternalID string
+	State      TicketState
+	Title      string
+	Body       string
+	URL        string
+	Owner      string
+	Repo       string
+	Number     *int
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+}
+
 // UpsertTicket inserts a new ticket or updates the existing row matching
 // (tenant_id, source, external_id), recomputing body_digest from Body.
-// Existing adoption links (goal_id, theme_id) are preserved when the incoming
-// ticket leaves them nil.
-func (s *Store) UpsertTicket(ctx context.Context, t Ticket) (Ticket, error) {
-	if strings.TrimSpace(t.TenantID) == "" {
+//
+// Adoption links (goal_id, theme_id) are never written here — AdoptTicket is
+// the sole write path so every adoption is recorded in ticket_adoptions.
+//
+// On conflict, existing state is preserved so a redelivery or edit cannot
+// regress a ticket that has already advanced (e.g. triaged, planned,
+// in_review), except when closing the ticket (excluded.state = 'closed') or
+// reopening a closed ticket back to an intake state ('new' or 'not_run').
+func (s *Store) UpsertTicket(ctx context.Context, p UpsertTicketParams) (Ticket, error) {
+	if strings.TrimSpace(p.TenantID) == "" {
 		return Ticket{}, fmt.Errorf("%w: empty tenant_id", ErrInvalidTicket)
 	}
-	if !ValidTicketSource(t.Source) {
-		return Ticket{}, fmt.Errorf("%w: invalid source %q", ErrInvalidTicket, t.Source)
+	if !ValidTicketSource(p.Source) {
+		return Ticket{}, fmt.Errorf("%w: invalid source %q", ErrInvalidTicket, p.Source)
 	}
-	if strings.TrimSpace(t.ExternalID) == "" {
+	if strings.TrimSpace(p.ExternalID) == "" {
 		return Ticket{}, fmt.Errorf("%w: empty external_id", ErrInvalidTicket)
 	}
-	if !ValidTicketState(t.State) {
-		return Ticket{}, fmt.Errorf("%w: invalid state %q", ErrInvalidTicket, t.State)
+	if !ValidTicketState(p.State) {
+		return Ticket{}, fmt.Errorf("%w: invalid state %q", ErrInvalidTicket, p.State)
 	}
-	if strings.TrimSpace(t.Title) == "" {
+	if strings.TrimSpace(p.Title) == "" {
 		return Ticket{}, fmt.Errorf("%w: empty title", ErrInvalidTicket)
 	}
-	if t.ID == "" {
-		t.ID = uuid.NewString()
+	id := p.ID
+	if id == "" {
+		id = uuid.NewString()
 	}
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	if t.CreatedAt.IsZero() {
-		t.CreatedAt = now
-	} else {
-		t.CreatedAt = t.CreatedAt.UTC().Truncate(time.Microsecond)
+	createdAt := now
+	if !p.CreatedAt.IsZero() {
+		createdAt = p.CreatedAt.UTC().Truncate(time.Microsecond)
 	}
-	if t.UpdatedAt.IsZero() {
-		t.UpdatedAt = now
-	} else {
-		t.UpdatedAt = t.UpdatedAt.UTC().Truncate(time.Microsecond)
+	updatedAt := now
+	if !p.UpdatedAt.IsZero() {
+		updatedAt = p.UpdatedAt.UTC().Truncate(time.Microsecond)
 	}
-	t.BodyDigest = ComputeTicketBodyDigest(t.Body)
+	bodyDigest := ComputeTicketBodyDigest(p.Body)
 
 	row := s.db.QueryRowContext(ctx, `
 		INSERT INTO tickets (
 			id, tenant_id, source, external_id, state,
 			title, body, body_digest, url, owner, repo, number,
-			goal_id, theme_id, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+			created_at, updated_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 		ON CONFLICT (tenant_id, source, external_id) DO UPDATE SET
-			state       = excluded.state,
+			state       = CASE
+				WHEN excluded.state = 'closed' THEN 'closed'
+				WHEN tickets.state = 'closed' AND excluded.state IN ('new', 'not_run') THEN excluded.state
+				ELSE tickets.state
+			END,
 			title       = excluded.title,
 			body        = excluded.body,
 			body_digest = excluded.body_digest,
@@ -241,13 +269,11 @@ func (s *Store) UpsertTicket(ctx context.Context, t Ticket) (Ticket, error) {
 			owner       = COALESCE(NULLIF(excluded.owner, ''), tickets.owner),
 			repo        = COALESCE(NULLIF(excluded.repo, ''), tickets.repo),
 			number      = COALESCE(excluded.number, tickets.number),
-			goal_id     = COALESCE(excluded.goal_id, tickets.goal_id),
-			theme_id    = COALESCE(excluded.theme_id, tickets.theme_id),
 			updated_at  = excluded.updated_at
 		RETURNING `+ticketSelectColumns,
-		t.ID, t.TenantID, string(t.Source), t.ExternalID, string(t.State),
-		t.Title, t.Body, t.BodyDigest, t.URL, t.Owner, t.Repo, nullIntPtr(t.Number),
-		nullNonEmptyStringPtr(t.GoalID), nullNonEmptyStringPtr(t.ThemeID), t.CreatedAt, t.UpdatedAt,
+		id, p.TenantID, string(p.Source), p.ExternalID, string(p.State),
+		p.Title, p.Body, bodyDigest, p.URL, p.Owner, p.Repo, nullIntPtr(p.Number),
+		createdAt, updatedAt,
 	)
 	out, err := scanTicket(row)
 	if err != nil {
