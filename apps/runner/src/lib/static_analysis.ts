@@ -128,6 +128,47 @@ function isWithinRepo(dir: string, repoDir: string): boolean {
 }
 
 /**
+ * createRepoUpwardFinder returns a memoized walker that climbs upward
+ * from `startDir` to `repoDir` (inclusive, never above `repoDir`) and
+ * returns the first directory for which `predicate(dir)` is true, or
+ * `null` when none matches. Every visited directory shares the resolved
+ * result so sibling lookups do not repeat the walk.
+ */
+function createRepoUpwardFinder(
+  repoDir: string,
+  predicate: (dir: string) => Promise<boolean>,
+): (startDir: string) => Promise<string | null> {
+  const memo = new Map<string, string | null>();
+  const root = normalizeRepoRoot(repoDir);
+  const repoParent = dirname(root);
+  return async (startDir: string): Promise<string | null> => {
+    const cached = memo.get(startDir);
+    if (cached !== undefined) return cached;
+
+    const visited: string[] = [];
+    let found: string | null = null;
+    let dir = startDir;
+    while (isWithinRepo(dir, root) && dir !== repoParent) {
+      const existing = memo.get(dir);
+      if (existing !== undefined) {
+        found = existing;
+        break;
+      }
+      visited.push(dir);
+      if (await predicate(dir)) {
+        found = dir;
+        break;
+      }
+      const parent = dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+    for (const d of visited) memo.set(d, found);
+    return found;
+  };
+}
+
+/**
  * probeNodeModulesDir checks whether `dir/node_modules` is a present,
  * non-empty directory. ENOENT / ENOTDIR return false; any other fs
  * error (EACCES, missing fs seam) throws so the caller fails closed
@@ -169,6 +210,37 @@ async function probeNodeModulesDir(
 }
 
 /**
+ * probeInstalledPackage checks whether `dir/node_modules/<pkgRoot>`
+ * exists (following workspace symlinks via stat). Unlike
+ * probeNodeModulesDir, an unreadable/missing fs seam returns false so
+ * diagnostic filtering stays fail-soft once tsc has already run.
+ */
+async function probeInstalledPackage(
+  dir: string,
+  pkgRoot: string,
+  fs: Deps["fs"] | undefined,
+): Promise<boolean> {
+  const pkgPath = join(dir, "node_modules", pkgRoot);
+  if (typeof fs?.stat === "function") {
+    try {
+      await fs.stat(pkgPath);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  if (typeof fs?.readdir === "function") {
+    try {
+      await fs.readdir(pkgPath);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+/**
  * createNodeModulesChecker returns a memoized predicate that walks
  * upward from `startDir` to `repoDir` (inclusive, never above
  * `repoDir`) looking for an installed `node_modules` directory.
@@ -180,28 +252,31 @@ function createNodeModulesChecker(
   repoDir: string,
   fs: Deps["fs"] | undefined,
 ): (startDir: string) => Promise<boolean> {
-  const memo = new Map<string, boolean>();
-  const root = normalizeRepoRoot(repoDir);
-  const repoParent = dirname(root);
-  return async (startDir: string): Promise<boolean> => {
-    const cached = memo.get(startDir);
-    if (cached !== undefined) return cached;
+  const find = createRepoUpwardFinder(repoDir, (dir) => probeNodeModulesDir(dir, fs));
+  return async (startDir: string): Promise<boolean> => (await find(startDir)) !== null;
+}
 
-    const visited: string[] = [];
-    let found = false;
-    let dir = startDir;
-    while (isWithinRepo(dir, root) && dir !== repoParent) {
-      visited.push(dir);
-      if (await probeNodeModulesDir(dir, fs)) {
-        found = true;
-        break;
-      }
-      const parent = dirname(dir);
-      if (parent === dir) break;
-      dir = parent;
+/**
+ * createPackagePresenceChecker returns a memoized predicate that walks
+ * upward from `startDir` to `repoDir` checking whether
+ * `node_modules/<pkgRoot>` is installed. Used to distinguish missing
+ * dependencies from genuine broken subpath imports on installed
+ * packages (e.g. `@boop/ui/deleted-component` or `next/nonexistent`).
+ */
+function createPackagePresenceChecker(
+  repoDir: string,
+  fs: Deps["fs"] | undefined,
+): (startDir: string, pkgRoot: string) => Promise<boolean> {
+  const finders = new Map<string, (startDir: string) => Promise<string | null>>();
+  return async (startDir: string, pkgRoot: string): Promise<boolean> => {
+    let find = finders.get(pkgRoot);
+    if (!find) {
+      find = createRepoUpwardFinder(repoDir, (dir) =>
+        probeInstalledPackage(dir, pkgRoot, fs),
+      );
+      finders.set(pkgRoot, find);
     }
-    for (const d of visited) memo.set(d, found);
-    return found;
+    return (await find(startDir)) !== null;
   };
 }
 
@@ -222,49 +297,24 @@ async function groupByTsconfig(
   files: readonly string[],
   fs: Deps["fs"],
 ): Promise<TsconfigGroup[]> {
-  // The memo maps a directory to the RESOLVED nearest config at or
-  // above it — never to a raw probe result. A directory that merely
-  // lacks its own tsconfig.json must not be remembered as
-  // "config-less": its answer is whatever the walk finds above it,
-  // and a sibling file starting from that same directory has to
-  // inherit that walk, not a cached null.
-  const memo = new Map<string, string | null>();
-  const configFor = async (file: string): Promise<string | null> => {
-    const startDir = dirname(join(repoDir, file));
-    const cached = memo.get(startDir);
-    if (cached !== undefined) return cached;
-
-    const visited: string[] = [];
-    let found: string | null = null;
-    let dir = startDir;
-    const repoParent = dirname(repoDir);
-    while (isWithinRepo(dir, repoDir) && dir !== repoParent) {
-      visited.push(dir);
-      try {
-        await fs.readFile(join(dir, "tsconfig.json"));
-        found = dir;
-        break;
-      } catch (e) {
-        // Only "it is not there" means "keep walking". Any other
-        // error — EACCES, EISDIR, a broken fs seam — means discovery
-        // cannot be trusted for this path; it is propagated so the
-        // caller never mistakes a configured file for a config-less
-        // one and sends it to the tsconfig-ignoring tsc form.
-        if ((e as { code?: unknown } | null)?.code !== "ENOENT") throw e;
-        const parent = dirname(dir);
-        if (parent === dir) break;
-        dir = parent;
-      }
+  const findTsconfig = createRepoUpwardFinder(repoDir, async (dir) => {
+    try {
+      await fs.readFile(join(dir, "tsconfig.json"));
+      return true;
+    } catch (e) {
+      // Only "it is not there" means "keep walking". Any other
+      // error — EACCES, EISDIR, a broken fs seam — means discovery
+      // cannot be trusted for this path; it is propagated so the
+      // caller never mistakes a configured file for a config-less
+      // one and sends it to the tsconfig-ignoring tsc form.
+      if ((e as { code?: unknown } | null)?.code !== "ENOENT") throw e;
+      return false;
     }
-    // Every directory on the walk shares the same nearest config —
-    // the one the walk ended on — so they all memoize to it.
-    for (const d of visited) memo.set(d, found);
-    return found;
-  };
+  });
 
   const groups = new Map<string | null, string[]>();
   for (const file of files) {
-    const configDir = await configFor(file);
+    const configDir = await findTsconfig(dirname(join(repoDir, file)));
     const group = groups.get(configDir) ?? [];
     group.push(file);
     groups.set(configDir, group);
@@ -467,12 +517,42 @@ function isExternalModuleSpecifier(spec: string): boolean {
   return true;
 }
 
+// Extract the package root directory under `node_modules` for a bare or
+// scoped external specifier (`@scope/pkg/subpath` -> `@scope/pkg`,
+// `pkg/subpath` -> `pkg`, `node:fs` -> `@types/node`). Returns null for
+// local/relative/alias specifiers or malformed scoped names.
+function externalPackageRoot(spec: string): string | null {
+  if (!isExternalModuleSpecifier(spec)) return null;
+  if (spec.startsWith("node:")) return "@types/node";
+  if (spec.startsWith("@")) {
+    const firstSlash = spec.indexOf("/");
+    if (firstSlash <= 1) return null;
+    const secondSlash = spec.indexOf("/", firstSlash + 1);
+    const scopePkg = secondSlash < 0 ? spec : spec.slice(0, secondSlash);
+    return scopePkg.length > firstSlash + 1 ? scopePkg : null;
+  }
+  const slash = spec.indexOf("/");
+  return slash < 0 ? spec : spec.slice(0, slash);
+}
+
 // Diagnostics that directly signal uninstalled external packages or
 // missing JSX / `@types/*` ambient declarations in a partial workspace.
-function isDirectMissingDepDiagnostic(diag: TscDiagnostic): boolean {
+// For `TS2307`/`TS2792`, checks whether `node_modules/<pkgRoot>` is
+// installed: if the package IS installed, a broken subpath import (like
+// `@boop/ui/deleted-component` or `next/nonexistent`) is a real error
+// and is kept; if the package is absent, it is a missing-dependency
+// artifact and is filtered.
+async function isDirectMissingDepDiagnostic(
+  diag: TscDiagnostic,
+  fileDir: string,
+  isPackageInstalled: (startDir: string, pkgRoot: string) => Promise<boolean>,
+): Promise<boolean> {
   if (diag.code === "2307" || diag.code === "2792") {
     const spec = extractMissingModuleSpecifier(diag.body);
-    return spec !== null && isExternalModuleSpecifier(spec);
+    if (!spec) return false;
+    const pkgRoot = externalPackageRoot(spec);
+    if (!pkgRoot) return false;
+    return !(await isPackageInstalled(fileDir, pkgRoot));
   }
   if (diag.code === "2688" || diag.code === "2875") {
     return true;
@@ -518,8 +598,14 @@ type TscParseResult = {
   filteredPaths: string[];
 };
 
-function parseTsc(stdout: string, rebase?: (p: string) => string): TscParseResult {
-  const parsed: Array<TscDiagnostic & { rebasedPath: string }> = [];
+async function parseTsc(
+  stdout: string,
+  repoDir: string,
+  isPackageInstalled: (startDir: string, pkgRoot: string) => Promise<boolean>,
+  rebase?: (p: string) => string,
+): Promise<TscParseResult> {
+  const parsed: Array<TscDiagnostic & { rebasedPath: string; directMissing: boolean }> = [];
+  const filesWithMissingDeps = new Set<string>();
   for (const diagLine of stdout.split("\n")) {
     const diag = parseTscLine(diagLine);
     if (!diag) continue;
@@ -529,21 +615,23 @@ function parseTsc(stdout: string, rebase?: (p: string) => string): TscParseResul
     // map key on the id, and a config-relative path in the id would
     // collide across two packages reporting the same src/x.ts.
     const rebasedPath = rebase ? rebase(diag.path) : diag.path;
-    parsed.push({ ...diag, rebasedPath });
-  }
-
-  const filesWithMissingDeps = new Set<string>();
-  for (const diag of parsed) {
-    if (isDirectMissingDepDiagnostic(diag)) {
-      filesWithMissingDeps.add(diag.rebasedPath);
+    const fileDir = dirname(join(repoDir, rebasedPath));
+    const directMissing = await isDirectMissingDepDiagnostic(
+      diag,
+      fileDir,
+      isPackageInstalled,
+    );
+    if (directMissing) {
+      filesWithMissingDeps.add(rebasedPath);
     }
+    parsed.push({ ...diag, rebasedPath, directMissing });
   }
 
   const findings: Finding[] = [];
   const filteredPaths: string[] = [];
   for (const diag of parsed) {
     if (
-      isDirectMissingDepDiagnostic(diag) ||
+      diag.directMissing ||
       (filesWithMissingDeps.has(diag.rebasedPath) &&
         isCascadeMissingDepDiagnostic(diag))
     ) {
@@ -928,6 +1016,7 @@ export async function runStaticAnalysis(
   const exits: StaticAnalysisReport["exits"] = {};
   const changedSet = new Set(changedFiles.map((f) => (f.startsWith("./") ? f.slice(2) : f)));
   const perRun: Finding[][] = [];
+  const isPackageInstalled = createPackagePresenceChecker(repoDir, deps.fs);
   let filteredCount = 0;
 
   for (const out of outputs) {
@@ -951,7 +1040,12 @@ export async function runStaticAnalysis(
     let parsed: Finding[];
     let parsedFiltered = 0;
     if (out.tool === "tsc") {
-      const tscResult = parseTsc(out.stdout, rebase);
+      const tscResult = await parseTsc(
+        out.stdout,
+        repoDir,
+        isPackageInstalled,
+        rebase,
+      );
       parsed = tscResult.findings;
       parsedFiltered = tscResult.filteredPaths.length;
       filteredCount += tscResult.filteredPaths.filter((p) => changedSet.has(p)).length;

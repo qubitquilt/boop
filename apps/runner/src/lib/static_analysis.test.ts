@@ -1049,5 +1049,156 @@ describe("static_analysis", () => {
       assert.equal(verdict.outcome, "not_met");
       assert.equal(verdict.codeCorrectness.met, false);
     });
+
+    it("absent workspace package @boop/ui filters TS2307 and keeps code-correctness met (#1512)", async () => {
+      const fs = {
+        readFile: async (p: string) => {
+          if (p === "/work/repo/apps/web-tenant/tsconfig.json") return "{}";
+          throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+        },
+        stat: async (p: string) => {
+          // Root node_modules exists, but @boop/ui is not installed/linked.
+          if (p === "/work/repo/node_modules") return { mtimeMs: 0, size: 0 };
+          throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+        },
+      };
+      const execFile = async (cmd: string, args: string[]) => {
+        if (args[0] === "--no-install" && args[1] === "tsc") return { exitCode: 0 };
+        if (args[0] === "--no-install") return { exitCode: 1 };
+        if (cmd === "npx" && args[0] === "tsc") {
+          return {
+            exitCode: 2,
+            stdout:
+              "src/page.tsx(1,24): error TS2307: Cannot find module '@boop/ui' or its corresponding type declarations.",
+            stderr: "",
+          };
+        }
+        return { exitCode: 127 };
+      };
+
+      const ctx = makeCtx({
+        scope: { changedFiles: ["apps/web-tenant/src/page.tsx"] },
+      });
+      const deps = makeDeps(execFile as never, { fs });
+      const state: State = { passed: [], findings: [] };
+      const result = await runStaticAnalysis(ctx, deps, state);
+
+      assert.equal(result.ran, true);
+      assert.equal(result.filtered, 1);
+      assert.equal(result.emitted, 0);
+      assert.deepEqual(state.findings, []);
+
+      const verdict = await evaluateReviewVerdict(
+        { ...fakeCtx, prTitle: "Use @boop/ui" } as Ctx,
+        recordingDeps() as unknown as Deps,
+        state,
+      );
+      assert.equal(verdict.outcome, "met");
+      assert.equal(verdict.codeCorrectness.met, true);
+    });
+
+    it("installed workspace package @boop/ui keeps broken subpath TS2307 and fails code-correctness (#1512)", async () => {
+      const fs = {
+        readFile: async (p: string) => {
+          if (p === "/work/repo/apps/web-tenant/tsconfig.json") return "{}";
+          throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+        },
+        stat: async (p: string) => {
+          if (
+            p === "/work/repo/apps/web-tenant/node_modules" ||
+            p === "/work/repo/apps/web-tenant/node_modules/@boop/ui"
+          ) {
+            return { mtimeMs: 0, size: 0 };
+          }
+          throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+        },
+      };
+      const execFile = async (cmd: string, args: string[]) => {
+        if (args[0] === "--no-install" && args[1] === "tsc") return { exitCode: 0 };
+        if (args[0] === "--no-install") return { exitCode: 1 };
+        if (cmd === "npx" && args[0] === "tsc") {
+          return {
+            exitCode: 2,
+            stdout:
+              "src/page.tsx(2,24): error TS2307: Cannot find module '@boop/ui/deleted-component' or its corresponding type declarations.",
+            stderr: "",
+          };
+        }
+        return { exitCode: 127 };
+      };
+
+      const ctx = makeCtx({
+        scope: { changedFiles: ["apps/web-tenant/src/page.tsx"] },
+      });
+      const deps = makeDeps(execFile as never, { fs });
+      const state: State = { passed: [], findings: [] };
+      const result = await runStaticAnalysis(ctx, deps, state);
+
+      assert.equal(result.ran, true);
+      assert.equal(result.filtered, undefined);
+      assert.equal(result.emitted, 1);
+      assert.equal(
+        state.findings?.[0]?.id,
+        "static-tsc-apps/web-tenant/src/page.tsx:2:2307",
+      );
+
+      const verdict = await evaluateReviewVerdict(
+        { ...fakeCtx, prTitle: "Import deleted UI subpath" } as Ctx,
+        recordingDeps() as unknown as Deps,
+        state,
+      );
+      assert.equal(verdict.outcome, "not_met");
+      assert.equal(verdict.codeCorrectness.met, false);
+    });
+
+    it("installed third-party package keeps broken subpath TS2307 while filtering absent packages (#1512)", async () => {
+      const fs = {
+        readFile: async (p: string) => {
+          if (p === "/work/repo/tsconfig.json") return "{}";
+          throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+        },
+        stat: async (p: string) => {
+          // `next` IS installed at repo root, while `react` is absent.
+          if (
+            p === "/work/repo/node_modules" ||
+            p === "/work/repo/node_modules/next"
+          ) {
+            return { mtimeMs: 0, size: 0 };
+          }
+          throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+        },
+      };
+      const tscOutput = [
+        "src/nav.tsx(1,22): error TS2307: Cannot find module 'react' or its corresponding type declarations.",
+        "src/nav.tsx(2,18): error TS2307: Cannot find module 'next/nonexistent' or its corresponding type declarations.",
+      ].join("\n");
+
+      const execFile = async (cmd: string, args: string[]) => {
+        if (args[0] === "--no-install" && args[1] === "tsc") return { exitCode: 0 };
+        if (args[0] === "--no-install") return { exitCode: 1 };
+        if (cmd === "npx" && args[0] === "tsc") {
+          return { exitCode: 2, stdout: tscOutput, stderr: "" };
+        }
+        return { exitCode: 127 };
+      };
+
+      const ctx = makeCtx({ scope: { changedFiles: ["src/nav.tsx"] } });
+      const deps = makeDeps(execFile as never, { fs });
+      const state: State = { passed: [], findings: [] };
+      const result = await runStaticAnalysis(ctx, deps, state);
+
+      assert.equal(result.ran, true);
+      assert.equal(result.filtered, 1);
+      assert.equal(result.emitted, 1);
+      assert.equal(state.findings?.[0]?.id, "static-tsc-src/nav.tsx:2:2307");
+
+      const verdict = await evaluateReviewVerdict(
+        { ...fakeCtx, prTitle: "Import broken next subpath" } as Ctx,
+        recordingDeps() as unknown as Deps,
+        state,
+      );
+      assert.equal(verdict.outcome, "not_met");
+      assert.equal(verdict.codeCorrectness.met, false);
+    });
   });
 });

@@ -3269,13 +3269,18 @@ pass walks upward to the repo root looking for an installed, non-empty
 or `node_modules check failed; skipping tsc`) rather than emitting
 missing-dependency `TS2307`/`TS7026` cascades that would trip the
 deterministic `code-correctness` verdict. When a partial workspace has
-`node_modules` installed but external packages or JSX ambient types are
-still absent, the `tsc` parser drops direct missing-dependency
-diagnostics (external-specifier `TS2307`/`TS2792`, `TS2688`, `TS2875`,
-and `TS7026` `JSX.IntrinsicElements`) and their per-file downstream
-cascades (`TS7006`, `TS7031`, `TS2786`, `TS2741` on `'children'`, and
-`TS2304`/`TS2503` on `'React'`/`'JSX'`/`'NodeJS'`), while preserving
-broken relative/path-alias `TS2307` imports and genuine type errors.
+`node_modules` installed but specific packages or JSX ambient types are
+still absent, the `tsc` parser checks `node_modules/<pkgRoot>` upward to
+the repo root (`@types/node` for `node:` built-ins) before filtering an
+external-specifier `TS2307`/`TS2792` — dropping it only when the package
+root is absent and preserving broken subpath imports (such as
+`@boop/ui/deleted-component` or `next/nonexistent`) when the package is
+installed. It also drops `TS2688`, `TS2875`, `TS7026`
+(`JSX.IntrinsicElements`), and per-file downstream cascades on files
+with a direct missing-dependency error (`TS7006`, `TS7031`, `TS2786`,
+`TS2741` on `'children'`, `TS2503` on `'React'`/`'JSX'`/`'NodeJS'`, and
+`TS2304` on `'React'`/`'JSX'`), while preserving broken
+relative/path-alias `TS2307` imports and genuine type errors.
 
 The pass is **budget-bounded**: a 30-second timeout per lint
 invocation and a 60-second one per project tsc run, lint runs chunked
