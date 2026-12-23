@@ -835,139 +835,144 @@ async function readRepoFileRanged(
   window: number,
 ): Promise<{ out: ReadRepoFileResult; totalChars: number }> {
   const handle = await open(resolved, "r");
-  let primaryErr: unknown;
-  let hasPrimaryErr = false;
+  let value: { out: ReadRepoFileResult; totalChars: number };
   try {
-    const st = await handle.stat();
-    const fileSize = Math.max(0, st.size);
-    const index = getFileOffsetIndex(fs, resolved, fileSize, st.mtimeMs);
-
-    // Every UTF-16 code unit takes at least 1 UTF-8 byte, so an offset
-    // at or past `fileSize` (or a cached `totalChars`) is guaranteed to
-    // be at or past EOF. Short-circuit without reading for empty files,
-    // files whose exact character count is already cached, or large files
-    // past EOF; small uncached files fall through to `seekToCharOffset`
-    // so the returned `offset` stays an exact character count even on
-    // multibyte UTF-8.
-    if (
-      fileSize === 0 ||
-      (index.totalChars !== undefined && requestedOffset >= index.totalChars) ||
-      (requestedOffset >= fileSize && fileSize > READ_FILE_SEEK_CHUNK_BYTES)
-    ) {
-      if (fileSize === 0) index.totalChars = 0;
-      const clampedOffset = index.totalChars ?? fileSize;
-      return {
-        out: {
-          path: resolved,
-          content: "",
-          offset: clampedOffset,
-          nextOffset: null,
-          truncated: false,
-          totalBytes: fileSize,
-        },
-        totalChars: index.totalChars ?? fileSize,
-      };
-    }
-
-    const start = await seekToCharOffset(handle, fileSize, index, requestedOffset);
-    if (start.byteOffset >= fileSize) {
-      index.totalChars = start.charOffset;
-      return {
-        out: {
-          path: resolved,
-          content: "",
-          offset: start.charOffset,
-          nextOffset: null,
-          truncated: false,
-          totalBytes: fileSize,
-        },
-        totalChars: start.charOffset,
-      };
-    }
-
-    const chunks: Buffer[] = [];
-    let readPos = start.byteOffset;
-    let endByte = start.byteOffset;
-    let charsCollected = 0;
-    let carry: Buffer = Buffer.alloc(0);
-
-    while (charsCollected < window && readPos < fileSize) {
-      const remainingChars = window - charsCollected;
-      // `+ 4` covers a trailing 4-byte UTF-8 sequence so an ASCII page
-      // completes in a single read call.
-      const toRead = Math.min(
-        Math.max(4, remainingChars + 4 - carry.length),
-        fileSize - readPos,
-      );
-      const buf = Buffer.allocUnsafe(carry.length + toRead);
-      if (carry.length > 0) carry.copy(buf, 0);
-      const { bytesRead } = await handle.read(buf, carry.length, toRead, readPos);
-      if (bytesRead === 0) break;
-      readPos += bytesRead;
-      const totalLen = carry.length + bytesRead;
-      const atEof = readPos >= fileSize;
-      const adv = advanceUtf8(
-        buf,
-        totalLen,
-        remainingChars,
-        atEof,
-        charsCollected === 0 ? "allow-first" : "never",
-      );
-      if (adv.bytesConsumed > 0) {
-        chunks.push(buf.subarray(0, adv.bytesConsumed));
-      }
-      charsCollected += adv.charsConsumed;
-      endByte += adv.bytesConsumed;
-      if (adv.hitLimit) break;
-      const leftover = totalLen - adv.bytesConsumed;
-      carry = leftover > 0 ? Buffer.from(buf.subarray(adv.bytesConsumed, totalLen)) : Buffer.alloc(0);
-    }
-
-    const content =
-      chunks.length === 0
-        ? ""
-        : chunks.length === 1
-          ? chunks[0]!.toString("utf8")
-          : Buffer.concat(chunks).toString("utf8");
-    const endChar = start.charOffset + content.length;
-    recordCheckpoint(index, endChar, endByte);
-    const truncated = endByte < fileSize;
-    if (!truncated) {
-      index.totalChars = endChar;
-    }
-
-    return {
-      out: {
-        path: resolved,
-        content,
-        offset: start.charOffset,
-        nextOffset: truncated ? endChar : null,
-        truncated,
-        totalBytes: fileSize,
-      },
-      // While the file is still truncated and EOF has not been seen yet,
-      // `totalChars` must stay above `endChar` so coverage is not granted
-      // before the last page reaches EOF.
-      totalChars: index.totalChars ?? Math.max(endChar + 1, fileSize),
-    };
+    value = await readWindowFromHandle(handle, fs, resolved, requestedOffset, window);
   } catch (err) {
-    primaryErr = err;
-    hasPrimaryErr = true;
-    throw err;
-  } finally {
+    // Keep the primary stat/read failure intact while attaching the
+    // close error so neither failure is silently dropped.
     try {
       await handle.close();
     } catch (closeErr) {
-      if (!hasPrimaryErr) {
-        throw closeErr;
-      }
-      // Keep the primary stat/read failure intact while attaching the
-      // close error so neither failure is silently dropped.
-      if (primaryErr instanceof Error) {
-        (primaryErr as Error & { closeError?: unknown }).closeError = closeErr;
+      if (err instanceof Error) {
+        (err as Error & { closeError?: unknown }).closeError = closeErr;
       }
     }
+    throw err;
   }
+  await handle.close();
+  return value;
+}
+
+async function readWindowFromHandle(
+  handle: FileHandleLike,
+  fs: FsLike,
+  resolved: string,
+  requestedOffset: number,
+  window: number,
+): Promise<{ out: ReadRepoFileResult; totalChars: number }> {
+  const st = await handle.stat();
+  const fileSize = Math.max(0, st.size);
+  const index = getFileOffsetIndex(fs, resolved, fileSize, st.mtimeMs);
+
+  // Every UTF-16 code unit takes at least 1 UTF-8 byte, so an offset
+  // at or past `fileSize` (or a cached `totalChars`) is guaranteed to
+  // be at or past EOF. Short-circuit without reading for empty files,
+  // files whose exact character count is already cached, or large files
+  // past EOF; small uncached files fall through to `seekToCharOffset`
+  // so the returned `offset` stays an exact character count even on
+  // multibyte UTF-8.
+  if (
+    fileSize === 0 ||
+    (index.totalChars !== undefined && requestedOffset >= index.totalChars) ||
+    (requestedOffset >= fileSize && fileSize > READ_FILE_SEEK_CHUNK_BYTES)
+  ) {
+    if (fileSize === 0) index.totalChars = 0;
+    const clampedOffset = index.totalChars ?? fileSize;
+    return {
+      out: {
+        path: resolved,
+        content: "",
+        offset: clampedOffset,
+        nextOffset: null,
+        truncated: false,
+        totalBytes: fileSize,
+      },
+      totalChars: index.totalChars ?? fileSize,
+    };
+  }
+
+  const start = await seekToCharOffset(handle, fileSize, index, requestedOffset);
+  if (start.byteOffset >= fileSize) {
+    index.totalChars = start.charOffset;
+    return {
+      out: {
+        path: resolved,
+        content: "",
+        offset: start.charOffset,
+        nextOffset: null,
+        truncated: false,
+        totalBytes: fileSize,
+      },
+      totalChars: start.charOffset,
+    };
+  }
+
+  const chunks: Buffer[] = [];
+  let readPos = start.byteOffset;
+  let endByte = start.byteOffset;
+  let charsCollected = 0;
+  let carry: Buffer = Buffer.alloc(0);
+
+  while (charsCollected < window && readPos < fileSize) {
+    const remainingChars = window - charsCollected;
+    // `+ 4` covers a trailing 4-byte UTF-8 sequence so an ASCII page
+    // completes in a single read call.
+    const toRead = Math.min(
+      Math.max(4, remainingChars + 4 - carry.length),
+      fileSize - readPos,
+    );
+    const buf = Buffer.allocUnsafe(carry.length + toRead);
+    if (carry.length > 0) carry.copy(buf, 0);
+    const { bytesRead } = await handle.read(buf, carry.length, toRead, readPos);
+    if (bytesRead === 0) break;
+    readPos += bytesRead;
+    const totalLen = carry.length + bytesRead;
+    const atEof = readPos >= fileSize;
+    const adv = advanceUtf8(
+      buf,
+      totalLen,
+      remainingChars,
+      atEof,
+      charsCollected === 0 ? "allow-first" : "never",
+    );
+    if (adv.bytesConsumed > 0) {
+      chunks.push(buf.subarray(0, adv.bytesConsumed));
+    }
+    charsCollected += adv.charsConsumed;
+    endByte += adv.bytesConsumed;
+    if (adv.hitLimit) break;
+    const leftover = totalLen - adv.bytesConsumed;
+    carry = leftover > 0 ? Buffer.from(buf.subarray(adv.bytesConsumed, totalLen)) : Buffer.alloc(0);
+  }
+
+  const content =
+    chunks.length === 0
+      ? ""
+      : chunks.length === 1
+        ? chunks[0]!.toString("utf8")
+        : Buffer.concat(chunks).toString("utf8");
+  const endChar = start.charOffset + content.length;
+  recordCheckpoint(index, endChar, endByte);
+  const truncated = endByte < fileSize;
+  if (!truncated) {
+    index.totalChars = endChar;
+  }
+
+  return {
+    out: {
+      path: resolved,
+      content,
+      offset: start.charOffset,
+      nextOffset: truncated ? endChar : null,
+      truncated,
+      totalBytes: fileSize,
+    },
+    // While the file is still truncated and EOF has not been seen yet,
+    // `totalChars` must stay above `endChar` so coverage is not granted
+    // before the last page reaches EOF.
+    totalChars: index.totalChars ?? Math.max(endChar + 1, fileSize),
+  };
 }
 
 async function readRepoFile(

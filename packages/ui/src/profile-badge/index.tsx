@@ -101,7 +101,11 @@ export function describeProfilePermissions(
 ): ProfilePermissionSummary {
   const reads: string[] = [];
   const writes: string[] = [];
-  const keys = Object.keys(tokenPermissions).sort();
+  // Code-unit order, the order Array#sort used before S2871 required a
+  // comparator: the rendered read/write lists keep their current order.
+  const keys = Object.keys(tokenPermissions).sort((a, b) =>
+    a < b ? -1 : a > b ? 1 : 0,
+  );
 
   for (const key of keys) {
     const access = tokenPermissions[key];

@@ -442,10 +442,10 @@ export async function createTuiController(
       }
     };
 
-    const handlePaletteKey = (key: KeyLike): boolean => {
+    const handlePaletteKey = (key: KeyLike): void => {
       if ((key.ctrl || key.meta) && key.name.toLowerCase() === "k") {
         closePalette();
-        return false;
+        return;
       }
       if (key.name === "escape") {
         if (paletteMode === "argument") {
@@ -457,7 +457,7 @@ export async function createTuiController(
           closePalette();
         }
         renderPalette();
-        return false;
+        return;
       }
       if (key.name === "up" || key.name === "down") {
         if (paletteMode === "commands") {
@@ -468,14 +468,14 @@ export async function createTuiController(
           }
         }
         renderPalette();
-        return false;
+        return;
       }
       if (key.name === "backspace") {
         if (paletteMode === "argument") paletteArgument = paletteArgument.slice(0, -1);
         else paletteQuery = paletteQuery.slice(0, -1);
         paletteError = "";
         renderPalette();
-        return false;
+        return;
       }
       if (key.name === "return" || key.name === "enter") {
         if (paletteMode === "argument") {
@@ -499,19 +499,19 @@ export async function createTuiController(
           } else {
             renderPalette();
           }
-          return false;
+          return;
         }
         const items = filteredPaletteItems();
         const item = items[paletteSelected];
         if (item) executePaletteItem(item);
-        return false;
+        return;
       }
       if (key.name === "space" && !key.ctrl && !key.meta) {
         if (paletteMode === "argument") paletteArgument += " ";
         else paletteQuery += " ";
         paletteError = "";
         renderPalette();
-        return false;
+        return;
       }
       if (
         !key.ctrl &&
@@ -524,20 +524,20 @@ export async function createTuiController(
         paletteError = "";
         renderPalette();
       }
-      return false;
+      return;
     };
 
-    const handleStageKey = (key: KeyLike): boolean => {
+    const handleStageKey = (key: KeyLike): void => {
       if ((key.ctrl || key.meta) && key.name.toLowerCase() === "k") {
         openPalette();
-        return false;
+        return;
       }
       if (finalMode) {
         if (key.name === "return" || key.name === "enter" || key.name === "q") {
           exitRequested = true;
           resolveExit?.();
         }
-        return false;
+        return;
       }
       if (key.name === "up" || key.name === "down") {
         selectedStageIndex =
@@ -546,22 +546,22 @@ export async function createTuiController(
             MACRO_STAGE_IDS.length) %
           MACRO_STAGE_IDS.length;
         update(lastState, Date.now());
-        return false;
+        return;
       }
       if (key.name === "return" || key.name === "enter" || key.name === "space") {
         const id = MACRO_STAGE_IDS[selectedStageIndex];
-        if (!id) return false;
+        if (!id) return;
         expandedStageId = expandedStageId === id ? null : id;
         update(lastState, Date.now());
-        return false;
+        return;
       }
       if (key.name.toLowerCase() === "d") {
         const id = MACRO_STAGE_IDS[selectedStageIndex];
-        if (!id) return false;
+        if (!id) return;
         expandedStageId = expandedStageId === id ? null : id;
         update(lastState, Date.now());
       }
-      return false;
+      return;
     };
 
     const update = (state: ProgressState, now: number = Date.now()): void => {

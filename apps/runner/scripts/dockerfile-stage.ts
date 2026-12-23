@@ -181,7 +181,9 @@ export function extractGrepFile(statement: string): string | undefined {
  * `;`, which is where the boundary is.
  */
 export function extractChecksumVerification(stageBody: string): string | undefined {
-  return stageBody.match(/[^;]*sha256sum -c -/)?.[0].trim();
+  // The lookbehind makes only a segment start attempt the scan, so a
+  // long `;`-free body cannot backtrack from every position in it.
+  return stageBody.match(/(?<![^;])[^;]*sha256sum -c -/)?.[0].trim();
 }
 
 /**
@@ -198,8 +200,9 @@ function curlStatements(stageBody: string): string[] {
   const statements: string[] = [];
   // `curl` as a command: at the start of a line, after a `;`, or
   // right after `RUN`. Not the word inside another command's
-  // arguments.
-  const command = /(^|[;]\s*|\bRUN\s+)[ \t]*curl\b/gm;
+  // arguments. The whitespace after each anchor is folded into the
+  // anchor so no two quantifiers compete for the same spaces.
+  const command = /(?:^[ \t]*|[;]\s*|\bRUN\s+)curl\b/gm;
   for (const match of stageBody.matchAll(command)) {
     const start = (match.index ?? 0) + match[0].length - "curl".length;
     const rest = stageBody.slice(start);

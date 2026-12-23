@@ -261,10 +261,14 @@ export function buildSurveyPrompt(
  */
 function surveyBodies(text: string): string[] {
   const out: string[] = [];
-  const fence = /```[a-z]*\s*([\s\S]*?)```/gi;
+  // The fence's info string (`json`, `JSON\n`, spaces) is stripped from
+  // the captured body below instead of being matched before it: a prefix
+  // that competes with the lazy body for the same characters backtracks
+  // quadratically on a long fence with no close.
+  const fence = /```([\s\S]*?)```/gi;
   let match: RegExpExecArray | null;
   while ((match = fence.exec(text)) !== null) {
-    const body = (match[1] ?? "").trim();
+    const body = (match[1] ?? "").replace(/^[a-z]*\s*/i, "").trim();
     if (body) out.push(body);
   }
   if (out.length === 0) {

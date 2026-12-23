@@ -1013,7 +1013,7 @@ async function resolveStackScope(
     }
 
     const cumulativeRange = `${stackBaseCommit}...${headSha}`;
-    const ancestorFiles = [...ancestorFileSet].sort();
+    const ancestorFiles = [...ancestorFileSet].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
     deps.log?.("scope", "stack scope verified", {
       members: members.map((m) => m.prNumber),
       baseCommit: stackBaseCommit.slice(0, 12),

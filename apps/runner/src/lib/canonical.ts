@@ -23,7 +23,7 @@ function sortValue(value: unknown): unknown {
     // drop the key, so two inputs that differ only in `__proto__` would
     // serialize identically and share a digest.
     const out: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
-    for (const key of Object.keys(source).sort()) {
+    for (const key of Object.keys(source).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) {
       const item = source[key];
       // undefined is not representable in JSON; dropping it keeps the
       // serialization stable whether a caller passed an absent field or

@@ -397,9 +397,7 @@ export function formatStageRow(
         ? "✗"
         : stage.status === "running"
           ? "●"
-          : stage.status === "skipped"
-            ? "○"
-            : "○";
+          : "○";
   const duration =
     stage.durationMs ??
     (stage.status === "running" && stage.startedAtMs !== null

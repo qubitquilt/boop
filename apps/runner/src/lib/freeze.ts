@@ -137,7 +137,7 @@ export async function buildInputManifest(
     }
   }
   entries.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  liveGaps.sort();
+  liveGaps.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   const deduped = [...new Map(entries.map((entry) => [entry.id, entry])).values()]
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const manifest: InputManifest = {
@@ -636,7 +636,7 @@ async function readDirFiles(
   }
   const files: { path: string; sha256: string; bytes: number }[] = [];
   const unreadable: string[] = [];
-  for (const name of [...names].sort()) {
+  for (const name of [...names].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) {
     const child = joinPath(path, name);
     const file = await readBytes(child, deps);
     if (file) {
@@ -659,7 +659,7 @@ async function readDirFiles(
     }
   }
   files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-  unreadable.sort();
+  unreadable.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   return { files, unreadable };
 }
 
@@ -689,7 +689,7 @@ function freezeRun(ctx: Ctx): FreezeRun {
     review_number: ctx.reviewNumber,
     previous_head_sha: ctx.previousHeadSha ?? null,
     diff_range: ctx.scope?.range ?? ctx.diffRange ?? null,
-    changed_files: [...(ctx.scope?.changedFiles ?? [])].sort(),
+    changed_files: [...(ctx.scope?.changedFiles ?? [])].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
   };
 }
 
@@ -771,18 +771,43 @@ function envOf(deps: Deps): Record<string, string | undefined> {
 function expandEnvIds(id: string, env: Record<string, string | undefined>): string[] {
   const keys = Object.keys(env);
   if (!id.includes("<") && !id.includes("*")) return [id];
-  const pattern = id
-    .replace(/[.+?^${}()|[\]\\]/g, "\\$&")
-    .replace(/<[^>]+>/g, ".+")
-    .replace(/\*/g, ".*");
+  const escaped = id.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
+  const pattern = replaceAnglePlaceholders(escaped).replace(/\*/g, ".*");
   const re = new RegExp(`^${pattern}$`);
-  const matched = keys.filter((key) => re.test(key)).sort();
+  const matched = keys.filter((key) => re.test(key)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   return matched;
+}
+
+/**
+ * replaceAnglePlaceholders is the linear equivalent of the regex
+ * `/<[^>]+>/g` (replace each match with `.+`): one left-to-right pass,
+ * so a long run without a `>` cannot backtrack from every position in
+ * it. `<>` has no character between the brackets, so it is not a
+ * placeholder; the regex retried at the `>` and kept scanning, and so
+ * does this.
+ */
+function replaceAnglePlaceholders(text: string): string {
+  let out = "";
+  let i = 0;
+  while (i < text.length) {
+    const open = text.indexOf("<", i);
+    if (open < 0) break;
+    const close = text.indexOf(">", open + 1);
+    if (close < 0) break;
+    if (close === open + 1) {
+      out += text.slice(i, open + 1);
+      i = open + 1;
+      continue;
+    }
+    out += text.slice(i, open) + ".+";
+    i = close + 1;
+  }
+  return out + text.slice(i);
 }
 
 function providerRouting(env: Record<string, string | undefined>): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const key of Object.keys(env).sort()) {
+  for (const key of Object.keys(env).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) {
     if (key.startsWith("BOOP_OPENROUTER_PROVIDER_") && env[key] !== undefined) {
       out[key] = env[key] as string;
     }
@@ -792,7 +817,7 @@ function providerRouting(env: Record<string, string | undefined>): Record<string
 
 function decisionSwitches(env: Record<string, string | undefined>): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const key of Object.keys(env).sort()) {
+  for (const key of Object.keys(env).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) {
     if (!key.startsWith("BOOP_DECISION_")) continue;
     if (key === "BOOP_DECISION_MODEL" || key === "BOOP_DECISION_MIN_CONFIDENCE") continue;
     const value = env[key];
@@ -803,5 +828,7 @@ function decisionSwitches(env: Record<string, string | undefined>): Record<strin
 
 function joinPath(root: string, path: string): string {
   if (path.startsWith("/")) return path;
-  return `${root.replace(/\/+$/, "")}/${path}`;
+  // The lookbehind keeps the trailing-slash run to one attempt: without
+  // it a long run with no match backtracks from every position in it.
+  return `${root.replace(/(?<!\/)\/+$/, "")}/${path}`;
 }

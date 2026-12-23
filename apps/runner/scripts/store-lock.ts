@@ -80,30 +80,27 @@ export async function withStoreLock<T>(
   await acquire(lockPath, options);
   const next = new Set(chain ?? []);
   next.add(lockPath);
-  let fnFailed = false;
+  let value: T;
   try {
-    return await held.run(next, fn);
+    value = await held.run(next, fn);
   } catch (err) {
-    fnFailed = true;
-    throw err;
-  } finally {
+    // The caller's own failure must stay visible: a release failure
+    // on top of it would replace the cause, and a review that failed
+    // for one reason would appear to have failed for a filesystem one.
     try {
       await release(lockPath);
     } catch (releaseErr) {
-      if (!fnFailed) {
-        // The work itself succeeded, so a surviving lock file with a
-        // live pid would stall later reviews for the full timeout.
-        throw releaseErr;
-      }
-      // The caller's own failure must stay visible: a release
-      // failure on top of it would replace the cause, and a review
-      // that failed for one reason would appear to have failed for a
-      // filesystem one.
       console.warn(
         `[store-lock] releasing ${lockPath} failed: ${releaseErr instanceof Error ? releaseErr.message : String(releaseErr)}`,
       );
     }
+    throw err;
   }
+  // The work itself succeeded, so a surviving lock file with a live
+  // pid would stall later reviews for the full timeout: the release
+  // error propagates.
+  await release(lockPath);
+  return value;
 }
 
 // lockPathFor is the lock file's path: a sibling of the store, so

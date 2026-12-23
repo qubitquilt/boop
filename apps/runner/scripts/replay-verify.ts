@@ -77,7 +77,7 @@ function firstDifference(expected: unknown, actual: unknown, prefix = ""): strin
       ...Object.keys(expected as Record<string, unknown>),
       ...Object.keys(actual as Record<string, unknown>),
     ]);
-    for (const key of [...keys].sort()) {
+    for (const key of [...keys].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) {
       const diff = firstDifference(
         (expected as Record<string, unknown>)[key],
         (actual as Record<string, unknown>)[key],

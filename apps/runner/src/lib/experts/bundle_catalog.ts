@@ -208,7 +208,7 @@ export function buildBundles(
     bundles.push({
       ...bundle,
       contractKinds: [...bundle.contractKinds],
-      skills: [...bundle.skills].sort(),
+      skills: [...bundle.skills].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
     });
   }
 

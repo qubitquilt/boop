@@ -469,7 +469,9 @@ export const BUNDLES: Readonly<Record<string, BundleInfo>> = Object.assign(
 );
 
 // BUNDLE_NAMES: every bundle the catalog defines, sorted.
-export const BUNDLE_NAMES: readonly string[] = BUNDLE_INDEX.map((b) => b.name).sort();
+export const BUNDLE_NAMES: readonly string[] = BUNDLE_INDEX.map((b) => b.name).sort(
+  (a, b) => (a < b ? -1 : a > b ? 1 : 0),
+);
 
 // bundlesForContractKind: the bundles that apply to one contract
 // kind, sorted by name. An unknown kind yields an empty list — the

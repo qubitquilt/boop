@@ -124,7 +124,7 @@ export function freezeLinkedIssue(issue: FrozenLinkedIssue): {
     title: issue.title,
     body: issue.body,
     state: issue.state,
-    labels: [...issue.labels].sort(),
+    labels: [...issue.labels].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
   };
   const canonical = canonicalJson(payload);
   const encoded = TEXT.encode(canonical);
@@ -143,7 +143,7 @@ function normalizeLabels(raw: unknown): string[] {
       if (name !== "") out.push(name);
     }
   }
-  return out.sort();
+  return out.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
 function isBoopComment(body: string): boolean {

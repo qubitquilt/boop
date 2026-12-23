@@ -796,6 +796,34 @@ export async function postInlineComments(
 // alone — the summary's prose should be unaffected.
 const PATH_LINE_PATTERN = /(`[^`\n]+`[ \t]*:\d+|`[^`\n]+`[ \t]*:?line[ \t]*\d+|[a-zA-Z0-9_./-]+\.(?:ts|tsx|js|jsx|mjs|cjs|go|py|rs|java|rb|md|yaml|yml|json|toml|sql|sh|bash|zsh):\d+)/g;
 
+// PATH_LINE_AT is PATH_LINE_PATTERN applied at one position (sticky).
+// The global form retried the pattern from every position of a long
+// token, which is quadratic; a failed attempt at one position of a
+// token implies every later position of it fails too (`/` is not a
+// token character, so the bare-path alternative's repetitions are
+// delimited, and within one run its language is suffix-closed), so the
+// scan skips the rest of the token instead of retrying it.
+const PATH_LINE_AT = new RegExp(PATH_LINE_PATTERN.source, "y");
+const PATH_TOKEN_CHAR = /[a-zA-Z0-9_./-]/;
+
+function* pathLineMatches(line: string): Generator<RegExpExecArray> {
+  let cursor = 0;
+  while (cursor < line.length) {
+    PATH_LINE_AT.lastIndex = cursor;
+    const match = PATH_LINE_AT.exec(line);
+    if (match) {
+      yield match;
+      cursor = PATH_LINE_AT.lastIndex;
+      continue;
+    }
+    if (PATH_TOKEN_CHAR.test(line[cursor]!)) {
+      while (cursor < line.length && PATH_TOKEN_CHAR.test(line[cursor]!)) cursor += 1;
+    } else {
+      cursor += 1;
+    }
+  }
+}
+
 // dropUnreferencedPathLineRefs removes path:line references
 // in the summary that have no matching inline comment.
 //
@@ -936,10 +964,8 @@ function stripUnreferencedRefs(
   line: string,
   inlineKeys: ReadonlySet<string>,
 ): string | null {
-  PATH_LINE_PATTERN.lastIndex = 0;
   const refs: Array<{ start: number; end: number; text: string; key: string }> = [];
-  let m: RegExpExecArray | null;
-  while ((m = PATH_LINE_PATTERN.exec(line))) {
+  for (const m of pathLineMatches(line)) {
     const text = m[0];
     const key = normalisePathLine(text);
     refs.push({ start: m.index, end: m.index + text.length, text, key });

@@ -69,11 +69,32 @@
     </style>
   </head>
   <body>
-    <input id="fail-placeholder" type="text" placeholder="Fail placeholder" />
-    <input id="pass-placeholder" type="text" placeholder="Pass placeholder" />
-    <textarea id="fail-value">Fail value</textarea>
-    <input id="typed-value" type="text" value="Authored value" />
-    <input id="disabled" type="text" placeholder="Disabled placeholder" disabled />
+    <input
+      id="fail-placeholder"
+      type="text"
+      placeholder="Fail placeholder"
+      aria-label="Failing placeholder"
+    />
+    <input
+      id="pass-placeholder"
+      type="text"
+      placeholder="Pass placeholder"
+      aria-label="Passing placeholder"
+    />
+    <textarea id="fail-value" aria-label="Failing initial value">Fail value</textarea>
+    <input
+      id="typed-value"
+      type="text"
+      value="Authored value"
+      aria-label="Reader-typed value"
+    />
+    <input
+      id="disabled"
+      type="text"
+      placeholder="Disabled placeholder"
+      aria-label="Disabled control"
+      disabled
+    />
     <script>
       // The reader typed into the field, so the value no longer matches
       // the authored defaultValue. The checker must report it and leave

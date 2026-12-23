@@ -201,7 +201,7 @@ export function computeStackSeams(
   });
 
   const regions: StackSeamRegion[] = [];
-  const paths = [...current.keys()].sort();
+  const paths = [...current.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 
   for (const path of paths) {
     const hunks = current.get(path) ?? [];
