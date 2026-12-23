@@ -55,6 +55,22 @@ export type TenantThemesResponse = components["schemas"]["TenantThemesResponse"]
 export type TenantThemeCreateRequest = components["schemas"]["TenantThemeCreateRequest"];
 export type TenantThemeRenameRequest = components["schemas"]["TenantThemeRenameRequest"];
 export type TenantThemeConfirmRequest = components["schemas"]["TenantThemeConfirmRequest"];
+export type Ticket = components["schemas"]["Ticket"];
+export type TicketSource = components["schemas"]["TicketSource"];
+export type TicketState = components["schemas"]["TicketState"];
+export type TicketAdoption = components["schemas"]["TicketAdoption"];
+export type TenantTicketsResponse = components["schemas"]["TenantTicketsResponse"];
+export type TenantTicketDetailResponse = components["schemas"]["TenantTicketDetailResponse"];
+export type TenantTicketAdoptRequest = components["schemas"]["TenantTicketAdoptRequest"];
+export type TenantTicketAdoptResponse = components["schemas"]["TenantTicketAdoptResponse"];
+export type ListTenantTicketsParams = {
+  adopted?: boolean;
+  state?: TicketState;
+  source?: TicketSource;
+  goal_id?: string;
+  cursor?: string;
+  limit?: number;
+};
 export type TenantReposResponse = components["schemas"]["TenantReposResponse"];
 export type TenantRepo = components["schemas"]["TenantRepo"];
 export type OnboardTenantRepoResponse = components["schemas"]["OnboardTenantRepoResponse"];
@@ -289,6 +305,50 @@ export class TenantApiClient extends BoopApiClient {
       "POST",
       `/api/tenants/${encodeURIComponent(id)}/themes/${encodeURIComponent(themeId)}/archive`,
     )) as Theme;
+  }
+
+  /** GET /api/tenants/{id}/tickets — list tickets with optional filters and keyset cursor. */
+  async tickets(
+    tenantId: string,
+    params?: ListTenantTicketsParams,
+  ): Promise<TenantTicketsResponse> {
+    const q = new URLSearchParams();
+    if (params?.adopted !== undefined) q.set("adopted", String(params.adopted));
+    if (params?.state) q.set("state", params.state);
+    if (params?.source) q.set("source", params.source);
+    if (params?.goal_id) q.set("goal_id", params.goal_id);
+    if (params?.cursor) q.set("cursor", params.cursor);
+    if (params?.limit !== undefined) q.set("limit", String(params.limit));
+    const qs = q.toString();
+    const suffix = qs ? `?${qs}` : "";
+    return (await this.dispatchJSON(
+      "GET",
+      `/api/tenants/${encodeURIComponent(tenantId)}/tickets${suffix}`,
+    )) as TenantTicketsResponse;
+  }
+
+  /** GET /api/tenants/{id}/tickets/{ticketId} — one ticket with its adoption history. */
+  async ticket(
+    tenantId: string,
+    ticketId: string,
+  ): Promise<TenantTicketDetailResponse> {
+    return (await this.dispatchJSON(
+      "GET",
+      `/api/tenants/${encodeURIComponent(tenantId)}/tickets/${encodeURIComponent(ticketId)}`,
+    )) as TenantTicketDetailResponse;
+  }
+
+  /** POST /api/tenants/{id}/tickets/{ticketId}/adopt — attach a ticket to a goal and optional theme. */
+  async adoptTicket(
+    tenantId: string,
+    ticketId: string,
+    body: TenantTicketAdoptRequest,
+  ): Promise<TenantTicketAdoptResponse> {
+    return (await this.dispatchJSON(
+      "POST",
+      `/api/tenants/${encodeURIComponent(tenantId)}/tickets/${encodeURIComponent(ticketId)}/adopt`,
+      body,
+    )) as TenantTicketAdoptResponse;
   }
 
   /** GET .../repos — rows and onboarding state. */

@@ -9,6 +9,7 @@ export type PageMeta = { eyebrow: string; title: string };
 
 export const TENANT_PAGE_META: Record<string, PageMeta> = {
   "/home": { eyebrow: "Workspace", title: "Overview" },
+  "/tickets": { eyebrow: "Workspace", title: "Tickets" },
   "/runs": { eyebrow: "Workspace", title: "Runs" },
   "/prs": { eyebrow: "Workspace", title: "Pull requests" },
   "/reports": { eyebrow: "Workspace", title: "Reports" },
@@ -42,6 +43,9 @@ export function tenantMetaFor(pathname: string): PageMeta {
   // pathname is the full path; the tenant segment is /t/<slug>/…
   const seg = "/" + (pathname.split("/").slice(3).join("/") || "home");
   if (TENANT_PAGE_META[seg]) return TENANT_PAGE_META[seg];
+  if (seg.startsWith("/tickets/")) {
+    return { eyebrow: "Tickets", title: "Ticket detail" };
+  }
   if (seg.startsWith("/runs/")) {
     return { eyebrow: "Runs", title: "Run detail" };
   }

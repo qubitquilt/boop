@@ -5,6 +5,7 @@ import {
   ActivityIcon,
   AppShell,
   ChartLineIcon,
+  CircleDotIcon,
   CreditCardIcon,
   GitPullRequestIcon,
   HomeIcon,
@@ -33,6 +34,7 @@ type NavLink = { key: string; label: string; href: string };
 // to see what Boop found on a PR; the runs feed is the operator view.
 const PRIMARY: NavLink[] = [
   { key: "home", label: "Overview", href: "/home" },
+  { key: "tickets", label: "Tickets", href: "/tickets" },
   { key: "prs", label: "Pull requests", href: "/prs" },
   { key: "runs", label: "Runs", href: "/runs" },
   { key: "reports", label: "Reports", href: "/reports" },
@@ -45,6 +47,8 @@ type Workspace = MeTenantsResponse["tenants"][number];
 
 function activeKeyFor(path: string): string {
   if (path.endsWith("/home") || path.endsWith("/home/")) return "home";
+  if (path.includes("/tickets/")) return "tickets";
+  if (path.endsWith("/tickets") || path.endsWith("/tickets/")) return "tickets";
   if (path.includes("/runs/")) return "runs";
   if (path.endsWith("/runs") || path.endsWith("/runs/")) return "runs";
   // The PR detail path carries owner/repo/#N after /prs: the
@@ -66,6 +70,7 @@ function activeKeyFor(path: string): string {
 // follows.
 const NAV_ICONS: Record<string, typeof HomeIcon> = {
   home: HomeIcon,
+  tickets: CircleDotIcon,
   prs: GitPullRequestIcon,
   runs: ActivityIcon,
   reports: ChartLineIcon,

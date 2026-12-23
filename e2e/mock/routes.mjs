@@ -51,10 +51,12 @@ import {
   TENANT_SECRETS,
   TENANT_SKILLS,
   TENANT_SUMMARY,
+  TENANT_THEMES,
   tenantAuditFixture,
   tenantPrFixPrompt,
   tenantPrsFixture,
   tenantReportFixture,
+  tenantTicketsFixture,
 } from "./fixtures/tenant.mjs";
 
 function eventPage(runID, events = []) {
@@ -124,6 +126,8 @@ export const ROUTES = new Map([
   ["/api/tenants/acme/secrets", TENANT_SECRETS],
   ["/api/tenants/acme/personas", TENANT_PERSONAS],
   ["/api/tenants/acme/invoices", TENANT_INVOICES],
+  ["/api/tenants/acme/themes", TENANT_THEMES],
+  ["/api/tenants/acme/tickets", tenantTicketsFixture],
   ["/api/tenants/acme/reports/by-model", tenantReportFixture("by-model")],
   ["/api/tenants/acme/reports/by-skill", tenantReportFixture("by-skill")],
   ["/api/tenants/acme/reports/by-user", tenantReportFixture("by-user")],
@@ -138,6 +142,7 @@ export const ROUTES = new Map([
   ["/api/tenants/other-workspace/kpis", TENANT_KPIS],
   ["/api/tenants/other-workspace/runs", TENANT_RUNS],
   ["/api/tenants/other-workspace/prs", tenantPrsFixture],
+  ["/api/tenants/other-workspace/tickets", tenantTicketsFixture],
 
   // --- Admin: tenants ----------------------------------------------
   ["/api/admin/tenants", ADMIN_TENANTS],

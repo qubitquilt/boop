@@ -196,6 +196,107 @@ export const TENANT_PERSONAS = {
 
 export const TENANT_INVOICES = { invoices: [] };
 
+export const TENANT_THEMES = {
+  themes: [
+    {
+      id: "theme-billing",
+      title: "Billing",
+      description: "Invoices and monthly usage tracking",
+      state: "confirmed",
+      entry_count: 2,
+      created_at: "2026-11-17T09:00:00Z",
+      updated_at: "2026-11-17T09:00:00Z",
+    },
+    {
+      id: "theme-auth",
+      title: "Authentication",
+      description: "Sessions and sign-in flows",
+      state: "confirmed",
+      entry_count: 1,
+      created_at: "2026-11-17T09:00:00Z",
+      updated_at: "2026-11-17T09:00:00Z",
+    },
+  ],
+};
+
+export const TENANT_TICKETS = [
+  {
+    id: "tkt-482",
+    source: "github_issue",
+    external_id: "qubitquilt/boop#482",
+    state: "not_run",
+    title: "Billing invoices are wrong",
+    body: "Invoice totals double count workspace discounts.",
+    body_digest: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    url: "https://github.com/qubitquilt/boop/issues/482",
+    owner: "qubitquilt",
+    repo: "boop",
+    number: 482,
+    created_at: "2026-12-20T10:00:00Z",
+    updated_at: "2026-12-20T10:00:00Z",
+  },
+  {
+    id: "tkt-lin-19",
+    source: "linear_issue",
+    external_id: "LIN-19",
+    state: "planned",
+    title: "Add SSO callback validation",
+    body: "Reject callback requests with mismatched state parameters.",
+    body_digest: "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+    goal_id: "goal-sso",
+    theme_id: "theme-auth",
+    created_at: "2026-12-19T14:30:00Z",
+    updated_at: "2026-12-20T09:15:00Z",
+  },
+  {
+    id: "tkt-auth-1",
+    source: "authored",
+    external_id: "authored-1",
+    state: "new",
+    title: "Document retry limits",
+    body: "Add retry behavior notes to the tenant runbook.",
+    body_digest: "486ea46224d1bb4fb680f34f7c9ad96a8f24ec88be73ea8e5a6c65260e9cb8a7",
+    created_at: "2026-12-18T08:00:00Z",
+    updated_at: "2026-12-18T08:00:00Z",
+  },
+];
+
+export const TENANT_TICKET_ADOPTIONS = {
+  "tkt-lin-19": [
+    {
+      id: "adp-19",
+      ticket_id: "tkt-lin-19",
+      goal_id: "goal-sso",
+      theme_id: "theme-auth",
+      adopted_by: "user:4242",
+      adopted_at: "2026-12-20T09:15:00Z",
+    },
+  ],
+};
+
+/**
+ * Function-valued ticket ledger fixture matching the receiver's filter
+ * parameters (`adopted`, `state`, `source`, `goal_id`, `limit`).
+ */
+export function tenantTicketsFixture(searchParams) {
+  const adopted = searchParams.get("adopted");
+  const state = searchParams.get("state");
+  const source = searchParams.get("source");
+  const goalId = searchParams.get("goal_id");
+  const rawLimit = searchParams.get("limit");
+  const limit = rawLimit ? Number(rawLimit) : 50;
+  const filtered = TENANT_TICKETS.filter((ticket) => {
+    if (adopted === "false" && ticket.goal_id) return false;
+    if (adopted === "true" && !ticket.goal_id) return false;
+    if (state && ticket.state !== state) return false;
+    if (source && ticket.source !== source) return false;
+    if (goalId && ticket.goal_id !== goalId) return false;
+    return true;
+  });
+  const page = Number.isFinite(limit) && limit > 0 ? filtered.slice(0, limit) : filtered;
+  return { tickets: page };
+}
+
 /**
  * The tenant's own audit trail. Function-valued so the page's filters
  * (actor contains, exact action, target contains) narrow the same way

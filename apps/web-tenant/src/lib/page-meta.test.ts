@@ -17,6 +17,7 @@ const DYNAMIC: Record<string, string> = {
   "[repo]": "boop",
   "[number]": "357",
   "[id]": "run-99",
+  "[ticketId]": "tkt-1",
 };
 
 /** Every route under /t/[slug] that renders the tenant shell. */
@@ -51,6 +52,8 @@ const EXPECTED_TITLE: Record<string, string> = {
   "/t/acme/prs": "Pull requests",
   "/t/acme/prs/qubitquilt/boop/357": "qubitquilt/boop#357",
   "/t/acme/reports": "Reports",
+  "/t/acme/tickets": "Tickets",
+  "/t/acme/tickets/tkt-1": "Ticket detail",
   "/t/acme/runs": "Runs",
   "/t/acme/runs/run-99": "Run detail",
   "/t/acme/settings": "Settings",

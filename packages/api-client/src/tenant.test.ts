@@ -110,7 +110,108 @@ test("422 from the config PATCH surfaces as BoopApiError.param", async () => {
   );
 });
 
+test("tickets lists with optional query params and encodes tenant id", async () => {
+  const { impl, calls } = fakeFetch(() => ({
+    status: 200,
+    body: JSON.stringify({ tickets: [], next_cursor: "cur-2" }),
+  }));
+  const client = new TenantApiClient("http://receiver", impl);
+  const all = await client.tickets("acme");
+  assert.equal(all.tickets.length, 0);
+  assert.equal(all.next_cursor, "cur-2");
+  assert.equal(calls[0].method, "GET");
+  assert.equal(calls[0].url, "http://receiver/api/tenants/acme/tickets");
+
+  await client.tickets("acme corp", {
+    adopted: false,
+    state: "not_run",
+    source: "github_issue",
+    goal_id: "goal-1",
+    cursor: "cur-1",
+    limit: 25,
+  });
+  assert.equal(calls[1].method, "GET");
+  const parsed = new URL(calls[1].url);
+  assert.equal(parsed.pathname, "/api/tenants/acme%20corp/tickets");
+  assert.equal(parsed.searchParams.get("adopted"), "false");
+  assert.equal(parsed.searchParams.get("state"), "not_run");
+  assert.equal(parsed.searchParams.get("source"), "github_issue");
+  assert.equal(parsed.searchParams.get("goal_id"), "goal-1");
+  assert.equal(parsed.searchParams.get("cursor"), "cur-1");
+  assert.equal(parsed.searchParams.get("limit"), "25");
+});
+
+test("ticket fetches one ticket and encodes both ids", async () => {
+  const { impl, calls } = fakeFetch(() => ({
+    status: 200,
+    body: JSON.stringify({
+      ticket: {
+        id: "tkt/1",
+        source: "github_issue",
+        external_id: "acme/boop#482",
+        state: "not_run",
+        title: "Billing invoices are wrong",
+        body: "Fix totals",
+        body_digest: "deadbeef",
+        created_at: "2026-12-01T00:00:00Z",
+        updated_at: "2026-12-01T00:00:00Z",
+      },
+      adoptions: [],
+    }),
+  }));
+  const client = new TenantApiClient("http://receiver", impl);
+  const detail = await client.ticket("acme", "tkt/1");
+  assert.equal(detail.ticket.id, "tkt/1");
+  assert.equal(detail.adoptions.length, 0);
+  assert.equal(calls[0].method, "GET");
+  assert.equal(calls[0].url, "http://receiver/api/tenants/acme/tickets/tkt%2F1");
+});
+
+test("adoptTicket posts goal_id and optional theme_id", async () => {
+  const { impl, calls } = fakeFetch(() => ({
+    status: 200,
+    body: JSON.stringify({
+      ticket: {
+        id: "tkt-1",
+        source: "github_issue",
+        external_id: "acme/boop#482",
+        state: "not_run",
+        title: "Billing invoices are wrong",
+        body: "Fix totals",
+        body_digest: "deadbeef",
+        goal_id: "goal-42",
+        theme_id: "theme-billing",
+        created_at: "2026-12-01T00:00:00Z",
+        updated_at: "2026-12-01T00:05:00Z",
+      },
+      adoption: {
+        id: "adp-1",
+        ticket_id: "tkt-1",
+        goal_id: "goal-42",
+        theme_id: "theme-billing",
+        adopted_by: "user:4242",
+        adopted_at: "2026-12-01T00:05:00Z",
+      },
+    }),
+  }));
+  const client = new TenantApiClient("http://receiver", impl);
+  const res = await client.adoptTicket("acme", "tkt-1", {
+    goal_id: "goal-42",
+    theme_id: "theme-billing",
+  });
+  assert.equal(res.ticket.goal_id, "goal-42");
+  assert.equal(res.adoption.adopted_by, "user:4242");
+  assert.equal(calls[0].method, "POST");
+  assert.equal(calls[0].url, "http://receiver/api/tenants/acme/tickets/tkt-1/adopt");
+  assert.equal(
+    calls[0].body,
+    JSON.stringify({ goal_id: "goal-42", theme_id: "theme-billing" }),
+  );
+});
+
 // Keep the generated-schema reference honest: the shared
 // types compile against the wire shapes the screens read.
 type _Repo = components["schemas"]["TenantRepo"];
 type _Kpi = components["schemas"]["TenantKpi"];
+type _Ticket = components["schemas"]["Ticket"];
+type _TicketAdoption = components["schemas"]["TicketAdoption"];
