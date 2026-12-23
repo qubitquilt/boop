@@ -349,6 +349,7 @@ func (h *Handler) dispatchPendingReview(ctx context.Context, runID string) bool 
 	}
 	res, err := h.submitJobCore(ctx, submitJobArgs{
 		delivery:          "coalesced-" + runID,
+		eventType:         eventPullRequest,
 		owner:             run.Owner,
 		repo:              run.Repo,
 		number:            run.PRNumber,

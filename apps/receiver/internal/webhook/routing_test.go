@@ -392,3 +392,146 @@ func TestBOOP562_DisabledIssueCommentRefusesEnqueue(t *testing.T) {
 	}
 	assertNoJobsCreated(t, kube)
 }
+
+// TestBOOP562_CoalescedPushHonorsRoutingRule proves that a coalesced-push
+// follow-up consults the routing table like any other pull_request ingress:
+//   - when the pull_request rule is disabled, dispatchPendingReview refuses
+//     the follow-up, drops the pending row, creates no Job, and enqueues
+//     no workflow;
+//   - when the pull_request rule routes to review-autofix, the coalesced
+//     follow-up enqueues with Profile=review-autofix.
+func TestBOOP562_CoalescedPushHonorsRoutingRule(t *testing.T) {
+	const (
+		owner   = "acme"
+		repo    = "boop"
+		prNum   = 88
+		oldSHA  = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+		newSHA  = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+		priorID = "boop-acme-prior-run-88"
+	)
+
+	t.Run("disabled rule refuses follow-up and drops pending row", func(t *testing.T) {
+		st := storetest.Open(t)
+		ctx := context.Background()
+		kube := fake.NewSimpleClientset()
+		h, enq := newBOOP526Handler(t, st, kube, nil)
+		seedBOOP526Tenant(t, st, "acme", 9904)
+
+		_, mgr := newRecordingHandlerForTest(t, recordingOpts{
+			prOwner: owner, prRepo: repo, prNumber: prNum,
+			prHeadSHA: newSHA, prBaseRef: "main",
+		})
+		h.ghClient = mgr
+
+		// Seed the completed prior run and a coalesced pending head.
+		if _, err := st.UpsertRun(ctx, store.Run{
+			ID:             priorID,
+			TenantID:       "acme",
+			Owner:          owner,
+			Repo:           repo,
+			PRNumber:       prNum,
+			CommitSHA:      oldSHA,
+			BaseRef:        "main",
+			ReviewNumber:   1,
+			InstallationID: 9904,
+			Status:         store.StatusSucceeded,
+		}); err != nil {
+			t.Fatalf("seed prior run: %v", err)
+		}
+		if err := st.UpsertPendingReview(ctx, store.PendingReview{
+			Owner:          owner,
+			Repo:           repo,
+			PRNumber:       prNum,
+			HeadSHA:        newSHA,
+			BaseRef:        "main",
+			InstallationID: 9904,
+			TenantID:       "acme",
+		}); err != nil {
+			t.Fatalf("seed pending review: %v", err)
+		}
+
+		// Disable pull_request for tenant "acme".
+		if _, err := st.UpsertRoutingRule(ctx, store.RoutingRule{
+			TenantID:    "acme",
+			EventType:   eventPullRequest,
+			ProfileName: store.ProfileReview,
+			Enabled:     false,
+		}); err != nil {
+			t.Fatalf("disable pull_request for acme: %v", err)
+		}
+
+		dispatched := h.dispatchPendingReview(ctx, priorID)
+		if dispatched {
+			t.Fatalf("dispatchPendingReview = true, want false when pull_request rule is disabled")
+		}
+		if enq.len() != 0 {
+			t.Fatalf("enqueued workflows = %d, want 0", enq.len())
+		}
+		assertNoJobsCreated(t, kube)
+
+		// The refused pending row must be dropped so the reconciler does
+		// not retry it on every tick.
+		if _, err := st.GetPendingReview(ctx, owner, repo, prNum); !errors.Is(err, store.ErrUnknownPendingReview) {
+			t.Fatalf("pending review after refusal = %v, want ErrUnknownPendingReview", err)
+		}
+	})
+
+	t.Run("enabled override routes follow-up to configured profile", func(t *testing.T) {
+		st := storetest.Open(t)
+		ctx := context.Background()
+		kube := fake.NewSimpleClientset()
+		h, enq := newBOOP526Handler(t, st, kube, nil)
+		seedBOOP526Tenant(t, st, "acme", 9905)
+
+		_, mgr := newRecordingHandlerForTest(t, recordingOpts{
+			prOwner: owner, prRepo: repo, prNumber: prNum,
+			prHeadSHA: newSHA, prBaseRef: "main",
+		})
+		h.ghClient = mgr
+
+		if _, err := st.UpsertRun(ctx, store.Run{
+			ID:             priorID,
+			TenantID:       "acme",
+			Owner:          owner,
+			Repo:           repo,
+			PRNumber:       prNum,
+			CommitSHA:      oldSHA,
+			BaseRef:        "main",
+			ReviewNumber:   1,
+			InstallationID: 9905,
+			Status:         store.StatusSucceeded,
+		}); err != nil {
+			t.Fatalf("seed prior run: %v", err)
+		}
+		if err := st.UpsertPendingReview(ctx, store.PendingReview{
+			Owner:          owner,
+			Repo:           repo,
+			PRNumber:       prNum,
+			HeadSHA:        newSHA,
+			BaseRef:        "main",
+			InstallationID: 9905,
+			TenantID:       "acme",
+		}); err != nil {
+			t.Fatalf("seed pending review: %v", err)
+		}
+
+		if _, err := st.UpsertRoutingRule(ctx, store.RoutingRule{
+			TenantID:    "acme",
+			EventType:   eventPullRequest,
+			ProfileName: store.ProfileReviewAutofix,
+			Enabled:     true,
+		}); err != nil {
+			t.Fatalf("upsert acme pull_request override: %v", err)
+		}
+
+		if dispatched := h.dispatchPendingReview(ctx, priorID); !dispatched {
+			t.Fatalf("dispatchPendingReview = false, want true")
+		}
+		if enq.len() != 1 {
+			t.Fatalf("enqueued workflows = %d, want 1", enq.len())
+		}
+		if got := enq.last().Intent.Profile; got != store.ProfileReviewAutofix {
+			t.Fatalf("coalesced intent profile = %q, want %q", got, store.ProfileReviewAutofix)
+		}
+	})
+}

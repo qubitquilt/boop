@@ -2254,10 +2254,10 @@ func (h *Handler) submitJob(ctx context.Context, w http.ResponseWriter, args sub
 type submitJobArgs struct {
 	delivery          string
 	// eventType is the GitHub X-GitHub-Event name for webhook-driven
-	// ingress (BOOP-562). When set, resolveIntentFromDelivery consults
-	// the routing table before constructing the intent or enqueueing a
-	// workflow; internal callers (on-demand POST, reruns, queue drain)
-	// leave it empty.
+	// ingress and deferred pull_request follow-ups/drains (BOOP-562).
+	// When set, resolveIntentFromDelivery consults the routing table
+	// before constructing the intent or enqueueing a workflow; manual
+	// callers (on-demand POST, reruns) leave it empty.
 	eventType         string
 	owner             string
 	repo              string
