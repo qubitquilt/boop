@@ -94,7 +94,10 @@ type updateGoalRequestJSON struct {
 	Criteria      *[]goalCriterionInputJSON `json:"criteria,omitempty"`
 }
 
-func decodeCriteriaInput(raw []goalCriterionInputJSON) ([]store.GoalCriterionInput, string, string) {
+// validateGoalCriteriaInput decodes and enforces the full goal-criteria rule
+// set at the HTTP boundary (mirroring store.validateGoalCriteria), returning
+// the invalid field name and message on failure.
+func validateGoalCriteriaInput(raw []goalCriterionInputJSON) (criteria []store.GoalCriterionInput, field, message string) {
 	out := make([]store.GoalCriterionInput, 0, len(raw))
 	seen := make(map[store.CriterionDimension]struct{}, len(raw))
 	for _, c := range raw {
@@ -377,7 +380,7 @@ func (h *Handler) TenantGoalCreate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	criteria, badField, badMsg := decodeCriteriaInput(req.Criteria)
+	criteria, badField, badMsg := validateGoalCriteriaInput(req.Criteria)
 	if badField != "" {
 		writeParamError(w, badField, badMsg)
 		return
@@ -500,7 +503,7 @@ func (h *Handler) TenantGoalUpdate(w http.ResponseWriter, r *http.Request) {
 		params.State = &st
 	}
 	if req.Criteria != nil {
-		criteria, badField, badMsg := decodeCriteriaInput(*req.Criteria)
+		criteria, badField, badMsg := validateGoalCriteriaInput(*req.Criteria)
 		if badField != "" {
 			writeParamError(w, badField, badMsg)
 			return

@@ -93,14 +93,22 @@ export function GoalsView({
   const [goalFormError, setGoalFormError] = useState<string | null>(null);
 
   // New Initiative form state
-  const [initTitle, setInitTitle] = useState("");
-  const [initParentId, setInitParentId] = useState("");
-  const [initDescription, setInitDescription] = useState("");
-  const [initBusy, setInitBusy] = useState(false);
-  const [initTitleError, setInitTitleError] = useState<string | undefined>();
-  const [initParentError, setInitParentError] = useState<string | undefined>();
-  const [initDescError, setInitDescError] = useState<string | undefined>();
-  const [initFormError, setInitFormError] = useState<string | null>(null);
+  const [initiativeTitle, setInitiativeTitle] = useState("");
+  const [initiativeParentId, setInitiativeParentId] = useState("");
+  const [initiativeDescription, setInitiativeDescription] = useState("");
+  const [initiativeBusy, setInitiativeBusy] = useState(false);
+  const [initiativeTitleError, setInitiativeTitleError] = useState<
+    string | undefined
+  >();
+  const [initiativeParentError, setInitiativeParentError] = useState<
+    string | undefined
+  >();
+  const [initiativeDescError, setInitiativeDescError] = useState<
+    string | undefined
+  >();
+  const [initiativeFormError, setInitiativeFormError] = useState<string | null>(
+    null,
+  );
 
   const initiativeById = new Map(initiatives.map((i) => [i.id, i]));
   const eligibleParents = topLevelInitiatives(initiatives);
@@ -123,13 +131,13 @@ export function GoalsView({
   }
 
   function resetInitiativeForm() {
-    setInitTitle("");
-    setInitParentId("");
-    setInitDescription("");
-    setInitTitleError(undefined);
-    setInitParentError(undefined);
-    setInitDescError(undefined);
-    setInitFormError(null);
+    setInitiativeTitle("");
+    setInitiativeParentId("");
+    setInitiativeDescription("");
+    setInitiativeTitleError(undefined);
+    setInitiativeParentError(undefined);
+    setInitiativeDescError(undefined);
+    setInitiativeFormError(null);
   }
 
   async function handleCreateGoal(e: FormEvent<HTMLFormElement>) {
@@ -204,25 +212,25 @@ export function GoalsView({
 
   async function handleCreateInitiative(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    setInitTitleError(undefined);
-    setInitParentError(undefined);
-    setInitDescError(undefined);
-    setInitFormError(null);
+    setInitiativeTitleError(undefined);
+    setInitiativeParentError(undefined);
+    setInitiativeDescError(undefined);
+    setInitiativeFormError(null);
 
-    const trimmedTitle = initTitle.trim();
+    const trimmedTitle = initiativeTitle.trim();
     if (!trimmedTitle) {
-      setInitTitleError("Title is required.");
-      setInitFormError("Check the highlighted fields and try again.");
+      setInitiativeTitleError("Title is required.");
+      setInitiativeFormError("Check the highlighted fields and try again.");
       return;
     }
 
-    setInitBusy(true);
+    setInitiativeBusy(true);
     try {
       const created = await tenantApi().createTenantInitiative(slug, {
         title: trimmedTitle,
-        ...(initParentId ? { parent_id: initParentId } : {}),
-        ...(initDescription.trim()
-          ? { description: initDescription.trim() }
+        ...(initiativeParentId ? { parent_id: initiativeParentId } : {}),
+        ...(initiativeDescription.trim()
+          ? { description: initiativeDescription.trim() }
           : {}),
       });
       setInitiatives((prev) => [created, ...prev]);
@@ -235,27 +243,27 @@ export function GoalsView({
       });
     } catch (err) {
       const message = tenantActionError(err, "create initiative");
-      setInitFormError(message);
+      setInitiativeFormError(message);
       if (err instanceof BoopApiError && err.param?.field) {
         switch (err.param.field) {
           case "title":
-            setInitTitleError(err.param.message);
+            setInitiativeTitleError(err.param.message);
             break;
           case "parent_id":
-            setInitParentError(err.param.message);
+            setInitiativeParentError(err.param.message);
             break;
           case "description":
-            setInitDescError(err.param.message);
+            setInitiativeDescError(err.param.message);
             break;
           default:
-            setInitTitleError(message);
+            setInitiativeTitleError(message);
             break;
         }
       } else {
-        setInitTitleError(message);
+        setInitiativeTitleError(message);
       }
     } finally {
-      setInitBusy(false);
+      setInitiativeBusy(false);
     }
   }
 
@@ -483,25 +491,25 @@ export function GoalsView({
             onSubmit={(e) => void handleCreateInitiative(e)}
             noValidate
           >
-            {initFormError ? (
+            {initiativeFormError ? (
               <Alert variant="destructive" role="alert">
-                <AlertDescription>{initFormError}</AlertDescription>
+                <AlertDescription>{initiativeFormError}</AlertDescription>
               </Alert>
             ) : null}
 
             <FormField
               id="new-initiative-title"
               label="Title"
-              error={initTitleError}
+              error={initiativeTitleError}
             >
               <Input
-                value={initTitle}
+                value={initiativeTitle}
                 onChange={(e) => {
-                  setInitTitle(e.target.value);
-                  if (initTitleError) setInitTitleError(undefined);
+                  setInitiativeTitle(e.target.value);
+                  if (initiativeTitleError) setInitiativeTitleError(undefined);
                 }}
                 placeholder="Acme Platform"
-                disabled={initBusy}
+                disabled={initiativeBusy}
                 required
               />
             </FormField>
@@ -510,15 +518,16 @@ export function GoalsView({
               id="new-initiative-parent"
               label="Parent initiative (optional)"
               description="One level of nesting is supported. Only top-level initiatives can be chosen as a parent."
-              error={initParentError}
+              error={initiativeParentError}
             >
               <select
-                value={initParentId}
+                value={initiativeParentId}
                 onChange={(e) => {
-                  setInitParentId(e.target.value);
-                  if (initParentError) setInitParentError(undefined);
+                  setInitiativeParentId(e.target.value);
+                  if (initiativeParentError)
+                    setInitiativeParentError(undefined);
                 }}
-                disabled={initBusy}
+                disabled={initiativeBusy}
                 className={SELECT_CLASSES}
               >
                 <option value="">None (top-level initiative)</option>
@@ -533,16 +542,16 @@ export function GoalsView({
             <FormField
               id="new-initiative-description"
               label="Description (optional)"
-              error={initDescError}
+              error={initiativeDescError}
             >
               <textarea
-                value={initDescription}
+                value={initiativeDescription}
                 onChange={(e) => {
-                  setInitDescription(e.target.value);
-                  if (initDescError) setInitDescError(undefined);
+                  setInitiativeDescription(e.target.value);
+                  if (initiativeDescError) setInitiativeDescError(undefined);
                 }}
                 placeholder="Core identity and workspace foundation."
-                disabled={initBusy}
+                disabled={initiativeBusy}
                 className={TEXTAREA_CLASSES}
               />
             </FormField>
@@ -551,15 +560,15 @@ export function GoalsView({
               <Button
                 type="submit"
                 variant="primary"
-                disabled={initBusy}
-                aria-busy={initBusy}
+                disabled={initiativeBusy}
+                aria-busy={initiativeBusy}
               >
-                {initBusy ? "Creating..." : "Create initiative"}
+                {initiativeBusy ? "Creating..." : "Create initiative"}
               </Button>
               <Button
                 type="button"
                 variant="secondary"
-                disabled={initBusy}
+                disabled={initiativeBusy}
                 onClick={() => {
                   resetInitiativeForm();
                   setShowInitiativeForm(false);
