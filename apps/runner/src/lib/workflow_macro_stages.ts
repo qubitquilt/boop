@@ -65,6 +65,12 @@ import {
 import { ancestorAttributedFindings, ancestorAttributedIds } from "./stack_ownership.ts";
 import { formatMovedAncestors, verifyStackVectorBeforePost } from "./stack_vector.ts";
 import { renderCoverageReport } from "./reading_coverage.ts";
+import {
+  evaluateReviewVerdict,
+  renderReviewVerdictBlock,
+  REVIEW_VERDICT_HEADING,
+} from "./review_verdict.ts";
+import { postRunVerdict } from "./dashboard.ts";
 import { parseFindingsRow } from "./table_row.ts";
 import { withStreamSink } from "./streams.ts";
 import { scanForSecrets } from "./decisions/new.ts";
@@ -847,6 +853,14 @@ export async function summaryStage(ctx: Ctx, deps: Deps, _overrides: Overrides, 
   if (convergence) appendSummaryBlock(state, convergence);
   applyCoverageFooter(deps, state);
   applyCoverageSection(state);
+  // BOOP-534 (#1044): evaluate the two-dimension verdict (ticket-completion
+  // and code-correctness) and render it cleanly inside the single PR summary
+  // comment before posting, then persist it keyed by (run_id, attempt).
+  const reviewVerdict = await evaluateReviewVerdict(ctx, deps, state);
+  state.reviewVerdict = reviewVerdict;
+  if (!state.review.summary.includes(REVIEW_VERDICT_HEADING)) {
+    appendSummaryBlock(state, renderReviewVerdictBlock(reviewVerdict));
+  }
   const presented = applyPresentedSummary(state);
   deps.log("summary", MERGE_SIGNAL_DERIVED, {
     confidence: state.review.confidence,
@@ -932,6 +946,16 @@ export async function summaryStage(ctx: Ctx, deps: Deps, _overrides: Overrides, 
   // The cleanup stage reads this to exclude the current summary
   // from "prior artifact" retirement.
   state.summaryCommentId = summaryCommentId;
+  // BOOP-534 (#1044): best-effort persistence to run_verdicts keyed by
+  // (run_id, attempt) so the console can project both dimensions.
+  if (state.reviewVerdict) {
+    await postRunVerdict(
+      state.reviewVerdict,
+      state.reviewAttempt?.attempt ?? 1,
+      ctx,
+      deps,
+    );
+  }
   deps.log("done", localMode
     ? "summary comment recorded (local mode; not posted to GitHub)"
     : "summary comment posted", {

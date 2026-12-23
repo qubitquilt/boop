@@ -463,6 +463,25 @@ async function readStoreEntry(
     const tree = out.trim();
     return storeEntry(input, true, canonicalJson({ tree }), { tree });
   }
+  if (input.id === "github:linked-issue") {
+    const prContext = state.prContext;
+    if (prContext?.linkedIssue && prContext.linkedIssueCanonicalJson) {
+      return storeEntry(
+        input,
+        true,
+        prContext.linkedIssueCanonicalJson,
+        {
+          owner: prContext.linkedIssue.owner,
+          repo: prContext.linkedIssue.repo,
+          number: prContext.linkedIssue.number,
+          state: prContext.linkedIssue.state,
+          status: prContext.linkedIssueStatus,
+        },
+      );
+    }
+    const status = prContext?.linkedIssueStatus ?? "none";
+    return storeEntry(input, false, canonicalJson({ status }), { status });
+  }
   return {
     id: input.id,
     source: input.source,

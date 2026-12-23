@@ -19,6 +19,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Ctx, Deps, FetchLike, Telemetry } from "../types.ts";
 import type { RunStatsReport } from "./run-stats.ts";
+import type { TwoDimensionVerdict } from "./review_verdict.ts";
 
 const POST_TIMEOUT_MS = 5000;
 const POST_RETRIES = 1;
@@ -91,6 +92,43 @@ export async function postStatus(
   }
   const body = JSON.stringify(payload);
   await postWithRetry(url, body, ctx.dashboardToken, deps);
+}
+
+/**
+ * BOOP-534 (#1044): persist the two-dimension PR review verdict
+ * (ticket-completion, code-correctness) keyed by (run_id, attempt).
+ * Best-effort like every other dashboard POST: never aborts the review.
+ */
+export async function postRunVerdict(
+  verdict: TwoDimensionVerdict,
+  attempt: number,
+  ctx: Ctx,
+  deps: DashboardDeps,
+): Promise<boolean> {
+  if (!ctx.dashboardUrl || !ctx.dashboardToken) return false;
+  const url = runUrl(ctx, "verdict");
+  const body = JSON.stringify({
+    attempt: attempt >= 1 ? attempt : 1,
+    outcome: verdict.outcome,
+    ticket_completion: {
+      met: verdict.ticketCompletion.met,
+      score: verdict.ticketCompletion.score,
+      threshold: verdict.ticketCompletion.threshold,
+      source: verdict.ticketCompletion.source,
+      reason: verdict.ticketCompletion.reason,
+    },
+    code_correctness: {
+      met: verdict.codeCorrectness.met,
+      score: verdict.codeCorrectness.score,
+      threshold: verdict.codeCorrectness.threshold,
+      source: verdict.codeCorrectness.source,
+      reason: verdict.codeCorrectness.reason,
+    },
+    missing: verdict.missing,
+    linked_issue_ref: verdict.linkedIssueRef,
+    linked_issue_digest: verdict.linkedIssueDigest,
+  });
+  return postWithRetry(url, body, ctx.dashboardToken, deps, "verdict");
 }
 
 export async function postTelemetry(

@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 73
+const currentSchemaVersion = 74
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -1395,6 +1395,16 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 73: %w", err)
 		}
 		v = 73
+	}
+	// BOOP-534 (#1044): two-dimension PR review verdicts keyed by
+	// (run_id, attempt). Captures ticket-completion and
+	// code-correctness outcomes, scores, thresholds, missing reasons,
+	// and the frozen linked GitHub issue digest.
+	if v < 74 {
+		if err := applyBlock(ctx, db, 74, "migrateV74", migrateV74); err != nil {
+			return fmt.Errorf("migration 74: %w", err)
+		}
+		v = 74
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -4283,5 +4293,36 @@ func migrateV73(ctx context.Context, tx *sql.Tx) error {
 		('', 'installation', '', FALSE),
 		('', 'installation_repositories', '', FALSE)
 		ON CONFLICT (tenant_id, event_type) DO NOTHING`)
+	return m.migrationError()
+}
+
+// migrateV74 (BOOP-534, #1044) adds the run_verdicts table keyed by
+// (run_id, attempt). Each row stores the two-dimension PR review
+// verdict (ticket-completion and code-correctness), their scores,
+// thresholds, sources, reasons, combined outcome (met / not_met),
+// missing reasons, and the linked GitHub issue reference + frozen
+// content digest so the console can project the verdict per attempt.
+func migrateV74(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v74")
+	m.createTable(`CREATE TABLE IF NOT EXISTS run_verdicts (
+		run_id                      TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+		attempt                     INTEGER NOT NULL DEFAULT 1 CHECK (attempt >= 1),
+		outcome                     TEXT NOT NULL CHECK (outcome IN ('met', 'not_met')),
+		ticket_completion_met       BOOLEAN NOT NULL,
+		ticket_completion_score     DOUBLE PRECISION NOT NULL DEFAULT 0,
+		ticket_completion_threshold DOUBLE PRECISION NOT NULL DEFAULT 0.8,
+		ticket_completion_source    TEXT NOT NULL DEFAULT 'deterministic',
+		ticket_completion_reason    TEXT NOT NULL DEFAULT '',
+		code_correctness_met        BOOLEAN NOT NULL,
+		code_correctness_score      DOUBLE PRECISION NOT NULL DEFAULT 0,
+		code_correctness_threshold  DOUBLE PRECISION NOT NULL DEFAULT 0.8,
+		code_correctness_source     TEXT NOT NULL DEFAULT 'deterministic',
+		code_correctness_reason     TEXT NOT NULL DEFAULT '',
+		missing_json                TEXT NOT NULL DEFAULT '[]',
+		linked_issue_ref            TEXT NOT NULL DEFAULT '',
+		linked_issue_digest         TEXT NOT NULL DEFAULT '',
+		recorded_at                 TIMESTAMPTZ NOT NULL DEFAULT now(),
+		PRIMARY KEY (run_id, attempt)
+	)`)
 	return m.migrationError()
 }

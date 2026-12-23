@@ -645,6 +645,7 @@ test("runSubWorkflow records passed sub-stages in state.sub[macroId] (QUB-92)", 
   assert.deepEqual(state.sub, {
     sniff: [
       "checkpoint",
+      "context-gathering",
       "scope",
       "select",
       "repo-context",
