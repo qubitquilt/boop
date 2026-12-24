@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -232,6 +233,24 @@ func TestBOOP574_TenantPlanApproveEndpoint(t *testing.T) {
 	rec = approve(plan.ID)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("approve status = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
+	}
+	// F1 (round-2): the approved plan's wire body carries approved_at
+	// with a timestamp value (raw body check; decode alone into a
+	// pointer cannot distinguish present-timestamp from absent).
+	approvedPlanRaw := rec.Body.String()
+	if !strings.Contains(approvedPlanRaw, `"approved_at":"`) {
+		t.Fatalf("approved plan body omits approved_at timestamp: %s", approvedPlanRaw)
+	}
+	var approvedWire struct {
+		Plan struct {
+			ApprovedAt string `json:"approved_at"`
+		} `json:"plan"`
+	}
+	if err := json.Unmarshal([]byte(approvedPlanRaw), &approvedWire); err != nil {
+		t.Fatalf("decode approved plan body: %v", err)
+	}
+	if _, err := time.Parse(time.RFC3339, approvedWire.Plan.ApprovedAt); err != nil {
+		t.Fatalf("approved_at wire value %q is not a timestamp: %v", approvedWire.Plan.ApprovedAt, err)
 	}
 	stored, err := fx.st.GetPlanByID(ctx, "acme", plan.ID)
 	if err != nil {

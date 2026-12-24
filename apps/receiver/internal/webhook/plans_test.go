@@ -363,14 +363,15 @@ func TestBOOP572_PlanEndpointsEndToEndAndGuards(t *testing.T) {
 	// approved_at entirely (the field is optional, never null) —
 	// asserted on raw bytes because decoding into a pointer cannot
 	// distinguish absent from null.
-	rawRecorded, err := io.ReadAll(res.Body)
+	recordedBytes, err := io.ReadAll(res.Body)
 	if err != nil {
 		t.Fatalf("read recorded plan: %v", err)
 	}
-	if strings.Contains(string(rawRecorded), `"approved_at"`) {
-		t.Fatalf("unapproved plan body carries approved_at key: %s", string(rawRecorded))
+	recordedPlanRaw := string(recordedBytes)
+	if strings.Contains(recordedPlanRaw, `"approved_at"`) {
+		t.Fatalf("unapproved plan body carries approved_at key: %s", recordedPlanRaw)
 	}
-	if err := json.Unmarshal(rawRecorded, &recorded); err != nil {
+	if err := json.Unmarshal([]byte(recordedPlanRaw), &recorded); err != nil {
 		t.Fatalf("decode recorded plan: %v", err)
 	}
 	if recorded.GoalID != fx.goal.ID || len(recorded.ThemeGroups) != 1 || recorded.ThemeGroups[0].ThemeID != fx.confirmedTheme.ID {
