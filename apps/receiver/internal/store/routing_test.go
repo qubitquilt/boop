@@ -61,9 +61,10 @@ func TestRouting_UnknownProfileFailsClosedOnSaveAndLoad(t *testing.T) {
 	ctx := context.Background()
 
 	// 1. Saving an enabled row with an unknown profile is refused.
+	//    (learning: coding and coding-foreman are seeded since v80/v81.)
 	if _, err := s.UpsertRoutingRule(ctx, RoutingRule{
 		EventType:   "deployment",
-		ProfileName: ProfileCodingForeman,
+		ProfileName: ProfileLearning,
 		Enabled:     true,
 	}); !errors.Is(err, ErrUnknownProfile) {
 		t.Fatalf("upsert enabled unknown profile = %v, want ErrUnknownProfile", err)
@@ -84,7 +85,7 @@ func TestRouting_UnknownProfileFailsClosedOnSaveAndLoad(t *testing.T) {
 	// 3. Seeding an enabled rule with an unknown profile is refused.
 	if err := s.SeedRoutingRules(ctx, []RoutingRule{{
 		EventType:   "deployment",
-		ProfileName: ProfileCodingForeman,
+		ProfileName: ProfileLearning,
 		Enabled:     true,
 	}}); !errors.Is(err, ErrUnknownProfile) {
 		t.Fatalf("seed enabled unknown profile = %v, want ErrUnknownProfile", err)
@@ -93,13 +94,13 @@ func TestRouting_UnknownProfileFailsClosedOnSaveAndLoad(t *testing.T) {
 	// 4. Saving a disabled row for a not-yet-created profile succeeds.
 	saved, err := s.UpsertRoutingRule(ctx, RoutingRule{
 		EventType:   "deployment",
-		ProfileName: ProfileCodingForeman,
+		ProfileName: ProfileLearning,
 		Enabled:     false,
 	})
 	if err != nil {
 		t.Fatalf("upsert disabled future profile: %v", err)
 	}
-	if saved.Enabled || saved.ProfileName != ProfileCodingForeman {
+	if saved.Enabled || saved.ProfileName != ProfileLearning {
 		t.Fatalf("saved disabled rule = %+v", saved)
 	}
 
@@ -108,18 +109,18 @@ func TestRouting_UnknownProfileFailsClosedOnSaveAndLoad(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolve disabled rule: %v", err)
 	}
-	if got.Enabled || got.ProfileName != ProfileCodingForeman {
+	if got.Enabled || got.ProfileName != ProfileLearning {
 		t.Fatalf("resolved disabled rule = %+v", got)
 	}
 	if err := s.ValidateRoutingTable(ctx); err != nil {
 		t.Fatalf("validate table with disabled unknown profile: %v", err)
 	}
 
-	// 5. Enabling that row while coding-foreman still does not exist
-	//    (BOOP-574, #1084) fails closed.
+	// 5. Enabling that row while learning still does not exist
+	//    (BOOP-575) fails closed.
 	if _, err := s.UpsertRoutingRule(ctx, RoutingRule{
 		EventType:   "deployment",
-		ProfileName: ProfileCodingForeman,
+		ProfileName: ProfileLearning,
 		Enabled:     true,
 	}); !errors.Is(err, ErrUnknownProfile) {
 		t.Fatalf("enable unknown profile = %v, want ErrUnknownProfile", err)

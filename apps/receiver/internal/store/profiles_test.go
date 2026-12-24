@@ -18,8 +18,8 @@ func TestBOOP538_TheProfileSchemaCarriesTheTokenBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list profiles: %v", err)
 	}
-	if len(profiles) != 5 {
-		t.Fatalf("profiles = %d, want exactly 5: %+v", len(profiles), profiles)
+	if len(profiles) != 6 {
+		t.Fatalf("profiles = %d, want exactly 6: %+v", len(profiles), profiles)
 	}
 
 	byName := map[string]Profile{}
