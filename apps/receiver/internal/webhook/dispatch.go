@@ -82,6 +82,37 @@ type DispatchIntent struct {
 // RunID returns the deterministic run id for this dispatch intent,
 // built with the same BOOP-522 / BOOP-559 JobIdentity contract the rest
 // of the platform uses.
+func (d DispatchIntent) RunID() string {
+	return store.BuildJobName(store.JobIdentity{
+		TenantID:   d.TenantID,
+		Facet:      store.FacetOrDefault(d.Facet),
+		Owner:      d.Owner,
+		Repo:       d.Repo,
+		AnchorType: d.AnchorType,
+		AnchorRef:  d.AnchorRef,
+		SHA:        d.identitySHA(),
+		Attempt:    d.attempt(),
+	})
+}
+
+// identitySHA returns the SHA token the run identity hashes. For a
+// keyed dispatch it is derived deterministically from the idempotency
+// key alone (round-1 F3, round-2 F1): re-executing the same keyed
+// dispatch converges on the same run id even when the live head read
+// it carries differs between executions, so a retry can never stand
+// up a second coder Job beside the first. The coding executor stamps
+// this same token as the Job's head SHA; coder slices do not check
+// out by it (their checkout is provisioned before the mode runs), so
+// the synthetic token never reaches a clone. Unkeyed dispatches keep
+// the live head SHA — the legacy identity, unchanged.
+func (d DispatchIntent) identitySHA() string {
+	if strings.TrimSpace(d.IdempotencyKey) == "" {
+		return d.HeadSHA
+	}
+	sum := sha256.Sum256([]byte(d.IdempotencyKey))
+	return hex.EncodeToString(sum[:])
+}
+
 // attempt derives the run attempt number from the idempotency key
 // (BOOP-574, #1084 F3): a dispatch that carries a per-round
 // idempotency key must name a NEW run, never the failed run it
@@ -97,19 +128,6 @@ func (d DispatchIntent) attempt() int {
 	}
 	sum := sha256.Sum256([]byte(d.IdempotencyKey))
 	return 1 + int(binary.BigEndian.Uint32(sum[:4])%2_000_000_000)
-}
-
-func (d DispatchIntent) RunID() string {
-	return store.BuildJobName(store.JobIdentity{
-		TenantID:   d.TenantID,
-		Facet:      store.FacetOrDefault(d.Facet),
-		Owner:      d.Owner,
-		Repo:       d.Repo,
-		AnchorType: d.AnchorType,
-		AnchorRef:  d.AnchorRef,
-		SHA:        d.HeadSHA,
-		Attempt:    d.attempt(),
-	})
 }
 
 // WorkflowID returns the deterministic DBOS workflow id for this
@@ -134,7 +152,7 @@ func (d DispatchIntent) WorkflowID() string {
 		strings.ToLower(d.Repo),
 		d.AnchorType,
 		d.AnchorRef,
-		store.ShortSHA(d.HeadSHA),
+		store.ShortSHA(d.identitySHA()),
 		d.IdempotencyKey,
 	}
 	sum := sha256.Sum256([]byte(strings.Join(parts, "|")))
@@ -626,6 +644,11 @@ func buildDispatchIntent(callerRun store.Run, callerProfile store.Profile, body 
 	}
 
 	idempotencyKey := strings.TrimSpace(body.IdempotencyKey)
+	// Round-1 F2: a present-but-blank key must not silently degrade
+	// to the legacy attempt-0 identity and dedupe onto a failed run.
+	if body.IdempotencyKey != "" && idempotencyKey == "" {
+		return DispatchIntent{}, "idempotency_key", "invalid_request", http.StatusBadRequest, "idempotency_key must not be blank"
+	}
 	if len(idempotencyKey) > dispatchMaxIdempotencyLen {
 		return DispatchIntent{}, "idempotency_key", "invalid_request", http.StatusBadRequest, fmt.Sprintf("idempotency_key exceeds %d characters", dispatchMaxIdempotencyLen)
 	}

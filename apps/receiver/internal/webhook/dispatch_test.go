@@ -674,9 +674,76 @@ func TestBOOP574_DispatchIdempotencyKeyIdentity(t *testing.T) {
 	executorIntent := ReviewIntent{
 		TenantID: base.TenantID, Owner: base.Owner, Repo: base.Repo,
 		Profile: base.Facet, AnchorType: base.AnchorType, AnchorRef: base.AnchorRef,
-		HeadSHA: base.HeadSHA, Attempt: retry1.attempt(),
+		HeadSHA: retry1.identitySHA(), Attempt: retry1.attempt(),
 	}
 	if executorIntent.JobName() != retry1.RunID() {
 		t.Fatalf("executor job name = %q, want dispatch run id %q", executorIntent.JobName(), retry1.RunID())
+	}
+
+	// Round-1 F1: the same key converges even when the live head
+	// read differs between executions — identity inputs come from
+	// the key, not the head, for RunID, WorkflowID, and JobName.
+	replayed := retry1
+	replayed.HeadSHA = "eeeeeee5555555555555555555555555555555"
+	if replayed.RunID() != retry1.RunID() {
+		t.Fatalf("same key differing head RunID = %q, want converged %q", replayed.RunID(), retry1.RunID())
+	}
+	if replayed.WorkflowID() != retry1.WorkflowID() {
+		t.Fatalf("same key differing head WorkflowID = %q, want converged %q", replayed.WorkflowID(), retry1.WorkflowID())
+	}
+	replayedExecutor := executorIntent
+	replayedExecutor.HeadSHA = replayed.identitySHA()
+	if replayedExecutor.JobName() != retry1.RunID() {
+		t.Fatalf("replayed executor job name = %q, want converged %q", replayedExecutor.JobName(), retry1.RunID())
+	}
+	// Unkeyed identity still follows the live head (legacy).
+	unkeyed2 := base
+	unkeyed2.HeadSHA = "eeeeeee5555555555555555555555555555555"
+	if unkeyed2.RunID() == legacy {
+		t.Fatalf("unkeyed differing head collided with legacy run %q", legacy)
+	}
+}
+
+// BOOP-574 (round-1 F2): a whitespace-only idempotency_key is a 400
+// validation refusal (audited like other validation denials), never
+// a silent degrade to the legacy attempt-0 identity.
+func TestBOOP574_DispatchBlankIdempotencyKeyRefused(t *testing.T) {
+	runID := "boop-coding-foreman-acme-widgets-0000000575"
+	ds := &fakeDispatchStore{
+		runs: map[string]store.Run{
+			runID: {
+				ID:             runID,
+				TenantID:       "acme",
+				InstallationID: 77,
+				Owner:          "acme",
+				Repo:           "widgets",
+				CommitSHA:      "deadbeef1234567890",
+				BaseRef:        "main",
+				Facet:          store.ProfileCodingForeman,
+				WorkflowID:     "dispatch:parent-wf",
+			},
+		},
+		profiles: map[string]store.Profile{
+			store.ProfileCodingForeman: {
+				Name:            store.ProfileCodingForeman,
+				RepositoryScope: "repo",
+				EnabledTools:    []string{store.ToolWorkflowDispatch},
+			},
+		},
+	}
+	disp := &recordingWorkflowDispatcher{}
+	h, secret := newDispatchTestHandler(t, ds, disp)
+	tok := mintValidToken(t, secret, runID)
+	body := `{"anchor_type":"ticket","anchor_ref":"BOOP-574","facet":"coding","idempotency_key":"   ","payload":{"plan_id":"plan-1","plan_item_id":"item-1"}}`
+	rec := httptest.NewRecorder()
+	h.DispatchWorkflow(rec, newDispatchHTTPRequest(t, runID, tok, body))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("blank-key status = %d, want 400 (body=%s)", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "idempotency_key") {
+		t.Fatalf("blank-key body = %s, want idempotency_key named", rec.Body.String())
+	}
+	if len(disp.calls) != 0 {
+		t.Fatalf("blank-key dispatch enqueued %d calls, want 0", len(disp.calls))
 	}
 }

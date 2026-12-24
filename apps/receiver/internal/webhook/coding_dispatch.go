@@ -56,7 +56,7 @@ func (h *Handler) executeCodingDispatch(ctx context.Context, intent DispatchInte
 		Profile:            store.ProfileCoding,
 		AnchorType:         "ticket",
 		AnchorRef:          item.ID,
-		HeadSHA:            intent.HeadSHA,
+		HeadSHA:            intent.identitySHA(),
 		BaseRef:            intent.BaseRef,
 		InstallationID:     intent.InstallationID,
 		Attempt:            intent.attempt(),
