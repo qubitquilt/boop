@@ -97,6 +97,7 @@ import { runRetroMode } from "./lib/retro/run.ts";
 import { runTriageMode } from "./lib/triage.ts";
 import { runPlanningMode } from "./lib/planning.ts";
 import { runCodingMode } from "./lib/coding.ts";
+import { runLearningMode } from "./lib/learning.ts";
 import { runForemanMode } from "./lib/foreman.ts";
 import {
   createArtifactsRuntime,
@@ -365,6 +366,31 @@ async function runMode(env: NodeJS.ProcessEnv, overrides: RunOverrides): Promise
     return {} as State;
   }
 
+  // BOOP-575 (#1085): learning workflow mode. Selected when the Job
+  // runs under the `learning` profile or `learning` workflow name.
+  // Placed before PR review's loadConfig (like planning/coding) so
+  // commit-anchored learning Jobs do not require PR_NUMBER.
+  if (
+    env.BOOP_PROFILE === "learning" ||
+    env.BOOP_RUNNER_PROFILE === "learning" ||
+    env.BOOP_WORKFLOW_NAME === "learning"
+  ) {
+    const learningLog = makeLogger(
+      {
+        prOwner: env.BOOP_REPO_OWNER || env.PR_OWNER || "",
+        prRepo: env.BOOP_REPO_NAME || env.PR_REPO || "",
+        prNumber: 0,
+        prHeadSha: env.BOOP_REPO_SHA || env.PR_HEAD_SHA || "",
+      },
+      overrides.logWriter,
+    );
+    await runLearningMode(env, {
+      fetchImpl: overrides.fetchImpl,
+      log: learningLog.log,
+      errlog: learningLog.errlog,
+    });
+    return {} as State;
+  }
   // BOOP-574 (#1084): coding-foreman stage-slice mode. Selected when
   // the Job runs under the `coding-foreman` profile or workflow name;
   // placed before PR review's loadConfig (like coding) so slice Jobs

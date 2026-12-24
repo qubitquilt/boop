@@ -2929,6 +2929,47 @@ trust envelope is recorded in
    stage reuses the item's already-open pull request). Coders that failed
    before opening a PR retry the same way.
 
+### The learning workflow (`workflows/learning.yaml`, BOOP-575)
+
+When invoked under the `learning` profile (`BOOP_PROFILE=learning`,
+`BOOP_RUNNER_PROFILE=learning`, or `BOOP_WORKFLOW_NAME=learning`),
+the runner executes the definition in `workflows/learning.yaml`
+(`apps/runner/src/lib/learning.ts`), taking its inputs from
+`BOOP_LEARNING_CONTEXT_JSON` — the head commit, its linked pull
+requests and tickets, the tenant's themes, the linked goals with
+their criteria, and the linked runs' verdict scores, stamped by the
+receiver's dispatch executor from store rows. The stages are:
+
+1. `freeze-commit` (mechanical) — freezes the head commit and
+   refuses a head that is not on the base branch or carries no
+   commit SHA, before any other work.
+2. `gather-context` — dedupes the linked pull requests and tickets
+   and records which evidence the impact stage may cite.
+3. `assess-impact` — identifies the business and product impact of
+   the change attributed to pull-request or ticket evidence. A
+   direct push with neither records provenance only; an
+   unattributed claim is never recorded.
+4. `goal-progress` — measures progress against the linked goal's
+   criteria from the latest linked verdict's dimension scores, and
+   omits goal progress entirely when there is no goal, no criteria,
+   or no measurable verdict.
+5. `record-knowledge` (mechanical) — resolves the theme (the linked
+   ticket's adopted theme wins; otherwise confirmed themes are
+   token-matched, and only a confirmed theme holds entries),
+   validates the attribution floor (a run behind the entry, a
+   ticket or a commit behind it, a confidence in `[0, 1]`), and
+   posts each entry to `POST /api/runs/{id}/knowledge` via
+   `postKnowledgeEntry`. The default entry builder composes the
+   entry deterministically from the gathered context; an injected
+   builder may replace it, and every builder's output passes the
+   same validation first.
+
+The trigger is a push to the base branch (see
+[`docs/receiver.md`](./receiver.md) "Learning runs and knowledge
+entries"); the GitHub App's push-event subscription is an
+App-side setting outside this repository and is unconfirmed at the
+time of writing (see the trust envelope).
+
 ## Prompt construction (`buildBoopPrompt`)
 
 The runner uses the 35-sub-stage pipeline listed under

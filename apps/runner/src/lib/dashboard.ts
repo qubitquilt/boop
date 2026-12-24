@@ -194,6 +194,21 @@ export async function postCodingResult(
   });
 }
 
+// BOOP-575 (#1085): record one knowledge entry a learning run
+// learned under a confirmed theme at POST /api/runs/{id}/knowledge.
+export async function postKnowledgeEntry(
+  entry: import("./learning.ts").KnowledgeEntryPayload,
+  ctx: Ctx,
+  deps: DashboardDeps,
+): Promise<boolean> {
+  if (!ctx.dashboardUrl || !ctx.dashboardToken || !ctx.jobName) return false;
+  if (!entry.theme_id || !entry.body) return false;
+  const url = runUrl(ctx, "knowledge");
+  const body = JSON.stringify(entry);
+  return postWithRetry(url, body, ctx.dashboardToken, deps, "knowledge", {
+    requiresCommittedWrite: true,
+  });
+}
 // BOOP-574 (#1084): record one foreman merge attempt (the BOOP-556
 // receiver record) at POST /api/runs/{id}/merge-record.
 export async function postMergeRecord(

@@ -1,0 +1,102 @@
+# The Learning workflow definition (BOOP-575, #1085).
+#
+# Trigger: a push to the repository's base branch. The receiver's
+# routing table maps the `push` event to the `learning` profile and
+# the push handler applies the base-branch filter, dispatching one
+# learning run per push on its head commit (trust envelope in
+# docs/references/2026-12-24-learning-trust-envelope.md). The
+# definition carries no trigger field of its own, like every other
+# definition in this directory: routing is the routing table's job.
+#
+# The runner freezes the head commit, gathers its diff, linked pull
+# request, and linked tickets, assesses the business and product
+# impact with attribution, measures progress against the linked
+# goal's criteria when there is a goal to measure, and records one
+# knowledge entry under a confirmed theme with full provenance.
+
+workflow: learning
+version: 1
+runner_profile: learning
+entry: freeze-commit
+deadline: 15m
+
+goal:
+  deliverable: knowledge-entry
+  threshold: 0.8
+  criteria:
+    - dimension: context-readiness
+      primitive: noul
+      threshold: 0.8
+      question: Did the runner gather the head commit's diff, linked pull request, and linked tickets before learning?
+    - dimension: ticket-completion
+      primitive: noul
+      threshold: 0.8
+      question: Does every recorded entry carry run and ticket-or-commit provenance under a confirmed theme?
+    - dimension: change-clarity
+      primitive: noul
+      threshold: 0.8
+      question: Are impact claims attributed to pull-request or ticket evidence, and goal progress measured against criteria or omitted?
+
+checkpoints:
+  - frozen-commit
+  - commit-context
+  - attributed-impact
+  - goal-progress
+
+stages:
+  - id: freeze-commit
+    mode: mechanical
+    deliverable: frozen-commit
+    retry:
+      attempts: 1
+      backoff: none
+    rewind_to: frozen-commit
+    outcome:
+      - dimension: context-readiness
+        primitive: noul
+        question: Did freeze-commit refuse a head that is not on the base branch or carries no commit SHA?
+
+  - id: gather-context
+    deliverable: commit-context
+    retry:
+      attempts: 2
+      backoff: exponential
+    rewind_to: frozen-commit
+    outcome:
+      - dimension: context-readiness
+        primitive: noul
+        question: Did gather-context collect the diff, the linked pull request, and the linked tickets for the head commit?
+
+  - id: assess-impact
+    deliverable: attributed-impact
+    retry:
+      attempts: 3
+      backoff: exponential
+    rewind_to: commit-context
+    outcome:
+      - dimension: ticket-completion
+        primitive: noul
+        question: Did assess-impact attach pull-request or ticket evidence to every impact claim, leaving direct pushes claim-free?
+
+  - id: goal-progress
+    deliverable: goal-progress
+    retry:
+      attempts: 2
+      backoff: exponential
+    rewind_to: attributed-impact
+    outcome:
+      - dimension: change-clarity
+        primitive: noul
+        question: Did goal-progress measure progress against the linked goal's criteria, or omit it when there is nothing to measure?
+
+  - id: record-knowledge
+    mode: mechanical
+    deliverable: knowledge-entry
+    retry:
+      attempts: 2
+      backoff: exponential
+    rewind_to: goal-progress
+    outcome:
+      - dimension: ticket-completion
+        primitive: noul
+        question: Did record-knowledge refuse entries with no run, no ticket-or-commit attribution, or an unconfirmed theme?
