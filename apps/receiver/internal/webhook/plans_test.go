@@ -359,7 +359,19 @@ func TestBOOP572_PlanEndpointsEndToEndAndGuards(t *testing.T) {
 			Title   string `json:"title"`
 		} `json:"proposed_themes"`
 	}
-	if err := json.NewDecoder(res.Body).Decode(&recorded); err != nil {
+	// BOOP-574 (round-1 F2): an unapproved plan's wire body OMITS
+	// approved_at entirely (the field is optional, never null) —
+	// asserted on raw bytes because decoding into a pointer cannot
+	// distinguish absent from null.
+	recordedBytes, err := io.ReadAll(res.Body)
+	if err != nil {
+		t.Fatalf("read recorded plan: %v", err)
+	}
+	recordedPlanRaw := string(recordedBytes)
+	if strings.Contains(recordedPlanRaw, `"approved_at"`) {
+		t.Fatalf("unapproved plan body carries approved_at key: %s", recordedPlanRaw)
+	}
+	if err := json.Unmarshal([]byte(recordedPlanRaw), &recorded); err != nil {
 		t.Fatalf("decode recorded plan: %v", err)
 	}
 	if recorded.GoalID != fx.goal.ID || len(recorded.ThemeGroups) != 1 || recorded.ThemeGroups[0].ThemeID != fx.confirmedTheme.ID {
@@ -385,6 +397,9 @@ func TestBOOP572_PlanEndpointsEndToEndAndGuards(t *testing.T) {
 	code, tenantPlanRaw := ticketAPI(t, fx.srv, acmeMember, http.MethodGet, "/api/tenants/acme/goals/"+fx.goal.ID+"/plan", "")
 	if code != http.StatusOK {
 		t.Fatalf("tenant goal plan status = %d, want 200; body=%s", code, tenantPlanRaw)
+	}
+	if strings.Contains(tenantPlanRaw, `"approved_at"`) {
+		t.Fatalf("unapproved tenant plan body carries approved_at key: %s", tenantPlanRaw)
 	}
 	var tenantResp struct {
 		Plan *struct {

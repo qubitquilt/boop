@@ -2892,6 +2892,43 @@ runner executes the four stages declared in `workflows/coding.yaml`
    and writes its `plan_item_has_pr` edge row; failed gates record
    cost only.
 
+### The coding foreman workflow (`workflows/coding-foreman.yaml`, BOOP-574)
+
+When invoked under the `coding-foreman` profile (`BOOP_PROFILE=coding-foreman`,
+`BOOP_RUNNER_PROFILE=coding-foreman`, or `BOOP_WORKFLOW_NAME=coding-foreman`),
+the runner executes one stage slice of the definition in
+`workflows/coding-foreman.yaml` (`apps/runner/src/lib/foreman.ts`), taking its
+inputs from `BOOP_FOREMAN_SLICE_JSON`. The receiver-side durable foreman
+workflow owns the plan's sequencing and submits slices one at a time; each
+slice reports its outcome at `POST /api/runs/{id}/foreman-slice-result`. The
+trust envelope is recorded in
+[`2026-12-24-coding-foreman-trust-envelope.md`](./references/2026-12-24-coding-foreman-trust-envelope.md).
+
+1. `confirm-context` (mechanical) — the enough-context gate: the plan must
+   be tenant-approved (`approved` or `in_flight`) and every item must name a
+   confirmed theme, a branch, a scope, and a definition of done. Short of
+   that the slice reports `no_context` and dispatches nothing.
+2. `group-and-dispatch` (mechanical) — groups items by theme and dispatches
+   exactly one coding runner per item through
+   `POST /api/runs/{id}/dispatch` (`workflow_dispatch.ts`), carrying
+   `payload.plan_id`/`payload.plan_item_id`. The receiver's dispatch
+   executor stamps the item into the coder Job's environment; the foreman
+   never builds a coding Job.
+3. `assess-acceptance` (mechanical) — for each pull request, requires both
+   the review verdict (`met`) and every goal criterion at its tenant
+   threshold against that verdict's dimension scores. A dimension with no
+   verdict score fails closed.
+4. `merge-or-iterate` (mechanical) — merges at acceptance with a direct
+   REST merge call (merge-commit method, no admin bypass, only while the
+   PR head equals the reviewed head) under the foreman profile's narrowed
+   token, and records the attempt at `POST /api/runs/{id}/merge-record`. A
+   branch-protection refusal (HTTP 405) records the distinct
+   `merge_refused_by_branch_protection` outcome and halts the plan.
+   Otherwise it dispatches a fix coder carrying the review feedback in the
+   plan-item JSON (the coder prompt gains a feedback section, and its ship
+   stage reuses the item's already-open pull request). Coders that failed
+   before opening a PR retry the same way.
+
 ## Prompt construction (`buildBoopPrompt`)
 
 The runner uses the 35-sub-stage pipeline listed under

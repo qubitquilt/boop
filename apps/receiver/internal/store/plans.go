@@ -32,9 +32,11 @@ type PlanStatus string
 
 const (
 	PlanStatusReady      PlanStatus = "ready"
+	PlanStatusApproved   PlanStatus = "approved"
 	PlanStatusInFlight   PlanStatus = "in_flight"
 	PlanStatusCompleted  PlanStatus = "completed"
 	PlanStatusSuperseded PlanStatus = "superseded"
+	PlanStatusHalted     PlanStatus = "halted"
 )
 
 // PlanItemState is the closed lifecycle vocabulary for one item in a plan.
@@ -51,7 +53,7 @@ const (
 // ValidPlanStatus reports whether s is in the closed plan status vocabulary.
 func ValidPlanStatus(s PlanStatus) bool {
 	switch s {
-	case PlanStatusReady, PlanStatusInFlight, PlanStatusCompleted, PlanStatusSuperseded:
+	case PlanStatusReady, PlanStatusApproved, PlanStatusInFlight, PlanStatusCompleted, PlanStatusSuperseded, PlanStatusHalted:
 		return true
 	}
 	return false
@@ -77,6 +79,7 @@ var (
 const planSelectColumns = `id, tenant_id, goal_id, run_id, status,
 	input_ticket_digest, input_repo_ref, input_repo_sha,
 	proposed_themes_json, cost_cap_usd, coding_cost_usd,
+	approved_at, approved_by,
 	created_at, updated_at`
 
 const planItemSelectColumns = `id, plan_id, tenant_id, theme_id, ticket_id,
@@ -140,7 +143,13 @@ type Plan struct {
 	CostCapUSD *float64 `json:"cost_cap_usd,omitempty"`
 	// CodingCostUSD is the accumulated coding cost recorded against
 	// this plan by coding runs (BOOP-573, #1083).
-	CodingCostUSD float64   `json:"coding_cost_usd"`
+	CodingCostUSD float64 `json:"coding_cost_usd"`
+	// ApprovedAt and ApprovedBy record the tenant's approval of the
+	// grouped plan (BOOP-574, #1084; trust envelope decision 3). Both
+	// are empty until the plan is approved; no coder dispatch happens
+	// before that transition.
+	ApprovedAt *time.Time `json:"approved_at,omitempty"`
+	ApprovedBy string     `json:"approved_by,omitempty"`
 	CreatedAt     time.Time `json:"created_at"`
 	UpdatedAt     time.Time `json:"updated_at"`
 }
@@ -184,19 +193,25 @@ func scanPlan(sc rowScanner) (Plan, error) {
 		proposedBytes []byte
 		costCap       sql.NullFloat64
 		codingCost    float64
+		approvedAt    sql.NullTime
 		createdAt     time.Time
 		updatedAt     time.Time
 	)
 	if err := sc.Scan(
 		&p.ID, &p.TenantID, &p.GoalID, &p.RunID, &status,
 		&p.InputTicketDigest, &p.InputRepoRef, &p.InputRepoSHA,
-		&proposedBytes, &costCap, &codingCost, &createdAt, &updatedAt,
+		&proposedBytes, &costCap, &codingCost, &approvedAt, &p.ApprovedBy,
+		&createdAt, &updatedAt,
 	); err != nil {
 		return Plan{}, err
 	}
 	if costCap.Valid {
 		capValue := costCap.Float64
 		p.CostCapUSD = &capValue
+	}
+	if approvedAt.Valid {
+		at := approvedAt.Time
+		p.ApprovedAt = &at
 	}
 	p.CodingCostUSD = codingCost
 	p.Status = PlanStatus(status)

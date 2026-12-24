@@ -131,6 +131,13 @@ func planOpenAPI(p store.Plan) openapi.Plan {
 	}
 	codingCost := float32(p.CodingCostUSD)
 	out.CodingCostUsd = &codingCost
+	if p.ApprovedAt != nil {
+		out.ApprovedAt = p.ApprovedAt
+	}
+	if p.ApprovedBy != "" {
+		by := p.ApprovedBy
+		out.ApprovedBy = &by
+	}
 	return out
 }
 

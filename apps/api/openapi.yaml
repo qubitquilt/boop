@@ -370,6 +370,70 @@ paths:
         "413": { description: Request body exceeds 64 KiB. }
         "500": { description: Store error. }
         "503": { description: Data layer disabled. }
+  /api/runs/{id}/merge-record:
+    post:
+      tags: [runner]
+      operationId: recordMergeRecord
+      summary: Record one coding-foreman merge attempt against its plan.
+      description: |
+        Authenticated with the per-Job runner token (`X-BOOP-Runner-Token`) and
+        restricted to runs executing under the `coding-foreman` profile.
+        Records the receiver half of BOOP-556 (BOOP-574, #1084): a merged
+        attempt marks the plan item done; a
+        `merge_refused_by_branch_protection` attempt halts the plan and
+        blocks the item (trust envelope decision 2).
+      security: [{ runnerToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RecordMergeRequest" }
+      responses:
+        "200":
+          description: The recorded merge attempt.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MergeRecord" }
+        "202": { description: Run not yet persisted. }
+        "400": { $ref: "#/components/responses/BadParam" }
+        "401": { description: Invalid job token. }
+        "403": { description: Run profile is not coding-foreman. }
+        "404": { description: Plan or plan item not found. }
+        "413": { description: Request body exceeds 64 KiB. }
+        "500": { description: Store error. }
+        "503": { description: Data layer disabled. }
+  /api/runs/{id}/foreman-slice-result:
+    post:
+      tags: [runner]
+      operationId: recordForemanSliceResult
+      summary: Report one coding-foreman stage slice's outcome to the durable foreman workflow.
+      description: |
+        Authenticated with the per-Job runner token (`X-BOOP-Runner-Token`) and
+        restricted to runs executing under the `coding-foreman` profile
+        (BOOP-574, #1084). The report wakes the plan's foreman workflow with
+        the outcome (`dispatched`, `merged`, `iterating`, `no_context`,
+        `halted`, `blocked:<code>`, or `failed`); the workflow re-reads the
+        durable plan before acting.
+      security: [{ runnerToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ForemanSliceResultRequest" }
+      responses:
+        "200": { description: Outcome recorded; the foreman workflow was signalled. }
+        "202": { description: Run not yet persisted; retry the report. }
+        "400": { $ref: "#/components/responses/BadParam" }
+        "401": { description: Invalid job token. }
+        "403": { description: Run profile is not coding-foreman. }
+        "404": { description: Plan not found. }
+        "413": { description: Request body exceeds 64 KiB. }
+        "500": { description: Store error. }
+        "503": { description: Data layer disabled. }
   /api/runs/{id}/dispatch:
     post:
       tags: [runner]
@@ -381,7 +445,11 @@ paths:
         the calling run's profile (`profiles.enabled_tools`). Idempotent on
         deterministic workflow identity: retrying the same dispatch request
         returns the same `workflow_id` and `run_id` with `202 Accepted`
-        without starting a duplicate workflow.
+        without starting a duplicate workflow. A coding dispatch naming a
+        plan (`payload.plan_id`) additionally fails closed unless the plan
+        exists (`plan_not_found`), is tenant-approved and not halted
+        (`plan_not_approved`, `plan_halted`), and is under its coding cost
+        cap (`cost_cap_exceeded`).
       security: [{ runnerToken: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
@@ -1674,6 +1742,31 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/plans/{planId}/approve:
+    post:
+      tags: [tenant]
+      operationId: approveTenantPlan
+      summary: |
+        Approve a grouped development plan (BOOP-574; tenant admin). Records
+        the approving actor and time on the plan (`ready` -> `approved`) and
+        wakes the plan's foreman workflow. No coder dispatch happens before
+        this transition; a plan that is not awaiting approval is refused
+        with 409.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { name: planId, in: path, required: true, schema: { type: string, minLength: 1 } }
+      responses:
+        "200":
+          description: The approved durable development plan.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantGoalPlanResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: Plan is not awaiting approval. }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
   /api/tenants/{id}/repos:
     get:
@@ -6107,8 +6200,8 @@ components:
           items: { $ref: "#/components/schemas/Goal" }
     PlanStatus:
       type: string
-      enum: [ready, in_flight, completed, superseded]
-      description: Closed lifecycle state for a durable development plan (BOOP-572).
+      enum: [ready, approved, in_flight, completed, superseded, halted]
+      description: Closed lifecycle state for a durable development plan (BOOP-572; approved and halted added by BOOP-574, #1084).
     PlanItemState:
       type: string
       enum: [planned, in_flight, in_review, done, blocked]
@@ -6214,6 +6307,8 @@ components:
           items: { $ref: "#/components/schemas/PlanProposedTheme" }
         cost_cap_usd: { type: number, minimum: 0 }
         coding_cost_usd: { type: number }
+        approved_at: { type: string, format: date-time }
+        approved_by: { type: string }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     RecordPlanItemInput:
@@ -6265,6 +6360,64 @@ components:
         pr_number: { type: integer, minimum: 0 }
         pr_url: { type: string }
         cost_usd: { type: number, minimum: 0 }
+    MergeRecord:
+      type: object
+      required: [id, tenant_id, plan_id, plan_item_id, owner, repo, pr_number, head_sha, outcome, created_at]
+      description: |
+        One durable coding-foreman merge attempt, the receiver half of
+        BOOP-556 (BOOP-574, #1084).
+      properties:
+        id: { type: string }
+        tenant_id: { type: string }
+        plan_id: { type: string }
+        plan_item_id: { type: string }
+        foreman_run_id: { type: string }
+        goal_id: { type: string }
+        owner: { type: string }
+        repo: { type: string }
+        pr_number: { type: integer }
+        pr_url: { type: string }
+        head_sha: { type: string }
+        merge_commit_sha: { type: string }
+        verdict_outcome: { type: string }
+        goal_thresholds_met: { type: boolean }
+        outcome:
+          type: string
+          enum: [merged, merge_refused_by_branch_protection]
+        created_at: { type: string, format: date-time }
+    RecordMergeRequest:
+      type: object
+      additionalProperties: false
+      required: [plan_id, plan_item_id, owner, repo, pr_number, head_sha, outcome]
+      description: |
+        One merge attempt reported by a coding-foreman run (BOOP-574,
+        #1084). `merged` requires `merge_commit_sha`.
+      properties:
+        plan_id: { type: string, minLength: 1 }
+        plan_item_id: { type: string, minLength: 1 }
+        goal_id: { type: string }
+        owner: { type: string, minLength: 1 }
+        repo: { type: string, minLength: 1 }
+        pr_number: { type: integer, minimum: 1 }
+        pr_url: { type: string }
+        head_sha: { type: string, minLength: 1 }
+        merge_commit_sha: { type: string }
+        verdict_outcome: { type: string }
+        goal_thresholds_met: { type: boolean }
+        outcome:
+          type: string
+          enum: [merged, merge_refused_by_branch_protection]
+    ForemanSliceResultRequest:
+      type: object
+      additionalProperties: false
+      required: [plan_id, slice, outcome]
+      description: |
+        One coding-foreman stage slice's reported outcome (BOOP-574,
+        #1084), consumed by the durable foreman workflow.
+      properties:
+        plan_id: { type: string, minLength: 1 }
+        slice: { type: string, minLength: 1 }
+        outcome: { type: string, minLength: 1 }
     TenantGoalPlanResponse:
       type: object
       description: |

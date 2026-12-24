@@ -1570,6 +1570,24 @@ func reviewJobEnvVars(v templateVars, jobToken string) []corev1.EnvVar {
 			Value: v.StackAncestorDeltaJSON,
 		})
 	}
+	// BOOP-574 (#1084): the durable plan item a coding run implements,
+	// stamped by the dispatch executor from the store. Omitted for
+	// every other profile so their Jobs stay unchanged.
+	if v.CodingPlanItemJSON != "" {
+		env = append(env, corev1.EnvVar{
+			Name:  "BOOP_CODING_PLAN_ITEM_JSON",
+			Value: v.CodingPlanItemJSON,
+		})
+	}
+	// BOOP-574 (#1084): one foreman stage slice's inputs, stamped by
+	// the receiver-side foreman workflow. Omitted for every other
+	// profile.
+	if v.ForemanSliceJSON != "" {
+		env = append(env, corev1.EnvVar{
+			Name:  "BOOP_FOREMAN_SLICE_JSON",
+			Value: v.ForemanSliceJSON,
+		})
+	}
 	// BOOP-30: per-tenant config inline. Each env var
 	// carries the JSON document verbatim; the runner parses
 	// via json_loads and falls back to its built-in

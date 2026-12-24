@@ -21,8 +21,13 @@ type fakeDispatchStore struct {
 	profiles  map[string]store.Profile
 	audits    []store.AuditEvent
 	planCosts map[string]fakePlanCost
-	runErr    error
-	profErr   error
+	// planStatuses maps plan_id to lifecycle status for the dispatch
+	// approval tests (BOOP-574, #1084). A plan present only in
+	// planCosts reports approved, so the BOOP-573 cost-cap fixtures
+	// keep their meaning.
+	planStatuses map[string]string
+	runErr       error
+	profErr      error
 }
 
 func (f *fakeDispatchStore) GetRun(_ context.Context, id string) (store.Run, error) {
@@ -64,6 +69,23 @@ func (f *fakeDispatchStore) PlanCostState(_ context.Context, _ string, planID st
 		return 0, nil, false, nil
 	}
 	return entry.recorded, entry.capUSD, true, nil
+}
+
+// PlanApprovalState backs the BOOP-574 approval gate: an explicit
+// planStatuses entry wins; a plan known to the cost-cap fixture
+// reports approved.
+func (f *fakeDispatchStore) PlanApprovalState(_ context.Context, _ string, planID string) (string, bool, error) {
+	if f.planStatuses != nil {
+		if status, ok := f.planStatuses[planID]; ok {
+			return status, true, nil
+		}
+	}
+	if f.planCosts != nil {
+		if _, ok := f.planCosts[planID]; ok {
+			return string(store.PlanStatusApproved), true, nil
+		}
+	}
+	return "", false, nil
 }
 
 type fakePlanCost struct {
@@ -469,8 +491,8 @@ func TestBOOP573_DispatchWorkflow_CodingCostCap(t *testing.T) {
 			},
 		},
 		planCosts: map[string]fakePlanCost{
-			"plan-spent": {recorded: 2.0, capUSD: &capUSD},
-			"plan-open":  {recorded: 0.5, capUSD: &capUSD},
+			"plan-spent":    {recorded: 2.0, capUSD: &capUSD},
+			"plan-open":     {recorded: 0.5, capUSD: &capUSD},
 			"plan-uncapped": {recorded: 99.0},
 		},
 	}
@@ -528,5 +550,200 @@ func TestBOOP573_DispatchWorkflow_CodingCostCap(t *testing.T) {
 	}
 	if len(disp.calls) != 2 {
 		t.Fatalf("unknown-plan dispatch enqueued %d calls total, want still 2", len(disp.calls))
+	}
+}
+
+// BOOP-574 (#1084): the approval gate refuses coder dispatch against
+// a plan the tenant has not approved (ready) or that has halted,
+// fail-closed and without enqueueing; approved and in-flight plans
+// dispatch.
+func TestBOOP574_DispatchApprovalGate(t *testing.T) {
+	runID := "boop-coding-foreman-acme-widgets-0000000574"
+	ds := &fakeDispatchStore{
+		runs: map[string]store.Run{
+			runID: {
+				ID:             runID,
+				TenantID:       "acme",
+				InstallationID: 77,
+				Owner:          "acme",
+				Repo:           "widgets",
+				CommitSHA:      "deadbeef1234567890",
+				BaseRef:        "main",
+				Facet:          store.ProfileCodingForeman,
+				WorkflowID:     "dispatch:parent-wf",
+			},
+		},
+		profiles: map[string]store.Profile{
+			store.ProfileCodingForeman: {
+				Name:            store.ProfileCodingForeman,
+				RepositoryScope: "repo",
+				EnabledTools:    []string{store.ToolWorkflowDispatch},
+			},
+		},
+		planCosts: map[string]fakePlanCost{
+			"plan-ready":    {recorded: 0},
+			"plan-halted":   {recorded: 0},
+			"plan-approved": {recorded: 0},
+			"plan-flying":   {recorded: 0},
+		},
+		planStatuses: map[string]string{
+			"plan-ready":    string(store.PlanStatusReady),
+			"plan-halted":   string(store.PlanStatusHalted),
+			"plan-approved": string(store.PlanStatusApproved),
+			"plan-flying":   string(store.PlanStatusInFlight),
+		},
+	}
+	disp := &recordingWorkflowDispatcher{}
+	h, secret := newDispatchTestHandler(t, ds, disp)
+	tok := mintValidToken(t, secret, runID)
+	body := func(planID string) string {
+		return `{"anchor_type":"ticket","anchor_ref":"BOOP-574","facet":"coding","payload":{"plan_id":"` + planID + `","plan_item_id":"item-1"}}`
+	}
+	cases := []struct {
+		planID string
+		status int
+		code   string
+		calls  int
+	}{
+		{"plan-ready", http.StatusForbidden, "plan_not_approved", 0},
+		{"plan-halted", http.StatusForbidden, "plan_halted", 0},
+		{"plan-approved", http.StatusAccepted, "", 1},
+		{"plan-flying", http.StatusAccepted, "", 2},
+	}
+	for _, tc := range cases {
+		rec := httptest.NewRecorder()
+		h.DispatchWorkflow(rec, newDispatchHTTPRequest(t, runID, tok, body(tc.planID)))
+		if rec.Code != tc.status {
+			t.Fatalf("%s status = %d, want %d (body=%s)", tc.planID, rec.Code, tc.status, rec.Body.String())
+		}
+		if tc.code != "" && !strings.Contains(rec.Body.String(), tc.code) {
+			t.Fatalf("%s body = %s, want %s", tc.planID, rec.Body.String(), tc.code)
+		}
+		if len(disp.calls) != tc.calls {
+			t.Fatalf("%s: enqueued %d calls total, want %d", tc.planID, len(disp.calls), tc.calls)
+		}
+	}
+}
+
+// BOOP-574 (round-1 F3): a dispatch carrying a per-round idempotency
+// key names a new run (attempt derived deterministically from the
+// key), the same key converges on the same run, and the empty-key
+// legacy identity is unchanged.
+func TestBOOP574_DispatchIdempotencyKeyIdentity(t *testing.T) {
+	base := DispatchIntent{
+		TenantID:   "acme",
+		Owner:      "acme",
+		Repo:       "widgets",
+		AnchorType: "ticket",
+		AnchorRef:  "item-1",
+		Facet:      store.ProfileCoding,
+		Workflow:   store.ProfileCoding,
+		HeadSHA:    "aaaaaaa111111111111111111111111111111111",
+	}
+	if base.attempt() != 0 {
+		t.Fatalf("empty-key attempt = %d, want 0 (legacy identity)", base.attempt())
+	}
+	legacy := base.RunID()
+	wantLegacy := store.BuildJobName(store.JobIdentity{
+		TenantID: "acme", Facet: store.ProfileCoding, Owner: "acme", Repo: "widgets",
+		AnchorType: "ticket", AnchorRef: "item-1", SHA: base.HeadSHA, Attempt: 0,
+	})
+	if legacy != wantLegacy {
+		t.Fatalf("empty-key RunID = %q, want legacy %q", legacy, wantLegacy)
+	}
+
+	retry1 := base
+	retry1.IdempotencyKey = "retry/plan-1/item-1/aaaaaaa111111111111111111111111111111111/2"
+	retry2 := base
+	retry2.IdempotencyKey = "retry/plan-1/item-1/aaaaaaa111111111111111111111111111111111/3"
+	if retry1.attempt() == 0 || retry2.attempt() == 0 {
+		t.Fatalf("keyed attempts = %d/%d, want non-zero", retry1.attempt(), retry2.attempt())
+	}
+	if retry1.RunID() == legacy || retry2.RunID() == legacy {
+		t.Fatalf("keyed RunID collided with the legacy run: %q %q", retry1.RunID(), retry2.RunID())
+	}
+	if retry1.RunID() == retry2.RunID() {
+		t.Fatalf("distinct retry keys produced the same run %q", retry1.RunID())
+	}
+	again := retry1
+	if again.RunID() != retry1.RunID() {
+		t.Fatalf("same key RunID = %q, want deterministic %q", again.RunID(), retry1.RunID())
+	}
+	// The executor's Job identity must match the endpoint's RunID:
+	// attempt-derived JobName equals RunID for the same intent.
+	executorIntent := ReviewIntent{
+		TenantID: base.TenantID, Owner: base.Owner, Repo: base.Repo,
+		Profile: base.Facet, AnchorType: base.AnchorType, AnchorRef: base.AnchorRef,
+		HeadSHA: retry1.identitySHA(), Attempt: retry1.attempt(),
+	}
+	if executorIntent.JobName() != retry1.RunID() {
+		t.Fatalf("executor job name = %q, want dispatch run id %q", executorIntent.JobName(), retry1.RunID())
+	}
+
+	// Round-1 F1: the same key converges even when the live head
+	// read differs between executions — identity inputs come from
+	// the key, not the head, for RunID, WorkflowID, and JobName.
+	replayed := retry1
+	replayed.HeadSHA = "eeeeeee5555555555555555555555555555555"
+	if replayed.RunID() != retry1.RunID() {
+		t.Fatalf("same key differing head RunID = %q, want converged %q", replayed.RunID(), retry1.RunID())
+	}
+	if replayed.WorkflowID() != retry1.WorkflowID() {
+		t.Fatalf("same key differing head WorkflowID = %q, want converged %q", replayed.WorkflowID(), retry1.WorkflowID())
+	}
+	replayedExecutor := executorIntent
+	replayedExecutor.HeadSHA = replayed.identitySHA()
+	if replayedExecutor.JobName() != retry1.RunID() {
+		t.Fatalf("replayed executor job name = %q, want converged %q", replayedExecutor.JobName(), retry1.RunID())
+	}
+	// Unkeyed identity still follows the live head (legacy).
+	unkeyed2 := base
+	unkeyed2.HeadSHA = "eeeeeee5555555555555555555555555555555"
+	if unkeyed2.RunID() == legacy {
+		t.Fatalf("unkeyed differing head collided with legacy run %q", legacy)
+	}
+}
+
+// BOOP-574 (round-1 F2): a whitespace-only idempotency_key is a 400
+// validation refusal (audited like other validation denials), never
+// a silent degrade to the legacy attempt-0 identity.
+func TestBOOP574_DispatchBlankIdempotencyKeyRefused(t *testing.T) {
+	runID := "boop-coding-foreman-acme-widgets-0000000575"
+	ds := &fakeDispatchStore{
+		runs: map[string]store.Run{
+			runID: {
+				ID:             runID,
+				TenantID:       "acme",
+				InstallationID: 77,
+				Owner:          "acme",
+				Repo:           "widgets",
+				CommitSHA:      "deadbeef1234567890",
+				BaseRef:        "main",
+				Facet:          store.ProfileCodingForeman,
+				WorkflowID:     "dispatch:parent-wf",
+			},
+		},
+		profiles: map[string]store.Profile{
+			store.ProfileCodingForeman: {
+				Name:            store.ProfileCodingForeman,
+				RepositoryScope: "repo",
+				EnabledTools:    []string{store.ToolWorkflowDispatch},
+			},
+		},
+	}
+	disp := &recordingWorkflowDispatcher{}
+	h, secret := newDispatchTestHandler(t, ds, disp)
+	tok := mintValidToken(t, secret, runID)
+	body := `{"anchor_type":"ticket","anchor_ref":"BOOP-574","facet":"coding","idempotency_key":"   ","payload":{"plan_id":"plan-1","plan_item_id":"item-1"}}`
+	rec := httptest.NewRecorder()
+	h.DispatchWorkflow(rec, newDispatchHTTPRequest(t, runID, tok, body))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("blank-key status = %d, want 400 (body=%s)", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "idempotency_key") {
+		t.Fatalf("blank-key body = %s, want idempotency_key named", rec.Body.String())
+	}
+	if len(disp.calls) != 0 {
+		t.Fatalf("blank-key dispatch enqueued %d calls, want 0", len(disp.calls))
 	}
 }

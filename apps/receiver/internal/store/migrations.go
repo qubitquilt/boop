@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 80
+const currentSchemaVersion = 81
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -1454,6 +1454,15 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 80: %w", err)
 		}
 		v = 80
+	}
+	// BOOP-574 (#1084): seed the coding foreman profile, add the plan
+	// approval recording and the halted plan status, and add the merge
+	// records table (the receiver half of BOOP-556).
+	if v < 81 {
+		if err := applyBlock(ctx, db, 81, "migrateV81", migrateV81); err != nil {
+			return fmt.Errorf("migration 81: %w", err)
+		}
+		v = 81
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -4681,5 +4690,66 @@ func migrateV80(ctx context.Context, tx *sql.Tx) error {
 	m.exec(`ALTER TABLE edges ADD CONSTRAINT edges_from_type_check CHECK (from_type IN ('ticket', 'pr', 'commit', 'run', 'plan_item'))`)
 	m.exec(`ALTER TABLE edges ADD CONSTRAINT edges_to_type_check CHECK (to_type IN ('ticket', 'pr', 'commit', 'run', 'plan_item'))`)
 	m.exec(`ALTER TABLE edges ADD CONSTRAINT edges_kind_check CHECK (kind IN ('pr_has_review', 'pr_has_commit', 'ticket_has_pr', 'run_evaluates_commit', 'plan_item_has_pr'))`)
+	return m.migrationError()
+}
+
+// migrateV81 (BOOP-574, #1084) seeds the coding foreman profile, records
+// plan approval, widens the plan status vocabulary with `approved` and
+// `halted`, and adds the merge records table.
+//
+// The coding-foreman profile (trust envelope recorded 2026-12-24 in
+// docs/references/2026-12-24-coding-foreman-trust-envelope.md) narrows
+// from the existing platform App ceiling to contents and
+// pull_requests write, scoped to the one repository, and holds
+// workflow:dispatch scope so the foreman can dispatch coding runners
+// through the dispatch path. Its 1800s deadline stays inside the 3300s
+// installation-token TTL, like the coding profile's.
+//
+// plans gains approved_at and approved_by (the tenant approval recorded
+// before any coder dispatch; both empty until ApprovePlan lands one),
+// and its status CHECK widens additively with `approved` (the tenant
+// approved the grouped plan) and `halted` (a merge was refused by
+// branch protection; see the trust envelope decision 2).
+//
+// merge_records is the receiver half of BOOP-556: one durable row per
+// foreman merge attempt, outcome `merged` or
+// `merge_refused_by_branch_protection`.
+func migrateV81(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v81")
+	m.exec(`INSERT INTO profiles (
+			name, token_permissions, repository_scope, enabled_tools,
+			engine, job_deadline_seconds, resource_class
+		) VALUES (
+			'coding-foreman',
+			'{"contents":"write","pull_requests":"write"}',
+			'repo', '["workflow:dispatch"]'::jsonb, 'opencode', 1800, 'standard'
+		)
+		ON CONFLICT (name) DO NOTHING`)
+	m.exec(`ALTER TABLE plans ADD COLUMN IF NOT EXISTS approved_at TIMESTAMPTZ`)
+	m.exec(`ALTER TABLE plans ADD COLUMN IF NOT EXISTS approved_by TEXT NOT NULL DEFAULT ''`)
+	m.exec(`ALTER TABLE plans DROP CONSTRAINT IF EXISTS plans_status_check`)
+	m.exec(`ALTER TABLE plans ADD CONSTRAINT plans_status_check CHECK (status IN ('ready', 'approved', 'in_flight', 'completed', 'superseded', 'halted'))`)
+	m.createTable(`CREATE TABLE IF NOT EXISTS merge_records (
+		id                   TEXT PRIMARY KEY,
+		tenant_id            TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+		plan_id              TEXT NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
+		plan_item_id         TEXT NOT NULL REFERENCES plan_items(id) ON DELETE CASCADE,
+		foreman_run_id       TEXT NOT NULL DEFAULT '',
+		goal_id              TEXT NOT NULL DEFAULT '',
+		owner                TEXT NOT NULL,
+		repo                 TEXT NOT NULL,
+		pr_number            INTEGER NOT NULL,
+		pr_url               TEXT NOT NULL DEFAULT '',
+		head_sha             TEXT NOT NULL,
+		merge_commit_sha     TEXT NOT NULL DEFAULT '',
+		verdict_outcome      TEXT NOT NULL DEFAULT '',
+		goal_thresholds_met  BOOLEAN NOT NULL DEFAULT FALSE,
+		outcome              TEXT NOT NULL
+		                     CONSTRAINT merge_records_outcome_check
+		                     CHECK (outcome IN ('merged', 'merge_refused_by_branch_protection')),
+		created_at           TIMESTAMPTZ NOT NULL DEFAULT NOW()
+	)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_merge_records_plan ON merge_records(plan_id, created_at ASC, id ASC)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_merge_records_tenant_item ON merge_records(tenant_id, plan_item_id, created_at DESC, id DESC)`)
 	return m.migrationError()
 }

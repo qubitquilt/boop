@@ -18,8 +18,8 @@ func TestBOOP538_TheProfileSchemaCarriesTheTokenBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list profiles: %v", err)
 	}
-	if len(profiles) != 5 {
-		t.Fatalf("profiles = %d, want exactly 5: %+v", len(profiles), profiles)
+	if len(profiles) != 6 {
+		t.Fatalf("profiles = %d, want exactly 6: %+v", len(profiles), profiles)
 	}
 
 	byName := map[string]Profile{}
@@ -166,6 +166,37 @@ func TestBOOP538_TheProfileSchemaCarriesTheTokenBoundary(t *testing.T) {
 		t.Fatalf("coding profile must not hold workflow:dispatch scope, got enabled_tools=%v", coding.EnabledTools)
 	}
 
+	// BOOP-574 (#1084): the coding-foreman profile narrows to the
+	// merge-capable set the trust envelope decides (contents and
+	// pull_requests write), holds workflow:dispatch scope so it can
+	// dispatch coders, and stays inside the 3300s token TTL.
+	foreman, ok := byName[ProfileCodingForeman]
+	if !ok {
+		t.Fatalf("no coding-foreman profile: %+v", profiles)
+	}
+	wantForeman := map[string]string{
+		"contents":      "write",
+		"pull_requests": "write",
+	}
+	if fmt.Sprint(foreman.TokenPermissions) != fmt.Sprint(wantForeman) {
+		t.Fatalf("the coding-foreman permission set = %v, want exactly %v", foreman.TokenPermissions, wantForeman)
+	}
+	if foreman.RepositoryScope != "repo" {
+		t.Fatalf("the coding-foreman profile repository scope = %q, want repo", foreman.RepositoryScope)
+	}
+	if foreman.Engine != EngineOpencode {
+		t.Fatalf("coding-foreman engine = %q, want %q", foreman.Engine, EngineOpencode)
+	}
+	if foreman.JobDeadlineSeconds != 1800 || foreman.JobDeadlineSeconds > 3300 {
+		t.Fatalf("coding-foreman job_deadline_seconds = %d, want 1800 (within the 3300s token TTL)", foreman.JobDeadlineSeconds)
+	}
+	if foreman.ResourceClass != ResourceClassStandard {
+		t.Fatalf("coding-foreman resource_class = %q, want %q", foreman.ResourceClass, ResourceClassStandard)
+	}
+	if !foreman.HasDispatchScope() {
+		t.Fatalf("coding-foreman profile expected workflow:dispatch scope, got enabled_tools=%v", foreman.EnabledTools)
+	}
+
 	got, err := s.GetProfile(ctx, ProfileReview)
 	if err != nil {
 		t.Fatalf("get the review profile: %v", err)
@@ -183,7 +214,8 @@ func TestBOOP538_TheProfileSchemaCarriesTheTokenBoundary(t *testing.T) {
 	}
 
 	// An unknown profile is refused, not answered with the default.
-	if _, err := s.GetProfile(ctx, "coding-foreman"); !errors.Is(err, ErrUnknownProfile) {
+	// (learning: coding and coding-foreman are seeded since v80/v81.)
+	if _, err := s.GetProfile(ctx, ProfileLearning); !errors.Is(err, ErrUnknownProfile) {
 		t.Fatalf("unknown profile = %v, want ErrUnknownProfile", err)
 	}
 	if _, err := s.GetProfile(ctx, ""); !errors.Is(err, ErrUnknownProfile) {

@@ -97,6 +97,7 @@ import { runRetroMode } from "./lib/retro/run.ts";
 import { runTriageMode } from "./lib/triage.ts";
 import { runPlanningMode } from "./lib/planning.ts";
 import { runCodingMode } from "./lib/coding.ts";
+import { runForemanMode } from "./lib/foreman.ts";
 import {
   createArtifactsRuntime,
   postRunnerArtifactsIfAny,
@@ -109,7 +110,7 @@ import type { Ctx, Deps, FetchLike, FsLike, OctokitLike, Overrides, State } from
 const execFileAsync = promisify(execFile);
 
 type RunOverrides = Overrides & Partial<Pick<Deps,
-  "fs" | "execFile" | "fetchImpl" | "spawnFn"
+  "fs" | "execFile" | "fetchImpl" | "spawnFn" | "getOctokit"
   | "sleep" | "stageMaxAttempts" | "cloneRepo" | "expertOverrides"
   // #1004: a recorded replay reaches callModel and the tool executors
   // through the shared deps bag. A caller supplies it only for a
@@ -360,6 +361,33 @@ async function runMode(env: NodeJS.ProcessEnv, overrides: RunOverrides): Promise
       fetchImpl: overrides.fetchImpl,
       log: planningLog.log,
       errlog: planningLog.errlog,
+    });
+    return {} as State;
+  }
+
+  // BOOP-574 (#1084): coding-foreman stage-slice mode. Selected when
+  // the Job runs under the `coding-foreman` profile or workflow name;
+  // placed before PR review's loadConfig (like coding) so slice Jobs
+  // need no PR_NUMBER/PR_HEAD_SHA.
+  if (
+    env.BOOP_PROFILE === "coding-foreman" ||
+    env.BOOP_RUNNER_PROFILE === "coding-foreman" ||
+    env.BOOP_WORKFLOW_NAME === "coding-foreman"
+  ) {
+    const foremanLog = makeLogger(
+      {
+        prOwner: env.BOOP_REPO_OWNER || env.PR_OWNER || "",
+        prRepo: env.BOOP_REPO_NAME || env.PR_REPO || "",
+        prNumber: 0,
+        prHeadSha: env.BOOP_REPO_SHA || "",
+      },
+      overrides.logWriter,
+    );
+    await runForemanMode(env, {
+      fetchImpl: overrides.fetchImpl,
+      log: foremanLog.log,
+      errlog: foremanLog.errlog,
+      getOctokit: overrides.getOctokit,
     });
     return {} as State;
   }

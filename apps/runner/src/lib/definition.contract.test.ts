@@ -698,3 +698,47 @@ test("the planning workflow definition declares its profile, theme criterion, ch
     ["freeze-inputs", "theme-match", "plan-items", "report-plan"],
   );
 });
+test("the coding-foreman workflow definition declares its profile, enough-context criterion, checkpoints, and stages", () => {
+  const file = path.join(WORKFLOWS_DIR, "coding-foreman.yaml");
+  const doc = parseYaml(readFileSync(file, "utf8")) as {
+    workflow: string;
+    runner_profile: string;
+    entry: string;
+    deadline: string;
+    checkpoints: string[];
+    dispatch?: Array<{ workflow: string; profile: string }>;
+    goal: {
+      deliverable: string;
+      criteria: Array<{ dimension: string; question: string }>;
+    };
+    stages: Array<{ id: string }>;
+  };
+  assert.deepEqual(validateDefinition(doc, "coding-foreman.yaml"), []);
+  assert.equal(doc.workflow, "coding-foreman");
+  assert.equal(doc.runner_profile, "coding-foreman");
+  assert.equal(doc.entry, "confirm-context");
+  assert.equal(doc.deadline, "30m");
+  assert.equal(doc.goal.deliverable, "merged-plan");
+  assert.ok(doc.goal.criteria.length >= 2);
+  assert.ok(
+    doc.goal.criteria.some((c) =>
+      /tenant-approved plan whose every item names a confirmed theme/i.test(
+        c.question,
+      ),
+    ),
+    "expected a machine-checkable enough-context goal criterion",
+  );
+  assert.ok(doc.checkpoints.includes("confirmed-context"));
+  assert.deepEqual(doc.dispatch, [
+    { workflow: "coding", profile: "coding" },
+  ]);
+  assert.deepEqual(
+    doc.stages.map((s) => s.id),
+    [
+      "confirm-context",
+      "group-and-dispatch",
+      "assess-acceptance",
+      "merge-or-iterate",
+    ],
+  );
+});
