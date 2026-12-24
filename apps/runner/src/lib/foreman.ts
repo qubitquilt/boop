@@ -22,6 +22,11 @@ import {
   postStatus as postDashboardStatus,
 } from "./dashboard.ts";
 import { dispatchWorkflow } from "./workflow_dispatch.ts";
+import {
+  mergePullRequest,
+  readCurrentPRHead,
+  type MergePullRequestOutcome,
+} from "./github/merge.ts";
 import type { Ctx, Deps, FetchLike } from "../types.ts";
 
 export type ForemanSliceKind = "dispatch" | "assess";
@@ -66,6 +71,7 @@ export type ForemanSliceAssessment = {
 
 export type ForemanSliceInput = {
   slice: string;
+  round?: number;
   plan_id: string;
   tenant_id: string;
   goal_id: string;
@@ -118,6 +124,7 @@ export type ForemanSliceResultPayload = {
 export type ForemanDeps = Pick<Deps, "fetchImpl" | "log" | "errlog"> & {
   githubToken?: string;
   githubBaseUrl?: string;
+  getOctokit?: Deps["getOctokit"];
 };
 
 export type ForemanWorkflowResult = {
@@ -127,21 +134,18 @@ export type ForemanWorkflowResult = {
   dispatched: string[];
 };
 
-function parseJsonEnv<T>(raw: string | undefined, fallback: T): T {
-  if (!raw || !raw.trim()) return fallback;
-  try {
-    return JSON.parse(raw) as T;
-  } catch {
-    return fallback;
-  }
-}
 
 export function loadForemanInputFromEnv(
   env: NodeJS.ProcessEnv,
 ): ForemanSliceInput {
-  const slice = parseJsonEnv<ForemanSliceInput>(
-    env.BOOP_FOREMAN_SLICE_JSON,
-    {
+  // O1 (round-1): absent env means no slice was stamped (fallback);
+  // present-but-unparseable is an infra fault and must fail loud —
+  // silently degrading it to an empty slice would terminally end the
+  // plan as `no_context` for a corrupt stamp.
+  const raw = env.BOOP_FOREMAN_SLICE_JSON;
+  let slice: ForemanSliceInput;
+  if (!raw || !raw.trim()) {
+    slice = {
       slice: "",
       plan_id: "",
       tenant_id: "",
@@ -152,10 +156,23 @@ export function loadForemanInputFromEnv(
       head_sha: "",
       plan_status: "",
       items: [],
-    },
-  );
+    };
+  } else {
+    try {
+      slice = JSON.parse(raw) as ForemanSliceInput;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      throw new Error(
+        `BOOP_FOREMAN_SLICE_JSON is present but not valid JSON: ${msg}`,
+      );
+    }
+  }
   return {
     slice: (slice.slice || "").trim(),
+    round:
+      typeof slice.round === "number" && Number.isFinite(slice.round)
+        ? slice.round
+        : 0,
     plan_id: (slice.plan_id || "").trim(),
     tenant_id: (slice.tenant_id || "").trim(),
     goal_id: (slice.goal_id || "").trim(),
@@ -248,6 +265,12 @@ export function groupPlanByTheme(
 export type AcceptanceResult = {
   mergeAllowed: boolean;
   reasons: string[];
+  // Goal-criterion dimensions the verdict does not score (B1). The
+  // goal vocabulary is closed at six dimensions; the verdict
+  // persists only its two. An unscored criterion can never pass —
+  // the assess slice treats it as a terminal blocked outcome, never
+  // as an iterate-forever loop and never as a silent ignore.
+  unscoredDimensions: string[];
 };
 
 /**
@@ -264,6 +287,7 @@ export function assessAcceptance(
     return {
       mergeAllowed: false,
       reasons: ["no review verdict for the pull request head"],
+      unscoredDimensions: [],
     };
   }
   const reasons: string[] = [];
@@ -277,15 +301,17 @@ export function assessAcceptance(
     if (reasons.length === 0) {
       reasons.push(`review verdict outcome is ${verdict.outcome}`);
     }
-    return { mergeAllowed: false, reasons };
+    return { mergeAllowed: false, reasons, unscoredDimensions: [] };
   }
   const scores: Record<string, number> = {
     "ticket-completion": verdict.ticket_completion.score,
     "code-correctness": verdict.code_correctness.score,
   };
+  const unscoredDimensions: string[] = [];
   for (const criterion of criteria) {
     const score = scores[criterion.dimension];
     if (score === undefined) {
+      unscoredDimensions.push(criterion.dimension);
       reasons.push(
         `goal criterion ${criterion.dimension} has no verdict score`,
       );
@@ -295,7 +321,11 @@ export function assessAcceptance(
       );
     }
   }
-  return { mergeAllowed: reasons.length === 0, reasons };
+  return {
+    mergeAllowed: reasons.length === 0,
+    reasons,
+    unscoredDimensions,
+  };
 }
 
 type DispatchOutcome =
@@ -308,7 +338,7 @@ async function dispatchCoder(
   deps: ForemanDeps,
   input: ForemanSliceInput,
   itemID: string,
-  opts: { feedback?: string; headSha?: string },
+  opts: { feedback?: string; headSha?: string; idempotencyKey?: string },
 ): Promise<DispatchOutcome> {
   const result = await dispatchWorkflow(ctx, deps, {
     anchor_type: "ticket",
@@ -319,6 +349,7 @@ async function dispatchCoder(
     repo: input.repo || undefined,
     head_sha: opts.headSha || input.head_sha || undefined,
     base_ref: input.base_ref || undefined,
+    idempotency_key: opts.idempotencyKey || undefined,
     payload: {
       plan_id: input.plan_id,
       plan_item_id: itemID,
@@ -330,103 +361,6 @@ async function dispatchCoder(
     return { blocked: result.code || result.kind };
   }
   return { failed: `${result.kind}: ${result.message}` };
-}
-
-export type MergePullRequestOutcome =
-  | { outcome: "merged"; mergeCommitSha: string }
-  | { outcome: "merge_refused_by_branch_protection" }
-  | { outcome: "stale_head"; currentHeadSha: string };
-
-async function fetchPullRequestHeadSha(
-  deps: ForemanDeps,
-  base: string,
-  owner: string,
-  repo: string,
-  prNumber: number,
-): Promise<string> {
-  const token = deps.githubToken ?? "";
-  const res = await deps.fetchImpl(`${base}/repos/${owner}/${repo}/pulls/${prNumber}`, {
-    method: "GET",
-    headers: {
-      authorization: `Bearer ${token}`,
-      accept: "application/vnd.github+json",
-    },
-  });
-  if (res.status >= 300) {
-    throw new Error(
-      `reading pull request ${prNumber} failed (${res.status}): ${(await res.text()).slice(0, 500)}`,
-    );
-  }
-  const parsed = JSON.parse(await res.text()) as { head?: { sha?: unknown } };
-  const sha = parsed.head?.sha;
-  if (typeof sha !== "string" || !sha) {
-    throw new Error(`pull request ${prNumber} response carried no head sha`);
-  }
-  return sha;
-}
-
-/**
- * Merge one pull request (trust envelope decision 1): the recorded
- * proposal is a direct REST merge call with the merge-commit method,
- * no admin bypass, only while the PR head still equals the reviewed
- * head. A stale head is not an attempt; a protection refusal is the
- * distinct outcome of decision 2.
- */
-export async function mergePullRequest(
-  deps: ForemanDeps,
-  req: {
-    owner: string;
-    repo: string;
-    prNumber: number;
-    reviewedHeadSha: string;
-  },
-): Promise<MergePullRequestOutcome> {
-  const token = deps.githubToken ?? "";
-  if (!token) {
-    throw new Error("no GitHub token available to merge the pull request");
-  }
-  const base = (deps.githubBaseUrl || "https://api.github.com").replace(/\/+$/, "");
-  const currentHeadSha = await fetchPullRequestHeadSha(
-    deps,
-    base,
-    req.owner,
-    req.repo,
-    req.prNumber,
-  );
-  if (currentHeadSha !== req.reviewedHeadSha) {
-    return { outcome: "stale_head", currentHeadSha };
-  }
-  const res = await deps.fetchImpl(
-    `${base}/repos/${req.owner}/${req.repo}/pulls/${req.prNumber}/merge`,
-    {
-      method: "PUT",
-      headers: {
-        authorization: `Bearer ${token}`,
-        accept: "application/vnd.github+json",
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({ merge_method: "merge" }),
-    },
-  );
-  const text = await res.text();
-  if (res.status === 405) {
-    return { outcome: "merge_refused_by_branch_protection" };
-  }
-  if (res.status >= 300) {
-    throw new Error(
-      `merging pull request ${req.prNumber} failed (${res.status}): ${text.slice(0, 500)}`,
-    );
-  }
-  let sha = "";
-  try {
-    sha = (JSON.parse(text) as { sha?: unknown }).sha as string;
-  } catch {
-    sha = "";
-  }
-  if (typeof sha !== "string" || !sha) {
-    throw new Error(`merge response for pull request ${req.prNumber} carried no sha`);
-  }
-  return { outcome: "merged", mergeCommitSha: sha };
 }
 
 export async function runForemanWorkflow(
@@ -441,7 +375,24 @@ export async function runForemanWorkflow(
     fetchImpl: deps.fetchImpl ?? (fetch as unknown as FetchLike),
   };
   const log = effectiveDeps.log;
-  const sliceKind = input.slice || "dispatch";
+  const sliceKind = input.slice || "";
+  const errlog = effectiveDeps.errlog || effectiveDeps.log;
+  // O2 (round-1): only the two stamped slice kinds may run. Anything
+  // else is a receiver-side contract break: report it, fail the job
+  // loudly, and never guess a branch.
+  if (sliceKind !== "dispatch" && sliceKind !== "assess") {
+    errlog("foreman", `unknown slice kind ${JSON.stringify(input.slice)}; failing loudly`, {
+      plan_id: input.plan_id,
+    });
+    await postForemanSliceResult(
+      { plan_id: input.plan_id, slice: sliceKind, outcome: "failed" },
+      ctx as Ctx,
+      effectiveDeps,
+    );
+    throw new Error(
+      `unknown foreman slice kind ${JSON.stringify(input.slice)} (want "dispatch" or "assess")`,
+    );
+  }
 
   const finish = async (
     outcome: string,
@@ -456,11 +407,25 @@ export async function runForemanWorkflow(
       deliverable: "slice-outcome",
       detail: `${sliceKind} slice outcome=${outcome}`,
     });
-    await postForemanSliceResult(
+    // F1 (round-1): a lost slice-result report parks the durable
+    // foreman workflow until its park segments exhaust. If the
+    // durable sink refused the report after its retries, fail this
+    // slice loudly instead of succeeding locally into silence.
+    const posted = await postForemanSliceResult(
       { plan_id: input.plan_id, slice: sliceKind, outcome },
       ctx as Ctx,
       effectiveDeps,
     );
+    if (!posted) {
+      errlog(
+        "report-outcome",
+        `slice-result report not persisted (outcome ${outcome}); failing the slice loudly`,
+        { slice: sliceKind, plan_id: input.plan_id },
+      );
+      throw new Error(
+        `foreman slice-result report was not persisted (slice ${sliceKind}, outcome ${outcome})`,
+      );
+    }
     if (ctx.dashboardUrl && ctx.dashboardToken && ctx.jobName) {
       await postDashboardStatus(
         stageStatus === "passed" ? "succeeded" : "failed",
@@ -537,6 +502,27 @@ export async function runForemanWorkflow(
   // Assess slice: retry coders that failed before opening a PR, then
   // judge each PR item: merge at both gates, or dispatch a fix coder
   // at the review feedback (decision 1's loop).
+  // B1 (round-1): a goal criterion whose dimension the verdict does
+  // not score can never pass — merging on it would violate decision
+  // 4 and iterating would loop forever. Terminal blocked outcome,
+  // recorded with the unscored dimensions, before any merge or
+  // dispatch side effect in this slice.
+  const unscoredDimensions: string[] = [];
+  for (const a of input.assessments ?? []) {
+    if (!a.verdict) continue;
+    const acceptance = assessAcceptance(input.goal_criteria ?? [], a.verdict);
+    for (const d of acceptance.unscoredDimensions) {
+      if (!unscoredDimensions.includes(d)) unscoredDimensions.push(d);
+    }
+  }
+  if (unscoredDimensions.length > 0) {
+    return finish(
+      "blocked:goal_criterion_unscored",
+      "assess-acceptance",
+      "failed",
+      `goal criterion dimension(s) [${unscoredDimensions.join(", ")}] are not scored by the review verdict; merging is refused and iterating cannot score them`,
+    );
+  }
   stages.push({
     id: "assess-acceptance",
     status: "passed",
@@ -549,6 +535,7 @@ export async function runForemanWorkflow(
   for (const itemID of input.failed_item_ids ?? []) {
     if (!itemByID.has(itemID)) continue;
     const outcome = await dispatchCoder(ctx, effectiveDeps, input, itemID, {
+      idempotencyKey: `retry/${input.plan_id}/${itemID}/${input.head_sha}/${input.round ?? 0}`,
       feedback:
         "The previous coding run for this plan item failed before opening a pull request. Retry the item.",
       headSha: input.head_sha || undefined,
@@ -580,28 +567,44 @@ export async function runForemanWorkflow(
     if (!acceptance.mergeAllowed) {
       // Iterate: dispatch a fix coder at the feedback. The current
       // PR head varies the dispatch identity so the fix run is a new
-      // Job, not a duplicate of the first coding run.
+      // Job, not a duplicate of the first coding run; the per-round
+      // idempotency key keeps it new even when the head read fails
+      // and the fallback head equals the reviewed head (F4).
       let headSha = assessment.reviewed_head_sha || undefined;
       try {
-        const base = (effectiveDeps.githubBaseUrl || "https://api.github.com").replace(/\/+$/, "");
-        headSha =
-          (await fetchPullRequestHeadSha(
-            effectiveDeps,
-            base,
-            input.owner,
-            input.repo,
-            assessment.pr_number,
-          )) || headSha;
-      } catch {
-        // Fall back to the reviewed head; the dispatch still varies
-        // from the first round whenever the branch has moved.
+        const current = await readCurrentPRHead(
+          effectiveDeps,
+          input.owner,
+          input.repo,
+          assessment.pr_number,
+        );
+        if (current) {
+          headSha = current;
+        } else {
+          errlog(
+            "merge-or-iterate",
+            `current head read for PR ${assessment.pr_number} returned no valid SHA; falling back to the reviewed head`,
+            { item_id: assessment.item_id, pr_number: assessment.pr_number },
+          );
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        errlog(
+          "merge-or-iterate",
+          `current head read for PR ${assessment.pr_number} failed: ${msg}; falling back to the reviewed head`,
+          { item_id: assessment.item_id, pr_number: assessment.pr_number },
+        );
       }
       const outcome = await dispatchCoder(
         ctx,
         effectiveDeps,
         input,
         assessment.item_id,
-        { feedback: acceptance.reasons.join("; "), headSha },
+        {
+          feedback: acceptance.reasons.join("; "),
+          headSha,
+          idempotencyKey: `iterate/${input.plan_id}/${assessment.item_id}/${assessment.reviewed_head_sha}/${input.round ?? 0}`,
+        },
       );
       if ("blocked" in outcome) {
         return finish(
@@ -706,6 +709,7 @@ export async function runForemanMode(
     errlog: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
     githubToken?: string;
     githubBaseUrl?: string;
+    getOctokit?: Deps["getOctokit"];
   },
 ): Promise<ForemanWorkflowResult> {
   const input = loadForemanInputFromEnv(env);
@@ -716,10 +720,30 @@ export async function runForemanMode(
   };
   let githubToken = deps.githubToken;
   if (githubToken === undefined && env.BOOP_GITHUB_TOKEN_PATH) {
+    // F5 (round-1): a token path the receiver stamped but the slice
+    // cannot read is an infra fault, not an empty token. Fail fast
+    // and loudly instead of sending empty Bearer credentials into
+    // downstream 401s nobody can attribute. An unset path keeps the
+    // empty-token behavior (dispatch slices need no GitHub token).
+    const errlog = deps.errlog || deps.log;
     try {
       githubToken = readFileSync(env.BOOP_GITHUB_TOKEN_PATH, "utf8").trim();
-    } catch {
-      githubToken = "";
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      errlog("foreman", `reading GitHub token file failed: ${msg}`, {
+        token_path: env.BOOP_GITHUB_TOKEN_PATH,
+      });
+      throw new Error(
+        `reading GitHub token file at ${env.BOOP_GITHUB_TOKEN_PATH} failed: ${msg}`,
+      );
+    }
+    if (!githubToken) {
+      errlog("foreman", "GitHub token file was empty; failing loudly", {
+        token_path: env.BOOP_GITHUB_TOKEN_PATH,
+      });
+      throw new Error(
+        `GitHub token file at ${env.BOOP_GITHUB_TOKEN_PATH} was empty`,
+      );
     }
   }
   return runForemanWorkflow(input, ctx, {
@@ -728,5 +752,6 @@ export async function runForemanMode(
     errlog: deps.errlog,
     githubToken,
     githubBaseUrl: deps.githubBaseUrl,
+    getOctokit: deps.getOctokit,
   });
 }

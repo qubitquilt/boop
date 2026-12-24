@@ -8,13 +8,14 @@ import {
   confirmEnoughContext,
   groupPlanByTheme,
   loadForemanInputFromEnv,
-  mergePullRequest,
+  runForemanMode,
   runForemanWorkflow,
   type ForemanDeps,
   type ForemanSliceInput,
   type ForemanSliceItem,
 } from "./foreman.ts";
 import { buildCodingPrompt, defaultCreatePullRequest } from "./coding.ts";
+import { mergePullRequest } from "./github/merge.ts";
 import type { FetchLike } from "../types.ts";
 
 const CTX = {
@@ -83,12 +84,40 @@ function makeFetch(
   return { fetchImpl, calls };
 }
 
-function makeDeps(fetchImpl: FetchLike): ForemanDeps {
+function makeDeps(
+  fetchImpl: FetchLike,
+  opts: {
+    headSha?: string;
+    headFailure?: "throw" | "malformed";
+    errlog?: (stage: string, msg: string) => void;
+  } = {},
+): ForemanDeps {
+  const headSha = opts.headSha ?? "bbbbbbb2222222222222222222222222222222";
   return {
     fetchImpl,
     log: () => {},
-    errlog: () => {},
+    errlog: opts.errlog ?? (() => {}),
     githubToken: "tok-gh",
+    getOctokit: () =>
+      ({
+        rest: {
+          pulls: {
+            get: async () => {
+              if (opts.headFailure === "throw") throw new Error("boom");
+              return {
+                data: {
+                  head: {
+                    sha:
+                      opts.headFailure === "malformed"
+                        ? "not-a-sha"
+                        : headSha,
+                  },
+                },
+              };
+            },
+          },
+        },
+      }) as never,
   };
 }
 
@@ -196,6 +225,7 @@ test("assessAcceptance requires verdict met and goal thresholds", () => {
   );
   assert.equal(unscored.mergeAllowed, false);
   assert.ok(unscored.reasons.some((r) => r.includes("no verdict score")));
+  assert.deepEqual(unscored.unscoredDimensions, ["change-clarity"]);
   // Not-met verdict and missing verdict both refuse.
   assert.equal(
     assessAcceptance(criteria, {
@@ -269,9 +299,6 @@ test("dispatch slice stops at a refused coder dispatch", async () => {
 
 test("assess slice merges at acceptance and records the merge", async () => {
   const handler = (call: RecordedCall): FakeResponse => {
-    if (call.url.startsWith("https://api.github.com/") && call.method === "GET") {
-      return { status: 200, body: JSON.stringify({ head: { sha: "bbbbbbb2222222222222222222222222222222" } }) };
-    }
     if (call.url.endsWith("/merge") && call.method === "PUT") {
       return { status: 200, body: JSON.stringify({ sha: "ccccccc3333333333333333333333333333333" }) };
     }
@@ -309,9 +336,6 @@ test("assess slice merges at acceptance and records the merge", async () => {
 
 test("assess slice halts with the named outcome on protection refusal", async () => {
   const handler = (call: RecordedCall): FakeResponse => {
-    if (call.url.startsWith("https://api.github.com/") && call.method === "GET") {
-      return { status: 200, body: JSON.stringify({ head: { sha: "bbbbbbb2222222222222222222222222222222" } }) };
-    }
     if (call.url.endsWith("/merge") && call.method === "PUT") {
       return { status: 405, body: JSON.stringify({ message: "protected branch" }) };
     }
@@ -342,12 +366,7 @@ test("assess slice halts with the named outcome on protection refusal", async ()
 });
 
 test("assess slice iterates with feedback instead of merging", async () => {
-  const { fetchImpl, calls } = makeFetch((call) => {
-    if (call.url.startsWith("https://api.github.com/") && call.method === "GET") {
-      return { status: 200, body: JSON.stringify({ head: { sha: "bbbbbbb2222222222222222222222222222222" } }) };
-    }
-    return receiverHandler()(call);
-  });
+  const { fetchImpl, calls } = makeFetch(receiverHandler());
   const input = baseInput({
     slice: "assess",
     plan_status: "in_flight",
@@ -384,13 +403,7 @@ test("assess slice iterates with feedback instead of merging", async () => {
 });
 
 test("assess slice does not merge a stale head", async () => {
-  const handler = (call: RecordedCall): FakeResponse => {
-    if (call.url.startsWith("https://api.github.com/") && call.method === "GET") {
-      return { status: 200, body: JSON.stringify({ head: { sha: "ddddddd4444444444444444444444444444444" } }) };
-    }
-    return receiverHandler()(call);
-  };
-  const { fetchImpl, calls } = makeFetch(handler);
+  const { fetchImpl, calls } = makeFetch(receiverHandler());
   const input = baseInput({
     slice: "assess",
     plan_status: "in_flight",
@@ -406,7 +419,11 @@ test("assess slice does not merge a stale head", async () => {
     ],
     goal_criteria: [],
   });
-  const result = await runForemanWorkflow(input, CTX, makeDeps(fetchImpl));
+  const result = await runForemanWorkflow(
+    input,
+    CTX,
+    makeDeps(fetchImpl, { headSha: "ddddddd4444444444444444444444444444444" }),
+  );
   assert.equal(result.outcome, "iterating");
   assert.equal(callsTo(calls, "/merge").length, 0);
   assert.equal(callsTo(calls, "/merge-record").length, 0);
@@ -414,20 +431,35 @@ test("assess slice does not merge a stale head", async () => {
 
 test("mergePullRequest maps 405 to the distinct refusal outcome", async () => {
   const { fetchImpl } = makeFetch((call) => {
-    if (call.method === "GET") {
-      return { status: 200, body: JSON.stringify({ head: { sha: "abc123" } }) };
+    if (call.method === "PUT") {
+      return { status: 405, body: "{}" };
     }
-    return { status: 405, body: "{}" };
+    return { status: 200, body: "{}" };
   });
   const deps = makeDeps(fetchImpl);
   const outcome = await mergePullRequest(deps, {
     owner: "acme",
     repo: "widgets",
     prNumber: 7,
-    reviewedHeadSha: "abc123",
+    reviewedHeadSha: "bbbbbbb2222222222222222222222222222222",
   });
   assert.deepEqual(outcome, { outcome: "merge_refused_by_branch_protection" });
 });
+
+test("mergePullRequest rejects a malformed head sha loudly (B2)", async () => {
+  const { fetchImpl } = makeFetch(() => ({ status: 200, body: "{}" }));
+  const deps = makeDeps(fetchImpl, { headFailure: "malformed" });
+  await assert.rejects(
+    mergePullRequest(deps, {
+      owner: "acme",
+      repo: "widgets",
+      prNumber: 7,
+      reviewedHeadSha: "bbbbbbb2222222222222222222222222222222",
+    }),
+    /could not read the current head/,
+  );
+});
+
 
 test("loadForemanInputFromEnv parses the slice stamp", () => {
   const input = loadForemanInputFromEnv({
@@ -485,4 +517,210 @@ test("coding prompt carries foreman feedback and ship reuses an open PR", async 
   assert.deepEqual(pr, { number: 9, url: "https://github.com/acme/widgets/pull/9" });
   // No creation POST happened: the open PR was reused.
   assert.equal(calls.filter((c) => c.method === "POST").length, 0);
+});
+
+
+test("assess slice blocks terminally on a goal criterion the verdict cannot score (B1)", async () => {
+  const { fetchImpl, calls } = makeFetch(receiverHandler());
+  const input = baseInput({
+    slice: "assess",
+    plan_status: "in_flight",
+    items: [
+      baseItem({
+        id: "item-1",
+        state: "in_review",
+        pr_number: 42,
+        pr_url: "https://github.com/acme/widgets/pull/42",
+      }),
+    ],
+    assessments: [
+      {
+        item_id: "item-1",
+        pr_number: 42,
+        pr_url: "https://github.com/acme/widgets/pull/42",
+        reviewed_head_sha: "bbbbbbb2222222222222222222222222222222",
+        verdict: metVerdict(),
+      },
+    ],
+    goal_criteria: [
+      { dimension: "ticket-completion", threshold: 0.8 },
+      { dimension: "change-clarity", threshold: 0.5 },
+    ],
+  });
+  const result = await runForemanWorkflow(input, CTX, makeDeps(fetchImpl));
+  assert.equal(result.outcome, "blocked:goal_criterion_unscored");
+  // Terminal: no merge attempt, no record, no fix dispatch, no loop.
+  assert.equal(callsTo(calls, "/merge").length, 0);
+  assert.equal(callsTo(calls, "/merge-record").length, 0);
+  assert.equal(
+    callsTo(calls, "/dispatch").filter((c) => c.method === "POST").length,
+    0,
+  );
+  const sliceResults = callsTo(calls, "/foreman-slice-result");
+  assert.equal(sliceResults.length, 1);
+  assert.ok(sliceResults[0]!.body.includes("blocked:goal_criterion_unscored"));
+});
+
+test("finish fails loudly when the slice-result sink refuses the report (F1)", async () => {
+  const logs: string[] = [];
+  const { fetchImpl } = makeFetch((call) => {
+    if (call.url.endsWith("/foreman-slice-result")) {
+      return { status: 400, body: "{}" };
+    }
+    return receiverHandler()(call);
+  });
+  const deps = makeDeps(fetchImpl, {
+    errlog: (_stage, msg) => logs.push(msg),
+  });
+  await assert.rejects(
+    runForemanWorkflow(baseInput(), CTX, deps),
+    /slice-result report was not persisted/,
+  );
+  assert.ok(
+    logs.some((m) => m.includes("not persisted")),
+    `expected errlog about the lost report, got ${JSON.stringify(logs)}`,
+  );
+});
+
+test("failed-item retry carries a per-round idempotency key (F3)", async () => {
+  const keysForRound = async (round: number): Promise<string> => {
+    const { fetchImpl, calls } = makeFetch(receiverHandler());
+    const input = baseInput({
+      slice: "assess",
+      round,
+      plan_status: "in_flight",
+      items: [baseItem({ id: "item-1" })],
+      failed_item_ids: ["item-1"],
+      assessments: [],
+      goal_criteria: [],
+    });
+    const result = await runForemanWorkflow(input, CTX, makeDeps(fetchImpl));
+    assert.equal(result.outcome, "iterating");
+    const dispatches = callsTo(calls, "/dispatch").filter(
+      (c) => c.method === "POST",
+    );
+    assert.equal(dispatches.length, 1);
+    const body = JSON.parse(dispatches[0]!.body) as {
+      idempotency_key?: string;
+    };
+    assert.ok(body.idempotency_key, "retry dispatch carried no idempotency key");
+    return body.idempotency_key;
+  };
+  const round1 = await keysForRound(2);
+  const round2 = await keysForRound(3);
+  assert.ok(round1.startsWith("retry/plan-1/item-1/"));
+  assert.notEqual(round1, round2);
+});
+
+test("iterate head-fetch failure logs and still varies the dispatch key (F4)", async () => {
+  const logs: string[] = [];
+  const { fetchImpl, calls } = makeFetch(receiverHandler());
+  const deps = makeDeps(fetchImpl, {
+    headFailure: "throw",
+    errlog: (_stage, msg) => logs.push(msg),
+  });
+  const input = baseInput({
+    slice: "assess",
+    round: 4,
+    plan_status: "in_flight",
+    items: [baseItem({ id: "item-1", state: "in_review", pr_number: 42 })],
+    assessments: [
+      {
+        item_id: "item-1",
+        pr_number: 42,
+        pr_url: "",
+        reviewed_head_sha: "bbbbbbb2222222222222222222222222222222",
+        verdict: {
+          outcome: "not_met",
+          ticket_completion: { met: false, score: 0.2, threshold: 0.8 },
+          code_correctness: { met: true, score: 0.9, threshold: 0.8 },
+        },
+      },
+    ],
+    goal_criteria: [],
+  });
+  const result = await runForemanWorkflow(input, CTX, deps);
+  assert.equal(result.outcome, "iterating");
+  assert.ok(
+    logs.some((m) => m.includes("current head read")),
+    `expected logged head-read failure, got ${JSON.stringify(logs)}`,
+  );
+  const dispatches = callsTo(calls, "/dispatch").filter(
+    (c) => c.method === "POST",
+  );
+  assert.equal(dispatches.length, 1);
+  const body = JSON.parse(dispatches[0]!.body) as {
+    idempotency_key?: string;
+    head_sha?: string;
+  };
+  assert.ok(body.idempotency_key?.startsWith("iterate/plan-1/item-1/"));
+  assert.ok(body.idempotency_key?.endsWith("/4"));
+  // Fallback head is the reviewed head; the key still varies per round.
+  assert.equal(body.head_sha, "bbbbbbb2222222222222222222222222222222");
+});
+
+test("runForemanMode fails fast when the stamped token file is unreadable (F5)", async () => {
+  const logs: string[] = [];
+  const { fetchImpl } = makeFetch(receiverHandler());
+  await assert.rejects(
+    runForemanMode(
+      {
+        BOOP_FOREMAN_SLICE_JSON: JSON.stringify(baseInput()),
+        BOOP_GITHUB_TOKEN_PATH: "/nonexistent/foreman-test-token",
+        BOOP_DASHBOARD_URL: "http://receiver.local",
+        BOOP_DASHBOARD_TOKEN: "tok",
+        BOOP_JOB_NAME: CTX.jobName,
+      },
+      {
+        fetchImpl,
+        log: () => {},
+        errlog: (_stage, msg) => logs.push(msg),
+      },
+    ),
+    /reading GitHub token file/,
+  );
+  assert.ok(logs.some((m) => m.includes("reading GitHub token file failed")));
+});
+
+test("runForemanMode without a token path keeps empty-token behavior (F5)", async () => {
+  const { fetchImpl } = makeFetch(receiverHandler());
+  const result = await runForemanMode(
+    {
+      BOOP_FOREMAN_SLICE_JSON: JSON.stringify(baseInput()),
+      BOOP_DASHBOARD_URL: "http://receiver.local",
+      BOOP_DASHBOARD_TOKEN: "tok",
+      BOOP_JOB_NAME: CTX.jobName,
+    },
+    { fetchImpl, log: () => {}, errlog: () => {} },
+  );
+  assert.equal(result.outcome, "dispatched");
+});
+
+test("loadForemanInputFromEnv throws on corrupt slice JSON (O1)", () => {
+  assert.throws(
+    () => loadForemanInputFromEnv({ BOOP_FOREMAN_SLICE_JSON: "{corrupt" }),
+    /not valid JSON/,
+  );
+  // Absent env still falls back quietly (covered by the parse test).
+  assert.equal(loadForemanInputFromEnv({}).plan_id, "");
+});
+
+test("unknown slice kind fails loudly without dispatching (O2)", async () => {
+  const logs: string[] = [];
+  const { fetchImpl, calls } = makeFetch(receiverHandler());
+  const deps = makeDeps(fetchImpl, {
+    errlog: (_stage, msg) => logs.push(msg),
+  });
+  await assert.rejects(
+    runForemanWorkflow(baseInput({ slice: "bogus" }), CTX, deps),
+    /unknown foreman slice kind/,
+  );
+  assert.ok(logs.some((m) => m.includes("unknown slice kind")));
+  assert.equal(
+    callsTo(calls, "/dispatch").filter((c) => c.method === "POST").length,
+    0,
+  );
+  const sliceResults = callsTo(calls, "/foreman-slice-result");
+  assert.equal(sliceResults.length, 1);
+  assert.ok(sliceResults[0]!.body.includes('"outcome":"failed"'));
 });

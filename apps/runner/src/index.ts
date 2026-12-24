@@ -110,7 +110,7 @@ import type { Ctx, Deps, FetchLike, FsLike, OctokitLike, Overrides, State } from
 const execFileAsync = promisify(execFile);
 
 type RunOverrides = Overrides & Partial<Pick<Deps,
-  "fs" | "execFile" | "fetchImpl" | "spawnFn"
+  "fs" | "execFile" | "fetchImpl" | "spawnFn" | "getOctokit"
   | "sleep" | "stageMaxAttempts" | "cloneRepo" | "expertOverrides"
   // #1004: a recorded replay reaches callModel and the tool executors
   // through the shared deps bag. A caller supplies it only for a
@@ -387,6 +387,7 @@ async function runMode(env: NodeJS.ProcessEnv, overrides: RunOverrides): Promise
       fetchImpl: overrides.fetchImpl,
       log: foremanLog.log,
       errlog: foremanLog.errlog,
+      getOctokit: overrides.getOctokit,
     });
     return {} as State;
   }
