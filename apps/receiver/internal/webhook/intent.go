@@ -89,6 +89,13 @@ type ReviewIntent struct {
 	// BOOP_FOREMAN_SLICE_JSON. Empty for every other profile; the
 	// receiver-side foreman workflow builds it per slice.
 	ForemanSliceJSON string `json:"foreman_slice_json,omitempty"`
+	// LearningContextJSON carries the head commit's learning
+	// context (BOOP-575, #1085): linked pull requests and tickets,
+	// tenant themes, linked goals with criteria, and linked runs'
+	// verdicts, built from store rows by the dispatch executor and
+	// stamped verbatim as BOOP_LEARNING_CONTEXT_JSON. Empty for
+	// every other profile.
+	LearningContextJSON string `json:"learning_context_json,omitempty"`
 	// Profile is the runner profile's name (BOOP-538). It is also
 	// the facet the run identity hashes (BOOP-522), so one axis says
 	// both what runs and what the run is called.

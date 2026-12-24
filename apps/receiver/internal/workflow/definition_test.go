@@ -476,3 +476,38 @@ func TestBOOP572_ThePlanningDefinitionIsValid(t *testing.T) {
 		t.Errorf("dispatch = %+v, want single coding-foreman entry", definition.Dispatch)
 	}
 }
+
+// TestBOOP575_TheLearningDefinitionIsValid pins the receiver's reader
+// against workflows/learning.yaml so both Go and TypeScript agree on
+// the learning workflow's identity, profile, entry stage, deadline,
+// and goal. The definition declares no dispatch: a learning run is
+// terminal, and its push trigger lives in the routing table.
+func TestBOOP575_TheLearningDefinitionIsValid(t *testing.T) {
+	path := filepath.Join("..", "..", "..", "..", "workflows", "learning.yaml")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read workflows/learning.yaml: %v", err)
+	}
+	definition, err := ReadDefinition(raw)
+	if err != nil {
+		t.Fatalf("ReadDefinition(learning.yaml): %v", err)
+	}
+	if definition.Workflow != "learning" {
+		t.Errorf("workflow = %q, want learning", definition.Workflow)
+	}
+	if definition.RunnerProfile != "learning" {
+		t.Errorf("runner_profile = %q, want learning", definition.RunnerProfile)
+	}
+	if definition.Entry != "freeze-commit" {
+		t.Errorf("entry = %q, want freeze-commit", definition.Entry)
+	}
+	if definition.Deadline.Minutes() != 15 {
+		t.Errorf("deadline = %s, want 15m", definition.Deadline)
+	}
+	if definition.GoalDeliverable != "knowledge-entry" {
+		t.Errorf("goal deliverable = %q, want knowledge-entry", definition.GoalDeliverable)
+	}
+	if len(definition.Dispatch) != 0 {
+		t.Errorf("dispatch = %+v, want no downstream dispatch", definition.Dispatch)
+	}
+}

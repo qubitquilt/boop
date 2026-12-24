@@ -18,8 +18,8 @@ func TestBOOP538_TheProfileSchemaCarriesTheTokenBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list profiles: %v", err)
 	}
-	if len(profiles) != 6 {
-		t.Fatalf("profiles = %d, want exactly 6: %+v", len(profiles), profiles)
+	if len(profiles) != 7 {
+		t.Fatalf("profiles = %d, want exactly 7: %+v", len(profiles), profiles)
 	}
 
 	byName := map[string]Profile{}
@@ -214,8 +214,9 @@ func TestBOOP538_TheProfileSchemaCarriesTheTokenBoundary(t *testing.T) {
 	}
 
 	// An unknown profile is refused, not answered with the default.
-	// (learning: coding and coding-foreman are seeded since v80/v81.)
-	if _, err := s.GetProfile(ctx, ProfileLearning); !errors.Is(err, ErrUnknownProfile) {
+	// (every facet is seeded since v82, so the unknown case names a
+	// profile the platform does not ship.)
+	if _, err := s.GetProfile(ctx, "no-such-profile"); !errors.Is(err, ErrUnknownProfile) {
 		t.Fatalf("unknown profile = %v, want ErrUnknownProfile", err)
 	}
 	if _, err := s.GetProfile(ctx, ""); !errors.Is(err, ErrUnknownProfile) {

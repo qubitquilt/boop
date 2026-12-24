@@ -770,6 +770,10 @@ func main() {
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleAdmin, h.TenantThemeConfirm))))
 	mux.HandleFunc("POST /api/tenants/{id}/themes/{themeId}/archive", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleAdmin, h.TenantThemeArchive))))
+	// BOOP-575 (#1085): a theme's knowledge entries, tenant-readable
+	// (member role, like tickets and goals).
+	mux.HandleFunc("GET /api/tenants/{id}/themes/{themeId}/knowledge", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantThemeKnowledgeGet))))
 	// BOOP-560 (#1070): first-class tenant tickets and adoption.
 	mux.HandleFunc("GET /api/tenants/{id}/tickets", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantTicketsList))))
@@ -1053,6 +1057,7 @@ func main() {
 	// BOOP-572 (#1082): durable development plan keyed by run_id.
 	mux.HandleFunc("POST /api/runs/{id}/plan", h.RecordPlan)
 	mux.HandleFunc("POST /api/runs/{id}/coding-result", h.RecordCodingResult)
+	mux.HandleFunc("POST /api/runs/{id}/knowledge", h.RecordKnowledge)
 	// BOOP-574 (#1084): foreman merge records (BOOP-556 receiver half)
 	// and stage-slice results feeding the durable foreman workflow.
 	mux.HandleFunc("POST /api/runs/{id}/merge-record", h.RecordMergeRecord)

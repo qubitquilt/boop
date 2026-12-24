@@ -72,7 +72,7 @@ func ValidPlanItemState(s PlanItemState) bool {
 var (
 	ErrInvalidPlan           = errors.New("store: invalid plan")
 	ErrPlanItemThemeRequired = errors.New("store: plan item theme is required")
-	ErrThemeNotConfirmed     = errors.New("store: plan item theme is not confirmed")
+	ErrThemeNotConfirmed     = errors.New("store: theme is not confirmed")
 	ErrUnknownPlan           = errors.New("store: unknown plan")
 )
 

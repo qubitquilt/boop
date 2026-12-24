@@ -202,6 +202,8 @@ func (h *Handler) ExecuteDispatch(ctx context.Context, intent DispatchIntent) (D
 		return h.executeForemanDispatch(ctx, intent)
 	case store.ProfileCoding:
 		return h.executeCodingDispatch(ctx, intent)
+	case store.ProfileLearning:
+		return h.executeLearningDispatch(ctx, intent)
 	default:
 		return DispatchSubmission{RunID: intent.RunID()}, nil
 	}

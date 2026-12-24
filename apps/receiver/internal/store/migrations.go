@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 81
+const currentSchemaVersion = 82
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -1463,6 +1463,14 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 81: %w", err)
 		}
 		v = 81
+	}
+	// BOOP-575 (#1085): seed the learning runner profile, create the
+	// knowledge entries table, and route push events to learning.
+	if v < 82 {
+		if err := applyBlock(ctx, db, 82, "migrateV82", migrateV82); err != nil {
+			return fmt.Errorf("migration 82: %w", err)
+		}
+		v = 82
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -4751,5 +4759,69 @@ func migrateV81(ctx context.Context, tx *sql.Tx) error {
 	)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_merge_records_plan ON merge_records(plan_id, created_at ASC, id ASC)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_merge_records_tenant_item ON merge_records(tenant_id, plan_item_id, created_at DESC, id DESC)`)
+	return m.migrationError()
+}
+
+// migrateV82 (BOOP-575, #1085) seeds the learning runner profile,
+// creates the knowledge entries table, and enables the platform
+// default push -> learning routing rule.
+//
+// The learning profile reads commits, issues, and pull requests and
+// writes nothing to GitHub: contents/metadata/issues/pull_requests
+// all read, scoped to the one repository, on the light resource
+// class with a 900s deadline. It holds no workflow:dispatch scope;
+// its only writes are knowledge entries in this store (trust
+// envelope in docs/references/2026-12-24-learning-trust-envelope.md).
+//
+// knowledge_entries stores one learned thing per row with its
+// provenance: the run and the ticket-or-commit it came from, the
+// pull request when present, an attributed impact claim (empty for
+// a direct base-branch push with no PR/ticket evidence), measured
+// goal progress (empty when unmeasured), the runner confidence, and
+// when it was learned. The CHECK constraints mirror the store-level
+// recording rules in knowledge.go so the table cannot hold an entry
+// the envelope forbids. ticket_id carries no foreign key: an entry
+// keeps its provenance after the ticket row is gone.
+func migrateV82(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v82")
+	m.exec(`INSERT INTO profiles (
+			name, token_permissions, repository_scope, enabled_tools,
+			engine, job_deadline_seconds, resource_class
+		) VALUES (
+			'learning',
+			'{"contents":"read","metadata":"read","issues":"read","pull_requests":"read"}',
+			'repo', '[]'::jsonb, 'opencode', 900, 'light'
+		)
+		ON CONFLICT (name) DO NOTHING`)
+	m.exec(`INSERT INTO routing_rules (tenant_id, event_type, profile_name, enabled)
+		VALUES ('', 'push', 'learning', TRUE)
+		ON CONFLICT (tenant_id, event_type) DO NOTHING`)
+	m.createTable(`CREATE TABLE IF NOT EXISTS knowledge_entries (
+		id             TEXT PRIMARY KEY,
+		tenant_id      TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+		theme_id       TEXT NOT NULL REFERENCES themes(id) ON DELETE CASCADE,
+		run_id         TEXT NOT NULL,
+		ticket_id      TEXT NOT NULL DEFAULT '',
+		commit_sha     TEXT NOT NULL DEFAULT '',
+		pr_ref         TEXT NOT NULL DEFAULT '',
+		body           TEXT NOT NULL
+		CONSTRAINT knowledge_entries_body_check
+		CHECK (length(trim(body)) > 0),
+		impact         TEXT NOT NULL DEFAULT '',
+		goal_id        TEXT NOT NULL DEFAULT '',
+		goal_progress  TEXT NOT NULL DEFAULT '',
+		confidence     DOUBLE PRECISION NOT NULL
+		CONSTRAINT knowledge_entries_confidence_check
+		CHECK (confidence >= 0 AND confidence <= 1),
+		learned_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		CONSTRAINT knowledge_entries_attribution_check
+		CHECK (ticket_id <> '' OR commit_sha <> ''),
+		CONSTRAINT knowledge_entries_impact_evidence_check
+		CHECK (impact = '' OR ticket_id <> '' OR pr_ref <> ''),
+		CONSTRAINT knowledge_entries_goal_check
+		CHECK (goal_progress = '' OR goal_id <> '')
+	)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_knowledge_entries_theme ON knowledge_entries(tenant_id, theme_id, learned_at DESC, id DESC)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_knowledge_entries_run ON knowledge_entries(tenant_id, run_id)`)
 	return m.migrationError()
 }

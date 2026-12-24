@@ -1268,6 +1268,47 @@ A foreman run reports each merge attempt at
 blocks the item in the same transaction — the distinct outcome, never a
 generic failure.
 
+## Learning runs and knowledge entries (BOOP-575)
+
+Migration v82 seeds the `learning` runner profile read-only:
+`contents: read`, `metadata: read`, `issues: read`, and
+`pull_requests: read` scoped to the one repository
+(`repository_scope = "repo"`, `job_deadline_seconds = 900`,
+`resource_class = "light"`), holding no `workflow:dispatch` scope.
+The learning runner writes no code and pushes nothing; its only
+writes are knowledge entries in this store. The trust envelope is
+recorded in
+[`2026-12-24-learning-trust-envelope.md`](./references/2026-12-24-learning-trust-envelope.md).
+
+The trigger is a push to the base branch. The receiver accepts
+`push` webhook deliveries: the handler dispatches one learning run
+per push to the branch the payload names as the repository default
+branch, on the push's head commit, routed through the platform
+default `push` -> `learning` routing rule (seeded by migration v82
+and by `DefaultRoutingRules`). Pushes to any other branch, tag
+pushes, and branch deletions are acknowledged and ignored, and a
+redelivery of the same delivery dispatches nothing new. The
+dispatch executor stamps the run's context into the Job environment
+as `BOOP_LEARNING_CONTEXT_JSON`, built from store rows: the pull
+requests and tickets the edge graph links to the head commit, the
+tenant's themes with their states, the linked tickets' goals with
+their criteria, and the linked runs' latest verdict scores. There
+are no runner-facing read endpoints for this context.
+
+A learning run records each entry at
+`POST /api/runs/{id}/knowledge` (per-Job runner token, `learning`
+profile runs only). The store refuses an entry with no run behind
+it, an entry under a theme that is not `confirmed`, an impact claim
+with neither pull-request nor ticket evidence, and goal progress
+against a goal that carries no criteria; a direct base-branch push
+with no linked pull request or ticket records provenance only, with
+an empty impact. Recording an entry also groups one `theme_entries`
+row under the theme, and `RecordThemeEntry` itself now refuses
+unconfirmed themes. Tenants read a theme's entries (member role) at
+`GET /api/tenants/{id}/themes/{themeId}/knowledge`, newest first,
+each with its provenance (run, ticket or commit, pull request when
+present, learned-at, confidence).
+
 ## Link graph (BOOP-561)
 
 Typed, tenant-scoped edges between tickets, pull requests, commits, and

@@ -244,6 +244,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/runs/{id}/knowledge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record one knowledge entry a learning run learned under a confirmed theme.
+         * @description Authenticated with the per-Job runner token (`X-BOOP-Runner-Token`) and
+         *     restricted to runs executing under the `learning` profile (BOOP-575,
+         *     #1085). The entry must carry its provenance: the run it came from
+         *     (this run), a ticket or a commit, and the pull request when present.
+         *     An impact claim needs pull-request or ticket evidence, goal progress
+         *     is recorded only against a goal carrying criteria, and only a
+         *     confirmed theme holds entries. Refusals are 404 (unknown
+         *     theme/ticket/goal), 409 (theme not confirmed), or 422 (invalid entry).
+         */
+        post: operations["recordRunKnowledge"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/runs/{id}/foreman-slice-result": {
         parameters: {
             query?: never;
@@ -1006,6 +1033,27 @@ export interface paths {
          *     its entries, and it carries nothing new.
          */
         post: operations["archiveTenantTheme"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tenants/{id}/themes/{themeId}/knowledge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The knowledge entries recorded under one theme (BOOP-575; tenant
+         *     member), newest first, each with its provenance: the run and the
+         *     ticket or commit it came from.
+         */
+        get: operations["listTenantThemeKnowledge"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4461,6 +4509,43 @@ export interface components {
         TenantThemesResponse: {
             themes: components["schemas"]["Theme"][];
         };
+        /**
+         * @description One thing the learning runner learned about a confirmed theme, with
+         *     provenance (BOOP-575, #1085): the run it came from, the ticket or
+         *     commit it came from (and the pull request when present), when it
+         *     was learned, and the runner's confidence. Impact and goal progress
+         *     are recorded only when measured with evidence; otherwise empty.
+         */
+        KnowledgeEntry: {
+            id: string;
+            tenant_id: string;
+            theme_id: string;
+            run_id: string;
+            ticket_id?: string;
+            commit_sha?: string;
+            pr_ref?: string;
+            body: string;
+            impact?: string;
+            goal_id?: string;
+            goal_progress?: string;
+            confidence: number;
+            /** Format: date-time */
+            learned_at: string;
+        };
+        RecordKnowledgeEntryRequest: {
+            theme_id: string;
+            ticket_id?: string;
+            commit_sha?: string;
+            pr_ref?: string;
+            body: string;
+            impact?: string;
+            goal_id?: string;
+            goal_progress?: string;
+            confidence: number;
+        };
+        TenantThemeKnowledgeResponse: {
+            entries: components["schemas"]["KnowledgeEntry"][];
+        };
         TenantThemeCreateRequest: {
             title: string;
             /** @description The one-line description of the product area. */
@@ -5908,6 +5993,83 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description Data layer disabled. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    recordRunKnowledge: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecordKnowledgeEntryRequest"];
+            };
+        };
+        responses: {
+            /** @description The recorded knowledge entry. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeEntry"];
+                };
+            };
+            /** @description Run not yet persisted. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadParam"];
+            /** @description Invalid job token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Run profile is not learning. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Theme, ticket, or goal not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Theme is not confirmed. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Request body exceeds 64 KiB. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: components["responses"]["ValidationFailed"];
             /** @description Data layer disabled. */
             503: {
                 headers: {
@@ -7409,6 +7571,33 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Theme"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    listTenantThemeKnowledge: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+                themeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The theme's knowledge entries, newest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantThemeKnowledgeResponse"];
                 };
             };
             403: components["responses"]["Forbidden"];

@@ -34,13 +34,16 @@ type routingSpec struct {
 // handled directly inside the receiver rather than dispatched to a
 // runner Job, so their routing rules are disabled with an empty
 // profile name. The issues event routes to the triage profile with
-// enabled = true (BOOP-571, #1081).
+// enabled = true (BOOP-571, #1081). The push event routes to the
+// learning profile enabled (BOOP-575, #1085); the push handler
+// itself applies the base-branch filter before dispatching.
 var defaultEventRouting = map[string]routingSpec{
 	eventPullRequest:              {ProfileName: store.ProfileReview, Enabled: true},
 	eventIssueComment:             {ProfileName: store.ProfileReview, Enabled: true},
 	eventIssues:                   {ProfileName: store.ProfileTriage, Enabled: true},
 	eventInstallation:             {ProfileName: "", Enabled: false},
 	eventInstallationRepositories: {ProfileName: "", Enabled: false},
+	eventPush:                     {ProfileName: store.ProfileLearning, Enabled: true},
 }
 
 // DefaultRoutingRules generates the default platform routing_rules

@@ -404,6 +404,43 @@ paths:
         "413": { description: Request body exceeds 64 KiB. }
         "500": { description: Store error. }
         "503": { description: Data layer disabled. }
+  /api/runs/{id}/knowledge:
+    post:
+      tags: [runner]
+      operationId: recordRunKnowledge
+      summary: Record one knowledge entry a learning run learned under a confirmed theme.
+      description: |
+        Authenticated with the per-Job runner token (`X-BOOP-Runner-Token`) and
+        restricted to runs executing under the `learning` profile (BOOP-575,
+        #1085). The entry must carry its provenance: the run it came from
+        (this run), a ticket or a commit, and the pull request when present.
+        An impact claim needs pull-request or ticket evidence, goal progress
+        is recorded only against a goal carrying criteria, and only a
+        confirmed theme holds entries. Refusals are 404 (unknown
+        theme/ticket/goal), 409 (theme not confirmed), or 422 (invalid entry).
+      security: [{ runnerToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RecordKnowledgeEntryRequest" }
+      responses:
+        "200":
+          description: The recorded knowledge entry.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KnowledgeEntry" }
+        "202": { description: Run not yet persisted. }
+        "400": { $ref: "#/components/responses/BadParam" }
+        "401": { description: Invalid job token. }
+        "403": { description: Run profile is not learning. }
+        "404": { description: "Theme, ticket, or goal not found." }
+        "409": { description: Theme is not confirmed. }
+        "413": { description: Request body exceeds 64 KiB. }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "503": { description: Data layer disabled. }
   /api/runs/{id}/foreman-slice-result:
     post:
       tags: [runner]
@@ -1441,6 +1478,27 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Theme" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/themes/{themeId}/knowledge:
+    get:
+      tags: [tenant]
+      operationId: listTenantThemeKnowledge
+      summary: |
+        The knowledge entries recorded under one theme (BOOP-575; tenant
+        member), newest first, each with its provenance: the run and the
+        ticket or commit it came from.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { name: themeId, in: path, required: true, schema: { type: string, minLength: 1 } }
+      responses:
+        "200":
+          description: The theme's knowledge entries, newest first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantThemeKnowledgeResponse" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
@@ -5928,6 +5986,48 @@ components:
       required: [themes]
       properties:
         themes: { type: array, items: { $ref: "#/components/schemas/Theme" } }
+    KnowledgeEntry:
+      type: object
+      required: [id, tenant_id, theme_id, run_id, body, confidence, learned_at]
+      description: |
+        One thing the learning runner learned about a confirmed theme, with
+        provenance (BOOP-575, #1085): the run it came from, the ticket or
+        commit it came from (and the pull request when present), when it
+        was learned, and the runner's confidence. Impact and goal progress
+        are recorded only when measured with evidence; otherwise empty.
+      properties:
+        id: { type: string }
+        tenant_id: { type: string }
+        theme_id: { type: string }
+        run_id: { type: string }
+        ticket_id: { type: string }
+        commit_sha: { type: string }
+        pr_ref: { type: string }
+        body: { type: string }
+        impact: { type: string }
+        goal_id: { type: string }
+        goal_progress: { type: string }
+        confidence: { type: number, minimum: 0, maximum: 1 }
+        learned_at: { type: string, format: date-time }
+    RecordKnowledgeEntryRequest:
+      type: object
+      additionalProperties: false
+      required: [theme_id, body, confidence]
+      properties:
+        theme_id: { type: string, minLength: 1 }
+        ticket_id: { type: string }
+        commit_sha: { type: string }
+        pr_ref: { type: string }
+        body: { type: string, minLength: 1 }
+        impact: { type: string }
+        goal_id: { type: string }
+        goal_progress: { type: string }
+        confidence: { type: number, minimum: 0, maximum: 1 }
+    TenantThemeKnowledgeResponse:
+      type: object
+      required: [entries]
+      properties:
+        entries: { type: array, items: { $ref: "#/components/schemas/KnowledgeEntry" } }
     TenantThemeCreateRequest:
       type: object
       additionalProperties: false
