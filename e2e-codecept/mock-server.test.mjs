@@ -680,12 +680,10 @@ test("goals and initiatives routes enforce nesting, threshold bounds, and tenant
   assert.equal(ssoPlanBody.plan.status, "in_flight");
   assert.equal(ssoPlanBody.plan.theme_groups.length, 1);
   assert.equal(ssoPlanBody.plan.theme_groups[0].theme_id, "theme-auth");
-  assert.equal(ssoPlanBody.plan.theme_groups[0].items[0].state, "in_flight");
-  assert.equal(ssoPlanBody.plan.theme_groups[0].items[0].pr_number, 357);
-  assert.equal(
-    ssoPlanBody.plan.theme_groups[0].items[0].pr_url,
-    "https://github.com/qubitquilt/boop/pull/357",
-  );
+  const ssoItem = ssoPlanBody.plan.theme_groups[0].items[0];
+  assert.equal(ssoItem.state, "in_flight");
+  assert.equal(ssoItem.pr_number, 357);
+  assert.equal(ssoItem.pr_url, "https://github.com/qubitquilt/boop/pull/357");
 
   const unplannedRes = await fetch(`${base}/api/tenants/acme/goals/goal-explore/plan`);
   assert.equal(unplannedRes.status, 200);
