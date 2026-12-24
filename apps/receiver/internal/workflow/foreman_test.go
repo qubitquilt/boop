@@ -199,7 +199,7 @@ func TestBOOP574_ForemanWorkflowEndToEnd(t *testing.T) {
 		TenantID: "acme", PlanID: plan.ID, PlanItemID: item.ID,
 		ForemanRunID: first.JobName(), GoalID: goal.ID,
 		Owner: "acme", Repo: "widgets", PRNumber: 42,
-		HeadSHA: "bbbbbbb2222222222222222222222222222222",
+		HeadSHA:        "bbbbbbb2222222222222222222222222222222",
 		MergeCommitSHA: "ccccccc3333333333333333333333333333333",
 		VerdictOutcome: store.VerdictOutcomeMet, GoalThresholdsMet: true,
 		Outcome: store.MergeOutcomeMerged,

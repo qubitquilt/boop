@@ -103,11 +103,11 @@ func (r *ForemanRunner) Workflow() dbos.Workflow[webhook.ForemanInput, ForemanOu
 // decision re-reads the store in a checkpointed step, so replay after
 // a restart re-derives the same state.
 type foremanExec struct {
-	r       *ForemanRunner
-	in      webhook.ForemanInput
-	failed  map[string]bool
+	r        *ForemanRunner
+	in       webhook.ForemanInput
+	failed   map[string]bool
 	sliceSeq int
-	stepN   int
+	stepN    int
 }
 
 func (e *foremanExec) nextStepName(prefix string) string {

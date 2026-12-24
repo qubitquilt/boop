@@ -135,9 +135,9 @@ type ForemanSliceDimension struct {
 // ForemanSliceVerdict is the persisted two-dimension review verdict
 // for one pull request head.
 type ForemanSliceVerdict struct {
-	Outcome          string                  `json:"outcome"`
-	TicketCompletion ForemanSliceDimension   `json:"ticket_completion"`
-	CodeCorrectness  ForemanSliceDimension   `json:"code_correctness"`
+	Outcome          string                `json:"outcome"`
+	TicketCompletion ForemanSliceDimension `json:"ticket_completion"`
+	CodeCorrectness  ForemanSliceDimension `json:"code_correctness"`
 }
 
 // ForemanSliceGoalCriterion is one tenant goal criterion the merge
@@ -163,19 +163,19 @@ type ForemanSliceAssessment struct {
 // and report back through the slice-result and merge-record
 // endpoints.
 type ForemanSlice struct {
-	Slice        string                      `json:"slice"`
-	PlanID       string                      `json:"plan_id"`
-	TenantID     string                      `json:"tenant_id"`
-	GoalID       string                      `json:"goal_id"`
-	Owner        string                      `json:"owner"`
-	Repo         string                      `json:"repo"`
-	BaseRef      string                      `json:"base_ref"`
-	HeadSHA      string                      `json:"head_sha"`
-	PlanStatus   string                      `json:"plan_status"`
-	Items        []ForemanSliceItem          `json:"items"`
-	FailedItemIDs []string                   `json:"failed_item_ids,omitempty"`
-	Assessments  []ForemanSliceAssessment    `json:"assessments,omitempty"`
-	GoalCriteria []ForemanSliceGoalCriterion `json:"goal_criteria,omitempty"`
+	Slice         string                      `json:"slice"`
+	PlanID        string                      `json:"plan_id"`
+	TenantID      string                      `json:"tenant_id"`
+	GoalID        string                      `json:"goal_id"`
+	Owner         string                      `json:"owner"`
+	Repo          string                      `json:"repo"`
+	BaseRef       string                      `json:"base_ref"`
+	HeadSHA       string                      `json:"head_sha"`
+	PlanStatus    string                      `json:"plan_status"`
+	Items         []ForemanSliceItem          `json:"items"`
+	FailedItemIDs []string                    `json:"failed_item_ids,omitempty"`
+	Assessments   []ForemanSliceAssessment    `json:"assessments,omitempty"`
+	GoalCriteria  []ForemanSliceGoalCriterion `json:"goal_criteria,omitempty"`
 }
 
 // ExecuteDispatch is the dispatch workflow's step 1 for the factory

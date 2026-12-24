@@ -117,18 +117,18 @@ func TestBOOP574_ExecuteDispatchForemanAndCodingBranches(t *testing.T) {
 
 	// Explicit plan_id in the payload.
 	intent := DispatchIntent{
-		CallerRunID:  planningRunID,
-		TenantID:     "acme",
-		Owner:        "acme",
-		Repo:         "boop",
-		AnchorType:   "ticket",
-		AnchorRef:    fx.ticket.ID,
-		Facet:        store.ProfileCodingForeman,
-		Workflow:     store.ProfileCodingForeman,
-		HeadSHA:      "deadbeef1234567890",
-		BaseRef:      "main",
+		CallerRunID:    planningRunID,
+		TenantID:       "acme",
+		Owner:          "acme",
+		Repo:           "boop",
+		AnchorType:     "ticket",
+		AnchorRef:      fx.ticket.ID,
+		Facet:          store.ProfileCodingForeman,
+		Workflow:       store.ProfileCodingForeman,
+		HeadSHA:        "deadbeef1234567890",
+		BaseRef:        "main",
 		InstallationID: 77,
-		Payload:      map[string]any{"plan_id": plan.ID},
+		Payload:        map[string]any{"plan_id": plan.ID},
 	}
 	sub, err := h.ExecuteDispatch(ctx, intent)
 	if err != nil {
