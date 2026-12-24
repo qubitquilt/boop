@@ -4746,7 +4746,7 @@ export interface components {
             cost_cap_usd?: number;
             coding_cost_usd?: number;
             /** Format: date-time */
-            approved_at?: string | null;
+            approved_at?: string;
             approved_by?: string;
             /** Format: date-time */
             created_at: string;

@@ -6306,7 +6306,7 @@ components:
           items: { $ref: "#/components/schemas/PlanProposedTheme" }
         cost_cap_usd: { type: number, minimum: 0 }
         coding_cost_usd: { type: number }
-        approved_at: { type: string, format: date-time, nullable: true }
+        approved_at: { type: string, format: date-time }
         approved_by: { type: string }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }

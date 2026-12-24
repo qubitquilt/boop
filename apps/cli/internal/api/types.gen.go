@@ -1667,7 +1667,7 @@ type PersonaTierMin string
 // carrying confirmed theme groups, ordered items, frozen input
 // coordinates, and any unconfirmed theme proposals (BOOP-572).
 type Plan struct {
-	ApprovedAt        *time.Time          `json:"approved_at"`
+	ApprovedAt        *time.Time          `json:"approved_at,omitempty"`
 	ApprovedBy        *string             `json:"approved_by,omitempty"`
 	CodingCostUsd     *float32            `json:"coding_cost_usd,omitempty"`
 	CostCapUsd        *float32            `json:"cost_cap_usd,omitempty"`
