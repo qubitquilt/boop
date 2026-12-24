@@ -373,3 +373,102 @@ test("runner entrypoint routes BOOP_PROFILE=learning without requiring PR env va
     `expected POST /knowledge call, saw ${JSON.stringify(seenUrls)}`,
   );
 });
+
+test("runLearningWorkflow marks record-knowledge failed when the knowledge post fails", async () => {
+  const calls: { url: string; body?: string }[] = [];
+  const fetchImpl: FetchLike = async (url, init) => {
+    const body = typeof init?.body === "string" ? init.body : undefined;
+    calls.push({ url: String(url), body });
+    // The receiver refuses the knowledge write with a 500; every
+    // other dashboard post (stage reports, status) succeeds.
+    const status = String(url).endsWith("/knowledge") ? 500 : 200;
+    return {
+      status,
+      text: async () => "{}",
+      json: async () => ({}),
+    };
+  };
+  const ctx = {
+    dashboardUrl: "http://receiver.local",
+    dashboardToken: "tok-learning",
+    jobName: "boop-learning-qubitquilt-boop-1",
+  };
+  const result = await runLearningWorkflow(baseInput(), ctx, {
+    fetchImpl,
+    log: () => {},
+    errlog: () => {},
+  });
+
+  assert.equal(result.knowledgePosted, false);
+  assert.equal(result.entries.length, 1);
+  const recordStage = result.stages.find((s) => s.id === "record-knowledge");
+  assert.equal(recordStage?.status, "failed");
+  assert.match(recordStage?.detail || "", /persistence failed/);
+  // The knowledge post was attempted (initial try plus one retry).
+  const knowledgePosts = calls.filter((c) => c.url.endsWith("/knowledge"));
+  assert.ok(knowledgePosts.length >= 1, "expected at least one knowledge POST attempt");
+  // A failed dashboard status was posted for the run.
+  const failedStatus = calls.find(
+    (c) => c.url.endsWith("/status") && (c.body || "").includes('"failed"'),
+  );
+  assert.ok(failedStatus, `expected a failed status post, saw ${JSON.stringify(calls.map((c) => c.url))}`);
+});
+
+test("token-match never selects an unconfirmed theme", () => {
+  const input = baseInput({
+    // No ticket theme: resolution falls to token-matching. The
+    // commit subject stays clear of the confirmed theme's terms so
+    // the proposed Billing theme is the only token overlap.
+    commitSubject: "Quarterly billing changes",
+    tickets: [
+      {
+        ticketId: "tkt-billing",
+        externalId: "qubitquilt/boop#100",
+        title: "Billing usage invoices and discounts",
+      },
+    ],
+    verdicts: [],
+    goals: [],
+  });
+  const context = gatherLearningContext(freezeLearningCommit(input), input);
+  const resolution = resolveLearningTheme(input, context);
+  // The proposed Billing theme is the only overlap; confirmed-only
+  // matching must leave the theme unresolved.
+  assert.equal(resolution.theme, null);
+  assert.match(resolution.reason, /No confirmed theme matched/);
+});
+
+test("measureGoalProgress reports not-met below threshold", () => {
+  const input = baseInput({
+    verdicts: [
+      { runId: "run-1", ticketCompletionScore: 0.6, codeCorrectnessScore: 0.4 },
+    ],
+  });
+  const context = gatherLearningContext(freezeLearningCommit(input), input);
+  const measured = measureGoalProgress(input, context);
+  assert.equal(measured.goalId, "goal-sso");
+  assert.match(measured.progress, /ticket-completion 0\.60 vs threshold 0\.80 \(not met\)/);
+});
+
+test("measureGoalProgress lets the latest verdict govern, not the best", () => {
+  const frozen = freezeLearningCommit(baseInput());
+  const context = gatherLearningContext(frozen, baseInput());
+
+  const regressed = baseInput({
+    verdicts: [
+      { runId: "run-early", ticketCompletionScore: 0.95, codeCorrectnessScore: 0.95 },
+      { runId: "run-latest", ticketCompletionScore: 0.6, codeCorrectnessScore: 0.95 },
+    ],
+  });
+  const regressedResult = measureGoalProgress(regressed, context);
+  assert.match(regressedResult.progress, /ticket-completion 0\.60 vs threshold 0\.80 \(not met\)/);
+
+  const improved = baseInput({
+    verdicts: [
+      { runId: "run-early", ticketCompletionScore: 0.6, codeCorrectnessScore: 0.95 },
+      { runId: "run-latest", ticketCompletionScore: 0.95, codeCorrectnessScore: 0.95 },
+    ],
+  });
+  const improvedResult = measureGoalProgress(improved, context);
+  assert.match(improvedResult.progress, /ticket-completion 0\.95 vs threshold 0\.80 \(met\)/);
+});
