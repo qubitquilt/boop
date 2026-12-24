@@ -789,50 +789,119 @@ export async function postInlineComments(
   };
 }
 
-// PATH_LINE_PATTERN matches a `path/to/file.ext:LINE` token
-// in the summary body. The line is post-diff. The regex
-// is conservative: backtick-wrapped, or bare, or in
-// markdown link form. Anything that doesn't match is left
-// alone — the summary's prose should be unaffected. The two
-// backtick forms share their `` `...` `` prefix, parsed once,
-// and their suffix branches start with disjoint characters (a
-// colon, after which digits or `line` follow, or `line`
-// itself). The bare form parses its run as dot-separated
-// pieces whose class excludes the dot, so the dot before the
-// extension list is a piece separator that no quantifier
-// competes for.
-const PATH_LINE_PATTERN = /(`[^`\n]+`[ \t]*(?::(?:\d+|line[ \t]*\d+)|line[ \t]*\d+)|(?:[a-zA-Z0-9_/-]+|\.[a-zA-Z0-9_/-]*)(?:\.[a-zA-Z0-9_/-]*)*\.(?:ts|tsx|js|jsx|mjs|cjs|go|py|rs|java|rb|md|yaml|yml|json|toml|sql|sh|bash|zsh):\d+)/g;
-
-// PATH_LINE_AT is PATH_LINE_PATTERN applied at one position (sticky).
-// The global form retried the pattern from every position of a long
-// token, which is quadratic; a failed attempt at one position of a
-// token implies every later position of it fails too (`/` is not a
-// token character, so the bare-path alternative's repetitions are
-// delimited, and within one run its language is suffix-closed), so the
-// scan skips the rest of the token instead of retrying it. The
-// dot-piece form above matches at exactly the same positions with
-// the same extents as the run-wide class it replaced (the bare
-// alternative's extension dot is still the run's last dot before
-// the colon), so the skip argument is unchanged.
-const PATH_LINE_AT = new RegExp(PATH_LINE_PATTERN.source, "y");
+// PATH_LINE matches a `path/to/file.ext:LINE` token in the summary
+// body: one of the three original forms (comments.test.ts keeps the
+// original pattern as its differential reference). The line is
+// post-diff. Anything that doesn't match is left alone, so the
+// summary's prose should be unaffected.
+//
+// The two backtick forms keep one sticky literal each, tried in the
+// original order (digits, then line) at a backtick. In each literal
+// every quantifier is single and faces a delimiter its class
+// excludes: the content class excludes the closing backtick, each
+// `[ \t]*` stops at a colon, `l`, or a digit, and `\d+` is terminal.
+// No group is repeated and no two quantifiers compete for the same
+// characters.
+//
+// The bare form has no regex. A regex for it must repeat a dot-piece
+// group (multi-dot runs), and a single-piece restriction would move
+// the match start. barePathLineEnd instead decides a whole token run
+// with plain string checks, and pathLineMatches yields
+// { text, index } because the bare result is computed, not matched.
+const BACKTICK_DIGITS_AT = /`[^`\n]+`[ \t]*:\d+/y;
+const BACKTICK_LINE_AT = /`[^`\n]+`[ \t]*:?line[ \t]*\d+/y;
 const PATH_TOKEN_CHAR = /[a-zA-Z0-9_./-]/;
+const PATH_LINE_EXTENSIONS: ReadonlySet<string> = new Set([
+  "ts", "tsx", "js", "jsx", "mjs", "cjs", "go", "py", "rs", "java",
+  "rb", "md", "yaml", "yml", "json", "toml", "sql", "sh", "bash", "zsh",
+]);
 
+export interface PathLineMatch {
+  text: string;
+  index: number;
+}
+
+// barePathLineEnd returns the end (after the greedy digit run) of a
+// bare match over line[start:runEnd], or -1. runEnd is the end of a
+// token run, so the only colon a bare match starting in the run can
+// use is line[runEnd] (extension characters are token characters,
+// the colon is not). Only the run's last dot can be the extension
+// dot: the suffix after any earlier dot contains that dot, and no
+// extension contains one. That is the dot the original pattern's
+// greedy token run backtracked to. Requiring the dot to sit after
+// `start` is the original token run before the dot (at least one
+// character): ".ts:1" fails at 0, "..ts:1" matches. The digit test
+// is [0-9], matching `\d` without flags.
+function barePathLineEnd(line: string, start: number, runEnd: number): number {
+  if (runEnd >= line.length || line[runEnd] !== ":") return -1;
+  let digitEnd = runEnd + 1;
+  while (digitEnd < line.length) {
+    const ch = line[digitEnd]!;
+    if (ch < "0" || ch > "9") break;
+    digitEnd += 1;
+  }
+  if (digitEnd === runEnd + 1) return -1;
+  const dot = line.lastIndexOf(".", runEnd - 1);
+  if (dot <= start) return -1;
+  if (!PATH_LINE_EXTENSIONS.has(line.slice(dot + 1, runEnd))) return -1;
+  return digitEnd;
+}
+
+// The scan walks left to right at the global loop's resume point;
+// cursor only moves forward. At a backtick only the backtick forms
+// can start. At a token character only the bare form can, and the
+// run from cursor is decided once. A failed run is skipped whole
+// because a bare match at any later position in the same run would
+// force one at cursor: it would need the same colon at runEnd and
+// the same last-dot extension, with the dot after the later start
+// and therefore after cursor (and with no colon or no digits after
+// the run, no position in the run matches at all). The backtick
+// forms cannot start inside a run. Every other character advances
+// one step, exactly where the global loop would try next. Each
+// character is scanned a constant number of times: token runs are
+// visited once, and a backtick attempt scans only up to its closing
+// backtick or newline, spans the digits and line literals share.
+//
 // Exported for unit tests.
-export function* pathLineMatches(line: string): Generator<RegExpExecArray> {
+export function* pathLineMatches(line: string): Generator<PathLineMatch> {
   let cursor = 0;
   while (cursor < line.length) {
-    PATH_LINE_AT.lastIndex = cursor;
-    const match = PATH_LINE_AT.exec(line);
-    if (match) {
-      yield match;
-      cursor = PATH_LINE_AT.lastIndex;
+    const ch = line[cursor]!;
+    if (ch === "`") {
+      BACKTICK_DIGITS_AT.lastIndex = cursor;
+      const digitsMatch = BACKTICK_DIGITS_AT.exec(line);
+      if (digitsMatch) {
+        const end = BACKTICK_DIGITS_AT.lastIndex;
+        yield { text: digitsMatch[0], index: digitsMatch.index };
+        cursor = end;
+        continue;
+      }
+      BACKTICK_LINE_AT.lastIndex = cursor;
+      const lineFormMatch = BACKTICK_LINE_AT.exec(line);
+      if (lineFormMatch) {
+        const end = BACKTICK_LINE_AT.lastIndex;
+        yield { text: lineFormMatch[0], index: lineFormMatch.index };
+        cursor = end;
+        continue;
+      }
+      cursor += 1;
       continue;
     }
-    if (PATH_TOKEN_CHAR.test(line[cursor]!)) {
-      while (cursor < line.length && PATH_TOKEN_CHAR.test(line[cursor]!)) cursor += 1;
-    } else {
+    if (!PATH_TOKEN_CHAR.test(ch)) {
       cursor += 1;
+      continue;
     }
+    let runEnd = cursor;
+    while (runEnd < line.length && PATH_TOKEN_CHAR.test(line[runEnd]!)) {
+      runEnd += 1;
+    }
+    const end = barePathLineEnd(line, cursor, runEnd);
+    if (end === -1) {
+      cursor = runEnd;
+      continue;
+    }
+    yield { text: line.slice(cursor, end), index: cursor };
+    cursor = end;
   }
 }
 
@@ -858,8 +927,8 @@ export function* pathLineMatches(line: string): Generator<RegExpExecArray> {
 // the finding cell as `<br><sub>`path:line`</sub>`; when the
 // placement check removes the reference, the cell keeps an empty
 // `<br><sub></sub>` (or `<br><sub>``</sub>` — the bare-path
-// alternative of the pattern strips the token but not its backtick
-// pair). Either way the cell would render a blank second line the
+// form strips the token but not its backtick pair). Either way the
+// cell would render a blank second line the
 // reader would read as a missing row.
 const EMPTY_LOCATION_RE = /<br[ \t]*\/?>[ \t]*<sub>[ \t`]*<\/sub>/gi;
 
@@ -978,7 +1047,7 @@ function stripUnreferencedRefs(
 ): string | null {
   const refs: Array<{ start: number; end: number; text: string; key: string }> = [];
   for (const m of pathLineMatches(line)) {
-    const text = m[0];
+    const text = m.text;
     const key = normalisePathLine(text);
     refs.push({ start: m.index, end: m.index + text.length, text, key });
   }

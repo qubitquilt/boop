@@ -59,7 +59,7 @@ function pathLineMatchesReference(line: string): Array<[string, number]> {
 }
 
 function pathLineMatchesAsPairs(line: string): Array<[string, number]> {
-  return [...pathLineMatches(line)].map((match) => [match[0], match.index]);
+  return [...pathLineMatches(line)].map((match) => [match.text, match.index]);
 }
 
 /** A deterministic LCG (no Math.random) for the differential fuzz. */

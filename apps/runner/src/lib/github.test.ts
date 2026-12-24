@@ -614,9 +614,8 @@ test("dropUnreferencedPathLineRefs: strips a table cell's location without leavi
   // finding cell (`<br><sub>`path:line`</sub>`). A stripped
   // reference must not leave `<br><sub></sub>` behind — the cell
   // would render a blank second line. The strip's real residue is
-  // the backtick pair (`<br><sub>``</sub>`): the bare-path
-  // alternative of PATH_LINE_PATTERN consumes the token, not the
-  // backticks around it.
+  // the backtick pair (`<br><sub>``</sub>`): the bare form
+  // consumes the token, not the backticks around it.
   const body = [
     "| ![B1 Blocking](x) | **Fix it**<br><sub>`src/gone.ts:9`</sub> |",
     "| ![F1 Follow-up](y) | **Keep me**<br><sub>`src/kept.ts:42`</sub> |",
@@ -626,8 +625,8 @@ test("dropUnreferencedPathLineRefs: strips a table cell's location without leavi
   assert.match(out, /\*\*Keep me\*\*<br><sub>`src\/kept\.ts:42`<\/sub>/, "matching reference kept");
   assert.match(out, /\*\*Fix it\*\* \|/, "the finding survives without its location");
   // The strip's real residue is the backtick pair (`<br><sub>``</sub>`):
-  // the bare-path alternative of PATH_LINE_PATTERN consumes the token,
-  // not the backticks around it. Assert the family, not the bare form —
+  // the bare form consumes the token, not the backticks around it.
+  // Assert the residue family, not just the empty sub —
   // an empty-sub check alone stays green on code without the fix.
   assert.ok(!/<br><sub>[`\s]*<\/sub>/.test(out), `empty location residue shipped: ${out}`);
 });
