@@ -214,7 +214,8 @@ func TestBOOP538_TheProfileSchemaCarriesTheTokenBoundary(t *testing.T) {
 	}
 
 	// An unknown profile is refused, not answered with the default.
-	if _, err := s.GetProfile(ctx, "coding-foreman"); !errors.Is(err, ErrUnknownProfile) {
+	// (learning: coding and coding-foreman are seeded since v80/v81.)
+	if _, err := s.GetProfile(ctx, ProfileLearning); !errors.Is(err, ErrUnknownProfile) {
 		t.Fatalf("unknown profile = %v, want ErrUnknownProfile", err)
 	}
 	if _, err := s.GetProfile(ctx, ""); !errors.Is(err, ErrUnknownProfile) {
