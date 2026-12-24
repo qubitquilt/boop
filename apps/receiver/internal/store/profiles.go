@@ -77,9 +77,10 @@ func decodeTokenPermissions(raw string) (map[string]string, error) {
 // one facet, so a Job's name and its run's profile agree by
 // construction.
 //
-// Five profiles exist today: `review`, `review-autofix`, `triage`
-// (seeded in migration v77), `planning` (seeded in migration v79), and
-// `coding` (seeded in migration v80).
+// Six profiles exist today: `review`, `review-autofix`, `triage`
+// (seeded in migration v77), `planning` (seeded in migration v79),
+// `coding` (seeded in migration v80), and `coding-foreman` (seeded
+// in migration v81).
 // The rest are the runners the factory phase
 // adds (BOOP-573 to BOOP-575). The list is complete anyway, because the
 // run identity's length budget is a function of the facet: the budget
@@ -109,7 +110,10 @@ const (
 	// request; its token carries contents and pull_requests write.
 	ProfileCoding = "coding"
 	// ProfileCodingForeman is the coding foreman's profile
-	// (BOOP-574). It does not exist yet.
+	// (BOOP-574, migration v81). It groups approved plans into
+	// themes, dispatches coding runners, and merges at acceptance;
+	// its token carries contents and pull_requests write and it
+	// holds workflow:dispatch scope.
 	ProfileCodingForeman = "coding-foreman"
 	// ProfileLearning is the learning runner's profile (BOOP-575).
 	// It does not exist yet.
