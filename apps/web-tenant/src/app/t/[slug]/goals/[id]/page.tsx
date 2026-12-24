@@ -1,7 +1,10 @@
 import { notFound } from "next/navigation";
 import { ServerApiError, serverGet } from "@/lib/server-api";
+import { tenantServerError } from "@/lib/action-error";
 import type {
   Goal,
+  Plan,
+  TenantGoalPlanResponse,
   TenantInitiativesResponse,
   TenantTicketsResponse,
 } from "@boop/api-client/tenant";
@@ -11,12 +14,12 @@ import { GoalDetailClient } from "./goal-detail-client";
 export const metadata = { title: "Goal detail" };
 
 /**
- * Goal detail page (BOOP-551, #1061).
+ * Goal detail page (BOOP-551, #1061; BOOP-554, #1064).
  *
  * Unknown or cross-tenant goals return 404 from the receiver and render
- * notFound(). Initiatives and adopted tickets are loaded alongside the goal
- * so the header links back to the parent initiative and the Tickets tab shows
- * every ticket adopted onto this goal.
+ * notFound(). Initiatives, adopted tickets, and the goal's latest durable
+ * plan are loaded alongside the goal. A failed plan lookup fails closed by
+ * passing `initialPlanError` instead of pretending the goal has no plan.
  */
 export default async function TenantGoalDetailPage(props: {
   params: Promise<{ slug: string; id: string }>;
@@ -37,16 +40,31 @@ export default async function TenantGoalDetailPage(props: {
     .then((body) => body.tickets)
     .catch(() => []);
 
+  const planPromise = serverGet<TenantGoalPlanResponse>(
+    `/api/tenants/${encodeURIComponent(slug)}/goals/${encodeURIComponent(goalId)}/plan`,
+  ).then(
+    (body) => ({
+      plan: body.plan ?? null,
+      error: null as string | null,
+    }),
+    (err: unknown) => ({
+      plan: null as Plan | null,
+      error: tenantServerError(err, "load the goal plan"),
+    }),
+  );
+
   let goal: Goal;
   let initiatives: TenantInitiativesResponse["initiatives"];
   let tickets: TenantTicketsResponse["tickets"];
+  let planResult: { plan: Plan | null; error: string | null };
   try {
-    [goal, initiatives, tickets] = await Promise.all([
+    [goal, initiatives, tickets, planResult] = await Promise.all([
       serverGet<Goal>(
         `/api/tenants/${encodeURIComponent(slug)}/goals/${encodeURIComponent(goalId)}`,
       ),
       initiativesPromise,
       ticketsPromise,
+      planPromise,
     ]);
   } catch (err) {
     if (
@@ -64,6 +82,8 @@ export default async function TenantGoalDetailPage(props: {
       initialGoal={goal}
       initiatives={initiatives}
       tickets={tickets}
+      initialPlan={planResult.plan}
+      initialPlanError={planResult.error}
     />
   );
 }

@@ -672,13 +672,20 @@ test("goals and initiatives routes enforce nesting, threshold bounds, and tenant
   assert.equal(patchedBody.state, "met");
   assert.deepEqual(patchedBody.criteria, []);
 
-  // BOOP-572: durable goal plan endpoint returns plan, null, or 404 across tenants.
+  // BOOP-572 / BOOP-554: durable goal plan endpoint returns plan, null, or 404 across tenants.
   const ssoPlanRes = await fetch(`${base}/api/tenants/acme/goals/goal-sso/plan`);
   assert.equal(ssoPlanRes.status, 200);
   const ssoPlanBody = await ssoPlanRes.json();
   assert.equal(ssoPlanBody.plan.id, "plan-sso-1");
+  assert.equal(ssoPlanBody.plan.status, "in_flight");
   assert.equal(ssoPlanBody.plan.theme_groups.length, 1);
   assert.equal(ssoPlanBody.plan.theme_groups[0].theme_id, "theme-auth");
+  assert.equal(ssoPlanBody.plan.theme_groups[0].items[0].state, "in_flight");
+  assert.equal(ssoPlanBody.plan.theme_groups[0].items[0].pr_number, 357);
+  assert.equal(
+    ssoPlanBody.plan.theme_groups[0].items[0].pr_url,
+    "https://github.com/qubitquilt/boop/pull/357",
+  );
 
   const unplannedRes = await fetch(`${base}/api/tenants/acme/goals/goal-explore/plan`);
   assert.equal(unplannedRes.status, 200);

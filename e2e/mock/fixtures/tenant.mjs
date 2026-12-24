@@ -433,12 +433,29 @@ export function goalsForTenant(tenantId) {
   return TENANT_GOALS_BY_ID.get(tenantId) ?? [];
 }
 
+const PLAN_SSO_ITEM_1 = {
+  id: "plan-item-sso-1",
+  plan_id: "plan-sso-1",
+  theme_id: "theme-auth",
+  ticket_id: "tkt-lin-19",
+  title: "Add SSO callback validation",
+  branch: "boop/plan-tkt-lin-19-add-sso-callback",
+  pr_number: 357,
+  pr_url: "https://github.com/qubitquilt/boop/pull/357",
+  scope: "Reject callback requests with mismatched state parameters.",
+  definition_of_done: "Constant-time state check verified by unit tests.",
+  state: "in_flight",
+  position: 0,
+  created_at: "2026-12-20T09:20:00Z",
+  updated_at: "2026-12-20T09:25:00Z",
+};
+
 const TENANT_GOAL_PLANS = {
   "acme:goal-sso": {
     id: "plan-sso-1",
     goal_id: "goal-sso",
     run_id: "boop-planning-acme-boop-2222222222",
-    status: "ready",
+    status: "in_flight",
     input_ticket_digest: "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
     input_repo_ref: "main",
     input_repo_sha: "27a1e98ecbdef568d6d5d5bfc7224ead213e86d3",
@@ -447,47 +464,13 @@ const TENANT_GOAL_PLANS = {
         theme_id: "theme-auth",
         title: "Authentication",
         description: "Sessions and sign-in flows",
-        items: [
-          {
-            id: "plan-item-sso-1",
-            plan_id: "plan-sso-1",
-            theme_id: "theme-auth",
-            ticket_id: "tkt-lin-19",
-            title: "Add SSO callback validation",
-            branch: "boop/plan-tkt-lin-19-add-sso-callback",
-            pr_number: 0,
-            pr_url: "",
-            scope: "Reject callback requests with mismatched state parameters.",
-            definition_of_done: "Constant-time state check verified by unit tests.",
-            state: "planned",
-            position: 0,
-            created_at: "2026-12-20T09:20:00Z",
-            updated_at: "2026-12-20T09:20:00Z",
-          },
-        ],
+        items: [PLAN_SSO_ITEM_1],
       },
     ],
-    items: [
-      {
-        id: "plan-item-sso-1",
-        plan_id: "plan-sso-1",
-        theme_id: "theme-auth",
-        ticket_id: "tkt-lin-19",
-        title: "Add SSO callback validation",
-        branch: "boop/plan-tkt-lin-19-add-sso-callback",
-        pr_number: 0,
-        pr_url: "",
-        scope: "Reject callback requests with mismatched state parameters.",
-        definition_of_done: "Constant-time state check verified by unit tests.",
-        state: "planned",
-        position: 0,
-        created_at: "2026-12-20T09:20:00Z",
-        updated_at: "2026-12-20T09:20:00Z",
-      },
-    ],
+    items: [PLAN_SSO_ITEM_1],
     proposed_themes: [],
     created_at: "2026-12-20T09:20:00Z",
-    updated_at: "2026-12-20T09:20:00Z",
+    updated_at: "2026-12-20T09:25:00Z",
   },
 };
 

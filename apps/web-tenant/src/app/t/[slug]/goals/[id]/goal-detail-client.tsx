@@ -1,14 +1,16 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import Link from "next/link";
 import {
   Alert,
   AlertDescription,
   Badge,
   Button,
+  EmptyState,
   FormField,
   PageContainer,
+  PlanBoard,
   Surface,
   SurfaceHeaderTitle,
   Tabs,
@@ -19,6 +21,8 @@ import {
   type Goal,
   type GoalState,
   type Initiative,
+  type Plan,
+  type PlanItem,
   type Ticket,
 } from "@boop/api-client/tenant";
 import { tenantApi } from "@/lib/client-api";
@@ -55,19 +59,57 @@ function criteriaToDrafts(goal: Goal): CriterionDraft[] {
   }));
 }
 
+function deriveBranchHref(
+  item: PlanItem,
+  ticket?: Ticket,
+): string | undefined {
+  const branch = item.branch.trim();
+  if (!branch) return undefined;
+  const encodedBranch = branch.split("/").map(encodeURIComponent).join("/");
+  if (ticket?.owner && ticket?.repo) {
+    return `https://github.com/${encodeURIComponent(ticket.owner)}/${encodeURIComponent(ticket.repo)}/tree/${encodedBranch}`;
+  }
+  if (item.pr_url) {
+    try {
+      const parsed = new URL(item.pr_url);
+      if (
+        (parsed.protocol === "https:" || parsed.protocol === "http:") &&
+        parsed.hostname === "github.com"
+      ) {
+        const parts = parsed.pathname.split("/").filter(Boolean);
+        if (parts.length >= 4 && parts[2] === "pull") {
+          const owner = parts[0]!;
+          const repo = parts[1]!;
+          return `https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/tree/${encodedBranch}`;
+        }
+      }
+    } catch {
+      // Ignore invalid URLs; PlanBoard still displays the branch name.
+    }
+  }
+  return undefined;
+}
+
 export function GoalDetailClient({
   slug,
   initialGoal,
   initiatives,
   tickets,
+  initialPlan = null,
+  initialPlanError = null,
 }: {
   slug: string;
   initialGoal: Goal;
   initiatives: Initiative[];
   tickets: Ticket[];
+  initialPlan?: Plan | null;
+  initialPlanError?: string | null;
 }) {
   const [goal, setGoal] = useState<Goal>(initialGoal);
   const [activeTab, setActiveTab] = useState<DetailTab>("progress");
+  const [plan, setPlan] = useState<Plan | null>(initialPlan);
+  const [planError, setPlanError] = useState<string | null>(initialPlanError);
+  const [planBusy, setPlanBusy] = useState(false);
   const [stateBusy, setStateBusy] = useState(false);
   const [editingCriteria, setEditingCriteria] = useState(false);
   const [drafts, setDrafts] = useState<CriterionDraft[]>(() =>
@@ -88,12 +130,30 @@ export function GoalDetailClient({
   const goalsHref = `/t/${encodeURIComponent(slug)}/goals`;
   const initiativesHref = `${goalsHref}?tab=initiatives`;
   const ticketsHref = `/t/${encodeURIComponent(slug)}/tickets`;
+  const knowledgeHref = `/t/${encodeURIComponent(slug)}/knowledge`;
+  const ticketById = useMemo(
+    () => new Map(tickets.map((t) => [t.id, t])),
+    [tickets],
+  );
   const parentInitiative = goal.initiative_id
     ? initiatives.find((i) => i.id === goal.initiative_id)
     : undefined;
 
   const totalCriteria = goal.criteria.length;
   const progressLabel = formatCriteriaProgress(0, totalCriteria);
+
+  async function handleRefreshPlan() {
+    setPlanBusy(true);
+    setPlanError(null);
+    try {
+      const res = await tenantApi().getTenantGoalPlan(slug, goal.id);
+      setPlan(res.plan ?? null);
+    } catch (err) {
+      setPlanError(tenantActionError(err, "load the goal plan"));
+    } finally {
+      setPlanBusy(false);
+    }
+  }
 
   async function handleStateChange(nextState: GoalState) {
     if (nextState === goal.state) return;
@@ -263,7 +323,11 @@ export function GoalDetailClient({
         <Tabs
           tabs={[
             { key: "progress", label: "Progress", badge: totalCriteria },
-            { key: "plan", label: "Plan" },
+            {
+              key: "plan",
+              label: "Plan",
+              ...(plan ? { badge: plan.items.length } : {}),
+            },
             { key: "tickets", label: "Tickets", badge: tickets.length },
             { key: "prs", label: "Pull requests" },
             { key: "knowledge", label: "Knowledge" },
@@ -402,13 +466,84 @@ export function GoalDetailClient({
           id="boop-tabpanel-plan"
           role="tabpanel"
           aria-labelledby="boop-tab-plan"
+          className="flex min-w-0 flex-col gap-4"
         >
-          <Surface header={<SurfaceHeaderTitle title="Plan" />}>
-            <p className="m-0 text-sm text-muted-foreground">
-              No plan yet. When the planning runner creates a durable plan for
-              this goal, its themes and work items will appear here.
-            </p>
-          </Surface>
+          {planError ? (
+            <Alert
+              variant="destructive"
+              role="alert"
+              data-testid="goal-plan-error"
+            >
+              <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+                <span>{planError}</span>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  disabled={planBusy}
+                  aria-busy={planBusy}
+                  onClick={() => void handleRefreshPlan()}
+                >
+                  {planBusy ? "Retrying..." : "Retry"}
+                </Button>
+              </AlertDescription>
+            </Alert>
+          ) : null}
+
+          {!planError && plan === null ? (
+            <Surface>
+              <EmptyState
+                title="No plan recorded yet"
+                description="When the planning runner or coding foreman writes a plan for this goal, its theme groups and items appear here."
+                action={
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    disabled={planBusy}
+                    aria-busy={planBusy}
+                    onClick={() => void handleRefreshPlan()}
+                  >
+                    {planBusy ? "Refreshing..." : "Refresh"}
+                  </Button>
+                }
+              />
+            </Surface>
+          ) : null}
+
+          {plan !== null ? (
+            <div className="flex min-w-0 flex-col gap-3">
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  disabled={planBusy}
+                  aria-busy={planBusy}
+                  onClick={() => void handleRefreshPlan()}
+                >
+                  {planBusy ? "Refreshing..." : "Refresh"}
+                </Button>
+              </div>
+              <PlanBoard
+                plan={plan}
+                ticketHref={(ticketId) =>
+                  `/t/${encodeURIComponent(slug)}/tickets/${encodeURIComponent(ticketId)}`
+                }
+                ticketLabel={(ticketId) => {
+                  const ticket = ticketById.get(ticketId);
+                  return ticket ? ticketCoordinate(ticket) : ticketId;
+                }}
+                branchHref={(item) =>
+                  deriveBranchHref(item, ticketById.get(item.ticket_id))
+                }
+                runHref={(runId) =>
+                  `/t/${encodeURIComponent(slug)}/runs/${encodeURIComponent(runId)}`
+                }
+                themesHref={knowledgeHref}
+              />
+            </div>
+          ) : null}
         </div>
       ) : null}
 
