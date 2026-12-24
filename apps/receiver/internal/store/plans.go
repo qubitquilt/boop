@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -75,7 +76,8 @@ var (
 
 const planSelectColumns = `id, tenant_id, goal_id, run_id, status,
 	input_ticket_digest, input_repo_ref, input_repo_sha,
-	proposed_themes_json, created_at, updated_at`
+	proposed_themes_json, cost_cap_usd, coding_cost_usd,
+	created_at, updated_at`
 
 const planItemSelectColumns = `id, plan_id, tenant_id, theme_id, ticket_id,
 	title, branch, pr_number, pr_url, scope, definition_of_done,
@@ -131,8 +133,16 @@ type Plan struct {
 	ThemeGroups       []PlanThemeGroup    `json:"theme_groups"`
 	Items             []PlanItem          `json:"items"`
 	ProposedThemes    []PlanProposedTheme `json:"proposed_themes"`
-	CreatedAt         time.Time           `json:"created_at"`
-	UpdatedAt         time.Time           `json:"updated_at"`
+	// CostCapUSD is the plan's own coding cost cap (BOOP-573, #1083),
+	// set at plan creation. Nil means record-only: coding costs are
+	// still recorded in CodingCostUSD, but no dispatch refusal fires.
+	// There is no global default amount.
+	CostCapUSD *float64 `json:"cost_cap_usd,omitempty"`
+	// CodingCostUSD is the accumulated coding cost recorded against
+	// this plan by coding runs (BOOP-573, #1083).
+	CodingCostUSD float64   `json:"coding_cost_usd"`
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
 }
 
 // PlanItemInput carries one item submitted in RecordPlanParams.
@@ -161,6 +171,10 @@ type RecordPlanParams struct {
 	InputRepoSHA      string
 	Items             []PlanItemInput
 	ProposedThemes    []PlanProposedTheme
+	// CostCapUSD optionally sets the plan's coding cost cap at
+	// creation (BOOP-573, #1083). Nil leaves any existing cap in
+	// place on an idempotent re-record. No global default exists.
+	CostCapUSD *float64
 }
 
 func scanPlan(sc rowScanner) (Plan, error) {
@@ -168,16 +182,23 @@ func scanPlan(sc rowScanner) (Plan, error) {
 		p             Plan
 		status        string
 		proposedBytes []byte
+		costCap       sql.NullFloat64
+		codingCost    float64
 		createdAt     time.Time
 		updatedAt     time.Time
 	)
 	if err := sc.Scan(
 		&p.ID, &p.TenantID, &p.GoalID, &p.RunID, &status,
 		&p.InputTicketDigest, &p.InputRepoRef, &p.InputRepoSHA,
-		&proposedBytes, &createdAt, &updatedAt,
+		&proposedBytes, &costCap, &codingCost, &createdAt, &updatedAt,
 	); err != nil {
 		return Plan{}, err
 	}
+	if costCap.Valid {
+		capValue := costCap.Float64
+		p.CostCapUSD = &capValue
+	}
+	p.CodingCostUSD = codingCost
 	p.Status = PlanStatus(status)
 	if len(proposedBytes) > 0 {
 		if err := json.Unmarshal(proposedBytes, &p.ProposedThemes); err != nil {
@@ -250,6 +271,9 @@ func validateRecordPlanParams(p RecordPlanParams) (RecordPlanParams, []validated
 	}
 	if !ValidPlanStatus(p.Status) {
 		return p, nil, nil, fmt.Errorf("%w: invalid status %q", ErrInvalidPlan, p.Status)
+	}
+	if p.CostCapUSD != nil && (*p.CostCapUSD < 0 || math.IsNaN(*p.CostCapUSD) || math.IsInf(*p.CostCapUSD, 0)) {
+		return p, nil, nil, fmt.Errorf("%w: invalid cost_cap_usd %v", ErrInvalidPlan, *p.CostCapUSD)
 	}
 	if len(p.Items) == 0 && len(p.ProposedThemes) == 0 {
 		return p, nil, nil, fmt.Errorf("%w: plan must contain at least one item or proposed theme", ErrInvalidPlan)
@@ -549,21 +573,22 @@ func (s *Store) RecordPlan(ctx context.Context, p RecordPlanParams) (Plan, error
 		INSERT INTO plans (
 			id, tenant_id, goal_id, run_id, status,
 			input_ticket_digest, input_repo_ref, input_repo_sha,
-			proposed_themes_json, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11)
+			proposed_themes_json, cost_cap_usd, created_at, updated_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $12)
 		ON CONFLICT (run_id) DO UPDATE SET
 			status               = excluded.status,
 			input_ticket_digest  = excluded.input_ticket_digest,
 			input_repo_ref       = excluded.input_repo_ref,
 			input_repo_sha       = excluded.input_repo_sha,
 			proposed_themes_json = excluded.proposed_themes_json,
+			cost_cap_usd         = COALESCE(excluded.cost_cap_usd, plans.cost_cap_usd),
 			updated_at           = excluded.updated_at
 		WHERE plans.tenant_id = excluded.tenant_id
 		  AND plans.goal_id = excluded.goal_id
 		RETURNING `+planSelectColumns,
 		planID, p.TenantID, p.GoalID, p.RunID, string(p.Status),
 		p.InputTicketDigest, p.InputRepoRef, p.InputRepoSHA,
-		string(proposedBytes), now, now,
+		string(proposedBytes), p.CostCapUSD, now, now,
 	)
 	stored, err := scanPlan(planRow)
 	if err != nil {

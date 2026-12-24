@@ -177,6 +177,23 @@ export async function postDevelopmentPlan(
   });
 }
 
+// BOOP-573 (#1083): record one coding run's outcome against its plan
+// (accumulated coding cost, plus the opened pull request when there is
+// one) at POST /api/runs/{id}/coding-result.
+export async function postCodingResult(
+  result: import("./coding.ts").CodingResultPayload,
+  ctx: Ctx,
+  deps: DashboardDeps,
+): Promise<boolean> {
+  if (!ctx.dashboardUrl || !ctx.dashboardToken || !ctx.jobName) return false;
+  if (!result.plan_id || !result.plan_item_id) return false;
+  const url = runUrl(ctx, "coding-result");
+  const body = JSON.stringify(result);
+  return postWithRetry(url, body, ctx.dashboardToken, deps, "coding-result", {
+    requiresCommittedWrite: true,
+  });
+}
+
 export async function postTelemetry(
   telemetry: Telemetry | null,
   ctx: Ctx,

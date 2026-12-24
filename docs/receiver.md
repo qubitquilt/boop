@@ -1202,12 +1202,36 @@ not exist in the tenant):
 | `GET`  | `/api/runs/{id}/plan`                   | Retrieve the durable plan recorded for `run_id`                                         |
 | `GET`  | `/api/tenants/{id}/goals/{goalId}/plan` | Read the latest durable plan for a goal (`plan: null` when unplanned; `404` if missing) |
 
+## Coding runs and the per-plan cost cap (BOOP-573)
+
+Migration v80 seeds the `coding` runner profile with `contents: write`,
+`metadata: read`, `issues: write`, and `pull_requests: write` narrowed
+from the existing platform App ceiling exactly as `review-autofix`
+does (`repository_scope = "repo"`, `job_deadline_seconds = 1800` inside
+the 3300s installation-token cap, `resource_class = "standard"`, no
+`workflow:dispatch` scope). The trust envelope is recorded in
+[`2026-12-24-coding-trust-envelope.md`](./references/2026-12-24-coding-trust-envelope.md).
+
+`plans` gains `cost_cap_usd` (nullable; set at plan creation through
+`RecordPlanRequest.cost_cap_usd`, no global default amount exists) and
+`coding_cost_usd` (the accumulated coding cost, default `0`). A coding
+run records its outcome against its plan at
+`POST /api/runs/{id}/coding-result` (per-Job runner token, `coding`
+profile runs only): the run's cost is added to the plan's accumulated
+coding cost and, when the run opened a pull request, the plan item
+stores `pr_number`/`pr_url`, moves to `in_review`, and gains a
+`plan_item_has_pr` edge row. Dispatch of further `coding` work naming
+the plan (`payload.plan_id`) is refused with `403 cost_cap_exceeded`
+once the recorded cost reaches the plan's own cap; an unset cap is
+record-only and never refuses.
+
 ## Link graph (BOOP-561)
 
 Typed, tenant-scoped edges between tickets, pull requests, commits, and
-review runs live in `edges` (migration v76), with closed node types
-(`ticket`, `pr`, `commit`, `run`) and edge kinds (`pr_has_review`,
-`pr_has_commit`, `ticket_has_pr`, `run_evaluates_commit`). Inserts are
+review runs live in `edges` (migration v76; node and kind vocabularies
+widened by migration v80), with closed node types
+(`ticket`, `pr`, `commit`, `run`, `plan_item`) and edge kinds (`pr_has_review`,
+`pr_has_commit`, `ticket_has_pr`, `run_evaluates_commit`, `plan_item_has_pr`). Inserts are
 idempotent on `(tenant_id, from_type, from_ref, to_type, to_ref, kind)`
 and cascade on tenant deletion. Persisting a tenant-scoped PR review run
 records its `pr_has_review`, `pr_has_commit`, and `run_evaluates_commit`
@@ -1545,8 +1569,8 @@ carries:
   below the one-hour TTL `installationTokenTTLSecs`). A run killed
   by the deadline has already finished; a deadline beyond the token's
   life would be killed by an expired credential instead. No
-  per-Job refresh endpoint exists; long-running coding profiles must
-  revisit this before they ship. The per-Job HMAC token is minted
+  per-Job refresh endpoint exists; the `coding` profile's 1800s deadline
+  stays inside the cap by decision (BOOP-573). The per-Job HMAC token is minted
   with the same effective deadline plus the 5-minute drain grace.
 - **The one bounded retry on the mint:** a transient GitHub API
   failure is retried once (a short pause, no other side effects)

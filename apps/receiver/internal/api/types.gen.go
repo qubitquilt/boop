@@ -1255,6 +1255,20 @@ type CLICallbackResponse struct {
 // CLICallbackResponseRole defines model for CLICallbackResponse.Role.
 type CLICallbackResponseRole string
 
+// CodingResultRequest One coding run's outcome reported against its plan (BOOP-573,
+// #1083). The recorded cost is added to the plan's accumulated
+// coding cost; a positive pr_number also records the pull
+// request on the plan item and its plan_item_has_pr edge row.
+type CodingResultRequest struct {
+	CostUsd    *float32 `json:"cost_usd,omitempty"`
+	Owner      *string  `json:"owner,omitempty"`
+	PlanId     string   `json:"plan_id"`
+	PlanItemId string   `json:"plan_item_id"`
+	PrNumber   *int     `json:"pr_number,omitempty"`
+	PrUrl      *string  `json:"pr_url,omitempty"`
+	Repo       *string  `json:"repo,omitempty"`
+}
+
 // CreateGoalRequest defines model for CreateGoalRequest.
 type CreateGoalRequest struct {
 	Criteria     *[]GoalCriterionInput `json:"criteria,omitempty"`
@@ -1607,6 +1621,8 @@ type PersonaTierMin string
 // carrying confirmed theme groups, ordered items, frozen input
 // coordinates, and any unconfirmed theme proposals (BOOP-572).
 type Plan struct {
+	CodingCostUsd     *float32            `json:"coding_cost_usd,omitempty"`
+	CostCapUsd        *float32            `json:"cost_cap_usd,omitempty"`
 	CreatedAt         time.Time           `json:"created_at"`
 	GoalId            string              `json:"goal_id"`
 	Id                string              `json:"id"`
@@ -1736,6 +1752,7 @@ type RecordPlanItemInput struct {
 
 // RecordPlanRequest defines model for RecordPlanRequest.
 type RecordPlanRequest struct {
+	CostCapUsd        *float32               `json:"cost_cap_usd,omitempty"`
 	GoalId            string                 `json:"goal_id"`
 	InputRepoRef      *string                `json:"input_repo_ref,omitempty"`
 	InputRepoSha      *string                `json:"input_repo_sha,omitempty"`
@@ -3853,6 +3870,9 @@ type OnboardTenantRepoJSONRequestBody = OnboardTenantRepoRequest
 
 // PatchTierJSONRequestBody defines body for PatchTier for application/json ContentType.
 type PatchTierJSONRequestBody PatchTierJSONBody
+
+// RecordCodingResultJSONRequestBody defines body for RecordCodingResult for application/json ContentType.
+type RecordCodingResultJSONRequestBody = CodingResultRequest
 
 // DispatchRunWorkflowJSONRequestBody defines body for DispatchRunWorkflow for application/json ContentType.
 type DispatchRunWorkflowJSONRequestBody = WorkflowDispatchRequest

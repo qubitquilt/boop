@@ -96,6 +96,7 @@ import { buildRunStatsBody } from "./lib/run-stats.ts";
 import { runRetroMode } from "./lib/retro/run.ts";
 import { runTriageMode } from "./lib/triage.ts";
 import { runPlanningMode } from "./lib/planning.ts";
+import { runCodingMode } from "./lib/coding.ts";
 import {
   createArtifactsRuntime,
   postRunnerArtifactsIfAny,
@@ -359,6 +360,33 @@ async function runMode(env: NodeJS.ProcessEnv, overrides: RunOverrides): Promise
       fetchImpl: overrides.fetchImpl,
       log: planningLog.log,
       errlog: planningLog.errlog,
+    });
+    return {} as State;
+  }
+
+  // BOOP-573 (#1083): coding workflow mode. Selected when the Job runs
+  // under the `coding` profile or `coding` workflow name. Placed before
+  // PR review's loadConfig so plan-item-anchored coding Jobs do not
+  // require PR_NUMBER / PR_HEAD_SHA while leaving default PR review
+  // untouched.
+  if (
+    env.BOOP_PROFILE === "coding" ||
+    env.BOOP_RUNNER_PROFILE === "coding" ||
+    env.BOOP_WORKFLOW_NAME === "coding"
+  ) {
+    const codingLog = makeLogger(
+      {
+        prOwner: env.BOOP_REPO_OWNER || env.PR_OWNER || "",
+        prRepo: env.BOOP_REPO_NAME || env.PR_REPO || "",
+        prNumber: 0,
+        prHeadSha: env.BOOP_REPO_SHA || "",
+      },
+      overrides.logWriter,
+    );
+    await runCodingMode(env, {
+      fetchImpl: overrides.fetchImpl,
+      log: codingLog.log,
+      errlog: codingLog.errlog,
     });
     return {} as State;
   }

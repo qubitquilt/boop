@@ -21,14 +21,16 @@ import (
 
 // EdgeNodeType is the closed vocabulary for link graph node types.
 // Keep in sync with edges_from_type_check and edges_to_type_check in
-// migrateV76 (apps/receiver/internal/store/migrations.go).
+// migrateV76, widened by migrateV80
+// (apps/receiver/internal/store/migrations.go).
 type EdgeNodeType string
 
 const (
-	EdgeNodeTicket EdgeNodeType = "ticket"
-	EdgeNodePR     EdgeNodeType = "pr"
-	EdgeNodeCommit EdgeNodeType = "commit"
-	EdgeNodeRun    EdgeNodeType = "run"
+	EdgeNodeTicket   EdgeNodeType = "ticket"
+	EdgeNodePR       EdgeNodeType = "pr"
+	EdgeNodeCommit   EdgeNodeType = "commit"
+	EdgeNodeRun      EdgeNodeType = "run"
+	EdgeNodePlanItem EdgeNodeType = "plan_item"
 )
 
 // EdgeKind is the closed vocabulary for directed edge kinds in the link graph.
@@ -41,6 +43,7 @@ const (
 	EdgeKindPRHasCommit        EdgeKind = "pr_has_commit"
 	EdgeKindTicketHasPR        EdgeKind = "ticket_has_pr"
 	EdgeKindRunEvaluatesCommit EdgeKind = "run_evaluates_commit"
+	EdgeKindPlanItemHasPR      EdgeKind = "plan_item_has_pr"
 )
 
 // ErrInvalidEdge is returned when an edge fails input validation (empty tenant
@@ -54,7 +57,7 @@ const edgeSelectColumns = `id, tenant_id, from_type, from_ref, to_type, to_ref, 
 // ValidEdgeNodeType reports whether t is in the closed node type vocabulary.
 func ValidEdgeNodeType(t EdgeNodeType) bool {
 	switch t {
-	case EdgeNodeTicket, EdgeNodePR, EdgeNodeCommit, EdgeNodeRun:
+	case EdgeNodeTicket, EdgeNodePR, EdgeNodeCommit, EdgeNodeRun, EdgeNodePlanItem:
 		return true
 	}
 	return false
@@ -63,7 +66,7 @@ func ValidEdgeNodeType(t EdgeNodeType) bool {
 // ValidEdgeKind reports whether k is in the closed edge kind vocabulary.
 func ValidEdgeKind(k EdgeKind) bool {
 	switch k {
-	case EdgeKindPRHasReview, EdgeKindPRHasCommit, EdgeKindTicketHasPR, EdgeKindRunEvaluatesCommit:
+	case EdgeKindPRHasReview, EdgeKindPRHasCommit, EdgeKindTicketHasPR, EdgeKindRunEvaluatesCommit, EdgeKindPlanItemHasPR:
 		return true
 	}
 	return false

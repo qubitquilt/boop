@@ -18,8 +18,8 @@ func TestBOOP538_TheProfileSchemaCarriesTheTokenBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list profiles: %v", err)
 	}
-	if len(profiles) != 4 {
-		t.Fatalf("profiles = %d, want exactly 4: %+v", len(profiles), profiles)
+	if len(profiles) != 5 {
+		t.Fatalf("profiles = %d, want exactly 5: %+v", len(profiles), profiles)
 	}
 
 	byName := map[string]Profile{}
@@ -131,6 +131,39 @@ func TestBOOP538_TheProfileSchemaCarriesTheTokenBoundary(t *testing.T) {
 	}
 	if !planning.HasDispatchScope() {
 		t.Fatalf("planning profile expected workflow:dispatch scope, got enabled_tools=%v", planning.EnabledTools)
+	}
+
+	// BOOP-573 (#1083): the coding profile narrows from the existing
+	// App ceiling exactly as review-autofix does, on the standard
+	// class with a deadline inside the 3300s token TTL, and holds no
+	// dispatch scope.
+	coding, ok := byName[ProfileCoding]
+	if !ok {
+		t.Fatalf("no coding profile: %+v", profiles)
+	}
+	wantCoding := map[string]string{
+		"contents":       "write",
+		"metadata":       "read",
+		"issues":         "write",
+		"pull_requests":  "write",
+	}
+	if fmt.Sprint(coding.TokenPermissions) != fmt.Sprint(wantCoding) {
+		t.Fatalf("the coding permission set = %v, want exactly %v", coding.TokenPermissions, wantCoding)
+	}
+	if coding.RepositoryScope != "repo" {
+		t.Fatalf("the coding profile repository scope = %q, want repo", coding.RepositoryScope)
+	}
+	if coding.Engine != EngineOpencode {
+		t.Fatalf("coding engine = %q, want %q", coding.Engine, EngineOpencode)
+	}
+	if coding.JobDeadlineSeconds != 1800 || coding.JobDeadlineSeconds > 3300 {
+		t.Fatalf("coding job_deadline_seconds = %d, want 1800 (within the 3300s token TTL)", coding.JobDeadlineSeconds)
+	}
+	if coding.ResourceClass != ResourceClassStandard {
+		t.Fatalf("coding resource_class = %q, want %q", coding.ResourceClass, ResourceClassStandard)
+	}
+	if coding.HasDispatchScope() {
+		t.Fatalf("coding profile must not hold workflow:dispatch scope, got enabled_tools=%v", coding.EnabledTools)
 	}
 
 	got, err := s.GetProfile(ctx, ProfileReview)
