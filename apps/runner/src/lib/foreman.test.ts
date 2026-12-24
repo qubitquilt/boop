@@ -47,6 +47,7 @@ function baseInput(
 ): ForemanSliceInput {
   return {
     slice: "dispatch",
+    round: 1,
     plan_id: "plan-1",
     tenant_id: "acme",
     goal_id: "goal-1",
@@ -723,4 +724,47 @@ test("unknown slice kind fails loudly without dispatching (O2)", async () => {
   const sliceResults = callsTo(calls, "/foreman-slice-result");
   assert.equal(sliceResults.length, 1);
   assert.ok(sliceResults[0]!.body.includes('"outcome":"failed"'));
+});
+
+
+test("assess slice without a valid round fails loudly before side effects (O3)", async () => {
+  const { fetchImpl, calls } = makeFetch(receiverHandler());
+  const input = baseInput({
+    slice: "assess",
+    round: undefined,
+    plan_status: "in_flight",
+    items: [baseItem({ id: "item-1", state: "in_review", pr_number: 42 })],
+    assessments: [
+      {
+        item_id: "item-1",
+        pr_number: 42,
+        pr_url: "",
+        reviewed_head_sha: "bbbbbbb2222222222222222222222222222222",
+        verdict: metVerdict(),
+      },
+    ],
+    goal_criteria: [],
+  });
+  await assert.rejects(
+    runForemanWorkflow(input, CTX, makeDeps(fetchImpl)),
+    /valid round/,
+  );
+  assert.equal(callsTo(calls, "/merge").length, 0);
+  assert.equal(callsTo(calls, "/merge-record").length, 0);
+  assert.equal(
+    callsTo(calls, "/dispatch").filter((c) => c.method === "POST").length,
+    0,
+  );
+  const sliceResults = callsTo(calls, "/foreman-slice-result");
+  assert.equal(sliceResults.length, 1);
+  assert.ok(sliceResults[0]!.body.includes('"outcome":"failed"'));
+  // A malformed (non-integer) round is equally loud.
+  await assert.rejects(
+    runForemanWorkflow(
+      baseInput({ slice: "assess", round: 1.5 }),
+      CTX,
+      makeDeps(fetchImpl),
+    ),
+    /valid round/,
+  );
 });

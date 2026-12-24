@@ -394,19 +394,10 @@ export async function runForemanWorkflow(
     );
   }
 
-  const finish = async (
-    outcome: string,
-    stageId: ForemanStageId,
-    stageStatus: "passed" | "failed",
-    detail: string,
-  ): Promise<ForemanWorkflowResult> => {
-    stages.push({ id: stageId, status: stageStatus, deliverable: "slice-outcome", detail });
-    stages.push({
-      id: "report-outcome",
-      status: stageStatus,
-      deliverable: "slice-outcome",
-      detail: `${sliceKind} slice outcome=${outcome}`,
-    });
+  // O1 (round-2): the durable slice-result report is its own
+  // contract — the slice fails when the sink refuses it. The
+  // dashboard status post in finish() stays best-effort telemetry.
+  const reportSliceOutcome = async (outcome: string): Promise<void> => {
     // F1 (round-1): a lost slice-result report parks the durable
     // foreman workflow until its park segments exhaust. If the
     // durable sink refused the report after its retries, fail this
@@ -426,6 +417,21 @@ export async function runForemanWorkflow(
         `foreman slice-result report was not persisted (slice ${sliceKind}, outcome ${outcome})`,
       );
     }
+  };
+  const finish = async (
+    outcome: string,
+    stageId: ForemanStageId,
+    stageStatus: "passed" | "failed",
+    detail: string,
+  ): Promise<ForemanWorkflowResult> => {
+    stages.push({ id: stageId, status: stageStatus, deliverable: "slice-outcome", detail });
+    stages.push({
+      id: "report-outcome",
+      status: stageStatus,
+      deliverable: "slice-outcome",
+      detail: `${sliceKind} slice outcome=${outcome}`,
+    });
+    await reportSliceOutcome(outcome);
     if (ctx.dashboardUrl && ctx.dashboardToken && ctx.jobName) {
       await postDashboardStatus(
         stageStatus === "passed" ? "succeeded" : "failed",
@@ -502,6 +508,26 @@ export async function runForemanWorkflow(
   // Assess slice: retry coders that failed before opening a PR, then
   // judge each PR item: merge at both gates, or dispatch a fix coder
   // at the review feedback (decision 1's loop).
+  // O3 (round-2): assess slices key their retry/fix dispatches by
+  // round; a missing or malformed round would collapse that key
+  // variation to a single value and dedupe retries onto failed runs.
+  // Fail loud before any side effect (dispatch slices do not derive
+  // keys from round, so their handling is unchanged).
+  if (!Number.isInteger(input.round ?? 0) || (input.round ?? 0) < 1) {
+    errlog(
+      "foreman",
+      `assess slice requires a valid round, got ${JSON.stringify(input.round)}`,
+      { plan_id: input.plan_id },
+    );
+    await postForemanSliceResult(
+      { plan_id: input.plan_id, slice: sliceKind, outcome: "failed" },
+      ctx as Ctx,
+      effectiveDeps,
+    );
+    throw new Error(
+      `assess slice requires a valid round (got ${JSON.stringify(input.round)})`,
+    );
+  }
   // B1 (round-1): a goal criterion whose dimension the verdict does
   // not score can never pass — merging on it would violate decision
   // 4 and iterating would loop forever. Terminal blocked outcome,
