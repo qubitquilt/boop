@@ -355,14 +355,15 @@ func TestBOOP537_IssuesWebhookFailsClosedWhenEnabledRulePointsAtMissingProfile(t
 	seedBOOP526Tenant(t, st, "acme", 9913)
 
 	// Confirm the store refuses to save an enabled platform rule pointing
-	// at a profile that does not exist yet (e.g. coding-foreman, BOOP-574).
+	// at a profile that does not exist yet (learning, BOOP-575; coding
+	// and coding-foreman are seeded by migrations v80/v81, #1084).
 	if _, err := st.UpsertRoutingRule(ctx, store.RoutingRule{
 		TenantID:    "",
 		EventType:   eventIssues,
-		ProfileName: store.ProfileCodingForeman,
+		ProfileName: store.ProfileLearning,
 		Enabled:     true,
 	}); !errors.Is(err, store.ErrUnknownProfile) {
-		t.Fatalf("UpsertRoutingRule enabled issues->coding-foreman = %v, want ErrUnknownProfile", err)
+		t.Fatalf("UpsertRoutingRule enabled issues->learning = %v, want ErrUnknownProfile", err)
 	}
 	// Confirm a tenant cannot repoint issues to another profile.
 	if _, err := st.UpsertRoutingRule(ctx, store.RoutingRule{

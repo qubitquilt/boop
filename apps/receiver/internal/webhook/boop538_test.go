@@ -31,7 +31,8 @@ func TestBOOP538_TheReceiverResolvesTheProfileAndTheJobFollowsIt(t *testing.T) {
 	}
 
 	// An unknown profile is refused at resolution, not at Job create.
-	if _, err := h.resolveProfile(ctx, "coding-foreman"); !errors.Is(err, ErrUnknownProfile) {
+	// (learning: coding and coding-foreman are seeded since v80/v81.)
+	if _, err := h.resolveProfile(ctx, store.ProfileLearning); !errors.Is(err, ErrUnknownProfile) {
 		t.Fatalf("unknown profile = %v, want ErrUnknownProfile", err)
 	}
 
