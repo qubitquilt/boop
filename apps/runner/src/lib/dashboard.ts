@@ -194,6 +194,72 @@ export async function postCodingResult(
   });
 }
 
+// BOOP-574 (#1084): record one foreman merge attempt (the BOOP-556
+// receiver record) at POST /api/runs/{id}/merge-record.
+export async function postMergeRecord(
+  result: import("./foreman.ts").MergeRecordPayload,
+  ctx: Ctx,
+  deps: DashboardDeps,
+): Promise<boolean> {
+  if (!ctx.dashboardUrl || !ctx.dashboardToken || !ctx.jobName) return false;
+  if (!result.plan_id || !result.plan_item_id) return false;
+  const url = runUrl(ctx, "merge-record");
+  const body = JSON.stringify(result);
+  return postWithRetry(url, body, ctx.dashboardToken, deps, "merge-record", {
+    requiresCommittedWrite: true,
+  });
+}
+
+// BOOP-574 (#1084): report one foreman stage slice's outcome at
+// POST /api/runs/{id}/foreman-slice-result so the durable foreman
+// workflow advances.
+export async function postForemanSliceResult(
+  result: import("./foreman.ts").ForemanSliceResultPayload,
+  ctx: Ctx,
+  deps: DashboardDeps,
+): Promise<boolean> {
+  if (!ctx.dashboardUrl || !ctx.dashboardToken || !ctx.jobName) return false;
+  if (!result.plan_id || !result.slice || !result.outcome) return false;
+  const url = runUrl(ctx, "foreman-slice-result");
+  const body = JSON.stringify(result);
+  return postWithRetry(url, body, ctx.dashboardToken, deps, "foreman-slice-result", {
+    requiresCommittedWrite: true,
+  });
+}
+
+/**
+ * BOOP-574 (#1084): read back the plan this run persisted, returning
+ * its durable id ("" when unavailable). The planning runner carries
+ * the id into its downstream foreman dispatch payload so the foreman
+ * workflow keys on the plan directly.
+ */
+export async function fetchPostedPlanID(
+  ctx: Ctx,
+  deps: DashboardDeps,
+): Promise<string> {
+  if (!ctx.dashboardUrl || !ctx.dashboardToken || !ctx.jobName) return "";
+  const url = runUrl(ctx, "plan");
+  try {
+    const res = await deps.fetchImpl(url, {
+      method: "GET",
+      headers: {
+        Accept: "application/json",
+        "X-BOOP-Runner-Token": ctx.dashboardToken,
+      },
+    });
+    if (res.status !== 200) return "";
+    const parsed = JSON.parse(await res.text()) as {
+      id?: unknown;
+      plan?: { id?: unknown };
+    };
+    if (typeof parsed.id === "string" && parsed.id) return parsed.id;
+    if (typeof parsed.plan?.id === "string" && parsed.plan.id) return parsed.plan.id;
+    return "";
+  } catch {
+    return "";
+  }
+}
+
 export async function postTelemetry(
   telemetry: Telemetry | null,
   ctx: Ctx,

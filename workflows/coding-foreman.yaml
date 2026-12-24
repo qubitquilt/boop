@@ -1,0 +1,92 @@
+# The Coding Foreman workflow definition (BOOP-574, #1084).
+#
+# Groups an approved durable plan into themes, confirms it carries
+# enough context to act on, dispatches one coding runner per plan
+# item through the dispatch path, receives their completions through
+# the receiver-side foreman workflow, iterates on review feedback,
+# and merges pull requests that meet acceptance. The trust envelope
+# is recorded in
+# docs/references/2026-12-24-coding-foreman-trust-envelope.md.
+
+workflow: coding-foreman
+version: 1
+runner_profile: coding-foreman
+entry: confirm-context
+deadline: 30m
+
+goal:
+  deliverable: merged-plan
+  threshold: 0.8
+  criteria:
+    - dimension: context-readiness
+      primitive: noul
+      threshold: 0.8
+      question: Did the foreman confirm a tenant-approved plan whose every item names a confirmed theme, a branch, a scope, and a definition of done before dispatching anything?
+    - dimension: ticket-completion
+      primitive: noul
+      threshold: 0.8
+      question: Did every plan item produce a pull request that the review verdict and the goal thresholds both accepted?
+    - dimension: code-correctness
+      primitive: noul
+      threshold: 0.8
+      question: Did the foreman merge only pull requests whose reviewed head still matched the verdict, and halt rather than retry when branch protection refused a merge?
+
+checkpoints:
+  - confirmed-context
+  - coders-dispatched
+  - acceptance-assessed
+
+dispatch:
+  - workflow: coding
+    profile: coding
+
+stages:
+  - id: confirm-context
+    mode: mechanical
+    deliverable: confirmed-context
+    retry:
+      attempts: 1
+      backoff: none
+    rewind_to: confirmed-context
+    outcome:
+      - dimension: context-readiness
+        primitive: noul
+        question: Did confirm-context refuse to proceed unless the plan is tenant-approved and every item names a confirmed theme, a branch, a scope, and a definition of done?
+
+  - id: group-and-dispatch
+    mode: mechanical
+    deliverable: coders-dispatched
+    retry:
+      attempts: 2
+      backoff: exponential
+    rewind_to: confirmed-context
+    dispatch:
+      workflow: coding
+    outcome:
+      - dimension: ticket-completion
+        primitive: noul
+        question: Did group-and-dispatch dispatch exactly one coding runner per plan item through the dispatch path, grouped by theme?
+
+  - id: assess-acceptance
+    mode: mechanical
+    deliverable: acceptance-assessment
+    retry:
+      attempts: 1
+      backoff: none
+    rewind_to: coders-dispatched
+    outcome:
+      - dimension: code-correctness
+        primitive: noul
+        question: Did assess-acceptance require both a met review verdict and every goal criterion at threshold before any merge?
+
+  - id: merge-or-iterate
+    mode: mechanical
+    deliverable: merged-plan
+    retry:
+      attempts: 2
+      backoff: exponential
+    rewind_to: acceptance-assessed
+    outcome:
+      - dimension: ticket-completion
+        primitive: noul
+        question: Did merge-or-iterate merge only at acceptance, dispatch fix coders at review feedback otherwise, and halt with a named outcome when branch protection refused a merge?

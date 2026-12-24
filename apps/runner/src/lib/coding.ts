@@ -55,6 +55,9 @@ export type CodingPlanItemInput = {
   scope: string;
   definition_of_done: string;
   state?: string;
+  // feedback carries review findings on a foreman iteration round
+  // (BOOP-574, #1084): the coder addresses it on top of the scope.
+  feedback?: string;
 };
 
 export type CodingInput = {
@@ -274,7 +277,7 @@ export async function detectRepoTestCommand(
 }
 
 export function buildCodingPrompt(item: CodingPlanItemInput): string {
-  return [
+  const lines = [
     `Implement this plan item in the current repository checkout.`,
     ``,
     `Title: ${item.title}`,
@@ -284,9 +287,16 @@ export function buildCodingPrompt(item: CodingPlanItemInput): string {
     ``,
     `Definition of done:`,
     item.definition_of_done,
+  ];
+  const feedback = (item.feedback ?? "").trim();
+  if (feedback) {
+    lines.push(``, `Review feedback to address:`, feedback);
+  }
+  lines.push(
     ``,
     `Edit only the files the scope describes. Do not commit, push, or open pull requests; the ship stage does that after the test gate passes.`,
-  ].join("\n");
+  );
+  return lines.join("\n");
 }
 
 const CODING_SYSTEM = [
@@ -411,6 +421,38 @@ export async function defaultCreatePullRequest(
   }
   const base = (deps.githubBaseUrl || "https://api.github.com").replace(/\/+$/, "");
   const { owner, repo } = input;
+  // Iteration rounds (BOOP-574, #1084): the declared branch may
+  // already carry an open pull request from the first coding run.
+  // Reuse it instead of failing creation — the push that precedes
+  // this call has already updated the branch the PR reads.
+  const headBranch = input.planItem.branch.trim();
+  try {
+    const listUrl = `${base}/repos/${owner}/${repo}/pulls?state=open&head=${encodeURIComponent(`${owner}:${headBranch}`)}`;
+    const listRes = await deps.fetchImpl(listUrl, {
+      method: "GET",
+      headers: {
+        authorization: `Bearer ${token}`,
+        accept: "application/vnd.github+json",
+      },
+    });
+    if (listRes.status < 300) {
+      const listed = JSON.parse(await listRes.text()) as Array<{
+        number?: unknown;
+        html_url?: unknown;
+      }>;
+      const first = Array.isArray(listed) ? listed[0] : undefined;
+      if (
+        first &&
+        typeof first.number === "number" &&
+        typeof first.html_url === "string" &&
+        first.html_url
+      ) {
+        return { number: first.number, url: first.html_url };
+      }
+    }
+  } catch {
+    // Lookup is best-effort: fall through to creation below.
+  }
   const body = [
     `Opened by the BoopPr coding runner.`,
     ``,
@@ -708,6 +750,7 @@ export function loadCodingInputFromEnv(env: NodeJS.ProcessEnv): CodingInput {
       scope: item.scope || "",
       definition_of_done: item.definition_of_done || "",
       state: item.state,
+      feedback: (item.feedback || "").trim() || undefined,
     },
     owner: (env.BOOP_REPO_OWNER || env.PR_OWNER || "").trim(),
     repo: (env.BOOP_REPO_NAME || env.PR_REPO || "").trim(),

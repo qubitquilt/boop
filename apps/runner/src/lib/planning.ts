@@ -18,6 +18,7 @@
 import { createHash } from "node:crypto";
 
 import {
+  fetchPostedPlanID,
   postDevelopmentPlan,
   postStage,
   postStatus as postDashboardStatus,
@@ -612,6 +613,11 @@ export async function runPlanningWorkflow(
   let dispatch: WorkflowDispatchResult | null = null;
   const shouldDispatch = options.dispatchDownstream ?? input.dispatchDownstream ?? false;
   if (shouldDispatch && planPosted === true && plan.items.length > 0) {
+    // BOOP-574 (#1084): carry the persisted plan's durable id into
+    // the foreman dispatch so the receiver-side foreman workflow keys
+    // on the plan directly (it still derives from this run when the
+    // id is unavailable).
+    const postedPlanID = await fetchPostedPlanID(ctx as Ctx, deps);
     dispatch = await dispatchWorkflow(ctx, deps, {
       anchor_type: "ticket",
       anchor_ref: frozen.ticketId,
@@ -620,6 +626,7 @@ export async function runPlanningWorkflow(
       owner: input.ticket.owner || undefined,
       repo: input.ticket.repo || undefined,
       payload: {
+        ...(postedPlanID ? { plan_id: postedPlanID } : {}),
         goal_id: plan.goal_id,
         ticket_id: frozen.ticketId,
         input_ticket_digest: plan.input_ticket_digest,
