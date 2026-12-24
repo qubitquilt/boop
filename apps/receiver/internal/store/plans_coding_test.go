@@ -128,7 +128,8 @@ func TestBOOP573_RecordCodingOutcomeRecordsCostPRAndEdge(t *testing.T) {
 		t.Fatalf("unknown item err = %v, want ErrUnknownPlanItem", err)
 	}
 
-	// A negative cost is refused before anything is recorded.
+	// A negative cost is refused before anything is recorded, and the
+	// recorded cost is unchanged afterwards (#1083 review O1a).
 	if _, err := s.RecordCodingOutcome(ctx, CodingOutcomeParams{
 		TenantID: "acme",
 		PlanID:   recorded.ID,
@@ -136,5 +137,35 @@ func TestBOOP573_RecordCodingOutcomeRecordsCostPRAndEdge(t *testing.T) {
 		CostUSD:  -1,
 	}); !errors.Is(err, ErrInvalidPlan) {
 		t.Fatalf("negative cost err = %v, want ErrInvalidPlan", err)
+	}
+	recordedCost, _, found, err = s.PlanCostState(ctx, "acme", recorded.ID)
+	if err != nil || !found {
+		t.Fatalf("PlanCostState after refused outcome = (found=%v, err=%v)", found, err)
+	}
+	if recordedCost != 2.0 {
+		t.Fatalf("recorded cost after negative-cost refusal = %v, want unchanged 2.0", recordedCost)
+	}
+
+	// A duplicate successful outcome yields exactly one
+	// plan_item_has_pr edge row (#1083 review O1b). Cost is NOT
+	// asserted here: recording appends per report by design.
+	if _, err := s.RecordCodingOutcome(ctx, CodingOutcomeParams{
+		TenantID: "acme",
+		PlanID:   recorded.ID,
+		ItemID:   item.ID,
+		Owner:    "acme",
+		Repo:     "widget",
+		PRNumber: 42,
+		PRURL:    "https://github.com/acme/widget/pull/42",
+		CostUSD:  1.25,
+	}); err != nil {
+		t.Fatalf("duplicate RecordCodingOutcome: %v", err)
+	}
+	edges, err = s.ListEdgesFrom(ctx, "acme", EdgeNodePlanItem, item.ID, EdgeKindPlanItemHasPR)
+	if err != nil {
+		t.Fatalf("ListEdgesFrom after duplicate: %v", err)
+	}
+	if len(edges) != 1 {
+		t.Fatalf("plan_item_has_pr edges after duplicate = %d, want exactly 1: %+v", len(edges), edges)
 	}
 }

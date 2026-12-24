@@ -412,7 +412,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/WorkflowDispatchError" }
         "404":
-          description: Calling run not found.
+          description: Calling run not found, or a coding dispatch naming an unknown plan (`plan_not_found`).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/WorkflowDispatchError" }

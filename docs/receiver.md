@@ -1222,8 +1222,11 @@ coding cost and, when the run opened a pull request, the plan item
 stores `pr_number`/`pr_url`, moves to `in_review`, and gains a
 `plan_item_has_pr` edge row. Dispatch of further `coding` work naming
 the plan (`payload.plan_id`) is refused with `403 cost_cap_exceeded`
-once the recorded cost reaches the plan's own cap; an unset cap is
-record-only and never refuses.
+once the recorded cost reaches the plan's own cap, and refused with
+`404 plan_not_found` when the named plan does not exist for the
+tenant — an uncapped dispatch would spend against a plan that can
+never record the cost. An unset cap is record-only and never refuses,
+as is a dispatch that names no plan.
 
 ## Link graph (BOOP-561)
 

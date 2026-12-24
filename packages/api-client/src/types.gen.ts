@@ -5760,7 +5760,7 @@ export interface operations {
                     "application/json": components["schemas"]["WorkflowDispatchError"];
                 };
             };
-            /** @description Calling run not found. */
+            /** @description Calling run not found, or a coding dispatch naming an unknown plan (`plan_not_found`). */
             404: {
                 headers: {
                     [name: string]: unknown;

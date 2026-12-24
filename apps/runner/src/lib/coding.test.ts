@@ -266,6 +266,41 @@ test("detectRepoTestCommand prefers a Makefile test target, then npm, then go", 
   assert.equal(await detectRepoTestCommand("/r", fsWith({})), null);
 });
 
+test("detectRepoTestCommand precedence holds when several candidates are present (#1083 review F3)", async () => {
+  const fsWith = (files: Record<string, string>) => ({
+    readFile: async (path: string) => {
+      const hit = files[path];
+      if (hit === undefined) throw new Error("missing");
+      return hit;
+    },
+  });
+  const pkg = JSON.stringify({ scripts: { test: "vitest" } });
+  // All three present: the Makefile test target wins.
+  assert.equal(
+    await detectRepoTestCommand(
+      "/r",
+      fsWith({ "/r/Makefile": "test:\n\tmake unit\n", "/r/package.json": pkg, "/r/go.mod": "module x\n" }),
+    ),
+    "make test",
+  );
+  // Makefile without a test target + package.json + go.mod: npm wins.
+  assert.equal(
+    await detectRepoTestCommand(
+      "/r",
+      fsWith({ "/r/Makefile": "build:\n\ttrue\n", "/r/package.json": pkg, "/r/go.mod": "module x\n" }),
+    ),
+    "npm test",
+  );
+  // package.json without a test script + go.mod: go wins.
+  assert.equal(
+    await detectRepoTestCommand(
+      "/r",
+      fsWith({ "/r/package.json": JSON.stringify({ scripts: { build: "tsc" } }), "/r/go.mod": "module x\n" }),
+    ),
+    "go test ./...",
+  );
+});
+
 test("loadCodingInputFromEnv parses the plan item JSON, default branch, and protected branches", () => {
   const input = loadCodingInputFromEnv({
     BOOP_CODING_PLAN_ITEM_JSON: JSON.stringify(baseInput().planItem),

@@ -106,6 +106,14 @@ func TestBOOP573_CodingResultEndpointGuardsAndRecords(t *testing.T) {
 		t.Fatalf("missing plan_id status = %d, want 400 (body=%s)", rec.Code, rec.Body.String())
 	}
 
+	// Run not yet persisted -> 202: the runner's retry relies on this
+	// contract while its run row lands (same as POST /plan).
+	const unknownRunID = "boop-coding-acme-boop-0000000000"
+	rec = postCodingResultForTest(t, h, unknownRunID, attemptToken(t, unknownRunID), validBody)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("unknown run status = %d, want 202 (body=%s)", rec.Code, rec.Body.String())
+	}
+
 	// Unknown plan item -> 404.
 	rec = postCodingResultForTest(t, h, codingRunID, attemptToken(t, codingRunID), map[string]any{
 		"plan_id":      plan.ID,

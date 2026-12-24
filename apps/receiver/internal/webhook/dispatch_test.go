@@ -514,4 +514,19 @@ func TestBOOP573_DispatchWorkflow_CodingCostCap(t *testing.T) {
 	if len(disp.calls) != 2 {
 		t.Fatalf("uncapped dispatch enqueued %d calls total, want 2", len(disp.calls))
 	}
+
+	// Unknown plan named in the payload -> refused fail-closed (404),
+	// nothing enqueued: an uncapped dispatch would spend against a
+	// plan that can never record the cost (#1083 review F1).
+	rec = httptest.NewRecorder()
+	h.DispatchWorkflow(rec, newDispatchHTTPRequest(t, runID, tok, body("plan-ghost")))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown-plan status = %d, want 404 (body=%s)", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "plan_not_found") {
+		t.Fatalf("unknown-plan body = %s, want plan_not_found", rec.Body.String())
+	}
+	if len(disp.calls) != 2 {
+		t.Fatalf("unknown-plan dispatch enqueued %d calls total, want still 2", len(disp.calls))
+	}
 }
