@@ -1196,11 +1196,12 @@ profile; tenant goal plan reads require session auth and `member` role
 (`plan: null` when the goal has no plan yet, `404` when the goal does
 not exist in the tenant):
 
-| Method | Path                                    | Purpose                                                                                 |
-| ------ | --------------------------------------- | --------------------------------------------------------------------------------------- |
-| `POST` | `/api/runs/{id}/plan`                   | Record or idempotently update (`run_id`) a durable plan with confirmed theme groups     |
-| `GET`  | `/api/runs/{id}/plan`                   | Retrieve the durable plan recorded for `run_id`                                         |
-| `GET`  | `/api/tenants/{id}/goals/{goalId}/plan` | Read the latest durable plan for a goal (`plan: null` when unplanned; `404` if missing) |
+| Method | Path                                       | Purpose                                                                                                      |
+| ------ | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| `POST` | `/api/runs/{id}/plan`                      | Record or idempotently update (`run_id`) a durable plan with confirmed theme groups                          |
+| `GET`  | `/api/runs/{id}/plan`                      | Retrieve the durable plan recorded for `run_id`                                                              |
+| `GET`  | `/api/tenants/{id}/goals/{goalId}/plan`    | Read the latest durable plan for a goal (`plan: null` when unplanned; `404` if missing)                      |
+| `POST` | `/api/tenants/{id}/plans/{planId}/approve` | Record the tenant approval of a plan (`ready` -> `approved`, tenant admin; `409` when not awaiting approval) |
 
 ## Coding runs and the per-plan cost cap (BOOP-573)
 
@@ -1227,6 +1228,45 @@ once the recorded cost reaches the plan's own cap, and refused with
 tenant — an uncapped dispatch would spend against a plan that can
 never record the cost. An unset cap is record-only and never refuses,
 as is a dispatch that names no plan.
+
+## Coding foreman, approval, and merge records (BOOP-574)
+
+Migration v81 seeds the `coding-foreman` runner profile with `contents: write`
+and `pull_requests: write` narrowed from the existing platform App ceiling
+(`repository_scope = "repo"`, `job_deadline_seconds = 1800`, `resource_class =
+"standard"`), holding `workflow:dispatch` scope so the foreman can dispatch
+coding runners. The trust envelope is recorded in
+[`2026-12-24-coding-foreman-trust-envelope.md`](./references/2026-12-24-coding-foreman-trust-envelope.md).
+`plans` gains `approved_at`/`approved_by` and its status vocabulary widens
+additively with `approved` and `halted`; `merge_records` stores one durable
+row per merge attempt (the receiver half of BOOP-556).
+
+Approval is a tenant-admin transition
+(`POST /api/tenants/{id}/plans/{planId}/approve`, session + tenant-admin
+role): `ready` -> `approved` with the approving actor and time recorded,
+refused with `409` from any other state. Dispatch of `coding` work naming a
+plan is refused fail-closed unless the plan is approved or in flight —
+`403 plan_not_approved`, `403 plan_halted`, on top of the cost-cap and
+`plan_not_found` refusals above — so no approval means no coder dispatch.
+
+The durable foreman workflow (DBOS, one per plan) owns sequencing: it parks
+on the plan's signal topic until approval lands, submits foreman slice Jobs
+(whose inputs ride `BOOP_FOREMAN_SLICE_JSON`), and advances on signals fed
+by the coding-result, verdict, approval, slice-result, and merge-record
+writes. Signals are wake-ups only; the workflow re-reads the durable plan,
+verdicts, and merge records before acting. The dispatch workflow's executor
+is now wired in `main.go`: a `coding` dispatch loads the named plan item and
+stamps it into the coder Job as `BOOP_CODING_PLAN_ITEM_JSON` (with any
+foreman feedback), a `coding-foreman` dispatch enqueues the foreman
+workflow, and other facets keep the acceptance-only default.
+
+A foreman run reports each merge attempt at
+`POST /api/runs/{id}/merge-record` (per-Job runner token,
+`coding-foreman` profile runs only) and each slice outcome at
+`POST /api/runs/{id}/foreman-slice-result`. A `merged` record marks the item
+`done`; a `merge_refused_by_branch_protection` record halts the plan and
+blocks the item in the same transaction — the distinct outcome, never a
+generic failure.
 
 ## Link graph (BOOP-561)
 
