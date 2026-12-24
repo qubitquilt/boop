@@ -192,6 +192,25 @@ test("validatePlanItemsHaveConfirmedThemes refuses theme-less and unconfirmed it
   }
 });
 
+test("validatePlanItemsHaveConfirmedThemes slugifies generated branch segments at the edges", () => {
+  const base = { theme_id: CONFIRMED_AUTH.id, scope: "Scope", definition_of_done: "DoD" };
+  const items = validatePlanItemsHaveConfirmedThemes(
+    [
+      // All-punctuation segments collapse to "" and fall back to "work".
+      { ...base, ticket_id: "!!!", title: "---" },
+      // Leading/trailing punctuation becomes dashes, then is trimmed.
+      { ...base, ticket_id: "tkt-2", title: "-Hello_World-" },
+      // The 24-char slice lands on the separator: the trailing dash is trimmed.
+      { ...base, ticket_id: "tkt-3", title: `${"a".repeat(23)} b` },
+    ],
+    [CONFIRMED_AUTH],
+  );
+  assert.deepEqual(
+    items.map((i) => i.branch),
+    ["boop/plan-work-work", "boop/plan-tkt-2-hello-world", `boop/plan-tkt-3-${"a".repeat(23)}`],
+  );
+});
+
 test("runPlanningWorkflow posts durable plan and gates downstream dispatch on planPosted === true", async () => {
   const input: PlanningInput = {
     goalId: "goal-sso",
