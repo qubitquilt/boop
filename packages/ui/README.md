@@ -25,7 +25,13 @@ The registry components are stock shadcn, restyled only through the
 token layer. The domain primitives are BoopPr's own — the sortable
 table with its CSV export, the run, PR status, and runner profile
 badges (`ProfileBadge`, `data-testid="profile-badge"`), the stage
-timeline, the cost table — and they are built on the registry.
+timeline, the durable plan board (`PlanBoard`,
+`data-testid="plan-board"`, with `plan-board-status`,
+`plan-board-in-flight`, `plan-board-group`, `plan-board-row` carrying
+`data-boop-touch`, `plan-board-item-state`, `plan-board-item-ticket`,
+`plan-board-item-branch`, `plan-board-item-pr`, and
+`plan-board-proposed-themes`), the cost table — and they are built on
+the registry.
 
 **A domain primitive keeps its name, its props, and its `data-testid`
 across a restyle.** The e2e suite asserts on those ids as if they were
