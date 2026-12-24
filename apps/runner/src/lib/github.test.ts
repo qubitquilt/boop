@@ -626,7 +626,7 @@ test("dropUnreferencedPathLineRefs: strips a table cell's location without leavi
   assert.match(out, /\*\*Fix it\*\* \|/, "the finding survives without its location");
   // The strip's real residue is the backtick pair (`<br><sub>``</sub>`):
   // the bare form consumes the token, not the backticks around it.
-  // Assert the family, not the bare form —
+  // Assert the residue family, not just the empty sub —
   // an empty-sub check alone stays green on code without the fix.
   assert.ok(!/<br><sub>[`\s]*<\/sub>/.test(out), `empty location residue shipped: ${out}`);
 });
