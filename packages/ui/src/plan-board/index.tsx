@@ -39,9 +39,11 @@ export type PlanBoardPlan = components["schemas"]["Plan"];
 export const PLAN_STATUS_LABELS: Readonly<Record<PlanBoardStatus, string>> =
   Object.freeze({
     ready: "Ready",
+    approved: "Approved",
     in_flight: "In flight",
     completed: "Completed",
     superseded: "Superseded",
+    halted: "Halted",
   });
 
 export const PLAN_ITEM_STATE_LABELS: Readonly<Record<PlanBoardItemState, string>> =
@@ -166,6 +168,16 @@ const PLAN_STATUS_STYLES: Record<PlanBoardStatus, BadgeStyle> = {
     icon: MinusIcon,
     fg: "text-status-canceled-fg",
     border: "border-border",
+  },
+  approved: {
+    icon: CheckIcon,
+    fg: "text-status-succeeded-fg",
+    border: "border-tier-optional-border",
+  },
+  halted: {
+    icon: CircleIcon,
+    fg: "text-destructive",
+    border: "border-destructive/40",
   },
 };
 
