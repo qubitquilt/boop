@@ -278,7 +278,7 @@ func (e *foremanExec) launchSlice(ctx dbos.Context, kind string, assessments []w
 		if loadErr != nil {
 			return false, loadErr
 		}
-		slice := foremanSliceFromPlan(e.in, plan, kind, assessments, criteria, failedIDs)
+		slice := foremanSliceFromPlan(e.in, plan, kind, seq, assessments, criteria, failedIDs)
 		raw, marshalErr := json.Marshal(slice)
 		if marshalErr != nil {
 			return false, marshalErr
@@ -446,7 +446,7 @@ func (e *foremanExec) assembleAssessments(ctx dbos.Context, plan store.Plan) ([]
 	return bundle.Assessments, bundle.Criteria, bundle.Ready, nil
 }
 
-func foremanSliceFromPlan(in webhook.ForemanInput, plan store.Plan, kind string, assessments []webhook.ForemanSliceAssessment, criteria []webhook.ForemanSliceGoalCriterion, failedIDs []string) webhook.ForemanSlice {
+func foremanSliceFromPlan(in webhook.ForemanInput, plan store.Plan, kind string, round int, assessments []webhook.ForemanSliceAssessment, criteria []webhook.ForemanSliceGoalCriterion, failedIDs []string) webhook.ForemanSlice {
 	items := make([]webhook.ForemanSliceItem, 0, len(plan.Items))
 	for _, item := range plan.Items {
 		items = append(items, webhook.ForemanSliceItem{
@@ -468,6 +468,7 @@ func foremanSliceFromPlan(in webhook.ForemanInput, plan store.Plan, kind string,
 	}
 	return webhook.ForemanSlice{
 		Slice:         kind,
+		Round:         round,
 		PlanID:        plan.ID,
 		TenantID:      plan.TenantID,
 		GoalID:        plan.GoalID,

@@ -265,5 +265,9 @@ func (h *Handler) RecordForemanSliceResult(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	h.notifyForeman(planID, ForemanSignalSlice(outcome))
-	w.WriteHeader(http.StatusAccepted)
+	// 200, not 202: the report is committed once notified. The
+	// runner posts with requiresCommittedWrite semantics, under
+	// which a 202 means "run not yet persisted, retry" — the 202
+	// above for an unknown run keeps that retry meaning.
+	w.WriteHeader(http.StatusOK)
 }

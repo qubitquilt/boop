@@ -19,7 +19,6 @@ package webhook
 // action — the records are the truth, per the trust envelope.
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -163,7 +162,12 @@ type ForemanSliceAssessment struct {
 // and report back through the slice-result and merge-record
 // endpoints.
 type ForemanSlice struct {
-	Slice         string                      `json:"slice"`
+	Slice string `json:"slice"`
+	// Round is the workflow slice sequence for this plan (round-1
+	// F3/F4): retry/fix dispatches stamp it into idempotency keys so
+	// every round names a new coder run instead of deduplicating onto
+	// the failed one.
+	Round         int                         `json:"round"`
 	PlanID        string                      `json:"plan_id"`
 	TenantID      string                      `json:"tenant_id"`
 	GoalID        string                      `json:"goal_id"`
@@ -235,78 +239,4 @@ func (h *Handler) executeForemanDispatch(ctx context.Context, intent DispatchInt
 		return DispatchSubmission{}, fmt.Errorf("enqueue foreman workflow for plan %s: %w", planID, err)
 	}
 	return DispatchSubmission{RunID: intent.RunID()}, nil
-}
-
-func (h *Handler) executeCodingDispatch(ctx context.Context, intent DispatchIntent) (DispatchSubmission, error) {
-	planID, _ := intent.Payload["plan_id"].(string)
-	itemID, _ := intent.Payload["plan_item_id"].(string)
-	planID = strings.TrimSpace(planID)
-	itemID = strings.TrimSpace(itemID)
-	if planID == "" || itemID == "" {
-		return DispatchSubmission{}, fmt.Errorf("coding dispatch requires payload plan_id and plan_item_id")
-	}
-	if h.store == nil {
-		return DispatchSubmission{}, fmt.Errorf("data layer disabled: cannot load coding plan item")
-	}
-	plan, err := h.store.GetPlanByID(ctx, intent.TenantID, planID)
-	if err != nil {
-		return DispatchSubmission{}, fmt.Errorf("load coding plan %s: %w", planID, err)
-	}
-	var item *store.PlanItem
-	for i := range plan.Items {
-		if plan.Items[i].ID == itemID {
-			item = &plan.Items[i]
-			break
-		}
-	}
-	if item == nil {
-		return DispatchSubmission{}, fmt.Errorf("%w: %q in plan %q", store.ErrUnknownPlanItem, itemID, planID)
-	}
-	feedback, _ := intent.Payload["feedback"].(string)
-	itemJSON, err := codingPlanItemJSON(plan, *item, feedback)
-	if err != nil {
-		return DispatchSubmission{}, err
-	}
-	submission, err := h.SubmitIntent(ctx, ReviewIntent{
-		TenantID:           intent.TenantID,
-		Owner:              intent.Owner,
-		Repo:               intent.Repo,
-		Profile:            store.ProfileCoding,
-		AnchorType:         "ticket",
-		AnchorRef:          item.ID,
-		HeadSHA:            intent.HeadSHA,
-		BaseRef:            intent.BaseRef,
-		InstallationID:     intent.InstallationID,
-		CodingPlanItemJSON: itemJSON,
-	})
-	if err != nil {
-		return DispatchSubmission{}, fmt.Errorf("submit coding job for plan item %s: %w", item.ID, err)
-	}
-	return DispatchSubmission{RunID: submission.JobName}, nil
-}
-
-// codingPlanItemJSON renders the durable plan item in the shape the
-// coder's environment contract reads. feedback (review findings from
-// a foreman iteration round) rides along only when present.
-func codingPlanItemJSON(plan store.Plan, item store.PlanItem, feedback string) (string, error) {
-	doc := map[string]any{
-		"id":                 item.ID,
-		"plan_id":            plan.ID,
-		"title":              item.Title,
-		"branch":             item.Branch,
-		"scope":              item.Scope,
-		"definition_of_done": item.DefinitionOfDone,
-		"state":              string(item.State),
-	}
-	if strings.TrimSpace(item.TicketID) != "" {
-		doc["ticket_id"] = item.TicketID
-	}
-	if strings.TrimSpace(feedback) != "" {
-		doc["feedback"] = feedback
-	}
-	raw, err := json.Marshal(doc)
-	if err != nil {
-		return "", fmt.Errorf("marshal coding plan item %s: %w", item.ID, err)
-	}
-	return string(raw), nil
 }

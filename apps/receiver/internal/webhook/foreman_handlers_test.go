@@ -186,8 +186,8 @@ func TestBOOP574_SliceResultEndpointGuards(t *testing.T) {
 	rec := postForemanEndpoint(t, h, path, foremanRunIDForTest, tok, map[string]any{
 		"plan_id": plan.ID, "slice": "dispatch", "outcome": "dispatched",
 	}, h.RecordForemanSliceResult)
-	if rec.Code != http.StatusAccepted {
-		t.Fatalf("valid slice result status = %d, want 202 (body=%s)", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusOK {
+		t.Fatalf("valid slice result status = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
 	}
 	rec = postForemanEndpoint(t, h, path, foremanRunIDForTest, tok, map[string]any{
 		"plan_id": "no-such-plan", "slice": "dispatch", "outcome": "dispatched",

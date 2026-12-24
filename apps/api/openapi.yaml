@@ -425,7 +425,8 @@ paths:
           application/json:
             schema: { $ref: "#/components/schemas/ForemanSliceResultRequest" }
       responses:
-        "202": { description: Outcome recorded; the foreman workflow was signalled. }
+        "200": { description: Outcome recorded; the foreman workflow was signalled. }
+        "202": { description: Run not yet persisted; retry the report. }
         "400": { $ref: "#/components/responses/BadParam" }
         "401": { description: Invalid job token. }
         "403": { description: Run profile is not coding-foreman. }

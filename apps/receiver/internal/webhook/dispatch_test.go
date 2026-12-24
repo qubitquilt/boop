@@ -491,8 +491,8 @@ func TestBOOP573_DispatchWorkflow_CodingCostCap(t *testing.T) {
 			},
 		},
 		planCosts: map[string]fakePlanCost{
-			"plan-spent": {recorded: 2.0, capUSD: &capUSD},
-			"plan-open":  {recorded: 0.5, capUSD: &capUSD},
+			"plan-spent":    {recorded: 2.0, capUSD: &capUSD},
+			"plan-open":     {recorded: 0.5, capUSD: &capUSD},
 			"plan-uncapped": {recorded: 99.0},
 		},
 	}
@@ -622,5 +622,61 @@ func TestBOOP574_DispatchApprovalGate(t *testing.T) {
 		if len(disp.calls) != tc.calls {
 			t.Fatalf("%s: enqueued %d calls total, want %d", tc.planID, len(disp.calls), tc.calls)
 		}
+	}
+}
+
+// BOOP-574 (round-1 F3): a dispatch carrying a per-round idempotency
+// key names a new run (attempt derived deterministically from the
+// key), the same key converges on the same run, and the empty-key
+// legacy identity is unchanged.
+func TestBOOP574_DispatchIdempotencyKeyIdentity(t *testing.T) {
+	base := DispatchIntent{
+		TenantID:   "acme",
+		Owner:      "acme",
+		Repo:       "widgets",
+		AnchorType: "ticket",
+		AnchorRef:  "item-1",
+		Facet:      store.ProfileCoding,
+		Workflow:   store.ProfileCoding,
+		HeadSHA:    "aaaaaaa111111111111111111111111111111111",
+	}
+	if base.attempt() != 0 {
+		t.Fatalf("empty-key attempt = %d, want 0 (legacy identity)", base.attempt())
+	}
+	legacy := base.RunID()
+	wantLegacy := store.BuildJobName(store.JobIdentity{
+		TenantID: "acme", Facet: store.ProfileCoding, Owner: "acme", Repo: "widgets",
+		AnchorType: "ticket", AnchorRef: "item-1", SHA: base.HeadSHA, Attempt: 0,
+	})
+	if legacy != wantLegacy {
+		t.Fatalf("empty-key RunID = %q, want legacy %q", legacy, wantLegacy)
+	}
+
+	retry1 := base
+	retry1.IdempotencyKey = "retry/plan-1/item-1/aaaaaaa111111111111111111111111111111111/2"
+	retry2 := base
+	retry2.IdempotencyKey = "retry/plan-1/item-1/aaaaaaa111111111111111111111111111111111/3"
+	if retry1.attempt() == 0 || retry2.attempt() == 0 {
+		t.Fatalf("keyed attempts = %d/%d, want non-zero", retry1.attempt(), retry2.attempt())
+	}
+	if retry1.RunID() == legacy || retry2.RunID() == legacy {
+		t.Fatalf("keyed RunID collided with the legacy run: %q %q", retry1.RunID(), retry2.RunID())
+	}
+	if retry1.RunID() == retry2.RunID() {
+		t.Fatalf("distinct retry keys produced the same run %q", retry1.RunID())
+	}
+	again := retry1
+	if again.RunID() != retry1.RunID() {
+		t.Fatalf("same key RunID = %q, want deterministic %q", again.RunID(), retry1.RunID())
+	}
+	// The executor's Job identity must match the endpoint's RunID:
+	// attempt-derived JobName equals RunID for the same intent.
+	executorIntent := ReviewIntent{
+		TenantID: base.TenantID, Owner: base.Owner, Repo: base.Repo,
+		Profile: base.Facet, AnchorType: base.AnchorType, AnchorRef: base.AnchorRef,
+		HeadSHA: base.HeadSHA, Attempt: retry1.attempt(),
+	}
+	if executorIntent.JobName() != retry1.RunID() {
+		t.Fatalf("executor job name = %q, want dispatch run id %q", executorIntent.JobName(), retry1.RunID())
 	}
 }

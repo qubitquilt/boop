@@ -5933,6 +5933,13 @@ export interface operations {
         };
         responses: {
             /** @description Outcome recorded; the foreman workflow was signalled. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Run not yet persisted; retry the report. */
             202: {
                 headers: {
                     [name: string]: unknown;

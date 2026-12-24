@@ -26,6 +26,7 @@ package webhook
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -81,6 +82,23 @@ type DispatchIntent struct {
 // RunID returns the deterministic run id for this dispatch intent,
 // built with the same BOOP-522 / BOOP-559 JobIdentity contract the rest
 // of the platform uses.
+// attempt derives the run attempt number from the idempotency key
+// (BOOP-574, #1084 F3): a dispatch that carries a per-round
+// idempotency key must name a NEW run, never the failed run it
+// retries, or the submit path deduplicates it away and no coder ever
+// runs. The derivation is deterministic — the same key yields the
+// same attempt (and therefore the same run id, so a retried dispatch
+// request still converges) — and never 0, so keyed dispatches never
+// enter the attempt-0 rerun-counting path. An empty key keeps the
+// historical attempt 0.
+func (d DispatchIntent) attempt() int {
+	if strings.TrimSpace(d.IdempotencyKey) == "" {
+		return 0
+	}
+	sum := sha256.Sum256([]byte(d.IdempotencyKey))
+	return 1 + int(binary.BigEndian.Uint32(sum[:4])%2_000_000_000)
+}
+
 func (d DispatchIntent) RunID() string {
 	return store.BuildJobName(store.JobIdentity{
 		TenantID:   d.TenantID,
@@ -90,7 +108,7 @@ func (d DispatchIntent) RunID() string {
 		AnchorType: d.AnchorType,
 		AnchorRef:  d.AnchorRef,
 		SHA:        d.HeadSHA,
-		Attempt:    0,
+		Attempt:    d.attempt(),
 	})
 }
 
@@ -459,18 +477,18 @@ func (h *Handler) DispatchWorkflow(w http.ResponseWriter, r *http.Request) {
 				h.logger.Warn("workflow dispatch denied: plan coding cost cap reached",
 					"run", id, "tenant", callerRun.TenantID, "plan", planID, "recorded_cost_usd", recorded, "cost_cap_usd", *capUSD)
 				h.recordWorkflowDispatchAudit(ctx, ds, "workflow.dispatch.denied", id, id, map[string]any{
-					"caller_run_id":      id,
-					"tenant_id":          callerRun.TenantID,
-					"anchor_type":        intent.AnchorType,
-					"anchor_ref":         intent.AnchorRef,
-					"facet":              intent.Facet,
-					"workflow":           intent.Workflow,
-					"plan_id":            strings.TrimSpace(planID),
-					"recorded_cost_usd":  recorded,
-					"cost_cap_usd":       *capUSD,
-					"status_code":        http.StatusForbidden,
-					"code":               "cost_cap_exceeded",
-					"error":              "plan coding cost cap reached",
+					"caller_run_id":     id,
+					"tenant_id":         callerRun.TenantID,
+					"anchor_type":       intent.AnchorType,
+					"anchor_ref":        intent.AnchorRef,
+					"facet":             intent.Facet,
+					"workflow":          intent.Workflow,
+					"plan_id":           strings.TrimSpace(planID),
+					"recorded_cost_usd": recorded,
+					"cost_cap_usd":      *capUSD,
+					"status_code":       http.StatusForbidden,
+					"code":              "cost_cap_exceeded",
+					"error":             "plan coding cost cap reached",
 				})
 				writeDispatchError(w, http.StatusForbidden, "cost_cap_exceeded", "payload.plan_id", "plan coding cost cap reached")
 				return
