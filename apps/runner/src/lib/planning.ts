@@ -22,6 +22,7 @@ import {
   postStage,
   postStatus as postDashboardStatus,
 } from "./dashboard.ts";
+import { compareCodeUnit, stripLeadingChars, stripTrailingChars } from "./strings.ts";
 import { extractReferencedPaths } from "./triage.ts";
 import { dispatchWorkflow, type WorkflowDispatchResult } from "./workflow_dispatch.ts";
 import type { Ctx, Deps, FetchLike } from "../types.ts";
@@ -208,11 +209,11 @@ function tokenize(text: string): Set<string> {
 }
 
 function slugifyBranchSegment(text: string, maxLen = 36): string {
-  const slug = text
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-  return (slug || "work").slice(0, maxLen).replace(/-+$/, "") || "work";
+  const slug = stripTrailingChars(
+    stripLeadingChars(text.toLowerCase().replace(/[^a-z0-9]+/g, "-"), "-"),
+    "-",
+  );
+  return stripTrailingChars((slug || "work").slice(0, maxLen), "-") || "work";
 }
 
 /**
@@ -237,7 +238,9 @@ export function freezePlanningInputs(input: PlanningInput): FrozenPlanningInputs
 
   const repoRef = (input.repoRef || "").trim();
   const repoSha = (input.repoSha || "").trim();
-  const sortedFiles = [...new Set((input.repoFiles ?? []).map((f) => f.trim()).filter(Boolean))].sort();
+  const sortedFiles = [...new Set((input.repoFiles ?? []).map((f) => f.trim()).filter(Boolean))].sort(
+    compareCodeUnit,
+  );
   const repoContextDigest = sha256Hex(
     JSON.stringify({
       ref: repoRef,
@@ -700,7 +703,7 @@ export async function runPlanningMode(
 ): Promise<PlanningWorkflowResult> {
   const input = loadPlanningInputFromEnv(env);
   const ctx = {
-    dashboardUrl: (env.BOOP_DASHBOARD_URL || "").replace(/\/+$/, ""),
+    dashboardUrl: stripTrailingChars(env.BOOP_DASHBOARD_URL || "", "/"),
     dashboardToken: env.BOOP_DASHBOARD_TOKEN || "",
     jobName: env.BOOP_JOB_NAME || "",
   };
