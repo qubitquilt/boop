@@ -6,7 +6,7 @@ metadata:
 data:
   LOG_LEVEL: "info"
   PORT: "8080"
-  JOB_IMAGE: "ghcr.io/qubitquilt/boop-runner@sha256:c881f32563b9375ef894de3814ae68ebbdc3aba63d1a4a0c24f6c78e4097677e"
+  JOB_IMAGE: "ghcr.io/qubitquilt/boop-runner@sha256:83e1082450effd2835112dc65d88b6d126fa7345ff7a3a94cc01c6b6d016b1fe"
   TARGET_NAMESPACE: "dev-tools"
   # StorageClass for the per-tenant-repo onboarding PVCs. Those claims
   # request ReadWriteMany, so the class has to be able to bind an RWX
