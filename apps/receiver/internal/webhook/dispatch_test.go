@@ -21,8 +21,13 @@ type fakeDispatchStore struct {
 	profiles  map[string]store.Profile
 	audits    []store.AuditEvent
 	planCosts map[string]fakePlanCost
-	runErr    error
-	profErr   error
+	// planStatuses maps plan_id to lifecycle status for the dispatch
+	// approval tests (BOOP-574, #1084). A plan present only in
+	// planCosts reports approved, so the BOOP-573 cost-cap fixtures
+	// keep their meaning.
+	planStatuses map[string]string
+	runErr       error
+	profErr      error
 }
 
 func (f *fakeDispatchStore) GetRun(_ context.Context, id string) (store.Run, error) {
@@ -64,6 +69,23 @@ func (f *fakeDispatchStore) PlanCostState(_ context.Context, _ string, planID st
 		return 0, nil, false, nil
 	}
 	return entry.recorded, entry.capUSD, true, nil
+}
+
+// PlanApprovalState backs the BOOP-574 approval gate: an explicit
+// planStatuses entry wins; a plan known to the cost-cap fixture
+// reports approved.
+func (f *fakeDispatchStore) PlanApprovalState(_ context.Context, _ string, planID string) (string, bool, error) {
+	if f.planStatuses != nil {
+		if status, ok := f.planStatuses[planID]; ok {
+			return status, true, nil
+		}
+	}
+	if f.planCosts != nil {
+		if _, ok := f.planCosts[planID]; ok {
+			return string(store.PlanStatusApproved), true, nil
+		}
+	}
+	return "", false, nil
 }
 
 type fakePlanCost struct {
@@ -528,5 +550,77 @@ func TestBOOP573_DispatchWorkflow_CodingCostCap(t *testing.T) {
 	}
 	if len(disp.calls) != 2 {
 		t.Fatalf("unknown-plan dispatch enqueued %d calls total, want still 2", len(disp.calls))
+	}
+}
+
+// BOOP-574 (#1084): the approval gate refuses coder dispatch against
+// a plan the tenant has not approved (ready) or that has halted,
+// fail-closed and without enqueueing; approved and in-flight plans
+// dispatch.
+func TestBOOP574_DispatchApprovalGate(t *testing.T) {
+	runID := "boop-coding-foreman-acme-widgets-0000000574"
+	ds := &fakeDispatchStore{
+		runs: map[string]store.Run{
+			runID: {
+				ID:             runID,
+				TenantID:       "acme",
+				InstallationID: 77,
+				Owner:          "acme",
+				Repo:           "widgets",
+				CommitSHA:      "deadbeef1234567890",
+				BaseRef:        "main",
+				Facet:          store.ProfileCodingForeman,
+				WorkflowID:     "dispatch:parent-wf",
+			},
+		},
+		profiles: map[string]store.Profile{
+			store.ProfileCodingForeman: {
+				Name:            store.ProfileCodingForeman,
+				RepositoryScope: "repo",
+				EnabledTools:    []string{store.ToolWorkflowDispatch},
+			},
+		},
+		planCosts: map[string]fakePlanCost{
+			"plan-ready":    {recorded: 0},
+			"plan-halted":   {recorded: 0},
+			"plan-approved": {recorded: 0},
+			"plan-flying":   {recorded: 0},
+		},
+		planStatuses: map[string]string{
+			"plan-ready":    string(store.PlanStatusReady),
+			"plan-halted":   string(store.PlanStatusHalted),
+			"plan-approved": string(store.PlanStatusApproved),
+			"plan-flying":   string(store.PlanStatusInFlight),
+		},
+	}
+	disp := &recordingWorkflowDispatcher{}
+	h, secret := newDispatchTestHandler(t, ds, disp)
+	tok := mintValidToken(t, secret, runID)
+	body := func(planID string) string {
+		return `{"anchor_type":"ticket","anchor_ref":"BOOP-574","facet":"coding","payload":{"plan_id":"` + planID + `","plan_item_id":"item-1"}}`
+	}
+	cases := []struct {
+		planID string
+		status int
+		code   string
+		calls  int
+	}{
+		{"plan-ready", http.StatusForbidden, "plan_not_approved", 0},
+		{"plan-halted", http.StatusForbidden, "plan_halted", 0},
+		{"plan-approved", http.StatusAccepted, "", 1},
+		{"plan-flying", http.StatusAccepted, "", 2},
+	}
+	for _, tc := range cases {
+		rec := httptest.NewRecorder()
+		h.DispatchWorkflow(rec, newDispatchHTTPRequest(t, runID, tok, body(tc.planID)))
+		if rec.Code != tc.status {
+			t.Fatalf("%s status = %d, want %d (body=%s)", tc.planID, rec.Code, tc.status, rec.Body.String())
+		}
+		if tc.code != "" && !strings.Contains(rec.Body.String(), tc.code) {
+			t.Fatalf("%s body = %s, want %s", tc.planID, rec.Body.String(), tc.code)
+		}
+		if len(disp.calls) != tc.calls {
+			t.Fatalf("%s: enqueued %d calls total, want %d", tc.planID, len(disp.calls), tc.calls)
+		}
 	}
 }

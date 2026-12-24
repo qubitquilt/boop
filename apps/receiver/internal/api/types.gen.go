@@ -130,6 +130,12 @@ const (
 	MemberRoleRequestRoleMember MemberRoleRequestRole = "member"
 )
 
+// Defines values for MergeRecordOutcome.
+const (
+	MergeRecordOutcomeMergeRefusedByBranchProtection MergeRecordOutcome = "merge_refused_by_branch_protection"
+	MergeRecordOutcomeMerged                         MergeRecordOutcome = "merged"
+)
+
 // Defines values for OnboardTenantRepoResponseOnboardingState.
 const (
 	OnboardTenantRepoResponseOnboardingStateFailed       OnboardTenantRepoResponseOnboardingState = "failed"
@@ -158,7 +164,9 @@ const (
 
 // Defines values for PlanStatus.
 const (
+	PlanStatusApproved   PlanStatus = "approved"
 	PlanStatusCompleted  PlanStatus = "completed"
+	PlanStatusHalted     PlanStatus = "halted"
 	PlanStatusInFlight   PlanStatus = "in_flight"
 	PlanStatusReady      PlanStatus = "ready"
 	PlanStatusSuperseded PlanStatus = "superseded"
@@ -181,6 +189,12 @@ const (
 const (
 	Classification ProviderSlot = "classification"
 	Review         ProviderSlot = "review"
+)
+
+// Defines values for RecordMergeRequestOutcome.
+const (
+	RecordMergeRequestOutcomeMergeRefusedByBranchProtection RecordMergeRequestOutcome = "merge_refused_by_branch_protection"
+	RecordMergeRequestOutcomeMerged                         RecordMergeRequestOutcome = "merged"
 )
 
 // Defines values for RecordVerdictRequestOutcome.
@@ -1376,6 +1390,14 @@ type FixPromptSummary struct {
 	Verdict *string `json:"verdict,omitempty"`
 }
 
+// ForemanSliceResultRequest One coding-foreman stage slice's reported outcome (BOOP-574,
+// #1084), consumed by the durable foreman workflow.
+type ForemanSliceResultRequest struct {
+	Outcome string `json:"outcome"`
+	PlanId  string `json:"plan_id"`
+	Slice   string `json:"slice"`
+}
+
 // Goal A tenant-authored goal with optional initiative, why statement,
 // deadline, tenant-controlled state, and zero or more acceptance
 // criteria (BOOP-551).
@@ -1518,6 +1540,30 @@ type MemberRoleRequest struct {
 // MemberRoleRequestRole defines model for MemberRoleRequest.Role.
 type MemberRoleRequestRole string
 
+// MergeRecord One durable coding-foreman merge attempt, the receiver half of
+// BOOP-556 (BOOP-574, #1084).
+type MergeRecord struct {
+	CreatedAt         time.Time          `json:"created_at"`
+	ForemanRunId      *string            `json:"foreman_run_id,omitempty"`
+	GoalId            *string            `json:"goal_id,omitempty"`
+	GoalThresholdsMet *bool              `json:"goal_thresholds_met,omitempty"`
+	HeadSha           string             `json:"head_sha"`
+	Id                string             `json:"id"`
+	MergeCommitSha    *string            `json:"merge_commit_sha,omitempty"`
+	Outcome           MergeRecordOutcome `json:"outcome"`
+	Owner             string             `json:"owner"`
+	PlanId            string             `json:"plan_id"`
+	PlanItemId        string             `json:"plan_item_id"`
+	PrNumber          int                `json:"pr_number"`
+	PrUrl             *string            `json:"pr_url,omitempty"`
+	Repo              string             `json:"repo"`
+	TenantId          string             `json:"tenant_id"`
+	VerdictOutcome    *string            `json:"verdict_outcome,omitempty"`
+}
+
+// MergeRecordOutcome defines model for MergeRecord.Outcome.
+type MergeRecordOutcome string
+
 // ModelTestRequest defines model for ModelTestRequest.
 type ModelTestRequest struct {
 	// Model The OpenRouter model id (for example anthropic/claude-3.5-sonnet).
@@ -1621,6 +1667,8 @@ type PersonaTierMin string
 // carrying confirmed theme groups, ordered items, frozen input
 // coordinates, and any unconfirmed theme proposals (BOOP-572).
 type Plan struct {
+	ApprovedAt        *time.Time          `json:"approved_at"`
+	ApprovedBy        *string             `json:"approved_by,omitempty"`
 	CodingCostUsd     *float32            `json:"coding_cost_usd,omitempty"`
 	CostCapUsd        *float32            `json:"cost_cap_usd,omitempty"`
 	CreatedAt         time.Time           `json:"created_at"`
@@ -1633,7 +1681,7 @@ type Plan struct {
 	ProposedThemes    []PlanProposedTheme `json:"proposed_themes"`
 	RunId             string              `json:"run_id"`
 
-	// Status Closed lifecycle state for a durable development plan (BOOP-572).
+	// Status Closed lifecycle state for a durable development plan (BOOP-572; approved and halted added by BOOP-574,
 	Status      PlanStatus       `json:"status"`
 	ThemeGroups []PlanThemeGroup `json:"theme_groups"`
 	UpdatedAt   time.Time        `json:"updated_at"`
@@ -1679,7 +1727,7 @@ type PlanProposedTheme struct {
 	Title       string  `json:"title"`
 }
 
-// PlanStatus Closed lifecycle state for a durable development plan (BOOP-572).
+// PlanStatus Closed lifecycle state for a durable development plan (BOOP-572; approved and halted added by BOOP-574,
 type PlanStatus string
 
 // PlanThemeGroup Plan items grouped under one confirmed tenant theme (BOOP-572).
@@ -1734,6 +1782,26 @@ type ProviderProtocol string
 // ProviderSlot defines model for ProviderSlot.
 type ProviderSlot string
 
+// RecordMergeRequest One merge attempt reported by a coding-foreman run (BOOP-574,
+// #1084). `merged` requires `merge_commit_sha`.
+type RecordMergeRequest struct {
+	GoalId            *string                   `json:"goal_id,omitempty"`
+	GoalThresholdsMet *bool                     `json:"goal_thresholds_met,omitempty"`
+	HeadSha           string                    `json:"head_sha"`
+	MergeCommitSha    *string                   `json:"merge_commit_sha,omitempty"`
+	Outcome           RecordMergeRequestOutcome `json:"outcome"`
+	Owner             string                    `json:"owner"`
+	PlanId            string                    `json:"plan_id"`
+	PlanItemId        string                    `json:"plan_item_id"`
+	PrNumber          int                       `json:"pr_number"`
+	PrUrl             *string                   `json:"pr_url,omitempty"`
+	Repo              string                    `json:"repo"`
+	VerdictOutcome    *string                   `json:"verdict_outcome,omitempty"`
+}
+
+// RecordMergeRequestOutcome defines model for RecordMergeRequest.Outcome.
+type RecordMergeRequestOutcome string
+
 // RecordPlanItemInput defines model for RecordPlanItemInput.
 type RecordPlanItemInput struct {
 	Branch           *string `json:"branch,omitempty"`
@@ -1760,7 +1828,7 @@ type RecordPlanRequest struct {
 	Items             *[]RecordPlanItemInput `json:"items,omitempty"`
 	ProposedThemes    *[]PlanProposedTheme   `json:"proposed_themes,omitempty"`
 
-	// Status Closed lifecycle state for a durable development plan (BOOP-572).
+	// Status Closed lifecycle state for a durable development plan (BOOP-572; approved and halted added by BOOP-574,
 	Status *PlanStatus `json:"status,omitempty"`
 }
 
@@ -3883,8 +3951,14 @@ type AppendRunEventsJSONRequestBody = RunEventsRequest
 // RecordRunnerFindingsJSONRequestBody defines body for RecordRunnerFindings for application/json ContentType.
 type RecordRunnerFindingsJSONRequestBody RecordRunnerFindingsJSONBody
 
+// RecordForemanSliceResultJSONRequestBody defines body for RecordForemanSliceResult for application/json ContentType.
+type RecordForemanSliceResultJSONRequestBody = ForemanSliceResultRequest
+
 // RecordRunManifestJSONRequestBody defines body for RecordRunManifest for application/json ContentType.
 type RecordRunManifestJSONRequestBody = RunManifestRecord
+
+// RecordMergeRecordJSONRequestBody defines body for RecordMergeRecord for application/json ContentType.
+type RecordMergeRecordJSONRequestBody = RecordMergeRequest
 
 // RecordRunModelCallJSONRequestBody defines body for RecordRunModelCall for application/json ContentType.
 type RecordRunModelCallJSONRequestBody = RunModelCallRecord

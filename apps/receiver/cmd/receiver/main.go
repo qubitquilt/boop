@@ -797,6 +797,10 @@ func main() {
 	// BOOP-572 (#1082): latest durable development plan for a goal.
 	mux.HandleFunc("GET /api/tenants/{id}/goals/{goalId}/plan", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantGoalPlanGet))))
+	// BOOP-574 (#1084): tenant approval of a grouped plan, the gate
+	// before any coder dispatch (trust envelope decision 3).
+	mux.HandleFunc("POST /api/tenants/{id}/plans/{planId}/approve", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleAdmin, h.TenantPlanApprove))))
 	// BOOP-41: repos + members management. Tenant-admin
 	// only; repos reuse the onboarding core, members guard
 	// the last admin in the store (409 on the block).
@@ -1049,6 +1053,10 @@ func main() {
 	// BOOP-572 (#1082): durable development plan keyed by run_id.
 	mux.HandleFunc("POST /api/runs/{id}/plan", h.RecordPlan)
 	mux.HandleFunc("POST /api/runs/{id}/coding-result", h.RecordCodingResult)
+	// BOOP-574 (#1084): foreman merge records (BOOP-556 receiver half)
+	// and stage-slice results feeding the durable foreman workflow.
+	mux.HandleFunc("POST /api/runs/{id}/merge-record", h.RecordMergeRecord)
+	mux.HandleFunc("POST /api/runs/{id}/foreman-slice-result", h.RecordForemanSliceResult)
 	mux.HandleFunc("GET /api/runs/{id}/plan", enforceJSONAccept(h.GetPlan))
 	mux.HandleFunc("POST /api/runs/{id}/heartbeat", h.RecordHeartbeat)
 	// Per-lens telemetry (Phase 4's "lens is the row grain"
@@ -1398,7 +1406,11 @@ func main() {
 // the health handler); the wiring between them is what this
 // exercises.
 func attachOrchestrator(ctx context.Context, h *webhook.Handler, logger *slog.Logger) (*workflow.Orchestrator, error) {
-	opts := append(workflow.ReviewOptions(h, h.Store()), workflow.DispatchOptions(nil)...)
+	// BOOP-574 (#1084): the handler is the dispatch executor (coder
+	// Job env filling + foreman handoff) and the foreman workflow's
+	// slice submitter, replacing the acceptance-only nil executor.
+	opts := append(workflow.ReviewOptions(h, h.Store()), workflow.DispatchOptions(h)...)
+	opts = append(opts, workflow.ForemanOptions(h, h.Store())...)
 	orchestrator, err := workflow.New(ctx, workflow.FromEnv(
 		os.Getenv(workflow.EnvSystemDatabaseURL),
 		os.Getenv(workflow.EnvApplicationName),

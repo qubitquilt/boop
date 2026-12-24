@@ -219,6 +219,56 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/runs/{id}/merge-record": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record one coding-foreman merge attempt against its plan.
+         * @description Authenticated with the per-Job runner token (`X-BOOP-Runner-Token`) and
+         *     restricted to runs executing under the `coding-foreman` profile.
+         *     Records the receiver half of BOOP-556 (BOOP-574, #1084): a merged
+         *     attempt marks the plan item done; a
+         *     `merge_refused_by_branch_protection` attempt halts the plan and
+         *     blocks the item (trust envelope decision 2).
+         */
+        post: operations["recordMergeRecord"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runs/{id}/foreman-slice-result": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report one coding-foreman stage slice's outcome to the durable foreman workflow.
+         * @description Authenticated with the per-Job runner token (`X-BOOP-Runner-Token`) and
+         *     restricted to runs executing under the `coding-foreman` profile
+         *     (BOOP-574, #1084). The report wakes the plan's foreman workflow with
+         *     the outcome (`dispatched`, `merged`, `iterating`, `no_context`,
+         *     `halted`, `blocked:<code>`, or `failed`); the workflow re-reads the
+         *     durable plan before acting.
+         */
+        post: operations["recordForemanSliceResult"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/runs/{id}/dispatch": {
         parameters: {
             query?: never;
@@ -235,7 +285,11 @@ export interface paths {
          *     the calling run's profile (`profiles.enabled_tools`). Idempotent on
          *     deterministic workflow identity: retrying the same dispatch request
          *     returns the same `workflow_id` and `run_id` with `202 Accepted`
-         *     without starting a duplicate workflow.
+         *     without starting a duplicate workflow. A coding dispatch naming a
+         *     plan (`payload.plan_id`) additionally fails closed unless the plan
+         *     exists (`plan_not_found`), is tenant-approved and not halted
+         *     (`plan_not_approved`, `plan_halted`), and is under its coding cost
+         *     cap (`cost_cap_exceeded`).
          */
         post: operations["dispatchRunWorkflow"];
         delete?: never;
@@ -1133,6 +1187,29 @@ export interface paths {
         get: operations["getTenantGoalPlan"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tenants/{id}/plans/{planId}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve a grouped development plan (BOOP-574; tenant admin). Records
+         *     the approving actor and time on the plan (`ready` -> `approved`) and
+         *     wakes the plan's foreman workflow. No coder dispatch happens before
+         *     this transition; a plan that is not awaiting approval is refused
+         *     with 409.
+         */
+        post: operations["approveTenantPlan"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4602,10 +4679,10 @@ export interface components {
             goals: components["schemas"]["Goal"][];
         };
         /**
-         * @description Closed lifecycle state for a durable development plan (BOOP-572).
+         * @description Closed lifecycle state for a durable development plan (BOOP-572; approved and halted added by BOOP-574,
          * @enum {string}
          */
-        PlanStatus: "ready" | "in_flight" | "completed" | "superseded";
+        PlanStatus: "ready" | "approved" | "in_flight" | "completed" | "superseded" | "halted";
         /**
          * @description Closed lifecycle state for one plan item (BOOP-572).
          * @enum {string}
@@ -4669,6 +4746,9 @@ export interface components {
             cost_cap_usd?: number;
             coding_cost_usd?: number;
             /** Format: date-time */
+            approved_at?: string | null;
+            approved_by?: string;
+            /** Format: date-time */
             created_at: string;
             /** Format: date-time */
             updated_at: string;
@@ -4709,6 +4789,58 @@ export interface components {
             pr_number?: number;
             pr_url?: string;
             cost_usd?: number;
+        };
+        /**
+         * @description One durable coding-foreman merge attempt, the receiver half of
+         *     BOOP-556 (BOOP-574, #1084).
+         */
+        MergeRecord: {
+            id: string;
+            tenant_id: string;
+            plan_id: string;
+            plan_item_id: string;
+            foreman_run_id?: string;
+            goal_id?: string;
+            owner: string;
+            repo: string;
+            pr_number: number;
+            pr_url?: string;
+            head_sha: string;
+            merge_commit_sha?: string;
+            verdict_outcome?: string;
+            goal_thresholds_met?: boolean;
+            /** @enum {string} */
+            outcome: "merged" | "merge_refused_by_branch_protection";
+            /** Format: date-time */
+            created_at: string;
+        };
+        /**
+         * @description One merge attempt reported by a coding-foreman run (BOOP-574,
+         *     #1084). `merged` requires `merge_commit_sha`.
+         */
+        RecordMergeRequest: {
+            plan_id: string;
+            plan_item_id: string;
+            goal_id?: string;
+            owner: string;
+            repo: string;
+            pr_number: number;
+            pr_url?: string;
+            head_sha: string;
+            merge_commit_sha?: string;
+            verdict_outcome?: string;
+            goal_thresholds_met?: boolean;
+            /** @enum {string} */
+            outcome: "merged" | "merge_refused_by_branch_protection";
+        };
+        /**
+         * @description One coding-foreman stage slice's reported outcome (BOOP-574,
+         *     #1084), consumed by the durable foreman workflow.
+         */
+        ForemanSliceResultRequest: {
+            plan_id: string;
+            slice: string;
+            outcome: string;
         };
         /**
          * @description Latest durable development plan for a goal. `plan` is `null` when the
@@ -5680,6 +5812,149 @@ export interface operations {
                 content?: never;
             };
             /** @description Plan or plan item not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Request body exceeds 64 KiB. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Store error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Data layer disabled. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    recordMergeRecord: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecordMergeRequest"];
+            };
+        };
+        responses: {
+            /** @description The recorded merge attempt. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MergeRecord"];
+                };
+            };
+            /** @description Run not yet persisted. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadParam"];
+            /** @description Invalid job token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Run profile is not coding-foreman. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Plan or plan item not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Request body exceeds 64 KiB. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Store error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Data layer disabled. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    recordForemanSliceResult: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ForemanSliceResultRequest"];
+            };
+        };
+        responses: {
+            /** @description Outcome recorded; the foreman workflow was signalled. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadParam"];
+            /** @description Invalid job token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Run profile is not coding-foreman. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Plan not found. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -7495,6 +7770,41 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    approveTenantPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+                planId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The approved durable development plan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantGoalPlanResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description Plan is not awaiting approval. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             503: components["responses"]["DataLayerDisabled"];
         };
     };

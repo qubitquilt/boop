@@ -2534,6 +2534,8 @@ type templateVars struct {
 	StackPlanJSON          string // #1364: capped BOOP_STACK_PLAN_JSON stamp; empty for default-branch / non-stack PRs
 	StackVectorJSON        string // #1367: canonical BOOP_STACK_VECTOR_JSON stamp; empty for non-stacked PRs
 	StackAncestorDeltaJSON string // #1367: moved ancestor before->after delta JSON; empty unless ancestor-triggered
+	CodingPlanItemJSON     string // BOOP-574: durable plan item JSON for coding runs; empty otherwise
+	ForemanSliceJSON       string // BOOP-574: foreman stage-slice inputs JSON; empty otherwise
 	Image                  string
 	StatusCommentID   string // GitHub comment id for live status updates (empty if none)
 	ReactionCommentID string // GitHub comment id that received the trigger reaction (empty if none)

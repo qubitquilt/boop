@@ -118,5 +118,14 @@ func (h *Handler) RecordCodingResult(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// BOOP-574 (#1084): wake the plan's foreman workflow. A reported
+	// pull request is the coder's completion; a cost-only report is
+	// the failed test gate. The signal is a hint — the workflow
+	// re-reads the plan row before acting.
+	if body.PRNumber > 0 {
+		h.notifyForeman(stored.ID, ForemanSignalCoderDone(strings.TrimSpace(body.PlanItemID)))
+	} else {
+		h.notifyForeman(stored.ID, ForemanSignalCoderFailed(strings.TrimSpace(body.PlanItemID)))
+	}
 	writeJSON(w, http.StatusOK, planOpenAPI(stored))
 }

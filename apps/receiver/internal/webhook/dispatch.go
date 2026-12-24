@@ -123,6 +123,22 @@ func (d DispatchIntent) WorkflowID() string {
 	return "dispatch:" + runID + ":" + hex.EncodeToString(sum[:])[:12]
 }
 
+// DispatchSubmission is the checkpointed output of a dispatch
+// workflow's step 1: the downstream run the step stood up (or named,
+// for the acceptance-only default).
+type DispatchSubmission struct {
+	RunID string `json:"run_id"`
+}
+
+// DispatchExecutor runs step 1 of a dispatched workflow: launching the
+// downstream Job or handing off to a specialized runner (BOOP-574
+// wires coding and coding-foreman here). The workflow package's
+// DispatchRunner consumes it; a nil executor keeps the acceptance-only
+// default.
+type DispatchExecutor interface {
+	ExecuteDispatch(ctx context.Context, intent DispatchIntent) (DispatchSubmission, error)
+}
+
 // WorkflowDispatcher enqueues a resolved DispatchIntent on the durable
 // orchestrator's dispatch queue (BOOP-570).
 //
@@ -150,6 +166,9 @@ type dispatchStore interface {
 	// PlanCostState backs the dispatch-time coding cost-cap check
 	// (BOOP-573, #1083): recorded coding cost and cap for a plan.
 	PlanCostState(ctx context.Context, tenantID, planID string) (recorded float64, capUSD *float64, found bool, err error)
+	// PlanApprovalState backs the dispatch-time approval check
+	// (BOOP-574, #1084): the plan's lifecycle status for this tenant.
+	PlanApprovalState(ctx context.Context, tenantID, planID string) (status string, found bool, err error)
 }
 
 func (h *Handler) dispatchStore() dispatchStore {
@@ -384,6 +403,56 @@ func (h *Handler) DispatchWorkflow(w http.ResponseWriter, r *http.Request) {
 					"error":         "plan not found",
 				})
 				writeDispatchError(w, http.StatusNotFound, "plan_not_found", "payload.plan_id", "plan not found")
+				return
+			}
+			// BOOP-574 (#1084): the tenant approval gate. A coding
+			// dispatch against a plan proceeds only once the tenant
+			// has approved the grouped plan (trust envelope
+			// decision 3); a halted plan (decision 2) never dispatches
+			// again. Both refusals are fail-closed and audited like
+			// the cost-cap refusal below.
+			planStatus, _, approvalErr := ds.PlanApprovalState(ctx, intent.TenantID, strings.TrimSpace(planID))
+			if approvalErr != nil {
+				h.logger.Warn("workflow dispatch: plan approval lookup failed", "run", id, "tenant", callerRun.TenantID, "plan", planID, "err", approvalErr)
+				writeDispatchError(w, http.StatusInternalServerError, "store_error", "", "failed to load plan approval state")
+				return
+			}
+			if planStatus == string(store.PlanStatusHalted) {
+				h.logger.Warn("workflow dispatch denied: plan is halted",
+					"run", id, "tenant", callerRun.TenantID, "plan", planID)
+				h.recordWorkflowDispatchAudit(ctx, ds, "workflow.dispatch.denied", id, id, map[string]any{
+					"caller_run_id": id,
+					"tenant_id":     callerRun.TenantID,
+					"anchor_type":   intent.AnchorType,
+					"anchor_ref":    intent.AnchorRef,
+					"facet":         intent.Facet,
+					"workflow":      intent.Workflow,
+					"plan_id":       strings.TrimSpace(planID),
+					"plan_status":   planStatus,
+					"status_code":   http.StatusForbidden,
+					"code":          "plan_halted",
+					"error":         "plan is halted",
+				})
+				writeDispatchError(w, http.StatusForbidden, "plan_halted", "payload.plan_id", "plan is halted")
+				return
+			}
+			if planStatus != string(store.PlanStatusApproved) && planStatus != string(store.PlanStatusInFlight) {
+				h.logger.Warn("workflow dispatch denied: plan is not approved",
+					"run", id, "tenant", callerRun.TenantID, "plan", planID, "plan_status", planStatus)
+				h.recordWorkflowDispatchAudit(ctx, ds, "workflow.dispatch.denied", id, id, map[string]any{
+					"caller_run_id": id,
+					"tenant_id":     callerRun.TenantID,
+					"anchor_type":   intent.AnchorType,
+					"anchor_ref":    intent.AnchorRef,
+					"facet":         intent.Facet,
+					"workflow":      intent.Workflow,
+					"plan_id":       strings.TrimSpace(planID),
+					"plan_status":   planStatus,
+					"status_code":   http.StatusForbidden,
+					"code":          "plan_not_approved",
+					"error":         "plan is not approved",
+				})
+				writeDispatchError(w, http.StatusForbidden, "plan_not_approved", "payload.plan_id", "plan is not approved")
 				return
 			}
 			if capUSD != nil && recorded >= *capUSD {
