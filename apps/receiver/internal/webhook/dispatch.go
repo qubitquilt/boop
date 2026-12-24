@@ -147,6 +147,9 @@ type dispatchStore interface {
 	GetRun(ctx context.Context, id string) (store.Run, error)
 	GetProfile(ctx context.Context, name string) (store.Profile, error)
 	RecordAuditEvent(ctx context.Context, ev store.AuditEvent) (store.AuditEvent, error)
+	// PlanCostState backs the dispatch-time coding cost-cap check
+	// (BOOP-573, #1083): recorded coding cost and cap for a plan.
+	PlanCostState(ctx context.Context, tenantID, planID string) (recorded float64, capUSD *float64, found bool, err error)
 }
 
 func (h *Handler) dispatchStore() dispatchStore {
@@ -217,6 +220,17 @@ func (h *Handler) recordWorkflowDispatchAudit(ctx context.Context, ds dispatchSt
 // An authenticated runner holding workflow:dispatch scope on its
 // profile asks the receiver to durably start a downstream workflow.
 // Returns 202 Accepted with deterministic workflow_id and run_id.
+// isCodingDispatch reports whether a dispatch intent targets the
+// coding profile (BOOP-573, #1083). Both names are matched
+// deliberately: buildDispatchIntent defaults the workflow name to the
+// facet when the caller omits it, so the two usually coincide — but a
+// caller may name the workflow explicitly while sending a different
+// (or no) facet, and either spelling must land under the coding
+// cost cap.
+func isCodingDispatch(intent DispatchIntent) bool {
+	return intent.Facet == store.ProfileCoding || intent.Workflow == store.ProfileCoding
+}
+
 func (h *Handler) DispatchWorkflow(w http.ResponseWriter, r *http.Request) {
 	ds := h.dispatchStore()
 	if ds == nil {
@@ -337,6 +351,62 @@ func (h *Handler) DispatchWorkflow(w http.ResponseWriter, r *http.Request) {
 		})
 		writeDispatchError(w, status, code, field, validationMsg)
 		return
+	}
+
+	// BOOP-573 (#1083): dispatch-time coding cost cap. A coding
+	// dispatch whose payload names a plan is refused once the plan's
+	// recorded coding cost reaches the plan's own cap, and refused
+	// outright when the named plan does not exist for this tenant:
+	// dispatching uncapped would spend against a plan that can never
+	// record the cost. An unset cap (or no plan_id in the payload) is
+	// record-only and never refuses.
+	if isCodingDispatch(intent) {
+		if planID, ok := intent.Payload["plan_id"].(string); ok && strings.TrimSpace(planID) != "" {
+			recorded, capUSD, found, costErr := ds.PlanCostState(ctx, intent.TenantID, strings.TrimSpace(planID))
+			if costErr != nil {
+				h.logger.Warn("workflow dispatch: plan cost lookup failed", "run", id, "tenant", callerRun.TenantID, "plan", planID, "err", costErr)
+				writeDispatchError(w, http.StatusInternalServerError, "store_error", "", "failed to load plan cost state")
+				return
+			}
+			if !found {
+				h.logger.Warn("workflow dispatch denied: coding dispatch names an unknown plan",
+					"run", id, "tenant", callerRun.TenantID, "plan", planID)
+				h.recordWorkflowDispatchAudit(ctx, ds, "workflow.dispatch.denied", id, id, map[string]any{
+					"caller_run_id": id,
+					"tenant_id":     callerRun.TenantID,
+					"anchor_type":   intent.AnchorType,
+					"anchor_ref":    intent.AnchorRef,
+					"facet":         intent.Facet,
+					"workflow":      intent.Workflow,
+					"plan_id":       strings.TrimSpace(planID),
+					"status_code":   http.StatusNotFound,
+					"code":          "plan_not_found",
+					"error":         "plan not found",
+				})
+				writeDispatchError(w, http.StatusNotFound, "plan_not_found", "payload.plan_id", "plan not found")
+				return
+			}
+			if capUSD != nil && recorded >= *capUSD {
+				h.logger.Warn("workflow dispatch denied: plan coding cost cap reached",
+					"run", id, "tenant", callerRun.TenantID, "plan", planID, "recorded_cost_usd", recorded, "cost_cap_usd", *capUSD)
+				h.recordWorkflowDispatchAudit(ctx, ds, "workflow.dispatch.denied", id, id, map[string]any{
+					"caller_run_id":      id,
+					"tenant_id":          callerRun.TenantID,
+					"anchor_type":        intent.AnchorType,
+					"anchor_ref":         intent.AnchorRef,
+					"facet":              intent.Facet,
+					"workflow":           intent.Workflow,
+					"plan_id":            strings.TrimSpace(planID),
+					"recorded_cost_usd":  recorded,
+					"cost_cap_usd":       *capUSD,
+					"status_code":        http.StatusForbidden,
+					"code":               "cost_cap_exceeded",
+					"error":              "plan coding cost cap reached",
+				})
+				writeDispatchError(w, http.StatusForbidden, "cost_cap_exceeded", "payload.plan_id", "plan coding cost cap reached")
+				return
+			}
+		}
 	}
 
 	if h.workflowDispatcher == nil {

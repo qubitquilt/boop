@@ -56,6 +56,7 @@ type recordPlanRequest struct {
 	InputRepoSHA      string                        `json:"input_repo_sha,omitempty"`
 	Items             []recordPlanItemJSON          `json:"items,omitempty"`
 	ProposedThemes    []recordPlanProposedThemeJSON `json:"proposed_themes,omitempty"`
+	CostCapUSD        *float64                      `json:"cost_cap_usd,omitempty"`
 }
 
 func planItemOpenAPI(item store.PlanItem) openapi.PlanItem {
@@ -110,7 +111,7 @@ func planOpenAPI(p store.Plan) openapi.Plan {
 		}
 		proposed = append(proposed, entry)
 	}
-	return openapi.Plan{
+	out := openapi.Plan{
 		Id:                p.ID,
 		GoalId:            p.GoalID,
 		RunId:             p.RunID,
@@ -124,6 +125,13 @@ func planOpenAPI(p store.Plan) openapi.Plan {
 		CreatedAt:         p.CreatedAt,
 		UpdatedAt:         p.UpdatedAt,
 	}
+	if p.CostCapUSD != nil {
+		capFloat := float32(*p.CostCapUSD)
+		out.CostCapUsd = &capFloat
+	}
+	codingCost := float32(p.CodingCostUSD)
+	out.CodingCostUsd = &codingCost
+	return out
 }
 
 // validatePlanInput validates a runner's POST /api/runs/{id}/plan payload at
@@ -140,6 +148,9 @@ func validatePlanInput(tenantID, runID string, req recordPlanRequest) (params st
 	}
 	if !store.ValidPlanStatus(status) {
 		return store.RecordPlanParams{}, "status", "must be one of ready, in_flight, completed, superseded"
+	}
+	if req.CostCapUSD != nil && *req.CostCapUSD < 0 {
+		return store.RecordPlanParams{}, "cost_cap_usd", "must be non-negative"
 	}
 	if len(req.Items) == 0 && len(req.ProposedThemes) == 0 {
 		return store.RecordPlanParams{}, "items", "plan must include at least one item or proposed theme"
@@ -214,6 +225,7 @@ func validatePlanInput(tenantID, runID string, req recordPlanRequest) (params st
 		InputRepoSHA:      strings.TrimSpace(req.InputRepoSHA),
 		Items:             items,
 		ProposedThemes:    proposed,
+		CostCapUSD:        req.CostCapUSD,
 	}, "", ""
 }
 

@@ -2859,6 +2859,39 @@ runner executes the four stages declared in `workflows/planning.yaml`
    through `POST /api/runs/{id}/dispatch` only when persistence
    succeeded and confirmed items exist.
 
+### The coding workflow (`workflows/coding.yaml`, BOOP-573)
+
+When invoked under the `coding` profile (`BOOP_PROFILE=coding`,
+`BOOP_RUNNER_PROFILE=coding`, or `BOOP_WORKFLOW_NAME=coding`), the
+runner executes the four stages declared in `workflows/coding.yaml`
+(`apps/runner/src/lib/coding.ts`), taking one plan item from
+`BOOP_CODING_PLAN_ITEM_JSON`. The trust envelope is recorded in
+[`2026-12-24-coding-trust-envelope.md`](./references/2026-12-24-coding-trust-envelope.md).
+
+1. `freeze-plan-item` — validates the plan item and the branch policy:
+   the declared branch must be a safe branch name and must not be the
+   repository default branch (`BOOP_DEFAULT_BRANCH`, defaulting to
+   `PR_BASE_REF` or `main`) or a protected branch
+   (`BOOP_PROTECTED_BRANCHES`). A refusal stops the run before the
+   writer spends anything.
+2. `write-change` — one tool-enabled model call (the fixer tool
+   surface) writes the change the item's scope and definition of done
+   describe; its recorded cost accumulates into the run's cost.
+3. `run-tests` — the hard gate: the repository's own test command
+   (`BOOP_CODING_TEST_COMMAND`, else detected: a Makefile `test`
+   target, else an npm `test` script, else `go test ./...`) runs on
+   the written tree. A failure — or no detectable test command —
+   ships nothing.
+4. `ship-pr` — commits the tree and pushes exactly
+   `HEAD:refs/heads/<declared branch>` (the `fixPushRefspec` guard),
+   opens the pull request against the default branch with the
+   narrowed coding token, and records the outcome (cost plus PR
+   coordinates) against the plan at
+   `POST /api/runs/{id}/coding-result` via `postCodingResult`. The
+   receiver stores the PR on the plan item, moves it to `in_review`,
+   and writes its `plan_item_has_pr` edge row; failed gates record
+   cost only.
+
 ## Prompt construction (`buildBoopPrompt`)
 
 The runner uses the 35-sub-stage pipeline listed under

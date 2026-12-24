@@ -1048,6 +1048,7 @@ func main() {
 	mux.HandleFunc("GET /api/runs/{id}/triage-verdict", enforceJSONAccept(h.GetTriageVerdict))
 	// BOOP-572 (#1082): durable development plan keyed by run_id.
 	mux.HandleFunc("POST /api/runs/{id}/plan", h.RecordPlan)
+	mux.HandleFunc("POST /api/runs/{id}/coding-result", h.RecordCodingResult)
 	mux.HandleFunc("GET /api/runs/{id}/plan", enforceJSONAccept(h.GetPlan))
 	mux.HandleFunc("POST /api/runs/{id}/heartbeat", h.RecordHeartbeat)
 	// Per-lens telemetry (Phase 4's "lens is the row grain"

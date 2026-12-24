@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 79
+const currentSchemaVersion = 80
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -1444,6 +1444,16 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 79: %w", err)
 		}
 		v = 79
+	}
+	// BOOP-573 (#1083): seed the coding runner profile, add the per-plan
+	// coding cost cap and accumulated coding cost to plans, and extend the
+	// edges vocabularies with the plan_item node type and the
+	// plan_item_has_pr kind.
+	if v < 80 {
+		if err := applyBlock(ctx, db, 80, "migrateV80", migrateV80); err != nil {
+			return fmt.Errorf("migration 80: %w", err)
+		}
+		v = 80
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -4631,5 +4641,45 @@ func migrateV79(ctx context.Context, tx *sql.Tx) error {
 	)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_plan_items_plan_pos ON plan_items(plan_id, position ASC, id ASC)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_plan_items_tenant_ticket ON plan_items(tenant_id, ticket_id)`)
+	return m.migrationError()
+}
+
+// migrateV80 (BOOP-573, #1083) seeds the coding runner profile, adds the
+// per-plan coding cost columns, and extends the edges vocabularies.
+//
+// The coding profile (trust envelope recorded 2026-12-24 in
+// docs/references/2026-12-24-coding-trust-envelope.md) narrows from the
+// existing platform App ceiling exactly as review-autofix does:
+// contents/metadata/issues/pull_requests, write where the coder must
+// act, scoped to the one repository. Its 1800s deadline stays inside
+// the 3300s installation-token TTL, so no token-refresh path exists.
+// It holds no workflow:dispatch scope.
+//
+// plans gains cost_cap_usd (nullable; NULL means record-only with no
+// dispatch refusal, and no global default amount exists anywhere) and
+// coding_cost_usd (the accumulated recorded coding cost, default 0).
+//
+// edges gains the plan_item node type and the plan_item_has_pr kind so
+// a pull request records the plan item it came from as an edge row.
+// The v76 CHECK constraints are replaced additively with wider ones.
+func migrateV80(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v80")
+	m.exec(`INSERT INTO profiles (
+			name, token_permissions, repository_scope, enabled_tools,
+			engine, job_deadline_seconds, resource_class
+		) VALUES (
+			'coding',
+			'{"contents":"write","metadata":"read","issues":"write","pull_requests":"write"}',
+			'repo', '[]'::jsonb, 'opencode', 1800, 'standard'
+		)
+		ON CONFLICT (name) DO NOTHING`)
+	m.exec(`ALTER TABLE plans ADD COLUMN IF NOT EXISTS cost_cap_usd DOUBLE PRECISION`)
+	m.exec(`ALTER TABLE plans ADD COLUMN IF NOT EXISTS coding_cost_usd DOUBLE PRECISION NOT NULL DEFAULT 0`)
+	m.exec(`ALTER TABLE edges DROP CONSTRAINT IF EXISTS edges_from_type_check`)
+	m.exec(`ALTER TABLE edges DROP CONSTRAINT IF EXISTS edges_to_type_check`)
+	m.exec(`ALTER TABLE edges DROP CONSTRAINT IF EXISTS edges_kind_check`)
+	m.exec(`ALTER TABLE edges ADD CONSTRAINT edges_from_type_check CHECK (from_type IN ('ticket', 'pr', 'commit', 'run', 'plan_item'))`)
+	m.exec(`ALTER TABLE edges ADD CONSTRAINT edges_to_type_check CHECK (to_type IN ('ticket', 'pr', 'commit', 'run', 'plan_item'))`)
+	m.exec(`ALTER TABLE edges ADD CONSTRAINT edges_kind_check CHECK (kind IN ('pr_has_review', 'pr_has_commit', 'ticket_has_pr', 'run_evaluates_commit', 'plan_item_has_pr'))`)
 	return m.migrationError()
 }

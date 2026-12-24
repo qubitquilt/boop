@@ -17,11 +17,12 @@ import (
 )
 
 type fakeDispatchStore struct {
-	runs     map[string]store.Run
-	profiles map[string]store.Profile
-	audits   []store.AuditEvent
-	runErr   error
-	profErr  error
+	runs      map[string]store.Run
+	profiles  map[string]store.Profile
+	audits    []store.AuditEvent
+	planCosts map[string]fakePlanCost
+	runErr    error
+	profErr   error
 }
 
 func (f *fakeDispatchStore) GetRun(_ context.Context, id string) (store.Run, error) {
@@ -50,6 +51,24 @@ func (f *fakeDispatchStore) RecordAuditEvent(_ context.Context, ev store.AuditEv
 	ev.ID = int64(len(f.audits) + 1)
 	f.audits = append(f.audits, ev)
 	return ev, nil
+}
+
+// planCosts maps plan_id to (recorded, cap) for the dispatch cost-cap
+// tests (BOOP-573, #1083); a missing entry reports not-found.
+func (f *fakeDispatchStore) PlanCostState(_ context.Context, _ string, planID string) (float64, *float64, bool, error) {
+	if f.planCosts == nil {
+		return 0, nil, false, nil
+	}
+	entry, ok := f.planCosts[planID]
+	if !ok {
+		return 0, nil, false, nil
+	}
+	return entry.recorded, entry.capUSD, true, nil
+}
+
+type fakePlanCost struct {
+	recorded float64
+	capUSD   *float64
 }
 
 type recordingWorkflowDispatcher struct {
@@ -419,5 +438,95 @@ func TestBOOP570_DispatchWorkflow_OrchestratorUnavailableAndEnqueueError(t *test
 		if ev.Action != "workflow.dispatch.failed" {
 			t.Errorf("audit[%d].Action = %q, want workflow.dispatch.failed", i, ev.Action)
 		}
+	}
+}
+
+// BOOP-573 (#1083): a coding dispatch naming a plan whose recorded
+// coding cost reached the plan's own cap is refused at dispatch; a
+// plan under its cap, or with no cap set (record-only), dispatches.
+func TestBOOP573_DispatchWorkflow_CodingCostCap(t *testing.T) {
+	runID := "<redacted>"
+	capUSD := 2.0
+	ds := &fakeDispatchStore{
+		runs: map[string]store.Run{
+			runID: {
+				ID:             runID,
+				TenantID:       "acme",
+				InstallationID: 77,
+				Owner:          "acme",
+				Repo:           "widgets",
+				CommitSHA:      "deadbeef1234567890",
+				BaseRef:        "main",
+				Facet:          store.ProfileCodingForeman,
+				WorkflowID:     "dispatch:parent-wf",
+			},
+		},
+		profiles: map[string]store.Profile{
+			store.ProfileCodingForeman: {
+				Name:            store.ProfileCodingForeman,
+				RepositoryScope: "repo",
+				EnabledTools:    []string{store.ToolWorkflowDispatch},
+			},
+		},
+		planCosts: map[string]fakePlanCost{
+			"plan-spent": {recorded: 2.0, capUSD: &capUSD},
+			"plan-open":  {recorded: 0.5, capUSD: &capUSD},
+			"plan-uncapped": {recorded: 99.0},
+		},
+	}
+	disp := &recordingWorkflowDispatcher{}
+	h, secret := newDispatchTestHandler(t, ds, disp)
+	tok := mintValidToken(t, secret, runID)
+
+	body := func(planID string) string {
+		return `{"anchor_type":"ticket","anchor_ref":"BOOP-573","facet":"coding","payload":{"plan_id":"` + planID + `"}}`
+	}
+
+	// At cap -> refused, nothing enqueued, denial audited.
+	rec := httptest.NewRecorder()
+	h.DispatchWorkflow(rec, newDispatchHTTPRequest(t, runID, tok, body("plan-spent")))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("at-cap status = %d, want 403 (body=%s)", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "cost_cap_exceeded") {
+		t.Fatalf("at-cap body = %s, want cost_cap_exceeded", rec.Body.String())
+	}
+	if len(disp.calls) != 0 {
+		t.Fatalf("at-cap dispatch enqueued %d calls, want 0", len(disp.calls))
+	}
+
+	// Under cap -> accepted.
+	rec = httptest.NewRecorder()
+	h.DispatchWorkflow(rec, newDispatchHTTPRequest(t, runID, tok, body("plan-open")))
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("under-cap status = %d, want 202 (body=%s)", rec.Code, rec.Body.String())
+	}
+	if len(disp.calls) != 1 {
+		t.Fatalf("under-cap dispatch enqueued %d calls, want 1", len(disp.calls))
+	}
+
+	// No cap recorded (record-only) -> accepted regardless of spend.
+	rec = httptest.NewRecorder()
+	h.DispatchWorkflow(rec, newDispatchHTTPRequest(t, runID, tok, body("plan-uncapped")))
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("uncapped status = %d, want 202 (body=%s)", rec.Code, rec.Body.String())
+	}
+	if len(disp.calls) != 2 {
+		t.Fatalf("uncapped dispatch enqueued %d calls total, want 2", len(disp.calls))
+	}
+
+	// Unknown plan named in the payload -> refused fail-closed (404),
+	// nothing enqueued: an uncapped dispatch would spend against a
+	// plan that can never record the cost (#1083 review F1).
+	rec = httptest.NewRecorder()
+	h.DispatchWorkflow(rec, newDispatchHTTPRequest(t, runID, tok, body("plan-ghost")))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown-plan status = %d, want 404 (body=%s)", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "plan_not_found") {
+		t.Fatalf("unknown-plan body = %s, want plan_not_found", rec.Body.String())
+	}
+	if len(disp.calls) != 2 {
+		t.Fatalf("unknown-plan dispatch enqueued %d calls total, want still 2", len(disp.calls))
 	}
 }

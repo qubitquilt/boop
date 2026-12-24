@@ -338,6 +338,38 @@ paths:
         "404": { description: Plan not found. }
         "500": { description: Store error. }
         "503": { description: Data layer disabled. }
+  /api/runs/{id}/coding-result:
+    post:
+      tags: [runner]
+      operationId: recordCodingResult
+      summary: Record a coding run's outcome (cost and pull request) against its plan.
+      description: |
+        Authenticated with the per-Job runner token (`X-BOOP-Runner-Token`) and
+        restricted to runs executing under the `coding` profile. Adds the
+        run's cost to the plan's accumulated coding cost and, when a pull
+        request was opened, records it on the plan item with a
+        plan_item_has_pr edge row (BOOP-573, #1083).
+      security: [{ runnerToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CodingResultRequest" }
+      responses:
+        "200":
+          description: Updated durable development plan.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Plan" }
+        "400": { $ref: "#/components/responses/BadParam" }
+        "401": { description: Invalid job token. }
+        "403": { description: Run profile is not coding. }
+        "404": { description: Plan or plan item not found. }
+        "413": { description: Request body exceeds 64 KiB. }
+        "500": { description: Store error. }
+        "503": { description: Data layer disabled. }
   /api/runs/{id}/dispatch:
     post:
       tags: [runner]
@@ -380,7 +412,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/WorkflowDispatchError" }
         "404":
-          description: Calling run not found.
+          description: Calling run not found, or a coding dispatch naming an unknown plan (`plan_not_found`).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/WorkflowDispatchError" }
@@ -6180,6 +6212,8 @@ components:
         proposed_themes:
           type: array
           items: { $ref: "#/components/schemas/PlanProposedTheme" }
+        cost_cap_usd: { type: number, minimum: 0 }
+        coding_cost_usd: { type: number }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     RecordPlanItemInput:
@@ -6213,6 +6247,24 @@ components:
         proposed_themes:
           type: array
           items: { $ref: "#/components/schemas/PlanProposedTheme" }
+        cost_cap_usd: { type: number, minimum: 0 }
+    CodingResultRequest:
+      type: object
+      additionalProperties: false
+      required: [plan_id, plan_item_id]
+      description: |
+        One coding run's outcome reported against its plan (BOOP-573,
+        #1083). The recorded cost is added to the plan's accumulated
+        coding cost; a positive pr_number also records the pull
+        request on the plan item and its plan_item_has_pr edge row.
+      properties:
+        plan_id: { type: string, minLength: 1 }
+        plan_item_id: { type: string, minLength: 1 }
+        owner: { type: string }
+        repo: { type: string }
+        pr_number: { type: integer, minimum: 0 }
+        pr_url: { type: string }
+        cost_usd: { type: number, minimum: 0 }
     TenantGoalPlanResponse:
       type: object
       description: |

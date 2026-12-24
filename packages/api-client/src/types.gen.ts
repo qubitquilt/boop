@@ -195,6 +195,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/runs/{id}/coding-result": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record a coding run's outcome (cost and pull request) against its plan.
+         * @description Authenticated with the per-Job runner token (`X-BOOP-Runner-Token`) and
+         *     restricted to runs executing under the `coding` profile. Adds the
+         *     run's cost to the plan's accumulated coding cost and, when a pull
+         *     request was opened, records it on the plan item with a
+         *     plan_item_has_pr edge row (BOOP-573, #1083).
+         */
+        post: operations["recordCodingResult"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/runs/{id}/dispatch": {
         parameters: {
             query?: never;
@@ -4642,6 +4666,8 @@ export interface components {
             theme_groups: components["schemas"]["PlanThemeGroup"][];
             items: components["schemas"]["PlanItem"][];
             proposed_themes: components["schemas"]["PlanProposedTheme"][];
+            cost_cap_usd?: number;
+            coding_cost_usd?: number;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -4667,6 +4693,22 @@ export interface components {
             input_repo_sha?: string;
             items?: components["schemas"]["RecordPlanItemInput"][];
             proposed_themes?: components["schemas"]["PlanProposedTheme"][];
+            cost_cap_usd?: number;
+        };
+        /**
+         * @description One coding run's outcome reported against its plan (BOOP-573,
+         *     #1083). The recorded cost is added to the plan's accumulated
+         *     coding cost; a positive pr_number also records the pull
+         *     request on the plan item and its plan_item_has_pr edge row.
+         */
+        CodingResultRequest: {
+            plan_id: string;
+            plan_item_id: string;
+            owner?: string;
+            repo?: string;
+            pr_number?: number;
+            pr_url?: string;
+            cost_usd?: number;
         };
         /**
          * @description Latest durable development plan for a goal. `plan` is `null` when the
@@ -5598,6 +5640,75 @@ export interface operations {
             };
         };
     };
+    recordCodingResult: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CodingResultRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated durable development plan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Plan"];
+                };
+            };
+            400: components["responses"]["BadParam"];
+            /** @description Invalid job token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Run profile is not coding. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Plan or plan item not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Request body exceeds 64 KiB. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Store error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Data layer disabled. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     dispatchRunWorkflow: {
         parameters: {
             query?: never;
@@ -5649,7 +5760,7 @@ export interface operations {
                     "application/json": components["schemas"]["WorkflowDispatchError"];
                 };
             };
-            /** @description Calling run not found. */
+            /** @description Calling run not found, or a coding dispatch naming an unknown plan (`plan_not_found`). */
             404: {
                 headers: {
                     [name: string]: unknown;
