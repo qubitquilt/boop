@@ -3214,60 +3214,80 @@ export interface components {
             active_members: number;
         };
         ReportByModel: {
-            bucket?: components["schemas"]["Bucket"];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            dimension: "by-model";
+            bucket: components["schemas"]["Bucket"];
             /** Format: date-time */
-            from?: string;
+            from: string;
             /** Format: date-time */
-            to?: string;
-            buckets?: {
+            to: string;
+            buckets: {
                 /** Format: date-time */
-                bucket_start?: string;
-                model?: string;
-                runs?: number;
-                cost_usd?: number;
+                bucket_start: string;
+                model: string;
+                runs: number;
+                cost_usd: number;
             }[];
         };
         ReportBySkill: {
-            bucket?: components["schemas"]["Bucket"];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            dimension: "by-skill";
+            bucket: components["schemas"]["Bucket"];
             /** Format: date-time */
-            from?: string;
+            from: string;
             /** Format: date-time */
-            to?: string;
-            buckets?: {
+            to: string;
+            buckets: {
                 /** Format: date-time */
-                bucket_start?: string;
-                skill?: string;
-                runs?: number;
-                cost_usd?: number;
+                bucket_start: string;
+                skill: string;
+                runs: number;
+                cost_usd: number;
             }[];
         };
         ReportByUser: {
-            bucket?: components["schemas"]["Bucket"];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            dimension: "by-user";
+            bucket: components["schemas"]["Bucket"];
             /** Format: date-time */
-            from?: string;
+            from: string;
             /** Format: date-time */
-            to?: string;
-            buckets?: {
+            to: string;
+            buckets: {
                 /** Format: date-time */
-                bucket_start?: string;
-                user_id?: number;
+                bucket_start: string;
+                user_id: number;
                 login?: string;
-                runs?: number;
+                runs: number;
             }[];
         };
         ReportByRepo: {
-            bucket?: components["schemas"]["Bucket"];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            dimension: "by-repo";
+            bucket: components["schemas"]["Bucket"];
             /** Format: date-time */
-            from?: string;
+            from: string;
             /** Format: date-time */
-            to?: string;
-            buckets?: {
+            to: string;
+            buckets: {
                 /** Format: date-time */
-                bucket_start?: string;
-                owner?: string;
-                repo?: string;
-                runs?: number;
-                cost_usd?: number;
+                bucket_start: string;
+                owner: string;
+                repo: string;
+                runs: number;
+                cost_usd: number;
             }[];
         };
         TenantAuditResponse: {

@@ -203,6 +203,26 @@ const (
 	RecordVerdictRequestOutcomeNotMet RecordVerdictRequestOutcome = "not_met"
 )
 
+// Defines values for ReportByModelDimension.
+const (
+	ReportByModelDimensionByModel ReportByModelDimension = "by-model"
+)
+
+// Defines values for ReportByRepoDimension.
+const (
+	ReportByRepoDimensionByRepo ReportByRepoDimension = "by-repo"
+)
+
+// Defines values for ReportBySkillDimension.
+const (
+	BySkill ReportBySkillDimension = "by-skill"
+)
+
+// Defines values for ReportByUserDimension.
+const (
+	ByUser ReportByUserDimension = "by-user"
+)
+
 // Defines values for ReviewFeedbackCategory.
 const (
 	ReviewFeedbackCategoryMissed   ReviewFeedbackCategory = "missed"
@@ -1896,56 +1916,72 @@ type RecordVerdictRequestOutcome string
 
 // ReportByModel defines model for ReportByModel.
 type ReportByModel struct {
-	Bucket  *Bucket `json:"bucket,omitempty"`
-	Buckets *[]struct {
-		BucketStart *time.Time `json:"bucket_start,omitempty"`
-		CostUsd     *float32   `json:"cost_usd,omitempty"`
-		Model       *string    `json:"model,omitempty"`
-		Runs        *int       `json:"runs,omitempty"`
-	} `json:"buckets,omitempty"`
-	From *time.Time `json:"from,omitempty"`
-	To   *time.Time `json:"to,omitempty"`
+	Bucket  Bucket `json:"bucket"`
+	Buckets []struct {
+		BucketStart time.Time `json:"bucket_start"`
+		CostUsd     float32   `json:"cost_usd"`
+		Model       string    `json:"model"`
+		Runs        int       `json:"runs"`
+	} `json:"buckets"`
+	Dimension ReportByModelDimension `json:"dimension"`
+	From      time.Time              `json:"from"`
+	To        time.Time              `json:"to"`
 }
+
+// ReportByModelDimension defines model for ReportByModel.Dimension.
+type ReportByModelDimension string
 
 // ReportByRepo defines model for ReportByRepo.
 type ReportByRepo struct {
-	Bucket  *Bucket `json:"bucket,omitempty"`
-	Buckets *[]struct {
-		BucketStart *time.Time `json:"bucket_start,omitempty"`
-		CostUsd     *float32   `json:"cost_usd,omitempty"`
-		Owner       *string    `json:"owner,omitempty"`
-		Repo        *string    `json:"repo,omitempty"`
-		Runs        *int       `json:"runs,omitempty"`
-	} `json:"buckets,omitempty"`
-	From *time.Time `json:"from,omitempty"`
-	To   *time.Time `json:"to,omitempty"`
+	Bucket  Bucket `json:"bucket"`
+	Buckets []struct {
+		BucketStart time.Time `json:"bucket_start"`
+		CostUsd     float32   `json:"cost_usd"`
+		Owner       string    `json:"owner"`
+		Repo        string    `json:"repo"`
+		Runs        int       `json:"runs"`
+	} `json:"buckets"`
+	Dimension ReportByRepoDimension `json:"dimension"`
+	From      time.Time             `json:"from"`
+	To        time.Time             `json:"to"`
 }
+
+// ReportByRepoDimension defines model for ReportByRepo.Dimension.
+type ReportByRepoDimension string
 
 // ReportBySkill defines model for ReportBySkill.
 type ReportBySkill struct {
-	Bucket  *Bucket `json:"bucket,omitempty"`
-	Buckets *[]struct {
-		BucketStart *time.Time `json:"bucket_start,omitempty"`
-		CostUsd     *float32   `json:"cost_usd,omitempty"`
-		Runs        *int       `json:"runs,omitempty"`
-		Skill       *string    `json:"skill,omitempty"`
-	} `json:"buckets,omitempty"`
-	From *time.Time `json:"from,omitempty"`
-	To   *time.Time `json:"to,omitempty"`
+	Bucket  Bucket `json:"bucket"`
+	Buckets []struct {
+		BucketStart time.Time `json:"bucket_start"`
+		CostUsd     float32   `json:"cost_usd"`
+		Runs        int       `json:"runs"`
+		Skill       string    `json:"skill"`
+	} `json:"buckets"`
+	Dimension ReportBySkillDimension `json:"dimension"`
+	From      time.Time              `json:"from"`
+	To        time.Time              `json:"to"`
 }
+
+// ReportBySkillDimension defines model for ReportBySkill.Dimension.
+type ReportBySkillDimension string
 
 // ReportByUser defines model for ReportByUser.
 type ReportByUser struct {
-	Bucket  *Bucket `json:"bucket,omitempty"`
-	Buckets *[]struct {
-		BucketStart *time.Time `json:"bucket_start,omitempty"`
-		Login       *string    `json:"login,omitempty"`
-		Runs        *int       `json:"runs,omitempty"`
-		UserId      *int       `json:"user_id,omitempty"`
-	} `json:"buckets,omitempty"`
-	From *time.Time `json:"from,omitempty"`
-	To   *time.Time `json:"to,omitempty"`
+	Bucket  Bucket `json:"bucket"`
+	Buckets []struct {
+		BucketStart time.Time `json:"bucket_start"`
+		Login       *string   `json:"login,omitempty"`
+		Runs        int       `json:"runs"`
+		UserId      int       `json:"user_id"`
+	} `json:"buckets"`
+	Dimension ReportByUserDimension `json:"dimension"`
+	From      time.Time             `json:"from"`
+	To        time.Time             `json:"to"`
 }
+
+// ReportByUserDimension defines model for ReportByUser.Dimension.
+type ReportByUserDimension string
 
 // RerunPreviewResponse defines model for RerunPreviewResponse.
 type RerunPreviewResponse struct {
