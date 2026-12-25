@@ -77,12 +77,11 @@ func decodeTokenPermissions(raw string) (map[string]string, error) {
 // one facet, so a Job's name and its run's profile agree by
 // construction.
 //
-// Six profiles exist today: `review`, `review-autofix`, `triage`
+// Seven profiles exist today: `review`, `review-autofix`, `triage`
 // (seeded in migration v77), `planning` (seeded in migration v79),
-// `coding` (seeded in migration v80), and `coding-foreman` (seeded
-// in migration v81).
-// The rest are the runners the factory phase
-// adds (BOOP-573 to BOOP-575). The list is complete anyway, because the
+// `coding` (seeded in migration v80), `coding-foreman` (seeded
+// in migration v81), and `learning` (seeded in migration v82).
+// The list is complete anyway, because the
 // run identity's length budget is a function of the facet: the budget
 // has to hold for every facet the platform may use, not only the ones
 // that exist today.
@@ -115,8 +114,12 @@ const (
 	// its token carries contents and pull_requests write and it
 	// holds workflow:dispatch scope.
 	ProfileCodingForeman = "coding-foreman"
-	// ProfileLearning is the learning runner's profile (BOOP-575).
-	// It does not exist yet.
+	// ProfileLearning is the learning runner's profile (BOOP-575,
+	// migration v82). It reads commits, issues, and pull requests; it
+	// writes no code and cannot push, holds no workflow:dispatch scope,
+	// and its only writes are knowledge entries in the receiver store
+	// (trust envelope in
+	// docs/references/2026-12-24-learning-trust-envelope.md).
 	ProfileLearning = "learning"
 )
 

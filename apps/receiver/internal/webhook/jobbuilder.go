@@ -1588,6 +1588,15 @@ func reviewJobEnvVars(v templateVars, jobToken string) []corev1.EnvVar {
 			Value: v.ForemanSliceJSON,
 		})
 	}
+	// BOOP-575 (#1085): the head commit's learning context, stamped by
+	// the dispatch executor from store rows. Omitted for every other
+	// profile.
+	if v.LearningContextJSON != "" {
+		env = append(env, corev1.EnvVar{
+			Name:  "BOOP_LEARNING_CONTEXT_JSON",
+			Value: v.LearningContextJSON,
+		})
+	}
 	// BOOP-30: per-tenant config inline. Each env var
 	// carries the JSON document verbatim; the runner parses
 	// via json_loads and falls back to its built-in

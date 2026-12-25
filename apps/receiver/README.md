@@ -209,6 +209,8 @@ JWT mint. Unset, the admin surface 403s every caller.
 - `GET /api/stats` — stats aggregations (data layer; platform-admin gated since BOOP-144)
 - `POST /api/runs/{id}/telemetry` — runner reports final token + cost
 - `GET /api/runs/{id}/learnings` + `POST /api/runs/{id}/learnings` — the repo-scoped knowledge document (BOOP-299). One path, two methods; there is no `prior-findings` / `prior_findings` underscore trap here. Job-token gated, and the `(tenant, owner, repo)` key comes from the run row rather than the body. GET 404s until the repo has a document; POST takes `{body, base_revision}` and 409s on a stale revision so a concurrent run's curation wins instead of being overwritten.
+- `POST /api/runs/{id}/knowledge` — record one learning-runner knowledge entry under a confirmed theme (BOOP-575). Job-token gated and restricted to `learning`-profile runs; the store refuses entries with no run behind them, under an unconfirmed theme, with an unattributed impact claim, or with goal progress against a goal carrying no criteria.
+- `GET /api/tenants/{id}/themes/{themeId}/knowledge` — the theme's knowledge entries with provenance, newest first (member role; BOOP-575).
 - `POST /api/runs/{id}/status` — runner reports lifecycle transitions
 - `POST /api/tenants/{id}/plans/{planId}/approve` — tenant approval of a grouped plan (BOOP-574; session + tenant-admin role). Records actor + time (`ready` -> `approved`); coder dispatch naming the plan refuses fail-closed until this lands.
 - `POST /api/runs/{id}/merge-record` — coding-foreman run reports one merge attempt (BOOP-556 receiver half; job-token, `coding-foreman` profile only). A protection refusal halts the plan.

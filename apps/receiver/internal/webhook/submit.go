@@ -681,6 +681,7 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 		StackAncestorDeltaJSON: intent.StackAncestorDeltaJSON,
 		CodingPlanItemJSON:     intent.CodingPlanItemJSON,
 		ForemanSliceJSON:       intent.ForemanSliceJSON,
+		LearningContextJSON:    intent.LearningContextJSON,
 		Image:                  image,
 		StatusCommentID:   strconv.FormatInt(intent.StatusCommentID, 10),
 		ReactionCommentID: strconv.FormatInt(intent.ReactionCommentID, 10),

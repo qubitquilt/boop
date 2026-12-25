@@ -1210,6 +1210,11 @@ func (h *Handler) dispatchWebhookEvent(ctx context.Context, w http.ResponseWrite
 		// them in webhook_events, and route through routing_rules
 		// without touching prs.
 		h.handleIssues(ctx, w, deliveryID, installationID, tenantID, body)
+	case eventPush:
+		// BOOP-575 (#1085): a push to the base branch dispatches one
+		// learning run for the push's head commit. The handler applies
+		// the base-branch filter; every other push is acked ignored.
+		h.handlePush(ctx, w, deliveryID, installationID, tenantID, body)
 	case eventInstallation, eventInstallationRepositories:
 		// BOOP-23: per-tenant GitHub App onboarding.
 		// The slug-first resolve above already matched
@@ -2536,6 +2541,7 @@ type templateVars struct {
 	StackAncestorDeltaJSON string // #1367: moved ancestor before->after delta JSON; empty unless ancestor-triggered
 	CodingPlanItemJSON     string // BOOP-574: durable plan item JSON for coding runs; empty otherwise
 	ForemanSliceJSON       string // BOOP-574: foreman stage-slice inputs JSON; empty otherwise
+	LearningContextJSON    string // BOOP-575: learning context JSON; empty otherwise
 	Image                  string
 	StatusCommentID   string // GitHub comment id for live status updates (empty if none)
 	ReactionCommentID string // GitHub comment id that received the trigger reaction (empty if none)

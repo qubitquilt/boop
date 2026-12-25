@@ -35,6 +35,7 @@ const (
 	eventIssues                   = "issues"
 	eventInstallation             = "installation"
 	eventInstallationRepositories = "installation_repositories"
+	eventPush                     = "push"
 )
 
 // webhookEventTypes is every event type the receiver acts on.
@@ -50,6 +51,7 @@ var webhookEventTypes = []string{
 	eventIssues,
 	eventInstallation,
 	eventInstallationRepositories,
+	eventPush,
 }
 
 // webhookEventPayloadCap is how much of a delivery's body the event
@@ -97,6 +99,7 @@ var subjectRules = map[string]func(body []byte) eventSubject{
 	eventIssues:                   issuesSubject,
 	eventInstallation:             installationSubject,
 	eventInstallationRepositories: installationSubject,
+	eventPush:                     pushSubject,
 }
 
 // pullRequestSubject reads the pull request a delivery is about.
@@ -150,6 +153,22 @@ func issuesSubject(body []byte) eventSubject {
 	return eventSubject{
 		Type: "issue",
 		Ref:  strconv.Itoa(meta.Number),
+	}
+}
+
+// pushSubject reads the commit a push delivery is about (BOOP-575,
+// #1085). The subject is the push's head commit: its ref names the
+// commit and its SHA rides HeadSHA, so the event log answers "which
+// commit did this push land" without re-parsing the payload.
+func pushSubject(body []byte) eventSubject {
+	meta, err := parsePush(body)
+	if err != nil {
+		return eventSubject{}
+	}
+	return eventSubject{
+		Type:    "commit",
+		Ref:     meta.After,
+		HeadSHA: meta.After,
 	}
 }
 

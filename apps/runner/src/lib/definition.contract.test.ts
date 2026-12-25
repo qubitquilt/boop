@@ -742,3 +742,52 @@ test("the coding-foreman workflow definition declares its profile, enough-contex
     ],
   );
 });
+
+test("the learning workflow definition declares its profile, entry, goal, checkpoints, and stages", () => {
+  const file = path.join(WORKFLOWS_DIR, "learning.yaml");
+  const bytes = readFileSync(file, "utf8");
+  const doc = parseYaml(bytes) as {
+    workflow: string;
+    runner_profile: string;
+    entry: string;
+    deadline: string;
+    checkpoints: string[];
+    goal: {
+      deliverable: string;
+      criteria: Array<{ dimension: string; question: string }>;
+    };
+    stages: Array<{ id: string }>;
+  };
+  assert.deepEqual(validateDefinition(doc, "learning.yaml"), []);
+  assert.equal(doc.workflow, "learning");
+  assert.equal(doc.runner_profile, "learning");
+  assert.equal(doc.entry, "freeze-commit");
+  assert.equal(doc.deadline, "15m");
+  assert.equal(doc.goal.deliverable, "knowledge-entry");
+  assert.ok(doc.goal.criteria.length >= 2);
+  assert.ok(
+    doc.goal.criteria.some((c) => /confirmed theme/i.test(c.question)),
+    "expected a goal criterion requiring provenance under a confirmed theme",
+  );
+  assert.ok(
+    doc.goal.criteria.some((c) => /attributed/i.test(c.question)),
+    "expected a goal criterion requiring attributed impact claims",
+  );
+  assert.ok(doc.checkpoints.includes("frozen-commit"));
+  assert.deepEqual(
+    doc.stages.map((s) => s.id),
+    [
+      "freeze-commit",
+      "gather-context",
+      "assess-impact",
+      "goal-progress",
+      "record-knowledge",
+    ],
+  );
+  // The trigger is a push to the base branch. Definitions carry no
+  // trigger field (routing is the routing table's job), so the
+  // contract pins the trigger where the definition states it: its
+  // header names the push trigger and the base-branch filter.
+  assert.match(bytes, /push to the repository's base branch/i);
+  assert.match(bytes, /learning run per push/i);
+});
