@@ -28,12 +28,13 @@ func captureLogger() (*slog.Logger, *bytes.Buffer) {
 	return slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})), &buf
 }
 
-// warningRows returns the log records at warn level, parsed.
+// logRows returns every log record in the capture, parsed.
 //
 // A line that does not parse is an ERROR, not a line to skip: a
-// capture that produced something unreadable must not read as "no
-// warnings", which is how the not-warned tests would pass vacuously.
-func warningRows(t *testing.T, buf *bytes.Buffer) []map[string]any {
+// capture that produced something unreadable must not read as
+// "no records", which is how the not-warned tests would pass
+// vacuously. Callers filter the returned records themselves.
+func logRows(t *testing.T, buf *bytes.Buffer) []map[string]any {
 	t.Helper()
 	var out []map[string]any
 	for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
@@ -44,6 +45,16 @@ func warningRows(t *testing.T, buf *bytes.Buffer) []map[string]any {
 		if err := json.Unmarshal([]byte(line), &row); err != nil {
 			t.Fatalf("the captured log line does not parse: %q: %v", line, err)
 		}
+		out = append(out, row)
+	}
+	return out
+}
+
+// warningRows returns the log records at warn level, parsed.
+func warningRows(t *testing.T, buf *bytes.Buffer) []map[string]any {
+	t.Helper()
+	var out []map[string]any
+	for _, row := range logRows(t, buf) {
 		if row["level"] == "WARN" {
 			out = append(out, row)
 		}

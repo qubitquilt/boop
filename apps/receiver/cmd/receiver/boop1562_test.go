@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"os"
 	"strings"
 	"testing"
@@ -26,14 +25,7 @@ func TestBOOP1562_DataLayerEnabledLogIsRedacted(t *testing.T) {
 	logDataLayerEnabled(logger, cfg)
 
 	var row map[string]any
-	for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
-		if line == "" {
-			continue
-		}
-		var r map[string]any
-		if err := json.Unmarshal([]byte(line), &r); err != nil {
-			t.Fatalf("the captured log line does not parse: %q: %v", line, err)
-		}
+	for _, r := range logRows(t, buf) {
 		if r["msg"] == "data layer enabled" {
 			row = r
 		}
@@ -42,7 +34,7 @@ func TestBOOP1562_DataLayerEnabledLogIsRedacted(t *testing.T) {
 		t.Fatalf("no data layer enabled line in captured log: %q", buf.String())
 	}
 
-	got, _ := row["database"].(string)
+	got := stringField(t, row, "database")
 	want := "postgres://db.internal:5432/boop"
 	if got != want {
 		t.Errorf("data layer enabled database attribute = %q, want %q", got, want)
