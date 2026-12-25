@@ -183,3 +183,35 @@ test("stripFrontmatter and parseFrontmatter agree about where the block ends", (
   assert.equal(stripFrontmatter(null), "");
   assert.equal(stripFrontmatter(undefined), "");
 });
+
+// #1121: exact stripped output for the shapes the agreement loop
+// above only compares loosely. A positive case pins the literal
+// body, so a change to where the block or its trailing newlines
+// end fails here with the actual string diff.
+test("stripFrontmatter pins the exact body for each frontmatter shape", () => {
+  const cases: Array<{ name: string; raw: string; body: string }> = [
+    { name: "frontmatter present", raw: "---\nname: demo\ndescription: \"a demo\"\n---\n\n# Body\n", body: "# Body\n" },
+    { name: "frontmatter absent", raw: "# Body\n\nno frontmatter here\n", body: "# Body\n\nno frontmatter here\n" },
+    { name: "empty body after frontmatter", raw: "---\nname: demo\n---\n", body: "" },
+    { name: "empty body, no trailing newline", raw: "---\nname: demo\n---", body: "" },
+    { name: "empty frontmatter", raw: "---\n---\nbody\n", body: "body\n" },
+    { name: "empty frontmatter, tight delimiters", raw: "------\nbody\n", body: "body\n" },
+    { name: "delimiter inside the body stays in the body", raw: "---\nname: demo\n---\nbody\n---\nstill body\n", body: "body\n---\nstill body\n" },
+    { name: "several trailing newlines after the closing delimiter", raw: "---\nname: demo\n---\n\n\nbody\n", body: "body\n" },
+    { name: "no newline after the closing delimiter", raw: "---\nname: demo\n---body\n", body: "body\n" },
+    { name: "body with no final newline", raw: "---\nname: demo\n---\nbody", body: "body" },
+    { name: "empty input", raw: "", body: "" },
+  ];
+  for (const c of cases) {
+    // Exact literal only: stripFrontmatter delegates to
+    // parseFrontmatter().body, so a second parse assertion here
+    // could not fail independently of the strip assertion.
+    assert.equal(stripFrontmatter(c.raw), c.body, c.name);
+  }
+});
+
+test("parseFrontmatter reads no keys from an empty frontmatter block", () => {
+  const { data, body } = parseFrontmatter("---\n---\nbody\n");
+  assert.deepEqual(data, {});
+  assert.equal(body, "body\n");
+});
