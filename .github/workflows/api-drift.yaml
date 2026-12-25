@@ -8,8 +8,9 @@
 # Adds `redocly lint` (zero errors required), the gate any
 # new endpoint must clear.
 #
-# Pins: oapi-codegen v2.4.1 (apps/receiver/Makefile
-# GEN_VER), openapi-typescript + @redocly/cli from
+# Pins: oapi-codegen v2.4.1 (GEN_VER in both
+# apps/receiver/Makefile and apps/cli/Makefile),
+# openapi-typescript + @redocly/cli from
 # packages/api-client/package.json (bun.lock pins the
 # resolved versions so local runs and CI are identical).
 
