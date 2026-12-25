@@ -521,7 +521,7 @@ func main() {
 	if h.Store() == nil {
 		logger.Warn("data layer disabled: BOOP_DATABASE_URL is empty or could not be opened; /api/runs, /api/stats, /api/installations, and the runner POST endpoints are 503")
 	} else {
-		logger.Info("data layer enabled", "database", cfg.DBPath)
+		logger.Info("data layer enabled", "database", store.RedactedDSN(cfg.DBPath))
 	}
 	// QUB-106: log the OpenRouter model the receiver is
 	// forwarding so an operator can confirm the wire-up from
