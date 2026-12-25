@@ -2059,6 +2059,13 @@ paths:
           content:
             application/json:
               schema:
+                discriminator:
+                  propertyName: dimension
+                  mapping:
+                    by-model: "#/components/schemas/ReportByModel"
+                    by-skill: "#/components/schemas/ReportBySkill"
+                    by-user: "#/components/schemas/ReportByUser"
+                    by-repo: "#/components/schemas/ReportByRepo"
                 oneOf:
                   - { $ref: "#/components/schemas/ReportByModel" }
                   - { $ref: "#/components/schemas/ReportBySkill" }
@@ -2469,6 +2476,13 @@ paths:
           content:
             application/json:
               schema:
+                discriminator:
+                  propertyName: dimension
+                  mapping:
+                    by-model: "#/components/schemas/ReportByModel"
+                    by-skill: "#/components/schemas/ReportBySkill"
+                    by-user: "#/components/schemas/ReportByUser"
+                    by-repo: "#/components/schemas/ReportByRepo"
                 oneOf:
                   - { $ref: "#/components/schemas/ReportByModel" }
                   - { $ref: "#/components/schemas/ReportBySkill" }
@@ -4503,7 +4517,9 @@ components:
         active_members: { type: integer }
     ReportByModel:
       type: object
+      required: [dimension, bucket, from, to, buckets]
       properties:
+        dimension: { type: string, enum: [by-model] }
         bucket: { $ref: "#/components/schemas/Bucket" }
         from: { type: string, format: date-time }
         to: { type: string, format: date-time }
@@ -4511,6 +4527,8 @@ components:
           type: array
           items:
             type: object
+            required: [bucket_start, model, runs, cost_usd]
+            additionalProperties: false
             properties:
               bucket_start: { type: string, format: date-time }
               model: { type: string }
@@ -4518,7 +4536,9 @@ components:
               cost_usd: { type: number }
     ReportBySkill:
       type: object
+      required: [dimension, bucket, from, to, buckets]
       properties:
+        dimension: { type: string, enum: [by-skill] }
         bucket: { $ref: "#/components/schemas/Bucket" }
         from: { type: string, format: date-time }
         to: { type: string, format: date-time }
@@ -4526,6 +4546,8 @@ components:
           type: array
           items:
             type: object
+            required: [bucket_start, skill, runs, cost_usd]
+            additionalProperties: false
             properties:
               bucket_start: { type: string, format: date-time }
               skill: { type: string }
@@ -4533,7 +4555,9 @@ components:
               cost_usd: { type: number }
     ReportByUser:
       type: object
+      required: [dimension, bucket, from, to, buckets]
       properties:
+        dimension: { type: string, enum: [by-user] }
         bucket: { $ref: "#/components/schemas/Bucket" }
         from: { type: string, format: date-time }
         to: { type: string, format: date-time }
@@ -4541,6 +4565,8 @@ components:
           type: array
           items:
             type: object
+            required: [bucket_start, user_id, runs]
+            additionalProperties: false
             properties:
               bucket_start: { type: string, format: date-time }
               user_id: { type: integer }
@@ -4548,7 +4574,9 @@ components:
               runs: { type: integer }
     ReportByRepo:
       type: object
+      required: [dimension, bucket, from, to, buckets]
       properties:
+        dimension: { type: string, enum: [by-repo] }
         bucket: { $ref: "#/components/schemas/Bucket" }
         from: { type: string, format: date-time }
         to: { type: string, format: date-time }
@@ -4556,6 +4584,8 @@ components:
           type: array
           items:
             type: object
+            required: [bucket_start, owner, repo, runs, cost_usd]
+            additionalProperties: false
             properties:
               bucket_start: { type: string, format: date-time }
               owner: { type: string }

@@ -603,6 +603,12 @@ func TestBOOP274_TenantReports(t *testing.T) {
 				!strings.Contains(body, `"buckets":[`) {
 				t.Errorf("%s body missing buckets array (must be `[]` or `[...]`, not `null`): %s", dim, body)
 			}
+			// #1542: dimension is the reports oneOf
+			// discriminator — const per endpoint, so
+			// consumers can branch on the payload alone.
+			if want := `"dimension":"` + dim + `"`; !strings.Contains(body, want) {
+				t.Errorf("%s body missing dimension discriminator %s: %s", dim, want, body)
+			}
 		})
 	}
 

@@ -987,6 +987,7 @@ export function tenantReportFixture(dimension) {
   switch (dimension) {
     case "by-model":
       return {
+        dimension,
         bucket: "day",
         from,
         to,
@@ -994,6 +995,7 @@ export function tenantReportFixture(dimension) {
       };
     case "by-skill":
       return {
+        dimension,
         bucket: "day",
         from,
         to,
@@ -1003,6 +1005,7 @@ export function tenantReportFixture(dimension) {
     // line reads 0, as it does against the real receiver.
     case "by-user":
       return {
+        dimension,
         bucket: "day",
         from,
         to,
@@ -1010,6 +1013,7 @@ export function tenantReportFixture(dimension) {
       };
     case "by-repo":
       return {
+        dimension,
         bucket: "day",
         from,
         to,
