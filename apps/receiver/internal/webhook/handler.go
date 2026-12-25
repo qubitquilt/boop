@@ -296,6 +296,15 @@ type Config struct {
 	RustFSGetTTLSeconds int
 }
 
+// RedactedDBPath renders DBPath for a log line: scheme, host
+// (with port), and database name only, never the credentials
+// the DSN carries (BOOP-1562). The startup log routes its
+// database attribute through here so the regression site
+// itself is pinned by a test in cmd/receiver.
+func (c Config) RedactedDBPath() string {
+	return store.RedactedDSN(c.DBPath)
+}
+
 // ghClientAPI captures the GitHub client surface the webhook
 // handler uses. Defined as an interface (rather than the concrete
 // *boopgithub.Manager) so the integration tests in

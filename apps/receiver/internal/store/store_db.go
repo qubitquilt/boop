@@ -291,8 +291,10 @@ func RedactedDSN(dsn string) string {
 			return "<redacted-dsn>"
 		}
 		// u.Host excludes userinfo; query and fragment are
-		// dropped by construction.
-		return u.Scheme + "://" + u.Host + u.Path
+		// dropped by construction. EscapedPath keeps an
+		// encoded ? or # in the database name escaped, so
+		// no literal delimiter re-emerges in the output.
+		return u.Scheme + "://" + u.Host + u.EscapedPath()
 	}
 	if strings.Contains(dsn, "=") {
 		// Keyword/value DSN (host=... password=...): the raw

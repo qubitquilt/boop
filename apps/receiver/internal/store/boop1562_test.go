@@ -51,6 +51,22 @@ func TestBOOP1562_RedactedDSNNeverLeaksCredentials(t *testing.T) {
 			forbidden: []string{"s3%40cret", "s3@cret:word", "@"},
 		},
 		{
+			// F1 (#1562 review): u.Path is percent-decoded,
+			// so rendering it would re-emit a literal ? —
+			// a query delimiter — from an encoded database
+			// name. EscapedPath keeps %3F escaped.
+			name:      "encoded question mark in database name stays escaped",
+			dsn:       "postgres://boop:s3cret@db.internal:5432/boo%3Fp",
+			want:      "postgres://db.internal:5432/boo%3Fp",
+			forbidden: []string{"s3cret", "@", "?"},
+		},
+		{
+			name:      "encoded hash in database name stays escaped",
+			dsn:       "postgres://boop:s3cret@db.internal/boo%23p",
+			want:      "postgres://db.internal/boo%23p",
+			forbidden: []string{"s3cret", "@", "#"},
+		},
+		{
 			name:      "unencoded at-sign in password",
 			dsn:       "postgres://boop:s3@cret@db.internal/boop",
 			want:      "postgres://db.internal/boop",
