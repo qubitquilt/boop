@@ -103,11 +103,11 @@ func (r *ForemanRunner) Workflow() dbos.Workflow[webhook.ForemanInput, ForemanOu
 // decision re-reads the store in a checkpointed step, so replay after
 // a restart re-derives the same state.
 type foremanExec struct {
-	r        *ForemanRunner
-	in       webhook.ForemanInput
-	failed   map[string]bool
-	sliceSeq int
-	stepN    int
+	r      *ForemanRunner
+	in     webhook.ForemanInput
+	failed map[string]bool
+	round  int
+	stepN  int
 }
 
 func (e *foremanExec) nextStepName(prefix string) string {
@@ -270,15 +270,15 @@ func (e *foremanExec) setStatus(ctx dbos.Context, status store.PlanStatus) error
 // step re-submits the same Job identity (the submit edge treats the
 // duplicate as success) instead of a second, divergent slice.
 func (e *foremanExec) launchSlice(ctx dbos.Context, kind string, assessments []webhook.ForemanSliceAssessment, criteria []webhook.ForemanSliceGoalCriterion, failedIDs []string) error {
-	e.sliceSeq++
-	seq := e.sliceSeq
+	e.round++
+	round := e.round
 	name := e.nextStepName("submit-slice")
 	_, err := dbos.RunAsStep(ctx, func(stepCtx context.Context) (bool, error) {
 		plan, loadErr := e.r.store.GetPlanByID(stepCtx, e.in.TenantID, e.in.PlanID)
 		if loadErr != nil {
 			return false, loadErr
 		}
-		slice := foremanSliceFromPlan(e.in, plan, kind, seq, assessments, criteria, failedIDs)
+		slice := foremanSliceFromPlan(e.in, plan, kind, round, assessments, criteria, failedIDs)
 		raw, marshalErr := json.Marshal(slice)
 		if marshalErr != nil {
 			return false, marshalErr
@@ -296,7 +296,7 @@ func (e *foremanExec) launchSlice(ctx dbos.Context, kind string, assessments []w
 			AnchorRef:        e.in.PlanID,
 			HeadSHA:          headSHA,
 			BaseRef:          e.in.BaseRef,
-			Attempt:          seq,
+			Attempt:          round,
 			ForemanSliceJSON: string(raw),
 		})
 		if submitErr != nil {

@@ -505,6 +505,44 @@ export async function runForemanWorkflow(
     );
   }
 
+  return runAssessSlice(input, ctx, effectiveDeps, {
+    log,
+    errlog,
+    stages,
+    dispatched,
+    finish,
+  });
+}
+
+// runAssessSlice is the assess half of runForemanWorkflow,
+// extracted (#1544 O2) so assess-slice logic churn stays out of
+// the dispatch branch and the shared confirm-context gate.
+// It receives the caller's stage log, dispatch log, and finish
+// finisher by reference: mutations and finish order are exactly
+// as they were inline.
+async function runAssessSlice(
+  input: ForemanSliceInput,
+  ctx: Pick<Ctx, "dashboardUrl" | "dashboardToken" | "jobName">,
+  deps: ForemanDeps,
+  run: {
+    log: ForemanDeps["log"];
+    errlog: NonNullable<ForemanDeps["errlog"]>;
+    stages: ForemanStageRecord[];
+    dispatched: string[];
+    finish: (
+      outcome: string,
+      stageId: ForemanStageId,
+      stageStatus: "passed" | "failed",
+      detail: string,
+    ) => Promise<ForemanWorkflowResult>;
+  },
+): Promise<ForemanWorkflowResult> {
+  const sliceKind = input.slice || "";
+  const log = run.log;
+  const errlog = run.errlog;
+  const stages = run.stages;
+  const dispatched = run.dispatched;
+  const finish = run.finish;
   // Assess slice: retry coders that failed before opening a PR, then
   // judge each PR item: merge at both gates, or dispatch a fix coder
   // at the review feedback (decision 1's loop).
@@ -522,7 +560,7 @@ export async function runForemanWorkflow(
     await postForemanSliceResult(
       { plan_id: input.plan_id, slice: sliceKind, outcome: "failed" },
       ctx as Ctx,
-      effectiveDeps,
+      deps,
     );
     throw new Error(
       `assess slice requires a valid round (got ${JSON.stringify(input.round)})`,
@@ -560,7 +598,7 @@ export async function runForemanWorkflow(
   const itemByID = new Map(input.items.map((i) => [i.id, i]));
   for (const itemID of input.failed_item_ids ?? []) {
     if (!itemByID.has(itemID)) continue;
-    const outcome = await dispatchCoder(ctx, effectiveDeps, input, itemID, {
+    const outcome = await dispatchCoder(ctx, deps, input, itemID, {
       idempotencyKey: `retry/${input.plan_id}/${itemID}/${input.head_sha}/${input.round ?? 0}`,
       feedback:
         "The previous coding run for this plan item failed before opening a pull request. Retry the item.",
@@ -599,7 +637,7 @@ export async function runForemanWorkflow(
       let headSha = assessment.reviewed_head_sha || undefined;
       try {
         const current = await readCurrentPRHead(
-          effectiveDeps,
+          deps,
           input.owner,
           input.repo,
           assessment.pr_number,
@@ -623,7 +661,7 @@ export async function runForemanWorkflow(
       }
       const outcome = await dispatchCoder(
         ctx,
-        effectiveDeps,
+        deps,
         input,
         assessment.item_id,
         {
@@ -659,7 +697,7 @@ export async function runForemanWorkflow(
 
     let mergeOutcome: MergePullRequestOutcome;
     try {
-      mergeOutcome = await mergePullRequest(effectiveDeps, {
+      mergeOutcome = await mergePullRequest(deps, {
         owner: input.owner,
         repo: input.repo,
         prNumber: assessment.pr_number,
@@ -697,7 +735,7 @@ export async function runForemanWorkflow(
         outcome: mergeOutcome.outcome,
       },
       ctx as Ctx,
-      effectiveDeps,
+      deps,
     );
     if (!recordPosted) {
       return finish(
@@ -726,6 +764,7 @@ export async function runForemanWorkflow(
       : "all assessed pull requests merged at acceptance",
   );
 }
+
 
 export async function runForemanMode(
   env: NodeJS.ProcessEnv,
