@@ -699,7 +699,7 @@ function parseJsonEnv<T>(raw: string | undefined, fallback: T): T {
 }
 
 // The snake_case context document the receiver stamps as
-// BOOP_LEARNING_CONTEXT_JSON (webhook/push.go learningContext).
+// BOOP_LEARNING_CONTEXT_JSON (webhook/learning_dispatch.go learningContext).
 type LearningContextDocument = {
   commit_sha?: string;
   commit_ref?: string;

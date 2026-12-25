@@ -210,8 +210,15 @@ func seedLearningContextStore(t *testing.T) (*store.Store, store.Theme, store.Ti
 func TestBOOP575_BuildLearningContextJSONAssemblesCommitLineage(t *testing.T) {
 	st, theme, ticket, goal := seedLearningContextStore(t)
 	h := &Handler{store: st, logger: slog.New(slog.NewJSONHandler(io.Discard, nil))}
-	raw, err := h.buildLearningContextJSON(context.Background(), "acme", "acme", "boop",
-		pushTestSHA, "main", "refs/heads/main", "Enforce constant-time verification")
+	raw, err := h.buildLearningContextJSON(context.Background(), buildLearningContextArgs{
+		tenantID:      "acme",
+		owner:         "acme",
+		repo:          "boop",
+		commitSHA:     pushTestSHA,
+		baseRef:       "main",
+		anchorRef:     "refs/heads/main",
+		commitSubject: "Enforce constant-time verification",
+	})
 	if err != nil {
 		t.Fatalf("buildLearningContextJSON: %v", err)
 	}
