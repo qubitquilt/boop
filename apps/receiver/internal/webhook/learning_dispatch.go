@@ -47,12 +47,27 @@ func (h *Handler) executeLearningDispatch(ctx context.Context, intent DispatchIn
 		baseRef, _ = intent.Payload["default_branch"].(string)
 		baseRef = strings.TrimSpace(baseRef)
 	}
-	branchRef := strings.TrimSpace(intent.AnchorRef)
-	if branchRef == "" && baseRef != "" {
-		branchRef = "refs/heads/" + baseRef
+	// anchorRef is intent.AnchorRef passed through unchanged. On
+	// the push path it names the base branch; on the manual
+	// dispatch path the caller supplies it and nothing here
+	// checks that it names a branch (the learning runner's
+	// freeze-commit stage refuses a branch_ref that is not
+	// the base branch). It is stamped unchanged as the
+	// context's branch_ref and as the run's branch anchor.
+	anchorRef := strings.TrimSpace(intent.AnchorRef)
+	if anchorRef == "" && baseRef != "" {
+		anchorRef = "refs/heads/" + baseRef
 	}
 	subject, _ := intent.Payload["head_commit_msg"].(string)
-	contextJSON, err := h.buildLearningContextJSON(ctx, intent.TenantID, intent.Owner, intent.Repo, commitSHA, baseRef, branchRef, strings.TrimSpace(subject))
+	contextJSON, err := h.buildLearningContextJSON(ctx, buildLearningContextArgs{
+		tenantID:      intent.TenantID,
+		owner:         intent.Owner,
+		repo:          intent.Repo,
+		commitSHA:     commitSHA,
+		baseRef:       baseRef,
+		anchorRef:     anchorRef,
+		commitSubject: strings.TrimSpace(subject),
+	})
 	if err != nil {
 		return DispatchSubmission{}, err
 	}
@@ -62,7 +77,7 @@ func (h *Handler) executeLearningDispatch(ctx context.Context, intent DispatchIn
 		Repo:                intent.Repo,
 		Profile:             store.ProfileLearning,
 		AnchorType:          string(store.AnchorTypeBranch),
-		AnchorRef:           branchRef,
+		AnchorRef:           anchorRef,
 		HeadSHA:             commitSHA,
 		BaseRef:             baseRef,
 		InstallationID:      intent.InstallationID,
@@ -82,15 +97,15 @@ type learningContext struct {
 	CommitSHA string `json:"commit_sha"`
 	// CommitSubject is the head commit message's first line when
 	// the dispatch payload carried one. Empty when unknown.
-	CommitSubject string                  `json:"commit_subject,omitempty"`
-	CommitRef     string                  `json:"commit_ref"`
-	BaseRef       string                  `json:"base_ref"`
-	BranchRef     string                  `json:"branch_ref"`
-	PRs           []learningPRContext     `json:"pull_requests"`
-	Tickets       []learningTicketContext `json:"tickets"`
-	Themes        []learningThemeContext  `json:"themes"`
-	Goals         []learningGoalContext   `json:"goals"`
-	Verdicts      []learningVerdictCtx    `json:"verdicts"`
+	CommitSubject string                   `json:"commit_subject,omitempty"`
+	CommitRef     string                   `json:"commit_ref"`
+	BaseRef       string                   `json:"base_ref"`
+	BranchRef     string                   `json:"branch_ref"`
+	PRs           []learningPRContext      `json:"pull_requests"`
+	Tickets       []learningTicketContext  `json:"tickets"`
+	Themes        []learningThemeContext   `json:"themes"`
+	Goals         []learningGoalContext    `json:"goals"`
+	Verdicts      []learningVerdictContext `json:"verdicts"`
 }
 
 type learningPRContext struct {
@@ -126,10 +141,26 @@ type learningCriterionContext struct {
 	Threshold float64 `json:"threshold"`
 }
 
-type learningVerdictCtx struct {
+type learningVerdictContext struct {
 	RunID                 string  `json:"run_id"`
 	TicketCompletionScore float64 `json:"ticket_completion_score"`
 	CodeCorrectnessScore  float64 `json:"code_correctness_score"`
+}
+
+// buildLearningContextArgs carries buildLearningContextJSON's
+// inputs as named fields: seven plain strings positionally
+// would let a transposed argument compile silently.
+type buildLearningContextArgs struct {
+	tenantID  string
+	owner     string
+	repo      string
+	commitSHA string
+	baseRef   string
+	// anchorRef is stamped as the context document's
+	// branch_ref; see executeLearningDispatch for where it
+	// comes from and what is (not) checked about it.
+	anchorRef     string
+	commitSubject string
 }
 
 // buildLearningContextJSON assembles the head commit's learning
@@ -137,21 +168,21 @@ type learningVerdictCtx struct {
 // the edge graph, each ticket's lineage verdicts, the tenant's
 // themes (with states, so the runner enforces confirmed-only), and
 // the linked tickets' goals with their criteria.
-func (h *Handler) buildLearningContextJSON(ctx context.Context, tenantID, owner, repo, commitSHA, baseRef, branchRef, commitSubject string) (string, error) {
+func (h *Handler) buildLearningContextJSON(ctx context.Context, args buildLearningContextArgs) (string, error) {
 	doc := learningContext{
-		CommitSHA:     commitSHA,
-		CommitRef:     store.FormatCommitRef(owner, repo, commitSHA),
-		BaseRef:       baseRef,
-		BranchRef:     branchRef,
-		CommitSubject: commitSubject,
+		CommitSHA:     args.commitSHA,
+		CommitRef:     store.FormatCommitRef(args.owner, args.repo, args.commitSHA),
+		BaseRef:       args.baseRef,
+		BranchRef:     args.anchorRef,
+		CommitSubject: args.commitSubject,
 		PRs:           []learningPRContext{},
 		Tickets:       []learningTicketContext{},
 		Themes:        []learningThemeContext{},
 		Goals:         []learningGoalContext{},
-		Verdicts:      []learningVerdictCtx{},
+		Verdicts:      []learningVerdictContext{},
 	}
 
-	prEdges, err := h.store.ListEdgesTo(ctx, tenantID, store.EdgeNodeCommit, doc.CommitRef, store.EdgeKindPRHasCommit)
+	prEdges, err := h.store.ListEdgesTo(ctx, args.tenantID, store.EdgeNodeCommit, doc.CommitRef, store.EdgeKindPRHasCommit)
 	if err != nil {
 		return "", fmt.Errorf("load pull requests for commit %s: %w", doc.CommitRef, err)
 	}
@@ -169,7 +200,7 @@ func (h *Handler) buildLearningContextJSON(ctx context.Context, tenantID, owner,
 	seenTicket := map[string]bool{}
 	var ticketIDs []string
 	for _, prRef := range prRefs {
-		ticketEdges, err := h.store.ListEdgesTo(ctx, tenantID, store.EdgeNodePR, prRef, store.EdgeKindTicketHasPR)
+		ticketEdges, err := h.store.ListEdgesTo(ctx, args.tenantID, store.EdgeNodePR, prRef, store.EdgeKindTicketHasPR)
 		if err != nil {
 			return "", fmt.Errorf("load tickets for pull request %s: %w", prRef, err)
 		}
@@ -185,11 +216,11 @@ func (h *Handler) buildLearningContextJSON(ctx context.Context, tenantID, owner,
 	seenVerdictRun := map[string]bool{}
 	goalIDs := map[string]bool{}
 	for _, ticketID := range ticketIDs {
-		ticket, err := h.store.GetTicket(ctx, tenantID, ticketID)
+		ticket, err := h.store.GetTicket(ctx, args.tenantID, ticketID)
 		if err != nil {
 			if errors.Is(err, store.ErrTicketNotFound) {
 				h.logger.Warn("learning context: edge names unknown ticket; skipping",
-					"tenant", tenantID, "ticket_id", ticketID)
+					"tenant", args.tenantID, "ticket_id", ticketID)
 				continue
 			}
 			return "", fmt.Errorf("load ticket %s: %w", ticketID, err)
@@ -208,7 +239,7 @@ func (h *Handler) buildLearningContextJSON(ctx context.Context, tenantID, owner,
 		}
 		doc.Tickets = append(doc.Tickets, entry)
 
-		lineage, err := h.store.GetTicketLineage(ctx, tenantID, ticketID)
+		lineage, err := h.store.GetTicketLineage(ctx, args.tenantID, ticketID)
 		if err != nil {
 			return "", fmt.Errorf("load lineage for ticket %s: %w", ticketID, err)
 		}
@@ -218,7 +249,7 @@ func (h *Handler) buildLearningContextJSON(ctx context.Context, tenantID, owner,
 					continue
 				}
 				seenVerdictRun[run.RunID] = true
-				doc.Verdicts = append(doc.Verdicts, learningVerdictCtx{
+				doc.Verdicts = append(doc.Verdicts, learningVerdictContext{
 					RunID:                 run.RunID,
 					TicketCompletionScore: run.Verdict.TicketCompletionScore,
 					CodeCorrectnessScore:  run.Verdict.CodeCorrectnessScore,
@@ -227,7 +258,7 @@ func (h *Handler) buildLearningContextJSON(ctx context.Context, tenantID, owner,
 		}
 	}
 
-	themes, err := h.store.ListThemes(ctx, tenantID)
+	themes, err := h.store.ListThemes(ctx, args.tenantID)
 	if err != nil {
 		return "", fmt.Errorf("load themes: %w", err)
 	}
@@ -241,11 +272,11 @@ func (h *Handler) buildLearningContextJSON(ctx context.Context, tenantID, owner,
 	}
 
 	for goalID := range goalIDs {
-		goal, err := h.store.GetGoal(ctx, tenantID, goalID)
+		goal, err := h.store.GetGoal(ctx, args.tenantID, goalID)
 		if err != nil {
 			if errors.Is(err, store.ErrUnknownGoal) {
 				h.logger.Warn("learning context: ticket names unknown goal; skipping",
-					"tenant", tenantID, "goal_id", goalID)
+					"tenant", args.tenantID, "goal_id", goalID)
 				continue
 			}
 			return "", fmt.Errorf("load goal %s: %w", goalID, err)
@@ -268,7 +299,7 @@ func (h *Handler) buildLearningContextJSON(ctx context.Context, tenantID, owner,
 
 	raw, err := json.Marshal(doc)
 	if err != nil {
-		return "", fmt.Errorf("marshal learning context for commit %s: %w", commitSHA, err)
+		return "", fmt.Errorf("marshal learning context for commit %s: %w", args.commitSHA, err)
 	}
 	return string(raw), nil
 }
