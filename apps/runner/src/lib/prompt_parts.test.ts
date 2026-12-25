@@ -203,8 +203,10 @@ test("stripFrontmatter pins the exact body for each frontmatter shape", () => {
     { name: "empty input", raw: "", body: "" },
   ];
   for (const c of cases) {
+    // Exact literal only: stripFrontmatter delegates to
+    // parseFrontmatter().body, so a second parse assertion here
+    // could not fail independently of the strip assertion.
     assert.equal(stripFrontmatter(c.raw), c.body, c.name);
-    assert.equal(parseFrontmatter(c.raw).body, c.body, c.name);
   }
 });
 
