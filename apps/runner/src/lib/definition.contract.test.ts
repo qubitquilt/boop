@@ -743,6 +743,53 @@ test("the coding-foreman workflow definition declares its profile, enough-contex
   );
 });
 
+test("the coding workflow definition declares its profile, goal, checkpoints, stage-level rewinds, and stages", () => {
+  const file = path.join(WORKFLOWS_DIR, "coding.yaml");
+  const doc = parseYaml(readFileSync(file, "utf8")) as {
+    workflow: string;
+    runner_profile: string;
+    entry: string;
+    deadline: string;
+    checkpoints: string[];
+    goal: {
+      deliverable: string;
+      criteria: Array<{ dimension: string; question: string }>;
+    };
+    stages: Array<{ id: string; rewind_to?: string }>;
+  };
+  assert.deepEqual(validateDefinition(doc, "coding.yaml"), []);
+  assert.equal(doc.workflow, "coding");
+  assert.equal(doc.runner_profile, "coding");
+  assert.equal(doc.entry, "freeze-plan-item");
+  assert.equal(doc.deadline, "30m");
+  assert.equal(doc.goal.deliverable, "pull-request");
+  assert.ok(doc.goal.criteria.length >= 2);
+  assert.ok(
+    doc.goal.criteria.some((c) =>
+      /push only to the branch the plan item declares/i.test(c.question),
+    ),
+    "expected a machine-checkable criterion pinning pushes to the declared branch",
+  );
+  assert.ok(doc.checkpoints.includes("frozen-plan-item"));
+  assert.deepEqual(
+    doc.stages.map((s) => s.id),
+    ["freeze-plan-item", "write-change", "run-tests", "ship-pr"],
+  );
+  // `rewind_to` is a stage-level field (#1541): nested inside
+  // `retry` it would fail the strict retry schema above, and a
+  // target naming no checkpoint fails the checkpoint rule. Pin the
+  // four targets so neither regression ships silently.
+  assert.deepEqual(
+    doc.stages.map((s) => [s.id, s.rewind_to]),
+    [
+      ["freeze-plan-item", "frozen-plan-item"],
+      ["write-change", "frozen-plan-item"],
+      ["run-tests", "change-written"],
+      ["ship-pr", "tests-passed"],
+    ],
+  );
+});
+
 test("the learning workflow definition declares its profile, entry, goal, checkpoints, and stages", () => {
   const file = path.join(WORKFLOWS_DIR, "learning.yaml");
   const bytes = readFileSync(file, "utf8");
