@@ -148,6 +148,16 @@ func resolveRepoMode(raw string, logger *slog.Logger) string {
 	return webhook.ParseRepoMode(raw)
 }
 
+// logDataLayerEnabled emits the boot line naming the enabled
+// data layer. The database attribute is the redacted DSN
+// (BOOP-1562): scheme, host, and database name only, so the
+// credential in BOOP_DATABASE_URL never reaches the logs.
+// Extracted from main so the emission site itself is pinned
+// by a capture-logger test in this package.
+func logDataLayerEnabled(logger *slog.Logger, cfg webhook.Config) {
+	logger.Info("data layer enabled", "database", cfg.RedactedDBPath())
+}
+
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
 		Level: parseLevel(os.Getenv("LOG_LEVEL")),
@@ -521,7 +531,7 @@ func main() {
 	if h.Store() == nil {
 		logger.Warn("data layer disabled: BOOP_DATABASE_URL is empty or could not be opened; /api/runs, /api/stats, /api/installations, and the runner POST endpoints are 503")
 	} else {
-		logger.Info("data layer enabled", "database", cfg.RedactedDBPath())
+		logDataLayerEnabled(logger, cfg)
 	}
 	// QUB-106: log the OpenRouter model the receiver is
 	// forwarding so an operator can confirm the wire-up from
