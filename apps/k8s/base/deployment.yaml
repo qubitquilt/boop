@@ -266,12 +266,13 @@ spec:
             # database under the `dbos` schema (ADR-WORKFLOW-B-02 D1),
             # so BOOP_DBOS_SYSTEM_DATABASE_URL reuses the existing
             # boop-secrets / boop-db-url key — no new secret is needed.
-            # BOOP_ORCHESTRATOR_DBOS ships off ("0") until cutover.
+            # BOOP_ORCHESTRATOR_DBOS is enabled ("1") for the cutover;
+            # rollback is flipping it back to "0" and letting ArgoCD sync.
             # BOOP_DBOS_APPLICATION_VERSION is pinned for the whole
             # phase and must stay identical across all replicas;
             # bumping it strands workflows parked under the old value.
             - name: BOOP_ORCHESTRATOR_DBOS
-              value: "0"
+              value: "1"
             - name: BOOP_DBOS_SYSTEM_DATABASE_URL
               valueFrom:
                 secretKeyRef:
