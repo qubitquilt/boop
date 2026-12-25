@@ -90,7 +90,7 @@ type Config struct {
 	// createPVCForTenantRepo.
 	TenantPVCStorageClass string
 	BotLogin              string // GitHub login of the bot, used to ignore self-comments
-	DBPath                string // sqlite path; empty disables the data layer (legacy mode)
+	DBPath                string // Postgres DSN (BOOP_DATABASE_URL); empty disables the data layer. Plain paths are legacy input that RedactedDSN handles safely.
 	// JobTokenSecret is the BOOP-13 HMAC secret for
 	// mintJobToken / validateJobToken. The receiver refuses
 	// to start if this is unset; main.go maps
@@ -294,6 +294,15 @@ type Config struct {
 	// a per-artifact `retention_days` integer.
 	RustFSPutTTLSeconds int
 	RustFSGetTTLSeconds int
+}
+
+// RedactedDBPath renders DBPath for a log line: scheme, host
+// (with port), and database name only, never the credentials
+// the DSN carries (BOOP-1562). The startup log emits it
+// through logDataLayerEnabled in cmd/receiver, whose
+// capture-logger test pins the emission site itself.
+func (c Config) RedactedDBPath() string {
+	return store.RedactedDSN(c.DBPath)
 }
 
 // ghClientAPI captures the GitHub client surface the webhook

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -265,6 +266,46 @@ func pgDumpDSN(dsn string) string {
 		kept = append(kept, tok.raw)
 	}
 	return strings.Join(kept, " ")
+}
+
+// RedactedDSN renders a data source name for a log line: the
+// scheme, host (with port), and database path only. Userinfo,
+// passwords, query parameters, and fragments never appear in
+// the output, so a value produced here is safe to log even
+// when the DSN carries credentials (BOOP-1562: the receiver's
+// startup line used to print BOOP_DATABASE_URL verbatim).
+//
+// A value that is not a URL degrades without echoing the raw
+// input, which could be a keyword/value DSN carrying a
+// password: keyword form collapses to a fixed label, and a
+// plain path (the SQLite-era DBPath) reduces to its base
+// name with any query suffix dropped.
+func RedactedDSN(dsn string) string {
+	dsn = strings.TrimSpace(dsn)
+	if dsn == "" {
+		return ""
+	}
+	if strings.Contains(dsn, "://") {
+		u, err := url.Parse(dsn)
+		if err != nil || u.Scheme == "" {
+			return "<redacted-dsn>"
+		}
+		// u.Host excludes userinfo; query and fragment are
+		// dropped by construction. EscapedPath keeps an
+		// encoded ? or # in the database name escaped, so
+		// no literal delimiter re-emerges in the output.
+		return u.Scheme + "://" + u.Host + u.EscapedPath()
+	}
+	if strings.Contains(dsn, "=") {
+		// Keyword/value DSN (host=... password=...): the raw
+		// form can carry a password, so nothing of it is logged.
+		return "<redacted-dsn>"
+	}
+	path := dsn
+	if idx := strings.IndexAny(path, "?#"); idx >= 0 {
+		path = path[:idx]
+	}
+	return filepath.Base(path)
 }
 
 // OpenAdmin returns a raw *sql.DB against the base DSN
