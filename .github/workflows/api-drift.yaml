@@ -1,8 +1,9 @@
 # BOOP-33/c/d: the API-spec drift + lint CI check.
 #
-# Runs on every PR: regenerates both codegen targets from
+# Runs on every PR: regenerates all codegen targets from
 # apps/api/openapi.yaml (the Go types on the receiver and
-# the TS client types in packages/api-client) and fails the
+# the CLI, and the TS client types in packages/api-client)
+# and fails the
 # build when the committed output drifts from the spec.
 # Adds `redocly lint` (zero errors required), the gate any
 # new endpoint must clear.
@@ -16,7 +17,8 @@ name: api-spec-drift
 
 on:
   # Path-filtered: this workflow only ever reads apps/api/openapi.yaml,
-  # the generated Go types on the receiver, and packages/api-client.
+  # the generated Go types on the receiver and the CLI, and
+  # packages/api-client.
   # A change anywhere else (a web-tenant style tweak, k8s manifests,
   # docs) cannot drift the OpenAPI codegen output, so it used to run
   # on every push and PR for nothing.
@@ -24,6 +26,7 @@ on:
     paths:
       - 'apps/api/**'
       - 'apps/receiver/internal/api/**'
+      - 'apps/cli/internal/api/**'
       - 'packages/api-client/**'
       - '.github/workflows/api-drift.yaml'
   push:
@@ -31,6 +34,7 @@ on:
     paths:
       - 'apps/api/**'
       - 'apps/receiver/internal/api/**'
+      - 'apps/cli/internal/api/**'
       - 'packages/api-client/**'
       - '.github/workflows/api-drift.yaml'
 
@@ -55,7 +59,7 @@ jobs:
           go-version-file: apps/receiver/go.mod
           cache-dependency-path: apps/receiver/go.sum
       # The boop-runner-set pods (ubuntu base + git only) do not
-      # ship `make`; hosted runners do. The two api-gen targets
+      # ship `make`; hosted runners do. The api-gen targets
       # the Makefiles run are otherwise pure `go run` / `bun x`,
       # so install make before them.
       - name: Install make
@@ -63,7 +67,7 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: latest
-      # The drift check regenerates both targets and fails
+      # The drift check regenerates every target and fails
       # on diff. Regenerating in one job keeps the failure
       # message in one place ("run make api-gen and commit")
       # for whichever output drifted.
@@ -72,6 +76,11 @@ jobs:
         working-directory: apps/receiver
       - name: Check Go types have not drifted
         run: git diff --exit-code -- apps/receiver/internal/api/types.gen.go
+      - name: Generate CLI Go types from the spec (BOOP-46)
+        run: make api-gen
+        working-directory: apps/cli
+      - name: Check CLI Go types have not drifted
+        run: git diff --exit-code -- apps/cli/internal/api/types.gen.go
       - name: Generate TS client types from the spec (BOOP-33)
         run: |
           cd packages/api-client

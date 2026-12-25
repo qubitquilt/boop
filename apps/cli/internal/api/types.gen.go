@@ -1463,6 +1463,27 @@ type Initiative struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
+// KnowledgeEntry One thing the learning runner learned about a confirmed theme, with
+// provenance (BOOP-575, #1085): the run it came from, the ticket or
+// commit it came from (and the pull request when present), when it
+// was learned, and the runner's confidence. Impact and goal progress
+// are recorded only when measured with evidence; otherwise empty.
+type KnowledgeEntry struct {
+	Body         string    `json:"body"`
+	CommitSha    *string   `json:"commit_sha,omitempty"`
+	Confidence   float32   `json:"confidence"`
+	GoalId       *string   `json:"goal_id,omitempty"`
+	GoalProgress *string   `json:"goal_progress,omitempty"`
+	Id           string    `json:"id"`
+	Impact       *string   `json:"impact,omitempty"`
+	LearnedAt    time.Time `json:"learned_at"`
+	PrRef        *string   `json:"pr_ref,omitempty"`
+	RunId        string    `json:"run_id"`
+	TenantId     string    `json:"tenant_id"`
+	ThemeId      string    `json:"theme_id"`
+	TicketId     *string   `json:"ticket_id,omitempty"`
+}
+
 // KpiBlock defines model for KpiBlock.
 type KpiBlock struct {
 	ActiveTenants int     `json:"active_tenants"`
@@ -1781,6 +1802,19 @@ type ProviderProtocol string
 
 // ProviderSlot defines model for ProviderSlot.
 type ProviderSlot string
+
+// RecordKnowledgeEntryRequest defines model for RecordKnowledgeEntryRequest.
+type RecordKnowledgeEntryRequest struct {
+	Body         string  `json:"body"`
+	CommitSha    *string `json:"commit_sha,omitempty"`
+	Confidence   float32 `json:"confidence"`
+	GoalId       *string `json:"goal_id,omitempty"`
+	GoalProgress *string `json:"goal_progress,omitempty"`
+	Impact       *string `json:"impact,omitempty"`
+	PrRef        *string `json:"pr_ref,omitempty"`
+	ThemeId      string  `json:"theme_id"`
+	TicketId     *string `json:"ticket_id,omitempty"`
+}
 
 // RecordMergeRequest One merge attempt reported by a coding-foreman run (BOOP-574,
 // #1084). `merged` requires `merge_commit_sha`.
@@ -3296,6 +3330,11 @@ type TenantThemeCreateRequest struct {
 	Title       string  `json:"title"`
 }
 
+// TenantThemeKnowledgeResponse defines model for TenantThemeKnowledgeResponse.
+type TenantThemeKnowledgeResponse struct {
+	Entries []KnowledgeEntry `json:"entries"`
+}
+
 // TenantThemeRenameRequest defines model for TenantThemeRenameRequest.
 type TenantThemeRenameRequest struct {
 	Title string `json:"title"`
@@ -3953,6 +3992,9 @@ type RecordRunnerFindingsJSONRequestBody RecordRunnerFindingsJSONBody
 
 // RecordForemanSliceResultJSONRequestBody defines body for RecordForemanSliceResult for application/json ContentType.
 type RecordForemanSliceResultJSONRequestBody = ForemanSliceResultRequest
+
+// RecordRunKnowledgeJSONRequestBody defines body for RecordRunKnowledge for application/json ContentType.
+type RecordRunKnowledgeJSONRequestBody = RecordKnowledgeEntryRequest
 
 // RecordRunManifestJSONRequestBody defines body for RecordRunManifest for application/json ContentType.
 type RecordRunManifestJSONRequestBody = RunManifestRecord
