@@ -1,10 +1,45 @@
 # Product Surface
 
-> The end-user perspective. What a PR author sees when BoopPr reviews their PR.
+> The product surface. BoopPr is a code-intelligence platform. PR review
+> is its first shipped surface. This page states what tenants and PR
+> authors get from each surface.
 
-This is the contract BoopPr offers to humans opening pull requests in the
-`qubitquilt` org. Everything inside `boop` is implementation; this page is
-the surface.
+BoopPr is a multi-tenant GitHub App. Each tenant onboards its own GitHub
+App, and every run executes in a sandboxed Kubernetes Job. Under the
+review sits a code-intelligence layer that persists across PRs: a
+findings ledger keyed by fingerprint, a stored summary per run, and a
+Tokenade structural index of the checkout when the `code_graph` flag is
+on. A re-review reads that layer before it posts, so findings carry over
+instead of starting cold. Everything inside `boop` is implementation;
+this page is the surface.
+
+## Platform and code-intelligence surfaces
+
+BoopPr ships four surfaces today. PR review is the one described in
+detail below. The other three sit under it and read the same stored
+runs, findings, and summaries.
+
+1. **PR review.** On PR open or on `@BoopPr review`, a staged
+   multi-expert review runs in a sandboxed Job. It posts a status
+   comment, one summary, and up to eight inline comments. Behind the
+   tenant `auto_fix` flag, the fixer commits a bounded patch instead,
+   and the fix push triggers one depth-of-one re-review. See
+   [Triggers](#triggers) and
+   [What the author sees on the PR](#what-the-author-sees-on-the-pr).
+2. **Cross-PR persistence.** Each finding lands in a ledger
+   (`pr_findings`, one row per PR and fingerprint). On the next run the
+   ledger states each finding as fixed, still open, or not verifiable.
+   Each run also stores its summary (`pr_summaries`). A re-review diffs
+   only the delta since the last reviewed commit and reads the ledger
+   first, so an addressed finding stays addressed.
+3. **Structural index.** When the `code_graph` flag is on, Tokenade
+   indexes the checkout. The index feeds the structural briefing, the
+   affected-test list, and the `code_search` tool during the run. File
+   reads stay plain file reads.
+4. **Tenant console, API, and CLI.** Tenants work in the tenant console
+   over runs, pull requests, reports, audit, billing, and settings,
+   behind session and RBAC gates. The `boop` CLI reads the same
+   receiver API for agents and humans.
 
 ## Triggers
 
