@@ -1,83 +1,86 @@
 name: sync-image-digests
 
-# After a successful build, query the registry for the current :stable
-# digest of each image and open a PR that updates the kustomize
-# overlay and the runner-image ConfigMap so the next ArgoCD sync
-# pins the Deployment / Job template to the bytes that were just
-# built. Without this, K8s never rolls the Deployment on a
-# registry-only image change (the :stable tag is the same string
-# in git). The PR is opened instead of pushing directly to main so
-# the repo's "changes must be made through a pull request" branch
-# protection rule is satisfied. The squash merge produces a commit
-# on main signed by the human merger, which satisfies the
-# required_signatures rule; the branch commit is created through
-# GitHub's createCommitOnBranch GraphQL mutation so it is signed by
-# GitHub automatically and satisfies main-hardening rules without
-# needing bot-side SSH signing keys.
+# After a successful per-surface release build, query the registry for
+# the released version's digest and open a PR that updates the kustomize
+# overlay and the runner-image ConfigMap so the next ArgoCD sync pins
+# the Deployment / Job template to the bytes that were just released.
+# Without this, K8s never rolls the Deployment on a registry-only image
+# change (the git manifest carries a digest, not a moving tag). The PR
+# is opened instead of pushing directly to main so the repo's "changes
+# must be made through a pull request" branch protection rule is
+# satisfied. The squash merge produces a commit on main signed by the
+# human merger, which satisfies the required_signatures rule; the
+# branch commit is created through GitHub's createCommitOnBranch
+# GraphQL mutation so it is signed by GitHub automatically and
+# satisfies main-hardening rules without needing bot-side SSH signing
+# keys.
 #
-# C2 (security review): the receiver image is already
-# digest-pinned via the kustomize `images:` block, but the runner
-# image lived in the boop-config ConfigMap as a mutable :stable
-# tag. A compromised `packages: write` could re-tag :stable and
-# the next Job would run attacker code with the GitHub App's
-# installation token and the OpenRouter API key. The runner block
-# below resolves :stable -> sha256:... and writes the digest into
-# the ConfigMap's JOB_IMAGE value, then opens a PR to commit the
-# pin.
+# C2 (security review): the receiver image is already digest-pinned
+# via the kustomize `images:` block, but the runner image lived in the
+# boop-config ConfigMap as a mutable tag. A compromised
+# `packages: write` could re-tag the release version and the next Job
+# would run attacker code with the GitHub App's installation token and
+# the OpenRouter API key. The runner block below resolves the released
+# version -> sha256:... and writes the digest into the ConfigMap's
+# JOB_IMAGE value, then opens a PR to commit the pin.
 #
-# Fan-in: build-receiver and build-runner run as two independent
-# workflows and complete at different latencies (the runner image
-# is smaller, so build-runner finishes ~15s earlier than
-# build-receiver on a typical push). The workflow_run event fires
-# once per upstream completion, but the first event lands when only
-# one image has been pushed under :stable — so the digest query
-# would pin a half-correct pair (the just-pushed image + the
-# previous cycle's stale image for the other). This ran twice per
-# push (once per upstream), and each run committed a half-correct
-# state to main; the correct pair only landed on the second run's
-# commit, ~30-60s later.
+# Release gate: main pushes, PR builds, and branch dispatches deploy
+# nothing. Their `workflow_run` completions arrive here and exit
+# success as no-ops with a log line. Only two shapes move pins:
 #
-# The fix adds a "Wait for sibling upstream build" step at the
-# top of the job. When this workflow fires via workflow_run, the
-# job polls the GitHub Actions API for the OTHER upstream's
-# successful run on the same head SHA; only when both are
-# confirmed does the job proceed to the digest query. The two
-# back-to-back workflow_run triggers coalesce on the same job
-# (concurrency.cancel-in-progress) and the second one waits
-# instead of immediately racing. workflow_dispatch skips the wait
-# (operator chose to run it manually; they can re-trigger if the
-# pair is wrong).
+# - A release-tag build: the upstream `head_ref` matches that
+#   surface's `<surface>-v*` prefix, which becomes a one-surface
+#   release input for this run (the human tag-push path).
+# - A manual `workflow_dispatch` with per-surface bare-version inputs
+#   (e.g. `receiver: 0.1.0`). Empty inputs are not in the release and
+#   their pins are untouched — a partial release cannot move other
+#   pins, and a mixed dispatch never falls back to `:stable` for the
+#   unset surfaces. A dispatch with NO inputs at all is the documented
+#   rollback path: every surface resolves its current `:stable`.
 #
-# QUB-125: each upstream build is also scoped to its own subtree
-# (`build-receiver.yaml` matches `apps/receiver/**` +
-# `.github/workflows/build-receiver.yaml`; `build-runner.yaml`
-# matches `apps/runner/**` + `.github/workflows/build-runner.yaml`,
-# PR #166 / QUB-119). A push that touches only one subtree fires
-# only one upstream; the sibling will never arrive on this head
-# SHA, so the wait would spin until the 5-minute deadline. The
-# wait step now reads the files changed by the head SHA and
-# short-circuits when the sibling's path filter is empty. The
-# same paths apply to `pull_request`, so PR builds take the same
-# path.
+# All requested digests are resolved and verified against GHCR
+# (verify-image-digest.sh) before any pin is written, so a missing
+# version fails closed with every previous pin still in place. There
+# is no sibling wait any more: each surface syncs independently, and
+# the shared sync PR branch is serialized by the concurrency group
+# with cancel-in-progress disabled, so a stray run cannot cancel a
+# release tail.
 #
-# BOOP-378: a pull_request build of either upstream used to fire this
-# workflow on purpose, on the reasoning that the digest query still
-# resolves the current :stable (the latest main build), so a PR run
-# would open a harmless no-op sync PR. Two costs made that not worth
-# it: 115 of the 2,030 runs in the 2026-10-01..17 window were PR
-# triggered, and each one took a slot on the shared runner set
-# (BOOP-377 queue time). A PR build never pushes :stable — the
-# build-push-action gates on push — so it cannot change the pair this
-# workflow pins. The job now runs only for a non-PR workflow_run or an
-# explicit dispatch. `!= 'pull_request'` rather than `== 'push'` keeps
-# the nightly chain alive: rebuild-runner-nightly dispatches
-# build-runner, whose workflow_run event is `workflow_dispatch`.
+# The CLI image is excluded: it has no overlay or JOB_IMAGE consumer.
+# Its own build workflow still publishes its `cli-v*` release tags
+# including `:stable`.
 
 on:
   workflow_run:
-    workflows: [build-receiver, build-runner, build-web-site]
+    workflows: [build-receiver, build-runner, build-web-admin, build-web-tenant, build-web-site]
     types: [completed]
   workflow_dispatch:
+    inputs:
+      receiver:
+        description: 'Bare receiver version to pin (e.g. 0.1.0). Empty = not in this release.'
+        required: false
+        type: string
+        default: ''
+      runner:
+        description: 'Bare runner version to pin (e.g. 0.1.0). Empty = not in this release.'
+        required: false
+        type: string
+        default: ''
+      web_admin:
+        description: 'Bare web-admin version to pin (e.g. 0.1.0). Empty = not in this release.'
+        required: false
+        type: string
+        default: ''
+      web_tenant:
+        description: 'Bare web-tenant version to pin (e.g. 0.1.0). Empty = not in this release.'
+        required: false
+        type: string
+        default: ''
+      web_site:
+        description: 'Bare web-site version to pin (e.g. 0.1.0). Empty = not in this release.'
+        required: false
+        type: string
+        default: ''
 
 permissions:
   actions: read
@@ -87,20 +90,103 @@ permissions:
 
 concurrency:
   group: sync-image-digests
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   sync:
-    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event != 'pull_request')
     runs-on: boop-runner-set
     steps:
-      # The boop-runner-set pods do not ship the GitHub CLI
-      # (hosted ubuntu-latest runners pre-install it). Every
-      # step below shells out to `gh`, so install the pinned
-      # release first: download the linux/arm64 tarball,
-      # sha256-verify, unpack into /tmp, add to PATH via
-      # GITHUB_PATH so the later steps see it.
+      # Release gate. Decides whether this run may move any pin, and
+      # which surfaces are in the release. A no-op run exits success
+      # here with a clear log line; every later step is gated on
+      # `proceed == 'true'`.
+      - name: Release gate
+        id: gate
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          UPSTREAM_NAME: ${{ github.event.workflow_run.name }}
+          UPSTREAM_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          UPSTREAM_EVENT: ${{ github.event.workflow_run.event }}
+          HEAD_REF: ${{ github.event.workflow_run.head_ref }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          IN_RECEIVER: ${{ inputs.receiver }}
+          IN_RUNNER: ${{ inputs.runner }}
+          IN_WEB_ADMIN: ${{ inputs.web_admin }}
+          IN_WEB_TENANT: ${{ inputs.web_tenant }}
+          IN_WEB_SITE: ${{ inputs.web_site }}
+        run: |
+          set -euo pipefail
+          emit_outputs() {
+            echo "proceed=$1" >> "${GITHUB_OUTPUT}"
+            echo "mode=$2" >> "${GITHUB_OUTPUT}"
+            echo "receiver=${3:-}" >> "${GITHUB_OUTPUT}"
+            echo "runner=${4:-}" >> "${GITHUB_OUTPUT}"
+            echo "web_admin=${5:-}" >> "${GITHUB_OUTPUT}"
+            echo "web_tenant=${6:-}" >> "${GITHUB_OUTPUT}"
+            echo "web_site=${7:-}" >> "${GITHUB_OUTPUT}"
+          }
+          noop() {
+            echo "No-op: $1 No pins move; exiting success."
+            emit_outputs false noop
+          }
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
+            if [ -n "${IN_RECEIVER}${IN_RUNNER}${IN_WEB_ADMIN}${IN_WEB_TENANT}${IN_WEB_SITE}" ]; then
+              echo "Release dispatch: pinning the surfaces with a version input; unset surfaces stay untouched."
+              emit_outputs true release "${IN_RECEIVER}" "${IN_RUNNER}" "${IN_WEB_ADMIN}" "${IN_WEB_TENANT}" "${IN_WEB_SITE}"
+            else
+              echo "Manual dispatch with no inputs: rollback path, resolving current :stable for every surface."
+              emit_outputs true stable
+            fi
+            exit 0
+          fi
+          if [ "${EVENT_NAME}" != "workflow_run" ]; then
+            noop "unexpected event '${EVENT_NAME}'."
+            exit 0
+          fi
+          if [ "${UPSTREAM_CONCLUSION}" != "success" ]; then
+            noop "upstream ${UPSTREAM_NAME} concluded '${UPSTREAM_CONCLUSION}'."
+            exit 0
+          fi
+          SURFACE=""
+          PREFIX=""
+          case "${UPSTREAM_NAME}" in
+            build-receiver) SURFACE="receiver"; PREFIX="receiver-v" ;;
+            build-runner) SURFACE="runner"; PREFIX="runner-v" ;;
+            build-web-admin) SURFACE="web_admin"; PREFIX="web-admin-v" ;;
+            build-web-tenant) SURFACE="web_tenant"; PREFIX="web-tenant-v" ;;
+            build-web-site) SURFACE="web_site"; PREFIX="web-site-v" ;;
+            *) noop "unknown upstream '${UPSTREAM_NAME}'."; exit 0 ;;
+          esac
+          VERSION=""
+          if [ "${UPSTREAM_EVENT}" = "push" ]; then
+            for REF in "${HEAD_REF}" "${HEAD_BRANCH}"; do
+              if [ -n "${REF}" ] && [ "${REF#"$PREFIX"}" != "${REF}" ]; then
+                VERSION="${REF#"$PREFIX"}"
+                break
+              fi
+            done
+          fi
+          if [ -z "${VERSION}" ]; then
+            noop "upstream ${UPSTREAM_NAME} ran from '${HEAD_REF:-${HEAD_BRANCH}}' (${UPSTREAM_EVENT}), not a ${PREFIX}* release tag; main/PR/branch builds deploy nothing."
+            exit 0
+          fi
+          echo "Release run: upstream ${UPSTREAM_NAME} published ${SURFACE} ${VERSION}; pinning that one surface."
+          case "${SURFACE}" in
+            receiver) emit_outputs true release "${VERSION}" ;;
+            runner) emit_outputs true release "" "${VERSION}" ;;
+            web_admin) emit_outputs true release "" "" "${VERSION}" ;;
+            web_tenant) emit_outputs true release "" "" "" "${VERSION}" ;;
+            web_site) emit_outputs true release "" "" "" "" "${VERSION}" ;;
+          esac
+
+      # The boop-runner-set pods do not ship the GitHub CLI or yq
+      # (hosted ubuntu-latest runners pre-install gh). Every step
+      # below shells out to `gh`, and the digest-update step uses yq,
+      # so install the pinned releases first: download each tarball,
+      # sha256-verify, unpack into /tmp, add to PATH via GITHUB_PATH
+      # so the later steps see them.
       - name: Install gh + yq CLIs
+        if: steps.gate.outputs.proceed == 'true'
         env:
           GH_VERSION: 2.102.0
           GH_SHA256_ARM64: 7862c86c72f43df3a2d93ddde6f473285b4e2af61b494849846827e513ef6484
@@ -108,200 +194,25 @@ jobs:
           YQ_SHA256_ARM64: 8c27f6e7476fb5acefb9352e3d30f6bc2dc93f1956eb92e8da727173fb7ec6d3
         run: |
           set -euo pipefail
-          # The boop-runner-set pods do not ship the GitHub CLI or
-          # yq (hosted ubuntu-latest runners pre-install gh, pip
-          # and python tooling). Every step below shells out to
-          # `gh` (API calls, PR creation), and the digest-update
-          # step uses yq instead of the old pip + ruamel.yaml
-          # path. Download each release tarball, sha256-verify,
-          # unpack into /tmp, add to PATH via GITHUB_PATH so the
-          # later steps see it.
           mkdir -p /tmp/gh
           curl -fsSL "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_arm64.tar.gz" \
             -o /tmp/gh.tar.gz
-          echo "${GH_SHA256_ARM64}  /tmp/gh.tar.gz" | sha256sum -c -
+          echo "${GH_SHA256_ARM64} /tmp/gh.tar.gz" | sha256sum -c -
           tar -xzf /tmp/gh.tar.gz -C /tmp/gh --strip-components=1
           /tmp/gh/bin/gh --version
           echo "/tmp/gh/bin" >> "${GITHUB_PATH}"
           mkdir -p /tmp/yq
           curl -fsSL "https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}/yq_linux_arm64.tar.gz" \
             -o /tmp/yq.tar.gz
-          echo "${YQ_SHA256_ARM64}  /tmp/yq.tar.gz" | sha256sum -c -
+          echo "${YQ_SHA256_ARM64} /tmp/yq.tar.gz" | sha256sum -c -
           tar -xzf /tmp/yq.tar.gz -C /tmp/yq
           mv /tmp/yq/yq_linux_arm64 /tmp/yq/yq
           chmod 0755 /tmp/yq/yq
           /tmp/yq/yq --version
           echo "/tmp/yq" >> "${GITHUB_PATH}"
 
-      # QUB-114 (refined): wait for both upstream builds to land
-      # before resolving digests. Without this, the first sync run
-      # races against the slower upstream build and pins a
-      # half-correct pair (one fresh digest + one stale). We poll
-      # the GitHub Actions API rather than maintaining our own
-      # counter — the API is authoritative and survives workflow
-      # reruns.
-      #
-      # The trigger is one of {build-receiver, build-runner}. When
-      # that upstream completes successfully, this workflow fires
-      # via workflow_run. We then check whether the OTHER upstream
-      # has a successful run on the same head SHA. If so, both
-      # images are now pushed under :stable and the digest query
-      # will see the correct pair.
-      #
-      # QUB-125: each upstream's push trigger is scoped to its own
-      # subtree (PR #166 / QUB-119). A push that touches only one
-      # subtree fires only one upstream; the sibling will never
-      # arrive on this head SHA, so the wait must short-circuit.
-      # We resolve the files changed by this head SHA and skip the
-      # wait when none of them match the sibling's `paths:` filter.
-      # The filter is mirrored inline below; keep it in sync with
-      # the `on.push.paths:` and `on.pull_request.paths:` blocks
-      # in `build-receiver.yaml` / `build-runner.yaml`.
-      #
-      # What "github.event.workflow_run.created_at" is: it's the
-      # upstream run's created_at, NOT the workflow_run event
-      # timestamp. The two are within seconds, but using the
-      # upstream's created_at in a "< triggered_at" filter would
-      # exclude the upstream itself (created_at == triggered_at is
-      # not strictly less). So we filter on head_sha + conclusion
-      # only, and ask the API for runs in the last hour to bound
-      # the search.
-      - name: Wait for sibling upstream build
-        if: github.event_name == 'workflow_run'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
-          UPSTREAM: ${{ github.event.workflow_run.name }}
-          REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          # This step may be the run's first `gh` call; the transient
-          # "(HTTP 403)" retry, bounds, and failure-mode rationale are
-          # documented in the helper header (see .github/scripts/gh-with-retry.sh).
-          # Inline definition: this step runs before checkout.
-          gh_with_retry() {
-            local attempts=0 max=3 backoff out rc stderr_path stderr_content
-            while [ "$attempts" -lt "$max" ]; do
-              attempts=$((attempts + 1))
-              stderr_path=$(mktemp)
-              if out=$("$@" 2> "$stderr_path"); then
-                rc=0
-              else
-                rc=$?
-              fi
-              stderr_content=$(< "$stderr_path")
-              rm -f -- "$stderr_path"
-              if [ "$rc" -eq 0 ]; then
-                if [ -n "$stderr_content" ]; then
-                  printf '%s\n' "$stderr_content" >&2
-                fi
-                printf '%s\n' "$out"
-                return 0
-              fi
-              if ! printf '%s\n' "$stderr_content" | grep -qF '(HTTP 403)'; then
-                printf '%s\n' "$stderr_content" >&2
-                return "$rc"
-              fi
-              if [ "$attempts" -lt "$max" ]; then
-                backoff=$((attempts * 5))
-                echo "::warning::gh_with_retry attempt ${attempts}/${max} returned 403; backing off ${backoff}s" >&2
-                sleep "$backoff"
-              fi
-            done
-            printf '%s\n' "$stderr_content" >&2
-            return "$rc"
-          }
-          # build-web-site has no sibling pair — the wait exists to
-          # pair receiver+runner on the same SHA. Skip it.
-          if [ "${UPSTREAM}" = "build-web-site" ]; then
-            echo "Upstream is build-web-site (no sibling pair); skipping wait."
-            exit 0
-          fi
-          if [ "${UPSTREAM}" = "build-receiver" ]; then
-            SIBLING="build-runner"
-          else
-            SIBLING="build-receiver"
-          fi
-
-          # Mirror of the sibling workflow's `paths:` filter. Keep
-          # in sync with build-receiver.yaml / build-runner.yaml.
-          case "${SIBLING}" in
-            build-receiver)
-              SIBLING_REGEX='^(apps/receiver/|\.github/workflows/build-receiver\.yaml)' ;;
-            build-runner)
-              SIBLING_REGEX='^(apps/runner/|\.github/workflows/build-runner\.yaml)' ;;
-            *)
-              echo "::error::Unknown sibling workflow ${SIBLING}"
-              exit 1 ;;
-          esac
-
-          # QUB-125: short-circuit when the head SHA did not touch
-          # the sibling's subtree. If we did not skip here, the wait
-          # below would spin until the 5-minute deadline because the
-          # sibling upstream's `paths:` filter excludes this commit.
-          # PR head SHAs land here too (a `pull_request` build fires
-          # `workflow_run` the same way `push` does); the paths are
-          # identical between push and pull_request in the build
-          # workflows, so the same check covers both events.
-          #
-          # The first-parent commit API does not list changed files
-          # for merge commits whose first-parent diff is empty, so
-          # we use the full `/commits/{sha}` endpoint. The endpoint
-          # is paginated; `?per_page=100` covers anything we have
-          # ever committed (the repo's largest single-commit change
-          # to date is well under that).
-          TOUCHED="$(
-            gh_with_retry gh api "/repos/${REPO}/commits/${HEAD_SHA}?per_page=100" \
-              --jq '.files[]?.filename // empty'
-          )"
-          if [ -z "${TOUCHED}" ]; then
-            # Empty file list: a merge commit or an unborn
-            # ref. Treat as "no sibling path touched" and skip
-            # rather than guessing. If the operator wants to
-            # force a digest pin they can `workflow_dispatch`
-            # the workflow (which already skips the wait).
-            echo "::warning::No files returned for ${HEAD_SHA:0:7}; skipping sibling wait."
-            exit 0
-          fi
-          if ! printf "%s\n" "${TOUCHED}" | grep -Eq "${SIBLING_REGEX}"; then
-            echo "Sibling ${SIBLING} path not touched by ${HEAD_SHA:0:7}; skipping wait."
-            exit 0
-          fi
-
-          # 5 minutes covers a normal cold-cache build (the runner
-          # takes ~25s, the receiver ~1m30s without cache, plus
-          # buildx setup + push). Anything longer is a real outage
-          # and we want to fail loudly rather than spin silently.
-          # QUB-125: the wait only runs when the sibling's path
-          # filter matched above; a sibling that the path filter
-          # would have excluded is no longer in the deadline's
-          # path.
-          DEADLINE=$(date -u -d '+5 minutes' +%s)
-          while true; do
-            if [ "$(date -u +%s)" -gt "${DEADLINE}" ]; then
-              echo "::error::Timed out waiting for ${SIBLING} to complete for ${HEAD_SHA:0:7}"
-              exit 1
-            fi
-            # The API returns runs newest-first. Filter to runs on
-            # the same head SHA with a success conclusion. We don't
-            # filter on created_at against the upstream that
-            # triggered us, because github.event.workflow_run.created_at
-            # equals the upstream's created_at, and "<" would
-            # exclude the upstream itself.
-            SIBLING_OK="$(
-              gh_with_retry gh api "/repos/${REPO}/actions/workflows/${SIBLING}.yaml/runs?per_page=20" \
-                --jq ".workflow_runs[] | select(.head_sha == \"${HEAD_SHA}\" and .conclusion == \"success\") | .created_at" \
-                | head -1
-            )"
-            if [ -n "${SIBLING_OK}" ]; then
-              echo "Sibling ${SIBLING} completed for ${HEAD_SHA:0:7} at ${SIBLING_OK}; proceeding."
-              exit 0
-            fi
-            echo "Waiting for ${SIBLING} on ${HEAD_SHA:0:7}..."
-            sleep 15
-          done
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.gate.outputs.proceed == 'true'
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
 
@@ -312,77 +223,106 @@ jobs:
       # each resolved digest against the registry before it is written
       # to a manifest.
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: steps.gate.outputs.proceed == 'true'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Resolve current receiver + runner digests
+      # Resolve EVERY digest this run will pin, and verify each one
+      # against GHCR, before any pin is written. Release mode: a set
+      # input resolves `image:<bare-version>` and fails closed when
+      # missing; an empty input does no lookup and leaves that pin
+      # untouched. Stable mode (manual dispatch with no inputs, the
+      # rollback path): every surface resolves `:stable` — receiver
+      # and runner hard-fail when it is missing, the web images
+      # tolerate a missing `:stable` during their bootstrap window
+      # (preserved asymmetry from the previous all-stable sync).
+      - name: Resolve release digests (verified before any pin write)
         id: digests
+        if: steps.gate.outputs.proceed == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MODE: ${{ steps.gate.outputs.mode }}
+          REQ_RECEIVER: ${{ steps.gate.outputs.receiver }}
+          REQ_RUNNER: ${{ steps.gate.outputs.runner }}
+          REQ_WEB_ADMIN: ${{ steps.gate.outputs.web_admin }}
+          REQ_WEB_TENANT: ${{ steps.gate.outputs.web_tenant }}
+          REQ_WEB_SITE: ${{ steps.gate.outputs.web_site }}
         run: |
           set -euo pipefail
           source .github/scripts/gh-with-retry.sh
-          # Resolve the digest via the GitHub packages API rather than
-          # docker buildx imagetools — the runner may not be able to
+          # Resolve via the GitHub packages API rather than docker
+          # buildx imagetools — the runner may not be able to
           # authenticate against ghcr.io without an explicit login,
           # and the API works for any runner with packages:read.
-          # QUB-114: when the upstream trigger is build-web-site (a
-          # build-web-site PR or a build-web-site push to a path the
-          # receiver/runner paths-ignore doesn't share), the wait
-          # step above exits early and the digest step becomes this
-          # run's first gh api call — same 403 race window. The
-          # helper applies to every gh call in this step.
-          for IMAGE_NAME in boop-receiver boop-runner; do
-            VERSION_ID="$(
-              gh_with_retry gh api "/orgs/qubitquilt/packages/container/${IMAGE_NAME}/versions" \
-                --jq '.[] | select(.metadata.container.tags[]? == "stable") | .id' \
-                | head -1
+          # Sets RESOLVED_DIGEST. Returns 0 on success, 1 when no
+          # version carries the tag, 2 when a version was found but
+          # the API returned no digest for it.
+          RESOLVED_DIGEST=""
+          resolve_digest() {
+            local image_name="$1" tag="$2" version_id
+            RESOLVED_DIGEST=""
+            version_id="$(
+              gh_with_retry gh api "/orgs/qubitquilt/packages/container/${image_name}/versions" \
+                --jq ".[] | select(.metadata.container.tags[]? == \"${tag}\") | .id" \
+              | head -1
             )"
-            if [ -z "${VERSION_ID}" ]; then
-              echo "::error::No :stable version found for ${IMAGE_NAME}"
-              exit 1
+            if [ -z "${version_id}" ]; then
+              return 1
             fi
-            DIGEST="$(
-              gh_with_retry gh api "/orgs/qubitquilt/packages/container/${IMAGE_NAME}/versions/${VERSION_ID}" \
+            RESOLVED_DIGEST="$(
+              gh_with_retry gh api "/orgs/qubitquilt/packages/container/${image_name}/versions/${version_id}" \
                 --jq '.name'
             )"
-            if [ -z "${DIGEST}" ]; then
-              echo "::error::No digest returned for ${IMAGE_NAME} version ${VERSION_ID}"
-              exit 1
+            if [ -z "${RESOLVED_DIGEST}" ]; then
+              echo "::error::No digest returned for ${image_name} version ${version_id}"
+              return 2
             fi
-            # BOOP-498: the Packages API record is not proof the
-            # registry serves the digest. Fail before this run can
-            # write a pin nobody can pull.
-            .github/scripts/verify-image-digest.sh "ghcr.io/qubitquilt/${IMAGE_NAME}" "${DIGEST}"
-            echo "${IMAGE_NAME}=${DIGEST}" >> "${GITHUB_OUTPUT}"
-          done
-
-          # Web images: tolerate a missing :stable during each app's
-          # bootstrap window — an image does not exist until its
-          # build workflow first runs on main. A hard failure here
-          # would also block receiver/runner syncs in that window.
-          for IMAGE_NAME in boop-web-site boop-web-tenant boop-web-admin; do
-            VERSION_RAW=$(
-              gh_with_retry gh api "/orgs/qubitquilt/packages/container/${IMAGE_NAME}/versions" \
-                --jq '.[] | select(.metadata.container.tags[]? == "stable") | .id'
-            )
-            VERSION_ID=$(printf '%s\n' "$VERSION_RAW" | head -1)
-            if [ -n "${VERSION_ID}" ]; then
-              DIGEST="$(
-                gh_with_retry gh api "/orgs/qubitquilt/packages/container/${IMAGE_NAME}/versions/${VERSION_ID}" \
-                  --jq '.name'
-              )"
-              if [ -z "${DIGEST}" ]; then
-                echo "::error::No digest returned for ${IMAGE_NAME} version ${VERSION_ID}"
-                exit 1
-              fi
-              .github/scripts/verify-image-digest.sh "ghcr.io/qubitquilt/${IMAGE_NAME}" "${DIGEST}"
-              echo "${IMAGE_NAME}=${DIGEST}" >> "${GITHUB_OUTPUT}"
+            return 0
+          }
+          requested_for() {
+            case "$1" in
+              boop-receiver) printf '%s' "${REQ_RECEIVER}" ;;
+              boop-runner) printf '%s' "${REQ_RUNNER}" ;;
+              boop-web-admin) printf '%s' "${REQ_WEB_ADMIN}" ;;
+              boop-web-tenant) printf '%s' "${REQ_WEB_TENANT}" ;;
+              boop-web-site) printf '%s' "${REQ_WEB_SITE}" ;;
+            esac
+          }
+          for IMAGE_NAME in boop-receiver boop-runner boop-web-admin boop-web-tenant boop-web-site; do
+            REQUIRED=true
+            if [ "${MODE}" = "stable" ]; then
+              TAG="stable"
+              case "${IMAGE_NAME}" in
+                boop-receiver|boop-runner) REQUIRED=true ;;
+                *) REQUIRED=false ;;
+              esac
             else
+              VERSION="$(requested_for "${IMAGE_NAME}")"
+              if [ -z "${VERSION}" ]; then
+                echo "${IMAGE_NAME} is not in this release; pin untouched, no lookup."
+                echo "${IMAGE_NAME}=" >> "${GITHUB_OUTPUT}"
+                continue
+              fi
+              TAG="${VERSION}"
+            fi
+            rc=0
+            resolve_digest "${IMAGE_NAME}" "${TAG}" || rc=$?
+            if [ "${rc}" -eq 0 ]; then
+              # BOOP-498: the Packages API record is not proof the
+              # registry serves the digest. Fail before this run can
+              # write a pin nobody can pull.
+              .github/scripts/verify-image-digest.sh "ghcr.io/qubitquilt/${IMAGE_NAME}" "${RESOLVED_DIGEST}"
+              echo "${IMAGE_NAME}=${RESOLVED_DIGEST}" >> "${GITHUB_OUTPUT}"
+            elif [ "${rc}" -eq 1 ] && [ "${REQUIRED}" = "false" ]; then
               echo "::warning::No :stable version found for ${IMAGE_NAME} yet; skipping its digest pin."
               echo "${IMAGE_NAME}=" >> "${GITHUB_OUTPUT}"
+            elif [ "${rc}" -eq 1 ]; then
+              echo "::error::No :${TAG} version found for ${IMAGE_NAME}"
+              exit 1
+            else
+              exit 1
             fi
           done
 
@@ -393,6 +333,7 @@ jobs:
       # end of this step match the branch we want to push to.
       - name: Pick branch (existing sync PR or new)
         id: pick
+        if: steps.gate.outputs.proceed == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -419,7 +360,11 @@ jobs:
             echo "is_update=false" >> "${GITHUB_OUTPUT}"
           fi
 
+      # Field-scoped writes only: a surface with no resolved digest in
+      # this run (not requested, or a tolerated missing web `:stable`)
+      # keeps its committed pin byte-for-byte.
       - name: Update overlay + ConfigMap digests
+        if: steps.gate.outputs.proceed == 'true'
         env:
           RECEIVER_DIGEST: ${{ steps.digests.outputs.boop-receiver }}
           RUNNER_DIGEST: ${{ steps.digests.outputs.boop-runner }}
@@ -442,11 +387,14 @@ jobs:
               '(.images[] | select(.name == strenv(IMAGE)) | .digest) = strenv(DIGEST)' \
               "$overlay"
           }
-          IMAGE=ghcr.io/qubitquilt/boop-receiver DIGEST="${RECEIVER_DIGEST}" apply_digest
+          if [ -n "${RECEIVER_DIGEST}" ]; then
+            IMAGE=ghcr.io/qubitquilt/boop-receiver DIGEST="${RECEIVER_DIGEST}" apply_digest
+          fi
           # Web images: seeded with newTag: latest before each
-          # app's first build publishes; convert to the digest-pin
-          # form the receiver entry uses. An empty digest (bootstrap
-          # window) leaves the entry untouched.
+          # app's first release publishes; convert to the digest-pin
+          # form the receiver entry uses. An empty digest (not in
+          # this release, or the bootstrap window) leaves the entry
+          # untouched.
           for pair in \
             "boop-web-site WEB_SITE_DIGEST" \
             "boop-web-tenant WEB_TENANT_DIGEST" \
@@ -463,19 +411,22 @@ jobs:
           done
 
           # The runner image lives in the boop-config ConfigMap, not
-          # in a kustomize image override, so it cannot be pinned
-          # via the same images: block. Rewrite the JOB_IMAGE
-          # value to embed the digest directly in the tag
-          # (image@sha256:... is the canonical immutable ref form).
+          # in a kustomize image override, so it cannot be pinned via
+          # the same images: block. Rewrite the JOB_IMAGE value to
+          # embed the digest directly in the tag (image@sha256:...
+          # is the canonical immutable ref form). K8s accepts both
+          # `repo:tag@digest` and `repo@digest`; we use the latter so
+          # the manifest does not show a stale tag string next to the
+          # digest. Untouched when the runner is not in this release.
           config="apps/k8s/base/config.yaml"
-          # K8s accepts both `repo:tag@digest` and `repo@digest`.
-          # We use the latter so the manifest does not show a
-          # stale `:stable` string next to the digest.
-          yq eval --inplace \
-            '.data.JOB_IMAGE = "ghcr.io/qubitquilt/boop-runner@" + strenv(RUNNER_DIGEST)' \
-            "$config"
+          if [ -n "${RUNNER_DIGEST}" ]; then
+            yq eval --inplace \
+              '.data.JOB_IMAGE = "ghcr.io/qubitquilt/boop-runner@" + strenv(RUNNER_DIGEST)' \
+              "$config"
+          fi
 
       - name: Commit and (re-)enable auto-merge
+        if: steps.gate.outputs.proceed == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -536,8 +487,8 @@ jobs:
             # the create branch above: if auto-merge doesn't engage,
             # the PR is still updated but will sit until a human
             # merges. Fail loudly so the operator gets a clear
-            # signal instead of having to discover the stale PR
-            # by comparing the registry digest to the ConfigMap.
+            # signal instead of having to discover the stale PR by
+            # comparing the registry digest to the ConfigMap.
             if gh_with_retry gh pr merge "${PR_NUMBER}" --auto --squash; then
               echo "Auto-merge re-enabled for existing PR #${PR_NUMBER}."
             else

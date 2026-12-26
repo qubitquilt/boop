@@ -218,7 +218,7 @@ separate evidence bundles: each lives in `bench-eval-<run-stamp>/` beside
 ├── audits/                    # run-audit notes that drove tickets 306+
 ├── .github/workflows/         # build-receiver.yaml, build-runner.yaml,
 │                              #   build-cli.yaml, sync-image-digests.yaml,
-│                              #   rebuild-runner-nightly.yaml, pinact.yaml
+│                              #   pinact.yaml
 └── docs/                      # this directory
 ```
 

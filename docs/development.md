@@ -527,21 +527,21 @@ kubectl -n dev-tools create configmap boop-runner-config \
 
 ## Image publishing (CI)
 
-The CI workflows run on push to `main`, on `v*` tags, and on
-`pull_request` to `main`. One workflow per image plus guards:
+The CI workflows run on push to `main`, on per-surface release tags
+(`receiver-v*`, `runner-v*`, `cli-v*`, `web-admin-v*`,
+`web-tenant-v*`, `web-site-v*`), and on `pull_request`. One workflow
+per image plus guards:
 
 - `build-receiver.yaml`
 - `build-runner.yaml`
 - `build-cli.yaml` (`apps/cli` → `ghcr.io/qubitquilt/boop-cli`)
-- `sync-image-digests.yaml` (digest-pinning PR after each build)
-- `rebuild-runner-nightly.yaml` (nightly rebuild + digest sync)
+- `sync-image-digests.yaml` (digest-pinning PR after a release build)
 - `pinact.yaml` (fails PRs with unpinned `uses:` SHAs)
 - `secret-scan.yaml` (fails PRs that introduce a credential)
-
-`sonarqube.yaml` is not an image workflow: push to `main` (source
-paths) plus `workflow_dispatch` only. Its `coverage-*` jobs run the
-same suites the per-component workflows run, and the final job scans
-the repo with the SonarQube Server scanner.
+  `sonarqube.yaml` is not an image workflow: push to `main` (source
+  paths) plus `workflow_dispatch` only. Its `coverage-*` jobs run the
+  same suites the per-component workflows run, and the final job scans
+  the repo with the SonarQube Server scanner.
 
 ### Public repository posture
 
@@ -644,16 +644,18 @@ files out of the scan entirely. If a surface's coverage reads 0%
 after this lands, check the scanner log's coverage-import lines
 first — a renamed or missing report shows up there.
 
-To trigger a new image build without a tag push:
+To release one image, tag its surface and push only that tag:
 
 ```
-git tag v0.2.0
-git push origin v0.2.0
+git tag receiver-v0.2.0
+git push origin receiver-v0.2.0
 ```
 
-This pushes `stable`, `v0.2.0`, `0.2`, `0`. The default overlay pins
-`latest` (main HEAD); override to a specific tag for reproducible
-rollouts.
+Only the receiver workflow runs. It pushes `0.2.0`, `v0.2.0`, and
+`stable` for `boop-receiver`, and the digest sync then pins the
+overlay to those bytes. A push to `main` publishes `main` and
+`main-<shortsha>` tags and deploys nothing; the overlay pins digests
+written by release syncs, never a moving tag.
 
 ## Model invocation
 
