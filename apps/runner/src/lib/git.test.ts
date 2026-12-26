@@ -1,11 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, realpathSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, writeFileSync, rmSync } from "node:fs";
 import * as fsPromises from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
 
 import {
   createCleanupRegistry,
@@ -403,16 +404,13 @@ test("cloneRepo writes credential file with the installation token in git-creden
   // netrc. Writing netrc here would silently break auth because the
   // store helper would find no matching entry and git would fall
   // back to prompting on stdin (which the runner pod has no TTY for).
-  // Boolean form, not assert.match on the body: a mismatch must not
-  // print the credential line (and the token in it) into the log (#1014).
-  const urlPrefix = "https://x-access-token:";
-  const urlSuffix = "@github.com\n";
-  const tokenPart = body.startsWith(urlPrefix) && body.endsWith(urlSuffix)
-    ? body.slice(urlPrefix.length, body.length - urlSuffix.length)
-    : "";
+  // Equality in boolean form, not assert.equal/match on the body: a
+  // mismatch must pin the exact expected body yet print only the fixed
+  // message, never the credential line (and the token in it) into the
+  // log (#1014). assert.equal with a message would still print the diff.
   assert.ok(
-    tokenPart.length > 0 && !/[@\s/]/.test(tokenPart) && body.split("\n").length === 2,
-    "credential body must be one git-credential URL line carrying a token",
+    body === "https://x-access-token:tok_xyz@github.com\n",
+    "credential body must be exactly one git-credential URL line carrying the installation token",
   );
   // Belt and suspenders: the body must not contain netrc-only keys.
   assert.doesNotMatch(body, /^machine /m);
@@ -838,6 +836,78 @@ test("ambient git config and planted env secrets never reach git or failure outp
     assert.ok(!credFailure.includes(plantedSecret));
   } finally {
     await cleanup.runAll();
+  }
+});
+
+test("env-scrub copies strip the same key classes (#1014 drift guard)", () => {
+  // The strip predicate exists in three copies: stripAmbientGitEnv
+  // (production, imported above), scripts/test-env-scrub.mjs (suite
+  // startup), and the at-load scrub at the top of this file. The
+  // first two are compared behaviorally: plant one key per class
+  // plus controls, then assert both copies leave the same
+  // survivors. The at-load copy already ran in this process and
+  // cannot be re-run on planted keys, so its predicate text is
+  // pinned against the scrub script's instead.
+  const here = dirname(fileURLToPath(import.meta.url));
+  const scrubPath = join(here, "..", "..", "scripts", "test-env-scrub.mjs");
+  const planted: Record<string, string> = {
+    GIT_CONFIG: "planted-1014",
+    GIT_CONFIG_COUNT: "planted-1014",
+    GIT_CONFIG_KEY_0: "planted-1014",
+    GIT_CONFIG_VALUE_0: "planted-1014",
+    GIT_CONFIG_GLOBAL: "planted-1014",
+    GH_TOKEN: "planted-1014",
+    PLANTED_TOKEN: "planted-1014",
+    PLANTED_SECRET: "planted-1014",
+    TOKEN: "planted-1014",
+    MY_SECRET_KEY: "planted-1014",
+    KEEP_ME_1014: "planted-1014",
+  };
+  const survivorsOf = (env: NodeJS.ProcessEnv) =>
+    Object.keys(planted).filter((key) => key in env).sort();
+  const expected = ["KEEP_ME_1014", "MY_SECRET_KEY", "TOKEN"];
+  assert.deepEqual(survivorsOf(stripAmbientGitEnv(planted)), expected);
+
+  const childOut = execFileSync(
+    process.execPath,
+    [
+      "--import",
+      scrubPath,
+      "--eval",
+      "console.log(JSON.stringify(Object.keys(process.env)))",
+    ],
+    {
+      env: { PATH: process.env.PATH ?? "", ...planted },
+      encoding: "utf8",
+    },
+  );
+  const scrubbed = new Set(JSON.parse(childOut) as string[]);
+  assert.deepEqual(
+    Object.keys(planted).filter((key) => scrubbed.has(key)).sort(),
+    expected,
+  );
+
+  const fragments = [
+    'key === "GIT_CONFIG"',
+    'key.startsWith("GIT_CONFIG_")',
+    'key.endsWith("_TOKEN")',
+    'key.endsWith("_SECRET")',
+  ];
+  const scrubSource = readFileSync(scrubPath, "utf8");
+  const thisSource = readFileSync(fileURLToPath(import.meta.url), "utf8");
+  const loadStart = thisSource.indexOf("#1014: this file spawns real git");
+  const loadEnd = thisSource.indexOf("function cleanGitEnv");
+  assert.ok(loadStart >= 0 && loadEnd > loadStart, "at-load scrub block not found");
+  const loadBlock = thisSource.slice(loadStart, loadEnd);
+  for (const fragment of fragments) {
+    assert.ok(
+      scrubSource.includes(fragment),
+      `test-env-scrub.mjs lost predicate fragment: ${fragment}`,
+    );
+    assert.ok(
+      loadBlock.includes(fragment),
+      `at-load scrub lost predicate fragment: ${fragment}`,
+    );
   }
 });
 

@@ -228,6 +228,14 @@ export const REVIEW_CLONE_DEPTH = 200;
  *   0600 credential-store file, never from ambient credentials, and
  *   a child env copied into a test double must not carry values a
  *   failing assertion could print into a log.
+ *
+ * Both classes are the contract, not incidentals: the
+ * `*_TOKEN`/`*_SECRET` suffix rule also removes credential-shaped
+ * values git never reads, and narrowing it to variables git
+ * consumes would let those values back into envs copied into
+ * test doubles. Keep both rules together when editing either
+ * copy (scripts/test-env-scrub.mjs, the at-load scrub in
+ * git.test.ts).
  */
 export function stripAmbientGitEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const clean: NodeJS.ProcessEnv = {};
@@ -251,6 +259,12 @@ export function stripAmbientGitEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
  * Job, and in a local review it stalls the operator's terminal.
  * The failure becomes an error the caller can handle, which is the
  * only useful shape for it.
+ *
+ * The returned environment is also scrubbed: it is
+ * `stripAmbientGitEnv(process.env)` plus the prompt flag above, so
+ * ambient `GIT_CONFIG_*` and `*_TOKEN`/`*_SECRET` values never reach
+ * the child. A caller that spreads `process.env` directly instead
+ * reintroduces the leak this function exists to close.
  */
 export function gitEnvNoPrompt(): NodeJS.ProcessEnv {
   return { ...stripAmbientGitEnv(process.env), GIT_TERMINAL_PROMPT: "0" };

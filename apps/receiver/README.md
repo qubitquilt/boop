@@ -112,15 +112,18 @@ failure: the shim exits `125`, does not run the child, and the result
 line names the unreachable endpoint in `wrapper_error` and in
 `database_unreachable`. A missing database and a queued, cancelled,
 or skipped run are likewise not passes, even if a test command exits
-zero.
+zero. When the variable is unset the preflight is skipped and the
+shim says so on stderr (`database preflight skipped`), so a skipped
+preflight does not read as a passed one.
 
 Use the shim's `RECEIVER_TEST_RESULT` line for queue wait, execution
 time, child exit code or signal, and wrapper errors, not the total
 duration of the shim process. The line is one JSON object with
 `schema_version` 1 and the fields `queue_wait_seconds`,
 `execution_seconds`, `child_exit_code`, `child_signal`, and
-`wrapper_error`; `database_unreachable` is null except on a
-preflight failure. See the
+`wrapper_error`; `database_unreachable` is null except when the
+preflight connects and fails (a DSN parse failure leaves it null
+with `wrapper_error` set). See the
 [output contract](../../.opencode/skills/boop-orchestrator/SKILL.md#receiver-lock-wrapper-output).
 Without a wrapper error the shim exits with the child's exit code, or
 `128 + child_signal`; a wrapper failure exits `125`. A non-null

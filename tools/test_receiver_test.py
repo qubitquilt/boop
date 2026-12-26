@@ -131,6 +131,32 @@ class PassthroughTest(unittest.TestCase):
         self.assertNotEqual(proc.returncode, 0)
         self.assertTrue(result_line(proc.stdout)["wrapper_error"])
 
+    def test_unset_database_url_notes_skipped_preflight_on_stderr(self):
+        proc = run_shim([sys.executable, "-c", "pass"])
+        self.assertEqual(proc.returncode, 0)
+        self.assertIn("BOOP_TEST_DATABASE_URL unset", proc.stderr)
+        self.assertIn("preflight skipped", proc.stderr)
+        self.assertIsNone(result_line(proc.stdout)["wrapper_error"])
+
+    def test_reachable_database_url_runs_child_without_skip_note(self):
+        sock = socket.socket()
+        sock.bind(("127.0.0.1", 0))
+        sock.listen(1)
+        port = sock.getsockname()[1]
+        try:
+            proc = run_shim(
+                [sys.executable, "-c", "pass"],
+                env_extra={
+                    "BOOP_TEST_DATABASE_URL": (
+                        "postgres://boop@127.0.0.1:%d/boop?sslmode=disable" % port
+                    )
+                },
+            )
+        finally:
+            sock.close()
+        self.assertEqual(proc.returncode, 0)
+        self.assertNotIn("preflight skipped", proc.stderr)
+
 
 class LockTest(unittest.TestCase):
     def test_second_caller_waits_for_the_holder(self):

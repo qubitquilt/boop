@@ -33,7 +33,8 @@ Two behaviours the external wrapper did not have:
   wrapper_error naming only the endpoint (host:port, never userinfo)
   plus a database_unreachable field, and the child never runs. A
   dead database therefore reads as an environment failure, not as a
-  failing test.
+  failing test. When the variable is unset the preflight is skipped
+  and the shim says so on stderr; the result line is unchanged.
 - Working-directory repair for the two documented invocations. From
   the repository root, `go test ./internal/store/` names a package
   that only exists under apps/receiver; from outside the checkout,
@@ -241,6 +242,10 @@ def main(argv):
             emit(report)
             sys.stderr.write("receiver-test: %s\n" % error)
             return WRAPPER_EXIT
+    else:
+        sys.stderr.write(
+            "receiver-test: BOOP_TEST_DATABASE_URL unset; database preflight skipped\n"
+        )
 
     child_argv, child_cwd = adjust_child(argv, Path.cwd())
     path = lock_path()

@@ -294,9 +294,10 @@ starting with `RECEIVER_TEST_RESULT ` followed by a JSON object with:
   else `null` (never set both `child_exit_code` and `child_signal`).
 - `wrapper_error`: `null` only on wrapper success; otherwise a sanitized
   error string without DSNs or secrets.
-- `database_unreachable`: `null` except on a DSN preflight failure,
-  where it is the unreachable endpoint (`host:port`, or a unix-socket
-  path; never userinfo).
+- `database_unreachable`: `null` except when the preflight connects
+  and fails, where it holds the endpoint that could not be reached
+  (`host:port`, or a unix-socket path; never userinfo). A DSN parse
+  failure leaves it `null` while `wrapper_error` is set.
 
 Without a wrapper error, exit with `child_exit_code` or
 `128 + child_signal`. On a wrapper failure, exit `125` and set
@@ -309,8 +310,10 @@ starts: when `BOOP_TEST_DATABASE_URL` is set, the shim connects to
 its endpoint and, on failure, reports `wrapper_error` naming that
 endpoint (the same value as `database_unreachable`), leaves
 `queue_wait_seconds` and `execution_seconds` null, and never runs the
-child. When the variable is unset the preflight is skipped, so
-non-database commands and the conformance probe below run unchanged.
+child. When the variable is unset the preflight is skipped and the
+shim notes that on stderr (`database preflight skipped`), so a
+skipped preflight never reads like a passed one; non-database
+commands and the conformance probe below run unchanged.
 
 Before pod dispatch, run this conformance probe serially under the
 orchestrator's session, passing the shim's absolute path:
@@ -334,6 +337,8 @@ for src, code, sig in cases + [(None, None, None)]:
     if src:
         assert type(rep['execution_seconds']) in (int, float) and rep['execution_seconds'] >= 0
         assert rep['wrapper_error'] is None
+        if code is not None:
+            assert 'probe' in lines
         assert res.returncode == (code if sig is None else 128 + sig)
     else:
         assert rep['execution_seconds'] is None and res.returncode == 125
