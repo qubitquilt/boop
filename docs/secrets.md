@@ -320,13 +320,19 @@ accepts today):
 | `Pull requests` | read & write | review/inline comments, thread resolution, the fix push's PR |
 | `Issues`        | read & write | the status thread is an issue comment                        |
 | `Contents`      | read & write | clone, and the `review-autofix` profile's fix push           |
+| `Reactions`     | read & write | the receiver's 👀 ack on a comment-triggered review (#1139)  |
 | `Metadata`      | read         | always granted                                               |
 | `Members` (org) | read         | the BOOP-87 admin admission check                            |
 
 The two Job profiles narrow **below** this ceiling: `review` gets
 `contents: read` plus the read/write pair above; `review-autofix`
 gets the same with `contents: write`. Neither can exceed what the
-App holds.
+App holds. `Reactions` is in neither profile: the receiver posts the
+ack with its full-scope installation token, never a runner Job, so
+enabling it widens only the receiver's ceiling. Until every
+installation re-accepts it, comment-triggered runs log the
+`add reaction` WARN and proceed — see
+[operations.md](./operations.md#comment-trigger-ack-reaction-1139).
 
 **Adding a permission to the App is a fleet-wide change.** There is
 no per-tenant App and no second App to widen for one tenant: any new
