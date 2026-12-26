@@ -326,6 +326,7 @@ export async function callModel(prompt: string, deps: CallDeps): Promise<CallRes
           model: result.model,
           durationMs: result.durationMs,
           stepCount: result.stepCount,
+          forcedFinalTurn: result.forcedFinalTurn === true,
           inputTokens: result.usage.prompt_tokens,
           outputTokens: result.usage.completion_tokens,
           costUsd: result.usage.cost,

@@ -226,6 +226,7 @@ export type ReviewCoverageInput = Pick<
   | "severityClaimDegraded"
   | "packetResults"
   | "coverageReport"
+  | "lensTelemetry"
 >;
 
 // openBlockingCount is the one owner of "how many blockers are open".
@@ -321,8 +322,9 @@ function carriedBlockingFindings<
 //   partial  an expert failed but findings came back, a packet went
 //            unanswered but findings came back, owned ranges went
 //            unread, a chunk failed or was never reached, the
-//            change set was not chunked, or classification/selection
-//            degraded
+//            change set was not chunked, an expert's answer came
+//            from the step-cap forced final turn, or
+//            classification/selection degraded
 //   complete none of the above
 //
 // Packet input (decision B + partial-read (i)): a unit is unanswered
@@ -379,6 +381,13 @@ export function deriveReviewCoverage(state: ReviewCoverageInput): ReviewCoverage
     // the run at partial (medium/commented), never an approval.
     // Absent on fallback runs, where the length reads as 0.
     (state.coverageReport?.unreadRanges?.length ?? 0) > 0 ||
+    // A lens salvaged by the step-cap forced final turn answered
+    // from the findings reached before the cap. It contributed, so
+    // it is not a failed expert — but its coverage is partial by
+    // construction and must not read as a clean complete pass.
+    (state.lensTelemetry || []).some(
+      (row) => row?.partial === true && row?.failed !== true,
+    ) ||
     state.classifierDegraded ||
     state.selectionDegradedReason ||
     // BOOP-80: the TL;DR severity gate could not reconcile a claim with

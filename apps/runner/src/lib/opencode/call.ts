@@ -9,7 +9,7 @@
 import type { CallResult, UsageLike } from "../../types.ts";
 import type { OpenRouterRequest } from "../llm/routing.ts";
 import { SessionRegistry, type Host } from "./host.ts";
-import { makeSessionSpec, type SessionSpec } from "./bridge.ts";
+import { FORCED_FINAL_ANSWER_PROMPT, makeSessionSpec, type SessionSpec } from "./bridge.ts";
 import type { ToolWrapper } from "../tool_def.ts";
 
 export type AgentCallDeps = {
@@ -201,32 +201,45 @@ async function attempt(prompt: string, deps: AgentCallDeps, model: { providerID:
     await host.sessions.switchModel({ sessionID, model });
     await host.sessions.prompt({ sessionID, text: prompt });
 
-    const deadline = AbortSignal.timeout(deps.timeoutMs);
-    try {
-      await host.sessions.wait({ sessionID }, { signal: deadline });
-    } catch (err) {
-      if (deadline.aborted) {
-        await host.sessions.interrupt({ sessionID }).catch(() => undefined);
-        const timeout = new Error(`openrouter run exceeded ${deps.timeoutMs}ms timeout`);
-        timeout.name = "TimeoutError";
-        throw timeout;
+    const waitForTurn = async (budgetMs: number): Promise<void> => {
+      const deadline = AbortSignal.timeout(budgetMs);
+      try {
+        await host.sessions.wait({ sessionID }, { signal: deadline });
+      } catch (err) {
+        if (deadline.aborted) {
+          await host.sessions.interrupt({ sessionID }).catch(() => undefined);
+          const timeout = new Error(`openrouter run exceeded ${deps.timeoutMs}ms timeout`);
+          timeout.name = "TimeoutError";
+          throw timeout;
+        }
+        throw err;
       }
-      throw err;
-    }
+    };
+    const readAssistants = async (): Promise<AssistantMessage[]> => {
+      const messages = (await host.sessions.context({ sessionID })) as unknown as Array<{ type: string }>;
+      return messages.filter((m): m is AssistantMessage & { type: string } => m.type === "assistant") as AssistantMessage[];
+    };
+    const throwIfFailed = (list: AssistantMessage[]): void => {
+      const failed = [...list].reverse().find((m) => m.finish === "error" && m.error);
+      if (failed?.error) {
+        throw spentBeforeThrow(providerError(failed.error), list, model.id);
+      }
+    };
+    const textOf = (list: AssistantMessage[]): string =>
+      (list.at(-1)?.content ?? [])
+        .filter((p) => p.type === "text" && typeof p.text === "string")
+        .map((p) => p.text as string)
+        .join("");
 
-    const messages = (await host.sessions.context({ sessionID })) as unknown as Array<{ type: string }>;
-    const assistants = messages.filter((m): m is AssistantMessage & { type: string } => m.type === "assistant") as AssistantMessage[];
+    const waitStartedAt = Date.now();
+    await waitForTurn(deps.timeoutMs);
 
-    const failed = [...assistants].reverse().find((m) => m.finish === "error" && m.error);
-    if (failed?.error) {
-      throw spentBeforeThrow(providerError(failed.error), assistants, model.id);
-    }
+    let assistants = await readAssistants();
+    throwIfFailed(assistants);
 
-    const last = assistants.at(-1);
-    const text = (last?.content ?? [])
-      .filter((p) => p.type === "text" && typeof p.text === "string")
-      .map((p) => p.text as string)
-      .join("");
+    let last = assistants.at(-1);
+    let text = textOf(assistants);
+    let recoveredByForcedFinalTurn = false;
     if (text.trim() === "") {
       // The session ended with no text. Two things can do that: the
       // provider returned nothing, or the model spent its last
@@ -252,22 +265,56 @@ async function attempt(prompt: string, deps: AgentCallDeps, model: { providerID:
         : ranOutOfSteps
           ? `the model ran out of steps (cap ${deps.stepCap})`
           : null;
-      throw spentBeforeThrow(
-        new Error(
-          cause
-            ? `OpenRouter completion failed: ${cause} and returned no assistant text`
-            : `OpenRouter completion failed: model returned no assistant text after ${spec.modelCalls} steps`,
-        ),
-        assistants,
-        model.id,
-      );
+      if (cause) {
+        // The tool-less final turn ended empty, but the session
+        // holds the whole investigation: its tool results are in
+        // context and only the answer is missing. Force one more
+        // no-tools turn in this same session asking for the
+        // findings so far, instead of discarding that work as an
+        // empty failure. The turn still goes out with no tools
+        // (modelCalls is past the cap / forceFinal), and it shares
+        // the call's timeout budget rather than taking a second
+        // full one. A recovered answer is flagged on the result so
+        // consumers report partial coverage, never a clean pass; a
+        // second empty turn falls through to the throw below with
+        // the same honest error, and the expert still counts as
+        // failed.
+        const remainingMs = deps.timeoutMs - (Date.now() - waitStartedAt);
+        if (remainingMs > 0) {
+          await host.sessions.prompt({ sessionID, text: FORCED_FINAL_ANSWER_PROMPT });
+          await waitForTurn(remainingMs);
+          assistants = await readAssistants();
+          throwIfFailed(assistants);
+          last = assistants.at(-1);
+          text = textOf(assistants);
+          recoveredByForcedFinalTurn = text.trim() !== "";
+        }
+      }
+      if (text.trim() === "") {
+        throw spentBeforeThrow(
+          new Error(
+            cause
+              ? `OpenRouter completion failed: ${cause} and returned no assistant text`
+              : `OpenRouter completion failed: model returned no assistant text after ${spec.modelCalls} steps`,
+          ),
+          assistants,
+          model.id,
+        );
+      }
     }
     const reasoning = assistants
       .flatMap((m) => m.content)
       .filter((p) => p.type === "reasoning" && typeof p.text === "string")
       .map((p) => p.text as string);
 
-    return { text, assistants, reasoning, requestId: last?.id, sessionID };
+    return {
+      text,
+      assistants,
+      reasoning,
+      requestId: last?.id,
+      sessionID,
+      ...(recoveredByForcedFinalTurn ? { forcedFinalTurn: true as const } : {}),
+    };
   } finally {
     // Await the observer's drain: the last text delta arrives with the
     // final turn, and aborting without waiting drops it from the sink.
@@ -303,6 +350,7 @@ export async function callAgent(prompt: string, deps: AgentCallDeps): Promise<Ca
         requestId: out.requestId,
         durationMs: now() - started,
         stepCount: out.assistants.length,
+        ...(out.forcedFinalTurn ? { forcedFinalTurn: true } : {}),
         ...(out.reasoning.length > 0 ? { reasoning: out.reasoning } : {}),
       } as CallResult;
     } catch (err) {

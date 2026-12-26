@@ -123,6 +123,22 @@ export const FINAL_TURN_NOTICE =
   "This is the final turn: no tools are available and none will be. " +
   "Write your complete answer now, in the requested format, with no further tool calls.";
 
+// The prompt for the one extra answer turn call.ts forces when the
+// tool-less final turn above still ends with no text (the model
+// spent it thinking, or returned an empty stop). It is a user
+// message in the same session, so the model writes from the work
+// already done — its tool results are in context — instead of the
+// session being thrown away as an empty failure. The ask is
+// deliberately partial: findings so far, nothing claimed beyond
+// what was verified. Callers still parse the answer in their own
+// requested format; this prompt only changes where the answer
+// comes from, not its shape.
+export const FORCED_FINAL_ANSWER_PROMPT =
+  "The tool-using phase is over: no tools are available and none will be. " +
+  "Do not call any tools. Summarize the findings you have so far from the work already done, " +
+  "in exactly the requested format, and write your complete answer now. " +
+  "This answer is partial: report only what you verified so far and do not claim coverage you did not reach.";
+
 
 export function applySessionSpec(event: ContextEvent, spec: SessionSpec): void {
   // OpenCode's own system prompt and project instructions are dropped

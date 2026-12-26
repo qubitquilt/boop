@@ -2428,7 +2428,16 @@ Each call keeps the envelope the stages were built around:
    the session with no text at all, and the run then reports an empty
    answer instead of a review. The adapter's budget watchdog reads the
    session's spend before each request and forces the same final
-   no-tools turn once cost or tokens cross the cap.
+   no-tools turn once cost or tokens cross the cap. When that final
+   turn still ends empty (step cap or budget), the adapter forces one
+   more no-tools turn in the same session asking the model to
+   summarize the findings reached so far, within the call's timeout
+   budget, and marks the returned result `forcedFinalTurn`: the
+   answer is partial by construction, expert telemetry carries
+   `partial: true` for it, and review coverage derivation reports the
+   run as partial rather than complete. If that turn also ends empty,
+   the call throws the same named empty-answer error and the expert
+   still counts as failed.
 5. **Timeout.** `AbortSignal.timeout(timeoutMs)` bounds
    `session.wait`; on timeout the adapter calls `session.interrupt`,
    and the error keeps the `TimeoutError` name so the orchestrator's

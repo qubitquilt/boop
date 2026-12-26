@@ -286,6 +286,111 @@ test("the final turn carries a notice that the answer is due", async () => {
   }
 });
 
+test("a step-cap final turn that ends empty is salvaged by one forced summary turn (#1526 shape)", async () => {
+  // cap 1: turn 0 uses the tool, turn 1 is the tool-less final turn
+  // and ends empty (the model spent it thinking), turn 2 exists
+  // only because call.ts forces it. The salvaged answer is flagged
+  // forcedFinalTurn so coverage reads it as partial, not complete.
+  const h = await harness((_b, i) =>
+    i === 0
+      ? { kind: "tool", name: "run_command", args: { command: "echo hi" } }
+      : i === 1
+        ? { kind: "empty" }
+        : { kind: "text", text: "PARTIAL FINDINGS" },
+  );
+  try {
+    const calls: string[] = [];
+    const result = await callAgent("review", h.deps({ tools: [runCommand(calls)], stepCap: 1 }));
+    assert.equal(result.text, "PARTIAL FINDINGS");
+    assert.equal(result.forcedFinalTurn, true, "the salvaged answer must be labelled as forced");
+    assert.deepEqual(calls, ["echo hi"]);
+    assert.equal(h.upstream.requests.length, 3, "tool turn, empty final turn, forced turn");
+    const forced = h.upstream.requests[2];
+    assert.deepEqual(forced?.tools ?? [], [], "the forced turn carries no tools");
+    assert.match(
+      JSON.stringify(forced?.messages ?? []),
+      /Summarize the findings you have so far/,
+      "the forced turn asks for the findings so far",
+    );
+  } finally {
+    await h.close();
+  }
+});
+
+test("the default cap shape: 25 tool turns, an empty final turn, then a forced answer (#1547 shape)", async () => {
+  const h = await harness((_b, i) =>
+    i < 25
+      ? { kind: "tool", name: "run_command", args: { command: `step ${i}` } }
+      : i === 25
+        ? { kind: "empty" }
+        : { kind: "text", text: "SALVAGED AT CAP 25" },
+  );
+  try {
+    const calls: string[] = [];
+    const result = await callAgent("review", h.deps({ tools: [runCommand(calls)], stepCap: 25 }));
+    assert.equal(result.text, "SALVAGED AT CAP 25");
+    assert.equal(result.forcedFinalTurn, true);
+    assert.equal(calls.length, 25);
+    assert.equal(h.upstream.requests.length, 27, "25 tool turns, empty final turn, forced turn");
+    assert.deepEqual(h.upstream.requests[25]?.tools ?? [], [], "the cap turn has no tools");
+    assert.deepEqual(h.upstream.requests.at(-1)?.tools ?? [], [], "the forced turn has no tools");
+  } finally {
+    await h.close();
+  }
+});
+
+test("a forced final turn that also ends empty still throws the named step-cap error", async () => {
+  // Salvage is one turn, not a loop: if it too comes back empty the
+  // call fails exactly as before, so the expert still counts as
+  // failed instead of contributing fabricated empty findings.
+  const h = await harness((_b, i) =>
+    i === 0 ? { kind: "tool", name: "run_command", args: { command: "one" } } : { kind: "empty" },
+  );
+  try {
+    await assert.rejects(
+      () => callAgent("review", h.deps({ tools: [runCommand([])], stepCap: 1 })),
+      /ran out of steps \(cap 1\) and returned no assistant text/,
+    );
+    assert.equal(h.upstream.requests.length, 3, "tool turn, empty final turn, one forced retry");
+  } finally {
+    await h.close();
+  }
+});
+
+test("an empty answer below the cap is not salvaged: no forced turn without a cap stop", async () => {
+  const h = await harness(() => ({ kind: "empty" }));
+  try {
+    await assert.rejects(
+      () => callAgent("review", h.deps({ tools: [runCommand([])], stepCap: 5 })),
+      /returned no assistant text after 1 steps/,
+    );
+    assert.equal(h.upstream.requests.length, 1, "no cap was hit, so no forced turn is issued");
+  } finally {
+    await h.close();
+  }
+});
+
+test("a budget-forced final turn that ends empty is salvaged the same way", async () => {
+  const h = await harness((_b, i) =>
+    i === 0
+      ? { kind: "tool", name: "run_command", args: { command: "one" } }
+      : i === 1
+        ? { kind: "empty" }
+        : { kind: "text", text: "BUDGET SALVAGE" },
+  );
+  try {
+    const result = await callAgent(
+      "review",
+      h.deps({ tools: [runCommand([])], stepCap: 10, maxTokensUsed: 5 }),
+    );
+    assert.equal(result.text, "BUDGET SALVAGE");
+    assert.equal(result.forcedFinalTurn, true);
+    assert.deepEqual(h.upstream.requests.at(-1)?.tools ?? [], []);
+  } finally {
+    await h.close();
+  }
+});
+
 test("an unknown model fails closed before any request", async () => {
   const h = await harness(() => ({ kind: "text", text: "unreachable" }));
   try {

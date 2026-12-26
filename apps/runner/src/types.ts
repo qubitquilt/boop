@@ -2467,6 +2467,16 @@ export type LensTelemetry = {
    * means "this lens contributed to the review" must exclude it.
    */
   failed?: boolean;
+  /**
+   * True when the lens's answer came from the forced final summary
+   * turn (lib/opencode/call.ts): the step/budget cap ended the
+   * tool-less final turn empty, and one extra no-tools turn
+   * salvaged an answer from the findings so far. The lens
+   * contributed, but its coverage is partial by construction —
+   * coverage derivation reads this instead of reporting the lens
+   * as fully covered.
+   */
+  partial?: boolean;
 };
 
 // Prior-finding status vocabulary. The runner's
@@ -2874,6 +2884,13 @@ export type CallResult = {
   // `reasoning.md` so an operator can audit why the model
   // chose the path it did.
   reasoning?: string[];
+  // True when this answer came from the extra forced no-tools
+  // summary turn lib/opencode/call.ts issues after the step-cap or
+  // budget final turn ended empty. The text is a partial answer —
+  // the findings reached before the cap, not a completed pass —
+  // so consumers that report coverage must not read it as a clean
+  // completion. Absent on every normal return.
+  forcedFinalTurn?: boolean;
 };
 
 // --- OpenRouter orchestrator result -------------------------------------
