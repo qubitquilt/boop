@@ -23,7 +23,11 @@
 // cards instead of to a walkthrough: every path and symbol a card
 // names has to resolve in the checkout, because a card that names
 // code which is not there would send a packet after it. Both rules
-// above hold there too.
+// above hold there too. A card naming a path that is not there is
+// degraded, not dropped whole: the missing paths are removed from
+// the card and the card survives on its remaining files, unless no
+// named file is left (a wholly fabricated card) or a named symbol
+// is missing from a file that is there.
 
 import path from "node:path";
 import type { ContractCard, FsLike } from "../types.ts";
@@ -335,10 +339,18 @@ export async function verifyWalkthroughReferences(
 //      identifier cannot be verified without knowing the language's
 //      scoping rules, so a symbol the card does not place is kept.
 //
-// A card that names a reference which is DEFINITELY missing is
-// rejected. One bad card does not erase the cards around it: the
-// rejected card is dropped, the rest survive, and an empty set is the
-// caller's cue to fall back.
+// A card that names a path which is DEFINITELY missing is degraded:
+// the missing paths are dropped from `files` and `callers` and
+// scrubbed from the prose fields, and the card survives on the files
+// that remain. Proven on qubitquilt/boop#1565 (every card rejected
+// for one checkout-missing path beside the changed file that
+// anchored it) and #1552 (three cards rejected the same way), which
+// left zero cards and forced the fallback. A card is still rejected
+// when no named file survives — wholly fabricated — or when it
+// names a symbol that is not in a file that exists. One bad card
+// does not erase the cards around it: the rejected card is dropped,
+// the rest survive, and an empty set is the caller's cue to fall
+// back.
 
 /** One rejected card and why it did not survive. */
 export type RejectedContractCard = {
@@ -430,14 +442,57 @@ async function symbolState(
   return content.includes(needle) ? "present" : "missing";
 }
 
-type CardVerdict = { ok: true } | { ok: false; reason: string };
+type CardVerdict =
+  | {
+      ok: true;
+      /** The card to keep: the original, or the degraded repair. */
+      card: Omit<ContractCard, "ranges">;
+      /** Nonexistent paths dropped from the card, in first-seen order. */
+      dropped: string[];
+    }
+  | { ok: false; reason: string };
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * scrubMissingPathTokens removes each dropped path from a prose
+ * field. The boundaries keep a bare dropped name (`README.md`) from
+ * consuming the tail of a surviving longer path (`docs/README.md`),
+ * the same substring trap the walkthrough guard avoids. An optional
+ * backtick pair and a `:line` / `#line` suffix go with the token —
+ * the extractor strips both when it reads candidates.
+ */
+function scrubMissingPathTokens(text: string, missing: ReadonlySet<string>): string {
+  let out = text;
+  // Longest first, so a path that prefixes another cannot half-eat it.
+  for (const rel of [...missing].sort((a, b) => b.length - a.length)) {
+    const re = new RegExp(
+      `(?<![\\w./-])\`?\\.?${escapeRegExp(rel)}\`?(?:[#:]\\d+(?:-\\d+)?)?(?![\\w./-])`,
+      "g",
+    );
+    out = out.replace(re, "");
+  }
+  return out === text ? out : out.replace(/[ \t]{2,}/g, " ").trim();
+}
 
 /**
  * verifyOneCard checks one card's references.
  *
- * The paths come first: a card that names a file which is not there
- * is rejected before its symbols are read. Then the symbols, each
- * checked in the file the card placed it in.
+ * The paths come first, all of them: every definitively missing
+ * path is collected instead of rejecting on the first. Then the
+ * symbols, each checked in the file the card placed it in; a caller
+ * whose file is missing needs no symbol check, because the caller
+ * itself is dropped with its file.
+ *
+ * A card whose only defects are missing paths is degraded: the
+ * missing entries leave `files` and `callers`, the missing tokens
+ * leave the prose fields, and the card survives on the files that
+ * remain. It is rejected only when no named file survives — the
+ * card named nothing that is there — or when a symbol is missing
+ * from a file that exists, which is a claim about real code the
+ * repair cannot soften.
  */
 async function verifyOneCard(
   card: Omit<ContractCard, "ranges">,
@@ -460,6 +515,7 @@ async function verifyOneCard(
   for (const text of [card.contract, card.change, card.workflow]) {
     for (const candidate of extractReferenceCandidates(text)) refs.push(candidate);
   }
+  const missing = new Set<string>();
   // One reference named twice is one reference to check.
   for (const rel of new Set(refs)) {
     if (!rel) continue;
@@ -469,13 +525,16 @@ async function verifyOneCard(
     // file, abbreviated.
     if (!rel.includes("/") && opts.changedBasenames.get(rel)?.length === 1) continue;
     if ((await pathState(fs, repoDir, rel, opts.log, "survey")) === "missing") {
-      return { ok: false, reason: `names ${rel}, which does not exist in the checkout` };
+      missing.add(rel);
     }
   }
   for (const caller of card.callers) {
     const { path: callerPath, symbol } = splitCaller(caller);
     if (!callerPath || !symbol) continue;
     const rel = normalizeRelPath(callerPath);
+    // The caller's file is missing: the caller is dropped with it
+    // below, so there is no symbol to check.
+    if (missing.has(rel)) continue;
     // A deleted file has no content to read; the path check above
     // already accepted it because it is a changed file.
     if (opts.changedExact.has(rel)) continue;
@@ -483,12 +542,43 @@ async function verifyOneCard(
       return { ok: false, reason: `names ${symbol}, which is not in ${rel}` };
     }
   }
-  return { ok: true };
+  if (missing.size === 0) return { ok: true, card, dropped: [] };
+  const survivingFiles = card.files.filter(
+    (file) => normalizeRelPath(file) && !missing.has(normalizeRelPath(file)),
+  );
+  if (survivingFiles.length === 0) {
+    const first = [...missing][0]!;
+    return {
+      ok: false,
+      reason: `names ${first}, which does not exist in the checkout`,
+    };
+  }
+  const survivingCallers = card.callers.filter((caller) => {
+    const { path: callerPath } = splitCaller(caller);
+    return !callerPath || !missing.has(normalizeRelPath(callerPath));
+  });
+  return {
+    ok: true,
+    card: {
+      ...card,
+      files: survivingFiles,
+      callers: survivingCallers,
+      contract: scrubMissingPathTokens(card.contract, missing),
+      change: scrubMissingPathTokens(card.change, missing),
+      workflow: scrubMissingPathTokens(card.workflow, missing),
+    },
+    dropped: [...missing],
+  };
 }
 
 /**
- * verifyContractCards drops every card that names a reference which
- * does not exist in the checkout.
+ * verifyContractCards guards the survey's cards against the checkout.
+ *
+ * A card whose only defects are paths that do not exist is kept in
+ * degraded form — those paths removed — as long as a named file
+ * survives. A card with no surviving file, or one naming a symbol
+ * that is not in its file, is rejected and dropped; the cards
+ * around it survive either way.
  *
  * It never throws: on an unexpected error every card is kept (the
  * fail-open rule above). `opts.scopeChangedFiles` is the changed-file
@@ -525,7 +615,13 @@ export async function verifyContractCards(
         log,
       });
       if (verdict.ok) {
-        kept.push(card);
+        kept.push(verdict.card);
+        if (verdict.dropped.length > 0) {
+          log?.("survey", "repaired a contract card by dropping nonexistent references", {
+            contract: card.contract,
+            dropped: verdict.dropped,
+          });
+        }
         continue;
       }
       rejected.push({ contract: card.contract, reason: verdict.reason });
