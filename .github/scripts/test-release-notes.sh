@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Contract test for release-notes.sh against temp git repo fixtures:
-# section grouping, PR links, owned-paths scoping, footer, and the
-# bootstrap ranges (v0.1.0..HEAD, else full history).
+# Contract test for release-notes.sh, the unified-release notes
+# renderer. It reads changelog/<version>.md from the checkout,
+# writes the body to the out-file, and prints the frontmatter
+# title. Every malformed shape must fail closed so a release
+# cannot ship with empty or mislabeled notes.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -9,118 +11,122 @@ NOTES="${SCRIPT_DIR}/release-notes.sh"
 
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
-repo="${work}/repo"
-mkdir -p "${repo}"
-cd "${repo}"
-git init -q -b main .
-git config user.email test@example.com
-git config user.name "Release Notes Test"
-git config commit.gpgsign false
-git config tag.gpgsign false
-git remote add origin git@github.com:qubitquilt/boop.git
 
 fail() {
   echo "FAIL: $1"
   exit 1
 }
 
-commit_change() {
-  local file="$1" msg="$2"
-  mkdir -p "$(dirname "${file}")"
-  printf '%s\n' "${msg}" >> "${file}"
-  git add "${file}"
-  git commit -qm "${msg}"
-}
+mkdir -p "${work}/changelog"
+cd "${work}"
 
-commit_change apps/receiver/main.go "feat(receiver): seed pre-tag receiver baseline"
-commit_change apps/web-tenant/page.tsx "init web-tenant"
-git tag v0.1.0
-git tag receiver-v0.1.0
-git tag web-tenant-v0.1.0
-
-commit_change apps/receiver/main.go "feat(receiver): add export api (#1234)"
-commit_change apps/receiver/main.go "fix(receiver): guard null deref (#77)"
-fix_sha="$(git rev-parse HEAD)"
-commit_change apps/receiver/main.go "feat(receiver)!: drop legacy mode (#99)"
-commit_change docs/readme.md "docs: tweak readme (#5)"
-commit_change apps/web-tenant/page.tsx "chore(web-tenant): tidy imports (#42)"
-
-notes_out="$(bash "${NOTES}" receiver receiver-v0.1.0 0.2.0)"
-
-assert_contains() {
-  local label="$1" needle="$2" haystack="$3"
-  case "${haystack}" in
-    *"${needle}"*) ;;
-    *) fail "${label}: expected output containing '${needle}', got:
-${haystack}" ;;
+expect_fail() {
+  local label="$1" want_rc="$2" want_text="$3"
+  shift 3
+  local rc=0 err
+  err="$("$NOTES" "$@" 2>&1 >/dev/null)" || rc=$?
+  [ "${rc}" = "${want_rc}" ] || fail "${label}: expected exit ${want_rc}, got ${rc} (${err})"
+  case "${err}" in
+    *"${want_text}"*) ;;
+    *) fail "${label}: stderr lacks '${want_text}': ${err}" ;;
   esac
 }
 
-assert_not_contains() {
-  local label="$1" needle="$2" haystack="$3"
-  case "${haystack}" in
-    *"${needle}"*) fail "${label}: output must not contain '${needle}', got:
-${haystack}" ;;
-    *) ;;
-  esac
-}
+# Valid entry: title on stdout, body verbatim in the out-file.
+cat > changelog/1.2.3.md <<'EOF'
+---
+version: 1.2.3
+date: 2026-12-26
+title: One unified headline here
+---
 
-assert_contains "header" "## receiver v0.2.0" "${notes_out}"
-assert_contains "breaking section" "### Breaking changes" "${notes_out}"
-assert_contains "breaking entry" "- drop legacy mode ([#99](https://github.com/qubitquilt/boop/pull/99))" "${notes_out}"
-assert_contains "features section" "### Features" "${notes_out}"
-assert_contains "feature entry" "- add export api ([#1234](https://github.com/qubitquilt/boop/pull/1234))" "${notes_out}"
-assert_contains "fixes section" "### Fixes" "${notes_out}"
-assert_contains "fix entry" "- guard null deref ([#77](https://github.com/qubitquilt/boop/pull/77))" "${notes_out}"
-assert_not_contains "out-of-scope commit" "tweak readme" "${notes_out}"
-assert_not_contains "conventional prefix stripped" "feat(receiver):" "${notes_out}"
-# RELEASE_HEAD_SHA overrides the range end: ending at the fix commit
-# drops the later breaking entry. The Actions-colliding HEAD_REF name
-# must NOT do this — it names a workflow_run ref, not a range end, so
-# the same value under HEAD_REF leaves the range at HEAD.
-range_out="$(RELEASE_HEAD_SHA="${fix_sha}" bash "${NOTES}" receiver receiver-v0.1.0 0.2.0)"
-assert_contains "range override includes fix" "guard null deref" "${range_out}"
-assert_not_contains "range override ends range" "drop legacy mode" "${range_out}"
-collision_out="$(HEAD_REF="${fix_sha}" bash "${NOTES}" receiver receiver-v0.1.0 0.2.0)"
-assert_contains "HEAD_REF is not the override" "drop legacy mode" "${collision_out}"
+Intro paragraph.
 
-assert_contains "footer prev tag" "> Previous tag: receiver-v0.1.0" "${notes_out}"
-assert_contains "footer owned paths" "apps/receiver/**" "${notes_out}"
-assert_contains "footer owned paths skills" "skills/**" "${notes_out}"
+### New
 
-# Breaking commit appears once (breaking section only).
-count="$(printf '%s\n' "${notes_out}" | grep -c "drop legacy mode" || true)"
-[ "${count}" = "1" ] || fail "breaking entry count expected 1, got ${count}"
+- Something new. (thanks to @someone)
 
-# Web-tenant notes: only its own commit, under Other (chore).
-web_out="$(bash "${NOTES}" web-tenant web-tenant-v0.1.0 0.1.1)"
-assert_contains "web header" "## web-tenant v0.1.1" "${web_out}"
-assert_contains "web other section" "### Other" "${web_out}"
-assert_contains "web entry" "- tidy imports ([#42](https://github.com/qubitquilt/boop/pull/42))" "${web_out}"
-assert_not_contains "web excludes receiver" "add export api" "${web_out}"
+### Fixes
 
-# Bootstrap with v0.1.0 resolvable: range v0.1.0..HEAD, footer marks it.
-# The pre-tag commit must be excluded: full history would include
-# "seed pre-tag receiver baseline", so this pins the range branch
-# (deleting it must fail here, not just drop coverage silently).
-boot_out="$(bash "${NOTES}" receiver "" 0.1.0)"
-assert_contains "bootstrap entry" "- add export api" "${boot_out}"
-assert_not_contains "bootstrap excludes pre-tag commit" "seed pre-tag receiver baseline" "${boot_out}"
-assert_contains "bootstrap footer" "> Previous tag: none (bootstrap)" "${boot_out}"
+- Something fixed.
+EOF
+title="$("$NOTES" 1.2.3 "${work}/body.md")" \
+  || fail "valid entry: renderer exited non-zero"
+[ "${title}" = "One unified headline here" ] \
+  || fail "valid entry: title is '${title}'"
+grep -q '^### New$' "${work}/body.md" || fail "valid entry: body lacks the New section"
+grep -q 'thanks to @someone' "${work}/body.md" || fail "valid entry: body lost the bullet"
+if grep -q '^title:' "${work}/body.md"; then
+  fail "valid entry: frontmatter leaked into the body"
+fi
 
-# Full-history fallback + no-origin fallback: plain (#n), no link.
-repo2="${work}/repo2"
-mkdir -p "${repo2}"
-cd "${repo2}"
-git init -q -b main .
-git config user.email test@example.com
-git config user.name "Release Notes Test"
-git config commit.gpgsign false
-git config tag.gpgsign false
-commit_change apps/cli/main.go "feat(cli): list runs (#55)"
+# Missing entry fails closed.
+expect_fail "missing entry" 1 "not found" 9.9.9 "${work}/body.md"
 
-plain_out="$(bash "${NOTES}" cli "" 0.1.0)"
-assert_contains "full history entry" "- list runs (#55)" "${plain_out}"
-assert_not_contains "plain PR fallback" "github.com" "${plain_out}"
+# Version mismatch between filename and frontmatter.
+cat > changelog/2.0.0.md <<'EOF'
+---
+version: 9.9.9
+title: A mismatched headline
+---
 
-echo "PASS: release-notes.sh contract tests passed"
+### New
+
+- Thing.
+EOF
+expect_fail "version mismatch" 1 "does not match" 2.0.0 "${work}/body.md"
+
+# Missing title.
+cat > changelog/3.0.0.md <<'EOF'
+---
+version: 3.0.0
+date: 2026-12-26
+---
+
+### New
+
+- Thing.
+EOF
+expect_fail "missing title" 1 "needs a title" 3.0.0 "${work}/body.md"
+
+# One-word and seven-word titles are mis-sized.
+cat > changelog/4.0.0.md <<'EOF'
+---
+version: 4.0.0
+title: Headline
+---
+
+### New
+
+- Thing.
+EOF
+expect_fail "one-word title" 1 "two to six words" 4.0.0 "${work}/body.md"
+
+cat > changelog/5.0.0.md <<'EOF'
+---
+version: 5.0.0
+title: One two three four five six seven
+---
+
+### New
+
+- Thing.
+EOF
+expect_fail "seven-word title" 1 "two to six words" 5.0.0 "${work}/body.md"
+
+# Body without grouped sections.
+cat > changelog/6.0.0.md <<'EOF'
+---
+version: 6.0.0
+title: Nothing grouped here
+---
+
+Just a paragraph, no sections.
+EOF
+expect_fail "no sections" 1 "no grouped" 6.0.0 "${work}/body.md"
+
+# Usage and malformed version are exit 2.
+expect_fail "usage" 2 "usage:" 
+expect_fail "bad version" 2 "is not a" v1.2 "${work}/body.md"
+
+echo "PASS: release notes renderer contract tests passed"

@@ -1,142 +1,99 @@
 #!/usr/bin/env bash
-# Draft markdown body for one surface's GitHub release.
+# Render the GitHub release body and title for one unified version
+# from its hand-authored changelog entry.
 #
 # Usage:
 #
-#   release-notes.sh <surface> <prev_tag_or_empty> <version>
+#   release-notes.sh <version> <out-file>
 #
-# Prints the draft to stdout. Entries come from non-merge commits in
-# <prev_tag>..HEAD touching the surface's owned paths (see
-# release-surfaces.sh); with an empty prev_tag (bootstrap) the range
-# is v0.1.0..HEAD when that ref resolves, else full history over the
-# owned paths. RELEASE_HEAD_SHA overrides the range end (default
-# HEAD). The RELEASE_ prefix keeps the override from colliding with
-# GitHub Actions' HEAD_REF (the workflow_run head_ref field
-# sync-image-digests populates), which names a branch or tag rather
-# than a range end — a copied step would otherwise silently change
-# the notes range.
-#
-# Sections: Breaking changes / Features / Fixes / Other; empty
-# sections are omitted. A trailing (#1234) in a subject is linked to
-# the PR when the repo slug derives from the origin remote, and
-# rendered as plain (#1234) otherwise. Breaking = subject `!:` or a
-# BREAKING CHANGE footer. The footer blockquote records the previous
-# tag and the owned paths used, for audit scoping.
+# Reads changelog/<version>.md in the current checkout: YAML
+# frontmatter between --- lines carrying version and title, then
+# the markdown body (grouped sections a human authored; see
+# changelog/README.md). Writes the body to <out-file> and prints
+# the title on stdout, mirroring OpenChamber's
+# scripts/changelog/release-notes.mjs. Fails closed on a missing
+# entry, a version mismatch, a missing or mis-sized title, or a
+# body with no grouped (###) sections: a release with nothing to
+# say must not ship with empty notes.
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=.github/scripts/release-surfaces.sh disable=SC1091
-source "${SCRIPT_DIR}/release-surfaces.sh"
-
-surface="${1:-}"
-prev_tag="${2:-}"
-version="${3:-}"
-if [ -z "${surface}" ] || [ -z "${version}" ]; then
-  echo "usage: $0 <surface> <prev_tag_or_empty> <version>" >&2
+version="${1:-}"
+out_file="${2:-}"
+if [ -z "${version}" ] || [ -z "${out_file}" ]; then
+  echo "usage: $0 <version> <out-file>" >&2
   exit 2
 fi
-surface_paths "${surface}" > /dev/null
-
-head_sha="${RELEASE_HEAD_SHA:-HEAD}"
-
-# Owned paths as git pathspecs (trailing /** -> directory pathspec)
-# and as printed for the footer (verbatim map entries).
-specs=()
-owned_printed=""
-while IFS= read -r p; do
-  specs+=("${p%/\*\*}")
-  if [ -n "${owned_printed}" ]; then
-    owned_printed="${owned_printed}, "
-  fi
-  owned_printed="${owned_printed}${p}"
-done < <(surface_paths "${surface}")
-
-range=""
-if [ -n "${prev_tag}" ]; then
-  range="${prev_tag}..${head_sha}"
-elif git rev-parse --verify 'v0.1.0^{commit}' > /dev/null 2>&1; then
-  range="v0.1.0..${head_sha}"
-else
-  range="${head_sha}"
+if ! [[ "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "release-notes: '${version}' is not a <major>.<minor>.<patch> version" >&2
+  exit 2
 fi
 
-# Repo slug (owner/repo) from origin, when derivable.
-repo_slug=""
-origin_url="$(git remote get-url origin 2> /dev/null || true)"
-origin_url="${origin_url%.git}"
-origin_url="${origin_url%/}"
-if [ -n "${origin_url}" ] && [[ "${origin_url}" =~ github\.com[:/]([^/]+/[^/]+)$ ]]; then
-  repo_slug="${BASH_REMATCH[1]}"
+entry="changelog/${version}.md"
+if [ ! -f "${entry}" ]; then
+  echo "release-notes: ${entry} not found; add the changelog entry before dispatching the release" >&2
+  exit 1
 fi
 
-sec_breaking=""
-sec_features=""
-sec_fixes=""
-sec_other=""
-
-while IFS= read -r hash; do
-  [ -n "${hash}" ] || continue
-  subject="$(git show -s --format=%s "${hash}")"
-  body="$(git show -s --format=%B "${hash}")"
-
-  pr_num=""
-  if [[ "${subject}" =~ \(#([0-9]+)\)$ ]]; then
-    pr_num="${BASH_REMATCH[1]}"
-    subject="${subject%"${BASH_REMATCH[0]}"}"
-    subject="${subject% }"
-  fi
-  cleaned="${subject}"
-  if [[ "${cleaned}" =~ ^[A-Za-z][A-Za-z0-9]*(\([^()]*\))?!?:[[:space:]]*(.*)$ ]]; then
-    type_part="${cleaned%%(*}"
-    type_part="${type_part%%!:*}"
-    type_part="${type_part%%:*}"
-    cleaned="${BASH_REMATCH[2]}"
-  else
-    type_part=""
-  fi
-
-  entry="- ${cleaned}"
-  if [ -n "${pr_num}" ]; then
-    if [ -n "${repo_slug}" ]; then
-      entry="${entry} ([#${pr_num}](https://github.com/${repo_slug}/pull/${pr_num}))"
-    else
-      entry="${entry} (#${pr_num})"
-    fi
-  fi
-
-  breaking=0
-  if [[ "${subject}" =~ ^[A-Za-z][A-Za-z0-9]*(\([^()]*\))?!: ]] || grep -Eq '^BREAKING[ -]CHANGE:' <<< "${body}"; then
-    breaking=1
-  fi
-
-  if [ "${breaking}" = "1" ]; then
-    sec_breaking+="${entry}"$'\n'
-  elif [ "${type_part}" = "feat" ]; then
-    sec_features+="${entry}"$'\n'
-  elif [ "${type_part}" = "fix" ]; then
-    sec_fixes+="${entry}"$'\n'
-  else
-    sec_other+="${entry}"$'\n'
-  fi
-done < <(git log --no-merges --format=%H "${range}" -- "${specs[@]}")
-
-printf '## %s v%s\n\n' "${surface}" "${version}"
-
-emit_section() {
-  local title="$1" entries="$2"
-  if [ -n "${entries}" ]; then
-    printf '### %s\n\n%s\n' "${title}" "${entries}"
-  fi
+fail() {
+  echo "release-notes: $1" >&2
+  exit 1
 }
 
-emit_section "Breaking changes" "${sec_breaking}"
-emit_section "Features" "${sec_features}"
-emit_section "Fixes" "${sec_fixes}"
-if [ -z "${sec_breaking}${sec_features}${sec_fixes}${sec_other}" ]; then
-  sec_other="- No changes recorded for this surface."$'\n'
-fi
-emit_section "Other" "${sec_other}"
+trim() {
+  local v="$1"
+  v="${v#"${v%%[![:space:]]*}"}"
+  v="${v%"${v##*[![:space:]]}"}"
+  if [ "${#v}" -ge 2 ]; then
+    case "${v}" in
+      \"*\") v="${v:1:${#v}-2}" ;;
+    esac
+  fi
+  printf '%s' "${v}"
+}
 
-prev_display="${prev_tag:-none (bootstrap)}"
-printf '> Previous tag: %s\n' "${prev_display}"
-printf '> Owned paths: %s\n' "${owned_printed}"
+body_file="$(mktemp)"
+trap 'rm -f "${body_file}"' EXIT
+
+fm_version=""
+fm_title=""
+seen_open=0
+seen_close=0
+while IFS= read -r line || [ -n "${line}" ]; do
+  if [ "${seen_close}" = "0" ]; then
+    if [ "${seen_open}" = "0" ]; then
+      [ "${line}" = "---" ] || fail "${entry} must start with a --- frontmatter line"
+      seen_open=1
+      continue
+    fi
+    if [ "${line}" = "---" ]; then
+      seen_close=1
+      continue
+    fi
+    case "${line}" in
+      version:*)
+        fm_version="$(trim "${line#version:}")"
+        ;;
+      title:*)
+        fm_title="$(trim "${line#title:}")"
+        ;;
+    esac
+    continue
+  fi
+  printf '%s\n' "${line}" >> "${body_file}"
+done < "${entry}"
+
+[ "${seen_close}" = "1" ] || fail "${entry} frontmatter is not closed by a --- line"
+[ "${fm_version}" = "${version}" ] \
+  || fail "${entry} frontmatter version '${fm_version}' does not match requested '${version}'"
+[ -n "${fm_title}" ] \
+  || fail "${entry} needs a title in its front matter (two to six words naming the headline change)"
+title_words="$(printf '%s' "${fm_title}" | wc -w | tr -d '[:space:]')"
+if [ "${title_words}" -lt 2 ] || [ "${title_words}" -gt 6 ]; then
+  fail "${entry} title '${fm_title}' is ${title_words} words; use two to six words"
+fi
+grep -q '^### ' "${body_file}" \
+  || fail "${entry} body has no grouped (###) sections; a release with nothing to say does not ship"
+
+mkdir -p "$(dirname "${out_file}")"
+cat "${body_file}" > "${out_file}"
+printf '%s\n' "${fm_title}"

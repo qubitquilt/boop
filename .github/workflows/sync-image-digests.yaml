@@ -1,6 +1,6 @@
 name: sync-image-digests
 
-# After a successful per-surface release build, query the registry for
+# After a successful unified release build wave, query the registry for
 # the released version's digest and open a PR that updates the kustomize
 # overlay and the runner-image ConfigMap so the next ArgoCD sync pins
 # the Deployment / Job template to the bytes that were just released.
@@ -24,19 +24,20 @@ name: sync-image-digests
 # version -> sha256:... and writes the digest into the ConfigMap's
 # JOB_IMAGE value, then opens a PR to commit the pin.
 #
-# Release gate: main pushes, PR builds, and branch dispatches deploy
-# nothing. Their `workflow_run` completions arrive here and exit
-# success as no-ops with a log line. Only two shapes move pins:
+# Release gate: main pushes, PR builds, branch dispatches, and
+# release-tag builds deploy nothing on their own. Their
+# `workflow_run` completions arrive here and exit success as
+# no-ops with a log line. Only an explicit `workflow_dispatch`
+# moves pins:
 #
-# - A release-tag build: the upstream `head_ref` matches that
-#   surface's `<surface>-v*` prefix, which becomes a one-surface
-#   release input for this run (the human tag-push path).
-# - A manual `workflow_dispatch` with per-surface bare-version inputs
-#   (e.g. `receiver: 0.1.0`). Empty inputs are not in the release and
-#   their pins are untouched — a partial release cannot move other
-#   pins, and a mixed dispatch never falls back to `:stable` for the
-#   unset surfaces. A dispatch with NO inputs at all is the documented
-#   rollback path: every surface resolves its current `:stable`.
+# - A dispatch with per-surface bare-version inputs (e.g.
+#   `receiver: 1.0.0`, all set to the one release version by
+#   release.yaml after its build wave). Empty inputs are not in
+#   this release and their pins are untouched — a partial release
+#   cannot move other pins, and a mixed dispatch never falls back
+#   to `:stable` for the unset surfaces. A dispatch with NO inputs
+#   at all is the documented rollback path: every surface resolves
+#   its current `:stable`.
 #
 # All requested digests are resolved and verified against GHCR
 # (verify-image-digest.sh) before any pin is written, so a missing
@@ -104,11 +105,6 @@ jobs:
         id: gate
         env:
           EVENT_NAME: ${{ github.event_name }}
-          UPSTREAM_NAME: ${{ github.event.workflow_run.name }}
-          UPSTREAM_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
-          UPSTREAM_EVENT: ${{ github.event.workflow_run.event }}
-          HEAD_REF: ${{ github.event.workflow_run.head_ref }}
-          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
           IN_RECEIVER: ${{ inputs.receiver }}
           IN_RUNNER: ${{ inputs.runner }}
           IN_WEB_ADMIN: ${{ inputs.web_admin }}
@@ -163,45 +159,13 @@ jobs:
             fi
             exit 0
           fi
-          if [ "${EVENT_NAME}" != "workflow_run" ]; then
-            noop "unexpected event '${EVENT_NAME}'."
-            exit 0
-          fi
-          if [ "${UPSTREAM_CONCLUSION}" != "success" ]; then
-            noop "upstream ${UPSTREAM_NAME} concluded '${UPSTREAM_CONCLUSION}'."
-            exit 0
-          fi
-          SURFACE=""
-          PREFIX=""
-          case "${UPSTREAM_NAME}" in
-            build-receiver) SURFACE="receiver"; PREFIX="receiver-v" ;;
-            build-runner) SURFACE="runner"; PREFIX="runner-v" ;;
-            build-web-admin) SURFACE="web_admin"; PREFIX="web-admin-v" ;;
-            build-web-tenant) SURFACE="web_tenant"; PREFIX="web-tenant-v" ;;
-            build-web-site) SURFACE="web_site"; PREFIX="web-site-v" ;;
-            *) noop "unknown upstream '${UPSTREAM_NAME}'."; exit 0 ;;
-          esac
-          VERSION=""
-          if [ "${UPSTREAM_EVENT}" = "push" ]; then
-            for REF in "${HEAD_REF}" "${HEAD_BRANCH}"; do
-              if [ -n "${REF}" ] && [ "${REF#"$PREFIX"}" != "${REF}" ]; then
-                VERSION="${REF#"$PREFIX"}"
-                break
-              fi
-            done
-          fi
-          if [ -z "${VERSION}" ]; then
-            noop "upstream ${UPSTREAM_NAME} ran from '${HEAD_REF:-${HEAD_BRANCH}}' (${UPSTREAM_EVENT}), not a ${PREFIX}* release tag; main/PR/branch builds deploy nothing."
-            exit 0
-          fi
-          echo "Release run: upstream ${UPSTREAM_NAME} published ${SURFACE} ${VERSION}; pinning that one surface."
-          case "${SURFACE}" in
-            receiver) emit_outputs true release "receiver=${VERSION}" ;;
-            runner) emit_outputs true release "runner=${VERSION}" ;;
-            web_admin) emit_outputs true release "web_admin=${VERSION}" ;;
-            web_tenant) emit_outputs true release "web_tenant=${VERSION}" ;;
-            web_site) emit_outputs true release "web_site=${VERSION}" ;;
-          esac
+          # workflow_run events never move pins under unified
+          # releases: release.yaml dispatches one sync with every
+          # deployed surface after the build wave, so a single
+          # surface's build completion cannot pin a half-released
+          # fleet.
+          noop "event '${EVENT_NAME}': pins move only on an explicit dispatch (release workflow or rollback)."
+          exit 0
           # END sync-gate contract
 
       # The boop-runner-set pods do not ship the GitHub CLI or yq

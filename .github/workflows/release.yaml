@@ -1,53 +1,40 @@
 name: Release
 
-# Per-surface release cuts. On a weekly schedule (and on manual
-# dispatch) this workflow plans a cut per surface from the tags and
-# commits since each surface's last <surface>-v* tag
-# (.github/scripts/release-plan.sh), pushes the tags for surfaces
-# that cut, dispatches each surface's build workflow at its tag,
-# waits for the builds, dispatches sync-image-digests for exactly
-# the deployed surfaces that built successfully, and opens a draft
-# GitHub release per succeeded surface from release-notes.sh.
+# Unified per-product releases, modeled on OpenChamber's release
+# workflow: ONE version, ONE bare vX.Y.Z tag, every surface stamped
+# with that version, one build wave, one digest-sync dispatch, and
+# ONE GitHub release whose title and body come from the
+# hand-authored changelog/<version>.md entry on main.
 #
-# No new secret: everything runs on the job-scoped GITHUB_TOKEN
-# (contents: write to push tags and create releases, actions: write
-# to dispatch builds and the digest sync). The four-places secret
-# rule in docs/secrets.md applies to credentials, and no credential
-# is added here.
+# The maintainer picks the version. There is no schedule and no
+# auto-derivation from commits: dispatch with `version` set (plus
+# `dry_run: true` to validate without changing anything). The
+# changelog entry must already be merged — release-notes.sh fails
+# closed without it, mirroring OpenChamber's release-notes.mjs.
 #
-# Tag pushes made with GITHUB_TOKEN do not trigger workflows, so the
-# builds are dispatched explicitly at each tag. A dispatched build
-# on a tag ref stamps VERSION=<bare version> from the ref type/name
-# (not the event), and its publish step (`!= 'pull_request'`) pushes
-# X.Y.Z/vX.Y.Z/stable. The digest sync is dispatched below with
-# explicit bare-version inputs; the workflow_run gate in
-# sync-image-digests.yaml keys off the upstream ref/tag name and
-# event instead. No stamp output gates the sync.
+# Sequence: validate -> push the tag -> create the draft release
+# (so a failed wave leaves a visible draft, never a published
+# partial release) -> dispatch all six builds at the tag (token
+# pushes do not trigger workflows) -> poll the wave -> attach the
+# CLI binaries to the draft -> dispatch ONE sync-image-digests
+# with the one version for every deployed surface that built ->
+# publish the release. Publication requires all six builds green;
+# the sync pins whichever deployed surfaces succeeded, and any
+# failed build fails the job with the draft retained for a
+# maintainer finish or a fix-forward version (a pushed tag is
+# burned; versions are never reused).
 #
-# A tag pushed here is burned even if its build then fails: versions
-# are never reused. The recovery is the next patch (or a forced run
-# with an explicit bump) — see docs/deployment.md.
+# docs/deployment.md describes the operator view of this flow.
 
 on:
-  schedule:
-    # Mondays 09:00 UTC. Evaluates all six surfaces, changed-only.
-    - cron: '0 9 * * 1'
   workflow_dispatch:
     inputs:
-      surface:
-        description: 'Surface to cut. auto/all = every changed surface; a name restricts to it.'
+      version:
+        description: 'Version to release, bare semver (e.g. 1.0.0). The tag is v<version>.'
         required: true
-        type: choice
-        default: auto
-        options: [auto, all, receiver, runner, cli, web-admin, web-tenant, web-site]
-      bump:
-        description: 'Version bump. auto derives from scoped commits; major is reachable only here.'
-        required: true
-        type: choice
-        default: auto
-        options: [auto, patch, minor, major]
-      force:
-        description: 'Cut even surfaces unchanged since their last tag.'
+        type: string
+      dry_run:
+        description: 'Validate version, changelog entry, and tag availability without tagging, building, syncing, or releasing.'
         required: false
         type: boolean
         default: false
@@ -89,88 +76,107 @@ jobs:
           /tmp/gh/bin/gh --version
           echo "/tmp/gh/bin" >> "${GITHUB_PATH}"
 
-      - name: Compute release plan
-        id: plan
+      # Fail closed before anything mutates: plain semver only (the
+      # same shape the build stamps recognize), dispatch from main,
+      # a changelog entry that renders, and neither the git tag nor
+      # a release already taken. dry_run stops after this step.
+      - name: Validate version and changelog
+        id: validate
         env:
-          EVENT_NAME: ${{ github.event_name }}
-          IN_SURFACE: ${{ inputs.surface }}
-          IN_BUMP: ${{ inputs.bump }}
-          IN_FORCE: ${{ inputs.force }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IN_VERSION: ${{ inputs.version }}
+          IN_DRY_RUN: ${{ inputs.dry_run }}
           RELEASE_HEAD_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          # Surface roster from release-surfaces.sh, the single
-          # source release-plan.sh also defaults to. Sourcing it
-          # (and validating the list) keeps this step from becoming
-          # a second hardcoded copy that drifts.
-          source .github/scripts/release-surfaces.sh
-          release_surface_list > /dev/null
-          if [ "${EVENT_NAME}" = "schedule" ]; then
-            SURFACES="${RELEASE_SURFACES}"
-            BUMP="auto"
-            FORCE="0"
-          else
-            SURFACES="${RELEASE_SURFACES}"
-            if [ "${IN_SURFACE}" != "auto" ] && [ "${IN_SURFACE}" != "all" ]; then
-              SURFACES="${IN_SURFACE}"
-            fi
-            BUMP="${IN_BUMP}"
-            if [ "${IN_FORCE}" = "true" ]; then
-              FORCE="1"
-            else
-              FORCE="0"
-            fi
+          source .github/scripts/gh-with-retry.sh
+          if [ "${GITHUB_REF}" != "refs/heads/main" ]; then
+            echo "::error::Release must be dispatched from main (got ${GITHUB_REF})."
+            exit 1
           fi
-          export SURFACES BUMP FORCE
-          .github/scripts/release-plan.sh > plan.tsv
-          cat plan.tsv
+          if ! [[ "${IN_VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Version '${IN_VERSION}' is not plain <major>.<minor>.<patch> semver."
+            exit 1
+          fi
+          TAG="v${IN_VERSION}"
+          mkdir -p artifacts
+          TITLE="$(.github/scripts/release-notes.sh "${IN_VERSION}" artifacts/release-notes.md)" || exit 1
+          if git rev-parse --verify "refs/tags/${TAG}^{commit}" > /dev/null 2>&1; then
+            echo "::error::Tag ${TAG} already exists; versions are never reused."
+            exit 1
+          fi
+          if [ -n "$(git ls-remote --tags origin "refs/tags/${TAG}")" ]; then
+            echo "::error::Tag ${TAG} already exists on origin; versions are never reused."
+            exit 1
+          fi
+          if gh_with_retry gh release view "${TAG}" --json tagName > /dev/null 2>&1; then
+            echo "::error::A GitHub release already exists for ${TAG}; refusing to overwrite it."
+            exit 1
+          fi
+          {
+            echo "version=${IN_VERSION}" >> "${GITHUB_OUTPUT}"
+            echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+            echo "title<<EOF" >> "${GITHUB_OUTPUT}"
+            echo "${TITLE}" >> "${GITHUB_OUTPUT}"
+            echo "EOF" >> "${GITHUB_OUTPUT}"
+          }
           {
             echo "## Release plan"
             echo ""
-            echo "| Surface | Previous | New version | Action | Reason |"
-            echo "| ------- | -------- | ----------- | ------ | ------ |"
-            while IFS=$'\t' read -r surface action new_version tag prev_tag reason; do
-              printf '| %s | %s | %s | %s | %s |\n' \
-                "${surface}" "${prev_tag:-—}" "${new_version:-—}" "${action}" "${reason}"
-            done < plan.tsv
+            echo "- Version: \`${IN_VERSION}\` (tag \`${TAG}\` at \`${RELEASE_HEAD_SHA}\`)"
+            echo "- Release title: BoopPr v${IN_VERSION}: ${TITLE}"
+            echo "- Changelog: \`changelog/${IN_VERSION}.md\` ($(wc -l < artifacts/release-notes.md | tr -d ' ') rendered lines)"
+            echo "- Surfaces: receiver runner cli web-admin web-tenant web-site (one version, one build wave)"
           } >> "${GITHUB_STEP_SUMMARY}"
-          if awk -F'\t' '$2 == "cut" { found = 1 } END { exit(found ? 0 : 1) }' plan.tsv; then
-            echo "has_cut=true" >> "${GITHUB_OUTPUT}"
+          if [ "${IN_DRY_RUN}" = "true" ]; then
+            echo "proceed=false" >> "${GITHUB_OUTPUT}"
+            echo "- Dry run: nothing tagged, built, synced, or released." >> "${GITHUB_STEP_SUMMARY}"
           else
-            echo "has_cut=false" >> "${GITHUB_OUTPUT}"
-            echo "" >> "${GITHUB_STEP_SUMMARY}"
-            echo "Nothing to release: no surface changed since its last tag. Exiting success." >> "${GITHUB_STEP_SUMMARY}"
+            echo "proceed=true" >> "${GITHUB_OUTPUT}"
           fi
 
-      - name: Push release tags
-        if: steps.plan.outputs.has_cut == 'true'
+      - name: Push release tag
+        if: steps.validate.outputs.proceed == 'true'
         env:
+          TAG: ${{ steps.validate.outputs.tag }}
+          VERSION: ${{ steps.validate.outputs.version }}
           RELEASE_HEAD_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          # Pre-check every tag before creating any: fail closed on a
-          # burned tag without leaving a half-tagged cut behind.
-          while IFS=$'\t' read -r surface action new_version tag prev_tag reason; do
-            [ "${action}" = "cut" ] || continue
-            if git rev-parse --verify "refs/tags/${tag}^{commit}" > /dev/null 2>&1; then
-              echo "::error::Tag ${tag} for surface ${surface} already exists; refusing to overwrite a burned tag."
-              exit 1
-            fi
-          done < plan.tsv
-          while IFS=$'\t' read -r surface action new_version tag prev_tag reason; do
-            [ "${action}" = "cut" ] || continue
-            git tag -a -m "${surface} v${new_version}" "${tag}" "${RELEASE_HEAD_SHA}"
-            git push origin "${tag}"
-            echo "Pushed ${tag}."
-          done < plan.tsv
+          git tag -a -m "BoopPr v${VERSION}" "${TAG}" "${RELEASE_HEAD_SHA}"
+          git push origin "${TAG}"
+          echo "Pushed ${TAG}."
 
-      - name: Dispatch surface builds
-        id: dispatch
-        if: steps.plan.outputs.has_cut == 'true'
+      # Draft first, publish last (OpenChamber's create-release ->
+      # finalize-release shape): builders upload into a draft, and
+      # only the publish step below makes it public, after every
+      # build is green.
+      - name: Create draft release
+        if: steps.validate.outputs.proceed == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.validate.outputs.tag }}
+          VERSION: ${{ steps.validate.outputs.version }}
+          TITLE: ${{ steps.validate.outputs.title }}
+        run: |
+          set -euo pipefail
+          source .github/scripts/gh-with-retry.sh
+          gh_with_retry gh release create "${TAG}" --draft \
+            --title "BoopPr v${VERSION}: ${TITLE}" \
+            --notes-file artifacts/release-notes.md
+          echo "Draft release created for ${TAG}."
+
+      # Surface roster duplicated here on purpose: it must match
+      # .github/scripts/test-release-stamp.sh's SURFACES, which pins
+      # the stamp copies in exactly these build workflows.
+      - name: Dispatch surface builds
+        id: dispatch
+        if: steps.validate.outputs.proceed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.validate.outputs.tag }}
         run: |
           set -euo pipefail
           source .github/scripts/gh-with-retry.sh
@@ -179,44 +185,41 @@ jobs:
           echo "TRIGGER_TIME=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "${GITHUB_OUTPUT}"
           echo "DISPATCH_EPOCH=$(date -u +%s)" >> "${GITHUB_OUTPUT}"
           : > builds.tsv
-          while IFS=$'\t' read -r surface action new_version tag prev_tag reason; do
-            [ "${action}" = "cut" ] || continue
-            gh_with_retry gh workflow run "build-${surface}.yaml" --ref "${tag}"
-            printf '%s\t%s\t%s\t%s\n' "${surface}" "${tag}" "${new_version}" "${prev_tag}" >> builds.tsv
-            echo "Dispatched build-${surface}.yaml at ${tag}."
-          done < plan.tsv
+          for surface in receiver runner cli web-admin web-tenant web-site; do
+            gh_with_retry gh workflow run "build-${surface}.yaml" --ref "${TAG}"
+            printf '%s\t%s\n' "${surface}" "${TAG}" >> builds.tsv
+            echo "Dispatched build-${surface}.yaml at ${TAG}."
+          done
 
+      # Builds run in parallel after dispatch, so poll round-robin
+      # over the pending set against one wall-clock deadline
+      # (30 minutes; the pilot wave's slowest build took ~8).
       - name: Poll surface builds
-        if: steps.plan.outputs.has_cut == 'true'
+        id: poll
+        if: steps.validate.outputs.proceed == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           TRIGGER_TIME: ${{ steps.dispatch.outputs.TRIGGER_TIME }}
           DISPATCH_EPOCH: ${{ steps.dispatch.outputs.DISPATCH_EPOCH }}
         run: |
           set -euo pipefail
           source .github/scripts/gh-with-retry.sh
           : > results.tsv
-          {
-            echo ""
-            echo "## Build results"
-            echo ""
-            echo "| Surface | Tag | Conclusion |"
-            echo "| ------- | --- | ---------- |"
-          } >> "${GITHUB_STEP_SUMMARY}"
-          # 20 minutes per surface from dispatch (nightly precedent
-          # used 10 for one warm-cache build; a cold release build of
-          # a web surface runs checks + image build). A failed or
-          # timed-out surface records its conclusion and does not
-          # block the others; its tag stays burned.
-          deadline=$((DISPATCH_EPOCH + 1200))
-          while IFS=$'\t' read -r surface tag new_version prev_tag; do
-            conclusion="timeout"
-            workflow_file="build-${surface}.yaml"
-            while true; do
-              if [ "$(date -u +%s)" -gt "${deadline}" ]; then
-                echo "::warning::Timed out waiting for ${workflow_file} at ${tag}."
-                break
-              fi
+          cp builds.tsv pending.tsv
+          deadline=$((DISPATCH_EPOCH + 1800))
+          while [ -s pending.tsv ]; do
+            if [ "$(date -u +%s)" -gt "${deadline}" ]; then
+              while IFS=$'\t' read -r surface tag; do
+                printf '%s\t%s\ttimeout\n' "${surface}" "${tag}" >> results.tsv
+                echo "::warning::Timed out waiting for build-${surface}.yaml at ${tag}."
+              done < pending.tsv
+              : > pending.tsv
+              break
+            fi
+            : > next.tsv
+            while IFS=$'\t' read -r surface tag; do
+              workflow_file="build-${surface}.yaml"
               latest="$(
                 gh_with_retry gh api "/repos/${GH_REPO}/actions/workflows/${workflow_file}/runs?per_page=5&event=workflow_dispatch&created=%3E${TRIGGER_TIME}" \
                   --jq "[.workflow_runs[] | select(.head_branch == \"${tag}\")] | .[0] | \"\(.status)|\(.conclusion // \"\")\"" \
@@ -227,39 +230,81 @@ jobs:
                 run_conclusion="${latest##*|}"
                 if [ "${status}" = "completed" ]; then
                   if [ "${run_conclusion}" = "success" ]; then
-                    conclusion="success"
+                    printf '%s\t%s\tsuccess\n' "${surface}" "${tag}" >> results.tsv
                   else
-                    conclusion="failed"
+                    printf '%s\t%s\tfailed\n' "${surface}" "${tag}" >> results.tsv
                   fi
-                  break
+                  continue
                 fi
               fi
-              sleep 15
-            done
-            printf '%s\t%s\t%s\t%s\t%s\n' "${surface}" "${tag}" "${new_version}" "${prev_tag}" "${conclusion}" >> results.tsv
-            printf '| %s | %s | %s |\n' "${surface}" "${tag}" "${conclusion}" >> "${GITHUB_STEP_SUMMARY}"
-          done < builds.tsv
+              printf '%s\t%s\n' "${surface}" "${tag}" >> next.tsv
+            done < pending.tsv
+            mv next.tsv pending.tsv
+            [ -s pending.tsv ] && sleep 20
+          done
+          {
+            echo ""
+            echo "## Build results"
+            echo ""
+            echo "| Surface | Tag | Conclusion |"
+            echo "| ------- | --- | ---------- |"
+            while IFS=$'\t' read -r surface tag conclusion; do
+              printf '| %s | %s | %s |\n' "${surface}" "${tag}" "${conclusion}"
+            done < results.tsv
+          } >> "${GITHUB_STEP_SUMMARY}"
+          if awk -F'\t' '$3 != "success" { bad = 1 } END { exit(bad ? 0 : 1) }' results.tsv; then
+            echo "all_success=false" >> "${GITHUB_OUTPUT}"
+          else
+            echo "all_success=true" >> "${GITHUB_OUTPUT}"
+          fi
+          cli_conclusion="$(awk -F'\t' '$1 == "cli" { print $3 }' results.tsv)"
+          echo "cli_success=$([ "${cli_conclusion}" = "success" ] && echo true || echo false)" >> "${GITHUB_OUTPUT}"
 
-      - name: Dispatch digest sync for succeeded surfaces
-        if: steps.plan.outputs.has_cut == 'true'
+      # The CLI image build also cross-compiles linux binaries and
+      # uploads them as the boop-cli-binaries artifact; attach them
+      # to the draft so the one release carries installable assets
+      # alongside the pushed images.
+      - name: Attach CLI binaries to draft release
+        if: steps.validate.outputs.proceed == 'true' && steps.poll.outputs.cli_success == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.validate.outputs.tag }}
+          TRIGGER_TIME: ${{ steps.dispatch.outputs.TRIGGER_TIME }}
+        run: |
+          set -euo pipefail
+          source .github/scripts/gh-with-retry.sh
+          cli_run="$(
+            gh_with_retry gh api "/repos/${GH_REPO}/actions/workflows/build-cli.yaml/runs?per_page=5&event=workflow_dispatch&created=%3E${TRIGGER_TIME}" \
+              --jq "[.workflow_runs[] | select(.head_branch == \"${TAG}\")] | .[0] | .id"
+          )"
+          if [ -z "${cli_run}" ] || [ "${cli_run}" = "null" ]; then
+            echo "::error::No build-cli run found for ${TAG}; cannot attach CLI binaries."
+            exit 1
+          fi
+          mkdir -p cli-bin
+          gh_with_retry gh run download "${cli_run}" --name boop-cli-binaries --dir cli-bin
+          gh_with_retry gh release upload "${TAG}" cli-bin/* --clobber
+          echo "Attached CLI binaries from run ${cli_run} to ${TAG}."
+
+      - name: Dispatch digest sync for succeeded surfaces
+        if: steps.validate.outputs.proceed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.validate.outputs.version }}
         run: |
           set -euo pipefail
           source .github/scripts/gh-with-retry.sh
           # Only deployed surfaces that built successfully, under
-          # sync-image-digests' bare-version input names. The CLI is
-          # never an input: it has no digest pin to move.
+          # sync-image-digests' bare-version input names, all set to
+          # the one release version. The CLI is never an input: it
+          # has no digest pin to move.
           args=()
-          while IFS=$'\t' read -r surface tag new_version prev_tag conclusion; do
+          while IFS=$'\t' read -r surface tag conclusion; do
             [ "${conclusion}" = "success" ] || continue
-            # Input names are the surface name with '-' -> '_'
-            # (web-admin -> web_admin), matching
-            # sync-image-digests' workflow_dispatch inputs, derived
-            # here instead of repeating the surface roster.
             [ "${surface}" != "cli" ] || continue
             input_name="$(printf '%s' "${surface}" | tr '-' '_')"
-            args+=(-f "${input_name}=${new_version}")
+            args+=(-f "${input_name}=${VERSION}")
           done < results.tsv
           if [ "${#args[@]}" -eq 0 ]; then
             echo "No deployed surface built successfully; skipping digest sync."
@@ -268,42 +313,25 @@ jobs:
           fi
           gh_with_retry gh workflow run sync-image-digests.yaml --ref main "${args[@]}"
           echo "Dispatched sync-image-digests for: ${args[*]}"
+          echo "Digest sync dispatched for: ${args[*]} (pin PR merges independently; ArgoCD rolls on merge)." >> "${GITHUB_STEP_SUMMARY}"
 
-      - name: Create draft releases for succeeded surfaces
-        if: steps.plan.outputs.has_cut == 'true'
+      - name: Publish release
+        if: steps.validate.outputs.proceed == 'true' && steps.poll.outputs.all_success == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_HEAD_SHA: ${{ github.sha }}
+          TAG: ${{ steps.validate.outputs.tag }}
         run: |
           set -euo pipefail
           source .github/scripts/gh-with-retry.sh
-          {
-            echo ""
-            echo "## Draft releases"
-            echo ""
-          } >> "${GITHUB_STEP_SUMMARY}"
-          failures=0
-          while IFS=$'\t' read -r surface tag new_version prev_tag conclusion; do
-            [ "${conclusion}" = "success" ] || continue
-            if gh_with_retry gh release view "${tag}" --json isDraft,tagName > /dev/null 2>&1; then
-              echo "Release for ${tag} already exists; skipping creation (re-run)."
-              printf -- '- %s: draft already exists for %s, skipped.\n' "${surface}" "${tag}" >> "${GITHUB_STEP_SUMMARY}"
-              continue
-            fi
-            notes_file="$(mktemp)"
-            .github/scripts/release-notes.sh "${surface}" "${prev_tag}" "${new_version}" > "${notes_file}"
-            if gh_with_retry gh release create "${tag}" --draft \
-              --title "${surface} v${new_version}" \
-              --notes-file "${notes_file}"; then
-              printf -- '- %s: draft created for %s.\n' "${surface}" "${tag}" >> "${GITHUB_STEP_SUMMARY}"
-            else
-              echo "::error::Draft release creation failed for ${tag}."
-              printf -- '- %s: draft creation FAILED for %s.\n' "${surface}" "${tag}" >> "${GITHUB_STEP_SUMMARY}"
-              failures=$((failures + 1))
-            fi
-            rm -f "${notes_file}"
-          done < results.tsv
-          if [ "${failures}" -gt 0 ]; then
-            echo "::error::${failures} draft release(s) failed to create."
-            exit 1
-          fi
+          gh_with_retry gh release edit "${TAG}" --draft=false
+          echo "Published ${TAG}."
+
+      - name: Fail on incomplete build wave
+        if: steps.validate.outputs.proceed == 'true' && steps.poll.outputs.all_success != 'true'
+        env:
+          TAG: ${{ steps.validate.outputs.tag }}
+        run: |
+          set -euo pipefail
+          echo "::error::Build wave for ${TAG} incomplete (see Build results). The draft release is retained unpublished; finish the failed builds at the tag manually and publish, or fix forward with a new version — ${TAG} stays burned."
+          echo "Release ${TAG} left as draft: build wave incomplete." >> "${GITHUB_STEP_SUMMARY}"
+          exit 1

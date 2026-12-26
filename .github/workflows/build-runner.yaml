@@ -3,7 +3,7 @@ name: build-runner
 on:
   push:
     branches: [main]
-    tags: ['runner-v*']
+    tags: ['v*']
     paths:
       - 'apps/runner/**'
       - 'apps/k8s/base/runner-config/skills/**'
@@ -24,7 +24,7 @@ on:
   # filter does not apply to workflow_dispatch, so this runs even
   # when `apps/runner/**` has not changed. A dispatch publishes
   # `main`/`main-<shortsha>` tags from main (or `dev-<shortsha>`
-  # from any other ref) — never `:stable`; only a `runner-v*`
+  # from any other ref) — never `:stable`; only a `v*`
   # tag release moves `:stable`.
   workflow_dispatch:
 
@@ -165,10 +165,9 @@ jobs:
           IMAGE: ${{ env.IMAGE }}
         run: |
           set -euo pipefail
-          PREFIX="runner-v"
           SHORT_SHA="$(printf %s "$GITHUB_SHA" | cut -c1-7)"
-          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "${GITHUB_REF_NAME#"$PREFIX"}" != "$GITHUB_REF_NAME" ]; then
-            VERSION="${GITHUB_REF_NAME#"$PREFIX"}"
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
             echo "VERSION=${VERSION}" >> "$GITHUB_OUTPUT"
             echo "COMMIT=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
             {
