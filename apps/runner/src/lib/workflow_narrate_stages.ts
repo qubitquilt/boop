@@ -115,9 +115,13 @@ function addReadingCoverageGap(
  * publishes the report itself as the runner-owned "Review coverage"
  * section.
  *
- * The report never blocks a post: it is a gap, not a gate. It cannot
- * fire twice: the report is computed once and kept on the state, and a
- * retried narrate stage reuses it instead of computing a second one.
+ * The report does not block a post, but it is not inert: its
+ * unanswered units and unread ranges cap confidence and verdict
+ * through `deriveReviewCoverage` (summary_format.ts), which both
+ * the narrate-side write and the summary-stage derivation read.
+ * It cannot fire twice: the report is computed once and kept on
+ * the state, and a retried narrate stage reuses it instead of
+ * computing a second one.
  */
 function addCoverageReportGap(
   deps: Deps,
