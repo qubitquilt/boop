@@ -74,11 +74,9 @@ Host(www.booppr.com)` to it behind the `rate-limit-api`
   middleware.
 - **Digest pin**: the overlay seeds the entry as `newTag: latest`;
   `sync-image-digests` converts it to a digest pin on the first
-  unified release sync. In the manual no-input
-  `:stable` rollback path the workflow tolerates a missing web
-  `:stable` during the bootstrap window so a rollback dispatch is
-  not blocked before the first web-site image exists; release-mode
-  dispatches with a version input fail closed instead.
+  unified release sync. The unified dispatch carries the one release
+  version for every deployed surface and fails closed when any image
+  lacks that version tag, so a pin never lands half-released.
 - **Smoke after rollout**:
   `kubectl -n dev-tools run --rm --restart=Never --image=curlimages/curl -- curl -fsS http://boop-web-site:3003/ | head`
   and check the title is the BoopPr tagline.
@@ -110,9 +108,8 @@ the chain.
 | `build-web-tenant`   | `push` to `main` and `v*` tags, and `pull_request` (scoped to `apps/web-tenant` + `packages/**`)                                           | yes (on push) | builds the tenant console image; same unguarded `checks` job                                                                                                                          |
 | `e2e`                | `push` to `main` and `pull_request` (scoped to the three web apps, `packages/ui`, `packages/api-client`, `e2e/**`, `e2e-codecept/**`)      | no            | the CodeceptJS suite; its `codecept` job is fork-guarded, so a fork PR skips it                                                                                                       |
 | `sync-image-digests` | `workflow_run` of any of the five deployed builds, on `completed`                                                                          | n/a           | always exits success as a no-op; pins move only on explicit dispatch (see Release gate)                                                                                               |
-| `sync-image-digests` | `workflow_dispatch` with per-surface bare-version inputs                                                                                   | n/a           | pins exactly the surfaces with an input set; unset surfaces are untouched and never fall back to `:stable`                                                                            |
-| `sync-image-digests` | `workflow_dispatch` with no inputs                                                                                                         | n/a           | documented rollback path: every surface resolves its current `:stable` (receiver/runner hard-fail if missing; webs tolerate missing)                                                  |
-| `release`            | `workflow_dispatch` (`version`/`dry_run` inputs)                                                                                           | n/a           | cuts the one `vX.Y.Z` tag, builds all six surfaces, syncs succeeded deploys, drafts then publishes the single release; no schedule                                                    |
+| `sync-image-digests` | `workflow_dispatch` with the single `version` input                                                                                        | n/a           | pins every deployed surface at `image:<version>`, verified before any write; empty version fails closed (no `:stable` mode); rollback = dispatch the previous release version         |
+| `release`            | `workflow_dispatch` (`version`/`dry_run` inputs)                                                                                           | n/a           | cuts the one `vX.Y.Z` tag, builds all six surfaces, syncs the fleet at that version only when all six builds are green, drafts then publishes the single release; no schedule         |
 | `pinact`             | `push`/`pull_request` scoped to `.github/workflows/**`                                                                                     | n/a           | CI guard: fails when any `uses:` line is not pinned to a commit SHA                                                                                                                   |
 | `ci-runner-guard`    | `push`/`pull_request` scoped to `.github/workflows/**` and `.github/scripts/**`                                                            | n/a           | CI guard: fails when a workflow introduces a GitHub-hosted `runs-on` (BOOP-378), and when a `pull_request` trigger carries a `branches:` filter (BOOP-388)                            |
 | `image-pin-check`    | `schedule` (daily 02:00 UTC), `workflow_dispatch`, `push` to `main` and `pull_request` scoped to its files                                 | n/a           | periodic guard: verifies every committed image pin against GHCR and fails naming the reference, digest and file (BOOP-500)                                                            |
@@ -248,14 +245,13 @@ which also runs on this set.
 
 `sync-image-digests` fires on every completed run of the five deployed
 builds, but `workflow_run` events never move pins: the gate logs the
-no-op and exits success. One explicit `workflow_dispatch` after a
-release build wave pins the fleet: release.yaml sends one dispatch
-with every deployed surface set to the one release version, and a
-manual dispatch does the same for exactly the surfaces given a
-version input. A dispatch with no inputs at all remains the rollback
-path (every surface resolves its current `:stable`; receiver/runner
-hard-fail on a missing `:stable`, webs tolerate it in the bootstrap
-window).
+no-op and exits success. One explicit `workflow_dispatch` carrying
+the single bare release `version` pins the fleet: release.yaml sends
+it after a fully green build wave, and a human sends the same
+dispatch to roll back to a previous unified release. An empty
+version fails closed at the gate — there is no `:stable` mode, no
+per-surface subset, and no bootstrap exemption: every deployed
+surface must serve `image:<version>` or nothing is pinned.
 
 The concurrency group still serializes runs on the shared sync PR
 branch, now with `cancel-in-progress: false` so a stray run cannot
@@ -273,7 +269,7 @@ cancel a release tail.
    release gate sees a non-release upstream, logs the no-op, and the
    run exits success without touching any pin.
 4. Nothing deploys. ArgoCD sees no manifest change, and the running
-   pods keep their digest pins. Rollout starts only at a per-surface
+   pods keep their digest pins. Rollout starts only at the unified
    release tag (next section).
 
 Concurrency: `sync-image-digests` declares
@@ -342,14 +338,14 @@ commit, creates the draft release (title `BoopPr v<version>:
 <headline>`, body from the changelog entry), dispatches all six
 build workflows at the tag (tags pushed with `GITHUB_TOKEN` do not
 trigger workflows), and polls the wave round-robin (30 minutes from
-wave detection, 60-minute outer cap from dispatch). A failed or timed-out build does not block
-the others and its surface is excluded from the sync; the tag stays
-burned either way. After the wave settles it attaches the CLI linux
-binaries (`boop-linux-amd64`, `boop-linux-arm64`, built and uploaded
-as an artifact by `build-cli`) to the draft, dispatches
-`sync-image-digests` once with the one version for every deployed
-surface that built (the CLI is never a digest-sync input), and
-publishes the release — only when all six builds are green. An
+A failed or timed-out build does not block
+the others, but its surface is excluded from the sync and the tag
+stays burned either way; sync and publish then never run. After
+the wave settles green it attaches the CLI linux binaries
+(`boop-linux-amd64`, `boop-linux-arm64`, built and uploaded as an
+artifact by `build-cli`) to the draft, dispatches
+`sync-image-digests` once with `version=<version>`, and publishes
+the release. An
 incomplete wave leaves the draft unpublished and fails the job:
 finish the failed builds at the tag by hand and publish, or fix
 forward with a new version. Rollback is unchanged (see below);
@@ -369,14 +365,12 @@ CODEOWNERS review; the human merger is the only required check.
 
 ### Rollback
 
-The documented path is a manual `sync-image-digests` dispatch.
-With per-surface version inputs it re-pins exactly those surfaces to
-those bare versions (`image:<version>`, fail-closed when a version
-is missing) and leaves every unset surface untouched. With no
-inputs it is the original rollback: every surface resolves its
-current `:stable` — receiver and runner hard-fail when `:stable` is
-missing, the web images tolerate a missing `:stable`. Both end with
-a sync PR whose merge makes ArgoCD sync the new git state.
+The documented path is a manual `sync-image-digests` dispatch with
+`version` set to the previous unified release: every deployed
+surface re-pins to `image:<version>` (fail-closed when any image
+lacks that version), and the merge makes ArgoCD sync the new git
+state. There is no `:stable` rollback mode; pinning by `:stable` is
+gone with the per-surface scheme.
 
 Pin a known-good digest directly:
 
@@ -539,13 +533,13 @@ digest: sha256:…
 ```
 
 The `sync-image-digests` workflow (`.github/workflows/sync-image-digests.yaml`)
-runs only on explicit dispatch (the release workflow sends one after
-its build wave, with every deployed surface at the one version): it
-queries the GitHub Packages API for that bare version's digest,
-verifies GHCR serves it, updates those surfaces' pins, and opens
-the sync PR. A manual dispatch does the same for exactly the
-surfaces given a version input (or for every surface's `:stable`
-when no input is given). Main pushes, PR builds, release-tag builds,
+runs only on explicit dispatch with the single `version` input (the
+release workflow sends it after a fully green build wave): it
+queries the GitHub Packages API for that bare version's digest on
+every deployed surface, verifies GHCR serves each one, updates
+every pin, and opens the sync PR. An empty version fails closed at
+the gate. Main pushes, PR builds, release-tag builds, and
+branch dispatches reach it too and exit as no-ops. This is what
 and branch dispatches reach it too and exit as no-ops. This is what
 makes the K8s Deployment roll on a registry-only image change:
 ArgoCD tracks the git manifest, the manifest changes, K8s sees a

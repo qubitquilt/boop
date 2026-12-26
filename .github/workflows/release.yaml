@@ -17,9 +17,9 @@ name: Release
 # partial release) -> dispatch all six builds at the tag (token
 # pushes do not trigger workflows) -> poll the wave -> attach the
 # CLI binaries to the draft -> dispatch ONE sync-image-digests
-# with the one version for every deployed surface that built ->
-# publish the release. Publication requires all six builds green;
-# the sync pins whichever deployed surfaces succeeded, and any
+# with version=<version> -> publish. Sync and publish share one
+# condition (all six builds green), so pins never move for an
+# unpublished or partial wave; any
 # failed build fails the job with the draft retained for a
 # maintainer finish or a fix-forward version (a pushed tag is
 # burned; versions are never reused).
@@ -306,33 +306,20 @@ jobs:
           gh_with_retry gh release upload "${TAG}" cli-bin/* --clobber
           echo "Attached CLI binaries from run ${cli_run} to ${TAG}."
 
-      - name: Dispatch digest sync for succeeded surfaces
-        if: steps.validate.outputs.proceed == 'true'
+      # One dispatch, one version, only on a fully green wave:
+      # pins must never move for an unpublished or partial release.
+      # The CLI is never an input (no pin consumer).
+      - name: Dispatch digest sync for the release version
+        if: steps.validate.outputs.proceed == 'true' && steps.poll.outputs.all_success == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.validate.outputs.version }}
         run: |
           set -euo pipefail
           source .github/scripts/gh-with-retry.sh
-          # Only deployed surfaces that built successfully, under
-          # sync-image-digests' bare-version input names, all set to
-          # the one release version. The CLI is never an input: it
-          # has no digest pin to move.
-          args=()
-          while IFS=$'\t' read -r surface tag conclusion; do
-            [ "${conclusion}" = "success" ] || continue
-            [ "${surface}" != "cli" ] || continue
-            input_name="$(printf '%s' "${surface}" | tr '-' '_')"
-            args+=(-f "${input_name}=${VERSION}")
-          done < results.tsv
-          if [ "${#args[@]}" -eq 0 ]; then
-            echo "No deployed surface built successfully; skipping digest sync."
-            echo "Digest sync skipped: no deployed surface succeeded." >> "${GITHUB_STEP_SUMMARY}"
-            exit 0
-          fi
-          gh_with_retry gh workflow run sync-image-digests.yaml --ref main "${args[@]}"
-          echo "Dispatched sync-image-digests for: ${args[*]}"
-          echo "Digest sync dispatched for: ${args[*]} (pin PR merges independently; ArgoCD rolls on merge)." >> "${GITHUB_STEP_SUMMARY}"
+          gh_with_retry gh workflow run sync-image-digests.yaml --ref main -f version="${VERSION}"
+          echo "Dispatched sync-image-digests version=${VERSION} (pin PR merges independently; ArgoCD rolls on merge)."
+          echo "Digest sync dispatched for version ${VERSION} (every deployed surface, one version)." >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Publish release
         if: steps.validate.outputs.proceed == 'true' && steps.poll.outputs.all_success == 'true'
