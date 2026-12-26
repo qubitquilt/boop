@@ -26,8 +26,12 @@
 //      them; a repo that re-admits one through an include rule still
 //      does not get nudged to read it.
 //   2. The nudge is computed once per run, at narrate time, and rides
-//      the narrator prompt as a coverage gap. It never blocks a post
-//      and it cannot fire twice in one run.
+//      the narrator prompt as a coverage gap. It does not block a
+//      post and it cannot fire twice in one run. The published
+//      report below also does not block posting, but its
+//      unanswered-unit and unread-range facts now cap the merge
+//      signal (confidence and verdict) through
+//      `deriveReviewCoverage` in summary_format.ts.
 //
 // BOOP-1379 widens the tracker from paths to the ranges and the units
 // the plan assigned. The path notion stays: it answers "did a tool
@@ -44,8 +48,10 @@
 //   - whether the plan fell back.
 //
 // The report is computed once per run, at narrate time, and rides the
-// narrator prompt as a coverage gap. It never blocks a post and it
-// cannot fire twice.
+// narrator prompt as a coverage gap. It does not block a post and it
+// cannot fire twice, but its facts are not inert: unanswered units
+// and unread ranges cap confidence and verdict via
+// `deriveReviewCoverage` (see summary_format.ts).
 
 import path from "node:path";
 import { matchGlobs } from "./selection.ts";
@@ -424,9 +430,15 @@ export type CoverageReport = {
  *
  * A reason is the runner's record that the packet produced no usable
  * answer: a failed call, a malformed reply, or silence. Each one
- * makes the packet's answer unusable.
+ * makes the packet's answer unusable. A missing result is unanswered
+ * too.
+ *
+ * Exported so `deriveReviewCoverage` (summary_format.ts) reads the
+ * same single definition of "answered" — a malformed or failed
+ * packet is NOT promoted into `failedExperts`; it is unanswered
+ * here, and only here.
  */
-function packetProducedAnswer(result: PacketResult | undefined): boolean {
+export function packetProducedAnswer(result: PacketResult | undefined): boolean {
   return !!result && !result.failed && !result.malformed && result.reason === "";
 }
 
@@ -526,8 +538,9 @@ export function unitReadDeletions(unit: CoverageUnit): PacketDeletion[] {
  * buildCoverageReport computes the run's coverage report.
  *
  * The report is computed once per run, at narrate time, and rides the
- * narrator prompt as a coverage gap. It never blocks a post and it
- * cannot fire twice.
+ * narrator prompt as a coverage gap. It does not block a post and it
+ * cannot fire twice, but its unanswered units and unread ranges cap
+ * confidence and verdict via `deriveReviewCoverage`.
  *
  * Both changed ranges and deleted lines (pure deletions and deleted
  * files, BOOP-1396) are tracked separately so every unread range and
@@ -538,8 +551,10 @@ export function buildCoverageReport(
   fallback: PlanFallback | undefined,
 ): CoverageReport {
   // A tracker that carries no unit map (a caller that built one
-  // before the units existed) yields an empty report, never a failed
-  // review: the report is an enrichment, not a gate.
+  // before the units existed) yields an empty report: no unanswered
+  // units and no unread ranges, so `deriveReviewCoverage` adds no
+  // packet signal and a fallback/no-plan run keeps its existing
+  // coverage derivation unchanged.
   const units = [...(coverage?.units?.values() ?? [])].sort((a, b) => a.index - b.index);
   const owned = new Map<string, PacketRange>();
   const ownedDeletions = new Map<string, PacketDeletion>();
