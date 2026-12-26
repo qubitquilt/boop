@@ -279,6 +279,7 @@ export function makeCustomExpert(lens: CustomLens): ExpertFn {
             typeof callResult.stepCount === "number" && callResult.stepCount > 0
               ? callResult.stepCount
               : 1,
+          ...(callResult.forcedFinalTurn === true ? { partial: true } : {}),
         }
       : null;
     return { findings, telemetry };
@@ -817,6 +818,7 @@ async function defaultExpert(
           typeof callResult.stepCount === "number" && callResult.stepCount > 0
             ? callResult.stepCount
             : 1,
+        ...(callResult.forcedFinalTurn === true ? { partial: true } : {}),
       }
     : null;
   return { findings, telemetry };
@@ -1551,6 +1553,7 @@ export async function runExperts(
               cacheWriteTokens: t.cacheWriteTokens ?? 0,
               costUsd: t.costUsd ?? 0,
               stepCount: t.stepCount ?? 1,
+              ...(t.partial === true ? { partial: true } : {}),
               // BOOP-372: the expert's spend belongs to the
               // dispatch stage.
               stage: "dispatch",

@@ -582,6 +582,16 @@ test("deriveReviewCoverage: each recorded gap is partial, a missing run is faile
     deriveReviewCoverage({ ...clean, severityClaimDegraded: true } as State),
     "partial",
   );
+  // A lens salvaged by the step-cap forced final turn contributed
+  // partial findings; the run must not read as complete coverage.
+  assert.equal(
+    deriveReviewCoverage({
+      ...clean,
+      findings: [finding({ severity: "optional" })],
+      lensTelemetry: [{ lens: "x", partial: true }],
+    } as unknown as State),
+    "partial",
+  );
   assert.equal(
     deriveReviewCoverage({
       ...clean,

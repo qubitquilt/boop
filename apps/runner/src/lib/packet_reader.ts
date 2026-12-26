@@ -863,6 +863,7 @@ export function makePacketExpert(
             typeof callResult.stepCount === "number" && callResult.stepCount > 0
               ? callResult.stepCount
               : 1,
+          ...(callResult.forcedFinalTurn === true ? { partial: true } : {}),
         }
       : null;
     return { findings: parsed.answer.findings, telemetry };

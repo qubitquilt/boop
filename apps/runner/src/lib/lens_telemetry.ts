@@ -52,5 +52,10 @@ export function sumTelemetryInto(
   existing.costUsd += row.costUsd || 0;
   existing.stepCount += row.stepCount || 0;
   existing.failed = existing.failed === true && row.failed === true;
+  // The partial mark is an OR, unlike failed's AND: a lens whose
+  // salvaged (forced-final-turn) attempt is folded in contributed
+  // partial coverage even if another row is a normal attempt, and
+  // the merged row must keep saying so.
+  if (row.partial === true) existing.partial = true;
   return existing;
 }
