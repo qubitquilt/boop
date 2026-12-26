@@ -966,10 +966,14 @@ test("cloneRepo falls back to clone when the tenant PVC is empty", async () => {
   // BOOP-14's init Job has not yet populated the PVC.
   // rev-parse --git-dir throws; the cached branch
   // falls through to a single clone --no-checkout +
-  // lfs install --local, then the LFS scoped pull.
-  // The empty-PVC path skips set-url + fetch + checkout
-  // because the clone + lfs install has already
-  // populated the repo's HEAD.
+  // lfs install --local, then a fetch of the PR head
+  // SHA by name and its checkout, then the LFS scoped
+  // pull. The empty-PVC path skips set-url and the
+  // branch fetch, but not the head fetch + checkout:
+  // a full clone fetches branch tips only, so a PR
+  // head that is no branch's tip is absent from the
+  // clone, and --no-checkout leaves the tree empty
+  // (#1540/#1460/#1461 cannot-scope runs).
   const deps = makeDeps();
   const ctx = makeCtx({
     tenantRepo: "acme/qubitquilt-boop",
@@ -991,11 +995,12 @@ test("cloneRepo falls back to clone when the tenant PVC is empty", async () => {
   await cloneRepo(ctx.installationToken, ctx, deps);
   // Empty-PVC fallback: rev-parse (probe, fails) +
   // clone --no-checkout + lfs install --local +
-  // local base ref + diff --name-only + ls-files (the LFS
-  // scoped pull's first step). The set-url + fetch +
-  // checkout are skipped because the clone has already
-  // established origin + HEAD.
-  assert.equal(calls.length, 5);
+  // fetch of the head SHA + checkout -B boop-review +
+  // local base ref + diff --name-only (the LFS scoped
+  // pull's first step). The set-url + branch fetch are
+  // skipped because the clone has already established
+  // origin + every branch ref.
+  assert.equal(calls.length, 7);
   // Index 0 is the rev-parse probe that fails and
   // triggers the fallback.
   assert.deepEqual(calls[0][1], ["rev-parse", "--git-dir"]);
@@ -1004,8 +1009,19 @@ test("cloneRepo falls back to clone when the tenant PVC is empty", async () => {
   assert.ok(calls[1][1].includes("--no-checkout"));
   // Index 2 is lfs install --local.
   assert.deepEqual(calls[2][1], ["lfs", "install", "--local"]);
-  // Index 3 is the local base ref (BOOP-385).
+  // Index 3 fetches the PR head SHA by name: the clone
+  // above only fetched branch tips.
   assert.deepEqual(calls[3][1], [
+    "fetch", "--no-tags", "origin", "--",
+    "0123456789abcdef0123456789abcdef01234567",
+  ]);
+  // Index 4 checks the head out on the runner's branch.
+  assert.deepEqual(calls[4][1], [
+    "checkout", "-B", "boop-review",
+    "0123456789abcdef0123456789abcdef01234567",
+  ]);
+  // Index 5 is the local base ref (BOOP-385).
+  assert.deepEqual(calls[5][1], [
     "rev-parse", "--verify", "--quiet",
     "refs/remotes/origin/main",
   ]);
@@ -1505,6 +1521,98 @@ test("a stacked PR's base ref resolves under its bare name after the real clone 
   assert.equal(c("merge-base", "topic", head), baseTip);
   // And the local ref points at exactly the fetched base commit.
   assert.equal(c("rev-parse", "topic"), baseTip);
+});
+
+// A repo whose PR head exists only under a pull ref, the way GitHub
+// keeps it: `main` is the only branch in the bare origin, and the
+// head commit is reachable only from refs/pull/1540/head. A plain
+// clone — the empty-PVC fallback's `clone --no-checkout` — fetches
+// branch tips only, so the head object never arrives. The bare
+// origin allows fetching a reachable SHA by name, as GitHub does
+// for a PR head (the plain clone path fetches the head SHA that
+// way on every run).
+function pullRefOnlyHeadRepo() {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "boop-empty-pvc-")));
+  const work = join(root, "work");
+  const origin = join(root, "origin.git");
+  mkdirSync(work);
+  execFileSync("git", ["init", "-q", "--bare", origin]);
+  execFileSync("git", ["config", "uploadpack.allowReachableSHA1InWant", "true"], {
+    cwd: origin,
+  });
+  const g = (...args: string[]): string =>
+    execFileSync("git", args, {
+      cwd: work,
+      encoding: "utf8",
+      env: {
+        ...cleanGitEnv(),
+        GIT_AUTHOR_NAME: "t",
+        GIT_AUTHOR_EMAIL: "t@example.com",
+        GIT_COMMITTER_NAME: "t",
+        GIT_COMMITTER_EMAIL: "t@example.com",
+      },
+    }).trim();
+  g("init", "-q", "-b", "main");
+  g("config", "user.name", "t");
+  g("config", "user.email", "t@example.com");
+  writeFileSync(join(work, "f.txt"), "one\n");
+  g("add", ".");
+  g("commit", "-qm", "base");
+  const baseTip = g("rev-parse", "HEAD");
+  g("checkout", "-qb", "pr-branch");
+  writeFileSync(join(work, "f.txt"), "one\ntwo\n");
+  g("add", ".");
+  g("commit", "-qm", "pr work");
+  const head = g("rev-parse", "HEAD");
+  g("checkout", "-q", "main");
+  // Only `main` becomes a branch in the origin. The PR head is
+  // published under its pull ref alone, exactly the shape the
+  // #1540/#1460/#1461 cannot-scope runs hit.
+  g("push", "-q", origin, "main");
+  g("push", "-q", origin, `${head}:refs/pull/1540/head`);
+  return { root, origin, head, baseTip };
+}
+
+// The empty-PVC fallback (#1540): the clone alone left the head SHA
+// unfetched (`git diff main...<head>` died with "Invalid symmetric
+// difference") and the working tree empty. After the fallback the
+// scope range must resolve and the tree must sit at the head.
+test("empty-PVC fallback fetches a PR head that is no branch tip and checks it out (#1540)", async (t) => {
+  const { root, origin, head, baseTip } = pullRefOnlyHeadRepo();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const repoDir = join(root, "clone");
+  // The empty tenant-PVC mount the fallback clones into.
+  mkdirSync(repoDir);
+  const c = (...args: string[]): string =>
+    execFileSync("git", args, { cwd: repoDir, encoding: "utf8", env: cleanGitEnv() }).trim();
+
+  const deps = {
+    fs: fsPromises,
+    execFile: execFileAsync as unknown as ExecFileLike,
+    paths: { repoDir, netrc: join(root, "netrc"), gitconfig: join(root, "gitconfig") },
+    cleanup: createCleanupRegistry({ errlog: () => {} }),
+    log: () => {},
+    repoUrl: `file://${origin}`,
+  };
+  const ctx = {
+    ...makeCtx({
+      tenantRepo: "acme/qubitquilt-boop",
+      repoMountPath: root,
+    }),
+    prBaseRef: "main",
+    prHeadSha: head,
+    home: root,
+  };
+  await cloneRepo(ctx.installationToken, ctx, deps);
+
+  // The scope range resolves: main is the base the clone created,
+  // and the head SHA arrived by name.
+  assert.equal(c("diff", "--name-only", `main...${head}`), "f.txt");
+  assert.equal(c("rev-parse", "main"), baseTip);
+  // And the working tree sits at the PR head, not empty on the
+  // clone's default branch.
+  assert.equal(c("rev-parse", "HEAD"), head);
+  assert.equal(readFileSync(join(repoDir, "f.txt"), "utf8"), "one\ntwo\n");
 });
 
 

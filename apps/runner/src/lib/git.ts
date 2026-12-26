@@ -1243,11 +1243,41 @@ async function tenantPVCFetchAndCheckout(
       // non-fatal condition; the LFS scoped pull has
       // its own try/catch for the same reason.
     }
+    // A full clone fetches branch tips and their reachable
+    // history only, so a PR head SHA that is no longer (or not
+    // yet) any branch's tip is absent from the clone — the
+    // #1540/#1460/#1461 cannot-scope runs. The base is not the
+    // problem: the clone creates the default branch locally and
+    // ensureLocalBaseRef below covers a non-default base. The
+    // head has to be fetched by name, the way the plain clone
+    // path fetches it, and checked out, the way both other
+    // paths check it out: `--no-checkout` above leaves an
+    // empty working tree on the default branch.
+    log("clone", "fetching PR head SHA into the fallback clone", {
+      dir: repoDir,
+      head: headSha,
+    });
+    await execFile(
+      "git",
+      ["fetch", "--no-tags", "origin", "--", headSha],
+      { env: gitEnv, cwd: repoDir, timeout: 5 * 60 * 1000 },
+    );
+    log("clone", "checking out head SHA on boop-review branch", {
+      dir: repoDir,
+      sha: headSha,
+    });
+    await execFile(
+      "git",
+      ["checkout", "-B", "boop-review", headSha],
+      { env: gitEnv, cwd: repoDir, timeout: 60_000 },
+    );
     // BOOP-385: the fallback clone is a full clone, so every
     // remote-tracking ref is already there — but the base still
-    // has no local ref, so the bare name still does not resolve.
-    // The helper skips the write when the bare name already
-    // resolves, and the clone's default branch is checked out here.
+    // has no local ref unless it is the default branch, so the
+    // bare name may still not resolve. The helper skips the
+    // write when the bare name already resolves. It runs after
+    // the checkout above, so the checked-out `boop-review`
+    // branch is never the branch the helper would move.
     await ensureLocalBaseRef(repoDir, baseRef, gitEnv, execFile, log);
     return;
   }
