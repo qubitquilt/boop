@@ -213,6 +213,33 @@ export async function writeGitconfig(
 export const REVIEW_CLONE_DEPTH = 200;
 
 /**
+ * stripAmbientGitEnv removes the two ambient-environment classes that
+ * must never reach a git child (#1014):
+ *
+ * - `GIT_CONFIG_*` (and `GIT_CONFIG` itself). Env config outranks
+ *   every config file, so a host exporting
+ *   `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_*`/`GIT_CONFIG_VALUE_*` — the
+ *   agent pod exports a `credential.…helper = !gh auth …` entry —
+ *   silently rewires credential lookup, and a count whose keys are
+ *   absent makes every git invocation fail with "missing config
+ *   key". Callers that need a config file set `GIT_CONFIG_GLOBAL` /
+ *   `GIT_CONFIG_NOSYSTEM` explicitly on the returned env.
+ * - `*_TOKEN` / `*_SECRET` values. Git here authenticates from the
+ *   0600 credential-store file, never from ambient credentials, and
+ *   a child env copied into a test double must not carry values a
+ *   failing assertion could print into a log.
+ */
+export function stripAmbientGitEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const clean: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(env)) {
+    if (key === "GIT_CONFIG" || key.startsWith("GIT_CONFIG_")) continue;
+    if (key.endsWith("_TOKEN") || key.endsWith("_SECRET")) continue;
+    clean[key] = value;
+  }
+  return clean;
+}
+
+/**
  * gitEnvNoPrompt is the base environment for every git call the
  * runner makes.
  *
@@ -226,7 +253,7 @@ export const REVIEW_CLONE_DEPTH = 200;
  * only useful shape for it.
  */
 export function gitEnvNoPrompt(): NodeJS.ProcessEnv {
-  return { ...process.env, GIT_TERMINAL_PROMPT: "0" };
+  return { ...stripAmbientGitEnv(process.env), GIT_TERMINAL_PROMPT: "0" };
 }
 
 /**
@@ -1054,7 +1081,7 @@ export async function reviewDelta(
       // commands need no credentials, so an empty global config is
       // enough.
       env: {
-        ...process.env,
+        ...gitEnvNoPrompt(),
         GIT_CONFIG_NOSYSTEM: "1",
         GIT_CONFIG_GLOBAL: "/dev/null",
       },

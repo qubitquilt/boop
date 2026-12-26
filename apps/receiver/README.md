@@ -72,60 +72,64 @@ remove this rule. It does not change Go's package or test parallelism
 inside one command. `go vet` and checks that do not use Postgres can
 run alongside it.
 
-The queue records scheduled commands; the OS lock grants exclusive
-execution. Queue wait measures time waiting to acquire that lock.
-The orchestrator is the person or session scheduling tests on that
-shared Postgres instance. Obtain the assigned absolute wrapper path
-from the orchestrator. Automated sessions receive it in their dispatch
-instructions (the "brief"). If the orchestrator has not assigned a
-wrapper, ask them to assign one before running shared database tests;
-do not invent a path.
-Every caller must use that same wrapper and the correct working directory.
-The wrapper must pin one absolute lock-file path internally,
-independent of the caller's working directory. Invoke that exact
-wrapper; do not copy it into a worktree or create a replacement.
-Use the wrapper for each test invocation, not just the final suite.
-Agent tools may start a fresh shell for every call. In each call,
-write the `RECEIVER_TEST_WRAPPER=` assignment using the path supplied
-by the orchestrator, before the Python command in the same shell.
-A variable set or exported in an earlier call may not survive.
-The wrapper does not read this variable from its environment.
+Run every such command through the checked-in `receiver-test` shim
+(`tools/receiver-test`, also symlinked at the repository root). It
+takes the shared lock, runs the command, and prints the result line
+described below. Agent shells start fresh for every call, so put the
+shim on `PATH` in the same shell that runs it:
 
 ```sh
 # From the repository root, in one shell/tool invocation:
-RECEIVER_TEST_WRAPPER='<absolute shared wrapper path supplied by orchestrator>'
-python3 "$RECEIVER_TEST_WRAPPER" make -C apps/receiver test
+export PATH="$PWD/tools:$PATH"
+receiver-test make -C apps/receiver test
 ```
 
 ```sh
 # From apps/receiver, in a separate shell/tool invocation:
-RECEIVER_TEST_WRAPPER='<absolute shared wrapper path supplied by orchestrator>'
-python3 "$RECEIVER_TEST_WRAPPER" go test ./internal/store/ -run 'TestBOOP372' -count=1
+export PATH="<repository root>/tools:$PATH"
+receiver-test go test ./internal/store/ -run 'TestBOOP372' -count=1
 ```
 
-The wrapper and lock are orchestration state outside the repository,
-not files to commit. The lock must cover the entire command and its
-child test processes. Use a process-held OS lock that releases when
-the holder exits, not a persistent "busy" flag. On cancellation or a
-crash, confirm the test processes have stopped before granting the
-next turn. Never delete a lock file to bypass a holder: that can let
-two commands run under different locks.
+The shim resolves the repository from its own location, so the lock
+does not depend on the caller's working directory, and the two
+invocations above also work from the other directory: when the
+relative path a caller names does not exist from the caller's
+directory but does at the repository root or in `apps/receiver`, the
+shim runs the child where it resolves. The lock is one absolute path
+for every checkout on the host (`boop-receiver-test-<uid>.lock` in
+the system temp directory, overridable with
+`BOOP_RECEIVER_TEST_LOCK_FILE`), held with a process-held OS flock
+for the whole child run and released when the holder exits. Never
+delete a lock file to bypass a holder: that can let two commands run
+under different locks. On cancellation or a crash, confirm the test
+processes have stopped before granting the next turn.
 
+Before taking the lock, the shim preflights
+`BOOP_TEST_DATABASE_URL` when it is set: it connects to the DSN's
+host:port and never prints userinfo or credentials. An unreachable
+database is an environment failure, reported distinctly from a test
+failure: the shim exits `125`, does not run the child, and the result
+line names the unreachable endpoint in `wrapper_error` and in
+`database_unreachable`. A missing database and a queued, cancelled,
+or skipped run are likewise not passes, even if a test command exits
+zero.
+
+Use the shim's `RECEIVER_TEST_RESULT` line for queue wait, execution
+time, child exit code or signal, and wrapper errors, not the total
+duration of the shim process. The line is one JSON object with
+`schema_version` 1 and the fields `queue_wait_seconds`,
+`execution_seconds`, `child_exit_code`, `child_signal`, and
+`wrapper_error`; `database_unreachable` is null except on a
+preflight failure. See the
+[output contract](../../.opencode/skills/boop-orchestrator/SKILL.md#receiver-lock-wrapper-output).
+Without a wrapper error the shim exits with the child's exit code, or
+`128 + child_signal`; a wrapper failure exits `125`. A non-null
+`wrapper_error` means incomplete validation even if the child exited
+zero, and a missing result line is incomplete validation, not an
+inferred result. Report the exact command and the remaining checks.
 While queued, continue editing, reviewing, or running non-database
 checks. Do not start an unlocked retry or another Postgres instance.
-A queued command is waiting, not stalled. If its owner disappears,
-the orchestrator checks the holder and child processes before
-recovering the queue. Use the wrapper's `RECEIVER_TEST_RESULT` line
-for queue wait, execution time, child exit code or signal, and wrapper errors,
-not the total duration of the Python process. The orchestrator must
-verify that the wrapper meets the
-[output contract](../../.opencode/skills/boop-orchestrator/SKILL.md#receiver-lock-wrapper-output)
-and run its conformance check before dispatch. A non-null
-`wrapper_error` means incomplete validation even if the child exited
-zero. Report missing output as incomplete validation, not an inferred
-result. Include the exact command and remaining checks.
-Queued, cancelled, skipped, or missing-database tests are not passes,
-even if a test command exits zero.
+A queued command is waiting, not stalled.
 
 ## Container
 
