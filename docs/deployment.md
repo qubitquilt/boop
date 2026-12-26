@@ -317,6 +317,14 @@ build publishes it, so a backport tag (e.g. `receiver-v0.1.1` after
 bytes. Pin by digest (see Rollback) when a surface must stay on an
 older version while newer releases publish.
 
+Version tags are plain semver only: `<surface>-vX.Y.Z`, with no
+pre-release or build suffix. The build stamp keys on the tag prefix
+alone — it strips `<surface>-v` and treats the entire remainder as
+the version — so a tag such as `receiver-v1.2.3-beta` would publish
+version tags for `1.2.3-beta` and move `:stable`. There is no
+supported pre-release flow; cut the plain `X.Y.Z` tag (the release
+workflow only ever cuts that shape).
+
 ### Release workflow: cutting the tags
 
 `release.yaml` cuts those tags so nobody pushes them by hand. It runs
