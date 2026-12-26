@@ -52,6 +52,13 @@ type adminRunLogsConflict struct {
 // The row-state 404s stay silent on this route (BOOP-400): the
 // console reads the raw byte route below, which carries the
 // warns; this presign URL path keeps its pre-BOOP-400 shape.
+// The one exception is an uploaded row whose object the store
+// no longer has: signing is local, so without a Stat this route
+// minted a dead URL with no signal anywhere unless the caller
+// also hit the raw route. A definitive miss now answers the
+// same 404 as a missing row, with its own warn; a failed Stat
+// keeps the pre-existing mint-anyway behavior, because presign
+// never dialed the store before.
 func (h *Handler) AdminRunLogs(w http.ResponseWriter, r *http.Request) {
 	if h.store == nil {
 		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
@@ -89,6 +96,15 @@ func (h *Handler) AdminRunLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if state != logsArtifactUploaded {
+		http.Error(w, "no logs artifact for run "+runID, http.StatusNotFound)
+		return
+	}
+	// An uploaded row whose object is definitively gone must not
+	// mint a dead URL (see the handler doc).
+	if _, exists, err := h.artifactsClient.Stat(r.Context(), logs.S3Key); err != nil {
+		h.logger.Warn("admin run logs presign stat", "run", runID, "artifact", logs.ID, "key", logs.S3Key, "bucket", h.artifactsClient.Bucket(), "err", err)
+	} else if !exists {
+		h.logger.Warn("admin run logs presign object missing", "run", runID, "artifact", logs.ID, "key", logs.S3Key, "bucket", h.artifactsClient.Bucket())
 		http.Error(w, "no logs artifact for run "+runID, http.StatusNotFound)
 		return
 	}
@@ -224,7 +240,7 @@ func (h *Handler) AdminRunLogsRaw(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !ok {
-		h.logger.Warn("admin run logs raw object missing", "run", runID, "artifact", logs.ID, "key", logs.S3Key)
+		h.logger.Warn("admin run logs raw object missing", "run", runID, "artifact", logs.ID, "key", logs.S3Key, "bucket", h.artifactsClient.Bucket())
 		http.Error(w, "no logs artifact for run "+runID, http.StatusNotFound)
 		return
 	}

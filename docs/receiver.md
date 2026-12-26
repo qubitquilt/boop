@@ -2332,12 +2332,22 @@ or record a key for another run or tenant.
 
 For the normal runner path, an `artifacts` row records metadata after a
 successful object PUT and index POST. The receiver trusts the runner's
-size and digest; it does not verify the PUT or read the object during
-indexing. A row does not guarantee that the object can be downloaded.
+size and digest as metadata, but it verifies the object exists in its
+own bucket view (a HEAD against the indexed key) before recording the
+row: a definitive miss answers 502 and records no row, and a failed
+verification lookup answers 503 and records no row — both retryable,
+since the PUT bytes are already stored and the runner's index retry
+re-verifies the same key. Verification is skipped only when no
+artifact client is configured, a state in which presign already 503s.
+Existence at index time still does not guarantee later readability: an
+object lost after indexing leaves an uploaded row whose raw read
+answers 404, and the object-missing warn on that route names the
+bucket so the operator can tell a backend divergence from later
+storage loss.
 The 2026-10-20 BOOP-168 board comment pinned the current storage issue
 to three independent stores behind one service. BOOP-397, BOOP-398,
-and BOOP-401 track the storage-side work; object readability remains
-unverified until that work lands and is observed.
+and BOOP-401 track the storage-side work; readability after indexing
+remains unverified until that work lands and is observed.
 
 The end-of-run ledger is a `telemetry` artifact. Its index POST carries
 `index_entry_count`, the number of entries in the ledger, including

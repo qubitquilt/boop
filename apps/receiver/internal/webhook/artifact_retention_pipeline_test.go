@@ -60,6 +60,15 @@ func newS3Stub(t *testing.T, locked func(string) bool) (*httptest.Server, *s3Stu
 	t.Helper()
 	stub := &s3Stub{locked: locked}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Index verification HEADs the just-PUT object; the stub
+		// holds every key, so the verify sees it.
+		if r.Method == http.MethodHead {
+			w.Header().Set("Content-Length", "1")
+			w.Header().Set("ETag", `"stub"`)
+			w.Header().Set("Last-Modified", time.Now().UTC().Format(http.TimeFormat))
+			w.WriteHeader(http.StatusOK)
+			return
+		}
 		key := r.URL.Query().Get("prefix")
 		if r.Method == http.MethodGet && r.URL.Query().Has("versions") {
 			if key == "" {

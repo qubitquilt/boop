@@ -31,15 +31,30 @@ func TestBOOP1007_ArtifactRoutesBindKeysToTheRun(t *testing.T) {
 		t.Fatalf("seed run: %v", err)
 	}
 
+	// The index route verifies the PUT object with a HEAD before
+	// recording it; the stub holds every key.
+	s3srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodHead {
+			w.Header().Set("Content-Length", "1")
+			w.Header().Set("ETag", `"stub"`)
+			w.Header().Set("Last-Modified", time.Now().UTC().Format(http.TimeFormat))
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	t.Cleanup(s3srv.Close)
+
 	h := &Handler{
 		cfg:    Config{JobTokenSecret: "test-job-token-secret"},
 		store:  st,
 		logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
 		artifactsClient: artifacts.NewFromConfig(artifacts.Config{
-			Endpoint:  "http://127.0.0.1:1",
+			Endpoint:  s3srv.URL,
 			AccessKey: "test",
 			SecretKey: "test",
 			Bucket:    "boop-artifacts",
+			Region:    "us-east-1",
 		}),
 	}
 
