@@ -157,6 +157,34 @@ test("a shallow clone is recovered by deepening both refs, then the diff is read
   assert.equal(calls.filter((c) => c.includes("--name-only")).length, 2);
 });
 
+test("a missing full-SHA head is recovered from the 'Invalid symmetric difference' wording", async () => {
+  // A checkout that never fetched the PR head has no object for the
+  // full-length head SHA, and git dies on the three-dot range with
+  // `fatal: Invalid symmetric difference expression main...<sha>`
+  // instead of the ambiguous-argument shape above. That wording
+  // must trigger the same merge-base fetch recovery, not a refusal.
+  const calls: string[][] = [];
+  let nameOnlyCalls = 0;
+  const execFile = (async (_bin: string, args: string[]) => {
+    calls.push(args);
+    if (args.includes("--name-only")) {
+      nameOnlyCalls += 1;
+      if (nameOnlyCalls === 1) {
+        throw new Error(`fatal: Invalid symmetric difference expression ${RANGE}`);
+      }
+      return { stdout: "src/app.ts\n", stderr: "", exitCode: 0 };
+    }
+    return { stdout: "", stderr: "", exitCode: 0 };
+  }) as ExecFileLike;
+  const scope = await resolveDiffScope(makeCtx(), deps({ execFile }));
+  assert.deepEqual(scope.changedFiles, ["src/app.ts"]);
+  const fetchCall = calls.find((c) => c[0] === "fetch");
+  assert.ok(fetchCall, "expected a git fetch call to deepen the refs");
+  assert.ok(fetchCall.includes("main"), "the fetch must target the PR base ref");
+  assert.ok(fetchCall.includes(HEAD), "the fetch must target the PR head SHA");
+  assert.equal(calls.filter((c) => c.includes("--name-only")).length, 2);
+});
+
 test("a diff failure the recovery cannot fix refuses the run", async () => {
   await assert.rejects(
     () => resolveDiffScope(makeCtx(), deps({ execFile: execFailing("fatal: not a git repository") })),
