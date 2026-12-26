@@ -93,8 +93,11 @@ that ran, the question(s) each one answered, the changed ranges and
 deletions no unit read, and every concern no unit could settle. A review
 whose plan fell back says so in the same section, so the report never
 implies the plan covered the change. The report is computed once per
-run, rides the narrate prompt as a coverage gap, never blocks a post,
-and cannot fire twice. See [Published coverage
+run, rides the narrate prompt as a coverage gap, does not block a
+post, and cannot fire twice — but its facts are not inert:
+unanswered units and unread ranges cap confidence and verdict
+through the merge signal (see [The merge signal](#the-merge-signal-confidence-and-verdict)).
+See [Published coverage
 (BOOP-1379)](#published-coverage-boop-1379).
 
 `checkpoint` (BOOP-301) is the fail-closed re-review scope gate.
@@ -740,7 +743,9 @@ its closing token are recorded, never posted.
 - `lib/summary_format.ts` owns the signal. `deriveReviewCoverage(state)`
   reads what the run recorded (`narrateFailed`, `chunkCoverage`,
   `failedExperts`, `classifierDegraded` — the routing was guessed
-  rather than planned — and `selectionDegradedReason`) and
+  rather than planned — `selectionDegradedReason`,
+  `severityClaimDegraded`, and the packet/coverage facts
+  `packetResults` + `coverageReport`) and
   returns `complete`, `partial`, or `failed`. `signalBlockers(state)`
   returns the ids the pre-existing gate demoted and the carried
   blockers that are not the same concern as a demoted finding (same
@@ -756,7 +761,19 @@ its closing token are recorded, never posted.
   open. It is `medium` when coverage is partial. Otherwise it is `high`.
   A failed expert or chunk with substantive findings is partial. A
   failed expert with no substantive findings is failed, because the
-  audit did not run. A low confidence is never an approval (QUB-1), and
+  audit did not run. Packet coverage follows the same rule, judged
+  by `packetProducedAnswer` in `lib/reading_coverage.ts` (the one
+  definition of "answered"): an unanswered unit — failed, malformed,
+  reason-bearing, or missing — with no substantive findings is
+  `failed`, and with findings is `partial`. Malformed packets are
+  never promoted into `failedExperts`; they count only here. Owned
+  ranges no unit read (`coverageReport.unreadRanges`) cap an
+  otherwise answered run at `partial`, never `failed` on their own.
+  Precedence: `narrateFailed` first, then the no-findings failures
+  (failed expert, unanswered packet), then the existing chunk
+  failures, then the partial conditions. Absent packet fields
+  (fallback/no-plan runs) leave the derivation unchanged. A low
+  confidence is never an approval (QUB-1), and
   a medium one comments rather than approves.
 - A finding the pre-existing gate stamped (BOOP-471) does not hold the
   verdict. The gate already moved it to the labeled note and withheld
@@ -960,7 +977,9 @@ paths no read tool touched. Generated files are exempt, so a repo that
 re-admits one through an include rule is never nudged for it. When
 paths remain, the nudge is appended to the narrator's coverage-gap
 list once, asking the TL;DR to name the gap rather than imply full
-coverage. It never blocks a post, and it cannot fire twice in a run.
+coverage. The nudge itself neither blocks a post nor moves the
+verdict (the published report's unit/range facts below do the
+capping), and it cannot fire twice in a run.
 `lib/reading_coverage.ts` holds the pure tracker and renderer; the
 tool instrumentation lives in `lib/tools.ts`.
 
@@ -992,9 +1011,16 @@ that answered `incomplete`, or that raised an unverified concern, has
 read only what it declared: the gap is the point.
 
 The report rides the narrate prompt as a coverage gap, so the TL;DR
-leads with what the review could not cover. It never blocks a post, and
-it cannot fire twice: the report is computed once and kept on the
-state, and the summary stage's section is appended once.
+leads with what the review could not cover. It does not block a
+post, and it cannot fire twice: the report is computed once and
+kept on the state, and the summary stage's section is appended
+once. Its unanswered units and unread ranges do cap the merge
+signal, though: `deriveReviewCoverage` reads them (with
+`packetResults`, through `packetProducedAnswer`) at both the
+narrate-side write and the summary derivation, so a hole in the
+plan's answers is never a clean high-confidence approval. The
+report is built at narrate time, before the narrate-side write,
+so both derivations read the same facts.
 
 The **Review coverage** section is runner-owned: every line is a fact
 the run computed, never a narrator claim. `lib/summary_reconcile.ts`

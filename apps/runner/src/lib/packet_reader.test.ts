@@ -708,6 +708,28 @@ test("the dispatch stage writes the packet run onto the state", async () => {
   assert.equal(state.packetResults![0]!.answer.verdict, "concerns");
 });
 
+test("a malformed packet does not appear in failedExperts after dispatch", async () => {
+  // B+(i) pin: malformed packets stay out of failedExperts (only a
+  // thrown pool failure lands there, workflow_dispatch_stages.ts).
+  // The malformed packet is unanswered on packetResults instead,
+  // and deriveReviewCoverage reads it there — never via promotion.
+  const { fn } = answeringCallOpenRouter(() => "no answer here");
+  const state: State = { contractCards: [DISPATCH_CARD] };
+  await packetDispatchSubStage(
+    baseCtx as unknown as Ctx,
+    makeDeps(fn),
+    {},
+    state,
+    { ...PLAN, packets: [DISPATCH_PACKET] },
+  );
+
+  assert.equal(state.packetResults!.length, 1);
+  assert.equal(state.packetResults![0]!.malformed, true);
+  assert.equal(state.packetResults![0]!.failed, false);
+  assert.deepEqual(state.failedExperts, []);
+  assert.deepEqual(state.findings, []);
+});
+
 test("the dispatch stage writes the packet run onto the state via a runPackets stub", async () => {
   // The `Overrides.runPackets` seam is the only way to drive the
   // sub-stage without a model call. Injecting a stub and asserting
