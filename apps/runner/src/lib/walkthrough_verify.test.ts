@@ -232,6 +232,9 @@ function card(over: Partial<ContractCard> = {}): ContractCard {
 const REPO_FILES: Record<string, string> = {
   "/work/repo/src/lib/workflow.ts": "export function runStages() {}\n",
   "/work/repo/src/index.ts": "import { runStages } from './lib/workflow.ts';\n",
+  "/work/repo/src/lib/push.ts": "export function onPush() {}\n",
+  "/work/repo/src/lib/learning_dispatch.ts": "export function executeLearningDispatch() {}\n",
+  "/work/repo/apps/k8s/base/deployment.yaml": "env:\n  - name: BOOP_ORCHESTRATOR_DBOS\n",
 };
 
 function repoFs(files: Record<string, string>) {
@@ -305,13 +308,19 @@ test("a caller the card does not place is kept (the check cannot answer)", async
 });
 
 test("a path the card names in prose is checked too", async () => {
+  // The prose path is verified like any other: it leaves the card.
+  // The card itself survives on its real file — a prose pointer at
+  // a missing path no longer erases a card anchored on code that
+  // is there, and the ghost path never reaches a packet.
   const out = await verifyContractCards(
     [card({ change: "the guard in src/lib/ghost.ts now checks the cards" })],
     "/work/repo",
     repoFs(REPO_FILES),
   );
-  assert.equal(out.cards.length, 0);
-  assert.match(out.rejected[0]!.reason, /ghost\.ts/);
+  assert.equal(out.cards.length, 1);
+  assert.deepEqual(out.cards[0]?.files, ["src/lib/workflow.ts"]);
+  assert.doesNotMatch(out.cards[0]!.change, /ghost\.ts/);
+  assert.deepEqual(out.rejected, []);
 });
 
 test("a removed file the worktree no longer has is still a changed file", async () => {
@@ -364,6 +373,130 @@ test("the card guard rejects a traversal-shaped reference before any read", asyn
   );
   assert.equal(out.cards.length, 0);
   assert.equal(statCalls, 0);
+});
+
+// --- degraded cards: nonexistent paths only ------------------------------
+//
+// Proven shapes (survey fallback modal, 19/42 runs): qubitquilt/boop
+// #1565 rejected both its cards for one checkout-missing path beside
+// the changed file that anchored them (`apps/receiver/cmd/receiver/
+// main.go`, `docs/operations.md` beside `apps/k8s/base/deployment.yaml`);
+// #1552 rejected all three cards the same way (`foreman.go`,
+// `push_test.go`, `handler.go` under the webhook package). Zero cards
+// survived either run. The repair drops only the missing paths.
+
+test("#1565 shape: a missing file beside the anchoring changed file degrades the card", async () => {
+  const logs: Array<{ msg: string; extra?: Record<string, unknown> }> = [];
+  const out = await verifyContractCards(
+    [
+      card({
+        contract: "BOOT_ORCHESTRATOR_DBOS deployment flag",
+        files: [
+          "apps/k8s/base/deployment.yaml",
+          "apps/receiver/cmd/receiver/main.go",
+        ],
+        change: "the flag in docs/operations.md is flipped on",
+      }),
+    ],
+    "/work/repo",
+    repoFs(REPO_FILES),
+    { log: (_stage, msg, extra) => logs.push({ msg, extra }) },
+  );
+  assert.equal(out.cards.length, 1);
+  assert.deepEqual(out.cards[0]?.files, ["apps/k8s/base/deployment.yaml"]);
+  assert.doesNotMatch(out.cards[0]!.change, /operations\.md/);
+  assert.deepEqual(out.rejected, []);
+  const repaired = logs.find((l) => /repaired/.test(l.msg));
+  assert.ok(repaired, "the degradation is logged");
+  assert.deepEqual(repaired.extra?.dropped, [
+    "apps/receiver/cmd/receiver/main.go",
+    "docs/operations.md",
+  ]);
+});
+
+test("#1552 shape: a caller in a missing file is dropped, the card survives", async () => {
+  const out = await verifyContractCards(
+    [
+      card({
+        contract: "executeLearningDispatch",
+        files: ["src/lib/learning_dispatch.ts", "src/lib/push.ts"],
+        callers: [
+          "src/lib/foreman.ts::executeLearningDispatch",
+          "src/lib/push.ts::onPush",
+        ],
+      }),
+    ],
+    "/work/repo",
+    repoFs(REPO_FILES),
+  );
+  assert.equal(out.cards.length, 1);
+  assert.deepEqual(out.cards[0]?.files, [
+    "src/lib/learning_dispatch.ts",
+    "src/lib/push.ts",
+  ]);
+  assert.deepEqual(out.cards[0]?.callers, ["src/lib/push.ts::onPush"]);
+  assert.deepEqual(out.rejected, []);
+});
+
+test("a card naming only missing files is wholly fabricated and rejected", async () => {
+  const out = await verifyContractCards(
+    [
+      card({
+        contract: "the fabricated contract",
+        files: ["src/lib/ghost.ts", "src/lib/phantom.ts"],
+      }),
+    ],
+    "/work/repo",
+    repoFs(REPO_FILES),
+  );
+  assert.equal(out.cards.length, 0);
+  assert.equal(out.rejected.length, 1);
+  // The first missing path is the reason, as before the degradation.
+  assert.match(out.rejected[0]!.reason, /ghost\.ts/);
+});
+
+test("a missing path does not soften a missing symbol on a surviving caller", async () => {
+  const out = await verifyContractCards(
+    [
+      card({
+        files: ["src/lib/workflow.ts", "src/lib/ghost.ts"],
+        callers: ["src/index.ts::notACaller"],
+      }),
+    ],
+    "/work/repo",
+    repoFs(REPO_FILES),
+  );
+  assert.equal(out.cards.length, 0);
+  assert.match(out.rejected[0]!.reason, /notACaller/);
+});
+
+test("a backticked prose path with a line suffix is scrubbed whole", async () => {
+  const out = await verifyContractCards(
+    [card({ change: "see `src/lib/ghost.ts:42` for the old guard" })],
+    "/work/repo",
+    repoFs(REPO_FILES),
+  );
+  assert.equal(out.cards.length, 1);
+  assert.doesNotMatch(out.cards[0]!.change, /ghost/);
+  assert.doesNotMatch(out.cards[0]!.change, /``/);
+});
+
+test("a dropped bare name does not consume a surviving longer path in prose", async () => {
+  const out = await verifyContractCards(
+    [
+      card({
+        change: "the map in docs/README.md, not the bare `README.md` note",
+      }),
+    ],
+    "/work/repo",
+    repoFs({
+      ...REPO_FILES,
+      "/work/repo/docs/README.md": "# map\n",
+    }),
+  );
+  assert.equal(out.cards.length, 1);
+  assert.match(out.cards[0]!.change, /docs\/README\.md/);
+  assert.match(out.cards[0]!.change, /bare note/);
 });
 
 // --- barePathMatches: differential pin ----------------------------------
