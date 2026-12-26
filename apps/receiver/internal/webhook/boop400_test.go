@@ -102,15 +102,16 @@ func TestBOOP400_ByteRoute404Warns(t *testing.T) {
 		Run      string `json:"run"`
 		Artifact int64  `json:"artifact"`
 		Key      string `json:"key"`
+		Bucket   string `json:"bucket"`
 	}
-	assertWarning := func(t *testing.T, run, message string, artifactID int64, key string) {
+	assertWarning := func(t *testing.T, run, message string, artifactID int64, key, bucket string) {
 		t.Helper()
 		var got logEntry
 		if err := json.Unmarshal(logBuf.Bytes(), &got); err != nil {
 			t.Fatalf("decode warning %q: %v", logBuf.String(), err)
 		}
-		if got.Level != "WARN" || got.Message != message || got.Run != run || got.Artifact != artifactID || got.Key != key {
-			t.Errorf("warning = %+v, want level WARN, msg %q, run %q, artifact %d, key %q", got, message, run, artifactID, key)
+		if got.Level != "WARN" || got.Message != message || got.Run != run || got.Artifact != artifactID || got.Key != key || got.Bucket != bucket {
+			t.Errorf("warning = %+v, want level WARN, msg %q, run %q, artifact %d, key %q, bucket %q", got, message, run, artifactID, key, bucket)
 		}
 	}
 	getNotFound := func(t *testing.T, path string) {
@@ -124,37 +125,37 @@ func TestBOOP400_ByteRoute404Warns(t *testing.T) {
 	t.Run("artifact row absent", func(t *testing.T) {
 		logBuf.Reset()
 		getNotFound(t, "/api/admin/runs/"+runID+"/artifacts/999999/raw")
-		assertWarning(t, runID, "admin run artifact raw row missing", 999999, "")
+		assertWarning(t, runID, "admin run artifact raw row missing", 999999, "", "")
 	})
 	t.Run("artifact row never uploaded", func(t *testing.T) {
 		logBuf.Reset()
 		getNotFound(t, "/api/admin/runs/"+runID+"/artifacts/"+strconv.FormatInt(unuploaded.ID, 10)+"/raw")
-		assertWarning(t, runID, "admin run artifact raw row never uploaded", unuploaded.ID, unuploaded.S3Key)
+		assertWarning(t, runID, "admin run artifact raw row never uploaded", unuploaded.ID, unuploaded.S3Key, "")
 	})
 	t.Run("artifact object absent", func(t *testing.T) {
 		logBuf.Reset()
 		getNotFound(t, "/api/admin/runs/"+runID+"/artifacts/"+strconv.FormatInt(uploaded.ID, 10)+"/raw")
-		assertWarning(t, runID, "admin run artifact raw object missing", uploaded.ID, uploaded.S3Key)
+		assertWarning(t, runID, "admin run artifact raw object missing", uploaded.ID, uploaded.S3Key, "boop-artifacts")
 	})
 	t.Run("log row missing", func(t *testing.T) {
 		logBuf.Reset()
 		getNotFound(t, "/api/admin/runs/boop-acme-bare-eeeeeee/logs/raw")
-		assertWarning(t, "boop-acme-bare-eeeeeee", "admin run logs raw row missing", 0, "")
+		assertWarning(t, "boop-acme-bare-eeeeeee", "admin run logs raw row missing", 0, "", "")
 	})
 	t.Run("log row never uploaded", func(t *testing.T) {
 		logBuf.Reset()
 		getNotFound(t, "/api/admin/runs/boop-acme-nolog-ccccccc/logs/raw")
-		assertWarning(t, "boop-acme-nolog-ccccccc", "admin run logs raw row never uploaded", nologRow.ID, nologRow.S3Key)
+		assertWarning(t, "boop-acme-nolog-ccccccc", "admin run logs raw row never uploaded", nologRow.ID, nologRow.S3Key, "")
 	})
 	t.Run("log object absent", func(t *testing.T) {
 		logBuf.Reset()
 		getNotFound(t, "/api/admin/runs/"+runID+"/logs/raw")
-		assertWarning(t, runID, "admin run logs raw object missing", uploaded.ID, uploaded.S3Key)
+		assertWarning(t, runID, "admin run logs raw object missing", uploaded.ID, uploaded.S3Key, "boop-artifacts")
 	})
 	t.Run("logs route skips non-logs rows", func(t *testing.T) {
 		logBuf.Reset()
 		getNotFound(t, "/api/admin/runs/boop-acme-diff-fffffff/logs/raw")
-		assertWarning(t, "boop-acme-diff-fffffff", "admin run logs raw row missing", 0, "")
+		assertWarning(t, "boop-acme-diff-fffffff", "admin run logs raw row missing", 0, "", "")
 		// The presign route stays silent for the same state: same
 		// 404, no warn — the byte route carries the log line.
 		logBuf.Reset()

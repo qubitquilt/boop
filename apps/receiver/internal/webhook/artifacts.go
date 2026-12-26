@@ -272,10 +272,22 @@ func (h *Handler) PresignUpload(w http.ResponseWriter, r *http.Request) {
 
 // IndexArtifact records the artifact in the
 // artifacts table after the PUT completed. The
-// sha256 / size bytes come from the runner; the
-// receiver does not verify them (the bucket's
-// `mc stat` would catch a mismatch on the next
-// run-detail load).
+// sha256 / size bytes come from the runner and are
+// trusted as metadata, but the object itself is
+// verified before the row is recorded: a runner that
+// indexed a key the receiver's bucket view does not
+// have (PUT lost, or PUT and read landing on
+// different backends) used to leave an Uploaded=true
+// row for bytes nobody can read, which surfaced
+// weeks later as a lying LOGS badge and a 404 on the
+// raw route. Now a definitive miss records no row
+// and answers 502, and a failed verification lookup
+// answers 503 — both fail closed and retryable: the
+// PUT bytes are already stored, so the runner's
+// index retry re-verifies the same key. Verification
+// is skipped only when no artifact client is
+// configured, a state in which presign already 503s,
+// so no legitimate index can arrive.
 func (h *Handler) IndexArtifact(w http.ResponseWriter, r *http.Request) {
 	jobName := r.PathValue("id")
 	if !h.checkJobToken(r, jobName) {
@@ -310,6 +322,21 @@ func (h *Handler) IndexArtifact(w http.ResponseWriter, r *http.Request) {
 	if !artifactKeyBelongsToRun(key, run, jobName) {
 		http.Error(w, "key does not belong to this run", http.StatusForbidden)
 		return
+	}
+	// Verify-after-upload (see the handler doc): never record
+	// Uploaded=true for an object this bucket view cannot see.
+	if h.artifactsClient != nil && h.artifactsClient.Configured() {
+		_, exists, err := h.artifactsClient.Stat(r.Context(), key)
+		switch {
+		case err != nil:
+			h.logger.Warn("artifact index verify", "run", jobName, "kind", req.Kind, "key", key, "bucket", h.artifactsClient.Bucket(), "err", err)
+			http.Error(w, "artifact verification unavailable", http.StatusServiceUnavailable)
+			return
+		case !exists:
+			h.logger.Warn("artifact index object missing after upload", "run", jobName, "kind", req.Kind, "key", key, "bucket", h.artifactsClient.Bucket())
+			http.Error(w, "artifact object not found after upload", http.StatusBadGateway)
+			return
+		}
 	}
 	retention, err := h.resolveBlobRetention(r.Context(), run, req.RetentionDays)
 	if err != nil {

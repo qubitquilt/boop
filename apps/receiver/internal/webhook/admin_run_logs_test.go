@@ -66,9 +66,11 @@ func newAdminRunLogsFixture(t *testing.T) (*httptest.Server, *store.Store, *Hand
 		},
 		store:  st,
 		logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
-		// Presigning is local signing (no network), so an
-		// unreachable endpoint is harmless — same trick
-		// internal/artifacts' own presign tests use.
+		// The endpoint is unreachable on purpose: AdminRunLogs
+		// Stats before signing, so Stat takes the err branch
+		// and mints anyway — the fallback the presign tests
+		// assert. The HEAD-200 happy path uses a stubbed
+		// endpoint instead (artifacts_index_verify_test.go).
 		artifactsClient: artifacts.NewFromConfig(artifacts.Config{
 			Endpoint:  "unreachable.invalid:9000",
 			AccessKey: "test-key",
@@ -224,4 +226,3 @@ func TestAdminRunArtifactRaw_Gates(t *testing.T) {
 		t.Errorf("unknown-run status = %d, want 404", code)
 	}
 }
-
