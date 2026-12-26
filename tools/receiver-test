@@ -1,0 +1,308 @@
+#!/usr/bin/env python3
+"""receiver-test: the checked-in receiver database-test wrapper (#1014).
+
+Runs one child command under the BOOP-487 serialization lock and then
+prints one machine-readable result line, so a caller can tell a real
+test failure from a wrapper or environment failure:
+
+    RECEIVER_TEST_RESULT {"schema_version":1,...}
+
+Contract (schema_version 1, preserved from the external wrapper it
+replaces; see apps/receiver/README.md):
+
+- Preserve child output on stdout/stderr, then emit exactly one
+  trailing RECEIVER_TEST_RESULT line as the last stdout line.
+- queue_wait_seconds: seconds from lock request to acquisition, or
+  null when no lock request began (for example a preflight failure).
+- execution_seconds: seconds from child start to termination, or
+  null when no child started.
+- child_exit_code / child_signal: exactly one is set, or neither
+  when no child started. Never both.
+- wrapper_error: null only on wrapper success; otherwise a sanitized
+  string that names no DSN or credential.
+
+Exit status: the child's exit code, or 128 + signal when the child
+was signalled. A wrapper failure exits 125 regardless of the child,
+so it cannot be mistaken for a child exit code of 1.
+
+Two behaviours the external wrapper did not have:
+
+- DSN preflight. When BOOP_TEST_DATABASE_URL is set, the wrapper
+  tries to connect to its host:port (or unix socket) before taking
+  the lock or starting the child. An unreachable database is a
+  wrapper_error naming only the endpoint (host:port, never userinfo)
+  plus a database_unreachable field, and the child never runs. A
+  dead database therefore reads as an environment failure, not as a
+  failing test. When the variable is unset the preflight is skipped
+  and the shim says so on stderr; the result line is unchanged.
+- Working-directory repair for the two documented invocations. From
+  the repository root, `go test ./internal/store/` names a package
+  that only exists under apps/receiver; from outside the checkout,
+  `make -C apps/receiver` names a directory that only exists at the
+  root. When the relative path the caller named does not exist from
+  the caller's directory but does exist at the repository root or in
+  apps/receiver, the child runs from there. Every other command runs
+  in the caller's directory with its argv unchanged.
+
+The lock is one absolute path for every checkout of this repository
+on the host (same user), so worktrees still serialize against each
+other. It is a process-held flock: it releases when the holder exits
+and the lock file itself is never deleted. Override the path with
+BOOP_RECEIVER_TEST_LOCK_FILE (tests do this to stay hermetic).
+
+This shim replaces the orchestrator-supplied queue wrapper and its
+shared registry. Liveness is now the lock holder process itself
+(match `receiver-test` in the process list); there is no registry
+file to reconcile and no wrapper_pid: null state.
+"""
+
+import fcntl
+import json
+import os
+import re
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+RESULT_PREFIX = "RECEIVER_TEST_RESULT "
+SCHEMA_VERSION = 1
+WRAPPER_EXIT = 125
+PREFLIGHT_TIMEOUT_SECONDS = 2.0
+DEFAULT_PG_PORT = 5432
+
+
+def repo_root():
+    here = Path(__file__).resolve()
+    if here.parent.name == "tools":
+        return here.parent.parent
+    return here.parent
+
+
+def lock_path():
+    override = os.environ.get("BOOP_RECEIVER_TEST_LOCK_FILE", "").strip()
+    if override:
+        return Path(override).expanduser()
+    try:
+        uid = os.getuid()
+    except AttributeError:
+        uid = os.environ.get("USERNAME", "user")
+    return Path(tempfile.gettempdir()) / ("boop-receiver-test-%s.lock" % uid)
+
+
+def base_report():
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "queue_wait_seconds": None,
+        "execution_seconds": None,
+        "child_exit_code": None,
+        "child_signal": None,
+        "wrapper_error": None,
+        "database_unreachable": None,
+    }
+
+
+def emit(report, newline_before=False):
+    # A child that leaves stdout mid-line would fuse its last line with
+    # the result line; the contract promises the result is its own
+    # line, so a child run always gets a separator newline first.
+    if newline_before:
+        sys.stdout.write("\n")
+    sys.stdout.write(RESULT_PREFIX + json.dumps(report, separators=(",", ":")) + "\n")
+    sys.stdout.flush()
+
+
+def format_endpoint(host, port):
+    if host.startswith("/"):
+        return os.path.join(host, ".s.PGSQL.%s" % port)
+    if ":" in host:
+        return "[%s]:%s" % (host, port)
+    return "%s:%s" % (host, port)
+
+
+_KEYWORD_PAIR = re.compile(r"(?:^|\s)(host|port)\s*=\s*(?:'([^']*)'|(\S+))")
+
+
+def parse_test_dsn(url):
+    """Return (host, port) from a Postgres DSN.
+
+    Raises ValueError with a static, credential-free message. The
+    host comes from the URL hostname or the keyword form; userinfo,
+    password and database name are never returned or reported.
+    """
+    if "://" in url:
+        try:
+            parsed = urlparse(url)
+            if parsed.scheme not in ("postgres", "postgresql"):
+                raise ValueError("unrecognised DSN scheme")
+            port = parsed.port or DEFAULT_PG_PORT
+        except ValueError:
+            raise ValueError("BOOP_TEST_DATABASE_URL is not a parseable Postgres DSN")
+        query_host = parse_qs(parsed.query).get("host", [None])[0]
+        host = query_host or parsed.hostname or "localhost"
+        return host, port
+    if "=" in url:
+        found = {}
+        for match in _KEYWORD_PAIR.finditer(url):
+            found[match.group(1)] = match.group(2) if match.group(2) is not None else match.group(3)
+        try:
+            port = int(found.get("port") or DEFAULT_PG_PORT)
+        except ValueError:
+            raise ValueError("BOOP_TEST_DATABASE_URL has an unparseable port")
+        return found.get("host") or "localhost", port
+    raise ValueError("BOOP_TEST_DATABASE_URL is not a recognised Postgres DSN")
+
+
+def preflight(url):
+    """Return (endpoint, error). error is None when the database answers."""
+    try:
+        host, port = parse_test_dsn(url)
+    except ValueError as exc:
+        return None, str(exc)
+    endpoint = format_endpoint(host, port)
+    try:
+        if host.startswith("/"):
+            sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            sock.settimeout(PREFLIGHT_TIMEOUT_SECONDS)
+            sock.connect(os.path.join(host, ".s.PGSQL.%s" % port))
+        else:
+            sock = socket.create_connection((host, port), timeout=PREFLIGHT_TIMEOUT_SECONDS)
+    except OSError as exc:
+        reason = exc.strerror or "connection failed"
+        return endpoint, "test database unreachable at %s: %s" % (endpoint, reason)
+    sock.close()
+    return endpoint, None
+
+
+def _go_package_base(arg, cwd, receiver):
+    rel = arg[2:]
+    if rel.endswith("/..."):
+        rel = rel[:-4]
+    rel = rel.rstrip("/")
+    for base in (cwd, receiver, repo_root()):
+        if rel == "":
+            if (base / "go.mod").is_file():
+                return base
+        elif (base / rel).exists():
+            return base
+    return None
+
+
+def adjust_child(argv, cwd):
+    """Return (argv, child_cwd) working around caller-relative paths.
+
+    Only the two documented patterns are repaired; everything else
+    runs exactly as invoked, in the caller's directory.
+    """
+    if not argv:
+        return argv, cwd
+    receiver = repo_root() / "apps" / "receiver"
+    program = os.path.basename(argv[0])
+    if program == "make":
+        target = None
+        for index, arg in enumerate(argv[1:], start=1):
+            if arg == "-C" and index + 1 < len(argv):
+                target = argv[index + 1]
+                break
+            if arg.startswith("-C") and len(arg) > 2:
+                target = arg[2:]
+                break
+        if target and not os.path.isabs(target):
+            if not (cwd / target).is_dir() and (repo_root() / target).is_dir():
+                return argv, repo_root()
+        return argv, cwd
+    if program == "go" and len(argv) > 1 and argv[1] in ("test", "vet", "build", "list"):
+        for arg in argv[2:]:
+            if arg.startswith("./"):
+                base = _go_package_base(arg, cwd, receiver)
+                if base is not None:
+                    return argv, base
+        return argv, cwd
+    return argv, cwd
+
+
+def main(argv):
+    report = base_report()
+    if not argv:
+        report["wrapper_error"] = "receiver-test requires a command to run"
+        emit(report)
+        sys.stderr.write("usage: receiver-test <command> [args...]\n")
+        return WRAPPER_EXIT
+
+    url = os.environ.get("BOOP_TEST_DATABASE_URL", "").strip()
+    if url:
+        endpoint, error = preflight(url)
+        if error is not None:
+            report["wrapper_error"] = error
+            report["database_unreachable"] = endpoint
+            emit(report)
+            sys.stderr.write("receiver-test: %s\n" % error)
+            return WRAPPER_EXIT
+    else:
+        sys.stderr.write(
+            "receiver-test: BOOP_TEST_DATABASE_URL unset; database preflight skipped\n"
+        )
+
+    child_argv, child_cwd = adjust_child(argv, Path.cwd())
+    path = lock_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock_file = open(str(path), "a+")
+    child = {"proc": None}
+
+    def forward(signum, _frame):
+        proc = child["proc"]
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.send_signal(signum)
+            except OSError:
+                pass
+            return
+        # No child yet (still queued): a forwarded signal must stop
+        # the shim, not be swallowed while it waits on the lock.
+        signal.signal(signum, signal.SIG_DFL)
+        os.kill(os.getpid(), signum)
+
+    previous_int = signal.signal(signal.SIGINT, forward)
+    previous_term = signal.signal(signal.SIGTERM, forward)
+    try:
+        lock_start = time.monotonic()
+        fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+        report["queue_wait_seconds"] = round(time.monotonic() - lock_start, 6)
+        exec_start = time.monotonic()
+        try:
+            proc = subprocess.Popen(child_argv, cwd=str(child_cwd))
+        except OSError as exc:
+            reason = exc.strerror or "cannot execute"
+            report["wrapper_error"] = "failed to execute %s: %s" % (
+                os.path.basename(child_argv[0]),
+                reason,
+            )
+            emit(report)
+            return WRAPPER_EXIT
+        child["proc"] = proc
+        returncode = proc.wait()
+        report["execution_seconds"] = round(time.monotonic() - exec_start, 6)
+        if returncode < 0:
+            report["child_signal"] = -returncode
+            exit_code = 128 + (-returncode)
+        else:
+            report["child_exit_code"] = returncode
+            exit_code = returncode
+        emit(report, newline_before=True)
+        return exit_code
+    finally:
+        signal.signal(signal.SIGINT, previous_int)
+        signal.signal(signal.SIGTERM, previous_term)
+        try:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+        except OSError:
+            pass
+        lock_file.close()
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

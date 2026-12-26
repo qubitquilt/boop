@@ -56,7 +56,7 @@ apply on a workstation, and vice versa.
   This is separate from explicit operator model constraints on subagent
   calls.
 - After a pod restart, re-detect toolchain paths, Postgres availability,
-  queue wrapper, and current worktrees.
+  receiver-test shim, and current worktrees.
 - The board's Status field is a single-select: `Todo`, `Next`,
   `In Progress`, `In Review`, `Done`, `Icebox`. Priority is `Urgent`,
   `High`, `Medium`, `Low`, `None`. Area is a multi-select. The field
@@ -238,54 +238,46 @@ missing-DB test as a pass.
   subagent at a time, or have the orchestrator run the DB-backed test
   pass serially after edits finish).
 
-#### Pod shared lock wrapper
+#### Pod shared lock shim
 
-On the pod, all sessions sharing a Postgres instance use one externally
-owned wrapper and one shared registry
-(`~/.local/share/opencode/receiver-test-queue-registry.json`, resolved to
-an absolute path). Do not copy, improvise, or commit the wrapper or
-lock; see
+On the pod, all sessions sharing a Postgres instance use the
+checked-in `receiver-test` shim (`tools/receiver-test` in the
+repository, symlinked at the repository root; #1014). There is no
+externally owned wrapper and no shared registry to maintain: the
+shim resolves the repository from its own location, takes one
+absolute lock file for every checkout on the host
+(`boop-receiver-test-<uid>.lock` in the system temp directory,
+overridable with `BOOP_RECEIVER_TEST_LOCK_FILE`), and holds it with a
+process-held flock for the whole child run. See
 [apps/receiver/README.md](../../../apps/receiver/README.md#shared-database-test-scheduling-boop-487)
-for the full scheduling protocol.
+for the full scheduling protocol. A live holder or waiter is a live
+`receiver-test` process whose command and working directory match
+the dispatch; there is no registration step and no unconfirmed-launch
+state to reconcile.
 
-- **Registry schema & `wrapper_pid: null` rule:** top-level map
-  `receiver_test_queues` keyed by the exact absolute wrapper path. Each
-  entry has `holder` (null when idle) and `waiting` (array), where each
-  record stores `session_id`, `wrapper_pid`, `command` (arg array), and
-  `cwd` (absolute path). Serialize registry writes with `<registry>.lock`
-  and atomic rename; only orchestrators write the registry. Register a
-  request with `wrapper_pid: null` before launch, move to `holder` on
-  lock acquisition, and remove only after the process exits. **A null
-  `wrapper_pid` means launch is unconfirmed — neither idle nor a live
-  waiter.** After a crash or restart, inspect the owning session's live
-  dispatch plus processes matching the wrapper path, `command`, and
-  `cwd` (including child processes): restore the PID if running, remove
-  the reservation under lock only if confirmed absent, and if process
-  inspection is unavailable stop and reconcile with the owning
-  orchestrator rather than assuming idle.
-
-Include this block in pod receiver briefs (pass the absolute paths
-directly — never use a single-line `VAR=path; python3 "$VAR"` shell
-trap):
+Include this block in pod receiver briefs (pass the repository path
+directly; agent shells start fresh per call, so the `PATH` export
+belongs in the same shell invocation as the test command):
 
 ```text
 RECEIVER DATABASE TEST SCHEDULING:
-Shared wrapper: <absolute wrapper path>
-Shared registry: <absolute path to receiver-test-queue-registry.json>
-Python: <absolute python3 path>
+export PATH="<repository root>/tools:$PATH"
 Wrap EVERY database-backed receiver test command (focused `go test -run`,
 package tests, and `make -C apps/receiver test`):
-  <absolute python3 path> <absolute wrapper path> <command> <args...>
+receiver-test <command> <args...>
 Do not run an unlocked retry or start another Postgres instance.
 While queued, continue edits or non-DB checks (`go vet`). Waiting for
 the lock is not a stall. Report queue wait and execution time from
 `RECEIVER_TEST_RESULT` (schema_version 1; non-null `wrapper_error`
 always means incomplete validation even if `child_exit_code` is 0).
+An unreachable `BOOP_TEST_DATABASE_URL` exits 125 before the child
+runs, with the endpoint named in `database_unreachable`.
 ```
 
 ### Receiver lock wrapper output
 
-This is the contract for the externally owned pod wrapper (referenced by
+This is the contract for the checked-in `tools/receiver-test` shim
+(referenced by
 [apps/receiver/README.md](../../../apps/receiver/README.md#shared-database-test-scheduling-boop-487)).
 Preserve child output, then emit one trailing newline-terminated line
 starting with `RECEIVER_TEST_RESULT ` followed by a JSON object with:
@@ -302,25 +294,39 @@ starting with `RECEIVER_TEST_RESULT ` followed by a JSON object with:
   else `null` (never set both `child_exit_code` and `child_signal`).
 - `wrapper_error`: `null` only on wrapper success; otherwise a sanitized
   error string without DSNs or secrets.
+- `database_unreachable`: `null` except when the preflight connects
+  and fails, where it holds the endpoint that could not be reached
+  (`host:port`, or a unix-socket path; never userinfo). A DSN parse
+  failure leaves it `null` while `wrapper_error` is set.
 
 Without a wrapper error, exit with `child_exit_code` or
-`128 + child_signal`. On a wrapper failure, exit nonzero and set
-`wrapper_error` regardless of child status. A non-null `wrapper_error`
+`128 + child_signal`. On a wrapper failure, exit `125` and set
+`wrapper_error` regardless of child status, so an environment failure
+cannot read as a child exit code of `1`. A non-null `wrapper_error`
 or missing result line always means incomplete validation.
 
+The preflight runs before the lock is requested and before the child
+starts: when `BOOP_TEST_DATABASE_URL` is set, the shim connects to
+its endpoint and, on failure, reports `wrapper_error` naming that
+endpoint (the same value as `database_unreachable`), leaves
+`queue_wait_seconds` and `execution_seconds` null, and never runs the
+child. When the variable is unset the preflight is skipped and the
+shim notes that on stderr (`database preflight skipped`), so a
+skipped preflight never reads like a passed one; non-database
+commands and the conformance probe below run unchanged.
+
 Before pod dispatch, run this conformance probe serially under the
-orchestrator's session using the resolved Python interpreter and exact
-absolute wrapper path:
+orchestrator's session, passing the shim's absolute path:
 
 ```sh
-<absolute-python3> - <absolute-wrapper-path> <<'PY'
+python3 - <absolute path to tools/receiver-test> <<'PY'
 import json, subprocess, sys
 wrapper = sys.argv[1]
 cases = [(f'import sys; sys.stdout.write("probe"); sys.exit({c})', c, None) for c in (0, 7, 130)]
 cases.append(('import os, signal; signal.signal(signal.SIGINT, signal.SIG_DFL); os.kill(os.getpid(), signal.SIGINT)', None, 2))
 for src, code, sig in cases + [(None, None, None)]:
     child = [sys.executable, '-c', src] if src else ['/dev/null/not-executable']
-    res = subprocess.run([sys.executable, wrapper, *child], capture_output=True, text=True)
+    res = subprocess.run([wrapper, *child], capture_output=True, text=True)
     lines = res.stdout.splitlines()
     reports = [l.removeprefix('RECEIVER_TEST_RESULT ') for l in lines if l.startswith('RECEIVER_TEST_RESULT ')]
     assert len(reports) == 1 and res.stdout.endswith('\n'), res.stdout
@@ -331,15 +337,22 @@ for src, code, sig in cases + [(None, None, None)]:
     if src:
         assert type(rep['execution_seconds']) in (int, float) and rep['execution_seconds'] >= 0
         assert rep['wrapper_error'] is None
+        if code is not None:
+            assert 'probe' in lines
         assert res.returncode == (code if sig is None else 128 + sig)
-        if sig is None:
-            assert 'probe' in lines, res.stdout
     else:
-        assert rep['execution_seconds'] is None and res.returncode != 0
+        assert rep['execution_seconds'] is None and res.returncode == 125
         assert isinstance(rep['wrapper_error'], str) and rep['wrapper_error']
-print('PASS: wrapper output conformance')
+    print('PASS: wrapper output conformance')
 PY
 ```
+
+A dead-database probe belongs with it: point
+`BOOP_TEST_DATABASE_URL` at a closed port with a credential-bearing
+DSN, run any harmless child through the shim, and assert a non-zero
+(`125`) exit, no child side effect, the closed `host:port` in
+`database_unreachable`, and no credential anywhere in stdout or
+stderr.
 
 ## The loop
 
@@ -409,13 +422,12 @@ worker or open PR.
           select(.type=="text") | .text] | .[0]' /tmp/opencode/msg.json
   ```
 
-  Before resuming a stalled or restart-cut pod session, check
-  `receiver_test_queues` (`holder`, `waiting`, `wrapper_pid`) and live
-  child processes. Apply the `wrapper_pid: null` recovery rule above
-  before removing any reservation or resuming a session — a live
-  waiter/holder or unconfirmed launch is not idle. For frozen timestamps
-  with uncommitted work (and confirmed no live DB test), resume the same
-  session rather than re-dispatching blind.
+  Before resuming a stalled or restart-cut pod session, inspect live
+  `receiver-test` processes (shim path, command, working directory, and
+  child processes): a live holder or waiter is not idle, and the lock
+  releases when its holder exits, so there is no reservation to remove.
+  For frozen timestamps with uncommitted work (and confirmed no live DB
+  test), resume the same session rather than re-dispatching blind.
 
 - **Review rounds & CI triage:**
   - **Never post `@BoopPr review` unprompted.** Check existing reviews
