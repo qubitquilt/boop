@@ -522,6 +522,11 @@ full SHA. The receiver logs them as `receiver_version` /
 `receiver_commit` on its boot line and serves them at unauthenticated `GET /api/version` (also stamped onto `/health?deep=1` and the admin system-health body), the runner as `version` / `commit`
 on `boop runner starting`, and the web images declare them as
 `NEXT_PUBLIC_BOOP_VERSION` / `NEXT_PUBLIC_BOOP_COMMIT` build args.
+The tenant and admin consoles display their own baked version in the
+shell footer and fetch the receiver's stamp at runtime from
+same-origin `GET /api/version`, appending it when the fetch succeeds
+and omitting the segment on any failure; the marketing site displays
+no version.
 Checked-in version literals (the `package.json` `0.1.0`s, the chart
 version) are cosmetic — the build stamp, and for releases the tag, is
 the truth for what is running.

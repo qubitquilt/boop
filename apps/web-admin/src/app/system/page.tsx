@@ -224,6 +224,14 @@ export default async function SystemPage() {
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-8 p-[var(--boop-gutter)]">
       {error ? <p className="text-sm text-tier-blocking">Failed to load: {error}</p> : null}
 
+      {data ? (
+        <dl className="m-0 flex flex-wrap gap-8">
+          <Figure label="Receiver">
+            {data.version} ({data.commit.slice(0, 7)})
+          </Figure>
+        </dl>
+      ) : null}
+
       {now ? (
         <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,200px),1fr))] gap-2.5">
           <KpiCard label="Pending runs" value={String(now.pending_runs)} />

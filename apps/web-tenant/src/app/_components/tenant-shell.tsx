@@ -16,6 +16,7 @@ import {
 import type { MeTenantsResponse } from "@boop/api-client/tenant";
 import type { MouseEvent, ReactNode } from "react";
 import { WorkspaceSwitcher } from "./workspace-switcher";
+import { VersionFooter } from "./version-footer";
 
 /**
  * The tenant AppShell. The sidebar carries the primary work destinations
@@ -195,6 +196,7 @@ export function TenantShell({
       user={user}
     >
       {children}
+      <VersionFooter label="tenant" />
     </AppShell>
   );
 }
