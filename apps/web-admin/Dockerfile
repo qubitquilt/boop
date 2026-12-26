@@ -36,6 +36,10 @@ COPY apps/web-admin apps/web-admin
 # at the in-cluster receiver Service. The middleware's admin JWT
 # secret is runtime env (boop-secrets), never baked.
 ENV BOOP_API_PROXY_URL=http://boop-receiver:8080
+ARG NEXT_PUBLIC_BOOP_VERSION=dev
+ARG NEXT_PUBLIC_BOOP_COMMIT=unknown
+ENV NEXT_PUBLIC_BOOP_VERSION=${NEXT_PUBLIC_BOOP_VERSION} \
+    NEXT_PUBLIC_BOOP_COMMIT=${NEXT_PUBLIC_BOOP_COMMIT}
 RUN pnpm --filter @boop/web-admin build
 
 FROM gcr.io/distroless/nodejs26-debian13:nonroot AS run

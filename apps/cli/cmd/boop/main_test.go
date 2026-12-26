@@ -242,12 +242,37 @@ func TestShortVersionExtractsSHA(t *testing.T) {
 		{"v0.1.0", "v0.1.0"},
 		{"dev", "dev"},
 		{"gabc1234", "gabc1234"},
+		{"dev-a9f57d9", "a9f57d9"},
+		{"dev-", "dev-"},
 	}
 	for _, tc := range tests {
 		got := shortVersion(tc.input)
 		if got != tc.want {
 			t.Errorf("shortVersion(%q) = %q, want %q", tc.input, got, tc.want)
 		}
+	}
+}
+
+func TestVersionDevStamp(t *testing.T) {
+	orig := version
+	version = "dev-a9f57d9"
+	defer func() { version = orig }()
+
+	var stdout, stderr bytes.Buffer
+	c := &cli{stdout: &stdout, stderr: &stderr}
+	if err := runMain(c, []string{"--version"}); err != nil {
+		t.Fatalf("runMain: %v", err)
+	}
+	if got := stdout.String(); got != "dev-a9f57d9\n" {
+		t.Errorf("--version stdout = %q, want %q", got, "dev-a9f57d9\n")
+	}
+
+	stdout.Reset()
+	if err := runMain(c, []string{"--version", "--short"}); err != nil {
+		t.Fatalf("runMain: %v", err)
+	}
+	if got := stdout.String(); got != "a9f57d9\n" {
+		t.Errorf("--version --short stdout = %q, want %q", got, "a9f57d9\n")
 	}
 }
 

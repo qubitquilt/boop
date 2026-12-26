@@ -52,7 +52,14 @@ function ptyPackage(): {
 
 const pty = ptyPackage();
 
+// Wave 1a: `make build-local-cli` exports BOOP_VERSION from git describe;
+// bake it into the compiled binary so `boop-local --version` reports the
+// build it came from. Unset keeps review.ts's literal fallback.
+const boopVersion = process.env.BOOP_VERSION;
 const result = await Bun.build({
+  ...(boopVersion
+    ? { define: { "process.env.BOOP_VERSION": JSON.stringify(boopVersion) } }
+    : {}),
   entrypoints: [path.join(root, "scripts", "review.ts")],
   compile: {
     outfile,

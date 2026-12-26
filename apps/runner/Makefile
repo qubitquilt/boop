@@ -29,7 +29,7 @@ build:
 
 build-local-cli:
 	@mkdir -p $(dir $(LOCAL_CLI_BIN))
-	bun scripts/build-local-cli.ts
+	BOOP_VERSION=$$(git -C ../.. describe --tags --always --dirty 2>/dev/null || echo dev) bun scripts/build-local-cli.ts
 
 install-local-cli: build-local-cli
 	@mkdir -p $(BINDIR)

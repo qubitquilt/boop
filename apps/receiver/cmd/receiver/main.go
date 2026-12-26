@@ -28,6 +28,12 @@ import (
 	"github.com/michaelruelas/boop-receiver/skills"
 )
 
+// version is set at build time via -ldflags.
+var version = "dev"
+
+// commit is set at build time via -ldflags.
+var commit = "unknown"
+
 // The receiver's shutdown budget.
 //
 // The pod's termination grace period is 30 seconds: the Kubernetes
@@ -1356,7 +1362,7 @@ func main() {
 	}
 
 	go func() {
-		logger.Info("receiver starting", "port", cfg.Port)
+		logger.Info("receiver starting", "port", cfg.Port, "receiver_version", version, "receiver_commit", commit)
 		// The boot line an operator reads to confirm how a review
 		// obtains its working tree. See repo_mode.go for the two
 		// modes.

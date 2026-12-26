@@ -36,6 +36,10 @@ RUN pnpm install --frozen-lockfile --filter @boop/web-site...
 COPY packages/ui packages/ui
 COPY packages/api-client packages/api-client
 COPY apps/web-site apps/web-site
+ARG NEXT_PUBLIC_BOOP_VERSION=dev
+ARG NEXT_PUBLIC_BOOP_COMMIT=unknown
+ENV NEXT_PUBLIC_BOOP_VERSION=${NEXT_PUBLIC_BOOP_VERSION} \
+    NEXT_PUBLIC_BOOP_COMMIT=${NEXT_PUBLIC_BOOP_COMMIT}
 RUN pnpm --filter @boop/web-site build
 
 FROM gcr.io/distroless/nodejs26-debian13:nonroot AS run

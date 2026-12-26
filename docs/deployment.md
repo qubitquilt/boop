@@ -495,6 +495,17 @@ Both `boop-receiver` and `boop-runner` share the same tag scheme so an
 operator can pin the runner image independently of the receiver by
 editing `JOB_IMAGE` in the `boop-config` ConfigMap.
 
+**Build stamps.** Every image build stamps a version and commit into
+the image: a `v*` tag build stamps the tag without its leading `v`;
+any other publishable ref stamps `dev-<shortsha>`; the commit is the
+full SHA. The receiver logs them as `receiver_version` /
+`receiver_commit` on its boot line, the runner as `version` / `commit`
+on `boop runner starting`, and the web images declare them as
+`NEXT_PUBLIC_BOOP_VERSION` / `NEXT_PUBLIC_BOOP_COMMIT` build args.
+Checked-in version literals (the `package.json` `0.1.0`s, the chart
+version) are cosmetic — the build stamp, and for releases the tag, is
+the truth for what is running.
+
 ### Digest pinning
 
 The default overlay does **not** track `:latest` or `:stable` directly.

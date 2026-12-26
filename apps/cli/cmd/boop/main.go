@@ -47,6 +47,12 @@ var version = "dev"
 // back to the whole string when no SHA pattern is found.
 func shortVersion(v string) string {
 	// Pattern: "v0.1.0-141-gdbeb110-dirty" → "gdbeb110"
+	// Pattern: "dev-a9f57d9" (CI main builds) → "a9f57d9"
+	if strings.HasPrefix(v, "dev-") {
+		if s := v[len("dev-"):]; s != "" {
+			return s
+		}
+	}
 	if i := strings.LastIndex(v, "-g"); i >= 0 {
 		s := v[i+1:]
 		if j := strings.Index(s, "-"); j >= 0 {

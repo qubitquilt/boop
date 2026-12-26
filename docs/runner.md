@@ -4830,7 +4830,9 @@ reader recovers, the number of lines lost and how many records were left
 unterminated. The stderr notes are asynchronous and best effort, so a
 stalled stderr cannot block the run. The first line of every review Job
 is `{"stage":"start","msg":"boop runner starting",…}`; if it is
-missing, the image is not the fixed build.
+missing, the image is not the fixed build. The line also carries the build
+stamp as `version` / `commit` (the image-baked `BOOP_VERSION` /
+`BOOP_COMMIT`; `dev` / `unknown` when unstamped).
 Common stages: `start`, `auth`, `clone`, `lfs`, `setup`,
 `runner-budget`, `agents_config`, `skills`, `state`, `resume`,
 `abort`, `retry`, `gate`, `walkthrough`, `pr-narrative`,

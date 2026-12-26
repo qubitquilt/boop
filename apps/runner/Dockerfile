@@ -614,4 +614,8 @@ CMD ["node", "dist/bench-adapter.js"]
 # its own; the image contents are unchanged from the pre-BOOP-384
 # production image.
 FROM runtime-base AS production
+ARG BOOP_VERSION=dev
+ARG BOOP_COMMIT=unknown
+ENV BOOP_VERSION=${BOOP_VERSION} \
+    BOOP_COMMIT=${BOOP_COMMIT}
 CMD ["node", "dist/index.js"]
