@@ -192,8 +192,14 @@ jobs:
           done
 
       # Builds run in parallel after dispatch, so poll round-robin
-      # over the pending set against one wall-clock deadline
-      # (30 minutes; the pilot wave's slowest build took ~8).
+      # over the pending set. The 30-minute deadline clock starts
+      # when the wave is detected (every dispatched build has a
+      # run), so queue time behind other CI does not burn the
+      # version; a 60-minute outer cap from dispatch bounds the
+      # detection wait itself. Pilot contention was mild (slowest
+      # queue about 3 minutes on an otherwise idle pool), but the
+      # pool floors at minRunners 1, so detection-based timing is
+      # the honest budget.
       - name: Poll surface builds
         id: poll
         if: steps.validate.outputs.proceed == 'true'
@@ -206,8 +212,12 @@ jobs:
           set -euo pipefail
           source .github/scripts/gh-with-retry.sh
           : > results.tsv
+          : > detected.tsv
           cp builds.tsv pending.tsv
-          deadline=$((DISPATCH_EPOCH + 1800))
+          total_surfaces="$(wc -l < builds.tsv | tr -d '[:space:]')"
+          outer_deadline=$((DISPATCH_EPOCH + 3600))
+          deadline="${outer_deadline}"
+          wave_started=""
           while [ -s pending.tsv ]; do
             if [ "$(date -u +%s)" -gt "${deadline}" ]; then
               while IFS=$'\t' read -r surface tag; do
@@ -226,6 +236,7 @@ jobs:
                 || true
               )"
               if [ -n "${latest}" ] && [ "${latest}" != "null|null" ]; then
+                grep -qx "${surface}" detected.tsv || printf '%s\n' "${surface}" >> detected.tsv
                 status="${latest%%|*}"
                 run_conclusion="${latest##*|}"
                 if [ "${status}" = "completed" ]; then
@@ -240,6 +251,14 @@ jobs:
               printf '%s\t%s\n' "${surface}" "${tag}" >> next.tsv
             done < pending.tsv
             mv next.tsv pending.tsv
+            if [ -z "${wave_started}" ] && [ "$(wc -l < detected.tsv | tr -d '[:space:]')" = "${total_surfaces}" ]; then
+              wave_started="$(date -u +%s)"
+              deadline=$((wave_started + 1800))
+              if [ "${deadline}" -gt "${outer_deadline}" ]; then
+                deadline="${outer_deadline}"
+              fi
+              echo "All ${total_surfaces} build runs detected; wave deadline starts now (outer cap at dispatch+3600s)."
+            fi
             [ -s pending.tsv ] && sleep 20
           done
           {

@@ -45,6 +45,33 @@ roster_sorted="$(printf '%s\n' ${SURFACES} | sort | tr '\n' ' ')"
 [ "${glob_surfaces}" = "${roster_sorted}" ] \
   || fail "build workflow glob surfaces '${glob_surfaces}' do not match roster '${roster_sorted}' (roster and workflows drifted; update both together)"
 
+# release.yaml dispatch-roster cross-check. The release workflow
+# carries its own copy of the surface list (the dispatch loop) plus
+# a human-readable copy in its plan summary. A surface added here
+# (SURFACES + build workflow) but missing from either release.yaml
+# copy would pass every other test while never being dispatched
+# at the release tag — so both copies must name exactly SURFACES.
+release_yaml="${WORKFLOWS_DIR}/release.yaml"
+dispatch_roster="$(
+  grep -o 'for surface in [^;]*; do' "${release_yaml}" | head -1 \
+    | sed 's/^for surface in //; s/; do$//'
+)"
+[ -n "${dispatch_roster}" ] \
+  || fail "release.yaml dispatch loop 'for surface in ...; do' not found (release dispatch shape changed; update this test)"
+# shellcheck disable=SC2086 # space-separated list by contract
+dispatch_sorted="$(printf '%s\n' ${dispatch_roster} | sort | tr '\n' ' ')"
+[ "${dispatch_sorted}" = "${roster_sorted}" ] \
+  || fail "release.yaml dispatch roster '${dispatch_sorted}' does not match roster '${roster_sorted}' (a surface would never be dispatched at the release tag)"
+summary_roster="$(
+  grep -o 'Surfaces: [^(]*' "${release_yaml}" | head -1 | sed 's/^Surfaces: //'
+)"
+[ -n "${summary_roster}" ] \
+  || fail "release.yaml plan summary 'Surfaces: ...' line not found (summary shape changed; update this test)"
+# shellcheck disable=SC2086 # space-separated list by contract
+summary_sorted="$(printf '%s\n' ${summary_roster} | sort | tr '\n' ' ')"
+[ "${summary_sorted}" = "${roster_sorted}" ] \
+  || fail "release.yaml summary roster '${summary_sorted}' does not match roster '${roster_sorted}' (summary copy drifted from the dispatch roster)"
+
 # extract_stamp <workflow-file> <out-file>
 # Prints the stamp step block (from its "- name:" line up to, but not
 # including, the next step) into <out-file>. Fails loud unless the

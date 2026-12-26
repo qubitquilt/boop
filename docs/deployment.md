@@ -285,9 +285,11 @@ simultaneous digest PRs cannot stack up.
 
 ### Release tag: `vX.Y.Z` to running
 
-Releases are cut by the `release` workflow (next section). The manual
-equivalent — push the unified tag yourself — fires every build
-workflow at once:
+Releases are cut by the `release` workflow (next section). Pushing
+the unified tag by hand is the manual image-only equivalent, not a
+release: it fires every build workflow at once, moves each image's
+`:stable`, creates no GitHub release, notes, or CLI binaries, and
+burns the version (the release workflow refuses an existing tag):
 
 ```
 git tag -a -m "BoopPr v0.2.0" v0.2.0
@@ -298,7 +300,7 @@ Every build workflow matches the `v*` push trigger. Its computed
 stamp step recognizes only a bare `vX.Y.Z` tag (plain semver, no
 suffix), outputs `VERSION=X.Y.Z`, and publishes `:X.Y.Z`, `:vX.Y.Z`,
 and `:stable` for its image. There is no `:latest` and no floating
-major/minor tag. Per-surface tags (`v*` and friends) are
+major/minor tag. Per-surface tags (`receiver-v*` and friends) are
 retired: a build from one stamps `dev-<shortsha>` and publishes dev
 tags only. When the wave settles, dispatch the digest sync once with
 every deployed surface at the one version; it resolves each
@@ -339,8 +341,8 @@ The run pushes the annotated `v<version>` tag at the dispatch
 commit, creates the draft release (title `BoopPr v<version>:
 <headline>`, body from the changelog entry), dispatches all six
 build workflows at the tag (tags pushed with `GITHUB_TOKEN` do not
-trigger workflows), and polls the wave round-robin against one
-30-minute wall deadline. A failed or timed-out build does not block
+trigger workflows), and polls the wave round-robin (30 minutes from
+wave detection, 60-minute outer cap from dispatch). A failed or timed-out build does not block
 the others and its surface is excluded from the sync; the tag stays
 burned either way. After the wave settles it attaches the CLI linux
 binaries (`boop-linux-amd64`, `boop-linux-arm64`, built and uploaded

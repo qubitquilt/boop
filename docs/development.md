@@ -644,13 +644,14 @@ after this lands, check the scanner log's coverage-import lines
 first — a renamed or missing report shows up there.
 
 To cut a release, dispatch the `Release` workflow with the bare
-version (see [Cut a release](#cut-a-release)). The manual
-equivalent is the unified tag: push `vX.Y.Z` and every build
-workflow fires, each publishing `X.Y.Z`, `vX.Y.Z`, and `stable`
-for its image; then dispatch `sync-image-digests` once with every
-deployed surface at that version. A push to `main` publishes
-`main` and `main-<shortsha>` tags and deploys nothing; the overlay
-pins digests written by release syncs, never a moving tag.
+version (see [Cut a release](#cut-a-release)). Pushing the unified
+tag by hand is the manual image-only equivalent, not a release:
+every build workflow fires and moves `:stable`, but no GitHub
+release, notes, or CLI binaries are created, and the version is
+burned (the release workflow refuses an existing tag). A push to
+`main` publishes `main` and `main-<shortsha>` tags and deploys
+nothing; the overlay pins digests written by release syncs, never
+a moving tag.
 
 ## Model invocation
 
