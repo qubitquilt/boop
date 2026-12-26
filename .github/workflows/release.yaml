@@ -30,7 +30,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version to release, bare semver (e.g. 1.0.0). The tag is v<version>.'
+        description: 'Version to release, bare semver (e.g. 0.2.0). The tag is v<version>.'
         required: true
         type: string
       dry_run:

@@ -31,7 +31,7 @@ name: sync-image-digests
 # moves pins:
 #
 # - A dispatch with per-surface bare-version inputs (e.g.
-#   `receiver: 1.0.0`, all set to the one release version by
+#   `receiver: 0.2.0`, all set to the one release version by
 #   release.yaml after its build wave). Empty inputs are not in
 #   this release and their pins are untouched — a partial release
 #   cannot move other pins, and a mixed dispatch never falls back

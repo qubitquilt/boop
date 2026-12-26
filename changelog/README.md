@@ -1,8 +1,8 @@
 # Release notes source
 
 One file per release: `changelog/<version>.md`, named by the bare
-version it ships (for example `changelog/1.0.0.md` for tag
-`v1.0.0`). The release workflow renders the newest entry into the
+version it ships (for example `changelog/0.2.0.md` for tag
+`v0.2.0`). The release workflow renders the newest entry into the
 single GitHub release body and takes the release title from it;
 there is no generated-from-commits fallback. An entry must be
 merged to `main` before the release is dispatched — the workflow
@@ -10,7 +10,7 @@ fails closed without one.
 
 ```md
 ---
-version: 1.0.0
+version: 0.2.0
 date: 2026-12-26
 title: One unified headline here
 ---

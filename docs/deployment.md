@@ -290,8 +290,8 @@ equivalent — push the unified tag yourself — fires every build
 workflow at once:
 
 ```
-git tag -a -m "BoopPr v1.0.0" v1.0.0
-git push origin v1.0.0
+git tag -a -m "BoopPr v0.2.0" v0.2.0
+git push origin v0.2.0
 ```
 
 Every build workflow matches the `v*` push trigger. Its computed
