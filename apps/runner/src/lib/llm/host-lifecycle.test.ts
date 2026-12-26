@@ -3,10 +3,13 @@
 // no explicit exit and no host cleanup outside the production run().
 //
 // The child prints a milestone with elapsed milliseconds before each
-// phase, so a timeout shows whether it stalled in startup or never
-// exited after "run settled". The 10s execFile timeout is the
-// hang-detection bound, unchanged: a leaked handle hangs indefinitely,
-// so raising it would only delay leak detection, not fix a slow start.
+// phase, so a failure shows the last milestone reached: a timeout
+// kill is a genuine hang within the bound, while a child that exits
+// or throws first (before "run settled") is a startup crash and is
+// reported as such, with its exit code/signal. The 10s execFile
+// timeout is the hang-detection bound, unchanged: a leaked handle
+// hangs indefinitely, so raising it would only delay leak
+// detection, not fix a slow start.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -39,17 +42,39 @@ test("a runner process exits naturally after closing an embedded host", async ()
   `;
   try {
     let stdout = "";
+    const parentStartedAt = Date.now();
     try {
       ({ stdout } = await execFileAsync(process.execPath, [
         "--experimental-strip-types", "--no-warnings", "--input-type=module", "-e", script,
       ], { timeout: 10_000 }));
     } catch (error) {
-      const childStdout = (error as { stdout?: unknown }).stdout;
-      const childStderr = (error as { stderr?: unknown }).stderr;
+      const failure = error as {
+        stdout?: unknown; stderr?: unknown; code?: unknown; signal?: unknown; killed?: unknown;
+      };
+      const childStdout = typeof failure.stdout === "string" ? failure.stdout : "";
+      const childStderr = typeof failure.stderr === "string" ? failure.stderr : "";
+      const elapsedMs = Date.now() - parentStartedAt;
+      const milestones = childStdout.split("\n").filter(
+        (line) => /^(?:start|engine-ready|run settled|awaiting-natural-exit) elapsed=\d+ms$/.test(line),
+      );
+      const lastMilestone = milestones[milestones.length - 1] ?? "(no milestone printed)";
+      const settled = milestones.some((line) => line.startsWith("run settled "));
+      const detail =
+        `code=${String(failure.code ?? null)} signal=${String(failure.signal ?? null)} ` +
+        `killed=${String(Boolean(failure.killed))} parent elapsed=${elapsedMs}ms ` +
+        `last milestone: ${lastMilestone}\n` +
+        `stdout:\n${childStdout}\nstderr:\n${childStderr}`;
+      // execFile sets killed=true only when the timeout kill fires;
+      // a fast exit/throw leaves it false with the real code/signal.
+      if (failure.killed) {
+        assert.fail(
+          "child did not exit naturally within the 10000ms hang-detection bound " +
+          `(timed out and was killed; ${settled ? "run had settled but the process did not exit" : "no run-settled milestone by the bound"}).\n${detail}`,
+        );
+      }
       assert.fail(
-        "child did not exit naturally within the 10000ms hang-detection bound.\n" +
-        `stdout:\n${typeof childStdout === "string" ? childStdout : ""}\n` +
-        `stderr:\n${typeof childStderr === "string" ? childStderr : ""}`,
+        `child exited before natural exit (${settled ? "after the run-settled milestone" : "before the run-settled milestone — startup crash or early exit"}) ` +
+        `in ${elapsedMs}ms, well before the 10000ms hang-detection bound.\n${detail}`,
       );
     }
     let previousMs = 0;
