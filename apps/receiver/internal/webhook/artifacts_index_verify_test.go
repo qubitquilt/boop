@@ -17,6 +17,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -178,5 +179,35 @@ func TestAdminRunLogs_Presign_ObjectMissing_NoDeadURL(t *testing.T) {
 	if !strings.Contains(logBuf.String(), "admin run logs presign object missing") ||
 		!strings.Contains(logBuf.String(), `"bucket":"boop-artifacts"`) {
 		t.Errorf("presign missing warn = %s", logBuf.String())
+	}
+}
+
+// The presign route's happy path: uploaded row + HEAD 200 →
+// 200 with a signed URL. Mirrors the index route's present
+// control (TestArtifactIndex_ObjectPresent_RecordsUploadedRow);
+// without it, a mutation returning 404/503 on (exists, nil)
+// passes every other presign test via the err fallback.
+func TestAdminRunLogs_Presign_ObjectPresent_MintsURL(t *testing.T) {
+	srv, _, wh := newAdminRunLogsFixture(t)
+	wh.artifactsClient = artifacts.NewFromConfig(artifacts.Config{
+		Endpoint: s3HeadStub(t, "present").URL, Bucket: "boop-artifacts",
+		AccessKey: "k", SecretKey: "s", UseSSL: false, Region: "us-east-1",
+	})
+	pa := adminRunsFixtureToken(t)
+
+	code, body := tenantAPIGet(t, srv, pa, "/api/admin/runs/boop-acme-done-aaaaaaa/logs")
+	if code != http.StatusOK {
+		t.Fatalf("presign status = %d, want 200 for a present object; body=%s", code, body)
+	}
+	var got AdminRunLogsResponse
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	u, err := url.Parse(got.LogsURL)
+	if err != nil {
+		t.Fatalf("parse logs_url: %v", err)
+	}
+	if u.Query().Get("X-Amz-Signature") == "" {
+		t.Errorf("logs_url is not a signed GET: %s", got.LogsURL)
 	}
 }

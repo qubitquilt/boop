@@ -101,6 +101,13 @@ func (h *Handler) AdminRunLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	// An uploaded row whose object is definitively gone must not
 	// mint a dead URL (see the handler doc).
+	// Residual: the guarantee is only as good as Stat's miss
+	// classification — a miss surfacing as a non-NotFound error
+	// (backend 500, HEAD 403 without ListBucket) reverts to
+	// mint-anyway, with only the warn as signal. Stat also rides
+	// the unbounded r.Context(), so a hung store stalls this
+	// previously store-independent route until WriteTimeout
+	// rather than reaching the fallback.
 	if _, exists, err := h.artifactsClient.Stat(r.Context(), logs.S3Key); err != nil {
 		h.logger.Warn("admin run logs presign stat", "run", runID, "artifact", logs.ID, "key", logs.S3Key, "bucket", h.artifactsClient.Bucket(), "err", err)
 	} else if !exists {
