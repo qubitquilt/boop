@@ -499,7 +499,7 @@ editing `JOB_IMAGE` in the `boop-config` ConfigMap.
 the image: a `v*` tag build stamps the tag without its leading `v`;
 any other publishable ref stamps `dev-<shortsha>`; the commit is the
 full SHA. The receiver logs them as `receiver_version` /
-`receiver_commit` on its boot line, the runner as `version` / `commit`
+`receiver_commit` on its boot line and serves them at unauthenticated `GET /api/version` (also stamped onto `/health?deep=1` and the admin system-health body), the runner as `version` / `commit`
 on `boop runner starting`, and the web images declare them as
 `NEXT_PUBLIC_BOOP_VERSION` / `NEXT_PUBLIC_BOOP_COMMIT` build args.
 Checked-in version literals (the `package.json` `0.1.0`s, the chart

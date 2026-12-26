@@ -455,6 +455,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/version": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The receiver's own build stamp: the version and full commit
+         *     SHA stamped at image build time. Unauthenticated by design —
+         *     like GET /health, it answers with no session cookie; the
+         *     consoles read it same-origin through the /api/* proxy
+         *     rewrites. It reports only the receiver surface's stamp,
+         *     never the runner's, the CLI's, or the web surfaces'.
+         */
+        get: operations["getVersion"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me": {
         parameters: {
             query?: never;
@@ -4399,6 +4423,13 @@ export interface components {
             /** @enum {string} */
             reason: "run_still_running";
         };
+        /** @description The receiver's own build stamp (per-surface versioning). Only the receiver surface's stamp — never the runner's, the CLI's, or the web surfaces'. */
+        VersionResponse: {
+            /** @description The stamped version (a release tag without its leading v, a dev-<shortsha> build stamp, or dev). */
+            version: string;
+            /** @description The full commit SHA the receiver image was built from (unknown when unstamped). */
+            commit: string;
+        };
         /** @description The /system page's data (BOOP-140). All sections computed live; nothing persisted. */
         AdminSystemHealthResponse: {
             now: components["schemas"]["SystemHealthNow"];
@@ -4409,6 +4440,10 @@ export interface components {
             stuck_runs: components["schemas"]["AdminRun"][];
             /** Format: date-time */
             generated_at: string;
+            /** @description The receiver's build stamp version (see GET /api/version). */
+            version: string;
+            /** @description The full commit SHA the receiver image was built from (see GET /api/version). */
+            commit: string;
         };
         SystemHealthNow: {
             pending_runs: number;
@@ -6588,6 +6623,35 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    getVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The receiver's version and commit. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VersionResponse"];
+                };
+            };
+            /** @description Method not allowed (GET only). */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
             };
         };
     };

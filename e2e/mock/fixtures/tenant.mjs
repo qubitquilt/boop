@@ -12,6 +12,14 @@ export const ME_TENANTS = {
   tenants: [{ id: "acme", slug: "acme", role: "admin" }],
 };
 
+// GET /api/version: the receiver's build stamp. Fixed test
+// values — the mock stands in for a receiver image built from
+// this stamp.
+export const VERSION = {
+  version: "9.9.9-e2e",
+  commit: "e2e0000000000000000000000000000000000001",
+};
+
 export const SKILLS = { skills: [] };
 
 // BOOP-341: the tenant skills screen. `quota` drives the lens ceiling

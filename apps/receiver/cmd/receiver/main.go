@@ -226,6 +226,11 @@ func main() {
 		// comes from BOOP_DATABASE_URL; an empty value
 		// keeps the data-layer-disabled boot mode legal.
 		DBPath: os.Getenv("BOOP_DATABASE_URL"),
+		// Build stamp (per-surface versioning): the -ldflags vars
+		// above, served at GET /api/version and stamped onto the
+		// deep-health and admin system-health bodies.
+		Version: version,
+		Commit:  commit,
 		// BOOP-17: RustFS endpoint + credentials. The bucket
 		// itself is provisioned by the standalone bootstrap-bucket
 		// Job (apps/k8s/base/rustfs/bootstrap-bucket-job.yaml);
@@ -613,6 +618,11 @@ func main() {
 	mux.HandleFunc("POST /webhook/{slug}", h.HandleTenantWebhook)
 	mux.HandleFunc("POST /webhook/legacy", h.HandleWebhook)
 	mux.HandleFunc("GET /health", h.Health)
+	// GET /api/version is the receiver's own build stamp,
+	// unauthenticated like /health: no session middleware, so the
+	// consoles reach it same-origin through the /api/* proxy
+	// rewrites with no cookie at all.
+	mux.HandleFunc("GET /api/version", h.Version)
 	mux.HandleFunc("GET /metrics", h.Metrics)
 	// BOOP-24: session identity layer. Login starts the
 	// per-tenant App's GitHub OAuth flow; callback exchanges

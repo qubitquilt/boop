@@ -102,7 +102,7 @@ func newSystemHealthFixture(t *testing.T) (*httptest.Server, *store.Store) {
 	}
 
 	wh := &Handler{
-		cfg:    Config{JobTokenSecret: "test-job-token-secret"},
+		cfg:    Config{JobTokenSecret: "test-job-token-secret", Version: "9.9.9-test", Commit: "abc123testcommit"},
 		store:  st,
 		logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
 	}
@@ -133,6 +133,10 @@ func TestAdminSystemHealth_Sections(t *testing.T) {
 	var got AdminSystemHealthResponse
 	if err := json.Unmarshal([]byte(body), &got); err != nil {
 		t.Fatalf("decode: %v", err)
+	}
+
+	if got.Version != "9.9.9-test" || got.Commit != "abc123testcommit" {
+		t.Errorf("version/commit = %q/%q, want the receiver build stamp from Config", got.Version, got.Commit)
 	}
 
 	// Now: 1 pending, 3 running (2 stuck + 1 fresh), 14 started
@@ -213,7 +217,7 @@ func TestAdminSystemHealth_PercentileGuardrail(t *testing.T) {
 		}
 	}
 	wh := &Handler{
-		cfg:    Config{JobTokenSecret: "test-job-token-secret"},
+		cfg:    Config{JobTokenSecret: "test-job-token-secret", Version: "9.9.9-test", Commit: "abc123testcommit"},
 		store:  st,
 		logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
 	}

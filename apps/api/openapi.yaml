@@ -21,7 +21,9 @@
 #     plain text {error: ...} for the legacy http.Error
 #     paths; both are the Error model here.
 #   - Auth is the boop_session cookie (BOOP-24) on every
-#     route except the auth entry points themselves.
+#     route except the auth entry points themselves and
+#     GET /api/version, which reports only the receiver's own
+#     build stamp (like the out-of-spec GET /health probe).
 
 openapi: "3.1.0"
 info:
@@ -54,6 +56,8 @@ tags:
     description: "The /api/admin/* surface — platform-admin gated (BOOP-25): metrics + audit + billing + tenant management (BOOP-32)."
   - name: runner
     description: Per-job token gated runner endpoints.
+  - name: meta
+    description: Receiver surface identity — the running receiver's own build stamp. Answers with no session cookie, like the /health probe.
 paths:
   /api/runs/{id}/events:
     post:
@@ -742,6 +746,29 @@ paths:
               schema: { type: string }
         "503":
           description: Admin SSO not configured.
+          content:
+            text/plain:
+              schema: { type: string }
+  /api/version:
+    get:
+      tags: [meta]
+      operationId: getVersion
+      summary: |
+        The receiver's own build stamp: the version and full commit
+        SHA stamped at image build time. Unauthenticated by design —
+        like GET /health, it answers with no session cookie; the
+        consoles read it same-origin through the /api/* proxy
+        rewrites. It reports only the receiver surface's stamp,
+        never the runner's, the CLI's, or the web surfaces'.
+      security: []
+      responses:
+        "200":
+          description: The receiver's version and commit.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VersionResponse" }
+        "405":
+          description: Method not allowed (GET only).
           content:
             text/plain:
               schema: { type: string }
@@ -5882,9 +5909,16 @@ components:
       description: The 409 body — the run has not finished, so there is no persisted log yet.
       properties:
         reason: { type: string, enum: [run_still_running] }
+    VersionResponse:
+      type: object
+      required: [version, commit]
+      description: The receiver's own build stamp (per-surface versioning). Only the receiver surface's stamp — never the runner's, the CLI's, or the web surfaces'.
+      properties:
+        version: { type: string, description: "The stamped version (a release tag without its leading v, a dev-<shortsha> build stamp, or dev)." }
+        commit: { type: string, description: "The full commit SHA the receiver image was built from (unknown when unstamped)." }
     AdminSystemHealthResponse:
       type: object
-      required: [now, performance, analysis_conditions, fleet, stuck_runs, generated_at]
+      required: [now, performance, analysis_conditions, fleet, stuck_runs, generated_at, version, commit]
       description: The /system page's data (BOOP-140). All sections computed live; nothing persisted.
       properties:
         now: { $ref: "#/components/schemas/SystemHealthNow" }
@@ -5898,6 +5932,8 @@ components:
           description: The stuck run rows themselves (reconciler's orphan grace).
           items: { $ref: "#/components/schemas/AdminRun" }
         generated_at: { type: string, format: date-time }
+        version: { type: string, description: "The receiver's build stamp version (see GET /api/version)." }
+        commit: { type: string, description: "The full commit SHA the receiver image was built from (see GET /api/version)." }
     SystemHealthNow:
       type: object
       required: [pending_runs, running_runs, runs_last_hour, stuck_runs]
