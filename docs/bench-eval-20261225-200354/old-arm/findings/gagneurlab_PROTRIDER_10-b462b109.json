@@ -1,0 +1,70 @@
+{
+  "pr": {
+    "repo": "https://github.com/gagneurlab/PROTRIDER",
+    "pr_number": 10,
+    "base": "22740c695315543a1064915930f806abf5b058ce",
+    "head": "b462b109b630dd1e1a9a78088b18429d2baaae9b"
+  },
+  "agent": "boop",
+  "findings": [
+    {
+      "file": "src/protrider/pipeline.py",
+      "start_line": 509,
+      "end_line": 509,
+      "message": "If loading fails, the fresh model gets a non-`None` `q`, so this check still marks it as loaded and skips training. Track whether `load_model` actually returned a model instead of inferring success from the checkpoint path.",
+      "producer": "boop"
+    },
+    {
+      "file": "src/protrider/pipeline.py",
+      "start_line": 71,
+      "end_line": 71,
+      "message": "A checkpoint with the same number of proteins can load against different proteins or a reordered dataset. Since the model maps proteins by position, save and validate protein identities and ordering before reusing these weights.",
+      "producer": "boop"
+    },
+    {
+      "file": "src/protrider/pipeline.py",
+      "start_line": 65,
+      "end_line": 65,
+      "message": "The loaded model uses this checkpoint setting, but the criterion still uses the current config setting. If they differ, inference can fail or compute loss against the wrong output shape. Use the loaded architecture setting or reject the mismatch.",
+      "producer": "boop"
+    },
+    {
+      "file": "src/protrider/model/model_helper.py",
+      "start_line": 73,
+      "end_line": 73,
+      "message": "This branch sets `auc_prec_rec`, but the function returns `auprc`, which is only assigned in the other branch. A candidate with non-finite loss therefore raises `UnboundLocalError`. Assign and return a score on this path too.",
+      "producer": "boop"
+    },
+    {
+      "file": "src/protrider/pipeline.py",
+      "start_line": 402,
+      "end_line": 402,
+      "message": "Existing callers that unpack `run()` into two values now raise `ValueError`. Consider a named result or a compatibility path so callers that only need `Result` and `ModelInfo` can continue to work.",
+      "producer": "boop"
+    },
+    {
+      "file": "src/protrider/stats.py",
+      "start_line": 36,
+      "end_line": 36,
+      "message": "`fit_residuals` previously accepted NumPy arrays, but this access raises `AttributeError` for those callers. Preserve array inputs with generated labels, or document the breaking change and provide a migration path.",
+      "producer": "boop"
+    },
+    {
+      "file": "src/protrider/model/model_helper.py",
+      "start_line": 166,
+      "end_line": 166,
+      "message": "For fixed-dimension and OHT methods, `enc2auprc` stays empty, so this returns an empty result instead of indicating that no search ran. The CLI then writes an empty search CSV. Return `None` consistently when no search ran.",
+      "producer": "boop"
+    },
+    {
+      "file": "src/protrider/model/model_helper.py",
+      "start_line": 109,
+      "end_line": 109,
+      "message": "No test selects the binary-search method. Please add an end-to-end test for this method. Exercise its evaluations through model initialization and check that the selected dimension and returned search result work together.",
+      "producer": "boop"
+    }
+  ],
+  "usage": {
+    "time_in_ms": 300547
+  }
+}

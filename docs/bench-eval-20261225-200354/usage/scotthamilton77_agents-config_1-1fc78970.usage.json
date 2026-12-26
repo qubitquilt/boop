@@ -1,0 +1,16 @@
+{
+  "pr_key": "scotthamilton77_agents-config_1-1fc78970",
+  "model": "qwen/qwen3-coder-30b-a3b-instruct",
+  "model_calls": 70,
+  "prompt_tokens": 1483095,
+  "completion_tokens": 10270,
+  "total_tokens": 1493365,
+  "cached_tokens": 0,
+  "cost_usd": 0.22382574599999996,
+  "time_in_ms": 507694,
+  "rows": {
+    "lens": 10,
+    "decision": 4,
+    "stage": 3
+  }
+}

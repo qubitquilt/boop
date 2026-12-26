@@ -1,0 +1,16 @@
+{
+  "pr_key": "ardevd_jadx-collaboration_3-853179dc",
+  "model": "qwen/qwen3-coder-30b-a3b-instruct",
+  "model_calls": 146,
+  "prompt_tokens": 1976522,
+  "completion_tokens": 18282,
+  "total_tokens": 1994804,
+  "cached_tokens": 0,
+  "cost_usd": 0.29998783199999995,
+  "time_in_ms": 526585,
+  "rows": {
+    "lens": 10,
+    "decision": 4,
+    "stage": 3
+  }
+}

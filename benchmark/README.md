@@ -486,6 +486,32 @@ The comparison is committed beside the recorded baseline, in
   4,300, so the run used a cheap paid model. The model is named in the
   comparison's preamble and in the published directory's README.
 
+### What the run found (20261225-200354, #1395 re-measure)
+
+The post-fix re-run is committed in
+[`docs/bench-eval-20261225-200354/`](../docs/bench-eval-20261225-200354/);
+`summary.md` there carries the short version and `comparison.md` the
+numbers. Same corpus commit, reviewer model, judge model, emission
+profile and concurrency as the 20261204 run.
+
+- **The fallback rate fell from 21 of 25 (84%) to 11 of 25 (44%).** The
+  plan ran on 14 pull requests (was 4). Zero pull requests now fall back
+  because a changed range has no owning contract card — the #1395
+  defect. The 11 remaining fallbacks are 7 surveys that named no contract
+  card and 4 contracts that resolved no concern bundle, the
+  other-reason fallbacks the plan is supposed to keep.
+- **The coverage-miss class grew again: 144 to 246 (+102),** under a
+  judge that reproduced the baseline's class on 25 of 25 pull requests.
+  The plan group accounts for +93 of the growth (rate 0.405 -> 0.827);
+  the fallback group, the old shape on the new model, grew +9. Grounded
+  recall fell to 0.051 (recorded baseline 0.145). The epic #1368
+  criterion that the class does not grow is not met; closing #1395 on
+  its measured fallback rate does not close that question.
+- **The cost claim holds.** In this one run on one model, the plan shape
+  made 7.6 model invocations per review against the fallback shape's
+  16.2. The fix put more pull requests on the cheaper shape; the cheaper
+  shape covers less.
+
 ## The container image
 
 `apps/runner/scripts/build-bench-image.sh` builds the `bench` Docker

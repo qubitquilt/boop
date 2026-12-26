@@ -1,0 +1,16 @@
+{
+  "pr_key": "simnaut_emdash_2-41d75006",
+  "model": "qwen/qwen3-coder-30b-a3b-instruct",
+  "model_calls": 104,
+  "prompt_tokens": 2487558,
+  "completion_tokens": 12298,
+  "total_tokens": 2499856,
+  "cached_tokens": 0,
+  "cost_usd": 0.37635368399999997,
+  "time_in_ms": 569578,
+  "rows": {
+    "lens": 10,
+    "decision": 2,
+    "stage": 3
+  }
+}

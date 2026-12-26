@@ -1,0 +1,35 @@
+{
+  "pr": {
+    "repo": "https://github.com/scottlz0310/Mcp-Docker",
+    "pr_number": 29,
+    "base": "63baf3dbbc10d271710706f56150dd8425dd4b4a",
+    "head": "e7705d269ea374d49e7999bdb8bc42e9480a6b37"
+  },
+  "agent": "boop",
+  "findings": [
+    {
+      "file": "services/copilot-review-mcp/internal/auth/handler.go",
+      "start_line": 91,
+      "end_line": 91,
+      "message": "Authorization can proceed with no code challenge, and the session then skips verifier checks during code exchange. Require an S256 challenge for this public-client flow so an intercepted authorization code cannot be exchanged without the verifier.",
+      "producer": "boop"
+    },
+    {
+      "file": "services/copilot-review-mcp/cmd/server/main.go",
+      "start_line": 49,
+      "end_line": 49,
+      "message": "MCP clients initialize with a POST JSON-RPC request, but this route only accepts GET and returns a static response. As written, clients cannot initialize or use this service as an MCP server; register a handler for the MCP protocol requests.",
+      "producer": "boop"
+    },
+    {
+      "file": "docker-compose.yml",
+      "start_line": 58,
+      "end_line": 58,
+      "message": "When `COPILOT_REVIEW_MCP_PORT` changes and `BASE_URL` is unset, the service listens on the new port but advertises OAuth URLs on 8083. Derive the default base URL from the configured port or make the paired settings explicit.",
+      "producer": "boop"
+    }
+  ],
+  "usage": {
+    "time_in_ms": 174809
+  }
+}
