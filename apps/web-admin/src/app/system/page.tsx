@@ -220,14 +220,21 @@ export default async function SystemPage() {
   }
   const now = data?.now;
   const analysis = data?.analysis_conditions;
+  // The receiver stamp is required in the schema, but the payload is
+  // cast JSON — a missing or empty field must degrade to no row, never
+  // crash the render (same guard as the shell footer's parser).
+  const receiverVersion =
+    typeof data?.version === "string" && data.version !== "" ? data.version : null;
+  const receiverCommit =
+    typeof data?.commit === "string" && data.commit !== "" ? data.commit : null;
   return (
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-8 p-[var(--boop-gutter)]">
       {error ? <p className="text-sm text-tier-blocking">Failed to load: {error}</p> : null}
 
-      {data ? (
+      {receiverVersion && receiverCommit ? (
         <dl className="m-0 flex flex-wrap gap-8">
           <Figure label="Receiver">
-            {data.version} ({data.commit.slice(0, 7)})
+            {receiverVersion} ({receiverCommit.slice(0, 7)})
           </Figure>
         </dl>
       ) : null}

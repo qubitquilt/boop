@@ -393,6 +393,9 @@ Scenario("/system renders all five sections against the fixture", async ({ I }) 
   I.see("Performance");
   I.see("Analysis conditions (30d)");
   I.see("Fleet (24h)");
+  I.see("Receiver");
+  I.see("9.9.9-e2e");
+  I.see("(e2e0000)");
   I.see("6.5s");
   I.see("11.4s");
   I.seeNoConsoleErrors();

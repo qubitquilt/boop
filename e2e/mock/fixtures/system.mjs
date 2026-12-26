@@ -93,6 +93,8 @@ export function systemHealthFixture() {
       stuck("boop-acme-stuck-2-bbbbbbb", 502),
     ],
     generated_at: "2026-09-01T12:30:00Z",
+    version: "9.9.9-e2e",
+    commit: "e2e0000000000000000000000000000000000001",
   };
 }
 
