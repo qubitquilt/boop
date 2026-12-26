@@ -94,6 +94,23 @@ func enforceJSONAccept(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// registerUnauthenticatedRoutes wires the routes that must answer
+// with no session at all: liveness, the receiver's own build stamp,
+// and metrics. No session middleware and no Accept gate — the
+// consoles reach /api/version same-origin through the /api/* proxy
+// rewrites with no cookie, and cluster probers reach /health the
+// same way. Extracted from main so the registration itself (not a
+// hand-built copy in tests) is what the cmd/receiver tests pin.
+func registerUnauthenticatedRoutes(mux *http.ServeMux, h *webhook.Handler) {
+	mux.HandleFunc("GET /health", h.Health)
+	// GET /api/version is the receiver's own build stamp,
+	// unauthenticated like /health: no session middleware, so the
+	// consoles reach it same-origin through the /api/* proxy
+	// rewrites with no cookie at all.
+	mux.HandleFunc("GET /api/version", h.Version)
+	mux.HandleFunc("GET /metrics", h.Metrics)
+}
+
 // retiredOIDCEnvKeys are the BOOP-36 admin OIDC variables
 // BOOP-87 removed. They are read by nothing in this binary.
 var retiredOIDCEnvKeys = []string{
@@ -617,13 +634,9 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /webhook/{slug}", h.HandleTenantWebhook)
 	mux.HandleFunc("POST /webhook/legacy", h.HandleWebhook)
-	mux.HandleFunc("GET /health", h.Health)
-	// GET /api/version is the receiver's own build stamp,
-	// unauthenticated like /health: no session middleware, so the
-	// consoles reach it same-origin through the /api/* proxy
-	// rewrites with no cookie at all.
-	mux.HandleFunc("GET /api/version", h.Version)
-	mux.HandleFunc("GET /metrics", h.Metrics)
+	// Unauthenticated routes (health, build stamp, metrics): see
+	// registerUnauthenticatedRoutes.
+	registerUnauthenticatedRoutes(mux, h)
 	// BOOP-24: session identity layer. Login starts the
 	// per-tenant App's GitHub OAuth flow; callback exchanges
 	// the code, verifies the tenant_memberships row, and

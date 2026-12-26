@@ -17,6 +17,7 @@ import { adminApi } from "../../lib/admin-api";
 import { BudgetBar } from "../../lib/charts";
 import { runStartTime } from "../../lib/run-time";
 import { FailureClassTable } from "./failure-class-table";
+import { receiverStampRow } from "./receiver-stamp";
 
 // Static page title. The page renders as "System" via the root
 // layout's "%s · <app>" template.
@@ -222,19 +223,17 @@ export default async function SystemPage() {
   const analysis = data?.analysis_conditions;
   // The receiver stamp is required in the schema, but the payload is
   // cast JSON — a missing or empty field must degrade to no row, never
-  // crash the render (same guard as the shell footer's parser).
-  const receiverVersion =
-    typeof data?.version === "string" && data.version !== "" ? data.version : null;
-  const receiverCommit =
-    typeof data?.commit === "string" && data.commit !== "" ? data.commit : null;
+  // crash the render (same guard as the shell footer's parser). The
+  // pure helper keeps that degrade path unit-testable.
+  const receiver = receiverStampRow(data);
   return (
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-8 p-[var(--boop-gutter)]">
       {error ? <p className="text-sm text-tier-blocking">Failed to load: {error}</p> : null}
 
-      {receiverVersion && receiverCommit ? (
+      {receiver ? (
         <dl className="m-0 flex flex-wrap gap-8">
           <Figure label="Receiver">
-            {receiverVersion} ({receiverCommit.slice(0, 7)})
+            {receiver.version} ({receiver.shortCommit})
           </Figure>
         </dl>
       ) : null}

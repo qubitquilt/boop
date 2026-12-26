@@ -120,4 +120,34 @@ describe("VersionFooter helpers", () => {
       globalThis.fetch = savedFetch;
     }
   });
+
+  // Helper-level mirror of the tenant footer's abort-on-unmount
+  // mount test: this app has no react-test-renderer (see the note at
+  // the top of this file), so the contract pinned here is the one
+  // the effect relies on — the caller's AbortSignal reaches fetch
+  // unchanged, and aborting it surfaces as a null (omitted) segment.
+  test("loadReceiverVersion passes the caller's AbortSignal to fetch", async () => {
+    const savedFetch = globalThis.fetch;
+    let seenSignal: AbortSignal | undefined;
+    globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+      seenSignal = init?.signal ?? undefined;
+      if (init?.signal?.aborted) {
+        throw new Error("AbortError");
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ version: "1.2.3", commit: "abcdef1234567890" }),
+      };
+    }) as unknown as typeof fetch;
+    try {
+      const controller = new AbortController();
+      controller.abort();
+      expect(await loadReceiverVersion(controller.signal)).toBe(null);
+      expect(seenSignal).toBe(controller.signal);
+      expect(seenSignal?.aborted).toBe(true);
+    } finally {
+      globalThis.fetch = savedFetch;
+    }
+  });
 });

@@ -12,6 +12,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/michaelruelas/boop-receiver/internal/store/storetest"
 )
 
 func versionFixtureHandler(t *testing.T, cfg Config) *Handler {
@@ -67,30 +69,80 @@ func TestVersion_Defaults(t *testing.T) {
 }
 
 func TestDeepHealth_CarriesVersionStamp(t *testing.T) {
-	// Store nil takes the disabled-data-layer branch; the stamp
-	// rides every deep-health branch additively.
-	h := versionFixtureHandler(t, Config{Version: "9.9.9-test", Commit: "abc123testcommit"})
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /health", h.Health)
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
+	// The stamp rides the deep-health bodies additively. Pinned
+	// branches: the disabled-data-layer body (store nil), the
+	// store-error body (DeepCheck fails, 503), and the ok body
+	// (real store). The fail and system-database flips reuse the
+	// ok branch's single body construction, so pinning it covers
+	// the stamp there too.
+	run := func(t *testing.T, h *Handler) (int, map[string]any) {
+		t.Helper()
+		mux := http.NewServeMux()
+		mux.HandleFunc("GET /health", h.Health)
+		srv := httptest.NewServer(mux)
+		t.Cleanup(srv.Close)
 
-	resp, err := http.Get(srv.URL + "/health?deep=1")
-	if err != nil {
-		t.Fatalf("GET /health?deep=1: %v", err)
+		resp, err := http.Get(srv.URL + "/health?deep=1")
+		if err != nil {
+			t.Fatalf("GET /health?deep=1: %v", err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		var got map[string]any
+		if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		return resp.StatusCode, got
 	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	assertStamp := func(t *testing.T, got map[string]any) {
+		t.Helper()
+		if got["version"] != "9.9.9-test" || got["commit"] != "abc123testcommit" {
+			t.Errorf("version/commit = %v/%v, want the Config stamp", got["version"], got["commit"])
+		}
 	}
-	var got map[string]any
-	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
-		t.Fatalf("decode: %v", err)
+	stamped := func(t *testing.T) *Handler {
+		t.Helper()
+		return versionFixtureHandler(t, Config{Version: "9.9.9-test", Commit: "abc123testcommit"})
 	}
-	if got["status"] != "ok" || got["data_layer"] != "disabled" {
-		t.Errorf("body = %+v, want the disabled-layer ok body", got)
-	}
-	if got["version"] != "9.9.9-test" || got["commit"] != "abc123testcommit" {
-		t.Errorf("version/commit = %v/%v, want the Config stamp", got["version"], got["commit"])
-	}
+
+	t.Run("disabled data layer", func(t *testing.T) {
+		code, got := run(t, stamped(t))
+		if code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", code)
+		}
+		if got["status"] != "ok" || got["data_layer"] != "disabled" {
+			t.Errorf("body = %+v, want the disabled-layer ok body", got)
+		}
+		assertStamp(t, got)
+	})
+
+	t.Run("store error", func(t *testing.T) {
+		h := stamped(t)
+		// A closed store makes DeepCheck fail, taking the 503
+		// error branch an operator sees during an outage.
+		h.store = storetest.Open(t)
+		if err := h.store.Close(); err != nil {
+			t.Fatalf("close store: %v", err)
+		}
+		code, got := run(t, h)
+		if code != http.StatusServiceUnavailable {
+			t.Fatalf("status = %d, want 503", code)
+		}
+		if got["status"] != "error" {
+			t.Errorf("body = %+v, want the error body", got)
+		}
+		assertStamp(t, got)
+	})
+
+	t.Run("store ok", func(t *testing.T) {
+		h := stamped(t)
+		h.store = storetest.Open(t)
+		code, got := run(t, h)
+		if code != http.StatusOK {
+			t.Fatalf("status = %d, want 200; body = %+v", code, got)
+		}
+		if got["status"] != "ok" {
+			t.Errorf("body = %+v, want the ok body", got)
+		}
+		assertStamp(t, got)
+	})
 }
