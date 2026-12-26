@@ -2481,10 +2481,14 @@ line of defence, policies deny `plugin.use`, `mcp.use`, `skill.use`,
 
 - **Permanent 402** (`limit_source: openrouter_credits`) fails on the
   first attempt. The wrapped error keeps the body, and the degradation
-  consumers (walkthrough placeholder, narrator partial-failure
-  synthesis) re-detect it via `isPermanent402()` /
-  `rethrowIfPermanent402()`, which stamp `nonRetryable` so the stage
-  retry helper skips the remaining attempts (QUB-91).
+  consumers re-detect it via `isPermanent402()`: the walkthrough
+  rethrows it via `rethrowIfPermanent402()` (which stamps
+  `nonRetryable` so the stage retry helper skips the remaining
+  attempts, QUB-91), while the narrator converges on the same
+  partial-failure synthesis as any other narrator failure — the
+  call already failed on its first attempt, and the synthesized
+  review is local prose over findings the experts already produced,
+  labelled not-an-approval at confidence `low`.
 - **Transient 402** (`in_flight_budget_exhausted`) keeps the boop-214
   cascade resilience through the adapter's retry loop, bounded by
   `BOOP_OPENROUTER_RETRY_WINDOW_MS` (0 disables it).
@@ -4784,12 +4788,18 @@ excludes that path because the kubelet overlays it at runtime.
   fires, the abort-class error surfaces, `postStatus("failed", …
 exceeded X-min timeout")`, Job exits 1 (when the timeout hits a
   non-narrate call the stage retry machinery sees the same shape).
-- **Narrator SDK throws (4xx / 5xx, HTTP402 budget, network).**
+- **Narrator SDK throws (4xx / 5xx, HTTP402 budget — transient or
+  permanent/`openrouter_credits` — network).**
   `narrateSubStage` catches and synthesizes a partial-failure
   review from the experts' findings (`buildNarratorFailureReview`):
   the findings ship as inlines + summary rows, the summary names
-  the failure mode, confidence is `low`. The pre-fix behaviour
-  (empty review → summary gate rejects → nothing posted) is gone.
+  the failure mode (including the credit-exhaustion body on a
+  permanent 402) and says it is not an approval, confidence is
+  `low`, and `narrateFailed` keeps the merge signal off the
+  synthesized review. A permanent 402 fails the narrator call on
+  its first attempt only; the synthesis is local and makes no
+  further model call. The pre-fix behaviour (empty review →
+  summary gate rejects → nothing posted) is gone.
 - **Narrator returns no usable text.** `strictFinalResponse: true`
   makes the SDK throw on empty output, and a clean return that
   `parseReviewOutput` cannot extract a block from is rethrown as a

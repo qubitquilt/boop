@@ -725,19 +725,26 @@ test("an error with nonRetryable: true is not retried even on a retryable stage 
   assert.equal(calls, 1, "nonRetryable: true short-circuits the retry");
 });
 
-test("a permanent 402 through the real narrator fails the narrate stage — no partial review (BOOP-386)", async () => {
-  // A narrator override skips the try/catch the guard lives in,
+test("a permanent 402 through the real narrator synthesizes a partial review carrying the findings (BOOP-386)", async () => {
+  // A narrator override skips the try/catch this test exercises,
   // so this test threads a throwing callOpenRouter through the
   // real runNarrator (skipSkill keeps the prompt trivial). The
   // error arrives in the wrapped SDK shape (wrapSdkError
   // output): statusCode + the response body on errorBody.
   //
-  // The stage must rethrow — a partial-failure review here would
-  // ship the experts' findings under a narrator that never ran —
-  // and the error must keep the credit-naming body: the run-level
-  // failure handler posts `state.failureReason || err.message`
-  // as the status comment, so this message is what the author
-  // reads.
+  // The fixture must keep the permanent-402 shape explicit:
+  // statusCode 402 AND a body naming openrouter_credits is what
+  // isPermanent402 classifies as credits exhausted (a transient
+  // in_flight_budget 402 follows the same synthesis path, so the
+  // shape assertion pins which branch this test drove).
+  //
+  // Contract: the call layer failed the narrator on the first
+  // attempt (no retry on a dead account), and the narrate stage
+  // synthesizes the partial-failure review instead of rethrowing
+  // — the experts' findings ship, labelled not-an-approval at
+  // confidence low, with narrateFailed set so the merge signal
+  // never rests on a review the narrator did not write.
+  // Rethrowing posted nothing: the reviewed-nothing failure.
   const permanent402 = Object.assign(
     new Error(
       'OpenRouter completion failed (402): {"error":{"message":"insufficient credits","limit_source":"openrouter_credits"}}',
@@ -748,6 +755,7 @@ test("a permanent 402 through the real narrator fails the narrate stage — no p
         '{"error":{"message":"insufficient credits","limit_source":"openrouter_credits"}}',
     },
   );
+  assert.equal(isPermanent402(permanent402), true, "fixture must be the permanent-402 shape");
   const deps = recordingDeps({
     sleep: async () => {},
     stageMaxAttempts: 3,
@@ -769,33 +777,29 @@ test("a permanent 402 through the real narrator fails the narrate stage — no p
     walkthrough: "(walkthrough unavailable — experts are reading the diff directly)",
   };
   const narrateStage = REVIEW_SUB_STAGES.find((s) => s.id === "narrate");
-  let caught: unknown;
-  try {
-    await narrateStage.run(ctx, deps, {}, state);
-  } catch (err) {
-    caught = err;
-  }
-  assert.ok(caught instanceof Error, "a permanent 402 must fail the narrate stage");
-  assert.equal(isPermanent402(caught), true, "the rejection must still satisfy isPermanent402");
-  assert.match(
-    (caught as Error).message,
-    /openrouter_credits/,
-    "the message the run-level status comment will carry names credit exhaustion",
-  );
-  // The guard stamps nonRetryable, so the narrate stage does not
-  // burn its remaining attempts (and the backoff sleeps) on a
-  // dead account.
-  assert.equal((caught as { nonRetryable?: boolean }).nonRetryable, true);
-  // No partial-failure synthesis: the experts' findings do not
-  // ship as a review from a narrator that never ran.
+  // Must resolve: a permanent 402 no longer fails the narrate stage.
+  await narrateStage.run(ctx, deps, {}, state);
+  const review = (state as { review?: { summary: string; confidence: string; inlineComments: Array<{ path: string; line: number; body: string }> } }).review;
+  assert.ok(review, "a synthesized partial review must be set on a permanent 402");
+  // Findings carried: the expert finding ships as an inline comment.
+  assert.equal(review.inlineComments.length, 1);
+  assert.equal(review.inlineComments[0]!.path, "src/foo.ts");
+  assert.equal(review.inlineComments[0]!.line, 1);
+  assert.match(review.inlineComments[0]!.body, /a valid finding/);
+  // Not-an-approval labelling, and the error body names credit exhaustion.
+  assert.match(review.summary, /not an approval/i);
+  assert.match(review.summary, /openrouter_credits|insufficient credits/);
+  assert.equal(review.confidence, "low");
   assert.equal(
-    (state as { review?: unknown }).review,
-    undefined,
-    "no partial-failure review may be synthesised on a permanent 402",
+    (state as { narrateFailed?: boolean }).narrateFailed,
+    true,
+    "the merge signal must not rest on a review the narrator did not write",
   );
-  // The guard logged exactly once, through deps.errlog.
+  // The permanent-402 synthesis logged exactly once, through deps.errlog.
   const guardLogs = deps.calls.errlog.filter((e) => /permanent 402/.test(e.msg));
   assert.equal(guardLogs.length, 1);
+  assert.equal(guardLogs[0]!.extra.permanent402, true);
+  assert.equal(guardLogs[0]!.extra.findingCount, 1);
 });
 
 test("retry uses exponential backoff capped at stageBackoffMaxMs (QUB-91)", async () => {

@@ -607,11 +607,16 @@ first. Since BOOP-386 the two 402 shapes behave differently:
 
 - **Permanent 402** (`limit_source: openrouter_credits` in the body —
   the account itself is out of credits) fails on the first attempt.
-  No SDK retries, no stage retries: the walkthrough and narrator
-  guards re-detect the wrapped error and fail the run, and the stage
-  retry helper skips the remaining attempts. The status comment
-  carries the credit-naming message within minutes — the 30-minute
-  `activeDeadlineSeconds` stall is gone.
+  No SDK retries, no stage retries: the walkthrough guard re-detects
+  the wrapped error and fails the run, and the stage retry helper
+  skips the remaining attempts. The one exception is the narrator:
+  credits can run out after the experts already produced findings,
+  and there the narrate stage synthesizes the partial-failure review
+  from those findings (not-an-approval, confidence `low`) instead of
+  discarding them — the synthesis is local and makes no further
+  model call. The status comment carries the credit-naming message
+  within minutes — the 30-minute `activeDeadlineSeconds` stall is
+  gone.
 - **Transient 402** (`in_flight_budget_exhausted` — the in-flight
   budget resets as parallel experts drain) retries in the runner's
   SDK wrapper: Retry-After honoured when the SDK attaches headers,
@@ -622,7 +627,9 @@ first. Since BOOP-386 the two 402 shapes behave differently:
 
 - For a permanent 402: the status comment flips to `failed` within
   minutes with a message naming the 402 and the response body
-  (`OpenRouter completion failed (402): <body>`). A stuck
+  (`OpenRouter completion failed (402): <body>`) — unless the 402 hit
+  only the narrator call, in which case the experts' findings post as
+  a partial review naming the credit exhaustion. A stuck
   `Reviewing <sha>` comment plus a `DeadlineExceeded` Job now
   indicates something else (a hang or a retry storm), not a dead
   account.
