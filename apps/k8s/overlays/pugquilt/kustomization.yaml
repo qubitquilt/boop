@@ -34,7 +34,7 @@ images:
   - name: ghcr.io/qubitquilt/boop-web-tenant
     digest: sha256:a3328f65c2c8fe34e543d634ba46ac41f5813088e766e628a6a2c078d44f9c2d
   - name: ghcr.io/qubitquilt/boop-web-admin
-    digest: sha256:4070ab723b380bb146918239cd1602c6adf34715146cfdfc8ed5db8e16807670
+    digest: sha256:caeb651cacdb025c106a7ed3d1f839b61c10870722e29353dfa2e5cecd4bade4
 labels:
   - includeSelectors: false
     pairs:
