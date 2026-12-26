@@ -1,0 +1,26 @@
+{
+  "pr": {
+    "repo": "https://github.com/k1LoW/gh-copilot-review",
+    "pr_number": 9,
+    "base": "5f3765a9ef25d9c5a57699418bed105d9ac54691",
+    "head": "f98281938e63acd1d2df9b89d6af98dcf58c9fa8"
+  },
+  "agent": "boop",
+  "findings": [
+    {
+      "file": "internal/github/github.go",
+      "start_line": 112,
+      "end_line": 114,
+      "message": "Returning `false, nil` when no Copilot review is found can mask the distinction between \"no review found\" and \"review found but zero\". Consider returning a specific error or a more explicit indication to differentiate these cases.",
+      "producer": "boop"
+    }
+  ],
+  "usage": {
+    "time_in_ms": 31160,
+    "prompt_tokens": 111753,
+    "completion_tokens": 2431,
+    "total_tokens": 114184,
+    "cached_tokens": 0,
+    "cost_usd": 0.01715247
+  }
+}

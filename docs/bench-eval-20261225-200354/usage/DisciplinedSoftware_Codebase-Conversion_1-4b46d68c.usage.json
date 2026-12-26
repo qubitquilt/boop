@@ -1,0 +1,16 @@
+{
+  "pr_key": "DisciplinedSoftware_Codebase-Conversion_1-4b46d68c",
+  "model": "qwen/qwen3-coder-30b-a3b-instruct",
+  "model_calls": 44,
+  "prompt_tokens": 674234,
+  "completion_tokens": 3162,
+  "total_tokens": 677396,
+  "cached_tokens": 0,
+  "cost_usd": 0.10265739600000001,
+  "time_in_ms": 65478,
+  "rows": {
+    "lens": 3,
+    "decision": 2,
+    "stage": 3
+  }
+}

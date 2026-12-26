@@ -1,0 +1,54 @@
+{
+  "pr": {
+    "repo": "https://github.com/brianc/node-postgres",
+    "pr_number": 3650,
+    "base": "c6028a875f953eff9e8e403622b0aac127d1b4a6",
+    "head": "b922f0ddfa3914cc7b05387cd12fc606bc658dc4"
+  },
+  "agent": "boop",
+  "findings": [
+    {
+      "file": "packages/pg/lib/client.js",
+      "start_line": 9,
+      "end_line": 9,
+      "message": "The callback reassignment happens after `enqueue()` which can create a race condition. If another query triggers `_pulseQueryQueue()` before the callback assignment completes, the query might execute with the old (untraced) callback. Reorder these operations to assign the callback before calling `enqueue()`.",
+      "producer": "boop"
+    },
+    {
+      "file": "packages/pg/lib/client.js",
+      "start_line": 9,
+      "end_line": 9,
+      "message": "The cyclomatic complexity has increased due to the conditional logic for tracing. The method now has two distinct code paths depending on whether tracing is enabled, which makes the control flow harder to follow.",
+      "producer": "boop"
+    },
+    {
+      "file": "packages/pg/lib/client.js",
+      "start_line": 9,
+      "end_line": 9,
+      "message": "The cognitive complexity has increased due to the nested conditional logic and the introduction of the `enqueue()` function. Understanding the execution path now requires tracking multiple conditional branches and callback assignments.",
+      "producer": "boop"
+    },
+    {
+      "file": "packages/pg/lib/client.js",
+      "start_line": 9,
+      "end_line": 9,
+      "message": "The method size has increased due to the addition of tracing logic. The method now performs conditional checking and callback wrapping that wasn't present before, making it harder to grasp the overall responsibility.",
+      "producer": "boop"
+    },
+    {
+      "file": "packages/pg/lib/client.js",
+      "start_line": 9,
+      "end_line": 9,
+      "message": "The method now includes additional logic for query queuing and tracing handling. The introduction of explicit enqueued logic via the `enqueue()` function and the injection of tracing callbacks adds significant lines of code, increasing the overall complexity.",
+      "producer": "boop"
+    }
+  ],
+  "usage": {
+    "time_in_ms": 508130,
+    "prompt_tokens": 1649407,
+    "completion_tokens": 11276,
+    "total_tokens": 1660683,
+    "cached_tokens": 0,
+    "cost_usd": 0.25255761
+  }
+}

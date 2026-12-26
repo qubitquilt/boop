@@ -1,0 +1,28 @@
+{
+  "pr": {
+    "repo": "https://github.com/renedierking/LANdalf",
+    "pr_number": 88,
+    "base": "cc81fa3dc87a8a50654c1279b3bdb2761e94f832",
+    "head": "bc1698f4dbc3a99dee0a6dcf7629813f2027682a"
+  },
+  "agent": "boop",
+  "findings": [
+    {
+      "file": "src/API/Services/DeviceMonitoringService.cs",
+      "start_line": 173,
+      "end_line": 173,
+      "message": "If this call is canceled, its `OperationCanceledException` reaches the broad catch and becomes `false`. That can make cancellation look like a failed ping, so rethrow cancellation before handling other ping errors.",
+      "producer": "boop"
+    },
+    {
+      "file": "src/API/Dockerfile",
+      "start_line": 33,
+      "end_line": 33,
+      "message": "Installing the `ping` executable does not grant the .NET process permission to open ICMP sockets, and `SendPingAsync` does not invoke that executable. If the runtime does not allow ICMP sockets, ping failures can still mark reachable devices offline. Make sure the container runtime grants the required access.",
+      "producer": "boop"
+    }
+  ],
+  "usage": {
+    "time_in_ms": 202863
+  }
+}

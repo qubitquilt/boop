@@ -1,0 +1,18 @@
+{
+  "pr": {
+    "repo": "https://github.com/gagneurlab/PROTRIDER",
+    "pr_number": 10,
+    "base": "22740c695315543a1064915930f806abf5b058ce",
+    "head": "b462b109b630dd1e1a9a78088b18429d2baaae9b"
+  },
+  "agent": "boop",
+  "findings": [],
+  "usage": {
+    "time_in_ms": 98855,
+    "prompt_tokens": 815649,
+    "completion_tokens": 12270,
+    "total_tokens": 827919,
+    "cached_tokens": 0,
+    "cost_usd": 0.125336862
+  }
+}

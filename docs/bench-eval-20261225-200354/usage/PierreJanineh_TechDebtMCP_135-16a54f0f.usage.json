@@ -1,0 +1,16 @@
+{
+  "pr_key": "PierreJanineh_TechDebtMCP_135-16a54f0f",
+  "model": "qwen/qwen3-coder-30b-a3b-instruct",
+  "model_calls": 12,
+  "prompt_tokens": 106646,
+  "completion_tokens": 3633,
+  "total_tokens": 110279,
+  "cached_tokens": 0,
+  "cost_usd": 0.017552328000000002,
+  "time_in_ms": 41008,
+  "rows": {
+    "lens": 2,
+    "decision": 2,
+    "stage": 3
+  }
+}

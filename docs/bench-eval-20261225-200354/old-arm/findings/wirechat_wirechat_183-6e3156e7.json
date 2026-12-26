@@ -1,0 +1,35 @@
+{
+  "pr": {
+    "repo": "https://github.com/wirechat/wirechat",
+    "pr_number": 183,
+    "base": "7f645146da1285f3817a9dfcb04be0a53ee50ecd",
+    "head": "6e3156e78da9b47cb4c6d596883b3ef0730b8cf8"
+  },
+  "agent": "boop",
+  "findings": [
+    {
+      "file": "src/Livewire/Chat/Chat.php",
+      "start_line": 655,
+      "end_line": 655,
+      "message": "When a realtime message arrives after a jump to an older window, this advances the cursor to that message despite the gap. Paging newer then skips the intervening messages. Keep the cursor tied to the contiguous loaded window, or load the gap.",
+      "producer": "boop"
+    },
+    {
+      "file": "src/Livewire/Chat/Chat.php",
+      "start_line": 677,
+      "end_line": 677,
+      "message": "If the last message in the loaded window is deleted while other conversation messages remain, this disables both paging directions. Reload a window or preserve a paging path so those remaining messages are still reachable.",
+      "producer": "boop"
+    },
+    {
+      "file": "src/Livewire/Chat/Chat.php",
+      "start_line": 63,
+      "end_line": 63,
+      "message": "Livewire clients can update public properties, and paging and jump queries use this value directly in their limits. A client can raise it to request an enormous result set with eager-loaded relations. Lock this value or enforce a server-side maximum.",
+      "producer": "boop"
+    }
+  ],
+  "usage": {
+    "time_in_ms": 245796
+  }
+}

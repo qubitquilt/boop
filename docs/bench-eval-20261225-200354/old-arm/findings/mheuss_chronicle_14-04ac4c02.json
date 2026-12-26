@@ -1,0 +1,28 @@
+{
+  "pr": {
+    "repo": "https://github.com/mheuss/chronicle",
+    "pr_number": 14,
+    "base": "17e33ca1ebf643d47201a8f94b8ab3e88848cf23",
+    "head": "04ac4c02d48083676c14dd3fa70d26ca102bd50e"
+  },
+  "agent": "boop",
+  "findings": [
+    {
+      "file": "chronicle-daemon/crates/storage/src/media.rs",
+      "start_line": 64,
+      "end_line": 64,
+      "message": "An existing destination symlink can point outside the storage root: canonicalizing the full path fails, but this parent check accepts it. `write_file` can then follow the link and truncate or chmod the external target. Reject existing symlink targets or open without following links.",
+      "producer": "boop"
+    },
+    {
+      "file": "chronicle-daemon/crates/storage/src/retention.rs",
+      "start_line": 98,
+      "end_line": 98,
+      "message": "If the process stops after removing the file but before committing the row deletion, the database keeps a record for missing media. The startup sweep only removes untracked files, so please add missing-file reconciliation or another recovery path.",
+      "producer": "boop"
+    }
+  ],
+  "usage": {
+    "time_in_ms": 191676
+  }
+}

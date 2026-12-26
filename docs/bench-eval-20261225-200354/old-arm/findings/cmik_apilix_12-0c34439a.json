@@ -1,0 +1,42 @@
+{
+  "pr": {
+    "repo": "https://github.com/cmik/apilix",
+    "pr_number": 12,
+    "base": "4fe23e22e3937c38cb859a3b9c00b193bb309aa1",
+    "head": "0c34439aeebedc646d76d90db6b79a5c54b4cb8f"
+  },
+  "agent": "boop",
+  "findings": [
+    {
+      "file": "client/src/utils/storageDriver.ts",
+      "start_line": 190,
+      "end_line": 190,
+      "message": "These provider configs can contain tokens and cloud keys, but this writes them unchanged to localStorage. The disk write also stores them in plaintext. Encrypt secrets before either write, and do not mirror plaintext credentials into renderer storage.",
+      "producer": "boop"
+    },
+    {
+      "file": "client/src/utils/syncEngine.ts",
+      "start_line": 49,
+      "end_line": 49,
+      "message": "The UI creates each `SyncConfig` without `lastSynced`, and `writeSyncConfig` stores only the provider and config. This stays null, so the newer-remote conflict path never fires. Persist and pass a sync baseline.",
+      "producer": "boop"
+    },
+    {
+      "file": "client/src/utils/sync/s3Adapter.ts",
+      "start_line": 28,
+      "end_line": 28,
+      "message": "The preload API does not expose `getPresignedUrl`, and there is no matching IPC handler. This guard therefore throws for every S3 operation in Electron. Add the bridge before enabling this adapter.",
+      "producer": "boop"
+    },
+    {
+      "file": "client/src/components/WorkspaceManagerModal.tsx",
+      "start_line": 288,
+      "end_line": 288,
+      "message": "A recent edit can still be inside the 300 ms save debounce when Push runs. This reads and uploads the previous disk copy.",
+      "producer": "boop"
+    }
+  ],
+  "usage": {
+    "time_in_ms": 211508
+  }
+}

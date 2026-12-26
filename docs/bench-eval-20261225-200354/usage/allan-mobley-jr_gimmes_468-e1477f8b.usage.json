@@ -1,0 +1,16 @@
+{
+  "pr_key": "allan-mobley-jr_gimmes_468-e1477f8b",
+  "model": "qwen/qwen3-coder-30b-a3b-instruct",
+  "model_calls": 15,
+  "prompt_tokens": 129501,
+  "completion_tokens": 3356,
+  "total_tokens": 132857,
+  "cached_tokens": 0,
+  "cost_usd": 0.019874838,
+  "time_in_ms": 399068,
+  "rows": {
+    "lens": 1,
+    "decision": 4,
+    "stage": 3
+  }
+}

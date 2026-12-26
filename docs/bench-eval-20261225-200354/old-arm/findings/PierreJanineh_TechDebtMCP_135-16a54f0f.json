@@ -1,0 +1,42 @@
+{
+  "pr": {
+    "repo": "https://github.com/PierreJanineh/TechDebtMCP",
+    "pr_number": 135,
+    "base": "ea0385c7349bbaee04456c57bf0ec3f217d63532",
+    "head": "16a54f0f85a9091f220418850eac6b4122782be5"
+  },
+  "agent": "boop",
+  "findings": [
+    {
+      "file": "src/core/customRulesEngine.ts",
+      "start_line": 153,
+      "end_line": 153,
+      "message": "A 500,000-character line can still make a valid pattern such as a nested quantifier take impractically long to match. The synchronous regex call can block the server, so the input cap alone does not bound execution time.",
+      "producer": "boop"
+    },
+    {
+      "file": "src/server/handlers.ts",
+      "start_line": 448,
+      "end_line": 448,
+      "message": "A named pipe can report a size of zero, pass this check, and then block indefinitely or stream unbounded data when read. Please reject non-regular files before reading.",
+      "producer": "boop"
+    },
+    {
+      "file": "src/core/customRulesEngine.ts",
+      "start_line": 32,
+      "end_line": 32,
+      "message": "JavaScript's `$` can match before a final newline, so a flag string with a trailing newline passes validation. Please use an end-of-input check that rejects it.",
+      "producer": "boop"
+    },
+    {
+      "file": "src/server/tools.ts",
+      "start_line": 107,
+      "end_line": 107,
+      "message": "Clients can see the limit in the description but cannot check it from the schema. Could you add a machine-readable `maxLength` constraint here and to the other limited string inputs?",
+      "producer": "boop"
+    }
+  ],
+  "usage": {
+    "time_in_ms": 174661
+  }
+}

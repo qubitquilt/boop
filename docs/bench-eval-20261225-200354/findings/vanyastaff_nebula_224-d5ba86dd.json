@@ -1,0 +1,18 @@
+{
+  "pr": {
+    "repo": "https://github.com/vanyastaff/nebula",
+    "pr_number": 224,
+    "base": "c4879eb1c460e45c11ce28e3e8a305194023b64e",
+    "head": "d5ba86dd1014b79e263d93a1e324eeec0d0b306c"
+  },
+  "agent": "boop",
+  "findings": [],
+  "usage": {
+    "time_in_ms": 460211,
+    "prompt_tokens": 1217127,
+    "completion_tokens": 6842,
+    "total_tokens": 1223969,
+    "cached_tokens": 0,
+    "cost_usd": 0.183698586
+  }
+}

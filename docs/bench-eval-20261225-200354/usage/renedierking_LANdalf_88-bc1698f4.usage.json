@@ -1,0 +1,16 @@
+{
+  "pr_key": "renedierking_LANdalf_88-bc1698f4",
+  "model": "qwen/qwen3-coder-30b-a3b-instruct",
+  "model_calls": 107,
+  "prompt_tokens": 871447,
+  "completion_tokens": 11284,
+  "total_tokens": 882731,
+  "cached_tokens": 0,
+  "cost_usd": 0.131793378,
+  "time_in_ms": 78175,
+  "rows": {
+    "lens": 10,
+    "decision": 6,
+    "stage": 3
+  }
+}
