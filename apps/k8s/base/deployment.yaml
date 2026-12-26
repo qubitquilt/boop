@@ -268,6 +268,8 @@ spec:
             # boop-secrets / boop-db-url key — no new secret is needed.
             # BOOP_ORCHESTRATOR_DBOS is enabled ("1") for the cutover;
             # rollback is flipping it back to "0" and letting ArgoCD sync.
+            # Only the literal "1" enables it; any other value silently
+            # selects the legacy direct-Job path.
             # BOOP_DBOS_APPLICATION_VERSION is pinned for the whole
             # phase and must stay identical across all replicas;
             # bumping it strands workflows parked under the old value.
