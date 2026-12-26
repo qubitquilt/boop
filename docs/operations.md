@@ -362,7 +362,7 @@ the natural fallback if the denylist posture proves insufficient.
 
 **Related tickets.** BOOP-163, BOOP-158, BOOP-159, BOOP-67.
 
-### Comment-trigger ack reaction (#1139)
+### Comment-trigger ack reaction (BOOP-170)
 
 **Permission prerequisite.** The platform App must carry `Reactions:
 read & write` ([deployment.md](./deployment.md#github-app-setup) —

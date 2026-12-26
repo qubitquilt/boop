@@ -1071,9 +1071,17 @@ on a PR. The receiver:
 3. Verifies the comment actually requests a review (regex match).
 4. Fetches the PR to learn the current head SHA + base ref.
 5. Dedupes by Job name.
-6. Reacts to the comment with 👀 (only after dedup says we will run).
-7. Posts the status comment with the trigger attribution.
-8. Submits the Job.
+6. Submits the Job. A failed submit (including a queued or deduped
+   delivery) returns without reacting.
+7. Reacts to the comment with 👀 — only after Job creation
+   succeeds, so the ack never precedes a started review.
+   Best-effort: a failed reaction logs `add reaction` at WARN and
+   the run proceeds (see
+   [operations.md](./operations.md#comment-trigger-ack-reaction-boop-170)).
+8. The runner posts the status comment on its first status update,
+   with the trigger attribution the receiver forwards
+   (`BOOP_SENDER_LOGIN`); the receiver posts no status comment
+   itself.
 
 Bare mentions and references to "review" (e.g. "the prior review was
 great") do **not** trigger.

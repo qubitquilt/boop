@@ -670,7 +670,7 @@ There is one platform App; each tenant installs it on its org
   - `Issues`: read & write (the status thread is an issue comment).
   - `Reactions`: read & write (the 👀 ack on a comment-triggered
     review — #1139; see
-    [operations.md](./operations.md#comment-trigger-ack-reaction-1139)).
+    [operations.md](./operations.md#comment-trigger-ack-reaction-boop-170)).
   - `Contents`: read & write (BOOP-163: clone + the auto-fix fix
     commit's push; read-only before that wave). Write expands what a
     prompt injection can do from read-the-repo to push-to-the-branch;

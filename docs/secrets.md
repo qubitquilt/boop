@@ -327,12 +327,9 @@ accepts today):
 The two Job profiles narrow **below** this ceiling: `review` gets
 `contents: read` plus the read/write pair above; `review-autofix`
 gets the same with `contents: write`. Neither can exceed what the
-App holds. `Reactions` is in neither profile: the receiver posts the
-ack with its full-scope installation token, never a runner Job, so
-enabling it widens only the receiver's ceiling. Until every
-installation re-accepts it, comment-triggered runs log the
-`add reaction` WARN and proceed — see
-[operations.md](./operations.md#comment-trigger-ack-reaction-1139).
+App holds. `Reactions` is in neither profile — the ack is
+receiver-side only; see
+[operations.md](./operations.md#comment-trigger-ack-reaction-boop-170).
 
 **Adding a permission to the App is a fleet-wide change.** There is
 no per-tenant App and no second App to widen for one tenant: any new
