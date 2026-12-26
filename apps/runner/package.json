@@ -17,8 +17,8 @@
     "replay:verify": "bun scripts/replay-verify.ts",
     "typecheck": "bun x tsc --noEmit && bun scripts/typecheck-local-cli.ts && bun scripts/typecheck-scripts.ts",
     "build": "bun x tsc",
-    "test": "node --test --experimental-strip-types --no-warnings src/*.test.ts src/lib/*.test.ts src/lib/**/*.test.ts src/local-cli/*.test.ts scripts/*.test.ts",
-    "test:coverage": "node --test --experimental-strip-types --no-warnings --experimental-test-coverage --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info src/*.test.ts src/lib/*.test.ts src/lib/**/*.test.ts src/local-cli/*.test.ts scripts/*.test.ts",
+    "test": "node --test --experimental-strip-types --no-warnings --import ./scripts/test-env-scrub.mjs src/*.test.ts src/lib/*.test.ts src/lib/**/*.test.ts src/local-cli/*.test.ts scripts/*.test.ts",
+    "test:coverage": "node --test --experimental-strip-types --no-warnings --experimental-test-coverage --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info --import ./scripts/test-env-scrub.mjs src/*.test.ts src/lib/*.test.ts src/lib/**/*.test.ts src/local-cli/*.test.ts scripts/*.test.ts",
     "test:node": "npm test",
     "smoke:tui": "bun scripts/tui-smoke.ts"
   },
