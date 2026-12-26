@@ -1,0 +1,16 @@
+{
+  "pr_key": "brianc_node-postgres_3650-b922f0dd",
+  "model": "qwen/qwen3-coder-30b-a3b-instruct",
+  "model_calls": 104,
+  "prompt_tokens": 1649407,
+  "completion_tokens": 11276,
+  "total_tokens": 1660683,
+  "cached_tokens": 0,
+  "cost_usd": 0.25255761,
+  "time_in_ms": 508130,
+  "rows": {
+    "lens": 10,
+    "decision": 3,
+    "stage": 3
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "pr_key": "Marvell-Consulting_statswales-frontend_626-30ba27a5",
+  "model": "qwen/qwen3-coder-30b-a3b-instruct",
+  "model_calls": 123,
+  "prompt_tokens": 1970971,
+  "completion_tokens": 9072,
+  "total_tokens": 1980043,
+  "cached_tokens": 0,
+  "cost_usd": 0.29820489000000006,
+  "time_in_ms": 533630,
+  "rows": {
+    "lens": 10,
+    "decision": 3,
+    "stage": 3
+  }
+}

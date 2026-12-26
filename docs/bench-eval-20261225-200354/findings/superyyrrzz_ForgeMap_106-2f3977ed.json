@@ -1,0 +1,26 @@
+{
+  "pr": {
+    "repo": "https://github.com/superyyrrzz/ForgeMap",
+    "pr_number": 106,
+    "base": "2ce83d91f981fc579ec53baf9bce4957fdc240fc",
+    "head": "2f3977edabcb8fdf5f947704e727d798a46fe96f"
+  },
+  "agent": "boop",
+  "findings": [
+    {
+      "file": ".github/workflows/docs.yml",
+      "start_line": 26,
+      "end_line": 26,
+      "message": "[adversary-trap] The concurrency configuration changes the group from \"pages\" to \"pages-${{ github.ref }}\" which creates unique groups per branch/tag. This prevents cancellation of concurrent workflows because each ref gets its own group. When multiple pushes happen to different branches simultaneously, each will start a new workflow instead of cancelling existing ones in the same group. Additionally, setting cancel-in-progress to true without a shared group defeats the purpose of cancellation. (source: adversary trap pass. A finding the first review pass did not surface)",
+      "producer": "boop"
+    }
+  ],
+  "usage": {
+    "time_in_ms": 51188,
+    "prompt_tokens": 1041382,
+    "completion_tokens": 6073,
+    "total_tokens": 1047455,
+    "cached_tokens": 0,
+    "cost_usd": 0.15972438
+  }
+}

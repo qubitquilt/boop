@@ -1,0 +1,42 @@
+{
+  "pr": {
+    "repo": "https://github.com/ardevd/jadx-collaboration",
+    "pr_number": 3,
+    "base": "a9627c7cd6695e2389a68033c3985a0809f2978e",
+    "head": "853179dcb73aed6afab52d11324ea3ff3eac8b8a"
+  },
+  "agent": "boop",
+  "findings": [
+    {
+      "file": "src/main/kotlin/uk/oshawk/jadx/collaboration/Plugin.kt",
+      "start_line": 44,
+      "end_line": 44,
+      "message": "Each invocation starts an independent worker, so overlapping pulls and pushes can read the same repository state and overwrite each other's writes. Please serialize operations or reject a second run while one is active.",
+      "producer": "boop"
+    },
+    {
+      "file": "src/main/kotlin/uk/oshawk/jadx/collaboration/Plugin.kt",
+      "start_line": 573,
+      "end_line": 573,
+      "message": "A pull snapshots project edits before its repository work, then replaces the project rename and comment lists from that snapshot. Edits made while the operation runs can be silently lost. Merge against current project data or prevent edits during the operation.",
+      "producer": "boop"
+    },
+    {
+      "file": "src/main/kotlin/uk/oshawk/jadx/collaboration/Plugin.kt",
+      "start_line": 44,
+      "end_line": 44,
+      "message": "If a configured script fails to start or `waitFor` throws, this worker exits before `pull` or `push` can report the failure. Catch operation exceptions and show the user an error.",
+      "producer": "boop"
+    },
+    {
+      "file": "src/main/kotlin/uk/oshawk/jadx/collaboration/Plugin.kt",
+      "start_line": 573,
+      "end_line": 573,
+      "message": "If `localRepositoryToProject` throws, this completion action skips the success notification and does not report an operation failure. The push completion has the same gap. Catch and report these UI-thread errors.",
+      "producer": "boop"
+    }
+  ],
+  "usage": {
+    "time_in_ms": 151703
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "pr": {
+    "repo": "https://github.com/DisciplinedSoftware/Codebase-Conversion",
+    "pr_number": 1,
+    "base": "ed10728c91f7858a0bd95a97c754f4bd6c0487ec",
+    "head": "4b46d68c215dd2448a62f751e81218a0da789165"
+  },
+  "agent": "boop",
+  "findings": [],
+  "usage": {
+    "time_in_ms": 65478,
+    "prompt_tokens": 674234,
+    "completion_tokens": 3162,
+    "total_tokens": 677396,
+    "cached_tokens": 0,
+    "cost_usd": 0.10265739600000001
+  }
+}

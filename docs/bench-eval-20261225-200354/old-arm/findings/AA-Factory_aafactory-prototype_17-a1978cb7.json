@@ -1,0 +1,35 @@
+{
+  "pr": {
+    "repo": "https://github.com/AA-Factory/aafactory-prototype",
+    "pr_number": 17,
+    "base": "e7f558c7360abac335af2df22f4ed376992b30ab",
+    "head": "a1978cb75950a879df8805e4a5f373eb6678f6f9"
+  },
+  "agent": "boop",
+  "findings": [
+    {
+      "file": "aafactory/src/tests/test_chat/test_mock_chat.py",
+      "start_line": 35,
+      "end_line": 35,
+      "message": "This calls the mocked dependency directly, so the test never exercises the chat handler and still passes if that handler is broken. Call the handler under test and assert its result.",
+      "producer": "boop"
+    },
+    {
+      "file": "aafactory/src/tests/test_chat/test_mock_chat.py",
+      "start_line": 5,
+      "end_line": 5,
+      "message": "A standard development install cannot run this async test. It also cannot provide its `mocker` fixture; add the required plugins or use the existing test setup.",
+      "producer": "boop"
+    },
+    {
+      "file": "aafactory/src/tests/test_chat/test_mock_chat.py",
+      "start_line": 33,
+      "end_line": 33,
+      "message": "This imported reference bypasses the module attribute patched above, so the call reaches the real TinyDB-backed loader. Use the patched function through `chat_interface` or patch this imported reference.",
+      "producer": "boop"
+    }
+  ],
+  "usage": {
+    "time_in_ms": 131473
+  }
+}
