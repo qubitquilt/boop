@@ -362,6 +362,46 @@ the natural fallback if the denylist posture proves insufficient.
 
 **Related tickets.** BOOP-163, BOOP-158, BOOP-159, BOOP-67.
 
+### Comment-trigger ack reaction (BOOP-170)
+
+**Permission prerequisite.** The platform App must carry `Reactions:
+read & write` ([deployment.md](./deployment.md#github-app-setup) —
+console: Permissions → Reactions). One App serves every tenant, so
+granting it means editing the one platform App, and every
+installation re-accepts the new permission before tokens minted
+afterwards can use it — the same fleet-wide cost as any ceiling
+change in
+[secrets.md](./secrets.md#the-platform-apps-permission-ceiling-boop-564).
+The repository holds no App manifest: the permission set is
+console-only, and these docs are its record.
+
+**Ack behavior.** After a comment-triggered review's Job is created,
+the receiver posts a 👀 reaction on the trigger comment
+(`AddCommentReaction`, handler.go:1862) and logs `add reaction` at
+WARN if the call fails. The attempt is best-effort by design: no
+retry, and a failed ack never blocks or fails the review — the
+runner is already in flight. The reaction is posted only after Job
+creation succeeds, so it never acks a review that did not start. The
+👀 is the trigger author's immediate confirmation that the request
+landed; the review summary follows when the runner finishes.
+
+**BOOP-564 interaction.** Enabling the permission widens the
+installation permission ceiling — the receiver's full-scope
+installation token, which is what `AddCommentReaction` rides. It
+does not widen runner Jobs: per-Job tokens are minted narrowed to
+the profile's `token_permissions` (`review` / `review-autofix`),
+neither profile carries a reactions grant, and the runner never
+posts reactions. The widening is receiver-only.
+
+**Symptoms when withheld.** Every comment-triggered run logs
+`WARN add reaction ... 403 Resource not accessible by integration`,
+and the trigger author sees no 👀 until the review summary posts.
+Grant `Reactions: read & write` on the App, re-open each
+installation to accept it, then re-trigger on a scratch PR: the 👀
+lands and the WARN stops.
+
+**Related tickets.** #1139 (BOOP-170), BOOP-564 (per-Job narrowing).
+
 ### Receiver cannot find tenant PVC + Lease (BOOP-16)
 
 **Background.** The receiver's `resolveTenantPVCLease`
