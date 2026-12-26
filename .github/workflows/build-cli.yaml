@@ -8,7 +8,7 @@ name: build-cli
 on:
   push:
     branches: [main]
-    tags: ['cli-v*']
+    tags: ['v*']
     paths:
       # The CLI is a self-contained Go module: its own go.mod/go.sum,
       # and a Dockerfile whose build context is apps/cli. It reads the
@@ -29,7 +29,7 @@ on:
       - 'apps/api/**'
       - '.github/workflows/build-cli.yaml'
   # Manual dispatch: release.yaml dispatches this workflow at a
-  # cli-v* tag (token-pushed tags trigger no workflow), and a
+  # v* tag (token-pushed tags trigger no workflow), and a
   # human can dispatch it to rebuild a ref. The stamp keys on ref
   # type/name, so a dispatch at a tag publishes X.Y.Z/vX.Y.Z/stable;
   # a dispatch elsewhere publishes dev tags only, never :stable.
@@ -99,6 +99,14 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The release-binary cross-compile below runs `go build` in
+      # this job, and the boop-runner-set pods ship no Go toolchain
+      # (setup-go in the test job does not carry over). Same pinned
+      # action and version as the test job.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26'
+          cache-dependency-path: apps/cli/go.sum
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
@@ -119,10 +127,9 @@ jobs:
           IMAGE: ${{ env.IMAGE }}
         run: |
           set -euo pipefail
-          PREFIX="cli-v"
           SHORT_SHA="$(printf %s "$GITHUB_SHA" | cut -c1-7)"
-          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "${GITHUB_REF_NAME#"$PREFIX"}" != "$GITHUB_REF_NAME" ]; then
-            VERSION="${GITHUB_REF_NAME#"$PREFIX"}"
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
             echo "VERSION=${VERSION}" >> "$GITHUB_OUTPUT"
             echo "COMMIT=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
             {
@@ -170,3 +177,23 @@ jobs:
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
           build-args: VERSION=${{ steps.stamp.outputs.VERSION }}
+      # Release binaries for the unified GitHub release: both
+      # arches cross-compiled (the test job already proves the
+      # amd64 compile) and uploaded as one artifact the release
+      # workflow attaches to the single release. Tag-gated so
+      # branch and PR builds never upload release assets.
+      - name: Build CLI release binaries
+        if: github.ref_type == 'tag'
+        run: |
+          set -euo pipefail
+          mkdir -p boop-bin
+          cd apps/cli
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o "${GITHUB_WORKSPACE}/boop-bin/boop-linux-amd64" ./cmd/boop
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o "${GITHUB_WORKSPACE}/boop-bin/boop-linux-arm64" ./cmd/boop
+      - name: Upload CLI release binaries
+        if: github.ref_type == 'tag'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: boop-cli-binaries
+          path: boop-bin/*
+          if-no-files-found: error

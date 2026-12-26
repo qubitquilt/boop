@@ -9,8 +9,8 @@
 # with an unknown surface key, which must fail closed (rc 1).
 #
 # A revert to positional emit_outputs arguments, a dropped
-# fail-closed branch, or a surface-prefix remap fails here instead
-# of silently pinning the wrong surface version.
+# fail-closed branch, or a workflow_run path that moves pins
+# fails here instead of silently pinning a half-released fleet.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -117,20 +117,21 @@ EVENT_NAME=workflow_run UPSTREAM_NAME=build-receiver \
 UPSTREAM_CONCLUSION=success UPSTREAM_EVENT=push HEAD_REF=main HEAD_BRANCH=main
 assert_outputs "branch build" false noop "" "" "" "" ""
 
-# 7. workflow_run success on a release tag in HEAD_REF: that one
-# surface only, under its named key.
-run_gate "release tag head_ref" \
+# 7. workflow_run success on the unified release tag: no-op.
+# Pins move only on the explicit dispatch release.yaml sends
+# after the build wave, never per-build completion.
+run_gate "unified release tag" \
 EVENT_NAME=workflow_run UPSTREAM_NAME=build-receiver \
-UPSTREAM_CONCLUSION=success UPSTREAM_EVENT=push HEAD_REF=receiver-v1.2.3
-assert_outputs "release tag head_ref" true release 1.2.3 "" "" "" ""
+UPSTREAM_CONCLUSION=success UPSTREAM_EVENT=push HEAD_REF=v1.2.3
+assert_outputs "unified release tag" false noop "" "" "" "" ""
 
-# 8. Release tag carried by HEAD_BRANCH (HEAD_REF empty), web-admin
-# prefix mapping: web_admin slot only.
-run_gate "release tag head_branch web-admin" \
+# 8. Same shape carried by HEAD_BRANCH with HEAD_REF empty, from a
+# web build: still no-op (no per-surface release path remains).
+run_gate "unified release tag head_branch" \
 EVENT_NAME=workflow_run UPSTREAM_NAME=build-web-admin \
 UPSTREAM_CONCLUSION=success UPSTREAM_EVENT=push \
-HEAD_REF= HEAD_BRANCH=web-admin-v0.3.0
-assert_outputs "release tag head_branch web-admin" true release "" "" 0.3.0 "" ""
+HEAD_REF= HEAD_BRANCH=v0.3.0
+assert_outputs "unified release tag head_branch" false noop "" "" "" "" ""
 
 # Unknown surface key fails closed: emit_outputs extracted alone must
 # return 1 and name the bad key, never land it in a neighbor's slot.

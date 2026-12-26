@@ -527,9 +527,8 @@ kubectl -n dev-tools create configmap boop-runner-config \
 
 ## Image publishing (CI)
 
-The CI workflows run on push to `main`, on per-surface release tags
-(`receiver-v*`, `runner-v*`, `cli-v*`, `web-admin-v*`,
-`web-tenant-v*`, `web-site-v*`), and on `pull_request`. One workflow
+The CI workflows run on push to `main`, on the unified release tag
+(`v*`), and on `pull_request`. One workflow
 per image plus guards:
 
 - `build-receiver.yaml`
@@ -644,18 +643,15 @@ files out of the scan entirely. If a surface's coverage reads 0%
 after this lands, check the scanner log's coverage-import lines
 first — a renamed or missing report shows up there.
 
-To release one image, tag its surface and push only that tag:
-
-```
-git tag receiver-v0.2.0
-git push origin receiver-v0.2.0
-```
-
-Only the receiver workflow runs. It pushes `0.2.0`, `v0.2.0`, and
-`stable` for `boop-receiver`, and the digest sync then pins the
-overlay to those bytes. A push to `main` publishes `main` and
-`main-<shortsha>` tags and deploys nothing; the overlay pins digests
-written by release syncs, never a moving tag.
+To cut a release, dispatch the `Release` workflow with the bare
+version (see [Cut a release](#cut-a-release)). Pushing the unified
+tag by hand is the manual image-only equivalent, not a release:
+every build workflow fires and moves `:stable`, but no GitHub
+release, notes, or CLI binaries are created, and the version is
+burned (the release workflow refuses an existing tag). A push to
+`main` publishes `main` and `main-<shortsha>` tags and deploys
+nothing; the overlay pins digests written by release syncs, never
+a moving tag.
 
 ## Model invocation
 
@@ -850,23 +846,32 @@ the cluster does not match the GitHub App config. Compare
 
 ## Cut a release
 
-Releases are cut by the `release` workflow (weekly schedule, or manual
-dispatch with `surface` / `bump` / `force` inputs), not by pushing tags
-by hand. To preview what a run would cut, run the planner read-only —
-it prints one tab-separated line per surface (action, new version,
-tag, previous tag, reason) and creates nothing:
+Releases are unified: one product version, one `vX.Y.Z` tag, one
+build wave, one GitHub release — modeled on OpenChamber's release
+workflow. Two steps, both human choices:
 
-```sh
-bash .github/scripts/release-plan.sh
-SURFACES=receiver BUMP=patch bash .github/scripts/release-plan.sh
-```
+1. Merge `changelog/<version>.md` to `main` (frontmatter `version`
+   plus a two-to-six-word `title`, then `### New` /
+   `### Improvements` / `### Fixes` / `### Misc` groups; format in
+   [changelog/README.md](../changelog/README.md)). The release
+   workflow renders it and fails closed without it, so preview it
+   with:
 
-The workflow has not fired yet; its first fire is an attended pilot.
-Never reuse a burned tag: a surface whose build failed after its tag
-was pushed recovers with the next patch cut (or a forced run with an
-explicit bump). Full semantics — changed-only planning, auto bump
-rules, burned-tag recovery, and rollback verification — live in
-[deployment.md](./deployment.md#release-workflow-cutting-the-tags).
+   ```sh
+   bash .github/scripts/release-notes.sh <version> /tmp/release-notes.md
+   ```
+
+2. Dispatch the `Release` workflow (`release.yaml`) from `main`
+   with the bare `version`. `dry_run: true` validates the version,
+   changelog, and tag availability without changing anything.
+
+The workflow pushes the tag, creates the draft release, builds all
+six surfaces at the one version, attaches the CLI binaries,
+dispatches one digest sync, and publishes — only when every build
+is green. A failed wave leaves the draft unpublished and the tag
+burned; finish by hand or fix forward with a new version. Full
+semantics live in
+[deployment.md](./deployment.md#release-workflow-cutting-the-tag).
 
 ## Common dev tasks
 

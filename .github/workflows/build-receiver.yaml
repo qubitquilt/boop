@@ -3,7 +3,7 @@ name: build-receiver
 on:
   push:
     branches: [main]
-    tags: ['receiver-v*']
+    tags: ['v*']
     paths:
       - 'apps/receiver/**'
       - '.github/workflows/build-receiver.yaml'
@@ -17,7 +17,7 @@ on:
       - 'apps/receiver/**'
       - '.github/workflows/build-receiver.yaml'
   # Manual dispatch: release.yaml dispatches this workflow at a
-  # receiver-v* tag (token-pushed tags trigger no workflow), and a
+  # v* tag (token-pushed tags trigger no workflow), and a
   # human can dispatch it to rebuild a ref. The stamp keys on ref
   # type/name, so a dispatch at a tag publishes X.Y.Z/vX.Y.Z/stable;
   # a dispatch elsewhere publishes dev tags only, never :stable.
@@ -187,10 +187,9 @@ jobs:
           IMAGE: ${{ env.IMAGE }}
         run: |
           set -euo pipefail
-          PREFIX="receiver-v"
           SHORT_SHA="$(printf %s "$GITHUB_SHA" | cut -c1-7)"
-          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "${GITHUB_REF_NAME#"$PREFIX"}" != "$GITHUB_REF_NAME" ]; then
-            VERSION="${GITHUB_REF_NAME#"$PREFIX"}"
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
             echo "VERSION=${VERSION}" >> "$GITHUB_OUTPUT"
             echo "COMMIT=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
             {
