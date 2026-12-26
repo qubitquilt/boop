@@ -96,7 +96,7 @@ jobs:
           IN_SURFACE: ${{ inputs.surface }}
           IN_BUMP: ${{ inputs.bump }}
           IN_FORCE: ${{ inputs.force }}
-          HEAD_SHA: ${{ github.sha }}
+          RELEASE_HEAD_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           # Surface roster from release-surfaces.sh, the single
@@ -145,7 +145,7 @@ jobs:
       - name: Push release tags
         if: steps.plan.outputs.has_cut == 'true'
         env:
-          HEAD_SHA: ${{ github.sha }}
+          RELEASE_HEAD_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
@@ -161,7 +161,7 @@ jobs:
           done < plan.tsv
           while IFS=$'\t' read -r surface action new_version tag prev_tag reason; do
             [ "${action}" = "cut" ] || continue
-            git tag -a -m "${surface} v${new_version}" "${tag}" "${HEAD_SHA}"
+            git tag -a -m "${surface} v${new_version}" "${tag}" "${RELEASE_HEAD_SHA}"
             git push origin "${tag}"
             echo "Pushed ${tag}."
           done < plan.tsv

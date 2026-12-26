@@ -36,7 +36,7 @@ commit_change() {
 # Extra args: BUMP FORCE.
 plan_field() {
   local surface="$1" bump="${2:-auto}" force="${3:-0}" n="$4"
-  env SURFACES="${surface}" BUMP="${bump}" FORCE="${force}" HEAD_SHA=HEAD \
+  env SURFACES="${surface}" BUMP="${bump}" FORCE="${force}" RELEASE_HEAD_SHA=HEAD \
     bash "${PLAN}" | awk -F'\t' -v s="${surface}" -v n="${n}" '$1 == s { print $n }'
 }
 
@@ -128,6 +128,18 @@ rc=0
 env SURFACES=receiver BUMP=huge bash "${PLAN}" > /dev/null 2>&1 || rc=$?
 [ "${rc}" -ne 0 ] || fail "invalid BUMP exited 0"
 
+# RELEASE_HEAD_SHA is the plan knob (same spelling release-notes.sh
+# uses, so a step copied between the scripts keeps working). The
+# unprefixed HEAD_SHA must not steer the plan: an unresolvable
+# RELEASE_HEAD_SHA fails closed, the same value under HEAD_SHA is
+# ignored and the plan defaults to HEAD.
+rc=0
+env SURFACES=receiver RELEASE_HEAD_SHA=no-such-ref bash "${PLAN}" > /dev/null 2>&1 || rc=$?
+[ "${rc}" -ne 0 ] || fail "unresolvable RELEASE_HEAD_SHA exited 0"
+rc=0
+env -u RELEASE_HEAD_SHA SURFACES=receiver HEAD_SHA=no-such-ref bash "${PLAN}" > /dev/null 2>&1 || rc=$?
+[ "${rc}" -eq 0 ] || fail "HEAD_SHA=no-such-ref must be ignored (plan defaults to HEAD)"
+
 # Plan-level collision wiring: a computed tag that already exists at
 # a different (off-head) commit must abort the whole plan through the
 # release-plan.sh main path — non-zero exit, stderr naming
@@ -153,7 +165,7 @@ git tag receiver-v1.0.1
 git checkout -q main
 
 rc=0
-plan_out="$(env SURFACES="runner receiver" BUMP=auto FORCE=0 HEAD_SHA=HEAD bash "${PLAN}" 2> plan_err.txt)" || rc=$?
+plan_out="$(env SURFACES="runner receiver" BUMP=auto FORCE=0 RELEASE_HEAD_SHA=HEAD bash "${PLAN}" 2> plan_err.txt)" || rc=$?
 [ "${rc}" -ne 0 ] || fail "plan-level collision exited 0 for a burned computed tag"
 [ -z "${plan_out}" ] || fail "plan-level collision emitted a partial plan: ${plan_out}"
 grep -q "receiver-v1.0.1" plan_err.txt || fail "plan-level collision did not name the tag: $(cat plan_err.txt)"
@@ -161,7 +173,7 @@ grep -q "receiver" plan_err.txt || fail "plan-level collision did not name the s
 
 # Positive control: without the burned tag the same fixture cuts.
 git tag -d receiver-v1.0.1 > /dev/null
-plan_out="$(env SURFACES="runner receiver" BUMP=auto FORCE=0 HEAD_SHA=HEAD bash "${PLAN}")"
+plan_out="$(env SURFACES="runner receiver" BUMP=auto FORCE=0 RELEASE_HEAD_SHA=HEAD bash "${PLAN}")"
 printf '%s\n' "${plan_out}" | awk -F'\t' '$1 == "receiver" && $2 == "cut" && $3 == "1.0.1" { found = 1 } END { exit(found ? 0 : 1) }' \
   || fail "positive control: expected a receiver 1.0.1 cut line, got: ${plan_out}"
 

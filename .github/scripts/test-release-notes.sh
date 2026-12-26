@@ -32,7 +32,7 @@ commit_change() {
   git commit -qm "${msg}"
 }
 
-commit_change apps/receiver/main.go "init receiver"
+commit_change apps/receiver/main.go "feat(receiver): seed pre-tag receiver baseline"
 commit_change apps/web-tenant/page.tsx "init web-tenant"
 git tag v0.1.0
 git tag receiver-v0.1.0
@@ -100,8 +100,12 @@ assert_contains "web entry" "- tidy imports ([#42](https://github.com/qubitquilt
 assert_not_contains "web excludes receiver" "add export api" "${web_out}"
 
 # Bootstrap with v0.1.0 resolvable: range v0.1.0..HEAD, footer marks it.
+# The pre-tag commit must be excluded: full history would include
+# "seed pre-tag receiver baseline", so this pins the range branch
+# (deleting it must fail here, not just drop coverage silently).
 boot_out="$(bash "${NOTES}" receiver "" 0.1.0)"
 assert_contains "bootstrap entry" "- add export api" "${boot_out}"
+assert_not_contains "bootstrap excludes pre-tag commit" "seed pre-tag receiver baseline" "${boot_out}"
 assert_contains "bootstrap footer" "> Previous tag: none (bootstrap)" "${boot_out}"
 
 # Full-history fallback + no-origin fallback: plain (#n), no link.

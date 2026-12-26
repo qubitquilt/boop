@@ -116,6 +116,7 @@ jobs:
           IN_WEB_SITE: ${{ inputs.web_site }}
         run: |
           set -euo pipefail
+          # BEGIN sync-gate contract: test-sync-gate.sh extracts the block between the BEGIN/END markers.
           # Surface versions are named key=value arguments, so each
           # call site states which surface each version feeds; an
           # unknown key fails closed instead of silently landing in
@@ -201,6 +202,7 @@ jobs:
             web_tenant) emit_outputs true release "web_tenant=${VERSION}" ;;
             web_site) emit_outputs true release "web_site=${VERSION}" ;;
           esac
+          # END sync-gate contract
 
       # The boop-runner-set pods do not ship the GitHub CLI or yq
       # (hosted ubuntu-latest runners pre-install gh). Every step

@@ -13,6 +13,9 @@ on:
       # BOOP-378: release.yaml is the consumer of the release scripts;
       # a change to it should rerun their contract tests too.
       - '.github/workflows/release.yaml'
+      # sync-image-digests.yaml carries the release gate test-sync-gate.sh
+      # extracts; a change to it should rerun that contract test too.
+      - '.github/workflows/sync-image-digests.yaml'
   push:
     branches: [main]
     paths:
@@ -21,6 +24,7 @@ on:
       - 'apps/k8s/base/rustfs/tests/**'
       - '.github/workflows/script-check.yaml'
       - '.github/workflows/release.yaml'
+      - '.github/workflows/sync-image-digests.yaml'
 permissions:
   contents: read
 
@@ -84,6 +88,8 @@ jobs:
         run: bash .github/scripts/test-release-plan.sh
       - name: release-notes contract test
         run: bash .github/scripts/test-release-notes.sh
+      - name: sync gate contract test
+        run: bash .github/scripts/test-sync-gate.sh
       - name: shellcheck
         run: |
           sudo apt-get update && sudo apt-get install -y shellcheck
@@ -99,3 +105,4 @@ jobs:
           shellcheck .github/scripts/release-surfaces.sh .github/scripts/test-release-surfaces.sh
           shellcheck .github/scripts/release-plan.sh .github/scripts/test-release-plan.sh
           shellcheck .github/scripts/release-notes.sh .github/scripts/test-release-notes.sh
+          shellcheck .github/scripts/test-sync-gate.sh

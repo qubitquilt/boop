@@ -8,7 +8,9 @@
 #             overrides the auto derivation for cut surfaces; major
 #             is reachable only here.
 #   FORCE     0|1. Default 0. FORCE=1 cuts even unchanged surfaces.
-#   HEAD_SHA  Ref/SHA to plan against. Default HEAD.
+#   RELEASE_HEAD_SHA  Ref/SHA to plan against. Default HEAD.
+#   RELEASE_ prefix matches release-notes.sh and cannot collide
+#   with Actions' HEAD_REF (a workflow_run ref, not a range end).
 #
 # Output: one TSV line per surface, in SURFACES order:
 #   surface <TAB> action(cut|skip) <TAB> new_version <TAB> tag
@@ -95,7 +97,7 @@ plan_main() {
   local surfaces="${SURFACES:-${RELEASE_SURFACES}}"
   local bump="${BUMP:-auto}"
   local force="${FORCE:-0}"
-  local head_ref="${HEAD_SHA:-HEAD}"
+  local head_ref="${RELEASE_HEAD_SHA:-HEAD}"
 
   case "${bump}" in
     auto | patch | minor | major) ;;
@@ -108,7 +110,7 @@ plan_main() {
 
   local head_sha
   head_sha="$(git rev-parse --verify "${head_ref}^{commit}")" || {
-    echo "release-plan: cannot resolve HEAD_SHA '${head_ref}' to a commit" >&2
+    echo "release-plan: cannot resolve RELEASE_HEAD_SHA '${head_ref}' to a commit" >&2
     return 2
   }
 
