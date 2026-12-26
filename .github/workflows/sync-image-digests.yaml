@@ -102,6 +102,10 @@ jobs:
               echo "::error::workflow_dispatch requires a bare release version (inputs.version); there is no :stable fallback. Rollback = dispatch the previous unified release version."
               exit 1
             fi
+            if ! [[ "${IN_VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::inputs.version '${IN_VERSION}' is not a bare <major>.<minor>.<patch> version (no leading v, no :stable tag injection); dispatch the release version to pin, e.g. 0.2.0."
+              exit 1
+            fi
             echo "Release dispatch: pinning every deployed surface at ${IN_VERSION}."
             emit_outputs true "${IN_VERSION}"
             exit 0

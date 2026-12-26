@@ -337,17 +337,20 @@ The run pushes the annotated `v<version>` tag at the dispatch
 commit, creates the draft release (title `BoopPr v<version>:
 <headline>`, body from the changelog entry), dispatches all six
 build workflows at the tag (tags pushed with `GITHUB_TOKEN` do not
-trigger workflows), and polls the wave round-robin (30 minutes from
-A failed or timed-out build does not block
-the others, but its surface is excluded from the sync and the tag
-stays burned either way; sync and publish then never run. After
-the wave settles green it attaches the CLI linux binaries
-(`boop-linux-amd64`, `boop-linux-arm64`, built and uploaded as an
-artifact by `build-cli`) to the draft, dispatches
-`sync-image-digests` once with `version=<version>`, and publishes
-the release. An
-incomplete wave leaves the draft unpublished and fails the job:
-finish the failed builds at the tag by hand and publish, or fix
+trigger workflows), and polls the wave round-robin with a
+1800-second deadline that starts at wave detection and a hard
+outer cap of dispatch+3600 seconds. A failed or timed-out build
+does not block the others, and the tag stays burned either way.
+The CLI linux binaries (`boop-linux-amd64`, `boop-linux-arm64`,
+built and uploaded as an artifact by `build-cli`) attach to the
+draft whenever the cli build succeeded — even on an incomplete
+wave. Only a fully green wave publishes the release; immediately
+after publish succeeds it dispatches `sync-image-digests` once
+with `version=<version>`, and a failed sync dispatch fails the
+job with the manual recovery command. An incomplete wave
+therefore publishes nothing, dispatches no sync, leaves the draft
+unpublished, and burns the tag: finish the failed builds at the
+tag by hand, publish the release, and dispatch the sync, or fix
 forward with a new version. Rollback is unchanged (see below);
 verify it with `GET /api/version` and the receiver boot log.
 
@@ -462,12 +465,12 @@ named on the next run window. No new secret is used: the workflow's
 
 **Runbook.** If this check fails, the highlighted annotation names the
 offending pin. Confirm the package still exists and is visible to the
-workflow. A no-input `sync-image-digests` dispatch re-resolves
-`:stable`, and a dispatch with that surface's bare version re-pins it
-to that version; both fail closed and leave the previous pin in place
-when GHCR does not serve the digest. If the package was deleted or
-hidden, `:stable` can still point at the unservable digest and the
-sync still fails closed. In that case update the pin by hand from a
+workflow. A `sync-image-digests` dispatch with `version=<release>`
+re-pins every deployed surface to that version; it fails closed and
+leaves the previous pins in place when GHCR does not serve the
+digest. If the package was deleted or hidden, the registry record
+can still point at a digest GHCR no longer serves and the sync
+still fails closed. In that case update the pin by hand from a
 known-good digest.
 
 ## Image publishing
@@ -571,10 +574,9 @@ pin to a known-good build), edit the overlay by hand:
 ```
 
 Or trigger `sync-image-digests` from the Actions tab with
-`workflow_dispatch`: give it the surface's bare version (e.g.
-`receiver: 0.1.0`) to pin that surface to that release, or give it no
-inputs to resolve every surface's current GHCR `:stable` (the
-rollback path).
+`workflow_dispatch`: give it the single `version` input to pin
+every deployed surface to that release (the rollback path is the
+same dispatch with the previous release's version).
 
 ## Kustomize layout
 
@@ -803,10 +805,12 @@ cd ../runner
 make docker-build docker-push IMAGE=ghcr.io/qubitquilt/boop-runner:0.2.0
 ```
 
-Then trigger `sync-image-digests` from the Actions tab with that
-surface's bare version as its input (e.g. `receiver: 0.2.0`) to pin
-the new bytes; a main-push workflow run no longer picks tags up on
-its own. To pin the runner without re-tagging, edit
+Then dispatch `sync-image-digests` with `version=<that release>`
+to pin the new bytes fleet-wide (every deployed surface must
+serve that version tag, or the sync fails closed); a main-push
+workflow run no longer picks tags up on its own. For a one-off
+single-image push, pin its digest by hand (next section) instead.
+To pin the runner without re-tagging, edit
 `apps/k8s/base/config.yaml` `JOB_IMAGE` to the new tag and push.
 
 ### Pinning a specific digest

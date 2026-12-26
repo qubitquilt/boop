@@ -46,9 +46,20 @@ inside { print substr($0, length(prefix) + 1) }
 grep -qx 'emit_outputs() {' "${gate_sh}" || fail "extracted gate block lacks emit_outputs() { (gate block moved or dedent broke)"
 grep -qx 'noop() {' "${gate_sh}" || fail "extracted gate block lacks noop() { (gate block moved or dedent broke)"
 bash -n "${gate_sh}" || fail "extracted gate block does not parse: $(bash -n "${gate_sh}" 2>&1)"
-if grep -q 'IN_RECEIVER\|IN_WEB_ADMIN\|REQ_RECEIVER\|requested_for' "${gate_sh}"; then
-  fail "extracted gate block still references the retired per-surface inputs (single-version contract changed; update this test)"
+# Retired per-surface interface regression guard over the WHOLE
+# workflow (not just the extracted gate block): the old input
+# names, gate outputs, and downstream REQ_* envs must not
+# reappear anywhere, and the dispatch inputs must be exactly
+# `version`.
+retired='IN_RECEIVER|IN_RUNNER|IN_WEB_ADMIN|IN_WEB_TENANT|IN_WEB_SITE|REQ_RECEIVER|REQ_RUNNER|REQ_WEB_ADMIN|REQ_WEB_TENANT|REQ_WEB_SITE|requested_for|inputs\.receiver|inputs\.runner|inputs\.web_admin|inputs\.web_tenant|inputs\.web_site|outputs\.receiver|outputs\.runner|outputs\.web_admin|outputs\.web_tenant|outputs\.web_site'
+if grep -qE "${retired}" "${YAML}"; then
+  fail "sync-image-digests.yaml still references retired per-surface sync inputs: $(grep -oE "${retired}" "${YAML}" | sort -u | tr '\n' ' ')"
 fi
+input_keys="$(
+  awk '/^  workflow_dispatch:/ { in_inputs = 1; next } /^permissions:/ { in_inputs = 0 } in_inputs && /^      [a-z_]+:$/ { gsub(/[: ]/, ""); print }' "${YAML}" | tr '\n' ' '
+)"
+[ "${input_keys}" = "version " ] \
+  || fail "sync-image-digests workflow_dispatch inputs are '${input_keys}', expected exactly 'version ' (single-version contract changed; update this test)"
 
 out_file="${work}/github_output"
 
@@ -107,6 +118,19 @@ assert_outputs "dispatch version" true 1.2.3
 # previous unified release version.
 expect_gate_fail "dispatch empty version" "requires a bare release version" \
   EVENT_NAME=workflow_dispatch
+
+# 2b. Non-semver versions fail closed too: `stable` must not pass
+# (it would reopen the removed stable mode downstream), nor a
+# v-prefixed or shortened version.
+expect_gate_fail "dispatch stable" "not a bare" \
+  EVENT_NAME=workflow_dispatch IN_VERSION=stable
+expect_gate_fail "dispatch v-prefix" "not a bare" \
+  EVENT_NAME=workflow_dispatch IN_VERSION=v0.2.0
+expect_gate_fail "dispatch short version" "not a bare" \
+  EVENT_NAME=workflow_dispatch IN_VERSION=0.2
+run_gate "dispatch 0.2.0" \
+  EVENT_NAME=workflow_dispatch IN_VERSION=0.2.0
+assert_outputs "dispatch 0.2.0" true 0.2.0
 
 # 3. workflow_run success on the unified release tag: no-op.
 # Pins move only on the explicit dispatch, never per-build.

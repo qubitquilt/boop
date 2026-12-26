@@ -866,9 +866,13 @@ workflow. Two steps, both human choices:
    changelog, and tag availability without changing anything.
 
 The workflow pushes the tag, creates the draft release, builds all
-six surfaces at the one version, attaches the CLI binaries,
-dispatches one digest sync at that version, and publishes —
-only when every build is green.
+six surfaces at the one version, attaches the CLI binaries
+whenever the cli build succeeded, and — only when every build is
+green — publishes the release and then dispatches one digest sync
+at that version. A failed wave publishes nothing, dispatches no
+sync, leaves the draft unpublished, and burns the tag; finish the
+failed builds at the tag by hand, publish, and dispatch the sync,
+or fix forward with a new version. Full
 burned; finish by hand or fix forward with a new version. Full
 semantics live in
 [deployment.md](./deployment.md#release-workflow-cutting-the-tag).
