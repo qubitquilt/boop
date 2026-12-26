@@ -10,9 +10,11 @@ See also: [README](../apps/receiver/README.md), [architecture](./architecture.md
 1. Verify the `X-Hub-Signature-256` HMAC on every request.
 2. Filter to `pull_request` events with reviewable actions and to
    `issue_comment` events that ask for a review with `@BoopPr review`.
-3. Dedupe two ways — by GitHub delivery ID (1h FIFO ring) and by head
-   SHA via the K8s Job API plus the `runs` table — so re-deliveries and
-   duplicate heads are no-ops.
+3. Dedupe two ways — by GitHub delivery ID (the durable
+   `webhook_events` claim is the authority, held under a five-minute
+   claim lease; the 1h FIFO ring is only its in-memory fast-path cache)
+   and by head SHA via the K8s Job API plus the `runs` table — so
+   re-deliveries and duplicate heads are no-ops.
 4. Submit the K8s Job; the runner creates the status comment and advances its progress checklist.
 5. Submit a K8s Job that runs `boop-runner` against the PR head.
 6. Number every review (`#1`, `#2`, …) so re-reviews get their own header
@@ -60,7 +62,7 @@ apps/receiver/
 │       ├── installation.go       # BOOP-23: installation/installation_repositories onboarding
 │       ├── lease.go              # BOOP-16: per-tenant-repo Lease acquire/release
 │       ├── onboarding.go         # BOOP-14: PVC + Lease + init Job provisioning
-│       ├── k8s_reconcile.go      # terminal-Job pass: failure_class, Lease release, MarkOrphanedRuns (gated under DBOS)
+│       ├── k8s_reconcile.go      # terminal-Job pass (only orphan-marking and pending/queue dispatch gated under DBOS; failure_class/status/Lease still run)
 │       ├── router_controller.go  # BOOP-22: Traefik IngressRoute controller (boop-webhook-<slug>)
 │       ├── jobtoken.go (BOOP-13 mint/verify), runs_get.go, runs_post.go, loops.go,
 │       │   tenant_api.go, artifacts.go, reviews.go, kube.go, metrics.go,

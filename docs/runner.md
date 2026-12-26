@@ -69,7 +69,12 @@ boot, and the three bundle readers answer from it —
 contract may be assigned) and `bundleSkills` (what a packet
 dispatches). A bundle the resolved set does not include cannot be
 assigned to a contract, and a bundle the runner's catalog does not
-have cannot be dispatched.
+have cannot be dispatched. If the receiver cannot resolve or marshal
+that set, it logs a Warn (`packet set resolution failed; runner
+defaults apply`, or `packet set marshal failed; runner defaults
+apply`) and sends no `BOOP_PACKET_SET_JSON`; the runner then leaves
+the menu unbound, so the static catalog is the menu — a degradation,
+not a failed webhook or a failed run.
 
 The menu is the BUNDLE menu. The tenant's resolved skill set
 (`BOOP_SKILLS_JSON`) is the SKILL menu, and the fallback's dispatch
