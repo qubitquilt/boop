@@ -848,6 +848,26 @@ the cluster does not match the GitHub App config. Compare
 `kubectl -n dev-tools get secret boop-secrets -o jsonpath='{.data.WEBHOOK_SECRET}'`
 (b64-decoded) to the GitHub App's webhook secret.
 
+## Cut a release
+
+Releases are cut by the `release` workflow (weekly schedule, or manual
+dispatch with `surface` / `bump` / `force` inputs), not by pushing tags
+by hand. To preview what a run would cut, run the planner read-only —
+it prints one tab-separated line per surface (action, new version,
+tag, previous tag, reason) and creates nothing:
+
+```sh
+bash .github/scripts/release-plan.sh
+SURFACES=receiver BUMP=patch bash .github/scripts/release-plan.sh
+```
+
+The workflow has not fired yet; its first fire is an attended pilot.
+Never reuse a burned tag: a surface whose build failed after its tag
+was pushed recovers with the next patch cut (or a forced run with an
+explicit bump). Full semantics — changed-only planning, auto bump
+rules, burned-tag recovery, and rollback verification — live in
+[deployment.md](./deployment.md#release-workflow-cutting-the-tags).
+
 ## Common dev tasks
 
 | Task                                       | Where                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |

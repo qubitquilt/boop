@@ -10,6 +10,9 @@ on:
       # the job it edits — every other workflow here watches its own
       # file for the same reason.
       - '.github/workflows/script-check.yaml'
+      # BOOP-378: release.yaml is the consumer of the release scripts;
+      # a change to it should rerun their contract tests too.
+      - '.github/workflows/release.yaml'
   push:
     branches: [main]
     paths:
@@ -17,6 +20,7 @@ on:
       - 'apps/k8s/base/rustfs/bootstrap-bucket-job.yaml'
       - 'apps/k8s/base/rustfs/tests/**'
       - '.github/workflows/script-check.yaml'
+      - '.github/workflows/release.yaml'
 permissions:
   contents: read
 
@@ -74,6 +78,12 @@ jobs:
         run: bash .github/scripts/test-aee-gate-check.sh
       - name: commit-digest-sync contract test
         run: bash .github/scripts/test-commit-digest-sync.sh
+      - name: release-surfaces contract test
+        run: bash .github/scripts/test-release-surfaces.sh
+      - name: release-plan contract test
+        run: bash .github/scripts/test-release-plan.sh
+      - name: release-notes contract test
+        run: bash .github/scripts/test-release-notes.sh
       - name: shellcheck
         run: |
           sudo apt-get update && sudo apt-get install -y shellcheck
@@ -86,3 +96,6 @@ jobs:
           shellcheck .github/scripts/sonarqube-normalize-coverage.sh .github/scripts/test-sonarqube-normalize-coverage.sh
           shellcheck .github/scripts/aee-gate-check.sh .github/scripts/test-aee-gate-check.sh
           shellcheck .github/scripts/commit-digest-sync.sh .github/scripts/test-commit-digest-sync.sh
+          shellcheck .github/scripts/release-surfaces.sh .github/scripts/test-release-surfaces.sh
+          shellcheck .github/scripts/release-plan.sh .github/scripts/test-release-plan.sh
+          shellcheck .github/scripts/release-notes.sh .github/scripts/test-release-notes.sh

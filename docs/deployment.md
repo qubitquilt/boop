@@ -112,6 +112,7 @@ the chain.
 | `sync-image-digests` | `workflow_run` of any of the five deployed builds, on `completed`                                                                              | n/a           | proceeds only for a release-tag run whose `head_ref` matches that surface's `<surface>-v*` prefix (one-surface release); main-push, PR, and branch-dispatch runs exit success as no-ops |
 | `sync-image-digests` | `workflow_dispatch` with per-surface bare-version inputs                                                                                       | n/a           | pins exactly the surfaces with an input set; unset surfaces are untouched and never fall back to `:stable`                                                                              |
 | `sync-image-digests` | `workflow_dispatch` with no inputs                                                                                                             | n/a           | documented rollback path: every surface resolves its current `:stable` (receiver/runner hard-fail if missing; webs tolerate missing)                                                    |
+| `release`            | `schedule` (Mon 09:00 UTC) and `workflow_dispatch` (`surface`/`bump`/`force` inputs)                                                           | n/a           | cuts tags for changed surfaces, dispatches their builds, syncs succeeded deploys, drafts releases; pilot pending, not fired yet                                                         |
 | `pinact`             | `push`/`pull_request` scoped to `.github/workflows/**`                                                                                         | n/a           | CI guard: fails when any `uses:` line is not pinned to a commit SHA                                                                                                                     |
 | `ci-runner-guard`    | `push`/`pull_request` scoped to `.github/workflows/**` and `.github/scripts/**`                                                                | n/a           | CI guard: fails when a workflow introduces a GitHub-hosted `runs-on` (BOOP-378), and when a `pull_request` trigger carries a `branches:` filter (BOOP-388)                              |
 | `image-pin-check`    | `schedule` (daily 02:00 UTC), `workflow_dispatch`, `push` to `main` and `pull_request` scoped to its files                                     | n/a           | periodic guard: verifies every committed image pin against GHCR and fails naming the reference, digest and file (BOOP-500)                                                              |
@@ -316,6 +317,49 @@ build publishes it, so a backport tag (e.g. `receiver-v0.1.1` after
 bytes. Pin by digest (see Rollback) when a surface must stay on an
 older version while newer releases publish.
 
+### Release workflow: cutting the tags
+
+`release.yaml` cuts those tags so nobody pushes them by hand. It runs
+on a schedule (Mondays 09:00 UTC, all six surfaces, changed-only) and
+on manual `workflow_dispatch` with three inputs: `surface` (`auto` or
+`all` means every changed surface; a name restricts the run to that
+surface), `bump` (`auto`, `patch`, `minor`, or `major`), and `force`
+(cut even unchanged surfaces). A surface is in the plan when its owned
+paths changed since its last `<surface>-v*` tag; the owned-paths map is
+the single source in
+[`.github/scripts/release-surfaces.sh`](../.github/scripts/release-surfaces.sh),
+shared by the planner and the notes generator. With no prior tag a
+surface bootstraps at `0.1.0`. The auto bump derives from the scoped
+commits: a breaking change (`!:` or a `BREAKING CHANGE` footer) bumps
+minor while the previous major is 0, and at major 1 or above it skips
+the surface with reason `needs-manual-major` instead of auto-major —
+re-run with `bump: major`. Any `feat` bumps minor; anything else
+bumps patch. An explicit `bump` overrides the derivation for the
+surfaces being cut. A computed tag that already exists at a different
+commit fails the plan closed; a burned tag is never overwritten.
+
+The workflow pushes all cut tags in one serialized step before any
+build starts, then dispatches each cut surface's build workflow at its
+tag (tags pushed with `GITHUB_TOKEN` do not trigger workflows) and
+polls each run to a conclusion, 20 minutes per surface. A failed build
+does not block the others, and its tag stays burned: recover with the
+next patch cut, or a forced run with an explicit bump. After the
+builds settle, one step dispatches `sync-image-digests` with bare
+versions for exactly the deployed surfaces that built successfully
+(the CLI is never a digest-sync input), and each succeeded surface
+gets a draft GitHub release whose body comes from
+[`.github/scripts/release-notes.sh`](../.github/scripts/release-notes.sh)
+(grouped by breaking / features / fixes / other over the surface's
+owned paths). If nothing changed, the run reports the plan table and
+exits success without tagging anything. A hotfix is a manual dispatch
+with `surface` set to one surface, `force: true`, and the bump you
+want. Rollback is unchanged (see below); verify it with `GET
+/api/version` and the receiver boot log.
+
+The workflow has landed but has not cut a release yet: its first fire
+is an attended pilot, after which this section should record the
+outcome.
+
 ### Why a PR for digest sync
 
 The sync workflow could push directly to `main`. It opens a PR
@@ -397,10 +441,13 @@ nothing, and only a `runner-v*` release moves the pin.
 
 Base-image rebuilds (for example a CVE fix in `ubuntu:24.04` with no
 source change) are covered by forcing a fresh release build of the
-surface; that force-dispatch path lands with the release workflow
-in a later wave. Until then, a manual `build-runner` dispatch still
-refreshes the `main`/`dev-<shortsha>` tags for inspection, but it
-cannot move `:stable` or the `JOB_IMAGE` pin.
+surface: a manual `release` dispatch with `surface: runner` and
+`force: true` cuts a new patch tag even though no runner path changed.
+The release workflow has not fired yet (its first fire is an attended
+pilot), so until then use the manual tag push above. A manual
+`build-runner` dispatch still refreshes the `main`/`dev-<shortsha>`
+tags for inspection, but it cannot move `:stable` or the `JOB_IMAGE`
+pin.
 
 ### Periodic image pin re-check (BOOP-500)
 
