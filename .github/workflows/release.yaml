@@ -1,0 +1,309 @@
+name: Release
+
+# Per-surface release cuts. On a weekly schedule (and on manual
+# dispatch) this workflow plans a cut per surface from the tags and
+# commits since each surface's last <surface>-v* tag
+# (.github/scripts/release-plan.sh), pushes the tags for surfaces
+# that cut, dispatches each surface's build workflow at its tag,
+# waits for the builds, dispatches sync-image-digests for exactly
+# the deployed surfaces that built successfully, and opens a draft
+# GitHub release per succeeded surface from release-notes.sh.
+#
+# No new secret: everything runs on the job-scoped GITHUB_TOKEN
+# (contents: write to push tags and create releases, actions: write
+# to dispatch builds and the digest sync). The four-places secret
+# rule in docs/secrets.md applies to credentials, and no credential
+# is added here.
+#
+# Tag pushes made with GITHUB_TOKEN do not trigger workflows, so the
+# builds are dispatched explicitly at each tag. A dispatched build
+# on a tag ref stamps VERSION=<bare version> from the ref type/name
+# (not the event), and its publish step (`!= 'pull_request'`) pushes
+# X.Y.Z/vX.Y.Z/stable. The digest sync is dispatched below with
+# explicit bare-version inputs; the workflow_run gate in
+# sync-image-digests.yaml keys off the upstream ref/tag name and
+# event instead. No stamp output gates the sync.
+#
+# A tag pushed here is burned even if its build then fails: versions
+# are never reused. The recovery is the next patch (or a forced run
+# with an explicit bump) — see docs/deployment.md.
+
+on:
+  schedule:
+    # Mondays 09:00 UTC. Evaluates all six surfaces, changed-only.
+    - cron: '0 9 * * 1'
+  workflow_dispatch:
+    inputs:
+      surface:
+        description: 'Surface to cut. auto/all = every changed surface; a name restricts to it.'
+        required: true
+        type: choice
+        default: auto
+        options: [auto, all, receiver, runner, cli, web-admin, web-tenant, web-site]
+      bump:
+        description: 'Version bump. auto derives from scoped commits; major is reachable only here.'
+        required: true
+        type: choice
+        default: auto
+        options: [auto, patch, minor, major]
+      force:
+        description: 'Cut even surfaces unchanged since their last tag.'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: boop-runner-set
+    timeout-minutes: 90
+    env:
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          fetch-depth: 0
+
+      # The boop-runner-set pods do not ship the GitHub CLI (hosted
+      # ubuntu-latest runners pre-install gh). Same pinned install
+      # as sync-image-digests.yaml: download, sha256-verify, unpack.
+      - name: Install gh CLI
+        env:
+          GH_VERSION: 2.102.0
+          GH_SHA256_ARM64: 7862c86c72f43df3a2d93ddde6f473285b4e2af61b494849846827e513ef6484
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/gh
+          curl -fsSL "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_arm64.tar.gz" \
+            -o /tmp/gh.tar.gz
+          echo "${GH_SHA256_ARM64} /tmp/gh.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/gh.tar.gz -C /tmp/gh --strip-components=1
+          /tmp/gh/bin/gh --version
+          echo "/tmp/gh/bin" >> "${GITHUB_PATH}"
+
+      - name: Compute release plan
+        id: plan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          IN_SURFACE: ${{ inputs.surface }}
+          IN_BUMP: ${{ inputs.bump }}
+          IN_FORCE: ${{ inputs.force }}
+          RELEASE_HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          # Surface roster from release-surfaces.sh, the single
+          # source release-plan.sh also defaults to. Sourcing it
+          # (and validating the list) keeps this step from becoming
+          # a second hardcoded copy that drifts.
+          source .github/scripts/release-surfaces.sh
+          release_surface_list > /dev/null
+          if [ "${EVENT_NAME}" = "schedule" ]; then
+            SURFACES="${RELEASE_SURFACES}"
+            BUMP="auto"
+            FORCE="0"
+          else
+            SURFACES="${RELEASE_SURFACES}"
+            if [ "${IN_SURFACE}" != "auto" ] && [ "${IN_SURFACE}" != "all" ]; then
+              SURFACES="${IN_SURFACE}"
+            fi
+            BUMP="${IN_BUMP}"
+            if [ "${IN_FORCE}" = "true" ]; then
+              FORCE="1"
+            else
+              FORCE="0"
+            fi
+          fi
+          export SURFACES BUMP FORCE
+          .github/scripts/release-plan.sh > plan.tsv
+          cat plan.tsv
+          {
+            echo "## Release plan"
+            echo ""
+            echo "| Surface | Previous | New version | Action | Reason |"
+            echo "| ------- | -------- | ----------- | ------ | ------ |"
+            while IFS=$'\t' read -r surface action new_version tag prev_tag reason; do
+              printf '| %s | %s | %s | %s | %s |\n' \
+                "${surface}" "${prev_tag:-—}" "${new_version:-—}" "${action}" "${reason}"
+            done < plan.tsv
+          } >> "${GITHUB_STEP_SUMMARY}"
+          if awk -F'\t' '$2 == "cut" { found = 1 } END { exit(found ? 0 : 1) }' plan.tsv; then
+            echo "has_cut=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "has_cut=false" >> "${GITHUB_OUTPUT}"
+            echo "" >> "${GITHUB_STEP_SUMMARY}"
+            echo "Nothing to release: no surface changed since its last tag. Exiting success." >> "${GITHUB_STEP_SUMMARY}"
+          fi
+
+      - name: Push release tags
+        if: steps.plan.outputs.has_cut == 'true'
+        env:
+          RELEASE_HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # Pre-check every tag before creating any: fail closed on a
+          # burned tag without leaving a half-tagged cut behind.
+          while IFS=$'\t' read -r surface action new_version tag prev_tag reason; do
+            [ "${action}" = "cut" ] || continue
+            if git rev-parse --verify "refs/tags/${tag}^{commit}" > /dev/null 2>&1; then
+              echo "::error::Tag ${tag} for surface ${surface} already exists; refusing to overwrite a burned tag."
+              exit 1
+            fi
+          done < plan.tsv
+          while IFS=$'\t' read -r surface action new_version tag prev_tag reason; do
+            [ "${action}" = "cut" ] || continue
+            git tag -a -m "${surface} v${new_version}" "${tag}" "${RELEASE_HEAD_SHA}"
+            git push origin "${tag}"
+            echo "Pushed ${tag}."
+          done < plan.tsv
+
+      - name: Dispatch surface builds
+        id: dispatch
+        if: steps.plan.outputs.has_cut == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          source .github/scripts/gh-with-retry.sh
+          # Capture the trigger time BEFORE dispatching so the poll
+          # query cannot match an earlier run (nightly precedent).
+          echo "TRIGGER_TIME=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "${GITHUB_OUTPUT}"
+          echo "DISPATCH_EPOCH=$(date -u +%s)" >> "${GITHUB_OUTPUT}"
+          : > builds.tsv
+          while IFS=$'\t' read -r surface action new_version tag prev_tag reason; do
+            [ "${action}" = "cut" ] || continue
+            gh_with_retry gh workflow run "build-${surface}.yaml" --ref "${tag}"
+            printf '%s\t%s\t%s\t%s\n' "${surface}" "${tag}" "${new_version}" "${prev_tag}" >> builds.tsv
+            echo "Dispatched build-${surface}.yaml at ${tag}."
+          done < plan.tsv
+
+      - name: Poll surface builds
+        if: steps.plan.outputs.has_cut == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TRIGGER_TIME: ${{ steps.dispatch.outputs.TRIGGER_TIME }}
+          DISPATCH_EPOCH: ${{ steps.dispatch.outputs.DISPATCH_EPOCH }}
+        run: |
+          set -euo pipefail
+          source .github/scripts/gh-with-retry.sh
+          : > results.tsv
+          {
+            echo ""
+            echo "## Build results"
+            echo ""
+            echo "| Surface | Tag | Conclusion |"
+            echo "| ------- | --- | ---------- |"
+          } >> "${GITHUB_STEP_SUMMARY}"
+          # 20 minutes per surface from dispatch (nightly precedent
+          # used 10 for one warm-cache build; a cold release build of
+          # a web surface runs checks + image build). A failed or
+          # timed-out surface records its conclusion and does not
+          # block the others; its tag stays burned.
+          deadline=$((DISPATCH_EPOCH + 1200))
+          while IFS=$'\t' read -r surface tag new_version prev_tag; do
+            conclusion="timeout"
+            workflow_file="build-${surface}.yaml"
+            while true; do
+              if [ "$(date -u +%s)" -gt "${deadline}" ]; then
+                echo "::warning::Timed out waiting for ${workflow_file} at ${tag}."
+                break
+              fi
+              latest="$(
+                gh_with_retry gh api "/repos/${GH_REPO}/actions/workflows/${workflow_file}/runs?per_page=5&event=workflow_dispatch&created=%3E${TRIGGER_TIME}" \
+                  --jq "[.workflow_runs[] | select(.head_branch == \"${tag}\")] | .[0] | \"\(.status)|\(.conclusion // \"\")\"" \
+                || true
+              )"
+              if [ -n "${latest}" ] && [ "${latest}" != "null|null" ]; then
+                status="${latest%%|*}"
+                run_conclusion="${latest##*|}"
+                if [ "${status}" = "completed" ]; then
+                  if [ "${run_conclusion}" = "success" ]; then
+                    conclusion="success"
+                  else
+                    conclusion="failed"
+                  fi
+                  break
+                fi
+              fi
+              sleep 15
+            done
+            printf '%s\t%s\t%s\t%s\t%s\n' "${surface}" "${tag}" "${new_version}" "${prev_tag}" "${conclusion}" >> results.tsv
+            printf '| %s | %s | %s |\n' "${surface}" "${tag}" "${conclusion}" >> "${GITHUB_STEP_SUMMARY}"
+          done < builds.tsv
+
+      - name: Dispatch digest sync for succeeded surfaces
+        if: steps.plan.outputs.has_cut == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          source .github/scripts/gh-with-retry.sh
+          # Only deployed surfaces that built successfully, under
+          # sync-image-digests' bare-version input names. The CLI is
+          # never an input: it has no digest pin to move.
+          args=()
+          while IFS=$'\t' read -r surface tag new_version prev_tag conclusion; do
+            [ "${conclusion}" = "success" ] || continue
+            # Input names are the surface name with '-' -> '_'
+            # (web-admin -> web_admin), matching
+            # sync-image-digests' workflow_dispatch inputs, derived
+            # here instead of repeating the surface roster.
+            [ "${surface}" != "cli" ] || continue
+            input_name="$(printf '%s' "${surface}" | tr '-' '_')"
+            args+=(-f "${input_name}=${new_version}")
+          done < results.tsv
+          if [ "${#args[@]}" -eq 0 ]; then
+            echo "No deployed surface built successfully; skipping digest sync."
+            echo "Digest sync skipped: no deployed surface succeeded." >> "${GITHUB_STEP_SUMMARY}"
+            exit 0
+          fi
+          gh_with_retry gh workflow run sync-image-digests.yaml --ref main "${args[@]}"
+          echo "Dispatched sync-image-digests for: ${args[*]}"
+
+      - name: Create draft releases for succeeded surfaces
+        if: steps.plan.outputs.has_cut == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          source .github/scripts/gh-with-retry.sh
+          {
+            echo ""
+            echo "## Draft releases"
+            echo ""
+          } >> "${GITHUB_STEP_SUMMARY}"
+          failures=0
+          while IFS=$'\t' read -r surface tag new_version prev_tag conclusion; do
+            [ "${conclusion}" = "success" ] || continue
+            if gh_with_retry gh release view "${tag}" --json isDraft,tagName > /dev/null 2>&1; then
+              echo "Release for ${tag} already exists; skipping creation (re-run)."
+              printf -- '- %s: draft already exists for %s, skipped.\n' "${surface}" "${tag}" >> "${GITHUB_STEP_SUMMARY}"
+              continue
+            fi
+            notes_file="$(mktemp)"
+            .github/scripts/release-notes.sh "${surface}" "${prev_tag}" "${new_version}" > "${notes_file}"
+            if gh_with_retry gh release create "${tag}" --draft \
+              --title "${surface} v${new_version}" \
+              --notes-file "${notes_file}"; then
+              printf -- '- %s: draft created for %s.\n' "${surface}" "${tag}" >> "${GITHUB_STEP_SUMMARY}"
+            else
+              echo "::error::Draft release creation failed for ${tag}."
+              printf -- '- %s: draft creation FAILED for %s.\n' "${surface}" "${tag}" >> "${GITHUB_STEP_SUMMARY}"
+              failures=$((failures + 1))
+            fi
+            rm -f "${notes_file}"
+          done < results.tsv
+          if [ "${failures}" -gt 0 ]; then
+            echo "::error::${failures} draft release(s) failed to create."
+            exit 1
+          fi

@@ -3,7 +3,7 @@ name: build-web-site
 on:
   push:
     branches: [main]
-    tags: ['v*']
+    tags: ['web-site-v*']
     paths:
       - 'apps/web-site/**'
       # Every workspace package feeds the checks job (turbo lint /
@@ -37,6 +37,14 @@ on:
       - 'package.json'
       - 'tsconfig.base.json'
       - '.github/workflows/build-web-site.yaml'
+  # Manual dispatch: release.yaml dispatches this workflow at a
+  # web-site-v* tag (token-pushed tags trigger no workflow), and a
+  # human can dispatch it to rebuild a ref. The stamp keys on ref
+  # type/name, so a dispatch at a tag publishes X.Y.Z/vX.Y.Z/stable;
+  # a dispatch elsewhere publishes dev tags only, never :stable.
+  # The publish step gates on `!= 'pull_request'` so dispatches push
+  # while PR builds never do.
+  workflow_dispatch:
 
 # BOOP-146: cancel superseded runs instead of queueing them — a
 # pushed-over build produces a digest nothing will ever pin
@@ -163,19 +171,6 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Compute image tags
-        id: meta
-        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
-        with:
-          images: ${{ env.IMAGE }}
-          tags: |
-            type=raw,value=latest
-            type=semver,pattern=v{{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=semver,pattern={{major}}
-            type=raw,value=stable
-          flavor: latest=auto
-
       # QUB-114: scope the GHA cache. Originally per-ref, but per-branch
       # exports grow past the 10 GB repo cache cap: every merged PR
       # orphaned its full layer graph (other branches cannot restore
@@ -190,6 +185,45 @@ jobs:
           echo "scope=${SCOPE}" >> "$GITHUB_OUTPUT"
 
 
+      - name: Compute version stamp and image tags
+        id: stamp
+        env:
+          IMAGE: ${{ env.IMAGE }}
+        run: |
+          set -euo pipefail
+          PREFIX="web-site-v"
+          SHORT_SHA="$(printf %s "$GITHUB_SHA" | cut -c1-7)"
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "${GITHUB_REF_NAME#"$PREFIX"}" != "$GITHUB_REF_NAME" ]; then
+            VERSION="${GITHUB_REF_NAME#"$PREFIX"}"
+            echo "VERSION=${VERSION}" >> "$GITHUB_OUTPUT"
+            echo "COMMIT=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+            {
+              echo "TAGS<<EOF"
+              echo "${IMAGE}:${VERSION}"
+              echo "${IMAGE}:v${VERSION}"
+              echo "${IMAGE}:stable"
+              echo "EOF"
+            } >> "$GITHUB_OUTPUT"
+          elif [ "$GITHUB_REF_TYPE" = "branch" ] && [ "$GITHUB_REF_NAME" = "main" ]; then
+            echo "VERSION=dev-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+            echo "COMMIT=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+            {
+              echo "TAGS<<EOF"
+              echo "${IMAGE}:main"
+              echo "${IMAGE}:main-${SHORT_SHA}"
+              echo "EOF"
+            } >> "$GITHUB_OUTPUT"
+          else
+            echo "VERSION=dev-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+            echo "COMMIT=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+            {
+              echo "TAGS<<EOF"
+              echo "${IMAGE}:dev-${SHORT_SHA}"
+              echo "EOF"
+            } >> "$GITHUB_OUTPUT"
+          fi
+
+
       - name: Build and Push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -198,8 +232,16 @@ jobs:
           context: .
           file: apps/web-site/Dockerfile
           platforms: linux/arm64
-          push: ${{ github.event_name == 'push' }}
-          tags: ${{ steps.meta.outputs.tags }}
+          # != 'pull_request' (not == 'push') so a workflow_dispatch
+          # at a release tag publishes; PR builds never push.
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.stamp.outputs.TAGS }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          build-args: |
+            NEXT_PUBLIC_BOOP_VERSION=${{ steps.stamp.outputs.VERSION }}
+            NEXT_PUBLIC_BOOP_COMMIT=${{ steps.stamp.outputs.COMMIT }}
           # BOOP-152: the BuildKit cache lives on the in-cluster
           # registry (buildcache.buildx-builder.svc:5000 — a
           # registry:2 pod with a 40Gi PVC in homelab-infra): LAN

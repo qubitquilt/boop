@@ -71,6 +71,12 @@ async function expectRunRequests({
  */
 
 Feature("Tenant dashboard");
+Scenario("the shell footer shows the mock receiver stamp", async ({ I }) => {
+  await openTenant(I);
+  I.waitForText("receiver 9.9.9-e2e (e2e0000)", 20);
+  I.see("receiver 9.9.9-e2e (e2e0000)");
+  I.seeNoConsoleErrors();
+});
 
 Scenario("the KPI cards and the recent-runs table render fixture values", async ({ I }) => {
   await openTenant(I, { path: "/home" });

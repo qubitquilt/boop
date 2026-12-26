@@ -19,6 +19,11 @@ import (
 // GET /api/admin/system/health. Sections mirror the /system
 // page's panels (BOOP-141).
 type AdminSystemHealthResponse struct {
+	// Version and Commit are the receiver's own build stamp
+	// (the GET /api/version fields, repeated here so one read
+	// answers both). The /system page does not render them yet.
+	Version string                `json:"version"`
+	Commit  string                `json:"commit"`
 	Now     store.SystemHealthNow `json:"now"`
 	Perf    struct {
 		Window7d       store.SystemHealthWindow         `json:"window_7d"`
@@ -51,9 +56,12 @@ func (h *Handler) AdminSystemHealth(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "store error", http.StatusInternalServerError)
 		return
 	}
+	version, commit := h.versionInfo()
 	resp := AdminSystemHealthResponse{
-		Now:     now,
-		Fleet:   fleet,
+		Version:   version,
+		Commit:    commit,
+		Now:       now,
+		Fleet:     fleet,
 		StuckRuns: stuck,
 	}
 	resp.Perf.Window7d = perf7

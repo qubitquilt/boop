@@ -1107,14 +1107,20 @@ type AdminSecretRotationResponse struct {
 // AdminSystemHealthResponse The /system page's data (BOOP-140). All sections computed live; nothing persisted.
 type AdminSystemHealthResponse struct {
 	// AnalysisConditions Analysis conditions from run_stats over 30d (BOOP-134); zero-valued when nothing has reported.
-	AnalysisConditions SystemHealthAnalysis    `json:"analysis_conditions"`
-	Fleet              []SystemHealthFleetRow  `json:"fleet"`
-	GeneratedAt        time.Time               `json:"generated_at"`
-	Now                SystemHealthNow         `json:"now"`
-	Performance        SystemHealthPerformance `json:"performance"`
+	AnalysisConditions SystemHealthAnalysis `json:"analysis_conditions"`
+
+	// Commit The full commit SHA the receiver image was built from (see GET /api/version).
+	Commit      string                  `json:"commit"`
+	Fleet       []SystemHealthFleetRow  `json:"fleet"`
+	GeneratedAt time.Time               `json:"generated_at"`
+	Now         SystemHealthNow         `json:"now"`
+	Performance SystemHealthPerformance `json:"performance"`
 
 	// StuckRuns The stuck run rows themselves (reconciler's orphan grace).
 	StuckRuns []AdminRun `json:"stuck_runs"`
+
+	// Version The receiver's build stamp version (see GET /api/version).
+	Version string `json:"version"`
 }
 
 // AdminTelemetry The run's aggregate telemetry row (the telemetry store table), full admin slice.
@@ -3580,6 +3586,15 @@ type UpdateInitiativeRequest struct {
 	// ParentId Optional top-level parent initiative id; pass empty string to move to top level.
 	ParentId *string `json:"parent_id,omitempty"`
 	Title    *string `json:"title,omitempty"`
+}
+
+// VersionResponse The receiver's own build stamp (per-surface versioning). Only the receiver surface's stamp — never the runner's, the CLI's, or the web surfaces'.
+type VersionResponse struct {
+	// Commit The full commit SHA the receiver image was built from (unknown when unstamped).
+	Commit string `json:"commit"`
+
+	// Version The stamped version (a release tag without its leading v, a dev-<shortsha> build stamp, or dev).
+	Version string `json:"version"`
 }
 
 // WorkflowDispatchError defines model for WorkflowDispatchError.

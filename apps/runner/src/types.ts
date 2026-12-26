@@ -740,6 +740,11 @@ export type Ctx = {
   retriggerScope: string | null;
   reviewNumber: number;
   botLogin: string | null;
+  // Wave 1a build stamp from loadConfig (BOOP_VERSION / BOOP_COMMIT
+  // image ENV). Optional so a test fixture ctx stays small; production
+  // loadConfig always supplies both (dev/unknown fallbacks).
+  boopVersion?: string;
+  boopCommit?: string;
   triggeredBy: string | null;
   skipSkill: boolean;
   debug: boolean;

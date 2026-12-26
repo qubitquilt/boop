@@ -525,6 +525,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   // the receiver's repo_mode.go for the mode.
   tenantCacheDir: string | null;
   tokenadeDir: string | null;
+  // Wave 1a build stamp: the runner image bakes BOOP_VERSION /
+  // BOOP_COMMIT as ENV at build time (no receiver-set Job env). Local
+  // runs without the stamp fall back to "dev" / "unknown".
+  boopVersion: string;
+  boopCommit: string;
 } {
   const required = env.BOOP_INIT_MODE === "1"
     ? ["PR_OWNER", "PR_REPO", "PR_BASE_REF"]
@@ -581,6 +586,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
     reactionCommentId: parsePositiveInt(env.BOOP_REACTION_COMMENT_ID),
     reviewNumber: parsePositiveInt(env.BOOP_REVIEW_NUMBER) || 1,
     botLogin: env.BOOP_BOT_LOGIN || null,
+    boopVersion: env.BOOP_VERSION || "dev",
+    boopCommit: env.BOOP_COMMIT || "unknown",
     // QUB-99: GitHub login of the user who triggered an
     // issue_comment-based review. Forwarded by the receiver
     // from the issue_comment payload via BOOP_SENDER_LOGIN so

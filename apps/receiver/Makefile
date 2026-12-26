@@ -4,7 +4,7 @@ GO ?= go
 .PHONY: build test vet tidy run docker-build docker-push clean api-gen api-drift dev-db dev smoke
 
 build:
-	$(GO) build -trimpath -o bin/receiver ./cmd/receiver
+	$(GO) build -trimpath -ldflags "-X main.version=$$(git -C ../.. describe --tags --always --dirty 2>/dev/null || echo dev) -X main.commit=$$(git -C ../.. rev-parse HEAD 2>/dev/null || echo unknown)" -o bin/receiver ./cmd/receiver
 
 test:
 	$(GO) test ./...

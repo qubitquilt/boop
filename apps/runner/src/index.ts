@@ -489,6 +489,8 @@ async function runReview(
     review_number: ctx.reviewNumber,
     previous_head_sha: ctx.previousHeadSha,
     bot_login: ctx.botLogin,
+    version: ctx.boopVersion ?? "dev",
+    commit: ctx.boopCommit ?? "unknown",
     review_id: ctx.reviewId,
   });
 

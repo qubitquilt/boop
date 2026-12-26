@@ -91,6 +91,12 @@ type Config struct {
 	TenantPVCStorageClass string
 	BotLogin              string // GitHub login of the bot, used to ignore self-comments
 	DBPath                string // Postgres DSN (BOOP_DATABASE_URL); empty disables the data layer. Plain paths are legacy input that RedactedDSN handles safely.
+	// Version and Commit are the receiver's build stamp, set by
+	// main.go from the -ldflags-stamped package vars (per-surface
+	// versioning). Empty (hand-built handlers in tests) falls back
+	// to dev/unknown in versionInfo.
+	Version string
+	Commit  string
 	// JobTokenSecret is the BOOP-13 HMAC secret for
 	// mintJobToken / validateJobToken. The receiver refuses
 	// to start if this is unset; main.go maps
@@ -806,12 +812,21 @@ func (h *Handler) Health(w http.ResponseWriter, r *http.Request) {
 // check result on failure. The data layer must be enabled
 // (DB_PATH set) for this endpoint to do anything useful; a
 // disabled data layer still returns 200 because the dashboard
-// is not the receiver's critical-path surface.
+// is not the receiver's critical-path surface. Every branch's
+// body also carries the receiver's build stamp (version/commit —
+// additive and off-spec; /health is not in the OpenAPI spec).
 func (h *Handler) deepHealth(w http.ResponseWriter, r *http.Request) {
+	version, commit := h.versionInfo()
 	if h.store == nil {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		_, _ = io.WriteString(w, `{"status":"ok","data_layer":"disabled"}`)
+		buf, _ := json.Marshal(map[string]any{
+			"status":     "ok",
+			"data_layer": "disabled",
+			"version":    version,
+			"commit":     commit,
+		})
+		_, _ = w.Write(buf)
 		return
 	}
 	ok, result, err := h.store.DeepCheck()
@@ -825,7 +840,12 @@ func (h *Handler) deepHealth(w http.ResponseWriter, r *http.Request) {
 		// internals to a probe client.
 		h.logger.Warn("deepHealth: store check failed", "err", err)
 		w.WriteHeader(http.StatusServiceUnavailable)
-		_, _ = io.WriteString(w, `{"status":"error"}`)
+		buf, _ := json.Marshal(map[string]any{
+			"status":  "error",
+			"version": version,
+			"commit":  commit,
+		})
+		_, _ = w.Write(buf)
 		return
 	}
 	stats, _ := h.store.Stats(r.Context())
@@ -860,6 +880,8 @@ func (h *Handler) deepHealth(w http.ResponseWriter, r *http.Request) {
 		"file_bytes":      stats.FileBytes,
 		"freelist_pages":  stats.FreelistCount,
 		"system_database": systemDatabase,
+		"version":         version,
+		"commit":          commit,
 	}
 	buf, _ := json.Marshal(body)
 	w.WriteHeader(httpStatus)

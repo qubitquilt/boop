@@ -966,6 +966,39 @@ legacy routing. Reverting these manifests does not authorize deleting the
 new pool's PVCs or locked objects. Restore only the reviewed configuration
 through ArgoCD; investigate partial bootstrap using the preceding runbook.
 
+### Release rollback verification
+
+After a rollback (a `sync-image-digests` dispatch per
+[deployment.md](./deployment.md#rollback), merged and synced by
+ArgoCD), verify the running receiver is the version you pinned. The
+manifest alone does not prove it: the receiver reads its env once at
+boot, so a sync that did not roll the pod leaves the old bytes
+running.
+
+1. `GET /api/version` on the receiver returns the stamped `version`
+   and `commit`. It must name the rollback target, not the release
+   being rolled back from:
+
+```sh
+kubectl -n dev-tools run --rm --restart=Never --image=curlimages/curl -- \
+  curl -fsS http://boop-receiver:8080/api/version
+```
+
+2. The boot log agrees: the `receiver_version` / `receiver_commit`
+   fields on the receiver's boot line name the same version and
+   commit, on a pod created after the sync. A boot line from before
+   the sync means the Deployment never rolled — check the ArgoCD sync
+   and the digest pin before assuming the rollback landed.
+
+```sh
+kubectl -n dev-tools logs deploy/boop-receiver --tail=200 \
+  | grep receiver_version
+```
+
+The runner has no endpoint to ask: it is consumed on the next Job
+submit, whose log opens with the runner's `version` / `commit` stamp.
+Check that line on the first review Job after a runner rollback.
+
 ### Per-Job token rotation
 
 Runner POSTs authenticate with a per-Job HMAC token minted

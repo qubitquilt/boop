@@ -17,6 +17,12 @@ import {
  */
 
 Feature("Admin tenant detail");
+Scenario("the shell footer shows the mock receiver stamp", async ({ I }) => {
+  await openAdmin(I, "/");
+  I.waitForText("receiver 9.9.9-e2e (e2e0000)", 20);
+  I.see("receiver 9.9.9-e2e (e2e0000)");
+  I.seeNoConsoleErrors();
+});
 
 Scenario("the header renders the summary the row list promised", async ({ I }) => {
   await openAdmin(I, "/tenants/acme");

@@ -2,6 +2,7 @@
 
 import { usePathname, useRouter } from "next/navigation";
 import { AppShell } from "@boop/ui";
+import { VersionFooter } from "./version-footer";
 import type { MouseEvent, ReactNode } from "react";
 
 // The admin AppShell. Renders the 234px sidebar + the main pane.
@@ -216,6 +217,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
       }}
     >
       {children}
+      <VersionFooter label="admin" />
     </AppShell>
   );
 }

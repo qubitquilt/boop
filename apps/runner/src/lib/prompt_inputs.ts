@@ -485,6 +485,10 @@ export const NON_PROMPT_ENV: readonly NonPromptEnv[] = [
       // input: the digest pins bytes, the path locates the mount.
       "BOOP_WORKFLOW_DEFINITION_PATH",
       "BOOP_WORKFLOW_DIGEST",
+      // Wave 1a: image-baked build stamp; logged at boot, never a
+      // prompt input.
+      "BOOP_VERSION",
+      "BOOP_COMMIT",
       "BOOP_BENCH_KEY_PATH",
       // BOOP-1380: where the bench run writes its cost accounting. A
       // directory name, like the other bench plumbing: it cannot change

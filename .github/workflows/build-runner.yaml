@@ -3,7 +3,7 @@ name: build-runner
 on:
   push:
     branches: [main]
-    tags: ['v*']
+    tags: ['runner-v*']
     paths:
       - 'apps/runner/**'
       - 'apps/k8s/base/runner-config/skills/**'
@@ -18,15 +18,14 @@ on:
       - 'apps/runner/**'
       - 'apps/k8s/base/runner-config/skills/**'
       - '.github/workflows/build-runner.yaml'
-  # QUB-122: nightly self-heal. The `rebuild-runner-nightly` workflow
-  # calls `gh workflow run build-runner --ref main` on a cron. Manual
-  # dispatch from the Actions tab also lands here — useful for a
+  # Manual dispatch from the Actions tab lands here — useful for a
   # forced rebuild when a base image (e.g. `ubuntu:24.04`) is known
   # to have a CVE but the source tree is unchanged. The push path
   # filter does not apply to workflow_dispatch, so this runs even
-  # when `apps/runner/**` has not changed — which is the whole point
-  # of the self-heal (a fix to any other path leaves the runner
-  # image behind until the next push, by design).
+  # when `apps/runner/**` has not changed. A dispatch publishes
+  # `main`/`main-<shortsha>` tags from main (or `dev-<shortsha>`
+  # from any other ref) — never `:stable`; only a `runner-v*`
+  # tag release moves `:stable`.
   workflow_dispatch:
 
 # BOOP-146: cancel superseded runs instead of queueing them — a
@@ -146,19 +145,6 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Compute image tags
-        id: meta
-        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
-        with:
-          images: ${{ env.IMAGE }}
-          tags: |
-            type=raw,value=latest
-            type=semver,pattern=v{{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=semver,pattern={{major}}
-            type=raw,value=stable
-          flavor: latest=auto
-
       # QUB-114: scope the GHA cache. Originally per-ref, but per-branch
       # exports grow past the 10 GB repo cache cap: every merged PR
       # orphaned its full layer graph (other branches cannot restore
@@ -171,6 +157,45 @@ jobs:
         run: |
           SCOPE="runner-main"
           echo "scope=${SCOPE}" >> "$GITHUB_OUTPUT"
+
+
+      - name: Compute version stamp and image tags
+        id: stamp
+        env:
+          IMAGE: ${{ env.IMAGE }}
+        run: |
+          set -euo pipefail
+          PREFIX="runner-v"
+          SHORT_SHA="$(printf %s "$GITHUB_SHA" | cut -c1-7)"
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "${GITHUB_REF_NAME#"$PREFIX"}" != "$GITHUB_REF_NAME" ]; then
+            VERSION="${GITHUB_REF_NAME#"$PREFIX"}"
+            echo "VERSION=${VERSION}" >> "$GITHUB_OUTPUT"
+            echo "COMMIT=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+            {
+              echo "TAGS<<EOF"
+              echo "${IMAGE}:${VERSION}"
+              echo "${IMAGE}:v${VERSION}"
+              echo "${IMAGE}:stable"
+              echo "EOF"
+            } >> "$GITHUB_OUTPUT"
+          elif [ "$GITHUB_REF_TYPE" = "branch" ] && [ "$GITHUB_REF_NAME" = "main" ]; then
+            echo "VERSION=dev-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+            echo "COMMIT=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+            {
+              echo "TAGS<<EOF"
+              echo "${IMAGE}:main"
+              echo "${IMAGE}:main-${SHORT_SHA}"
+              echo "EOF"
+            } >> "$GITHUB_OUTPUT"
+          else
+            echo "VERSION=dev-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+            echo "COMMIT=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+            {
+              echo "TAGS<<EOF"
+              echo "${IMAGE}:dev-${SHORT_SHA}"
+              echo "EOF"
+            } >> "$GITHUB_OUTPUT"
+          fi
 
 
       - name: Build and Push
@@ -212,16 +237,19 @@ jobs:
             TOKENADE_VERSION=2.0.9
             TOKENADE_SHA256_ARM64=1b582e895bcd5a0d09f3fc314ad1e06941931012277671a9fadbb0e5777dcbaa
             TOKENADE_SHA256_AMD64=e3d63c60f590e535566783b341a5ffa6271d69c4422754e71b777de8cfbd6bd2
-          # QUB-122: `!= pull_request` rather than `== push` so the
-          # `rebuild-runner-nightly` `workflow_dispatch` (and any
-          # manual Actions-tab dispatch) actually pushes to GHCR.
-          # The old `== push` guard silently turned a dispatch into
-          # a cache-warmed local build that never landed a new
-          # `:stable` digest. `pull_request` is the only event where
-          # the guard should be false (PR builds are smoke tests
-          # and fork PRs cannot push anyway).
+            BOOP_VERSION=${{ steps.stamp.outputs.VERSION }}
+            BOOP_COMMIT=${{ steps.stamp.outputs.COMMIT }}
+          # `!= pull_request` rather than `== push` so a manual
+          # Actions-tab `workflow_dispatch` actually pushes to GHCR
+          # (as `main`/`dev-<shortsha>` tags, never `:stable`).
+          # `pull_request` is the only event where the guard should
+          # be false (PR builds are smoke tests and fork PRs cannot
+          # push anyway).
           push: ${{ github.event_name != 'pull_request' }}
-          tags: ${{ steps.meta.outputs.tags }}
+          tags: ${{ steps.stamp.outputs.TAGS }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
           # BOOP-152: the BuildKit cache lives on the in-cluster
           # registry (buildcache.buildx-builder.svc:5000 — a
           # registry:2 pod with a 40Gi PVC in homelab-infra): LAN

@@ -28,6 +28,12 @@ import (
 	"github.com/michaelruelas/boop-receiver/skills"
 )
 
+// version is set at build time via -ldflags.
+var version = "dev"
+
+// commit is set at build time via -ldflags.
+var commit = "unknown"
+
 // The receiver's shutdown budget.
 //
 // The pod's termination grace period is 30 seconds: the Kubernetes
@@ -86,6 +92,23 @@ func enforceJSONAccept(next http.HandlerFunc) http.HandlerFunc {
 		}
 		next(w, r)
 	}
+}
+
+// registerUnauthenticatedRoutes wires the routes that must answer
+// with no session at all: liveness, the receiver's own build stamp,
+// and metrics. No session middleware and no Accept gate — the
+// consoles reach /api/version same-origin through the /api/* proxy
+// rewrites with no cookie, and cluster probers reach /health the
+// same way. Extracted from main so the registration itself (not a
+// hand-built copy in tests) is what the cmd/receiver tests pin.
+func registerUnauthenticatedRoutes(mux *http.ServeMux, h *webhook.Handler) {
+	mux.HandleFunc("GET /health", h.Health)
+	// GET /api/version is the receiver's own build stamp,
+	// unauthenticated like /health: no session middleware, so the
+	// consoles reach it same-origin through the /api/* proxy
+	// rewrites with no cookie at all.
+	mux.HandleFunc("GET /api/version", h.Version)
+	mux.HandleFunc("GET /metrics", h.Metrics)
 }
 
 // retiredOIDCEnvKeys are the BOOP-36 admin OIDC variables
@@ -220,6 +243,11 @@ func main() {
 		// comes from BOOP_DATABASE_URL; an empty value
 		// keeps the data-layer-disabled boot mode legal.
 		DBPath: os.Getenv("BOOP_DATABASE_URL"),
+		// Build stamp (per-surface versioning): the -ldflags vars
+		// above, served at GET /api/version and stamped onto the
+		// deep-health and admin system-health bodies.
+		Version: version,
+		Commit:  commit,
 		// BOOP-17: RustFS endpoint + credentials. The bucket
 		// itself is provisioned by the standalone bootstrap-bucket
 		// Job (apps/k8s/base/rustfs/bootstrap-bucket-job.yaml);
@@ -606,8 +634,9 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /webhook/{slug}", h.HandleTenantWebhook)
 	mux.HandleFunc("POST /webhook/legacy", h.HandleWebhook)
-	mux.HandleFunc("GET /health", h.Health)
-	mux.HandleFunc("GET /metrics", h.Metrics)
+	// Unauthenticated routes (health, build stamp, metrics): see
+	// registerUnauthenticatedRoutes.
+	registerUnauthenticatedRoutes(mux, h)
 	// BOOP-24: session identity layer. Login starts the
 	// per-tenant App's GitHub OAuth flow; callback exchanges
 	// the code, verifies the tenant_memberships row, and
@@ -1356,7 +1385,7 @@ func main() {
 	}
 
 	go func() {
-		logger.Info("receiver starting", "port", cfg.Port)
+		logger.Info("receiver starting", "port", cfg.Port, "receiver_version", version, "receiver_commit", commit)
 		// The boot line an operator reads to confirm how a review
 		// obtains its working tree. See repo_mode.go for the two
 		// modes.

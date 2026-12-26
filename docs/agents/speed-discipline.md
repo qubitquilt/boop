@@ -105,9 +105,9 @@ Flagged violations (ticket + mitigation): none open.
   digest-pinned images exist because a cold path is the slow
   path. A new dependency or tool that cannot use them carries
   its cost explicitly.
-- **Nightly work pays the slow paths so PRs do not.** The
-  `rebuild-runner-nightly` rebuild and the digest sync exist so
-  PR-time builds reuse hot caches.
+- **Scheduled work pays the slow paths so PRs do not.** The
+  nightly `image-pin-check` reuses hot caches and proves the
+  committed pins stay servable, so PR-time builds pay for neither.
 - **Timeouts are the backstop, not the mechanism.** Every
   workflow carries `timeout-minutes`; a timeout firing is a
   failure of the budget, and the timeout hit is a flag, not a

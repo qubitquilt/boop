@@ -484,6 +484,7 @@ cluster, so they are not part of the `boop-secrets` path:
 | ---------------- | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `SONAR_TOKEN`    | `.github/workflows/sonarqube.yaml` | SonarQube/SonarCloud analysis token. Rotate in the Sonar console and update the repo secret.                                                                                                                                       |
 | `SONAR_HOST_URL` | `.github/workflows/sonarqube.yaml` | Base URL of the SonarQube server (`https://sonarcloud.io` for SonarCloud). The workflow fails before scanning when this is empty. Not secret in the credential sense, but kept alongside the token so the workflow has one source. |
+| (none)           | `.github/workflows/release.yaml`   | The release workflow needs no new secret: it runs on the job-scoped `GITHUB_TOKEN` (`contents: write`, `actions: write`). No repository secret, OpenBao key, or ExternalSecret entry is added.                                     |
 
 ## KMS
 
