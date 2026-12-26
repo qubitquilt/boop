@@ -4,13 +4,12 @@
 # The gate run-block is inline workflow YAML, so this test extracts
 # it between the BEGIN/END sync-gate markers (failing loud if the
 # markers vanish or duplicate), dedents by the BEGIN line's own
-# indent, and runs the extracted block against the eight event
-# shapes the gate decides on. It also drives emit_outputs directly
-# with an unknown surface key, which must fail closed (rc 1).
-#
-# A revert to positional emit_outputs arguments, a dropped
-# fail-closed branch, or a workflow_run path that moves pins
-# fails here instead of silently pinning a half-released fleet.
+# indent, and runs the extracted block against the event shapes
+# the gate decides on. The contract since unified releases: only
+# an explicit workflow_dispatch carrying the single bare release
+# version moves pins; an empty version fails closed (there is no
+# :stable fallback and no per-surface subset), and every
+# workflow_run completion is a no-op.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -20,8 +19,8 @@ work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
 
 fail() {
-echo "FAIL: $1"
-exit 1
+  echo "FAIL: $1"
+  exit 1
 }
 
 [ -f "${YAML}" ] || fail "sync-image-digests.yaml not found at ${YAML}"
@@ -34,10 +33,10 @@ end_count="$(grep -c 'END sync-gate contract' "${YAML}" || true)"
 gate_sh="${work}/gate.sh"
 awk '
 /BEGIN sync-gate contract/ {
-match($0, /^ */)
-prefix = substr($0, 1, RLENGTH)
-inside = 1
-next
+  match($0, /^ */)
+  prefix = substr($0, 1, RLENGTH)
+  inside = 1
+  next
 }
 /END sync-gate contract/ { inside = 0 }
 inside { print substr($0, length(prefix) + 1) }
@@ -47,102 +46,100 @@ inside { print substr($0, length(prefix) + 1) }
 grep -qx 'emit_outputs() {' "${gate_sh}" || fail "extracted gate block lacks emit_outputs() { (gate block moved or dedent broke)"
 grep -qx 'noop() {' "${gate_sh}" || fail "extracted gate block lacks noop() { (gate block moved or dedent broke)"
 bash -n "${gate_sh}" || fail "extracted gate block does not parse: $(bash -n "${gate_sh}" 2>&1)"
+# Retired per-surface interface regression guard over the WHOLE
+# workflow (not just the extracted gate block): the old input
+# names, gate outputs, and downstream REQ_* envs must not
+# reappear anywhere, and the dispatch inputs must be exactly
+# `version`.
+retired='IN_RECEIVER|IN_RUNNER|IN_WEB_ADMIN|IN_WEB_TENANT|IN_WEB_SITE|REQ_RECEIVER|REQ_RUNNER|REQ_WEB_ADMIN|REQ_WEB_TENANT|REQ_WEB_SITE|requested_for|inputs\.receiver|inputs\.runner|inputs\.web_admin|inputs\.web_tenant|inputs\.web_site|outputs\.receiver|outputs\.runner|outputs\.web_admin|outputs\.web_tenant|outputs\.web_site'
+if grep -qE "${retired}" "${YAML}"; then
+  fail "sync-image-digests.yaml still references retired per-surface sync inputs: $(grep -oE "${retired}" "${YAML}" | sort -u | tr '\n' ' ')"
+fi
+input_keys="$(
+  awk '/^  workflow_dispatch:/ { in_inputs = 1; next } /^permissions:/ { in_inputs = 0 } in_inputs && /^      [a-z_]+:$/ { gsub(/[: ]/, ""); print }' "${YAML}" | tr '\n' ' '
+)"
+[ "${input_keys}" = "version " ] \
+  || fail "sync-image-digests workflow_dispatch inputs are '${input_keys}', expected exactly 'version ' (single-version contract changed; update this test)"
 
 out_file="${work}/github_output"
 
 # Run the extracted gate with every input defaulted empty plus the
 # per-scenario overrides. GITHUB_OUTPUT is the file the gate writes.
 run_gate() {
-local label="$1"
-shift
-local -a base=(
-EVENT_NAME= UPSTREAM_NAME= UPSTREAM_CONCLUSION= UPSTREAM_EVENT=
-HEAD_REF= HEAD_BRANCH=
-IN_RECEIVER= IN_RUNNER= IN_WEB_ADMIN= IN_WEB_TENANT= IN_WEB_SITE=
-)
-: > "${out_file}"
-if ! env "${base[@]}" "$@" GITHUB_OUTPUT="${out_file}" \
-bash "${gate_sh}" > "${work}/gate.log" 2>&1; then
-fail "${label}: gate exited non-zero: $(cat "${work}/gate.log")"
-fi
+  local label="$1"
+  shift
+  local -a base=(
+    EVENT_NAME= IN_VERSION=
+  )
+  : > "${out_file}"
+  if ! env "${base[@]}" "$@" GITHUB_OUTPUT="${out_file}" \
+      bash "${gate_sh}" > "${work}/gate.log" 2>&1; then
+    fail "${label}: gate exited non-zero: $(cat "${work}/gate.log")"
+  fi
 }
 
-# assert_outputs <label> <proceed> <mode> <receiver> <runner> <web_admin> <web_tenant> <web_site>
+# expect_gate_fail <label> <want-text> [env assignments...]
+expect_gate_fail() {
+  local label="$1" want_text="$2"
+  shift 2
+  local -a base=(
+    EVENT_NAME= IN_VERSION=
+  )
+  : > "${out_file}"
+  local rc=0
+  env "${base[@]}" "$@" GITHUB_OUTPUT="${out_file}" \
+      bash "${gate_sh}" > "${work}/gate.log" 2>&1 || rc=$?
+  [ "${rc}" -ne 0 ] || fail "${label}: gate exited 0, expected fail-closed non-zero"
+  grep -qF "${want_text}" "${work}/gate.log" \
+    || fail "${label}: gate log lacks '${want_text}': $(cat "${work}/gate.log")"
+  if grep -qx 'proceed=true' "${out_file}"; then
+    fail "${label}: gate emitted proceed=true before failing closed"
+  fi
+}
+
 assert_outputs() {
-local label="$1" proceed="$2" mode="$3" receiver="$4" runner="$5"
-local web_admin="$6" web_tenant="$7" web_site="$8"
-local key want
-for pair in \
-"proceed=${proceed}" "mode=${mode}" \
-"receiver=${receiver}" "runner=${runner}" \
-"web_admin=${web_admin}" "web_tenant=${web_tenant}" \
-"web_site=${web_site}"; do
-key="${pair%%=*}"
-want="${pair#*=}"
-grep -qx "${key}=${want}" "${out_file}" \
-|| fail "${label}: expected '${key}=${want}', got:
+  local label="$1" want_proceed="$2" want_version="$3"
+  grep -qx "proceed=${want_proceed}" "${out_file}" \
+    || fail "${label}: expected 'proceed=${want_proceed}', got:
 $(cat "${out_file}")"
-done
+  grep -qx "version=${want_version}" "${out_file}" \
+    || fail "${label}: expected 'version=${want_version}', got:
+$(cat "${out_file}")"
 }
 
-# 1. Manual dispatch with a subset of version inputs: only the named
-# surfaces move, the rest emit empty (pins untouched downstream).
-run_gate "dispatch subset" \
-EVENT_NAME=workflow_dispatch IN_RECEIVER=1.2.3 IN_WEB_SITE=0.3.0
-assert_outputs "dispatch subset" true release 1.2.3 "" "" "" 0.3.0
+# 1. Manual dispatch with the bare release version: proceed, and
+# the one version flows to every deployed surface downstream.
+run_gate "dispatch version" \
+  EVENT_NAME=workflow_dispatch IN_VERSION=1.2.3
+assert_outputs "dispatch version" true 1.2.3
 
-# 2. Manual dispatch with no inputs: rollback path, every surface stable.
-run_gate "dispatch no inputs" EVENT_NAME=workflow_dispatch
-assert_outputs "dispatch no inputs" true stable "" "" "" "" ""
+# 2. Manual dispatch with NO version: fail closed. There is no
+# :stable rollback mode any more; rollback is dispatching the
+# previous unified release version.
+expect_gate_fail "dispatch empty version" "requires a bare release version" \
+  EVENT_NAME=workflow_dispatch
 
-# 3. Unexpected event name: no-op.
+# 2b. Non-semver versions fail closed too: `stable` must not pass
+# (it would reopen the removed stable mode downstream), nor a
+# v-prefixed or shortened version.
+expect_gate_fail "dispatch stable" "not a bare" \
+  EVENT_NAME=workflow_dispatch IN_VERSION=stable
+expect_gate_fail "dispatch v-prefix" "not a bare" \
+  EVENT_NAME=workflow_dispatch IN_VERSION=v0.2.0
+expect_gate_fail "dispatch short version" "not a bare" \
+  EVENT_NAME=workflow_dispatch IN_VERSION=0.2
+run_gate "dispatch 0.2.0" \
+  EVENT_NAME=workflow_dispatch IN_VERSION=0.2.0
+assert_outputs "dispatch 0.2.0" true 0.2.0
+
+# 3. workflow_run success on the unified release tag: no-op.
+# Pins move only on the explicit dispatch, never per-build.
+run_gate "workflow_run release tag" \
+  EVENT_NAME=workflow_run
+assert_outputs "workflow_run release tag" false ""
+
+# 4. Unexpected event name: no-op.
 run_gate "unexpected event" EVENT_NAME=push
-assert_outputs "unexpected event" false noop "" "" "" "" ""
+assert_outputs "unexpected event" false ""
 
-# 4. workflow_run with a non-success upstream conclusion: no-op.
-run_gate "upstream failed" \
-EVENT_NAME=workflow_run UPSTREAM_NAME=build-receiver \
-UPSTREAM_CONCLUSION=failure UPSTREAM_EVENT=push HEAD_REF=receiver-v1.2.3
-assert_outputs "upstream failed" false noop "" "" "" "" ""
-
-# 5. workflow_run from an unknown upstream workflow: no-op.
-run_gate "unknown upstream" \
-EVENT_NAME=workflow_run UPSTREAM_NAME=build-nope \
-UPSTREAM_CONCLUSION=success UPSTREAM_EVENT=push HEAD_REF=receiver-v1.2.3
-assert_outputs "unknown upstream" false noop "" "" "" "" ""
-
-# 6. workflow_run success from a branch push (not a release tag): no-op.
-run_gate "branch build" \
-EVENT_NAME=workflow_run UPSTREAM_NAME=build-receiver \
-UPSTREAM_CONCLUSION=success UPSTREAM_EVENT=push HEAD_REF=main HEAD_BRANCH=main
-assert_outputs "branch build" false noop "" "" "" "" ""
-
-# 7. workflow_run success on the unified release tag: no-op.
-# Pins move only on the explicit dispatch release.yaml sends
-# after the build wave, never per-build completion.
-run_gate "unified release tag" \
-EVENT_NAME=workflow_run UPSTREAM_NAME=build-receiver \
-UPSTREAM_CONCLUSION=success UPSTREAM_EVENT=push HEAD_REF=v1.2.3
-assert_outputs "unified release tag" false noop "" "" "" "" ""
-
-# 8. Same shape carried by HEAD_BRANCH with HEAD_REF empty, from a
-# web build: still no-op (no per-surface release path remains).
-run_gate "unified release tag head_branch" \
-EVENT_NAME=workflow_run UPSTREAM_NAME=build-web-admin \
-UPSTREAM_CONCLUSION=success UPSTREAM_EVENT=push \
-HEAD_REF= HEAD_BRANCH=v0.3.0
-assert_outputs "unified release tag head_branch" false noop "" "" "" "" ""
-
-# Unknown surface key fails closed: emit_outputs extracted alone must
-# return 1 and name the bad key, never land it in a neighbor's slot.
-driver="${work}/emit-driver.sh"
-awk '/^emit_outputs\(\) \{/,/^\}$/' "${gate_sh}" > "${driver}"
-grep -qx '}' "${driver}" || fail "emit_outputs extraction lacks its closing brace (function shape changed; update this test)"
-printf '%s\n' 'emit_outputs true release "bogus=1.2.3"' >> "${driver}"
-rc=0
-env GITHUB_OUTPUT="${out_file}" bash "${driver}" > "${work}/emit.log" 2>&1 || rc=$?
-[ "${rc}" -ne 0 ] || fail "emit_outputs with unknown key 'bogus' exited 0"
-grep -q "unknown surface key 'bogus'" "${work}/emit.log" \
-|| fail "emit_outputs unknown-key did not name the key: $(cat "${work}/emit.log")"
-
-echo "PASS: sync-image-digests gate contract tests passed"
+echo "PASS: sync gate contract tests passed"

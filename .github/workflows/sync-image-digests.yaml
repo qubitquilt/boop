@@ -28,28 +28,27 @@ name: sync-image-digests
 # release-tag builds deploy nothing on their own. Their
 # `workflow_run` completions arrive here and exit success as
 # no-ops with a log line. Only an explicit `workflow_dispatch`
-# moves pins:
+# with the single bare release version moves pins:
 #
-# - A dispatch with per-surface bare-version inputs (e.g.
-#   `receiver: 0.2.0`, all set to the one release version by
-#   release.yaml after its build wave). Empty inputs are not in
-#   this release and their pins are untouched — a partial release
-#   cannot move other pins, and a mixed dispatch never falls back
-#   to `:stable` for the unset surfaces. A dispatch with NO inputs
-#   at all is the documented rollback path: every surface resolves
-#   its current `:stable`.
+# - `version: 1.0.0` pins every deployed surface at that one
+#   version. The release workflow sends it after a fully green
+#   build wave; a human sends it to roll back to a previous
+#   unified release. An empty version fails closed — there is
+#   no `:stable` fallback and no per-surface subset: every
+#   deployed surface resolves `image:<version>` or the run
+#   fails before any pin is written.
 #
 # All requested digests are resolved and verified against GHCR
 # (verify-image-digest.sh) before any pin is written, so a missing
 # version fails closed with every previous pin still in place. There
-# is no sibling wait any more: each surface syncs independently, and
+# is no sibling wait any more: runs are serialized:
 # the shared sync PR branch is serialized by the concurrency group
 # with cancel-in-progress disabled, so a stray run cannot cancel a
 # release tail.
 #
 # The CLI image is excluded: it has no overlay or JOB_IMAGE consumer.
-# Its own build workflow still publishes its `cli-v*` release tags
-# including `:stable`.
+# Its build workflow publishes the same unified `vX.Y.Z` release tags
+# (including `:stable`) as every other surface.
 
 on:
   workflow_run:
@@ -57,28 +56,8 @@ on:
     types: [completed]
   workflow_dispatch:
     inputs:
-      receiver:
-        description: 'Bare receiver version to pin (e.g. 0.1.0). Empty = not in this release.'
-        required: false
-        type: string
-        default: ''
-      runner:
-        description: 'Bare runner version to pin (e.g. 0.1.0). Empty = not in this release.'
-        required: false
-        type: string
-        default: ''
-      web_admin:
-        description: 'Bare web-admin version to pin (e.g. 0.1.0). Empty = not in this release.'
-        required: false
-        type: string
-        default: ''
-      web_tenant:
-        description: 'Bare web-tenant version to pin (e.g. 0.1.0). Empty = not in this release.'
-        required: false
-        type: string
-        default: ''
-      web_site:
-        description: 'Bare web-site version to pin (e.g. 0.1.0). Empty = not in this release.'
+      version:
+        description: 'Bare unified release version to pin for every deployed surface (e.g. 0.2.0). Required: an empty dispatch fails closed - there is no :stable fallback. Rollback = dispatch the previous release version.'
         required: false
         type: string
         default: ''
@@ -105,66 +84,38 @@ jobs:
         id: gate
         env:
           EVENT_NAME: ${{ github.event_name }}
-          IN_RECEIVER: ${{ inputs.receiver }}
-          IN_RUNNER: ${{ inputs.runner }}
-          IN_WEB_ADMIN: ${{ inputs.web_admin }}
-          IN_WEB_TENANT: ${{ inputs.web_tenant }}
-          IN_WEB_SITE: ${{ inputs.web_site }}
+          IN_VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
           # BEGIN sync-gate contract: test-sync-gate.sh extracts the block between the BEGIN/END markers.
-          # Surface versions are named key=value arguments, so each
-          # call site states which surface each version feeds; an
-          # unknown key fails closed instead of silently landing in
-          # a neighbor's output slot. Unset surfaces emit empty.
           emit_outputs() {
-            local proceed="$1" mode="$2" pair
-            shift 2
-            local receiver="" runner="" web_admin="" web_tenant="" web_site=""
-            for pair in "$@"; do
-              case "${pair}" in
-                receiver=*) receiver="${pair#receiver=}" ;;
-                runner=*) runner="${pair#runner=}" ;;
-                web_admin=*) web_admin="${pair#web_admin=}" ;;
-                web_tenant=*) web_tenant="${pair#web_tenant=}" ;;
-                web_site=*) web_site="${pair#web_site=}" ;;
-                *)
-                  echo "::error::emit_outputs: unknown surface key '${pair%%=*}'" >&2
-                  return 1
-                  ;;
-              esac
-            done
+            local proceed="$1" version="$2"
             echo "proceed=${proceed}" >> "${GITHUB_OUTPUT}"
-            echo "mode=${mode}" >> "${GITHUB_OUTPUT}"
-            echo "receiver=${receiver}" >> "${GITHUB_OUTPUT}"
-            echo "runner=${runner}" >> "${GITHUB_OUTPUT}"
-            echo "web_admin=${web_admin}" >> "${GITHUB_OUTPUT}"
-            echo "web_tenant=${web_tenant}" >> "${GITHUB_OUTPUT}"
-            echo "web_site=${web_site}" >> "${GITHUB_OUTPUT}"
+            echo "version=${version}" >> "${GITHUB_OUTPUT}"
           }
           noop() {
             echo "No-op: $1 No pins move; exiting success."
-            emit_outputs false noop
+            emit_outputs false ""
           }
           if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
-            if [ -n "${IN_RECEIVER}${IN_RUNNER}${IN_WEB_ADMIN}${IN_WEB_TENANT}${IN_WEB_SITE}" ]; then
-              echo "Release dispatch: pinning the surfaces with a version input; unset surfaces stay untouched."
-              emit_outputs true release \
-                "receiver=${IN_RECEIVER}" "runner=${IN_RUNNER}" \
-                "web_admin=${IN_WEB_ADMIN}" "web_tenant=${IN_WEB_TENANT}" \
-                "web_site=${IN_WEB_SITE}"
-            else
-              echo "Manual dispatch with no inputs: rollback path, resolving current :stable for every surface."
-              emit_outputs true stable
+            if [ -z "${IN_VERSION}" ]; then
+              echo "::error::workflow_dispatch requires a bare release version (inputs.version); there is no :stable fallback. Rollback = dispatch the previous unified release version."
+              exit 1
             fi
+            if ! [[ "${IN_VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::inputs.version '${IN_VERSION}' is not a bare <major>.<minor>.<patch> version (no leading v, no :stable tag injection); dispatch the release version to pin, e.g. 0.2.0."
+              exit 1
+            fi
+            echo "Release dispatch: pinning every deployed surface at ${IN_VERSION}."
+            emit_outputs true "${IN_VERSION}"
             exit 0
           fi
           # workflow_run events never move pins under unified
-          # releases: release.yaml dispatches one sync with every
-          # deployed surface after the build wave, so a single
-          # surface's build completion cannot pin a half-released
-          # fleet.
-          noop "event '${EVENT_NAME}': pins move only on an explicit dispatch (release workflow or rollback)."
+          # releases: release.yaml dispatches one sync with the
+          # release version after a fully green build wave, so a
+          # single surface's build completion cannot pin a
+          # half-released fleet.
+          noop "event '${EVENT_NAME}': pins move only on an explicit version dispatch (release workflow or rollback)."
           exit 0
           # END sync-gate contract
 
@@ -218,26 +169,18 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # Resolve EVERY digest this run will pin, and verify each one
-      # against GHCR, before any pin is written. Release mode: a set
-      # input resolves `image:<bare-version>` and fails closed when
-      # missing; an empty input does no lookup and leaves that pin
-      # untouched. Stable mode (manual dispatch with no inputs, the
-      # rollback path): every surface resolves `:stable` — receiver
-      # and runner hard-fail when it is missing, the web images
-      # tolerate a missing `:stable` during their bootstrap window
-      # (preserved asymmetry from the previous all-stable sync).
+      # Resolve EVERY deployed surface's digest for the one
+      # requested version and verify each against GHCR
+      # (verify-image-digest.sh) before any pin is written. Every
+      # surface is required: a missing :<version> tag on any image
+      # fails the run with all previous pins still in place. There
+      # is no :stable mode and no per-surface exemption.
       - name: Resolve release digests (verified before any pin write)
         id: digests
         if: steps.gate.outputs.proceed == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          MODE: ${{ steps.gate.outputs.mode }}
-          REQ_RECEIVER: ${{ steps.gate.outputs.receiver }}
-          REQ_RUNNER: ${{ steps.gate.outputs.runner }}
-          REQ_WEB_ADMIN: ${{ steps.gate.outputs.web_admin }}
-          REQ_WEB_TENANT: ${{ steps.gate.outputs.web_tenant }}
-          REQ_WEB_SITE: ${{ steps.gate.outputs.web_site }}
+          REQ_VERSION: ${{ steps.gate.outputs.version }}
         run: |
           set -euo pipefail
           source .github/scripts/gh-with-retry.sh
@@ -270,32 +213,8 @@ jobs:
             fi
             return 0
           }
-          requested_for() {
-            case "$1" in
-              boop-receiver) printf '%s' "${REQ_RECEIVER}" ;;
-              boop-runner) printf '%s' "${REQ_RUNNER}" ;;
-              boop-web-admin) printf '%s' "${REQ_WEB_ADMIN}" ;;
-              boop-web-tenant) printf '%s' "${REQ_WEB_TENANT}" ;;
-              boop-web-site) printf '%s' "${REQ_WEB_SITE}" ;;
-            esac
-          }
           for IMAGE_NAME in boop-receiver boop-runner boop-web-admin boop-web-tenant boop-web-site; do
-            REQUIRED=true
-            if [ "${MODE}" = "stable" ]; then
-              TAG="stable"
-              case "${IMAGE_NAME}" in
-                boop-receiver|boop-runner) REQUIRED=true ;;
-                *) REQUIRED=false ;;
-              esac
-            else
-              VERSION="$(requested_for "${IMAGE_NAME}")"
-              if [ -z "${VERSION}" ]; then
-                echo "${IMAGE_NAME} is not in this release; pin untouched, no lookup."
-                echo "${IMAGE_NAME}=" >> "${GITHUB_OUTPUT}"
-                continue
-              fi
-              TAG="${VERSION}"
-            fi
+            TAG="${REQ_VERSION}"
             rc=0
             resolve_digest "${IMAGE_NAME}" "${TAG}" || rc=$?
             if [ "${rc}" -eq 0 ]; then
@@ -304,9 +223,6 @@ jobs:
               # write a pin nobody can pull.
               .github/scripts/verify-image-digest.sh "ghcr.io/qubitquilt/${IMAGE_NAME}" "${RESOLVED_DIGEST}"
               echo "${IMAGE_NAME}=${RESOLVED_DIGEST}" >> "${GITHUB_OUTPUT}"
-            elif [ "${rc}" -eq 1 ] && [ "${REQUIRED}" = "false" ]; then
-              echo "::warning::No :stable version found for ${IMAGE_NAME} yet; skipping its digest pin."
-              echo "${IMAGE_NAME}=" >> "${GITHUB_OUTPUT}"
             elif [ "${rc}" -eq 1 ]; then
               echo "::error::No :${TAG} version found for ${IMAGE_NAME}"
               exit 1
@@ -349,9 +265,8 @@ jobs:
             echo "is_update=false" >> "${GITHUB_OUTPUT}"
           fi
 
-      # Field-scoped writes only: a surface with no resolved digest in
-      # this run (not requested, or a tolerated missing web `:stable`)
-      # keeps its committed pin byte-for-byte.
+      # Every deployed surface resolves a digest in this run (all
+      # required and verified above), so every pin below is rewritten.
       - name: Update overlay + ConfigMap digests
         if: steps.gate.outputs.proceed == 'true'
         env:
