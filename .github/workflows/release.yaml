@@ -17,9 +17,12 @@ name: Release
 #
 # Tag pushes made with GITHUB_TOKEN do not trigger workflows, so the
 # builds are dispatched explicitly at each tag. A dispatched build
-# on a tag ref stamps VERSION=<bare version> and RELEASE=true (the
-# build stamp keys on ref type/name, not the event), which is what
-# publishes X.Y.Z/vX.Y.Z/stable and what the digest sync requires.
+# on a tag ref stamps VERSION=<bare version> from the ref type/name
+# (not the event), and its publish step (`!= 'pull_request'`) pushes
+# X.Y.Z/vX.Y.Z/stable. The digest sync is dispatched below with
+# explicit bare-version inputs; the workflow_run gate in
+# sync-image-digests.yaml keys off the upstream ref/tag name and
+# event instead. No stamp output gates the sync.
 #
 # A tag pushed here is burned even if its build then fails: versions
 # are never reused. The recovery is the next patch (or a forced run
@@ -96,13 +99,18 @@ jobs:
           HEAD_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          ALL_SURFACES="receiver runner cli web-admin web-tenant web-site"
+          # Surface roster from release-surfaces.sh, the single
+          # source release-plan.sh also defaults to. Sourcing it
+          # (and validating the list) keeps this step from becoming
+          # a second hardcoded copy that drifts.
+          source .github/scripts/release-surfaces.sh
+          release_surface_list > /dev/null
           if [ "${EVENT_NAME}" = "schedule" ]; then
-            SURFACES="${ALL_SURFACES}"
+            SURFACES="${RELEASE_SURFACES}"
             BUMP="auto"
             FORCE="0"
           else
-            SURFACES="${ALL_SURFACES}"
+            SURFACES="${RELEASE_SURFACES}"
             if [ "${IN_SURFACE}" != "auto" ] && [ "${IN_SURFACE}" != "all" ]; then
               SURFACES="${IN_SURFACE}"
             fi
@@ -245,14 +253,13 @@ jobs:
           args=()
           while IFS=$'\t' read -r surface tag new_version prev_tag conclusion; do
             [ "${conclusion}" = "success" ] || continue
-            case "${surface}" in
-              receiver) args+=(-f "receiver=${new_version}") ;;
-              runner) args+=(-f "runner=${new_version}") ;;
-              web-admin) args+=(-f "web_admin=${new_version}") ;;
-              web-tenant) args+=(-f "web_tenant=${new_version}") ;;
-              web-site) args+=(-f "web_site=${new_version}") ;;
-              cli) ;;
-            esac
+            # Input names are the surface name with '-' -> '_'
+            # (web-admin -> web_admin), matching
+            # sync-image-digests' workflow_dispatch inputs, derived
+            # here instead of repeating the surface roster.
+            [ "${surface}" != "cli" ] || continue
+            input_name="$(printf '%s' "${surface}" | tr '-' '_')"
+            args+=(-f "${input_name}=${new_version}")
           done < results.tsv
           if [ "${#args[@]}" -eq 0 ]; then
             echo "No deployed surface built successfully; skipping digest sync."
@@ -266,7 +273,7 @@ jobs:
         if: steps.plan.outputs.has_cut == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          HEAD_REF: ${{ github.sha }}
+          RELEASE_HEAD_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           source .github/scripts/gh-with-retry.sh

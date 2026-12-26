@@ -34,7 +34,7 @@ import {
 } from "./fixtures/admin.mjs";
 import {
   ME_TENANTS,
-VERSION,
+RECEIVER_VERSION,
   OTHER_TENANT_SUMMARY,
   RUN_99,
   RUN_99_FEEDBACK,
@@ -83,7 +83,7 @@ const eventFixture = (scope, stage) => [
 export const ROUTES = new Map([
   // --- Identity and catalogs ---------------------------------------
   ["/api/me/tenants", ME_TENANTS],
-  ["/api/version", VERSION],
+  ["/api/version", RECEIVER_VERSION],
   ["/api/skills", SKILLS],
 
   // --- Tenant console ----------------------------------------------

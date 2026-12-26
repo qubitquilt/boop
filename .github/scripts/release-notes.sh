@@ -9,7 +9,12 @@
 # <prev_tag>..HEAD touching the surface's owned paths (see
 # release-surfaces.sh); with an empty prev_tag (bootstrap) the range
 # is v0.1.0..HEAD when that ref resolves, else full history over the
-# owned paths. HEAD_REF overrides the range end (default HEAD).
+# owned paths. RELEASE_HEAD_SHA overrides the range end (default
+# HEAD). The RELEASE_ prefix keeps the override from colliding with
+# GitHub Actions' HEAD_REF (the workflow_run head_ref field
+# sync-image-digests populates), which names a branch or tag rather
+# than a range end — a copied step would otherwise silently change
+# the notes range.
 #
 # Sections: Breaking changes / Features / Fixes / Other; empty
 # sections are omitted. A trailing (#1234) in a subject is linked to
@@ -32,7 +37,7 @@ if [ -z "${surface}" ] || [ -z "${version}" ]; then
 fi
 surface_paths "${surface}" > /dev/null
 
-head_ref="${HEAD_REF:-HEAD}"
+head_sha="${RELEASE_HEAD_SHA:-HEAD}"
 
 # Owned paths as git pathspecs (trailing /** -> directory pathspec)
 # and as printed for the footer (verbatim map entries).
@@ -48,11 +53,11 @@ done < <(surface_paths "${surface}")
 
 range=""
 if [ -n "${prev_tag}" ]; then
-  range="${prev_tag}..${head_ref}"
+  range="${prev_tag}..${head_sha}"
 elif git rev-parse --verify 'v0.1.0^{commit}' > /dev/null 2>&1; then
-  range="v0.1.0..${head_ref}"
+  range="v0.1.0..${head_sha}"
 else
-  range="${head_ref}"
+  range="${head_sha}"
 fi
 
 # Repo slug (owner/repo) from origin, when derivable.

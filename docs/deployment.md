@@ -268,7 +268,7 @@ tail.
 1. Commit lands on `main` (direct push or PR merge).
 2. The build workflows run conditionally on each commit's `paths:`
    filter, as before. Each publishing build runs its computed stamp
-   step with `RELEASE=false` and pushes `main` and `main-<shortsha>`
+   step and pushes `main` and `main-<shortsha>`
    tags only — no `stable`, no `latest`. On `pull_request` events the
    build stays local and pushes nothing.
 3. On completion, `workflow_run` fires `sync-image-digests`. Its
@@ -296,7 +296,7 @@ git push origin receiver-v0.2.0
 
 2. Only that surface's build workflow matches its tag trigger
    (`tags: ['receiver-v*']` for the receiver). Its computed stamp step
-   sees its own prefix, outputs `VERSION=0.2.0`, `RELEASE=true`, and
+   sees its own prefix, outputs `VERSION=0.2.0` and
    three fully-qualified tags: `:0.2.0`, `:v0.2.0`, `:stable`. There is
    no `:latest` and no floating major/minor tag any more. The other
    surfaces' builds do not run, and their `:stable` tags do not move.

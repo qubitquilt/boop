@@ -16,6 +16,14 @@ on:
     paths:
       - 'apps/receiver/**'
       - '.github/workflows/build-receiver.yaml'
+  # Manual dispatch: release.yaml dispatches this workflow at a
+  # receiver-v* tag (token-pushed tags trigger no workflow), and a
+  # human can dispatch it to rebuild a ref. The stamp keys on ref
+  # type/name, so a dispatch at a tag publishes X.Y.Z/vX.Y.Z/stable;
+  # a dispatch elsewhere publishes dev tags only, never :stable.
+  # The publish step gates on `!= 'pull_request'` so dispatches push
+  # while PR builds never do.
+  workflow_dispatch:
 
 # BOOP-146: cancel superseded runs instead of queueing them — a
 # pushed-over build produces a digest nothing will ever pin
@@ -185,7 +193,6 @@ jobs:
             VERSION="${GITHUB_REF_NAME#"$PREFIX"}"
             echo "VERSION=${VERSION}" >> "$GITHUB_OUTPUT"
             echo "COMMIT=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
-            echo "RELEASE=true" >> "$GITHUB_OUTPUT"
             {
               echo "TAGS<<EOF"
               echo "${IMAGE}:${VERSION}"
@@ -196,7 +203,6 @@ jobs:
           elif [ "$GITHUB_REF_TYPE" = "branch" ] && [ "$GITHUB_REF_NAME" = "main" ]; then
             echo "VERSION=dev-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
             echo "COMMIT=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
-            echo "RELEASE=false" >> "$GITHUB_OUTPUT"
             {
               echo "TAGS<<EOF"
               echo "${IMAGE}:main"
@@ -206,7 +212,6 @@ jobs:
           else
             echo "VERSION=dev-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
             echo "COMMIT=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
-            echo "RELEASE=false" >> "$GITHUB_OUTPUT"
             {
               echo "TAGS<<EOF"
               echo "${IMAGE}:dev-${SHORT_SHA}"
@@ -219,7 +224,9 @@ jobs:
         with:
           context: apps/receiver
           platforms: linux/arm64
-          push: ${{ github.event_name == 'push' }}
+          # != 'pull_request' (not == 'push') so a workflow_dispatch
+          # at a release tag publishes; PR builds never push.
+          push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.stamp.outputs.TAGS }}
           labels: |
             org.opencontainers.image.revision=${{ github.sha }}

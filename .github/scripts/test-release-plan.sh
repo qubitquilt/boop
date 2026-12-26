@@ -128,4 +128,41 @@ rc=0
 env SURFACES=receiver BUMP=huge bash "${PLAN}" > /dev/null 2>&1 || rc=$?
 [ "${rc}" -ne 0 ] || fail "invalid BUMP exited 0"
 
+# Plan-level collision wiring: a computed tag that already exists at
+# a different (off-head) commit must abort the whole plan through the
+# release-plan.sh main path — non-zero exit, stderr naming
+# surface+tag, and no partial plan on stdout — not just fail when
+# computed_tag_collision is called directly above. The v1.0.1 tag
+# sits on a side commit that is not merged into the plan head, so it
+# is not prev_tag (which is scoped to tags merged into HEAD) and the
+# patch the fix commit computes collides with it.
+repo2="${work}/repo2"
+mkdir -p "${repo2}"
+cd "${repo2}"
+git init -q -b main .
+git config user.email test@example.com
+git config user.name "Release Plan Test"
+git config commit.gpgsign false
+git config tag.gpgsign false
+commit_change apps/receiver/main.go "init receiver"
+git tag receiver-v1.0.0
+commit_change apps/receiver/main.go "fix(receiver): patch null deref"
+git checkout -qb side 'HEAD~1'
+commit_change apps/receiver/main.go "fix(receiver): side-branch fix"
+git tag receiver-v1.0.1
+git checkout -q main
+
+rc=0
+plan_out="$(env SURFACES="runner receiver" BUMP=auto FORCE=0 HEAD_SHA=HEAD bash "${PLAN}" 2> plan_err.txt)" || rc=$?
+[ "${rc}" -ne 0 ] || fail "plan-level collision exited 0 for a burned computed tag"
+[ -z "${plan_out}" ] || fail "plan-level collision emitted a partial plan: ${plan_out}"
+grep -q "receiver-v1.0.1" plan_err.txt || fail "plan-level collision did not name the tag: $(cat plan_err.txt)"
+grep -q "receiver" plan_err.txt || fail "plan-level collision did not name the surface: $(cat plan_err.txt)"
+
+# Positive control: without the burned tag the same fixture cuts.
+git tag -d receiver-v1.0.1 > /dev/null
+plan_out="$(env SURFACES="runner receiver" BUMP=auto FORCE=0 HEAD_SHA=HEAD bash "${PLAN}")"
+printf '%s\n' "${plan_out}" | awk -F'\t' '$1 == "receiver" && $2 == "cut" && $3 == "1.0.1" { found = 1 } END { exit(found ? 0 : 1) }' \
+  || fail "positive control: expected a receiver 1.0.1 cut line, got: ${plan_out}"
+
 echo "PASS: release-plan.sh contract tests passed"

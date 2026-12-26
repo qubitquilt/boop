@@ -116,14 +116,34 @@ jobs:
           IN_WEB_SITE: ${{ inputs.web_site }}
         run: |
           set -euo pipefail
+          # Surface versions are named key=value arguments, so each
+          # call site states which surface each version feeds; an
+          # unknown key fails closed instead of silently landing in
+          # a neighbor's output slot. Unset surfaces emit empty.
           emit_outputs() {
-            echo "proceed=$1" >> "${GITHUB_OUTPUT}"
-            echo "mode=$2" >> "${GITHUB_OUTPUT}"
-            echo "receiver=${3:-}" >> "${GITHUB_OUTPUT}"
-            echo "runner=${4:-}" >> "${GITHUB_OUTPUT}"
-            echo "web_admin=${5:-}" >> "${GITHUB_OUTPUT}"
-            echo "web_tenant=${6:-}" >> "${GITHUB_OUTPUT}"
-            echo "web_site=${7:-}" >> "${GITHUB_OUTPUT}"
+            local proceed="$1" mode="$2" pair
+            shift 2
+            local receiver="" runner="" web_admin="" web_tenant="" web_site=""
+            for pair in "$@"; do
+              case "${pair}" in
+                receiver=*) receiver="${pair#receiver=}" ;;
+                runner=*) runner="${pair#runner=}" ;;
+                web_admin=*) web_admin="${pair#web_admin=}" ;;
+                web_tenant=*) web_tenant="${pair#web_tenant=}" ;;
+                web_site=*) web_site="${pair#web_site=}" ;;
+                *)
+                  echo "::error::emit_outputs: unknown surface key '${pair%%=*}'" >&2
+                  return 1
+                  ;;
+              esac
+            done
+            echo "proceed=${proceed}" >> "${GITHUB_OUTPUT}"
+            echo "mode=${mode}" >> "${GITHUB_OUTPUT}"
+            echo "receiver=${receiver}" >> "${GITHUB_OUTPUT}"
+            echo "runner=${runner}" >> "${GITHUB_OUTPUT}"
+            echo "web_admin=${web_admin}" >> "${GITHUB_OUTPUT}"
+            echo "web_tenant=${web_tenant}" >> "${GITHUB_OUTPUT}"
+            echo "web_site=${web_site}" >> "${GITHUB_OUTPUT}"
           }
           noop() {
             echo "No-op: $1 No pins move; exiting success."
@@ -132,7 +152,10 @@ jobs:
           if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
             if [ -n "${IN_RECEIVER}${IN_RUNNER}${IN_WEB_ADMIN}${IN_WEB_TENANT}${IN_WEB_SITE}" ]; then
               echo "Release dispatch: pinning the surfaces with a version input; unset surfaces stay untouched."
-              emit_outputs true release "${IN_RECEIVER}" "${IN_RUNNER}" "${IN_WEB_ADMIN}" "${IN_WEB_TENANT}" "${IN_WEB_SITE}"
+              emit_outputs true release \
+                "receiver=${IN_RECEIVER}" "runner=${IN_RUNNER}" \
+                "web_admin=${IN_WEB_ADMIN}" "web_tenant=${IN_WEB_TENANT}" \
+                "web_site=${IN_WEB_SITE}"
             else
               echo "Manual dispatch with no inputs: rollback path, resolving current :stable for every surface."
               emit_outputs true stable
@@ -172,11 +195,11 @@ jobs:
           fi
           echo "Release run: upstream ${UPSTREAM_NAME} published ${SURFACE} ${VERSION}; pinning that one surface."
           case "${SURFACE}" in
-            receiver) emit_outputs true release "${VERSION}" ;;
-            runner) emit_outputs true release "" "${VERSION}" ;;
-            web_admin) emit_outputs true release "" "" "${VERSION}" ;;
-            web_tenant) emit_outputs true release "" "" "" "${VERSION}" ;;
-            web_site) emit_outputs true release "" "" "" "" "${VERSION}" ;;
+            receiver) emit_outputs true release "receiver=${VERSION}" ;;
+            runner) emit_outputs true release "runner=${VERSION}" ;;
+            web_admin) emit_outputs true release "web_admin=${VERSION}" ;;
+            web_tenant) emit_outputs true release "web_tenant=${VERSION}" ;;
+            web_site) emit_outputs true release "web_site=${VERSION}" ;;
           esac
 
       # The boop-runner-set pods do not ship the GitHub CLI or yq

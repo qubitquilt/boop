@@ -122,7 +122,12 @@ plan_main() {
       specs+=("${p}")
     done < <(surface_pathspecs "${surface}") || return 1
 
-    prev_tag="$(git tag -l "${surface}-v*" --sort=-v:refname | head -1)"
+    # Previous tag is the highest <surface>-v* merged into the plan
+    # head. Scoping to merged tags keeps a tag that exists off-head
+    # (e.g. on a side branch) from becoming prev_tag, so a computed
+    # tag colliding with it still reaches the fail-closed guard
+    # below instead of being masked as the previous version.
+    prev_tag="$(git tag --merged "${head_sha}" -l "${surface}-v*" --sort=-v:refname | head -1)"
     action="cut"
     new_version=""
     tag=""

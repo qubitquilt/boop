@@ -40,6 +40,7 @@ git tag web-tenant-v0.1.0
 
 commit_change apps/receiver/main.go "feat(receiver): add export api (#1234)"
 commit_change apps/receiver/main.go "fix(receiver): guard null deref (#77)"
+fix_sha="$(git rev-parse HEAD)"
 commit_change apps/receiver/main.go "feat(receiver)!: drop legacy mode (#99)"
 commit_change docs/readme.md "docs: tweak readme (#5)"
 commit_change apps/web-tenant/page.tsx "chore(web-tenant): tidy imports (#42)"
@@ -73,6 +74,16 @@ assert_contains "fixes section" "### Fixes" "${notes_out}"
 assert_contains "fix entry" "- guard null deref ([#77](https://github.com/qubitquilt/boop/pull/77))" "${notes_out}"
 assert_not_contains "out-of-scope commit" "tweak readme" "${notes_out}"
 assert_not_contains "conventional prefix stripped" "feat(receiver):" "${notes_out}"
+# RELEASE_HEAD_SHA overrides the range end: ending at the fix commit
+# drops the later breaking entry. The Actions-colliding HEAD_REF name
+# must NOT do this — it names a workflow_run ref, not a range end, so
+# the same value under HEAD_REF leaves the range at HEAD.
+range_out="$(RELEASE_HEAD_SHA="${fix_sha}" bash "${NOTES}" receiver receiver-v0.1.0 0.2.0)"
+assert_contains "range override includes fix" "guard null deref" "${range_out}"
+assert_not_contains "range override ends range" "drop legacy mode" "${range_out}"
+collision_out="$(HEAD_REF="${fix_sha}" bash "${NOTES}" receiver receiver-v0.1.0 0.2.0)"
+assert_contains "HEAD_REF is not the override" "drop legacy mode" "${collision_out}"
+
 assert_contains "footer prev tag" "> Previous tag: receiver-v0.1.0" "${notes_out}"
 assert_contains "footer owned paths" "apps/receiver/**" "${notes_out}"
 assert_contains "footer owned paths skills" "skills/**" "${notes_out}"
