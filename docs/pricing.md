@@ -28,17 +28,17 @@ below (#460).
 Flat pricing, no per-seat metering. Every tier's dashboard
 is multi-member; membership is tenant RBAC, not a plan axis.
 
-|                          | Free        | Team       | Business    | Enterprise  |
-| ------------------------ | ----------- | ---------- | ----------- | ----------- |
-| Price                    | $0          | $100/mo    | $400/mo     | custom      |
-| Priority class           | `boop-low`  | `boop-medium` | `boop-medium` | `boop-high` |
-| Storage (per-repo PVC)   | 1 GB        | 30 GB      | 100 GB      | custom      |
-| Platform token budget    | BYOK-only   | $50/mo     | $200/mo     | per contract |
-| Intelligence retention   | 30 days     | 90 days    | 365 days    | per contract |
-| Auto-fix (write profile) | -           | yes        | yes         | yes          |
-| Packets per review       | 3           | 5          | 8           | 12          |
-| Max concurrent reviews   | 1           | 3          | 6           | 12          |
-| Deepest review depth     | base        | plus       | apex        | apex        |
+|                          | Free       | Team          | Business      | Enterprise   |
+| ------------------------ | ---------- | ------------- | ------------- | ------------ |
+| Price                    | $0         | $100/mo       | $400/mo       | custom       |
+| Priority class           | `boop-low` | `boop-medium` | `boop-medium` | `boop-high`  |
+| Storage (per-repo PVC)   | 1 GB       | 30 GB         | 100 GB        | custom       |
+| Platform token budget    | BYOK-only  | $50/mo        | $200/mo       | per contract |
+| Intelligence retention   | 30 days    | 90 days       | 365 days      | per contract |
+| Auto-fix (write profile) | -          | yes           | yes           | yes          |
+| Packets per review       | 3          | 5             | 8             | 12           |
+| Max concurrent reviews   | 1          | 3             | 6             | 12           |
+| Deepest review depth     | base       | plus          | apex          | apex         |
 
 - **Free** - public repositories / OSS only, bring your own
   key (#462). Eligibility is enforced at onboarding/install
@@ -81,11 +81,11 @@ Code intelligence that lasts PR to PR is a tier lever:
 each plan declares how long the receiver keeps a tenant's
 PR summaries, findings ledger, and repo learnings.
 
-| Tier       | Window      |
-| ---------- | ----------- |
-| Free       | 30 days     |
-| Team       | 90 days     |
-| Business   | 365 days    |
+| Tier       | Window                         |
+| ---------- | ------------------------------ |
+| Free       | 30 days                        |
+| Team       | 90 days                        |
+| Business   | 365 days                       |
 | Enterprise | per contract (no ladder prune) |
 
 The retention tick prunes per tenant: summaries past the
@@ -162,11 +162,11 @@ allowance above is the tier-level one.
 
 ## Existing-tenant migration (#461, migration v83)
 
-| Old plan     | New plan   | Price effect                                      |
-| ------------ | ---------- | ------------------------------------------------- |
-| `solo`       | `team`     | grandfathered at $15/mo (price override, below)   |
-| `power_solo` | `team`     | $100/mo (ladder price, unchanged)                 |
-| `team`       | `business` | $400/mo (ladder price, unchanged)                 |
+| Old plan     | New plan     | Price effect                                    |
+| ------------ | ------------ | ----------------------------------------------- |
+| `solo`       | `team`       | grandfathered at $15/mo (price override, below) |
+| `power_solo` | `team`       | $100/mo (ladder price, unchanged)               |
+| `team`       | `business`   | $400/mo (ladder price, unchanged)               |
 | `enterprise` | `enterprise` | custom, unchanged                               |
 
 Grandfathering: migrated solo tenants keep $15/mo locked
@@ -191,20 +191,21 @@ allowance, and month-to-date spend from live telemetry;
 invoices remain an explicit empty state. Revisit trigger:
 the first self-serve paying tenant who must pay without
 operator handling. Until then prices are operator-managed
+
 - which is also why the grandfather override is a plain
-column, not a subscription object.
+  column, not a subscription object.
 
 ## How the ladder maps onto the tenants table
 
-| `tenants` column         | Free -> Enterprise source                                                                                                                                                                                                                                                                                                         |
-| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `plan`                   | `PlanSpecFor(plan)` - onboarding stamps `free` or `team` per the #462 eligibility rule, the homelab seed stamps `team`                                                                                                                                                                                                                         |
-| `price_override_usd`     | NULL = ladder price; set only for grandfathered migrated tenants (#461)                                                                                                                                                                                                                                                     |
-| `billing_mode`           | `platform` (bundled allowance, hard stop) or `byok` (tenant's own key); Free always resolves to `byok`. New paid tenants default `platform`; migrated tenants with a key/profile default `byok` (#464, migration v84)                                        |
-| `priority_class`         | Stamped from the spec; read per-webhook by the BOOP-21 resolver onto the Job's `priorityClassName`                                                                                                                                                                                                                               |
-| `daily_review_limit`     | Deprecated (BOOP-383); retained for schema compatibility with no receiver reader or writer                                                                                                                                                                                                                                       |
-| `monthly_review_limit`   | 0 on every tier (unset, not enforced); surfaced on the billing page                                                                                                                                                                                                                                                                  |
-| `storage_quota_gb`       | PVC size the BOOP-14 onboarding controller requests per repo                                                                                                                                                                                                                                                                     |
+| `tenants` column         | Free -> Enterprise source                                                                                                                                                                                                                                                                                                      |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `plan`                   | `PlanSpecFor(plan)` - onboarding stamps `free` or `team` per the #462 eligibility rule, the homelab seed stamps `team`                                                                                                                                                                                                         |
+| `price_override_usd`     | NULL = ladder price; set only for grandfathered migrated tenants (#461)                                                                                                                                                                                                                                                        |
+| `billing_mode`           | `platform` (bundled allowance, hard stop) or `byok` (tenant's own key); Free always resolves to `byok`. New paid tenants default `platform`; migrated tenants with a key/profile default `byok` (#464, migration v84)                                                                                                          |
+| `priority_class`         | Stamped from the spec; read per-webhook by the BOOP-21 resolver onto the Job's `priorityClassName`                                                                                                                                                                                                                             |
+| `daily_review_limit`     | Deprecated (BOOP-383); retained for schema compatibility with no receiver reader or writer                                                                                                                                                                                                                                     |
+| `monthly_review_limit`   | 0 on every tier (unset, not enforced); surfaced on the billing page                                                                                                                                                                                                                                                            |
+| `storage_quota_gb`       | PVC size the BOOP-14 onboarding controller requests per repo                                                                                                                                                                                                                                                                   |
 | `max_concurrent_reviews` | How many reviews the tenant may have in flight at once (BOOP-551). 0 reads as the plan's default: free 1, team 3, business 6, enterprise 12. -1 reads as no limit at all. Consulted only in the isolated mode, where it replaces the per-repo Lease as the admission control. Resolved inside the transaction that enforces it |
 
 The ladder source is
