@@ -68,7 +68,7 @@ in compliance. A silent slow spot is not.
 
 ## Known violations (flagged) and accepted capacity
 
-Flagged violations (ticket + mitigation): none open.
+Flagged violations (ticket + mitigation): the `a11y-gate` bullet below (#1605) — budget met on its PR run, stays open until the first main-branch run with the fix is measured.
 
 - **The receiver test job regrew past its old baseline (BOOP-497).**
   Measured 9 m48 s on 2026-11-05, 2 m53 s over the 6 m55 s recorded

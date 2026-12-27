@@ -103,27 +103,29 @@ let failures = 0;
 let unverified = 0;
 
 /**
- * Measurements of gradient-backed text, keyed by a style signature, and
- * cleared for every page. The same element is reported incomplete by
- * every audit on a page, and focusing or hovering a different control
- * does not repaint it: measuring it again in all 214 audits cost 856
- * pairs of full-viewport screenshots (about 215 s of the 251 s this
- * section took on 2026-12-27 CI). A signature match means every style
- * that decides the text colour or the pixels behind it — the element's
+ * Measurements of gradient-backed text, keyed by a style signature.
+ * The same element is reported incomplete by every audit on a page,
+ * and focusing or hovering a different control does not repaint it:
+ * measuring it again in all 214 audits cost 856 pairs of
+ * full-viewport screenshots (about 215 s of the 251 s this section
+ * took on 2026-12-27 CI). A signature match means every style that
+ * decides the text colour or the pixels behind it — the element's
  * own, its ancestors', its pseudo-elements' and its words — is
  * unchanged since the resting measurement, so the resting pixels are
- * the pixels this state paints and the cached ratio is reported as-is.
- * A mismatch, a hover or focus restyle reaching the element or an
- * ancestor, falls through to a fresh measurement.
+ * the pixels this state paints and the cached ratio is reported
+ * as-is. A mismatch, a hover or focus restyle reaching the element or
+ * an ancestor, falls through to a fresh measurement. The cache is
+ * built per page in the target loop below and passed in, so its
+ * lifetime is structural: one page's resting ratio can never be
+ * reported for another page's element.
  */
-const gradientCache = new Map<string, GradientMeasurement>();
 
 /** The tag, and the style signature the gradient cache is keyed by. */
 async function readIncompleteStyle(
   handle: ElementHandle,
-): Promise<{ tag: string; signature: string }> {
+): Promise<{ tag: string; signature: string } | null> {
   return handle.evaluate((el) => {
-    if (!(el instanceof Element)) return { tag: "", signature: "" };
+    if (!(el instanceof Element)) return null;
     const parts: string[] = [];
     let node: Element | null = el;
     while (node) {
@@ -132,7 +134,15 @@ async function readIncompleteStyle(
         style.color,
         style.backgroundColor,
         style.backgroundImage,
+        style.backgroundPosition,
+        style.backgroundSize,
+        style.backgroundRepeat,
+        style.backgroundClip,
+        style.backgroundOrigin,
+        style.backgroundAttachment,
         style.opacity,
+        style.filter,
+        style.mixBlendMode,
         style.fontSize,
         style.fontWeight,
         style.textShadow,
@@ -142,7 +152,15 @@ async function readIncompleteStyle(
     if (el instanceof HTMLElement) {
       for (const pseudo of ["::before", "::after"]) {
         const style = getComputedStyle(el, pseudo);
-        parts.push(style.color, style.backgroundColor, style.backgroundImage, style.opacity);
+        parts.push(
+          style.color,
+          style.backgroundColor,
+          style.backgroundImage,
+          style.backgroundPosition,
+          style.backgroundSize,
+          style.opacity,
+          style.filter,
+        );
       }
     }
     parts.push(el.textContent ?? "");
@@ -150,7 +168,12 @@ async function readIncompleteStyle(
   });
 }
 
-async function audit(page: Page, state: string, resting = false): Promise<void> {
+async function audit(
+  page: Page,
+  state: string,
+  cache: Map<string, GradientMeasurement>,
+  resting = false,
+): Promise<void> {
   const result = await page.evaluate(async () => {
     // Injected by Playwright; axe evaluates actual descendant text nodes.
     const runner = (window as unknown as { axe: typeof axe }).axe;
@@ -198,13 +221,13 @@ async function audit(page: Page, state: string, resting = false): Promise<void> 
       continue;
     }
     const cacheKey = style ? `${node.target}\n${style.signature}` : null;
-    const cached = cacheKey ? gradientCache.get(cacheKey) : undefined;
+    const cached = cacheKey ? cache.get(cacheKey) : undefined;
     const outcome = cached
       ? { measured: cached, reason: null }
       : handle
         ? await measureGradientText(page, handle)
         : { measured: null, reason: "the element could not be located" };
-    if (outcome.measured && cacheKey) gradientCache.set(cacheKey, outcome.measured);
+    if (outcome.measured && cacheKey) cache.set(cacheKey, outcome.measured);
     if (!outcome.measured) {
       unverified++;
       console.log(
@@ -620,7 +643,7 @@ async function measureGradientText(
 
 try {
   for (const target of targets) {
-    gradientCache.clear();
+    const gradientCache = new Map<string, GradientMeasurement>();
     const page = await browser.newPage({ viewport: { width: 1000, height: 900 } });
     await page.goto(pathToFileURL(resolve(target)).href, { waitUntil: "load" });
     if (await page.locator("#root").count()) {
@@ -649,7 +672,7 @@ try {
       }),
     );
     console.log(`PAGE ${target}: ${count} controls; disabled controls exempt; focus indicator visibility checked, SVG and focus indicator contrast not measured`);
-    await audit(page, "default", true);
+    await audit(page, "default", gradientCache, true);
 
     // Observe actual Tab focus, not programmatic focus. A roving widget's
     // root can forward the same Tab stop to a child; its items beyond that
@@ -742,7 +765,7 @@ try {
       } else {
         console.log(`focus[${key}] indicator visible ${stop.label}: ${focusState.outline}; ${focusState.boxShadow}`);
       }
-      await audit(page, `focus[${key}]`);
+      await audit(page, `focus[${key}]`, gradientCache);
     }
     if (seen.size === 0) throw new Error(`${target}: no keyboard focus states measured`);
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
@@ -758,7 +781,7 @@ try {
         console.log(`hover[${i}] INCOMPLETE: could not hover visible enabled control`);
         continue;
       }
-      await audit(page, `hover[${i}]`);
+      await audit(page, `hover[${i}]`, gradientCache);
     }
     console.log(`PAGE SUMMARY ${target}: ${seen.size} distinct keyboard stops, ${count} controls, ${unmatched.size} off-selector keyboard stops skipped`);
     await page.close();
