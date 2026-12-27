@@ -30,6 +30,16 @@ const (
 	PlanEnterprise TenantPlan = "enterprise"
 )
 
+// BillingMode is the tenant's token payer (#464): platform
+// tokens draw on the plan's bundled allowance; byok runs on
+// the tenant's own provider profile / OpenRouter key.
+type BillingMode string
+
+const (
+	BillingModePlatform BillingMode = "platform"
+	BillingModeBYOK     BillingMode = "byok"
+)
+
 // OnboardingState is the state machine the onboarding
 // controller (BOOP-14) drives a tenant_repo through. The
 // values are the load-bearing control-flow constants; the
@@ -86,6 +96,10 @@ type Tenant struct {
 	// NULL (nil) means "use the ladder price"; the effective
 	// price is EffectiveMonthlyPriceUSD. Cleared on plan change.
 	PriceOverrideUSD     *int
+	// BillingMode is the stored #464 choice: "platform"
+	// (bundled token allowance) or "byok" (tenant's own key).
+	// Empty/NULL reads through EffectiveBillingMode.
+	BillingMode          BillingMode
 	MonthlyReviewLimit   int
 	PriorityClass            string
 	StorageQuotaGB           int
@@ -125,6 +139,21 @@ func (t Tenant) EffectiveMonthlyPriceUSD() int {
 		return *t.PriceOverrideUSD
 	}
 	return PlanSpecFor(t.Plan).MonthlyPriceUSD
+}
+
+// EffectiveBillingMode resolves the tenant's token payer
+// (#464): Free is BYOK-only by definition (no platform
+// allowance exists on that tier); every other plan reads
+// the stored choice, defaulting to platform for rows the
+// v84 backfill or an onboarding stamp never set.
+func (t Tenant) EffectiveBillingMode() BillingMode {
+	if t.Plan == PlanFree {
+		return BillingModeBYOK
+	}
+	if t.BillingMode == BillingModeBYOK {
+		return BillingModeBYOK
+	}
+	return BillingModePlatform
 }
 
 // TenantRepo is one row in the tenant_repos table. The
@@ -195,11 +224,12 @@ func (s *Store) UpsertTenant(ctx context.Context, t Tenant) (Tenant, error) {
 			openrouter_api_key_enc,
 			openrouter_monthly_budget_usd,
 			price_override_usd,
+			billing_mode,
 			monthly_review_limit,
 			priority_class, storage_quota_gb, paused,
 			allowed_cli_client_ids,
 			created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
 		ON CONFLICT(id) DO UPDATE SET
 			display_name                = excluded.display_name,
 			plan                        = excluded.plan,
@@ -229,6 +259,10 @@ func (s *Store) UpsertTenant(ctx context.Context, t Tenant) (Tenant, error) {
 			-- must not clear a grandfather lock a previous
 			-- write set. NULL in, existing value kept.
 			price_override_usd          = COALESCE(excluded.price_override_usd, tenants.price_override_usd),
+			-- billing_mode follows the same contract: an
+			-- upsert that does not name a mode (empty -> NULL)
+			-- never resets a stored choice.
+			billing_mode                = COALESCE(excluded.billing_mode, tenants.billing_mode),
 			monthly_review_limit        = excluded.monthly_review_limit,
 			priority_class              = excluded.priority_class,
 			storage_quota_gb            = excluded.storage_quota_gb,
@@ -245,6 +279,7 @@ func (s *Store) UpsertTenant(ctx context.Context, t Tenant) (Tenant, error) {
 		nullBytes(t.OpenRouterAPIKeyEnc),
 		nullFloat64Ptr(t.OpenRouterMonthlyBudget),
 		nullIntPtr(t.PriceOverrideUSD),
+		nullString(string(t.BillingMode)),
 		t.MonthlyReviewLimit,
 		t.PriorityClass, t.StorageQuotaGB, boolToInt(t.Paused),
 		marshalCLIClientIDs(t.AllowedCLIClientIDs),
@@ -269,6 +304,7 @@ func (s *Store) GetTenant(ctx context.Context, id string) (Tenant, error) {
 			openrouter_api_key_enc,
 			openrouter_monthly_budget_usd,
 			price_override_usd,
+			COALESCE(billing_mode, ''),
 			monthly_review_limit,
 			priority_class, storage_quota_gb, paused,
 			COALESCE(allowed_cli_client_ids, '[]'),
@@ -286,6 +322,7 @@ func (s *Store) GetTenant(ctx context.Context, id string) (Tenant, error) {
 		openrouter   []byte
 		budget       sql.NullFloat64
 		priceCut     sql.NullInt64
+		billingMode  string
 		paused       int
 		cliIDs       string
 		offboardedAt sql.NullString
@@ -299,6 +336,7 @@ func (s *Store) GetTenant(ctx context.Context, id string) (Tenant, error) {
 		&clientSecret, &webhookEnc, &openrouter,
 		&budget,
 		&priceCut,
+		&billingMode,
 		&t.MonthlyReviewLimit,
 		&t.PriorityClass, &t.StorageQuotaGB, &paused,
 		&cliIDs,
@@ -327,6 +365,7 @@ func (s *Store) GetTenant(ctx context.Context, id string) (Tenant, error) {
 		v := int(priceCut.Int64)
 		t.PriceOverrideUSD = &v
 	}
+	t.BillingMode = BillingMode(billingMode)
 	t.Paused = paused != 0
 	cliList, derr := unmarshalCLIClientIDs(cliIDs)
 	if derr != nil {

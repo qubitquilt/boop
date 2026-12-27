@@ -206,6 +206,63 @@ func (h *Handler) resolveIntentFromDelivery(ctx context.Context, args submitJobA
 		return resolvedIntent{}, res, nil
 	}
 
+	// #464: the billing-mode gates, beside the Free gate above.
+	// A Free tenant must carry a BYOK substrate (its plan has
+	// no platform allowance); a platform-mode tenant whose
+	// monthly allowance is spent stops hard — refused, with
+	// the "switch to BYOK or upgrade" detail, never metered
+	// overage. A store that cannot answer fails closed the
+	// way the pause gate does: the ack names the outage.
+	if h.store != nil && tenantID != "" {
+		t, terr := h.store.GetTenant(ctx, tenantID)
+		if terr != nil {
+			h.logger.Error("billing gate tenant lookup failed",
+				"delivery", args.delivery, "tenant", tenantID, "err", terr)
+			res.Outcome = outcomeRateLimited
+			res.ResetReason = "platform_budget_unverified"
+			res.Detail = rateLimitedDetail("platform_budget_unverified", time.Time{})
+			return resolvedIntent{}, res, nil
+		}
+		if t.Plan == store.PlanFree {
+			hasBYOK, herr := h.store.TenantHasBYOK(ctx, tenantID)
+			if herr != nil {
+				h.logger.Error("free tier byok lookup failed",
+					"delivery", args.delivery, "tenant", tenantID, "err", herr)
+				res.Outcome = outcomeRateLimited
+				res.ResetReason = "platform_budget_unverified"
+				res.Detail = rateLimitedDetail("platform_budget_unverified", time.Time{})
+				return resolvedIntent{}, res, nil
+			}
+			if !hasBYOK {
+				res.Outcome = outcomeRefused
+				res.ResetReason = "free_tier_byok_required"
+				res.Detail = "the Free plan runs on your own provider key (BYOK); configure a provider profile or OpenRouter key to run reviews"
+				h.logger.Info("free tier without BYOK refused",
+					"delivery", args.delivery, "tenant", tenantID)
+				return resolvedIntent{}, res, nil
+			}
+		} else {
+			budget, berr := h.store.PlatformBudgetFor(ctx, t, time.Now().UTC())
+			if berr != nil {
+				h.logger.Error("platform budget lookup failed",
+					"delivery", args.delivery, "tenant", tenantID, "err", berr)
+				res.Outcome = outcomeRateLimited
+				res.ResetReason = "platform_budget_unverified"
+				res.Detail = rateLimitedDetail("platform_budget_unverified", time.Time{})
+				return resolvedIntent{}, res, nil
+			}
+			if budget.Exhausted {
+				res.Outcome = outcomeRefused
+				res.ResetReason = "platform_budget_exhausted"
+				res.Detail = fmt.Sprintf("platform token allowance exhausted ($%.2f of $%.2f this month); switch to BYOK or upgrade", budget.SpentUSD, budget.BudgetUSD)
+				h.logger.Info("platform budget exhausted",
+					"delivery", args.delivery, "tenant", tenantID,
+					"spent_usd", budget.SpentUSD, "budget_usd", budget.BudgetUSD)
+				return resolvedIntent{}, res, nil
+			}
+		}
+	}
+
 	// BOOP-562 (#1072): consult the durable routing table for
 	// webhook-driven ingress before building an intent or enqueueing a
 	// workflow. A disabled rule refuses dispatch cleanly; an enabled
@@ -675,6 +732,24 @@ func (h *Handler) submitIntent(ctx context.Context, resolved resolvedIntent) (su
 			// delivery once the KMS issue clears; the on-demand POST
 			// answers 500 the same way.
 			return res, providerErr
+		}
+		// #464: the stored billing mode decides whose key the
+		// Job runs on. Platform mode discards the tenant
+		// substrate (the allowance gate already ran at intent
+		// resolution; the Job must not quietly spend the
+		// tenant's own key); BYOK mode keeps the resolved
+		// credentials. An unattributable tenant fails the
+		// submission closed, like a decrypt failure above.
+		if h.store != nil {
+			tenant, terr := h.store.GetTenant(ctx, intent.TenantID)
+			if terr != nil {
+				h.logger.Error("billing mode lookup failed; refusing submit", "tenant", intent.TenantID, "delivery", intent.DeliveryID, "err", terr)
+				return res, terr
+			}
+			if tenant.EffectiveBillingMode() == store.BillingModePlatform {
+				byokKey = ""
+				providerBundle = TenantProviderBundle{}
+			}
 		}
 	}
 

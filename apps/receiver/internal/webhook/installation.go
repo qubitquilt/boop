@@ -456,10 +456,23 @@ func (h *Handler) onboardTenantFromInstallation(ctx context.Context, meta instal
 	if freeEligible(meta.Repositories) {
 		spec = store.PlanSpecFor(store.PlanFree)
 	}
+	// #464 defaults: new paid tenants draw on the bundled
+	// platform allowance; Free is BYOK-only. A reinstall must
+	// never flip a stored choice, so an existing row's mode
+	// rides through untouched (empty preserves via the
+	// upsert's COALESCE contract).
+	billingMode := store.BillingModePlatform
+	if spec.Plan == store.PlanFree {
+		billingMode = store.BillingModeBYOK
+	}
+	if existing, gerr := h.store.GetTenant(ctx, meta.AccountLogin); gerr == nil {
+		billingMode = existing.BillingMode
+	}
 	tenant := store.Tenant{
 		ID:                       meta.AccountLogin,
 		DisplayName:              meta.AccountLogin,
 		Plan:                     spec.Plan,
+		BillingMode:              billingMode,
 		GitHubAppID:              &appID,
 		GitHubAppClientID:        meta.ClientID,
 		GitHubAppClientSecretEnc: clientSecretEnc,

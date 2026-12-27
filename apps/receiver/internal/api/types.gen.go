@@ -69,12 +69,12 @@ const (
 
 // Defines values for AuditTargetType.
 const (
-	Config   AuditTargetType = "config"
-	Feedback AuditTargetType = "feedback"
-	Install  AuditTargetType = "install"
-	Platform AuditTargetType = "platform"
-	Rerun    AuditTargetType = "rerun"
-	Tenant   AuditTargetType = "tenant"
+	AuditTargetTypeConfig   AuditTargetType = "config"
+	AuditTargetTypeFeedback AuditTargetType = "feedback"
+	AuditTargetTypeInstall  AuditTargetType = "install"
+	AuditTargetTypePlatform AuditTargetType = "platform"
+	AuditTargetTypeRerun    AuditTargetType = "rerun"
+	AuditTargetTypeTenant   AuditTargetType = "tenant"
 )
 
 // Defines values for Bucket.
@@ -160,6 +160,12 @@ const (
 	PlanItemStateInFlight PlanItemState = "in_flight"
 	PlanItemStateInReview PlanItemState = "in_review"
 	PlanItemStatePlanned  PlanItemState = "planned"
+)
+
+// Defines values for PlanLimitsBillingMode.
+const (
+	PlanLimitsBillingModeByok     PlanLimitsBillingMode = "byok"
+	PlanLimitsBillingModePlatform PlanLimitsBillingMode = "platform"
 )
 
 // Defines values for PlanStatus.
@@ -1801,10 +1807,18 @@ type PlanItemState string
 
 // PlanLimits defines model for PlanLimits.
 type PlanLimits struct {
-	MonthlyReviewLimit int    `json:"monthly_review_limit"`
-	PriorityClass      string `json:"priority_class"`
-	StorageQuotaGb     int    `json:"storage_quota_gb"`
+	BillingMode            *PlanLimitsBillingMode `json:"billing_mode,omitempty"`
+	MaxConcurrentReviews   *int                   `json:"max_concurrent_reviews,omitempty"`
+	MaxReviewDepth         *string                `json:"max_review_depth,omitempty"`
+	MonthlyPriceUsd        *int                   `json:"monthly_price_usd,omitempty"`
+	MonthlyReviewLimit     int                    `json:"monthly_review_limit"`
+	PlatformTokenBudgetUsd *int                   `json:"platform_token_budget_usd,omitempty"`
+	PriorityClass          string                 `json:"priority_class"`
+	StorageQuotaGb         int                    `json:"storage_quota_gb"`
 }
+
+// PlanLimitsBillingMode defines model for PlanLimits.BillingMode.
+type PlanLimitsBillingMode string
 
 // PlanProposedTheme A theme proposal surfaced by the planner that requires tenant
 // confirmation before it can group plan items (BOOP-572).

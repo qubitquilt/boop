@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 83
+const currentSchemaVersion = 84
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -1480,6 +1480,14 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 83: %w", err)
 		}
 		v = 83
+	}
+	// #464: the stored BYOK/platform billing choice; see
+	// migrateV84.
+	if v < 84 {
+		if err := applyBlock(ctx, db, 84, "migrateV84", migrateV84); err != nil {
+			return fmt.Errorf("migration 84: %w", err)
+		}
+		v = 84
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -4891,5 +4899,33 @@ func migrateV83(ctx context.Context, tx *sql.Tx) error {
 	} {
 		m.exec(stmt)
 	}
+	return m.migrationError()
+}
+
+// migrateV84 (#464) adds the stored per-tenant billing mode:
+// 'platform' (bundled token allowance) or 'byok' (tenant's
+// own key). The column is nullable; EffectiveBillingMode
+// reads NULL as platform (Free always resolves to byok).
+//
+// Defaulting for existing tenants, per the #464 decision:
+// a tenant with a configured BYOK substrate — an encrypted
+// OpenRouter key or any provider profile row — defaults to
+// byok; everyone else to platform. New paid tenants stamp
+// platform at onboarding; Free stamps byok.
+//
+// Reruns converge: the backfill only ever sets 'byok' where
+// the substrate exists, so re-applying it over migrated data
+// changes nothing.
+func migrateV84(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v84")
+	m.addColumn("tenants", "billing_mode", "TEXT")
+	m.exec(`UPDATE tenants SET billing_mode = 'byok'
+		WHERE openrouter_api_key_enc IS NOT NULL
+		   OR EXISTS (SELECT 1 FROM tenant_secrets s
+		              WHERE s.tenant_id = tenants.id AND s.kind = 'openrouter')
+		   OR EXISTS (SELECT 1 FROM tenant_provider_profiles p
+		              WHERE p.tenant_id = tenants.id)`)
+	m.exec(`UPDATE tenants SET billing_mode = 'platform'
+		WHERE billing_mode IS NULL`)
 	return m.migrationError()
 }

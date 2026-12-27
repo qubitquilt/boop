@@ -2922,6 +2922,12 @@ export interface components {
             priority_class: string;
             storage_quota_gb: number;
             monthly_review_limit: number;
+            monthly_price_usd?: number;
+            platform_token_budget_usd?: number;
+            /** @enum {string} */
+            billing_mode?: "platform" | "byok";
+            max_review_depth?: string;
+            max_concurrent_reviews?: number;
         };
         TenantConfig: {
             tenant_id?: string;
