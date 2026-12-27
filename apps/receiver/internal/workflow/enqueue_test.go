@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -123,5 +124,24 @@ func TestBOOP1602_CancelReviewStopsEnqueuedWorkflow(t *testing.T) {
 	}
 	if status.Status != dbos.WorkflowStatusCancelled {
 		t.Errorf("workflow status = %q, want %q", status.Status, dbos.WorkflowStatusCancelled)
+	}
+}
+
+// TestBOOP1602_CancelReviewNotFoundIsSentinel pins the CancelReview
+// error contract (#1602): an id with no workflow behind it maps to
+// webhook.ErrReviewWorkflowNotFound, so the handler can log the routine
+// case at debug instead of warning about a DBOS failure.
+func TestBOOP1602_CancelReviewNotFoundIsSentinel(t *testing.T) {
+	dsn := pgtest.Fresh(t, func(ctx context.Context, dsn string) error { return nil })
+	orchestrator := startReviewOrchestrator(t, dsn, newFakeSubmitEdge(1800), newRecordingStore())
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = orchestrator.Shutdown(ctx, 5*time.Second)
+	})
+
+	err := orchestrator.CancelReview(context.Background(), "review:never-existed")
+	if !errors.Is(err, webhook.ErrReviewWorkflowNotFound) {
+		t.Errorf("CancelReview error = %v, want ErrReviewWorkflowNotFound", err)
 	}
 }

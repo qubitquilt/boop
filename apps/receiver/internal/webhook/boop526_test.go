@@ -63,15 +63,15 @@ func (r *recordingEnqueuer) len() int {
 	return len(r.calls)
 }
 
-// CancelReview records the canceled workflow id (#1602).
+// CancelReview records the canceled workflow id, then returns the
+// injected error (#1602). The attempt is recorded first so a test can
+// tell "the handler called the seam" from "the handler skipped it",
+// even on the failure path.
 func (r *recordingEnqueuer) CancelReview(_ context.Context, workflowID string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.cancelErr != nil {
-		return r.cancelErr
-	}
 	r.cancels = append(r.cancels, workflowID)
-	return nil
+	return r.cancelErr
 }
 
 // canceledIDs returns the workflow ids CancelReview saw, in order.

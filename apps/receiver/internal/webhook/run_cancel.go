@@ -162,23 +162,27 @@ func (h *Handler) AdminCancelRun(w http.ResponseWriter, r *http.Request) {
 	// until the receive times out. Canceling first lets the drain below
 	// hand the slot straight to the next review.
 	//
-	// Best-effort with a detached timeout, like the Lease release: a
-	// client disconnect after the cancel must not skip it, and a DBOS
-	// error must not turn a successful cancel into a 500. The stored
+	// Best-effort: a DBOS error must not turn a successful cancel into
+	// a 500. The context is detached from the request so a client
+	// disconnect does not skip the call, but it does not bound it:
+	// dbos.CancelWorkflow takes no caller context, so the wait is
+	// bounded only by the DBOS client's own retry policy. The stored
 	// workflow id is the one the completion bridge addresses; the
 	// deterministic review:<runID> is the fallback for a row enqueued
 	// before the column was written (or a run that never had a
-	// workflow, where the cancel is a logged no-op).
+	// workflow, where the cancel reports ErrReviewWorkflowNotFound).
 	if h.reviewEnqueuer != nil {
 		workflowID := run.WorkflowID
 		if workflowID == "" {
-			workflowID = "review:" + run.ID
+			workflowID = ReviewWorkflowID(run.ID)
 		}
-		wfCtx, wfCancel := context.WithTimeout(context.WithoutCancel(r.Context()), storeQueryTimeout)
-		if err := h.reviewEnqueuer.CancelReview(wfCtx, workflowID); err != nil {
-			h.logger.Warn("admin cancel workflow", "run", id, "workflow_id", workflowID, "err", err)
+		if err := h.reviewEnqueuer.CancelReview(context.WithoutCancel(r.Context()), workflowID); err != nil {
+			if errors.Is(err, ErrReviewWorkflowNotFound) {
+				h.logger.Debug("admin cancel workflow: no workflow to cancel", "run", id, "workflow_id", workflowID)
+			} else {
+				h.logger.Warn("admin cancel workflow", "run", id, "workflow_id", workflowID, "err", err)
+			}
 		}
-		wfCancel()
 	}
 	// #1447: the Job was just deleted, so the reconciler's
 	// terminal-Job pass will never see it again. Release the

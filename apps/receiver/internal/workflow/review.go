@@ -364,8 +364,11 @@ func (o *Orchestrator) EnqueueReview(_ context.Context, workflowID string, inten
 //
 // DBOS cancels a running or enqueued workflow by setting its status to
 // CANCELLED and keeps its queue and partition key. A workflow that
-// already completed, or never existed, returns an error; the cancel
-// path logs it and carries on, because the run is canceled either way.
+// already completed, or never existed, is reported as
+// webhook.ErrReviewWorkflowNotFound; any other error is a failure to
+// reach DBOS or a failed cancel. The context is accepted for the seam
+// but does not bound the call: dbos.CancelWorkflow takes no caller
+// context.
 func (o *Orchestrator) CancelReview(_ context.Context, workflowID string) error {
 	if o == nil || o.dbos == nil {
 		return errors.New("the orchestrator is not running")
@@ -374,6 +377,9 @@ func (o *Orchestrator) CancelReview(_ context.Context, workflowID string) error 
 		return errors.New("workflow id is required")
 	}
 	if err := dbos.CancelWorkflow(o.dbos, workflowID); err != nil {
+		if errors.Is(err, dbos.ErrNonExistentWorkflow) {
+			return fmt.Errorf("review workflow %s: %w", workflowID, webhook.ErrReviewWorkflowNotFound)
+		}
 		return fmt.Errorf("cancel review workflow %s: %w", workflowID, err)
 	}
 	return nil

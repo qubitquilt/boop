@@ -22,6 +22,13 @@ import (
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
 
+// ErrReviewWorkflowNotFound reports that CancelReview named a workflow
+// id with no workflow behind it: it already completed, or the run never
+// had one (the legacy direct-Job path). It is routine, not a failure to
+// reach DBOS, so callers log it at debug while any other error is a
+// warning.
+var ErrReviewWorkflowNotFound = errors.New("review workflow not found")
+
 // ReviewEnqueuer enqueues a resolved ReviewIntent on the durable
 // orchestrator's review queue (BOOP-526) and cancels a run's workflow
 // when the run is canceled (#1602).
@@ -34,6 +41,13 @@ type ReviewEnqueuer interface {
 	// frees the review queue's partition slot: the queue runs one
 	// review per tenant/repo, and a workflow parked on its terminal
 	// receive holds that slot until it is canceled or times out.
+	//
+	// It returns ErrReviewWorkflowNotFound when the id names no
+	// workflow, and another error when DBOS could not be reached or
+	// the cancel failed. The DBOS cancel takes no caller context
+	// today, so ctx does not bound the call; pass one detached from
+	// the request so a future context-aware cancel is not tied to the
+	// client connection.
 	CancelReview(ctx context.Context, workflowID string) error
 }
 

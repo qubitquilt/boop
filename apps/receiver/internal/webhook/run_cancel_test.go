@@ -404,7 +404,8 @@ func TestAdminCancelRun_SucceedsWithoutWorkflowEnqueuer(t *testing.T) {
 }
 
 // #1602: a failing workflow cancel is best-effort. The run is canceled
-// either way, so the response stays 202 rather than turning into a 500.
+// either way, so the response stays 202 rather than turning into a 500,
+// and the handler still called the seam with the run's workflow id.
 func TestAdminCancelRun_WorkflowCancelFailureIsBestEffort(t *testing.T) {
 	srv, _, _, wh := newRunCancelFixture(t)
 	enq := &recordingEnqueuer{cancelErr: errors.New("dbos unavailable")}
@@ -414,5 +415,9 @@ func TestAdminCancelRun_WorkflowCancelFailureIsBestEffort(t *testing.T) {
 	code, body := adminAPIPost(t, srv, pa, "/api/admin/runs/boop-acme-live-aaaaaaa/cancel", `{"confirm":true,"reason":"best effort"}`)
 	if code != http.StatusAccepted {
 		t.Fatalf("cancel status = %d, want 202 despite the workflow cancel error; body=%s", code, body)
+	}
+	got := enq.canceledIDs()
+	if len(got) != 1 || got[0] != "review:boop-acme-live-aaaaaaa" {
+		t.Errorf("canceled workflow ids = %v, want [review:boop-acme-live-aaaaaaa] (the attempt is recorded even on failure)", got)
 	}
 }
