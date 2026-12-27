@@ -405,10 +405,25 @@ Feature("Tenant setup editor");
 Scenario("the setup editor exposes an honest template copy action", async ({ I }) => {
   await openTenant(I, { path: "/settings/setup" });
   await seeTextLoose(I, ".boop/setup.yaml");
-  await I.usePlaywrightTo("the copy template button is rendered", async ({ page }) => {
+  await I.usePlaywrightTo("clicking Copy template writes the YAML template to the clipboard", async ({ page }) => {
+    await page.evaluate(() => {
+      window.__boopCopiedText = null;
+      const clipboard = {
+        writeText: async (text) => {
+          window.__boopCopiedText = text;
+        },
+      };
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: clipboard,
+      });
+    });
     const button = page.getByRole("button", { name: "Copy template" });
-    if (!(await button.isVisible())) {
-      throw new Error("the Copy template button is not visible");
+    await button.click();
+    await page.getByText("Template copied to clipboard.").waitFor({ state: "visible", timeout: 5000 });
+    const copied = await page.evaluate(() => window.__boopCopiedText);
+    if (typeof copied !== "string" || !copied.includes("version: 1")) {
+      throw new Error(`expected copied template to include version: 1, got ${JSON.stringify(copied)}`);
     }
   });
 });

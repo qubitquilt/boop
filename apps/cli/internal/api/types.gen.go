@@ -1333,10 +1333,14 @@ type CreateInitiativeRequest struct {
 
 // CreateTicketRequest defines model for CreateTicketRequest.
 type CreateTicketRequest struct {
-	Body    *string `json:"body,omitempty"`
-	GoalId  *string `json:"goal_id,omitempty"`
-	Owner   *string `json:"owner,omitempty"`
-	Repo    *string `json:"repo,omitempty"`
+	Body *string `json:"body,omitempty"`
+
+	// GoalId Optional goal ID to adopt the ticket onto at creation time.
+	GoalId *string `json:"goal_id,omitempty"`
+	Owner  *string `json:"owner,omitempty"`
+	Repo   *string `json:"repo,omitempty"`
+
+	// ThemeId Optional theme ID to attach to the adoption; requires goal_id.
 	ThemeId *string `json:"theme_id,omitempty"`
 	Title   string  `json:"title"`
 }
@@ -1499,7 +1503,10 @@ type Initiative struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
-// KickoffPlanResponse defines model for KickoffPlanResponse.
+// KickoffPlanResponse Response for a planning kickoff request. run_id and workflow_id are
+// deterministically derived from the tenant, facet, owner, repo, and
+// anchor ticket so repeated calls for the same anchor ticket dedupe in
+// the workflow engine rather than creating duplicate runs.
 type KickoffPlanResponse struct {
 	GoalId string `json:"goal_id"`
 	RunId  string `json:"run_id"`
@@ -1864,8 +1871,10 @@ type ProviderSlot string
 
 // PutRepoLearningRequest defines model for PutRepoLearningRequest.
 type PutRepoLearningRequest struct {
-	Body             string `json:"body"`
-	ExpectedRevision int64  `json:"expected_revision"`
+	Body string `json:"body"`
+
+	// ExpectedRevision Optimistic concurrency revision. Use 0 to create a new learnings document; values >= 1 must match the current stored revision or the write returns 409 Conflict.
+	ExpectedRevision int64 `json:"expected_revision"`
 }
 
 // PutTenantRoutingRequest defines model for PutTenantRoutingRequest.
@@ -3576,19 +3585,23 @@ type Ticket struct {
 	BodyDigest string    `json:"body_digest"`
 	CreatedAt  time.Time `json:"created_at"`
 	ExternalId string    `json:"external_id"`
-	GoalId     *string   `json:"goal_id,omitempty"`
-	Id         string    `json:"id"`
-	Number     *int      `json:"number,omitempty"`
-	Owner      *string   `json:"owner,omitempty"`
-	Repo       *string   `json:"repo,omitempty"`
+
+	// GoalId Optional goal ID to adopt the ticket onto at creation time.
+	GoalId *string `json:"goal_id,omitempty"`
+	Id     string  `json:"id"`
+	Number *int    `json:"number,omitempty"`
+	Owner  *string `json:"owner,omitempty"`
+	Repo   *string `json:"repo,omitempty"`
 
 	// Source Closed vocabulary for where a ticket originated (BOOP-560).
 	Source TicketSource `json:"source"`
 
 	// State Closed lifecycle state of a ticket (BOOP-560).
-	State   TicketState `json:"state"`
-	ThemeId *string     `json:"theme_id,omitempty"`
-	Title   string      `json:"title"`
+	State TicketState `json:"state"`
+
+	// ThemeId Optional theme ID to attach to the adoption; requires goal_id.
+	ThemeId *string `json:"theme_id,omitempty"`
+	Title   string  `json:"title"`
 
 	// TriageVerdict Machine-readable triage verdict persisted for a ticket (BOOP-571).
 	TriageVerdict *TriageVerdict `json:"triage_verdict,omitempty"`
@@ -3601,10 +3614,14 @@ type Ticket struct {
 type TicketAdoption struct {
 	AdoptedAt time.Time `json:"adopted_at"`
 	AdoptedBy string    `json:"adopted_by"`
-	GoalId    string    `json:"goal_id"`
-	Id        string    `json:"id"`
-	ThemeId   *string   `json:"theme_id,omitempty"`
-	TicketId  string    `json:"ticket_id"`
+
+	// GoalId Optional goal ID to adopt the ticket onto at creation time.
+	GoalId string `json:"goal_id"`
+	Id     string `json:"id"`
+
+	// ThemeId Optional theme ID to attach to the adoption; requires goal_id.
+	ThemeId  *string `json:"theme_id,omitempty"`
+	TicketId string  `json:"ticket_id"`
 }
 
 // TicketLineageSummary defines model for TicketLineageSummary.

@@ -264,8 +264,29 @@ func TestTenantMinedRules_ApproveDeleteAndRiskAreas(t *testing.T) {
 		t.Fatalf("missing approve got %d, want 404", code)
 	}
 
-	if code, body := ticketAPI(t, fx.srv, adminTok, http.MethodGet, "/api/tenants/acme/knowledge/risk-areas", ""); code != http.StatusOK || !strings.Contains(body, `"risk_areas"`) {
+	if _, err := fx.st.CreateRiskArea(context.Background(), store.RiskArea{
+		TenantID:      "acme",
+		Owner:         "acme",
+		Repo:          "boop",
+		Path:          "internal/auth/session.go",
+		LineStart:     40,
+		LineEnd:       52,
+		FixingPR:      "142",
+		BugKind:       "key_rotation",
+		SeverityAtFix: "blocking",
+	}); err != nil {
+		t.Fatalf("seed risk area: %v", err)
+	}
+	code, body = ticketAPI(t, fx.srv, adminTok, http.MethodGet, "/api/tenants/acme/knowledge/risk-areas", "")
+	if code != http.StatusOK {
 		t.Fatalf("risk areas got %d (%s), want 200", code, body)
+	}
+	var riskResp openapi.TenantRiskAreasResponse
+	if err := json.Unmarshal([]byte(body), &riskResp); err != nil || len(riskResp.RiskAreas) != 1 {
+		t.Fatalf("risk areas decode (expected 1 row): %+v err=%v", riskResp, err)
+	}
+	if ra := riskResp.RiskAreas[0]; ra.Path != "internal/auth/session.go" || ra.FixingPr != "142" || ra.BugKind != "key_rotation" {
+		t.Fatalf("unexpected risk area mapping: %+v", ra)
 	}
 }
 
@@ -275,6 +296,12 @@ func TestTenantTicketCreate_AuthoredAndLineage(t *testing.T) {
 
 	if code, _ := ticketAPI(t, fx.srv, memberTok, http.MethodPost, "/api/tenants/acme/tickets", `{"title":"   "}`); code != http.StatusBadRequest {
 		t.Fatalf("blank title got %d, want 400", code)
+	}
+	if code, body := ticketAPI(t, fx.srv, memberTok, http.MethodPost, "/api/tenants/acme/tickets", `{"title":"Orphan theme","theme_id":"theme-1"}`); code != http.StatusBadRequest || !strings.Contains(body, `"field":"theme_id"`) {
+		t.Fatalf("theme without goal got %d (%s), want 400 theme_id", code, body)
+	}
+	if code, body := ticketAPI(t, fx.srv, memberTok, http.MethodPost, "/api/tenants/acme/tickets", `{"title":"Missing goal","goal_id":"no-such-goal"}`); code != http.StatusBadRequest || !strings.Contains(body, `"field":"goal_id"`) {
+		t.Fatalf("unknown goal got %d (%s), want 400 goal_id", code, body)
 	}
 
 	payload := fmt.Sprintf(`{"title":"Add revision check","body":"Require expected_revision","owner":"acme","repo":"boop","goal_id":%q}`, fx.goalID)
@@ -286,10 +313,20 @@ func TestTenantTicketCreate_AuthoredAndLineage(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &created); err != nil || created.Source != "authored" {
 		t.Fatalf("create ticket decode: %+v err=%v", created, err)
 	}
+	if err := fx.st.LinkTicketToPR(context.Background(), "acme", created.Id, "acme", "boop", 142); err != nil {
+		t.Fatalf("link ticket to pr: %v", err)
+	}
 
 	code, body = ticketAPI(t, fx.srv, memberTok, http.MethodGet, "/api/tenants/acme/tickets/"+created.Id, "")
-	if code != http.StatusOK || !strings.Contains(body, `"lineage"`) {
-		t.Fatalf("get ticket got %d (%s), want 200 with lineage", code, body)
+	if code != http.StatusOK {
+		t.Fatalf("get ticket got %d (%s), want 200", code, body)
+	}
+	var detail openapi.TenantTicketDetailResponse
+	if err := json.Unmarshal([]byte(body), &detail); err != nil || detail.Lineage == nil {
+		t.Fatalf("get ticket decode (expected non-nil lineage): %+v err=%v", detail, err)
+	}
+	if len(detail.Lineage.Prs) != 1 || detail.Lineage.Prs[0] != "acme/boop#142" {
+		t.Fatalf("expected lineage PR acme/boop#142, got %+v", detail.Lineage)
 	}
 }
 
@@ -299,8 +336,8 @@ func TestTenantGoalPlanKickoff_ErrorsAndQueued(t *testing.T) {
 	path := "/api/tenants/acme/goals/" + fx.goalID + "/plan"
 
 	// Zero linked tickets -> 400 (writeParamError).
-	if code, _ := ticketAPI(t, fx.srv, adminTok, http.MethodPost, path, ""); code != http.StatusBadRequest {
-		t.Fatalf("no tickets got %d, want 400", code)
+	if code, body := ticketAPI(t, fx.srv, adminTok, http.MethodPost, path, ""); code != http.StatusBadRequest || !strings.Contains(body, `"field":"tickets"`) {
+		t.Fatalf("no tickets got %d (%s), want 400 tickets", code, body)
 	}
 
 	// Link a ticket to the goal.

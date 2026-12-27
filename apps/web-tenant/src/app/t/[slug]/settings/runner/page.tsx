@@ -94,7 +94,9 @@ export default function RunnerSettingsPage(props: {
     setRoutingBusy(rule.event_type);
     setRoutingError(null);
     try {
-      const updated = await tenantApi().putTenantRouting(slug, rule.event_type, !rule.enabled);
+      const updated = await tenantApi().putTenantRouting(slug, rule.event_type, {
+        enabled: !rule.enabled,
+      });
       setRoutingRules((prev) =>
         prev.map((r) => (r.event_type === updated.event_type ? updated : r)),
       );

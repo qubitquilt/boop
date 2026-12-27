@@ -579,12 +579,12 @@ export class TenantApiClient extends BoopApiClient {
   async putTenantRouting(
     id: string,
     eventType: string,
-    enabled: boolean,
+    body: PutTenantRoutingRequest,
   ): Promise<TenantRoutingRule> {
     return (await this.dispatchJSON(
       "PUT",
       `/api/tenants/${encodeURIComponent(id)}/routing/${encodeURIComponent(eventType)}`,
-      { enabled },
+      body,
     )) as TenantRoutingRule;
   }
 

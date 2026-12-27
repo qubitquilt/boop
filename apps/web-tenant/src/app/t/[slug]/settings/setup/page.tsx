@@ -23,10 +23,10 @@ import { decodeUrlSegment } from "@boop/ui/lib/url";
  * BOOP-40 / D3: the .boop/setup.yaml editor. The parse +
  * validation run in the browser against the extracted
  * schema (setup-manifest.schema.json, mirrored from the
- * runner's validator), with no endpoint. The "Test on a sample
- * PR" button ships disabled: no setup-only Job endpoint
- * exists and it is not in the exit criterion (follow-up
- * ticket).
+ * runner's validator), with no endpoint. The "Copy template"
+ * action copies the current manifest YAML to the clipboard
+ * and confirms the result inline instead of offering a
+ * non-functional sample-PR test button.
  */
 
 const DEFAULT_YAML = `version: 1

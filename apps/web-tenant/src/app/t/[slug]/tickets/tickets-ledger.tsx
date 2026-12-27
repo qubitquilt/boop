@@ -151,14 +151,15 @@ export function TicketsLedger({
     setCreateBusy(true);
     setCreateError(null);
     const [owner, repo] = newRepo !== "__none__" ? newRepo.split("/") : ["", ""];
+    const goalId = newGoalId !== "__none__" ? newGoalId : undefined;
     try {
       const created = await tenantApi().createTenantTicket(slug, {
         title,
         body: newBody.trim() || undefined,
         owner: owner || undefined,
         repo: repo || undefined,
-        goal_id: newGoalId !== "__none__" ? newGoalId : undefined,
-        theme_id: newThemeId !== "__none__" ? newThemeId : undefined,
+        goal_id: goalId,
+        theme_id: goalId && newThemeId !== "__none__" ? newThemeId : undefined,
       });
       setNewTitle("");
       setNewBody("");
@@ -516,7 +517,10 @@ export function TicketsLedger({
             <FormField id="new-ticket-goal" label="Link to goal (optional)">
               <Select
                 value={newGoalId}
-                onValueChange={setNewGoalId}
+                onValueChange={(value) => {
+                  setNewGoalId(value);
+                  if (value === "__none__") setNewThemeId("__none__");
+                }}
                 disabled={createBusy || goalsUnavailable}
               >
                 <SelectTrigger id="new-ticket-goal">
@@ -542,17 +546,27 @@ export function TicketsLedger({
               <Select
                 value={newThemeId}
                 onValueChange={setNewThemeId}
-                disabled={createBusy || themesUnavailable}
+                disabled={createBusy || themesUnavailable || newGoalId === "__none__"}
               >
                 <SelectTrigger id="new-ticket-theme">
                   <SelectValue
-                    placeholder={themesUnavailable ? "Themes unavailable" : "No theme"}
+                    placeholder={
+                      themesUnavailable
+                        ? "Themes unavailable"
+                        : newGoalId === "__none__"
+                          ? "Select a goal first"
+                          : "No theme"
+                    }
                   />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectGroup>
                     <SelectItem value="__none__">
-                      {themesUnavailable ? "Themes unavailable" : "No theme"}
+                      {themesUnavailable
+                        ? "Themes unavailable"
+                        : newGoalId === "__none__"
+                          ? "Select a goal first"
+                          : "No theme"}
                     </SelectItem>
                     {themes
                       .filter((t) => t.state !== "archived")

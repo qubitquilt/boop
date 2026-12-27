@@ -1595,7 +1595,6 @@ paths:
         "400": { $ref: "#/components/responses/BadParam" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
-        "422": { $ref: "#/components/responses/ValidationFailed" }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
   /api/tenants/{id}/tickets/{ticketId}:
     get:
@@ -1864,10 +1863,10 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/KickoffPlanResponse" }
+        "400": { $ref: "#/components/responses/BadParam" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
-        "422": { $ref: "#/components/responses/ValidationFailed" }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
   /api/tenants/{id}/plans/{planId}/approve:
     post:
@@ -1931,6 +1930,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/RepoLearning" }
+        "400": { $ref: "#/components/responses/BadParam" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "409":
@@ -1938,7 +1938,6 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ParamError" }
-        "422": { $ref: "#/components/responses/ValidationFailed" }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
   /api/tenants/{id}/knowledge/rules:
     get:
@@ -2042,9 +2041,9 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/TenantRoutingRule" }
+        "400": { $ref: "#/components/responses/BadParam" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
-        "422": { $ref: "#/components/responses/ValidationFailed" }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
   /api/tenants/{id}/repos:
     get:
@@ -6341,8 +6340,12 @@ components:
         owner: { type: string }
         repo: { type: string }
         number: { type: integer }
-        goal_id: { type: string }
-        theme_id: { type: string }
+        goal_id:
+          type: string
+          description: Optional goal ID to adopt the ticket onto at creation time.
+        theme_id:
+          type: string
+          description: Optional theme ID to attach to the adoption; requires goal_id.
         triage_verdict: { $ref: "#/components/schemas/TriageVerdict" }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
@@ -6389,8 +6392,12 @@ components:
       properties:
         id: { type: string }
         ticket_id: { type: string }
-        goal_id: { type: string }
-        theme_id: { type: string }
+        goal_id:
+          type: string
+          description: Optional goal ID to adopt the ticket onto at creation time.
+        theme_id:
+          type: string
+          description: Optional theme ID to attach to the adoption; requires goal_id.
         adopted_by: { type: string }
         adopted_at: { type: string, format: date-time }
     TenantTicketsResponse:
@@ -6408,8 +6415,12 @@ components:
         body: { type: string }
         owner: { type: string }
         repo: { type: string }
-        goal_id: { type: string }
-        theme_id: { type: string }
+        goal_id:
+          type: string
+          description: Optional goal ID to adopt the ticket onto at creation time.
+        theme_id:
+          type: string
+          description: Optional theme ID to attach to the adoption; requires goal_id.
     TicketLineageSummary:
       type: object
       required: [prs, runs]
@@ -6418,6 +6429,11 @@ components:
         runs: { type: array, items: { type: string } }
     KickoffPlanResponse:
       type: object
+      description: |
+        Response for a planning kickoff request. run_id and workflow_id are
+        deterministically derived from the tenant, facet, owner, repo, and
+        anchor ticket so repeated calls for the same anchor ticket dedupe in
+        the workflow engine rather than creating duplicate runs.
       required: [status, workflow_id, run_id, goal_id]
       properties:
         status: { type: string, description: 'Workflow kickoff status ("queued").' }
@@ -6441,7 +6457,14 @@ components:
       required: [body, expected_revision]
       properties:
         body: { type: string }
-        expected_revision: { type: integer, format: int64, minimum: 0 }
+        expected_revision:
+          type: integer
+          format: int64
+          minimum: 0
+          description: >-
+            Optimistic concurrency revision. Use 0 to create a new learnings
+            document; values >= 1 must match the current stored revision or
+            the write returns 409 Conflict.
     TenantLearningsResponse:
       type: object
       required: [learnings]

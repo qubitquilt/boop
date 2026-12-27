@@ -224,11 +224,11 @@ export default async function SystemPage() {
   }
   const now = data?.now;
   const analysis = data?.analysis_conditions;
-  const successRate30d = data?.performance.window_30d.success_rate ?? 0;
-  const errorBudgetRemainingPct = Math.max(
-    0,
-    Math.min(100, Math.round((1 - (1 - successRate30d) / 0.05) * 100)),
-  );
+  const rawSuccessRate30d = data?.performance.window_30d.success_rate;
+  const errorBudgetRemainingPct =
+    typeof rawSuccessRate30d === "number"
+      ? Math.max(0, Math.min(100, Math.round((1 - (1 - rawSuccessRate30d) / 0.05) * 100)))
+      : null;
   // The receiver stamp is required in the schema, but the payload is
   // cast JSON — a missing or empty field must degrade to no row, never
   // crash the render (same guard as the shell footer's parser). The
@@ -298,7 +298,7 @@ export default async function SystemPage() {
             {data?.performance.window_30d.completed_runs ?? 0} (30d) · percentiles need 10 completed runs and a
             recorded end
           </p>
-          {data?.performance.window_30d.completed_runs ? (
+          {data?.performance.window_30d.completed_runs && errorBudgetRemainingPct != null ? (
             <BudgetBar pct={errorBudgetRemainingPct} />
           ) : null}
           <FailureClassTable rows={data?.performance.failure_classes ?? []} />

@@ -4781,7 +4781,9 @@ export interface components {
             owner?: string;
             repo?: string;
             number?: number;
+            /** @description Optional goal ID to adopt the ticket onto at creation time. */
             goal_id?: string;
+            /** @description Optional theme ID to attach to the adoption; requires goal_id. */
             theme_id?: string;
             triage_verdict?: components["schemas"]["TriageVerdict"];
             /** Format: date-time */
@@ -4827,7 +4829,9 @@ export interface components {
         TicketAdoption: {
             id: string;
             ticket_id: string;
+            /** @description Optional goal ID to adopt the ticket onto at creation time. */
             goal_id: string;
+            /** @description Optional theme ID to attach to the adoption; requires goal_id. */
             theme_id?: string;
             adopted_by: string;
             /** Format: date-time */
@@ -4842,13 +4846,21 @@ export interface components {
             body?: string;
             owner?: string;
             repo?: string;
+            /** @description Optional goal ID to adopt the ticket onto at creation time. */
             goal_id?: string;
+            /** @description Optional theme ID to attach to the adoption; requires goal_id. */
             theme_id?: string;
         };
         TicketLineageSummary: {
             prs: string[];
             runs: string[];
         };
+        /**
+         * @description Response for a planning kickoff request. run_id and workflow_id are
+         *     deterministically derived from the tenant, facet, owner, repo, and
+         *     anchor ticket so repeated calls for the same anchor ticket dedupe in
+         *     the workflow engine rather than creating duplicate runs.
+         */
         KickoffPlanResponse: {
             /** @description Workflow kickoff status ("queued"). */
             status: string;
@@ -4870,7 +4882,10 @@ export interface components {
         };
         PutRepoLearningRequest: {
             body: string;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description Optimistic concurrency revision. Use 0 to create a new learnings document; values >= 1 must match the current stored revision or the write returns 409 Conflict.
+             */
             expected_revision: number;
         };
         TenantLearningsResponse: {
@@ -7983,7 +7998,6 @@ export interface operations {
             400: components["responses"]["BadParam"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
-            422: components["responses"]["ValidationFailed"];
             503: components["responses"]["DataLayerDisabled"];
         };
     };
@@ -8338,10 +8352,10 @@ export interface operations {
                     "application/json": components["schemas"]["KickoffPlanResponse"];
                 };
             };
+            400: components["responses"]["BadParam"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            422: components["responses"]["ValidationFailed"];
             503: components["responses"]["DataLayerDisabled"];
         };
     };
@@ -8433,6 +8447,7 @@ export interface operations {
                     "application/json": components["schemas"]["RepoLearning"];
                 };
             };
+            400: components["responses"]["BadParam"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             /** @description Revision conflict — reload the document before saving. */
@@ -8444,7 +8459,6 @@ export interface operations {
                     "application/json": components["schemas"]["ParamError"];
                 };
             };
-            422: components["responses"]["ValidationFailed"];
             503: components["responses"]["DataLayerDisabled"];
         };
     };
@@ -8606,9 +8620,9 @@ export interface operations {
                     "application/json": components["schemas"]["TenantRoutingRule"];
                 };
             };
+            400: components["responses"]["BadParam"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
-            422: components["responses"]["ValidationFailed"];
             503: components["responses"]["DataLayerDisabled"];
         };
     };
