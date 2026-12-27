@@ -137,24 +137,40 @@ function renderPresentedRow(
   body: string,
   pathLine: string,
   emptyBody: "drop" | "placeholder",
-  suffix = "",
+  verification?: Finding["verification"],
 ): string | null {
   const text = escapeCell(body);
   if (!text && emptyBody === "drop") return null;
   const main = text ? `**${text}**` : "—";
-  return `| ${identity} | ${main}${location(pathLine)}${suffix} |`;
+  return `| ${identity} | ${main}${location(pathLine)}${verificationLine(verification)} |`;
 }
 
 // verificationLine renders a finding's BOOP-320 receipt as the sub
 // line under its summary, beside the location: the status is
 // runner-controlled, the description is the expert's one line, so
-// only the description needs cell escaping.
+// only the description needs cell escaping. The unverified status
+// renders as "not confirmed": the raw word reads as never checked,
+// which is the different fact a finding with no receipt carries.
 function verificationLine(verification: Finding["verification"]): string {
   if (!verification) return "";
   const description = verification.description
     ? ` — ${escapeCell(verification.description)}`
     : "";
-  return `<br><sub>verification: ${verification.status}${description}</sub>`;
+  const status = verification.status === "confirmed" ? "confirmed" : "not confirmed";
+  return `<br><sub>verification: ${status}${description}</sub>`;
+}
+
+// receiptById resolves a finding's verification receipt by its
+// canonical id. The unanchored and also-flagged tables carry
+// canonical ids; the Findings table carries narrator ids (B1, F1,
+// …), which resolve positionally through indexByNarratorId instead.
+function receiptById(
+  findings: Array<Finding> | null | undefined,
+  id: string,
+): Finding["verification"] {
+  if (!id || !findings) return undefined;
+  const wanted = id.trim().toUpperCase();
+  return findings.find((f) => f?.id?.toUpperCase() === wanted)?.verification;
 }
 
 function renderFindingRow(
@@ -166,7 +182,7 @@ function renderFindingRow(
 ): string | null {
   const badge = tierGroupBadge(id, tier);
   if (!badge) return null;
-  return renderPresentedRow(badge, summary, pathLine, "drop", verificationLine(verification));
+  return renderPresentedRow(badge, summary, pathLine, "drop", verification);
 }
 
 // --- verdict -------------------------------------------------------------
@@ -622,11 +638,11 @@ export function formatReviewComment(
   // 2b. The "Also flagged (not inlined)" overflow section (BOOP-82)
   //     gets the same presented table shape: badge identity, bold
   //     finding, location sub line.
-  body = rewriteAlsoFlaggedSection(body);
+  body = rewriteAlsoFlaggedSection(body, findings);
 
   // 3. The findings that could not be anchored get the same table
   //    shape (the narrate stage appended them as bullets).
-  body = rewriteUnanchoredSection(body);
+  body = rewriteUnanchoredSection(body, findings);
 
   // 4. Move Non-Issues after "What this PR does well" and collapse.
   body = moveAndCollapseNonIssues(body);
@@ -664,7 +680,13 @@ function rewriteFindingsSection(
     if (!summaryCell || summaryCell === "—") continue;
     const fallback = canonical.get(id.toUpperCase());
     const loc = pathLine || (fallback ? `${fallback.path}:${fallback.line}` : "");
-    const row = renderFindingRow(id, tier, loc, summaryCell, fallback?.verification);
+    const row = renderFindingRow(
+      id,
+      tier,
+      loc,
+      summaryCell,
+      receiptById(findings, id) ?? fallback?.verification,
+    );
     if (row) rendered.push(row);
   }
   if (rowsSeen === 0 || rendered.length === 0) return body;
@@ -732,7 +754,10 @@ function looksLikePath(s: string): boolean {
 // rewriteUnanchoredSection renders the unanchored findings as a
 // table. A bullet that is not one of the fold's two shapes bails the
 // whole section, so prose is never turned into invented rows.
-function rewriteUnanchoredSection(body: string): string {
+function rewriteUnanchoredSection(
+  body: string,
+  findings: Array<Finding> | null | undefined,
+): string {
   const { preamble, sections } = splitSections(body);
   const idx = sections.findIndex((s) => UNANCHORED_HEADING_RE.test(s.heading));
   const section = idx >= 0 ? sections[idx] : undefined;
@@ -773,6 +798,7 @@ function rewriteUnanchoredSection(body: string): string {
       row.body,
       row.path,
       "placeholder",
+      receiptById(findings, row.id),
     );
     if (renderedRow) rendered.push(renderedRow);
   }
@@ -821,7 +847,10 @@ const ALSO_FLAGGED_HEADING_RE = new RegExp(
 // empty title renders as an em dash rather than dropping the row, and
 // a row that fails to parse bails the whole rewrite: a half-rendered
 // table is worse than the raw one.
-function rewriteAlsoFlaggedSection(body: string): string {
+function rewriteAlsoFlaggedSection(
+  body: string,
+  findings: Array<Finding> | null | undefined,
+): string {
   const { preamble, sections } = splitSections(body);
   const idx = sections.findIndex((s) => ALSO_FLAGGED_HEADING_RE.test(s.heading));
   const section = idx >= 0 ? sections[idx] : undefined;
@@ -866,7 +895,13 @@ function rewriteAlsoFlaggedSection(body: string): string {
     const title = cells.title.replace(/\\\|/g, "|");
     const badge = inlineTierBadge(id);
     const identity = badge || (id ? escapeCell(id) : "(no id)");
-    const row = renderPresentedRow(identity, title, loc, "placeholder");
+    const row = renderPresentedRow(
+      identity,
+      title,
+      loc,
+      "placeholder",
+      receiptById(findings, id),
+    );
     if (row) rendered.push(row);
   }
   if (rowsSeen === 0 || rendered.length === 0) return body;
@@ -876,9 +911,18 @@ function rewriteAlsoFlaggedSection(body: string): string {
   return joinSections(preamble, sections);
 }
 
+// CanonicalFindingRef is what the narrator-id fallback carries for
+// one finding: where it anchored, and its verification receipt when
+// it has one.
+type CanonicalFindingRef = {
+  path: string;
+  line: number;
+  verification?: Finding["verification"];
+};
+
 function indexByNarratorId(
   findings: Array<Finding>,
-): Map<string, { path: string; line: number; verification?: Finding["verification"] }> {
+): Map<string, CanonicalFindingRef> {
   const bySeverity: Record<string, Finding[]> = {};
   for (const f of findings || []) {
     if (!f || typeof f.path !== "string" || !Number.isInteger(f.line)) continue;
@@ -891,7 +935,7 @@ function indexByNarratorId(
     O: "optional",
     I: "info",
   };
-  const out = new Map<string, { path: string; line: number; verification?: Finding["verification"] }>();
+  const out = new Map<string, CanonicalFindingRef>();
   for (const [prefix, tier] of Object.entries(prefixToTier)) {
     const list = bySeverity[tier] || [];
     list.forEach((f, i) => {

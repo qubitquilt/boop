@@ -126,7 +126,7 @@ test("a script that passes confirms the finding", async () => {
   assert.match(runs[0]!.args[1] ?? "", /^sh '.*\.script'$/);
 });
 
-test("an executed script is logged under the verify stage", async () => {
+test("a script outcome is logged under the verify stage", async () => {
   // A confirmed receipt leaves no errlog line by design (nothing
   // went wrong), so without this the run log cannot distinguish
   // "checked and passed" from "never asked" — the gap the #677
@@ -135,9 +135,20 @@ test("an executed script is logged under the verify stage", async () => {
   await verifyFindings([findingWithScript()], CTX, deps);
   const line = logs.find((l) => l.stage === "verify");
   assert.ok(line, "the executed receipt logs a verify line");
-  assert.match(line.msg, /executed/);
+  assert.match(line.msg, /outcome/);
   assert.equal(line.fields.status, "confirmed");
   assert.equal(line.fields.exitCode, 0);
+
+  // A refusal lands in the same log shape but must not read as an
+  // execution: status-neutral message, no exitCode, reason present.
+  const refused = makeDeps({ writeFails: true });
+  await verifyFindings([findingWithScript()], CTX, refused.deps);
+  const refusedLine = refused.logs.find((l) => l.stage === "verify");
+  assert.ok(refusedLine, "the refused receipt logs a verify line");
+  assert.doesNotMatch(refusedLine.msg, /executed/);
+  assert.equal(refusedLine.fields.status, "unverified");
+  assert.equal(refusedLine.fields.exitCode, undefined);
+  assert.match(String(refusedLine.fields.reason), /could not be written/);
 });
 
 test("the script path is one word even when the path holds a space", async () => {

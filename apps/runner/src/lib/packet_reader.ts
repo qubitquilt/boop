@@ -154,6 +154,16 @@ export function buildPacketSystemPrompt(parts: PacketPromptParts): string {
  * packet's own question, then ONLY its own ranges. The scope comes
  * last so the question reads before the coordinates it applies to.
  */
+/**
+ * packetVerificationEnabled is the single owner of the packet
+ * verification gate (BOOP-320): the prompt spec, the parse hold,
+ * script execution and the crash-resume re-parse all read it, so
+ * the parts cannot drift apart (ask-but-drop, or run-unasked).
+ */
+function packetVerificationEnabled(ctx: Ctx): boolean {
+  return isEnabled(ctx.featureFlags ?? {}, FLAG_VERIFICATION);
+}
+
 export function buildPacketUserPrompt(
   ctx: Ctx,
   deps: Deps,
@@ -161,9 +171,7 @@ export function buildPacketUserPrompt(
   cards: ContractCard[],
 ): string {
   const toolsOn = toolsAvailable(ctx, deps);
-  // BOOP-320: the verification block reaches the packet prompt only
-  // when the flag is on, exactly as on the classic expert path.
-  const verificationOn = isEnabled(ctx.featureFlags ?? {}, FLAG_VERIFICATION);
+  const verificationOn = packetVerificationEnabled(ctx);
   const packetBundles = normalizedPacketBundles(packet);
   const multiBundle = packetBundles.length > 1;
   return [
@@ -864,7 +872,7 @@ export function makePacketExpert(
     // the parse held it; run it here under the same guard the
     // classic path uses, so the receipt rides the finding into
     // the gather, the cap and the narrator.
-    const verificationOn = isEnabled(ctx.featureFlags ?? {}, FLAG_VERIFICATION);
+    const verificationOn = packetVerificationEnabled(ctx);
     const parsed = parsePacketAnswer(text, packet, {
       verificationEnabled: verificationOn,
       onUnknownBundle: (rawBundle, fallback, findingId) => {
@@ -1006,10 +1014,12 @@ export async function dispatchPackets(
   // verdict, ranges read, unverified concerns and non-issues can
   // come from.
   const answers = new Map<number, PacketAnswerRecord>();
+  const verificationOn = packetVerificationEnabled(ctx);
   for (const packet of packets) {
     const reply = await readPacketReply(deps.fs, snapshotPath, packet.index);
     if (reply === null) continue;
     const parsed = parsePacketAnswer(reply, packet, {
+      verificationEnabled: verificationOn,
       onUnknownBundle: (rawBundle, fallback, findingId) => {
         deps.errlog?.(
           "packet",
@@ -1024,8 +1034,18 @@ export async function dispatchPackets(
         );
       },
     });
+    // BOOP-320: a resumed packet's reply is re-parsed, not
+    // re-asked — the pool skips completed packets, so nobody else
+    // runs its scripts. Execute here exactly as makePacketExpert
+    // does on the first attempt, or the finding rides downstream
+    // with a pending script and no receipt (and no severity cap).
+    // The raw reply is all the disk kept, so the receipt is
+    // reconstructed by running the script again.
+    const findings = verificationOn
+      ? await verifyFindings(parsed.answer.findings, ctx, deps)
+      : parsed.answer.findings;
     answers.set(packet.index, {
-      answer: parsed.answer,
+      answer: { ...parsed.answer, findings },
       malformed: parsed.malformed,
       reason: parsed.reason,
     });

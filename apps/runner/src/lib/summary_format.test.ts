@@ -144,6 +144,37 @@ test("formatReviewComment: the unanchored findings get the same table shape", ()
   assert.ok(!out.includes("- `F2` (apps/x"), "the bullet form is gone");
 });
 
+test("formatReviewComment: an unanchored row carries its finding's verification receipt (BOOP-320)", () => {
+  const summary = [
+    "## Findings without a resolved anchor",
+    "",
+    unanchoredBullet("avg-empty-raises", "apps/x/workflow.ts", "average raises on empty input"),
+    "",
+    "Commented",
+  ].join("\n");
+  const withReceipt = [
+    finding({
+      id: "avg-empty-raises",
+      severity: "follow-up",
+      path: "apps/x/workflow.ts",
+      verification: {
+        description: "average([]) raises instead of returning 0.0",
+        interpreter: "python3",
+        status: "unverified",
+        exitCode: 1,
+        reason: "the script exited 1",
+      },
+    }),
+  ];
+  const out = formatReviewComment(summary, withReceipt);
+  assert.ok(
+    out.includes(
+      "verification: not confirmed — average([]) raises instead of returning 0.0",
+    ),
+    out,
+  );
+});
+
 test("formatReviewComment: an unanchored path with spaces keeps its location", () => {
   // Git paths carry spaces, and the fold emits them verbatim. The
   // location must survive into the sub line, not dissolve into the
@@ -1161,6 +1192,37 @@ test("formatReviewComment: the Also-flagged section becomes the presented table 
   const lastRowAt = out.lastIndexOf("<sub>`no anchor`</sub>");
   assert.ok(pointerAt > -1 && lastRowAt > -1 && pointerAt > lastRowAt,
     "the pointer must follow the presented rows");
+});
+
+test("formatReviewComment: an Also-flagged row carries its finding's verification receipt (BOOP-320)", () => {
+  const raw = [
+    "## Also flagged (not inlined)",
+    "",
+    "| ID | Tier | Location | Summary |",
+    "|----|------|----------|---------|",
+    "| api-1s-deadline | Follow-up | `no anchor` | use `a \\| b` marker here |",
+    "",
+  ].join("\n");
+  const withReceipt = [
+    finding({
+      id: "api-1s-deadline",
+      severity: "follow-up",
+      path: "src/overflow.ts",
+      verification: {
+        description: "deadline fires at 1s under load",
+        interpreter: "sh",
+        status: "unverified",
+        exitCode: 1,
+        reason: "the script exited 1",
+      },
+    }),
+  ];
+  const out = formatReviewComment(raw, withReceipt);
+  assert.ok(
+    out.includes("verification: not confirmed — deadline fires at 1s under load"),
+    out,
+  );
+  assert.ok(!out.includes("verification: unverified"), out);
 });
 
 test("formatReviewComment: a non-conforming Also-flagged row bails the rewrite (BOOP-82)", () => {

@@ -790,6 +790,51 @@ test("a crashed attempt resumes: the completed packet is not re-run and keeps it
   assert.equal(second.findings.length, 1);
 });
 
+test("a crashed attempt resumes with the verification receipt rebuilt (BOOP-320)", async () => {
+  // The resume re-parse reads the persisted reply without asking
+  // the model again, so it must re-run the script itself: a pending
+  // script riding the finding downstream would leak the script body
+  // into the artifacts and skip the severity cap.
+  const reply = JSON.stringify({
+    verdict: "concerns",
+    ranges_read: [{ path: WORKFLOW, start: 11, end: 15 }],
+    findings: [
+      {
+        id: "f1",
+        severity: "blocking",
+        title: "t",
+        body: "b",
+        path: WORKFLOW,
+        line: 12,
+        verification: {
+          description: "repro",
+          interpreter: "sh",
+          script: "true\n",
+        },
+      },
+    ],
+  });
+  const fs = fakeFs(MOUNTED);
+  const { calls, fn } = answeringCallOpenRouter(() => reply);
+  const deps = makeDeps(fn, { fs, dispatchSnapshotPath: "/work/expert-progress.json" });
+  const plan = { ...PLAN, packets: [DISPATCH_PACKET] };
+  const ctx = { ...baseCtx, featureFlags: { verification: true } } as unknown as Ctx;
+
+  const first = await dispatchPackets(ctx, deps, plan, [DISPATCH_CARD]);
+  assert.equal(calls.length, 1);
+  assert.equal(first.findings[0]!.verification?.status, "confirmed");
+  assert.equal(first.findings[0]!.verification?.script, undefined);
+
+  const second = await dispatchPackets(ctx, deps, plan, [DISPATCH_CARD]);
+  assert.equal(calls.length, 1, "the completed packet must not run again");
+  assert.equal(second.findings[0]!.verification?.status, "confirmed");
+  assert.equal(second.findings[0]!.verification?.script, undefined);
+  assert.equal(
+    [...fs.store.keys()].filter((k) => k.endsWith(".script")).length,
+    0,
+  );
+});
+
 test("a packet that fails does not take the other packets down", async () => {
   const { fn } = answeringCallOpenRouter((prompt) => {
     if (prompt.includes("the review dispatch pipeline")) return GOOD_REPLY;

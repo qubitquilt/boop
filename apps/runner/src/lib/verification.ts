@@ -306,11 +306,14 @@ export async function verifyFindings(
     }
     ran++;
     const receipt = await runVerification(f, ctx, deps);
-    // The executed receipt is logged like every other stage outcome:
-    // a script that ran and confirmed leaves no errlog line, and
+    // Every receipt is logged like every other stage outcome: a
+    // script that ran and confirmed leaves no errlog line, and
     // without this the run log cannot tell "checked and passed"
-    // from "never asked" (the #677 live-run gap).
-    deps.log?.("verify", "verification script executed", {
+    // from "never asked" (the #677 live-run gap). The message is
+    // status-neutral on purpose: refusal paths also land here, and
+    // the fields carry the distinction (exitCode present means the
+    // script ran; reason says why it did not confirm).
+    deps.log?.("verify", "verification script outcome", {
       id: f.id,
       status: receipt.status,
       ...(receipt.exitCode !== undefined ? { exitCode: receipt.exitCode } : {}),
