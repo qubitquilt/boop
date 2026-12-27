@@ -77,14 +77,22 @@ test("a runner process exits naturally after closing an embedded host", async ()
         `in ${elapsedMs}ms, well before the 10000ms hang-detection bound.\n${detail}`,
       );
     }
+    let cursor = 0;
     for (const label of ["start", "engine-ready", "run settled", "awaiting-natural-exit"]) {
-      assert.match(
-        stdout,
-        new RegExp(`^${label} elapsed=\\d+ms$`, "m"),
-        `missing milestone "${label}" in child stdout:\n${stdout}`,
+      const at = stdout.indexOf(`${label} elapsed=`, cursor);
+      assert.notEqual(
+        at,
+        -1,
+        `missing or out-of-order milestone "${label}" in child stdout:\n${stdout}`,
       );
+      const eol = stdout.indexOf("\n", at);
+      assert.match(
+        stdout.slice(at, eol === -1 ? undefined : eol),
+        new RegExp(`^${label} elapsed=\\d+ms$`),
+        `malformed milestone "${label}" in child stdout:\n${stdout}`,
+      );
+      cursor = eol === -1 ? stdout.length : eol + 1;
     }
-    assert.match(stdout, /run settled/, "the production run path completed before Node exited");
   } finally {
     await fs.rm(scratch, { recursive: true, force: true });
   }

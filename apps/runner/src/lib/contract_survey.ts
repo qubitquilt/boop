@@ -24,9 +24,10 @@
 // file and symbol a card names must resolve in the clone. A card
 // that names a missing path loses only that path and survives on
 // its remaining files; a card with no surviving file, or naming a
-// symbol missing from a file that exists, is rejected. The stage is fail-open: a rejected
-// card is dropped, a card set that ends up empty is an empty
-// result, and the caller falls back. The survey never fails a run.
+// symbol missing from a file that exists outside the changed set,
+// is rejected. The stage is fail-open: a rejected card is dropped,
+// a card set that ends up empty is an empty result, and the caller
+// falls back. The survey never fails a run.
 //
 // The stage is NOT on the review's path yet (#1377 does the cutover).
 // Nothing here writes to the review: the cards ride on the run's

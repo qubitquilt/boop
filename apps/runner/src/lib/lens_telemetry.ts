@@ -10,7 +10,7 @@
 // — was missed. They live here so the next site reads the rule
 // instead of restating it.
 
-import type { LensTelemetry } from "../types.ts";
+import type { CallResult, LensTelemetry } from "../types.ts";
 
 /**
  * lensContributed reports that a telemetry row records a lens that
@@ -35,12 +35,10 @@ export function lensContributed<T extends { failed?: unknown }>(
  */
 export function telemetryFromCallResult(
   lens: string,
-  callResult: {
-    model?: string;
-    usage?: Record<string, unknown>;
-    stepCount?: number;
-    forcedFinalTurn?: boolean;
-  } | null | undefined,
+  callResult: Pick<
+    CallResult,
+    "model" | "usage" | "stepCount" | "forcedFinalTurn"
+  > | null | undefined,
   fallbackModel?: string | null,
 ): LensTelemetry | null {
   if (!callResult) return null;

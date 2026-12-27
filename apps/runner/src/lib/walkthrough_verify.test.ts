@@ -515,6 +515,26 @@ test("scrubbing a missing path leaves a placeholder for grammar and path-only fi
   assert.equal(out.cards[0]!.workflow, "(omitted path)");
 });
 
+test("scrubbing a sentence-final missing path keeps the sentence period", async () => {
+  const out = await verifyContractCards(
+    [card({ change: "The guard in src/lib/ghost.ts." })],
+    "/work/repo",
+    repoFs(REPO_FILES),
+  );
+  assert.equal(out.cards.length, 1);
+  assert.equal(out.cards[0]!.change, "The guard in (omitted path).");
+});
+
+test("scrubbing a backticked path with a line suffix outside the backticks drops the suffix", async () => {
+  const out = await verifyContractCards(
+    [card({ change: "see `src/lib/ghost.ts`:42 for the old guard" })],
+    "/work/repo",
+    repoFs(REPO_FILES),
+  );
+  assert.equal(out.cards.length, 1);
+  assert.equal(out.cards[0]!.change, "see (omitted path) for the old guard");
+});
+
 // --- barePathMatches: differential pin ----------------------------------
 //
 // The sticky scanner replaced the global exec loop below. The

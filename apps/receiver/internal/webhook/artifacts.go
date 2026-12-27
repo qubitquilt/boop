@@ -325,7 +325,7 @@ func (h *Handler) IndexArtifact(w http.ResponseWriter, r *http.Request) {
 	}
 	// Verify-after-upload (see the handler doc): never record
 	// Uploaded=true for an object this bucket view cannot see.
-	exists, err := h.verifyUploadedObject(
+	exists, verified, err := h.verifyUploadedObject(
 		r.Context(),
 		key,
 		jobName,
@@ -337,7 +337,7 @@ func (h *Handler) IndexArtifact(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		http.Error(w, "artifact verification unavailable", http.StatusServiceUnavailable)
 		return
-	case !exists:
+	case verified && !exists:
 		http.Error(w, "artifact object not found after upload", http.StatusBadGateway)
 		return
 	}
@@ -389,16 +389,18 @@ func (h *Handler) IndexArtifact(w http.ResponseWriter, r *http.Request) {
 // verifyUploadedObject stats key in the configured artifact bucket and
 // logs structured warn fields (run, extraAttrs..., key, bucket, plus err
 // on failure) when verification fails or the object is definitively absent.
-// Callers keep their own HTTP status mapping (IndexArtifact: 503/502;
-// AdminRunLogs: mint-anyway/404). When no artifact client is configured,
-// verification is skipped and returns (true, nil).
-func (h *Handler) verifyUploadedObject(ctx context.Context, key, runID, errMsg, missingMsg string, extraAttrs ...any) (bool, error) {
+// It returns (exists, verified, err): verified is false only when no
+// artifact client is configured (verification skipped), so callers can
+// distinguish "not checked" from "bucket confirmed present". Callers keep
+// their own HTTP status mapping (IndexArtifact: 503/502;
+// AdminRunLogs: mint-anyway/404).
+func (h *Handler) verifyUploadedObject(ctx context.Context, key, runID, errMsg, missingMsg string, extraAttrs ...any) (exists, verified bool, err error) {
 	if h.artifactsClient == nil || !h.artifactsClient.Configured() {
-		return true, nil
+		return true, false, nil
 	}
-	_, exists, err := h.artifactsClient.Stat(ctx, key)
+	_, exists, err = h.artifactsClient.Stat(ctx, key)
 	if err == nil && exists {
-		return true, nil
+		return true, true, nil
 	}
 	args := make([]any, 0, 6+len(extraAttrs))
 	args = append(args, "run", runID)
@@ -406,10 +408,10 @@ func (h *Handler) verifyUploadedObject(ctx context.Context, key, runID, errMsg, 
 	args = append(args, "key", key, "bucket", h.artifactsClient.Bucket())
 	if err != nil {
 		h.logger.Warn(errMsg, append(args, "err", err)...)
-		return false, err
+		return false, true, err
 	}
 	h.logger.Warn(missingMsg, args...)
-	return false, nil
+	return false, true, nil
 }
 
 // persistPRSummary parses the runner's structured summary
