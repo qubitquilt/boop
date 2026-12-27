@@ -15,6 +15,7 @@ import {
   DEFAULT_BACKOFF_BASE_MS,
   DEFAULT_BACKOFF_MAX_MS,
 } from "./workflow.ts";
+import { skillDispatchSubStage } from "./workflow_dispatch_stages.ts";
 import { applyVerdicts } from "./validate.ts";
 import { SKILL_NAMES, configureResolvedSkills } from "./experts/registry.ts";
 import { parseReviewOutput, isPermanent402 } from "./openrouter.ts";
@@ -282,25 +283,64 @@ test("BOOP-167: an empty panel with no failed expert is never posted as the clea
   assert.ok(log, "the empty panel is logged where it is caught");
 });
 
-test("BOOP-167: a deliberate zero-expert dispatch keeps its walkthrough-only placeholder", async () => {
-  // The BOOP-94 mechanical gate skips the panel on purpose and records
-  // why. That decision is not the gap BOOP-167 closes: the reason on
-  // state keeps the placeholder clean.
-  const deps = recordingDeps();
-  const state = {
+test("#1136: the mechanical gate degrades the review instead of approving it", async () => {
+  // The BOOP-94 mechanical gate still skips the panel, but a
+  // zero-expert run is not an approval: the dispatch records the reason
+  // as a failure, the placeholder takes the partial-failure shape, and
+  // the review reads low confidence with a body that says so.
+  const deps = recordingDeps({
+    env: { OPENROUTER_API_KEY: "test-key", BOOP_DECISION_BOT_BUMP: "1" },
+    decide: async () => ({
+      answers: { bot_bump: { type: "noul", noul: 0.95 } },
+      model: "m",
+      usage: { input_tokens: 1, output_tokens: 1 },
+    }),
+  });
+  const state: State = {
     providerApiKey: "fake",
     walkthrough: "(walkthrough unavailable — experts are reading the diff directly)",
     findings: [],
-    dispatchedExperts: [],
-    failedExperts: [],
-    lensTelemetry: [],
-    dispatchEmptyReason: "mechanical change; walkthrough-only review",
   };
+  let expertsRan = 0;
+  await skillDispatchSubStage(
+    {
+      ...fakeCtx,
+      scope: {
+        range: "main...head",
+        changedFiles: ["package-lock.json"],
+        crossChecked: false,
+      },
+    } as never,
+    deps as never,
+    {
+      pickExperts: () => ["regression-hunter"],
+      runExperts: async () => {
+        expertsRan += 1;
+        return { findings: [], lensTelemetry: [], failed: [] };
+      },
+    } as never,
+    state,
+  );
+  assert.equal(expertsRan, 0, "the mechanical gate still skips the panel");
+  assert.deepEqual(state.dispatchedExperts, []);
+  assert.equal(state.failedExperts?.length, 1, "the zero-expert run is recorded as failed");
+  assert.match(
+    String((state.failedExperts![0]!.err as Error).message),
+    /mechanical change; walkthrough-only review/,
+    "the failure text carries the reason",
+  );
+  const decisionLog = deps.calls.log.find(
+    (c) => c.stage === "dispatch" && /mechanical change/.test(c.msg),
+  );
+  assert.ok(decisionLog, "the dispatch log states the reason");
+
+  // The author-facing placeholder: no clean approval, no high confidence.
   const narrate = REVIEW_SUB_STAGES.find((s) => s.id === "narrate")!;
   await narrate.run({ ...fakeCtx } as never, deps as never, {} as never, state as never);
-  assert.deepEqual(state.failedExperts, []);
-  assert.match(state.review.summary, /No blocking issues found/);
-  assert.equal(state.review.confidence, "high");
+  assert.doesNotMatch(state.review.summary, /No blocking issues found/);
+  assert.match(state.review.summary, /not an approval/i);
+  assert.match(state.review.summary, /mechanical change; walkthrough-only review/);
+  assert.equal(state.review.confidence, "low");
 });
 
 test("QUB-130: overrides.runNarrator wins over the placeholder when findings is empty", async () => {

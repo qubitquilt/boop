@@ -1607,15 +1607,6 @@ export type State = {
   // without re-reading the dispatch snapshot.
   dispatchedExperts?: string[];
 
-  // Why a dispatch ran no expert on purpose. Only the BOOP-94
-  // mechanical gate sets it: a purely mechanical change is reviewed
-  // by the walkthrough alone, and that zero-expert panel is a
-  // decision, not a gap. An empty panel with no reason and no failed
-  // expert is a failure (BOOP-167): the narrate stage marks it
-  // failed before it can post the clean placeholder. The presence of
-  // the field is the flag; its text is the reason the run log states.
-  dispatchEmptyReason?: string;
-
   // Findings the narrator folded into another finding's row
   // (or prose) — the summary surfaces fewer findings than the
   // canonical kill-filter output. One entry per folded finding:

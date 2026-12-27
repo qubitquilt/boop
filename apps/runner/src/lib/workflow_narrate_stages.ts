@@ -445,10 +445,11 @@ async function produceNarrateReview(
   if (plan.findings.length === 0) {
     // BOOP-167: the last line of defense. A dispatch that ran no expert
     // and recorded no failure must never read as a clean approval here,
-    // whatever path left the panel empty. `recordEmptyPanel` keeps the
-    // deliberate zero-expert dispatch (its reason is on state) and marks
-    // everything else failed with the reason, so the partial-failure
-    // narrative and the derived coverage both see it.
+    // whatever path left the panel empty. `recordEmptyPanel` marks it
+    // failed with the reason, so the partial-failure narrative and the
+    // derived coverage both see it. There is no deliberate exception:
+    // the BOOP-94 mechanical gate records its own reason as a failure
+    // at dispatch (#1136).
     recordEmptyPanel(
       deps,
       state,
