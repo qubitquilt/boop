@@ -137,11 +137,24 @@ function renderPresentedRow(
   body: string,
   pathLine: string,
   emptyBody: "drop" | "placeholder",
+  suffix = "",
 ): string | null {
   const text = escapeCell(body);
   if (!text && emptyBody === "drop") return null;
   const main = text ? `**${text}**` : "—";
-  return `| ${identity} | ${main}${location(pathLine)} |`;
+  return `| ${identity} | ${main}${location(pathLine)}${suffix} |`;
+}
+
+// verificationLine renders a finding's BOOP-320 receipt as the sub
+// line under its summary, beside the location: the status is
+// runner-controlled, the description is the expert's one line, so
+// only the description needs cell escaping.
+function verificationLine(verification: Finding["verification"]): string {
+  if (!verification) return "";
+  const description = verification.description
+    ? ` — ${escapeCell(verification.description)}`
+    : "";
+  return `<br><sub>verification: ${verification.status}${description}</sub>`;
 }
 
 function renderFindingRow(
@@ -149,10 +162,11 @@ function renderFindingRow(
   tier: string,
   pathLine: string,
   summary: string,
+  verification?: Finding["verification"],
 ): string | null {
   const badge = tierGroupBadge(id, tier);
   if (!badge) return null;
-  return renderPresentedRow(badge, summary, pathLine, "drop");
+  return renderPresentedRow(badge, summary, pathLine, "drop", verificationLine(verification));
 }
 
 // --- verdict -------------------------------------------------------------
@@ -650,7 +664,7 @@ function rewriteFindingsSection(
     if (!summaryCell || summaryCell === "—") continue;
     const fallback = canonical.get(id.toUpperCase());
     const loc = pathLine || (fallback ? `${fallback.path}:${fallback.line}` : "");
-    const row = renderFindingRow(id, tier, loc, summaryCell);
+    const row = renderFindingRow(id, tier, loc, summaryCell, fallback?.verification);
     if (row) rendered.push(row);
   }
   if (rowsSeen === 0 || rendered.length === 0) return body;
@@ -864,7 +878,7 @@ function rewriteAlsoFlaggedSection(body: string): string {
 
 function indexByNarratorId(
   findings: Array<Finding>,
-): Map<string, { path: string; line: number }> {
+): Map<string, { path: string; line: number; verification?: Finding["verification"] }> {
   const bySeverity: Record<string, Finding[]> = {};
   for (const f of findings || []) {
     if (!f || typeof f.path !== "string" || !Number.isInteger(f.line)) continue;
@@ -877,11 +891,15 @@ function indexByNarratorId(
     O: "optional",
     I: "info",
   };
-  const out = new Map<string, { path: string; line: number }>();
+  const out = new Map<string, { path: string; line: number; verification?: Finding["verification"] }>();
   for (const [prefix, tier] of Object.entries(prefixToTier)) {
     const list = bySeverity[tier] || [];
     list.forEach((f, i) => {
-      out.set(`${prefix}${i + 1}`, { path: f.path as string, line: f.line as number });
+      out.set(`${prefix}${i + 1}`, {
+        path: f.path as string,
+        line: f.line as number,
+        ...(f.verification ? { verification: f.verification } : {}),
+      });
     });
   }
   return out;
