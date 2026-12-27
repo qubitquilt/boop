@@ -120,3 +120,4 @@ jobs:
           shellcheck .github/scripts/release-notes.sh .github/scripts/test-release-notes.sh
           shellcheck .github/scripts/test-sync-gate.sh
           shellcheck .github/scripts/test-release-stamp.sh
+          shellcheck apps/k8s/base/rustfs/migration/copy-legacy-to-ec.sh

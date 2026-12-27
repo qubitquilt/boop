@@ -2,6 +2,9 @@
 # BOOP-398: copy every legacy RustFS object to the erasure-coded
 # pool, without mc. Manual operator apply only:
 #
+#   kubectl -n rustfs create configmap rustfs-migration-copy-script \
+#     --from-file=copy-legacy-to-ec.sh=apps/k8s/base/rustfs/migration/copy-legacy-to-ec.sh \
+#     --dry-run=client -o yaml | kubectl apply -f -
 #   kubectl -n rustfs apply -f \
 #     apps/k8s/base/rustfs/migration/copy-legacy-to-ec-job.yaml
 #
@@ -14,16 +17,20 @@
 # could copy against stale endpoints. The operator deletes the
 # finished Job (after exporting its logs) before any rerun.
 #
+# The copy logic lives in the sibling copy-legacy-to-ec.sh, mounted
+# below from the rustfs-migration-copy-script ConfigMap created in
+# the step above. Keeping it a real file (not a YAML string) is what
+# lets CI shellcheck it and the wire tests execute it directly.
 # The script lists each legacy pod directly (the legacy `rustfs`
 # Service load-balances across three single-drive pods, so listing
 # the Service would show only one pod's objects), paginates
 # list-objects-v2, skips a key whose EC head size already matches
 # the listing, and otherwise downloads, hashes, uploads, and
 # head-verifies. A rerun is therefore a delta copy. Stdout carries
-# only `key size sha256` lines for copied objects, for comparison
-# against the Postgres artifacts dump in the BOOP-398 runbook;
-# SKIP/FAIL diagnostics go to stderr. Any per-object failure is
-# listed at the end and the Job exits nonzero.
+# only `key|sha256|size` lines for copied objects — the dump shape
+# the BOOP-398 runbook diffs them against — and diagnostics go to
+# stderr. Exit codes: 0 complete, 1 per-object failures listed on
+# stderr, 2 preflight configuration error before any S3 call.
 #
 # Size-only skipping cannot distinguish two different objects with
 # the same key and size on different legacy pods. The runbook's
@@ -33,10 +40,13 @@
 #
 # The image is the same digest pin as bootstrap-bucket-job.yaml,
 # whose test image carries jq and sha256sum; the script fails fast
-# if either is missing. The pod reuses the app=rustfs label on
-# purpose: the allow-rustfs NetworkPolicy selects app In
-# [rustfs, rustfs-ec], and without the label this pod would hit
-# default-deny and could not reach any RustFS pod on port 9000.
+# (exit 2) if either is missing. The pod reuses the app=rustfs
+# label on purpose: the allow-rustfs NetworkPolicy selects
+# app In [rustfs, rustfs-ec], and without the label this pod would
+# hit default-deny and could not reach any RustFS pod on port 9000.
+# Its app.kubernetes.io/component label below is what distinguishes
+# it from the legacy pods in operator listings; the runbook's
+# source-IP listing excludes that component explicitly.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -57,7 +67,12 @@ spec:
         app: rustfs
         app.kubernetes.io/component: rustfs-migration-copy
     spec:
-      restartPolicy: OnFailure
+      # Never, not OnFailure: a container restart in the same pod
+      # would push the first attempt's stdout lines out of
+      # `kubectl logs`, and that log is the record of copied
+      # objects. With Never each attempt is its own pod and every
+      # attempt's log stays exportable until the Job's TTL.
+      restartPolicy: Never
       # No K8s API verbs: the script talks only S3 HTTP to RustFS.
       # Reuse the bootstrap Job's ServiceAccount for that reason.
       serviceAccountName: rustfs-bootstrap
@@ -71,6 +86,9 @@ spec:
       volumes:
         - name: scratch
           emptyDir: {}
+        - name: script
+          configMap:
+            name: rustfs-migration-copy-script
       containers:
         - name: copy
           image: public.ecr.aws/aws-cli/aws-cli:2.39.3@sha256:d557b3524475d70dd3104cf44d96568ee3188897b73a6ece2b37aa50e1af362f
@@ -88,200 +106,22 @@ spec:
             # Fill in the erasure pool's ClusterIP endpoint, e.g.
             # http://rustfs-ec.rustfs.svc.cluster.local:9000 (the
             # rustfs-ec Service in erasure-pool.yaml). The script
-            # refuses to run while any placeholder remains.
+            # refuses to run while any placeholder remains, and
+            # refuses a DEST_ENDPOINT equal to a source endpoint.
             - name: DEST_ENDPOINT
               value: "http://REPLACE_WITH_EC_ENDPOINT:9000"
-            # Fill in each legacy pod's current IP from
-            # `kubectl -n rustfs get pods -l app=rustfs -o wide`
+            # Fill in each legacy pod's current IP, space-separated,
+            # from `kubectl -n rustfs get pods -l
+            # 'app=rustfs,!app.kubernetes.io/component' -o wide`
             # (the POD-IP column), immediately before applying.
-            - name: SOURCE_ENDPOINT_1
-              value: "http://REPLACE_WITH_LEGACY_POD_0_IP:9000"
-            - name: SOURCE_ENDPOINT_2
-              value: "http://REPLACE_WITH_LEGACY_POD_1_IP:9000"
-            - name: SOURCE_ENDPOINT_3
-              value: "http://REPLACE_WITH_LEGACY_POD_2_IP:9000"
+            - name: SOURCE_ENDPOINTS
+              value: "http://REPLACE_WITH_LEGACY_POD_0_IP:9000 http://REPLACE_WITH_LEGACY_POD_1_IP:9000 http://REPLACE_WITH_LEGACY_POD_2_IP:9000"
           envFrom:
             - secretRef:
                 name: rustfs-admin
           command:
             - /bin/sh
-            - -c
-            - |
-              set -u
-              failures=0
-              tmp_object=""
-              failure_list=$(mktemp /tmp/rustfs-migration-failures.XXXXXX)
-              err_file=$(mktemp /tmp/rustfs-migration-error.XXXXXX)
-
-              cleanup_tmp() {
-                if [ -n "$tmp_object" ]; then
-                  rm -f "$tmp_object"
-                  tmp_object=""
-                fi
-              }
-              trap 'cleanup_tmp; exit 143' TERM
-              trap 'cleanup_tmp; exit 130' INT
-              trap cleanup_tmp EXIT
-
-              record_failure() {
-                failures=$((failures + 1))
-                printf 'FAIL %s %s\n' "$1" "$2" >> "$failure_list"
-                printf 'FAIL %s: %s\n' "$1" "$2" >&2
-              }
-
-              check_endpoint() {
-                case "$2" in
-                  ''|*REPLACE_WITH_*)
-                    echo "endpoint $1 is unset or still a placeholder; fill it in before applying this Job" >&2
-                    exit 2
-                    ;;
-                esac
-              }
-              check_endpoint DEST_ENDPOINT "${DEST_ENDPOINT:-}"
-              check_endpoint SOURCE_ENDPOINT_1 "${SOURCE_ENDPOINT_1:-}"
-              check_endpoint SOURCE_ENDPOINT_2 "${SOURCE_ENDPOINT_2:-}"
-              check_endpoint SOURCE_ENDPOINT_3 "${SOURCE_ENDPOINT_3:-}"
-              if [ -z "${BUCKET_NAME:-}" ]; then
-                echo "BUCKET_NAME is unset" >&2
-                exit 2
-              fi
-              if [ -z "${RUSTFS_ACCESS_KEY:-}" ] || [ -z "${RUSTFS_SECRET_KEY:-}" ]; then
-                echo "rustfs-admin credentials are not populated" >&2
-                exit 2
-              fi
-              if ! command -v jq >/dev/null 2>&1; then
-                echo "jq is required but missing from this image" >&2
-                exit 2
-              fi
-              if ! command -v sha256sum >/dev/null 2>&1; then
-                echo "sha256sum is required but missing from this image" >&2
-                exit 2
-              fi
-
-              export AWS_ACCESS_KEY_ID="$RUSTFS_ACCESS_KEY"
-              export AWS_SECRET_ACCESS_KEY="$RUSTFS_SECRET_KEY"
-              export AWS_DEFAULT_REGION=us-east-1
-              export AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null
-
-              source_index=0
-              for source_endpoint in "$SOURCE_ENDPOINT_1" "$SOURCE_ENDPOINT_2" "$SOURCE_ENDPOINT_3"; do
-                source_index=$((source_index + 1))
-                source_label="source-$source_index ($source_endpoint)"
-                continuation_token=""
-                previous_token=""
-                page_file=$(mktemp /tmp/rustfs-migration-page.XXXXXX)
-                entries_file=$(mktemp /tmp/rustfs-migration-entries.XXXXXX)
-                while :; do
-                  if [ -n "$continuation_token" ]; then
-                    if ! aws --no-cli-pager --endpoint-url "$source_endpoint" s3api list-objects-v2 --bucket "$BUCKET_NAME" --continuation-token "$continuation_token" > "$page_file"; then
-                      record_failure "$source_label" "list-objects-v2 failed; this source listing is incomplete"
-                      break
-                    fi
-                  elif ! aws --no-cli-pager --endpoint-url "$source_endpoint" s3api list-objects-v2 --bucket "$BUCKET_NAME" > "$page_file"; then
-                    record_failure "$source_label" "list-objects-v2 failed; this source listing is incomplete"
-                    break
-                  fi
-                  if ! jq -e 'type == "object"' "$page_file" >/dev/null 2>&1; then
-                    record_failure "$source_label" "list-objects-v2 did not return a JSON object; this source listing is incomplete"
-                    break
-                  fi
-                  if ! jq -r '(.Contents // [])[] | "\(.Key)\t\(.Size)"' "$page_file" > "$entries_file"; then
-                    record_failure "$source_label" "could not parse list-objects-v2 Contents; this source listing is incomplete"
-                    break
-                  fi
-                  is_truncated=$(jq -r '.IsTruncated // false' "$page_file")
-                  next_token=$(jq -r '.NextContinuationToken // ""' "$page_file")
-
-                  while IFS="$(printf '\t')" read -r key source_size; do
-                    case "$source_size" in
-                      ''|*[!0-9]*)
-                        record_failure "$key" "listing size is not numeric: $source_size"
-                        continue
-                        ;;
-                    esac
-
-                    head_status=0
-                    dest_head=$(aws --no-cli-pager --endpoint-url "$DEST_ENDPOINT" s3api head-object --bucket "$BUCKET_NAME" --key "$key" </dev/null 2>"$err_file") || head_status=$?
-                    if [ "$head_status" -eq 0 ]; then
-                      dest_size=$(printf '%s' "$dest_head" | jq -r '.ContentLength // empty' 2>/dev/null || true)
-                      if [ -n "$dest_size" ] && [ "$dest_size" = "$source_size" ]; then
-                        printf 'SKIP %s %s (already on EC with matching size)\n' "$key" "$source_size" >&2
-                        continue
-                      fi
-                      printf 'RECOPY %s dest size %s != source size %s\n' "$key" "${dest_size:-unreadable}" "$source_size" >&2
-                    else
-                      head_error=$(cat "$err_file")
-                      case "$head_error" in
-                        *"An error occurred (404) when calling the HeadObject operation"*|*"An error occurred (NotFound)"*|*"NoSuchKey"*)
-                          ;;
-                        *)
-                          record_failure "$key" "head-object on EC failed for a non-404 reason; not copied"
-                          continue
-                          ;;
-                      esac
-                    fi
-
-                    tmp_object=$(mktemp /tmp/rustfs-migration-object.XXXXXX)
-                    if ! aws --no-cli-pager --endpoint-url "$source_endpoint" s3api get-object --bucket "$BUCKET_NAME" --key "$key" "$tmp_object" >/dev/null </dev/null; then
-                      record_failure "$key" "get-object from $source_label failed"
-                      cleanup_tmp
-                      continue
-                    fi
-                    actual_size=$(wc -c < "$tmp_object" | tr -d ' ')
-                    if [ "$actual_size" != "$source_size" ]; then
-                      record_failure "$key" "downloaded size $actual_size != listing size $source_size"
-                      cleanup_tmp
-                      continue
-                    fi
-                    object_sha=$(sha256sum "$tmp_object" | awk '{print $1}')
-                    if ! aws --no-cli-pager --endpoint-url "$DEST_ENDPOINT" s3api put-object --bucket "$BUCKET_NAME" --key "$key" --body "$tmp_object" >/dev/null </dev/null; then
-                      record_failure "$key" "put-object to EC failed"
-                      cleanup_tmp
-                      continue
-                    fi
-                    verify_status=0
-                    verify_head=$(aws --no-cli-pager --endpoint-url "$DEST_ENDPOINT" s3api head-object --bucket "$BUCKET_NAME" --key "$key" </dev/null 2>"$err_file") || verify_status=$?
-                    if [ "$verify_status" -ne 0 ]; then
-                      record_failure "$key" "head-verify after put failed"
-                      cleanup_tmp
-                      continue
-                    fi
-                    dest_size_after=$(printf '%s' "$verify_head" | jq -r '.ContentLength // empty' 2>/dev/null || true)
-                    if [ "$dest_size_after" != "$actual_size" ]; then
-                      record_failure "$key" "head-verify size ${dest_size_after:-unreadable} != copied size $actual_size"
-                      cleanup_tmp
-                      continue
-                    fi
-                    printf '%s %s %s\n' "$key" "$actual_size" "$object_sha"
-                    cleanup_tmp
-                  done < "$entries_file"
-
-                  if [ "$is_truncated" != "true" ]; then
-                    break
-                  fi
-                  if [ -z "$next_token" ]; then
-                    record_failure "$source_label" "IsTruncated is true but NextContinuationToken is empty"
-                    break
-                  fi
-                  if [ "$next_token" = "$continuation_token" ] || [ "$next_token" = "$previous_token" ]; then
-                    record_failure "$source_label" "NextContinuationToken did not advance"
-                    break
-                  fi
-                  previous_token="$continuation_token"
-                  continuation_token="$next_token"
-                done
-                rm -f "$page_file" "$entries_file"
-              done
-
-              if [ "$failures" -gt 0 ]; then
-                printf 'migration failed: %s object(s) failed\n' "$failures" >&2
-                printf 'failures:\n' >&2
-                cat "$failure_list" >&2
-                rm -f "$failure_list" "$err_file"
-                exit 1
-              fi
-              printf 'migration complete: no failures\n' >&2
-              rm -f "$failure_list" "$err_file"
+            - /scripts/copy-legacy-to-ec.sh
           securityContext:
             readOnlyRootFilesystem: true
             allowPrivilegeEscalation: false
@@ -300,3 +140,6 @@ spec:
           volumeMounts:
             - name: scratch
               mountPath: /tmp
+            - name: script
+              mountPath: /scripts
+              readOnly: true

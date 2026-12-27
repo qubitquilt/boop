@@ -977,9 +977,11 @@ through ArgoCD; investigate partial bootstrap using the preceding runbook.
 
 **Maintainer-only. This PR (tooling only) changes no live routing.** It adds
 a manual copy Job at
-`apps/k8s/base/rustfs/migration/copy-legacy-to-ec-job.yaml`, deliberately
-absent from the sibling `kustomization.yaml` so ArgoCD never creates or
-retries it. The legacy Service selector and the live endpoint
+`apps/k8s/base/rustfs/migration/copy-legacy-to-ec-job.yaml` mounting the
+sibling `copy-legacy-to-ec.sh` from a ConfigMap the operator creates by hand
+(step 2), deliberately absent from the sibling `kustomization.yaml` so
+ArgoCD never creates or retries it. The legacy Service selector and the
+live endpoint
 (`RUSTFS_ENDPOINT=http://rustfs.rustfs.svc.cluster.local:9000`) are
 unchanged. Cutover is a later, separate PR (step 6). Do not run any step
 here from a developer workstation against the live cluster without an
@@ -990,9 +992,16 @@ load-balances across three single-drive pods, so listing the Service would
 show only one pod's objects), paginates `list-objects-v2`, skips a key
 whose EC head size already matches, and otherwise downloads, hashes
 (`sha256sum`), uploads, and head-verifies. Stdout carries only
-`key size sha256` lines for objects it copied; `SKIP`/`FAIL` diagnostics go
-to stderr, and any per-object failure makes the Job exit nonzero with the
-failures listed. A rerun is a delta copy. The copy log alone is not the
+`key|sha256|size` lines for objects it copied — the artifacts dump's field
+order and delimiter (step 4), so the two are directly diffable;
+`SKIP`/`FAIL` diagnostics go to stderr, and any per-object failure makes
+the Job exit nonzero with the failures listed. The exit contract is:
+`0` complete, `1` per-object or per-source failures (the `FAIL` lines are
+the rerun work list), and `2` preflight configuration error (unset or
+placeholder endpoint, a `DEST_ENDPOINT` equal to a source endpoint, unset
+bucket or credentials, missing `jq`/`sha256sum`) — exit 2 happens before
+any S3 call and copies nothing, so fix the manifest and rerun. A rerun is
+a delta copy. The copy log alone is not the
 gate: a size-matching skip cannot tell two same-size objects apart, so the
 sha256 sweep in step 5 must pass before any flip.
 
@@ -1009,25 +1018,41 @@ it does not, every upload fails and the Job exits nonzero.
 
 #### 2. Pre-freeze full copy
 
-Fill the four endpoint placeholders in the Job manifest immediately before
-applying (pod IPs change on restart, so never commit filled values):
+Create the script ConfigMap, fill the endpoint placeholders in the Job
+manifest immediately before applying (pod IPs change on restart, so never
+commit filled values), then apply. The create is a dry-run apply so a
+rerun refreshes the same ConfigMap instead of failing on it:
 
 - `DEST_ENDPOINT`: `http://rustfs-ec.rustfs.svc.cluster.local:9000`
-- `SOURCE_ENDPOINT_1..3`: `http://<legacy pod IP>:9000` from
-  `kubectl -n rustfs get pods -l app=rustfs -o wide` (the `POD-IP`
-  column; the `app=rustfs` selector excludes the `app=rustfs-ec` pods)
+- `SOURCE_ENDPOINTS`: one `http://<legacy pod IP>:9000` per legacy pod,
+  space-separated (currently three), from
+  `kubectl -n rustfs get pods -l 'app=rustfs,!app.kubernetes.io/component' -o wide`
+  (the `POD-IP` column). The `app=rustfs` selector excludes the
+  `app=rustfs-ec` pods; the `!app.kubernetes.io/component` exclusion
+  drops the migration Job's own pod, which borrows `app=rustfs` for the
+  NetworkPolicy but carries that component label.
 
 ```sh
+kubectl -n rustfs create configmap rustfs-migration-copy-script \
+  --from-file=copy-legacy-to-ec.sh=apps/k8s/base/rustfs/migration/copy-legacy-to-ec.sh \
+  --dry-run=client -o yaml | kubectl apply -f -
 kubectl -n rustfs apply -f apps/k8s/base/rustfs/migration/copy-legacy-to-ec-job.yaml
 kubectl -n rustfs wait --for=condition=complete job/rustfs-migration-copy --timeout=12h
-kubectl -n rustfs logs job/rustfs-migration-copy > copy-full-1.log
+for pod in $(kubectl -n rustfs get pods -l 'job-name=rustfs-migration-copy' -o name); do
+  kubectl -n rustfs logs "$pod"
+done > copy-full-1.log
 ```
 
 The Job deadline is 12 h and `ttlSecondsAfterFinished` keeps the finished
-Job for 7 days; export the logs before deleting anything. A container
-restart or operator rerun re-executes the listing and skips what is
-already copied at matching size, so it is safe to rerun (delete the
-finished Job first — the pod template is immutable). Writes still land on
+Job for 7 days; export the logs before deleting anything. The Job's
+`restartPolicy` is `Never`, so each attempt is its own pod: export every
+attempt pod's log (the loop above), because the first attempt's copied
+lines are part of the record step 5 cross-checks. Requiring exit 0 still
+applies — exit 2 means the placeholders or endpoints never got filled in
+and nothing was copied. A failed attempt or operator rerun re-executes
+the listing and skips what is already copied at matching size, so it is
+safe to rerun (delete the finished Job first — the pod template is
+immutable). Writes still land on
 legacy during this phase, so this run is a bulk head start, not the final
 state. Objects copied now take the EC bucket's default 90-day Compliance
 retention from the copy date.
@@ -1049,11 +1074,15 @@ the freeze window, only after step 5 passes. Then freeze:
 
 #### 4. Final delta copy and database dump
 
-Refill the pod-IP placeholders from a fresh `get pods -o wide` (legacy
-pods may have restarted), delete the step-2 Job, apply again, wait, and
-export logs (`copy-full-2.log`). Require exit 0: a nonzero Job means the
-failure list in the log is the work list; fix the cause and rerun the
-delta rather than proceeding.
+Refill the pod-IP placeholders from a fresh
+`kubectl -n rustfs get pods -l 'app=rustfs,!app.kubernetes.io/component' -o wide`
+(legacy pods may have restarted; the exclusion keeps the step-2 migration
+pod out of the source list), delete the step-2 Job, re-apply the script
+ConfigMap (step 2's dry-run apply) and the Job, wait, and export every
+attempt pod's log to `copy-delta.log` (step 2's per-pod loop). Require
+exit 0: exit 1 means the failure list in the log is the work list — fix
+the cause and rerun the delta rather than proceeding — and exit 2 means
+the endpoints were never filled in, so nothing was copied at all.
 
 Under the freeze, dump the artifact inventory the gate checks. One row
 per `s3_key` is required; the `HAVING` query must return nothing. Rows
@@ -1080,7 +1109,8 @@ Artifact keys contain no `|` or space (the copy Job and this sweep are
 both field-delimited); if the dump ever shows a key with either, stop and
 rework the delimiters before trusting the compare. Rows with an empty
 `sha256` or `size_bytes = 0` are recorded as unverifiable by hash — the
-sweep still size-checks them, and they need a manual GET spot-check.
+sweep still size-checks them (`size_bytes = 0` passes only when HEAD
+reports `ContentLength` 0), and they need a manual GET spot-check.
 
 #### 5. Verification sweep (the gate)
 
@@ -1088,11 +1118,11 @@ From an approved client inside `rustfs` with private admin credentials
 already in its environment (the BOOP-397 step-4 pattern; never print
 credentials), check every dump row against the EC endpoint: HEAD for
 size, GET + `sha256sum` for hash. Also compare copied lines from both Job
-logs against the dump as a cross-check — extracted `NF == 3` lines with a
-64-hex third field are copied objects; under the freeze their
-`key size sha256` lines must be a subset of the dump, and anything in the
-dump that was neither copied nor `SKIP`-clean in a log must be explained
-by the sweep.
+logs against the dump as a cross-check — copied lines are
+`key|sha256|size` (three `|` fields, the second a 64-hex sha256), the
+same shape as the dump, so they must be a subset of it line-for-line;
+anything in the dump that was neither copied nor `SKIP`-clean in a log
+must be explained by the sweep.
 
 ```sh
 endpoint=http://rustfs-ec.rustfs.svc.cluster.local:9000
@@ -1101,7 +1131,7 @@ while IFS='|' read -r key sha size; do
   head_size=$(aws --no-cli-pager --endpoint-url "$endpoint" s3api head-object \
     --bucket boop-artifacts --key "$key" --query ContentLength --output text 2>/dev/null) || {
       echo "MISSING $key"; fail=$((fail+1)); continue; }
-  if [ "$size" != 0 ] && [ "$head_size" != "$size" ]; then
+  if [ "$head_size" != "$size" ]; then
     echo "SIZE $key head=$head_size dump=$size"; fail=$((fail+1)); continue
   fi
   checked=$((checked+1))
