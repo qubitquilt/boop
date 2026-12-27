@@ -458,7 +458,7 @@ export function AppShell({
           </div>
         </div>
 
-        <div className="mt-4 flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto">
+        <div className="mt-3 -mx-1.5 flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto px-1.5 py-1">
           <nav
             aria-label="Primary"
             data-boop-rail
@@ -517,7 +517,7 @@ export function AppShell({
               compact
             />
           </div>
-          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+          <div className="-mx-1.5 flex min-h-0 flex-1 flex-col overflow-y-auto px-1.5 py-1">
             <nav aria-label="Mobile navigation" className="flex flex-col gap-0.5">
               <NavList
                 items={primary}
