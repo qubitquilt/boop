@@ -37,7 +37,8 @@ see [README.md design principle 5](./README.md#design-principles).)
 │ 01 HOW IT WORKS       Install · Open a PR · Read         │
 │ 02 WHAT BOOP SURFACES  tiers table + inline sample       │
 │ 03 THE HONEST LIST     what Boop will not do             │
-│ 04 PRICING            Solo · Power Solo · Team · Ent.    │
+│ 04 BEYOND REVIEW    memory: ledger · summaries · learnings│
+│ 05 PRICING            Free · Team · Business · Enterprise  │
 │ 05 QUESTIONS          five items                         │
 ├──────────────────────────────────────────────────────────┤
 │ FINAL CTA         Get Boop on your next PR.  (🐾 chip)   │
@@ -156,12 +157,20 @@ lead "Promises that are specific get kept." Two-column list of five
 items, each prefixed with a ✕ in `--boop-blocking`. This stays the
 conversion lever for senior engineers — above pricing on purpose.
 
-## Section 7 — 04 · Pricing
+## Section 7 — 04 · Beyond review, 05 · Pricing (#460)
 
-Eyebrow `04 · PRICING`. Four cards in a bordered grid. Team carries
-the `Most teams pick this` badge (`--boop-accent-soft` wash with a
-`--boop-accent` border). Cards are flat — no mascot, per the usage
-cap.
+Eyebrow `04 · BEYOND REVIEW`: the code-intelligence memory
+story (findings ledger, per-PR summaries, repo learnings)
+in three cards. Eyebrow `05 · PRICING`: four cards in a
+bordered grid - Free ($0, public repos, BYOK), Team
+($100/mo, $50 platform-token allowance), Business
+($400/mo, $200), Enterprise (custom). Flat pricing, no
+seats; BYOK lifts the allowance cap on paid tiers. Team
+carries the `Most teams pick this` badge
+(`--boop-accent-soft` wash with a `--boop-accent` border).
+Cards are flat - no mascot, per the usage cap. Prices
+published after the #467 re-validation (30-day measured
+average $0.028/review); see docs/pricing.md.
 
 ## Section 8 — 05 · Questions
 

@@ -133,11 +133,145 @@ export function HonestList() {
   );
 }
 
+export function BeyondReview() {
+  return (
+    <section className="block" id="beyond">
+      <div className="wrap">
+        <div className="eyebrow">04 · Beyond review</div>
+        <h2>Reviews are the start. Memory is the product.</h2>
+        <p className="lead">
+          Every review Boop runs leaves intelligence behind: what this PR
+          changed, which findings are still open, and what the repo taught
+          it last time. The next review starts from that memory, not from
+          zero.
+        </p>
+        <div className="cols-3">
+          <div className="card card-pad step">
+            <h3>A ledger that remembers</h3>
+            <p>
+              Each finding lives in a per-repo ledger. On the next run Boop
+              states every prior finding as fixed, still open, or not
+              verifiable - so an addressed finding stays addressed instead
+              of being re-flagged forever.
+            </p>
+          </div>
+          <div className="card card-pad step">
+            <h3>A summary per PR</h3>
+            <p>
+              Every reviewed PR keeps its verdict, classification, and
+              narrative. New reviewers inherit the whole change history
+              instead of re-reading the thread.
+            </p>
+          </div>
+          <div className="card card-pad step">
+            <h3>Learnings that compound</h3>
+            <p>
+              Repo conventions Boop learns from each pass - the rules your
+              codebase actually follows - feed the next review. How long
+              that memory is kept depends on your plan.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+const PLANS = [
+  {
+    name: "Free",
+    price: "$0",
+    cadence: "for public repositories",
+    badge: null as string | null,
+    lines: [
+      "Bring your own key (BYOK)",
+      "Base review depth, 1 review at a time",
+      "3 packets per review",
+      "30 days of intelligence retention",
+    ],
+  },
+  {
+    name: "Team",
+    price: "$100",
+    cadence: "per month",
+    badge: "Most teams pick this",
+    lines: [
+      "$50/mo platform tokens, or BYOK for unlimited runs",
+      "Plus review depth, 3 concurrent reviews",
+      "5 packets per review, auto-fix included",
+      "90 days of intelligence retention",
+    ],
+  },
+  {
+    name: "Business",
+    price: "$400",
+    cadence: "per month",
+    badge: null as string | null,
+    lines: [
+      "$200/mo platform tokens, or BYOK for unlimited runs",
+      "Apex review depth, 6 concurrent reviews",
+      "8 packets per review, auto-fix included",
+      "365 days of intelligence retention",
+    ],
+  },
+  {
+    name: "Enterprise",
+    price: "Custom",
+    cadence: "per contract",
+    badge: null as string | null,
+    lines: [
+      "Token allowance set per contract, or BYOK",
+      "Apex review depth, 12 concurrent reviews",
+      "12 packets per review, auto-fix included",
+      "Retention and quotas set per contract",
+    ],
+  },
+];
+
+export function Pricing() {
+  return (
+    <section className="block" id="pricing">
+      <div className="wrap">
+        <div className="eyebrow">05 · Pricing</div>
+        <h2>Flat pricing. No seats, no run metering.</h2>
+        <p className="lead">
+          Every tier is multi-member - seats are not a plan axis. Run on
+          platform tokens up to your bundled allowance, or bring your own
+          key and the allowance cap goes away. Plan depth, concurrency,
+          packet, and retention caps still apply either way.
+        </p>
+        <div className="price-grid">
+          {PLANS.map((plan) => (
+            <article className="card card-pad price-card" key={plan.name}>
+              {plan.badge ? <div className="price-badge">{plan.badge}</div> : null}
+              <h3>{plan.name}</h3>
+              <div className="price-amount">
+                {plan.price}
+                <span className="price-cadence"> {plan.cadence}</span>
+              </div>
+              <ul className="price-list">
+                {plan.lines.map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ul>
+            </article>
+          ))}
+        </div>
+        <p className="caption">
+          Free is for public repositories with your own key. Platform
+          allowances reset monthly and stop hard at the cap - switch to
+          BYOK or upgrade, no surprise overage.
+        </p>
+      </div>
+    </section>
+  );
+}
+
 export function WhatHappensNext() {
   return (
     <section className="block" id="next">
       <div className="wrap">
-        <div className="eyebrow">04 · What happens next</div>
+        <div className="eyebrow">06 · What happens next</div>
         <h2>Install, and get your workspace ready right away.</h2>
         <p className="lead">
           Installing the GitHub App creates your workspace and puts it in the
