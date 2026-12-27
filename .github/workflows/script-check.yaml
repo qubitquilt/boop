@@ -4,6 +4,7 @@ on:
     paths:
       - '.github/scripts/**'
       - 'apps/k8s/base/rustfs/bootstrap-bucket-job.yaml'
+      - 'apps/k8s/base/rustfs/migration/**'
       - 'apps/k8s/base/rustfs/tests/**'
       # BOOP-378: watch this workflow itself. Without it, a change to
       # this file (a runner move, a shellcheck version bump) never ran
@@ -30,6 +31,7 @@ on:
     paths:
       - '.github/scripts/**'
       - 'apps/k8s/base/rustfs/bootstrap-bucket-job.yaml'
+      - 'apps/k8s/base/rustfs/migration/**'
       - 'apps/k8s/base/rustfs/tests/**'
       - '.github/workflows/script-check.yaml'
       - '.github/workflows/release.yaml'

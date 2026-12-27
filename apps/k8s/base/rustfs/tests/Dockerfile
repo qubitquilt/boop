@@ -4,6 +4,7 @@ FROM public.ecr.aws/aws-cli/aws-cli:2.39.3@sha256:d557b3524475d70dd3104cf44d9656
 WORKDIR /work
 # Manifest contracts use the same source files as the standalone build.
 COPY *.yaml ./
+COPY migration/copy-legacy-to-ec-job.yaml ./migration/
 COPY tests/test_*.py tests/Dockerfile ./tests/
 ENV HOME=/tmp \
     PYTHONDONTWRITEBYTECODE=1 \

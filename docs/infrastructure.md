@@ -167,6 +167,13 @@ legacy objects and switching the live path. The maintainer must complete
 [pool verification](./operations.md#rustfs-erasure-pool-verification-boop-397)
 after deployment before BOOP-397 can close.
 
+BOOP-398 tooling is a manual copy Job under
+`apps/k8s/base/rustfs/migration/` (not a kustomization resource, so ArgoCD
+never applies it) plus the
+[migration runbook](./operations.md#rustfs-legacy-to-ec-migration-boop-398).
+It does not flip the legacy Service selector or the live endpoint; cutover
+is a separate later change described in the runbook.
+
 ## Network posture (NetworkPolicy, `dev-tools`)
 
 1. `default-deny-all` — no ingress, no egress for any pod.
