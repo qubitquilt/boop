@@ -1639,6 +1639,7 @@ func (h *Handler) handlePullRequest(ctx context.Context, w http.ResponseWriter, 
 		triggeredByUserID: triggeredByUserID,
 		installationID:    installationID,
 		labels:            pr.Labels,
+		repoPrivate:       pr.RepoPrivate,
 		verifiedTenantID:  tenantID,
 	})
 }
@@ -1870,6 +1871,7 @@ func (h *Handler) handleIssueComment(ctx context.Context, w http.ResponseWriter,
 		// BOOP-510: a human asked for this review on an
 		// already-reviewed SHA; it is a deliberate re-review.
 		explicitRerun:    true,
+		repoPrivate:      ic.RepoPrivate,
 		verifiedTenantID: tenantID,
 	})
 	if submitErr != nil || !jobCreated {
@@ -2475,6 +2477,11 @@ type submitJobArgs struct {
 	eventType         string
 	owner             string
 	repo              string
+	// repoPrivate is the payload's repository.private when the
+	// ingress parsed one (#462). Paths that never see a payload
+	// (coalesced pushes, on-demand) leave it false: unknown
+	// visibility is not evidence of a private repo.
+	repoPrivate       bool
 	number            int
 	headSHA           string
 	baseRef           string
@@ -2831,6 +2838,10 @@ type prMeta struct {
 	// BOOP-162: the payload's sender login. The auto-fix carve-out
 	// reads it to recognize the fix stage's own push.
 	SenderLogin string
+	// RepoPrivate is repository.private from the payload (#462):
+	// the Free plan is public-only, and the submit gate reads
+	// this to refuse private-repo runs for Free tenants.
+	RepoPrivate bool
 }
 
 // skipReviewLabel is the GitHub label that opts a PR out of Boop
@@ -2903,6 +2914,7 @@ func parsePullRequest(body []byte) (prMeta, error) {
 	}
 	out.BaseRef = *pr.PullRequest.Base.Ref
 	out.DefaultBranch = pr.Repo.GetDefaultBranch()
+	out.RepoPrivate = pr.Repo.GetPrivate()
 	// BOOP-29: the prs projection. All optional —
 	// a payload missing them still tracks, with the column
 	// blank until the next event supplies it.
@@ -2948,6 +2960,7 @@ type issueCommentMeta struct {
 	Action              string
 	Owner               string
 	Repo                string
+	RepoPrivate         bool
 	DefaultBranch       string
 	IssueNumber         int
 	IssuePullRequestURL string // non-empty => this is a PR comment, not a plain issue
@@ -2974,6 +2987,7 @@ func parseIssueComment(body []byte) (issueCommentMeta, error) {
 	out.Owner = *ic.Repo.Owner.Login
 	out.Repo = *ic.Repo.Name
 	out.DefaultBranch = ic.Repo.GetDefaultBranch()
+	out.RepoPrivate = ic.Repo.GetPrivate()
 	out.IssueNumber = ic.Issue.GetNumber()
 	if ic.Issue.PullRequestLinks != nil {
 		out.IssuePullRequestURL = ic.Issue.PullRequestLinks.GetURL()
@@ -3410,6 +3424,9 @@ type jobTenant struct {
 	// StorageQuotaGB is the tenant's storage quota. It sizes the
 	// private work volume in the isolated mode (BOOP-551).
 	StorageQuotaGB int
+	// Plan is the tenant's pricing plan (#461/#462): the Free
+	// eligibility gate reads it at submit time.
+	Plan store.TenantPlan
 }
 
 // resolveTenantForJob returns the tenant facts a Job needs at submit
@@ -3455,6 +3472,7 @@ func (h *Handler) resolveTenantForJob(ctx context.Context, installationID int64)
 		PriorityClass:  tenant.PriorityClass,
 		ReviewMaxDepth: reviewMaxDepthForPlan(tenant.Plan),
 		StorageQuotaGB: int(tenant.StorageQuotaGB),
+		Plan:           tenant.Plan,
 	}, nil
 }
 

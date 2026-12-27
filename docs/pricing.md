@@ -33,8 +33,12 @@ is multi-member; membership is tenant RBAC, not a plan axis.
 | Deepest review depth     | base        | plus       | apex        | apex        |
 
 - **Free** - public repositories / OSS only, bring your own
-  key (#462). One review at a time at `boop-low` priority,
-  base depth, 1 GB of checkout history per repo.
+  key (#462). Eligibility is enforced at onboarding/install
+  time (every installed repo must be public, else the paid
+  entry tier is stamped) and again at webhook time: a
+  private repo on a Free tenant gets no run - refused, never
+  silently upgraded. One review at a time at `boop-low`
+  priority, base depth, 1 GB of checkout history per repo.
 - **Team** - the entry paid tier. Cluster-default priority,
   30 GB of checkout history, the Plus review depth, and a
   $50/mo bundled platform-token allowance.

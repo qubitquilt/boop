@@ -184,6 +184,26 @@ func (h *Handler) resolveIntentFromDelivery(ctx context.Context, args submitJobA
 		}
 		tenantID, priorityClass = t.ID, t.PriorityClass
 		reviewMaxDepth = reviewMaxDepthForPlan(t.Plan)
+		tenantFacts.Plan = t.Plan
+	}
+
+	// #462: the Free plan is public-repository only. A private
+	// repo on a Free tenant gets no run — refused here, at the
+	// one ingress every webhook delivery passes — and never a
+	// silent upgrade to a paid plan. Paths that carry no
+	// payload visibility (coalesced pushes, on-demand) leave
+	// repoPrivate false and pass; the onboarding stamp plus
+	// this gate are the two enforcement points the decision
+	// names.
+	if tenantFacts.Plan == store.PlanFree && args.repoPrivate {
+		res.Outcome = outcomeRefused
+		res.ResetReason = "free_tier_private_repo"
+		res.Detail = fmt.Sprintf("the Free plan covers public repositories only; %s/%s is private", args.owner, args.repo)
+		h.logger.Info("free tier private repo refused",
+			"delivery", args.delivery,
+			"tenant", tenantID,
+			"repo", args.owner+"/"+args.repo)
+		return resolvedIntent{}, res, nil
 	}
 
 	// BOOP-562 (#1072): consult the durable routing table for

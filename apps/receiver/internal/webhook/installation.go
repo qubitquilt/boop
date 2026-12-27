@@ -81,11 +81,13 @@ type installationMeta struct {
 }
 
 // installationRepo is the (owner, name, default_branch)
-// triple the onboarding handler walks. Other fields
-// (private, fork, archived) are not persisted today.
+// tuple the onboarding handler walks, plus the visibility
+// the #462 Free eligibility check reads. Other fields
+// (fork, archived) are not persisted today.
 type installationRepo struct {
 	Owner         string
 	Name          string
+	Private       bool
 	DefaultBranch string
 }
 
@@ -128,6 +130,7 @@ type installationPayloadUser struct {
 
 type installationPayloadRep struct {
 	Name          *string                  `json:"name"`
+	Private       *bool                    `json:"private"`
 	DefaultBranch *string                  `json:"default_branch"`
 	Owner         *installationPayloadUser `json:"owner"`
 }
@@ -225,11 +228,15 @@ func reposFromPayload(rs []*installationPayloadRep) []installationRepo {
 		if r == nil || r.Owner == nil || r.Owner.Login == nil || r.Name == nil {
 			continue
 		}
-		out = append(out, installationRepo{
+		repo := installationRepo{
 			Owner:         *r.Owner.Login,
 			Name:          *r.Name,
 			DefaultBranch: r.GetDefaultBranch(),
-		})
+		}
+		if r.Private != nil {
+			repo.Private = *r.Private
+		}
+		out = append(out, repo)
 	}
 	return out
 }
@@ -377,6 +384,24 @@ func (h *Handler) handleInstallation(ctx context.Context, w http.ResponseWriter,
 // those three fields after the call and expect the wire
 // payload. Re-run parseInstallation where the wire shape
 // matters.
+// freeEligible reports whether an install may stamp the
+// Free plan (#462): at least one repository, and every one
+// of them public. An empty list proves nothing about
+// visibility, so it stamps the paid entry tier instead —
+// the operator can downgrade a tenant by hand once the
+// install's repos are known public.
+func freeEligible(repos []installationRepo) bool {
+	if len(repos) == 0 {
+		return false
+	}
+	for _, r := range repos {
+		if r.Private {
+			return false
+		}
+	}
+	return true
+}
+
 func (h *Handler) onboardTenantFromInstallation(ctx context.Context, meta installationMeta, cred onboardingCredentials, newTenantOnly bool) error {
 	if h.store == nil {
 		return errors.New("onboard: data layer disabled")
@@ -419,10 +444,18 @@ func (h *Handler) onboardTenantFromInstallation(ctx context.Context, meta instal
 	appID := meta.InstallationID
 	// BOOP-26 / #461: the new tenant's limits come from the
 	// plan ladder (internal/store/pricing.go) — the same
-	// table docs/pricing.md publishes. #462 stamps Free
-	// when the public-repo eligibility check passes; the
-	// paid entry tier is Team.
+	// table docs/pricing.md publishes. #462: Free is for
+	// public repositories only, so the stamp is Free when
+	// every repo the install carries is public; any private
+	// repo (or no repo list at all) stamps the paid entry
+	// tier, Team. The webhook path re-checks visibility per
+	// delivery (resolveIntentFromDelivery), so a Free tenant
+	// that later adds a private repo simply gets no runs
+	// there — never a silent upgrade.
 	spec := store.PlanSpecFor(store.PlanTeam)
+	if freeEligible(meta.Repositories) {
+		spec = store.PlanSpecFor(store.PlanFree)
+	}
 	tenant := store.Tenant{
 		ID:                       meta.AccountLogin,
 		DisplayName:              meta.AccountLogin,
