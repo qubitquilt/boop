@@ -405,7 +405,7 @@ Feature("Tenant setup editor");
 Scenario("the setup editor exposes an honest template copy action", async ({ I }) => {
   await openTenant(I, { path: "/settings/setup" });
   await seeTextLoose(I, ".boop/setup.yaml");
-  await I.usePlaywrightTo("clicking Copy template writes the YAML template to the clipboard", async ({ page }) => {
+  await I.usePlaywrightTo("clicking Copy template writes the editor manifest to the clipboard", async ({ page }) => {
     await page.evaluate(() => {
       window.__boopCopiedText = null;
       const clipboard = {
@@ -418,12 +418,13 @@ Scenario("the setup editor exposes an honest template copy action", async ({ I }
         value: clipboard,
       });
     });
+    const expected = await page.getByRole("textbox", { name: "Setup manifest" }).inputValue();
     const button = page.getByRole("button", { name: "Copy template" });
     await button.click();
     await page.getByText("Template copied to clipboard.").waitFor({ state: "visible", timeout: 5000 });
     const copied = await page.evaluate(() => window.__boopCopiedText);
-    if (typeof copied !== "string" || !copied.includes("version: 1")) {
-      throw new Error(`expected copied template to include version: 1, got ${JSON.stringify(copied)}`);
+    if (copied !== expected || !copied.includes("version")) {
+      throw new Error(`expected copied template to match editor content (${JSON.stringify(expected.slice(0, 80))}), got ${JSON.stringify(copied)}`);
     }
   });
 });
