@@ -973,6 +973,249 @@ legacy routing. Reverting these manifests does not authorize deleting the
 new pool's PVCs or locked objects. Restore only the reviewed configuration
 through ArgoCD; investigate partial bootstrap using the preceding runbook.
 
+### RustFS legacy-to-EC migration (BOOP-398)
+
+**Maintainer-only. This PR (tooling only) changes no live routing.** It adds
+a manual copy Job at
+`apps/k8s/base/rustfs/migration/copy-legacy-to-ec-job.yaml` mounting the
+sibling `copy-legacy-to-ec.sh` from a ConfigMap the operator creates by hand
+(step 2), deliberately absent from the sibling `kustomization.yaml` so
+ArgoCD never creates or retries it. The legacy Service selector and the
+live endpoint
+(`RUSTFS_ENDPOINT=http://rustfs.rustfs.svc.cluster.local:9000`) are
+unchanged. Cutover is a later, separate PR (step 6). Do not run any step
+here from a developer workstation against the live cluster without an
+approved freeze window.
+
+The Job lists each legacy pod by its pod IP (the legacy `rustfs` Service
+load-balances across three single-drive pods, so listing the Service would
+show only one pod's objects), paginates `list-objects-v2`, skips a key
+whose EC head size already matches, and otherwise downloads, hashes
+(`sha256sum`), uploads, and head-verifies. Stdout carries only
+`key|sha256|size` lines for objects it copied — the artifacts dump's field
+order and delimiter (step 4), so the two are directly diffable;
+`SKIP`/`FAIL` diagnostics go to stderr, and any per-object failure makes
+the Job exit nonzero with the failures listed. The exit contract is:
+`0` complete, `1` per-object or per-source failures (the `FAIL` lines are
+the rerun work list), and `2` preflight configuration error (unset or
+placeholder endpoint, a `DEST_ENDPOINT` equal to a source endpoint, unset
+bucket or credentials, missing `jq`/`sha256sum`) — exit 2 happens before
+any S3 call and copies nothing, so fix the manifest and rerun. A rerun is
+a delta copy. The copy log alone is not the
+gate: a size-matching skip cannot tell two same-size objects apart, so the
+sha256 sweep in step 5 must pass before any flip.
+
+#### 1. Prerequisite gate: BOOP-397 closed on evidence
+
+Run the [BOOP-397 verification](#rustfs-erasure-pool-verification-boop-397)
+above and record its evidence first. Migration does not start until the
+EC pool is proven: four ready pods, one pool / one erasure set / four
+online drives at STANDARD parity 2 from `rc admin info cluster boop-ec`,
+the bootstrap Job complete against the EC endpoint, and the live object
+lock policy read back (`Enabled` / `COMPLIANCE` / `Days: 90`, no `Years`).
+The copy Job assumes the `boop-artifacts` bucket already exists on EC; if
+it does not, every upload fails and the Job exits nonzero.
+
+#### 2. Pre-freeze full copy
+
+Create the script ConfigMap, fill the endpoint placeholders in the Job
+manifest immediately before applying (pod IPs change on restart, so never
+commit filled values), then apply. The create is a dry-run apply so a
+rerun refreshes the same ConfigMap instead of failing on it:
+
+- `DEST_ENDPOINT`: `http://rustfs-ec.rustfs.svc.cluster.local:9000`
+- `SOURCE_ENDPOINTS`: one `http://<legacy pod IP>:9000` per legacy pod,
+  space-separated (currently three), from
+  `kubectl -n rustfs get pods -l 'app=rustfs,!app.kubernetes.io/component' -o wide`
+  (the `POD-IP` column). The `app=rustfs` selector excludes the
+  `app=rustfs-ec` pods; the `!app.kubernetes.io/component` exclusion
+  drops the migration Job's own pod, which borrows `app=rustfs` for the
+  NetworkPolicy but carries that component label.
+
+```sh
+kubectl -n rustfs create configmap rustfs-migration-copy-script \
+  --from-file=copy-legacy-to-ec.sh=apps/k8s/base/rustfs/migration/copy-legacy-to-ec.sh \
+  --dry-run=client -o yaml | kubectl apply -f -
+kubectl -n rustfs apply -f apps/k8s/base/rustfs/migration/copy-legacy-to-ec-job.yaml
+kubectl -n rustfs wait --for=condition=complete job/rustfs-migration-copy --timeout=12h
+for pod in $(kubectl -n rustfs get pods -l 'job-name=rustfs-migration-copy' -o name); do
+  kubectl -n rustfs logs "$pod"
+done > copy-full-1.log
+```
+
+The Job deadline is 12 h and `ttlSecondsAfterFinished` keeps the finished
+Job for 7 days; export the logs before deleting anything. The Job's
+`restartPolicy` is `Never`, so each attempt is its own pod: export every
+attempt pod's log (the loop above), because the first attempt's copied
+lines are part of the record step 5 cross-checks. Requiring exit 0 still
+applies — exit 2 means the placeholders or endpoints never got filled in
+and nothing was copied. A failed attempt or operator rerun re-executes
+the listing and skips what is already copied at matching size, so it is
+safe to rerun (delete the finished Job first — the pod template is
+immutable). Writes still land on
+legacy during this phase, so this run is a bulk head start, not the final
+state. Objects copied now take the EC bucket's default 90-day Compliance
+retention from the copy date.
+
+#### 3. Freeze writes
+
+Open the flip PR now (step 7) and get it reviewed; merging happens inside
+the freeze window, only after step 5 passes. Then freeze:
+
+1. Wait for in-flight review pods to drain:
+   `kubectl -n dev-tools get pods -l app=boop --field-selector=status.phase=Running`
+   must be empty. A runner holding a minted presigned URL can still PUT
+   directly to legacy, so a scaled-down receiver alone is not a freeze.
+2. Scale the receiver to 0 (`kubectl -n dev-tools scale deploy/boop-receiver --replicas=0`).
+   This stops new presigned URLs, new artifact rows, and the retention
+   sweep's deletes on legacy for the duration of the window. Existing
+   webhooks queue/retried by GitHub redelivery; note the window length for
+   the tenant-facing message.
+
+#### 4. Final delta copy and database dump
+
+Refill the pod-IP placeholders from a fresh
+`kubectl -n rustfs get pods -l 'app=rustfs,!app.kubernetes.io/component' -o wide`
+(legacy pods may have restarted; the exclusion keeps the step-2 migration
+pod out of the source list), delete the step-2 Job, re-apply the script
+ConfigMap (step 2's dry-run apply) and the Job, wait, and export every
+attempt pod's log to `copy-delta.log` (step 2's per-pod loop). Require
+exit 0: exit 1 means the failure list in the log is the work list — fix
+the cause and rerun the delta rather than proceeding — and exit 2 means
+the endpoints were never filled in, so nothing was copied at all.
+
+Under the freeze, dump the artifact inventory the gate checks. One row
+per `s3_key` is required; the `HAVING` query must return nothing. Rows
+whose `blob_retention` state is `tombstoned` are excluded (deleted
+objects are legitimately absent from both pools):
+
+```sh
+kubectl -n dev-tools exec -i boop-db-0 -- psql -U boop -d boop -t -A -F '|' \
+  > artifacts-dump.txt <<'SQL'
+SELECT DISTINCT a.s3_key, a.sha256, a.size_bytes
+FROM artifacts a
+LEFT JOIN blob_retention b ON b.s3_key = a.s3_key
+WHERE COALESCE(b.state, 'live') = 'live'
+ORDER BY a.s3_key;
+SQL
+kubectl -n dev-tools exec -i boop-db-0 -- psql -U boop -d boop -t -A -F '|' <<'SQL'
+SELECT s3_key, COUNT(*) FROM (
+  SELECT DISTINCT s3_key, sha256, size_bytes FROM artifacts
+) d GROUP BY s3_key HAVING COUNT(*) > 1;
+SQL
+```
+
+Artifact keys contain no `|` or space (the copy Job and this sweep are
+both field-delimited); if the dump ever shows a key with either, stop and
+rework the delimiters before trusting the compare. Rows with an empty
+`sha256` or `size_bytes = 0` are recorded as unverifiable by hash — the
+sweep still size-checks them (`size_bytes = 0` passes only when HEAD
+reports `ContentLength` 0), and they need a manual GET spot-check.
+
+#### 5. Verification sweep (the gate)
+
+From an approved client inside `rustfs` with private admin credentials
+already in its environment (the BOOP-397 step-4 pattern; never print
+credentials), check every dump row against the EC endpoint: HEAD for
+size, GET + `sha256sum` for hash. Also compare copied lines from both Job
+logs against the dump as a cross-check — copied lines are
+`key|sha256|size` (three `|` fields, the second a 64-hex sha256), the
+same shape as the dump, so they must be a subset of it line-for-line;
+anything in the dump that was neither copied nor `SKIP`-clean in a log
+must be explained by the sweep.
+
+```sh
+endpoint=http://rustfs-ec.rustfs.svc.cluster.local:9000
+fail=0; checked=0; unverifiable=0
+while IFS='|' read -r key sha size; do
+  head_size=$(aws --no-cli-pager --endpoint-url "$endpoint" s3api head-object \
+    --bucket boop-artifacts --key "$key" --query ContentLength --output text 2>/dev/null) || {
+      echo "MISSING $key"; fail=$((fail+1)); continue; }
+  if [ "$head_size" != "$size" ]; then
+    echo "SIZE $key head=$head_size dump=$size"; fail=$((fail+1)); continue
+  fi
+  checked=$((checked+1))
+  if [ -z "$sha" ]; then unverifiable=$((unverifiable+1)); continue; fi
+  aws --no-cli-pager --endpoint-url "$endpoint" s3api get-object \
+    --bucket boop-artifacts --key "$key" /tmp/boop-398-check >/dev/null 2>/dev/null || {
+      echo "GETFAIL $key"; fail=$((fail+1)); continue; }
+  got=$(sha256sum /tmp/boop-398-check | awk '{print $1}')
+  [ "$got" = "$sha" ] || { echo "SHA $key got=$got dump=$sha"; fail=$((fail+1)); }
+done < artifacts-dump.txt
+echo "checked=$checked unverifiable=$unverifiable failures=$fail"
+```
+
+Require `failures=0`. Also diff the key sets: list EC and each legacy pod
+(`aws s3api list-objects-v2` per endpoint, `--no-paginate` off) and
+require every legacy key present on EC. That catches objects with no
+artifact row. Any failure keeps the receiver frozen on legacy and the
+flip PR unmerged; rerun the delta copy (step 4) after fixing the cause.
+
+#### 6. What the flip PR changes (later, separate PR)
+
+Exactly one manifest fact: the legacy `rustfs` Service selector in
+`apps/k8s/base/rustfs/statefulset.yaml` changes from `app: rustfs` to
+`app: rustfs-ec`. `RUSTFS_ENDPOINT` and every receiver env value stay
+as they are — the Service name now fronting the EC pods is the only
+change. That PR must also deliberately update the pins in
+`tests/test_erasure_pool.py` (the byte-identical legacy hash and selector
+assertions) rather than letting them fail unexplained. The
+`pugquilt-dev-tools-boop-rustfs` ArgoCD Application syncs the change; the
+legacy pods keep running, unselected.
+
+#### 7. Flip, receiver roll, and smoke checks
+
+Inside the same freeze window, after step 5 passes: merge the flip PR and
+sync ArgoCD. While the receiver is still frozen, verify the data path:
+
+1. `kubectl -n rustfs get endpointslice -l kubernetes.io/service-name=rustfs -o wide`
+   lists only EC pod IPs (`app=rustfs-ec` pods), none of the legacy IPs.
+2. Through the unchanged Service endpoint
+   `http://rustfs.rustfs.svc.cluster.local:9000`, GET three sampled
+   migrated keys (one per legacy source pod) and compare `sha256sum`
+   against the dump.
+3. Write one unique smoke object through the same Service endpoint and
+   read it back through each EC pod IP (the BOOP-397 step-5 pattern with
+   three positional IPs). The smoke object takes 90-day Compliance
+   retention; leave it to expire.
+
+Then unfreeze: scale the receiver back to its normal replica count and
+roll it (`kubectl -n dev-tools rollout restart deploy/boop-receiver`,
+wait for the rollout) so any pooled connection a surviving pod holds to a
+legacy pod IP is dropped. Confirm the receiver responds and booted on the
+new pod (`curl -fsS http://boop-receiver:8080/api/version` from a
+`dev-tools` pod; boot log `receiver_version` postdates the restart), run
+one real review, and confirm its artifacts land on EC (dump row exists;
+GET through the Service returns the bytes the runner PUT) with no presign
+503s in the receiver log.
+
+#### 8. Legacy retirement timing
+
+Do not scale down or delete the legacy StatefulSet, pods, or
+`data-rustfs-{0,1,2}` claims in the flip PR. Keep them intact through the
+rollback window (step 9) and at least 7 days of clean post-flip smoke,
+then scale the legacy StatefulSet to 0 in a separate operator action and
+keep its PVCs another 30 days as the last-resort copy source (starting a
+legacy pod again makes its objects readable by pod IP). Delete claims
+only after that window and a final dump-vs-EC sweep.
+
+#### 9. Rollback
+
+**Before unfreezing (step 7 incomplete or smoke failed while frozen):**
+revert the flip PR (selector back to `app: rustfs`), sync ArgoCD, roll
+the receiver, re-run smoke checks 1–3 against legacy, and unfreeze.
+Nothing was written to EC except the step-7 smoke object, which stays
+locked on EC and expires on its own clock; legacy remains the complete
+copy. If the failure is pre-flip (step 5), there is nothing to roll back:
+unfreeze on legacy and investigate.
+
+**After unfreezing:** selector revert alone is not a rollback — new
+writes since the flip exist only on EC. Fix forward where possible. A
+true rollback then needs those EC-only objects copied back to legacy
+pods first (a reverse copy with the same Job shape, endpoints swapped),
+then the selector revert, then a repeat of step 5 against legacy. Treat
+any post-unfreeze rollback as a new migration, not a revert.
+
 ### Release rollback verification
 
 After a rollback (a `sync-image-digests` dispatch per
