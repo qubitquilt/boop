@@ -866,9 +866,11 @@ workflow. Two steps, both human choices:
    changelog, and tag availability without changing anything.
 
 The workflow pushes the tag, creates the draft release, builds all
-six surfaces at the one version, attaches the CLI binaries
-whenever the cli build succeeded, and — only when every build is
-green — publishes the release and then dispatches one digest sync
+six surfaces at the one version, attaches the versioned CLI
+binaries (`boop-<version>-linux-amd64`, `boop-<version>-linux-arm64`,
+`boop-<version>-darwin-amd64`, `boop-<version>-darwin-arm64`) plus
+`boop_sha256sums.txt` whenever the cli build succeeded, and — only
+when every build is green — publishes the release and then dispatches one digest sync
 at that version. A failed wave publishes nothing, dispatches no
 sync, leaves the draft unpublished, and burns the tag; finish the
 failed builds at the tag by hand, publish, and dispatch the sync,

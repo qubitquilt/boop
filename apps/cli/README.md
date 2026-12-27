@@ -28,6 +28,39 @@ runner pipeline but nothing else; see
 
 ## Install
 
+The install script downloads the latest release binary for your OS
+and architecture (Linux and macOS, amd64 and arm64), verifies its
+SHA-256 against the release checksums file when one is published,
+and installs it to `~/.local/bin/boop`:
+
+```sh
+curl -fsSL https://booppr.com/install.sh | bash
+```
+
+Pin a version by passing it to the script (`0.2.0` or `v0.2.0`):
+
+```sh
+curl -fsSL https://booppr.com/install.sh | bash -s -- 0.2.0
+```
+
+### Manual download
+
+Release assets are versioned raw binaries
+(`boop-<version>-<os>-<arch>`, e.g. `boop-0.2.0-linux-arm64`)
+plus `boop_sha256sums.txt`. Releases before the versioned naming
+(v0.2.0 and earlier) used bare names (`boop-linux-arm64`) and carry
+no checksums file.
+
+```sh
+VERSION=0.2.0
+curl -fsSLO "https://github.com/qubitquilt/boop/releases/download/v${VERSION}/boop-${VERSION}-linux-arm64"
+curl -fsSLO "https://github.com/qubitquilt/boop/releases/download/v${VERSION}/boop_sha256sums.txt"
+sha256sum -c boop_sha256sums.txt   # shasum -a 256 -c on macOS
+install -m 0755 "boop-${VERSION}-linux-arm64" ~/.local/bin/boop
+```
+
+### From source or Docker (developers)
+
 ```sh
 cd apps/cli
 make build        # -> bin/boop

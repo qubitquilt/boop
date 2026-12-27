@@ -341,10 +341,16 @@ trigger workflows), and polls the wave round-robin with a
 1800-second deadline that starts at wave detection and a hard
 outer cap of dispatch+3600 seconds. A failed or timed-out build
 does not block the others, and the tag stays burned either way.
-The CLI linux binaries (`boop-linux-amd64`, `boop-linux-arm64`,
-built and uploaded as an artifact by `build-cli`) attach to the
-draft whenever the cli build succeeded — even on an incomplete
-wave. Only a fully green wave publishes the release; immediately
+The CLI binaries (`boop-<version>-linux-amd64`,
+`boop-<version>-linux-arm64`, `boop-<version>-darwin-amd64`,
+`boop-<version>-darwin-arm64`, plus `boop_sha256sums.txt` generated
+in the release workflow over exactly those four assets, built and
+uploaded as an artifact by `build-cli`) attach to the draft
+whenever the cli build succeeded — even on an incomplete wave.
+Releases before the versioned naming (v0.2.0 and earlier) carry
+bare names (`boop-linux-amd64`, `boop-linux-arm64`) and no checksums
+file; `https://booppr.com/install.sh` falls back to the bare name
+for those. Only a fully green wave publishes the release; immediately
 after publish succeeds it dispatches `sync-image-digests` once
 with `version=<version>`, and a failed sync dispatch fails the
 job with the manual recovery command. An incomplete wave

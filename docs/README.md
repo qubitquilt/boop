@@ -60,6 +60,7 @@ checklist shows completion or the failure block.
 10. **[operations.md](./operations.md)** — Lease runbook, retention/backup, operator procedures.
 11. **[development.md](./development.md)** — local dev, build, test, and the Playwright e2e suite (`e2e/`).
 12. **[cli.md](./cli.md)** — `boop` CLI reference (receiver API client).
+    12a. **[self-host-runner.md](./self-host-runner.md)** — pulling and running the public `boop-runner` image outside the hosted cluster: runtime prerequisites (token/key files, skill mount, egress) and the Job-shaped contract.
 13. **[pricing.md](./pricing.md)** — the four-tier ladder (Solo → Enterprise).
 14. **[workflow-engine.md](./workflow-engine.md)** — engine choice for the staged PR review (QUB-87).
 15. **[workflow-contract.md](./workflow-contract.md)** — the durable workflow engine contract: ordered stages, criteria gates, the retrigger cascade, durable state, and the failure budget (BOOP-367).

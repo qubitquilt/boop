@@ -127,6 +127,7 @@ jobs:
             echo "- Release title: BoopPr v${IN_VERSION}: ${TITLE}"
             echo "- Changelog: \`changelog/${IN_VERSION}.md\` ($(wc -l < artifacts/release-notes.md | tr -d ' ') rendered lines)"
             echo "- Surfaces: receiver runner cli web-admin web-tenant web-site (one version, one build wave)"
+            echo "- CLI assets: boop-${IN_VERSION}-linux-amd64, boop-${IN_VERSION}-linux-arm64, boop-${IN_VERSION}-darwin-amd64, boop-${IN_VERSION}-darwin-arm64, boop_sha256sums.txt"
           } >> "${GITHUB_STEP_SUMMARY}"
           if [ "${IN_DRY_RUN}" = "true" ]; then
             echo "proceed=false" >> "${GITHUB_OUTPUT}"
@@ -279,16 +280,20 @@ jobs:
           cli_conclusion="$(awk -F'\t' '$1 == "cli" { print $3 }' results.tsv)"
           echo "cli_success=$([ "${cli_conclusion}" = "success" ] && echo true || echo false)" >> "${GITHUB_OUTPUT}"
 
-      # The CLI image build also cross-compiles linux binaries and
-      # uploads them as the boop-cli-binaries artifact; attach them
-      # to the draft so the one release carries installable assets
-      # alongside the pushed images.
+      # The CLI image build also cross-compiles the release binaries
+      # (linux + darwin, both arches, versioned names) and uploads
+      # them as the boop-cli-binaries artifact; generate the
+      # sha256sums file in-workflow covering exactly those binaries,
+      # then attach all five assets to the draft so the one release
+      # carries installable, verifiable assets alongside the pushed
+      # images.
       - name: Attach CLI binaries to draft release
         if: steps.validate.outputs.proceed == 'true' && steps.poll.outputs.cli_success == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ steps.validate.outputs.tag }}
+          VERSION: ${{ steps.validate.outputs.version }}
           TRIGGER_TIME: ${{ steps.dispatch.outputs.TRIGGER_TIME }}
         run: |
           set -euo pipefail
@@ -303,8 +308,9 @@ jobs:
           fi
           mkdir -p cli-bin
           gh_with_retry gh run download "${cli_run}" --name boop-cli-binaries --dir cli-bin
+          (cd cli-bin && sha256sum boop-"${VERSION}"-linux-amd64 boop-"${VERSION}"-linux-arm64 boop-"${VERSION}"-darwin-amd64 boop-"${VERSION}"-darwin-arm64 > boop_sha256sums.txt)
           gh_with_retry gh release upload "${TAG}" cli-bin/* --clobber
-          echo "Attached CLI binaries from run ${cli_run} to ${TAG}."
+          echo "Attached CLI binaries and boop_sha256sums.txt from run ${cli_run} to ${TAG}: boop-${VERSION}-linux-amd64, boop-${VERSION}-linux-arm64, boop-${VERSION}-darwin-amd64, boop-${VERSION}-darwin-arm64, boop_sha256sums.txt."
 
       # Publish BEFORE the digest sync: pins must never move for an
       # unpublished release, and a published release whose sync
